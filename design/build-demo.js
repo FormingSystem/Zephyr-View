@@ -61,24 +61,18 @@ function buildPage() {
   const state = demo_build_target();
   const plan = exampleBuildInputs();
   const requirements = buildRequirements(plan);
-  const field = (kind, label, value) => build_target_row(kind, label, value, value,
-    {search:kind==='build'?'projdir':kind, browse:'pathbrowse:'+kind, path:'pathtype:'+kind});
+  const routes = kind => ({search:kind==='build'?'projdir':kind, browse:'pathbrowse:'+kind, path:'pathtype:'+kind});
   const tools=demo_environment_state();
   const board_roots=plan.inputs.get('BOARD_ROOT');
   if(board_roots)tools.buildVariables={rows:[{name:'BOARD_ROOT',planned:{source:'-D',value:board_roots.value}}]};
-  const board=state.projectBoard ? ['工程设置',state.board].filter(Boolean).join(' · ') : state.board;
-  const fields = targetFields(field('app','应用目录 · -S',state.app)+field('board','开发板与 CPU',board)+
-    board_root_details(tools)+demo_compiler.render(tools)+
-    configuration_input_rows({...state,configurationFiles:demo_input_groups()},['dts','kconfig','overlay'])+
-    field('build','构建目录 · -B',state.build));
-  const target = build_method_field(state)+fields+sysbuild_field(state)+parallel_field(state)+demo_build_actions(requirements)+
-    demo_build_problems(requirements, demo_build_view.target(state).action || 'build');
+  const options = build_target_options({...tools,...state,configurationFiles:demo_input_groups()}, demo_compiler.render(tools));
+  const workflow = demo_build_actions(requirements)+demo_build_problems(requirements, demo_build_view.target(state).action || 'build');
   const args = demo_argument_drafts.get(exampleAppId()) ?? exampleArguments();
-  const inspections = flashPanel.render({flash:demoFlashModel(),flashLoaded:true})+
+  const inspections = options+flashPanel.render({flash:demoFlashModel(),flashLoaded:true})+
     build_argument_form(args, false, demo_argument_drafts.has(exampleAppId()))+
     exampleBuildVariables(plan)+demo_file_sections()+build_command_preview(demo_invocation(state, plan))+
     build_disclosure('demo-tools', '工程工具', projectActions());
-  return build_section_layout(model.app, target, inspections);
+  return build_section_layout(model.app, build_target_form(state, routes, workflow), inspections);
 }
 
 function capture_demo_build() {
@@ -94,7 +88,7 @@ function restore_demo_build() {
     if (value) model.parallelJobs[last_demo_target.folder] = Number(value);
     else delete model.parallelJobs[last_demo_target.folder];
     commitDemo();
-  });
+  },demo_build_view.target(last_demo_target).customJobs);
   const dts = root.querySelector('.target-tree-details');
   if (dts) dts.dataset.buildSection = 'devicetree';
   demo_build_view.restore(root,last_demo_target,designPicker);

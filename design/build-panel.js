@@ -39,20 +39,27 @@ function parallel_field(state) {
   return '<form class="build-parallel-field"><label for="build-parallel-jobs">'+tr('并行编译任务数','Parallel build jobs')+
     '</label><select id="build-parallel-jobs" aria-describedby="build-host-cpus"'+disabled+'><option value="">'+esc(automatic)+
     '</option>'+choices.join('')+'<option value="custom">'+tr('自定义…','Custom…')+'</option></select>'+
-    '<span class="custom-jobs" hidden><input aria-label="'+tr('自定义并行任务数','Custom job count')+
+    '<span class="custom-jobs" hidden><input id="build-custom-jobs" aria-label="'+tr('自定义并行任务数','Custom job count')+
     '" type="number" min="1" max="2147483647" step="1" required disabled><button type="submit">'+tr('应用','Apply')+
     '</button></span><small id="build-host-cpus">'+esc(hint)+'</small></form>';
 }
 
 /** Preset changes apply immediately. A custom count is committed on Enter or Apply. */
-function bind_parallel_field(root, state, save) {
+function bind_parallel_field(root, state, save, draft) {
   const form = root.querySelector('form.build-parallel-field');
   if (!form) return;
   const select = form.querySelector('select');
   const custom = form.querySelector('.custom-jobs');
   const input = custom.querySelector('input');
   const build = root.querySelector('[data-act="build-run:build"],[data-act="build"]');
-  const initially_disabled = build?.disabled;
+  function edit(value) {
+    select.value = 'custom';
+    custom.hidden = false;
+    input.disabled = false;
+    input.value = value;
+    if (build) build.disabled = true;
+  }
+  if (draft !== undefined && !select.disabled) edit(draft);
   const commit = value => {
     if (build) build.disabled = true;
     select.disabled = true;
@@ -60,12 +67,11 @@ function bind_parallel_field(root, state, save) {
     save(value);
   };
   select.onchange = () => {
-    const editing = select.value === 'custom';
-    custom.hidden = !editing;
-    input.disabled = !editing;
-    if (build) build.disabled = editing || initially_disabled;
-    if (!editing) return commit(select.value);
-    input.value = String(state.parallelism.jobs ?? state.parallelism.hostCount);
+    if (select.value !== 'custom') {
+      custom.hidden = true;
+      return commit(select.value);
+    }
+    edit(String(state.parallelism.jobs ?? state.parallelism.hostCount));
     input.focus();
     input.select();
   };
@@ -92,6 +98,61 @@ function build_target_row(kind, label, value, display, routes, disabled = false)
 function build_disclosure(id, title, content, note = '') {
   return '<details class="build-section" data-build-section="'+id+'"><summary><strong>'+esc(title)+
     '</strong>'+(note ? '<small>'+esc(note)+'</small>' : '')+'</summary><div class="build-section-body">'+content+'</div></details>';
+}
+
+function build_target_form(state, routes, workflow) {
+  const disabled = state.busy || !state.folder || !state.trusted;
+  const directory = (kind, title, path) => build_target_row(kind, title, path,
+    build_path_label(path, state.folder), routes(kind), disabled);
+  const board = state.projectBoard ?
+    [tr('工程设置', 'Project settings'), state.board].filter(Boolean).join(' · ') : state.board;
+  const rows = directory('app', tr('应用目录 · -S', 'Application · -S'), state.app)+
+    build_target_row('board', tr('开发板与 CPU', 'Board and CPU'), state.board, board, routes('board'), disabled)+
+    directory('build', tr('构建目录 · -B', 'Build directory · -B'), state.build);
+  return build_method_field(state)+workflow+targetFields(rows);
+}
+
+function compiler_summary(model) {
+  if (!model) return '';
+  const candidate = model.options?.find(option => model.overridden ?
+    option.selected : !model.requested && option.id === model.recommendedId);
+  const name = value => buildPathDisplay.path(value)?.split('/').pop();
+  const choices = [];
+  if (model.configured) choices.push(tr('已配置', 'Configured')+' · '+name(model.configured));
+  if (candidate && buildPathDisplay.path(candidate.path) !== buildPathDisplay.path(model.configured)) {
+    choices.push((model.overridden ? tr('已选', 'Selected') : tr('推荐', 'Recommended'))+' · '+name(candidate.path));
+  }
+  if (choices.length) return choices.join(' / ');
+  if (model.requested) return tr('工程参数', 'Project definitions');
+  return model.reason === 'selectBoard' ? tr('待选择开发板', 'Choose a board') : tr('待配置确认', 'Pending configuration');
+}
+
+function file_selection_summary(state) {
+  const groups = state.configurationFiles;
+  if (!groups) return buildPathDisplay.path(state.devicetree?.boardFile)?.split('/').pop() || '';
+  const selected = ['dts','kconfig','overlay'].flatMap(kind => {
+    const group = groups[kind];
+    if (!group) return [];
+    if (group.missing.length || !group.files.length && group.status === 'choose') {
+      return [configuration_input_title(kind)+' · '+configuration_input_status(group)];
+    }
+    return group.files;
+  });
+  const names = selected.slice(0,3).map(value => buildPathDisplay.path(value).split('/').pop());
+  if (selected.length > names.length) names.push('+'+(selected.length-names.length));
+  return names.join(' · ');
+}
+
+function build_target_options(state, compiler) {
+  const files = configuration_input_rows(state, ['dts','kconfig','overlay']) ||
+    boardDevicetreeRow(state.board, state.devicetree);
+  const jobs = state.parallelism?.jobs;
+  const note = [state.system && 'Sysbuild', jobs && tr('并行任务 '+jobs, jobs+' parallel jobs')].filter(Boolean);
+  return (compiler ? build_disclosure('compiler', tr('目标编译器', 'Target compiler'), compiler, compiler_summary(state.compilerChoices)) : '')+
+    build_disclosure('config-files', tr('设备树与应用配置', 'Devicetree and application configuration'),
+      targetFields(files), file_selection_summary(state))+
+    build_disclosure('options', tr('构建选项', 'Build options'),
+      sysbuild_field(state)+parallel_field(state)+board_root_details(state), note.join(' · '));
 }
 
 function build_variable_value(name, entry) {
@@ -198,14 +259,20 @@ class build_view_state {
     current.open = new Set([...details].filter(d => d.open).map(d => d.dataset.buildSection));
     const active = document.activeElement;
     current.focus = root.contains(active) ? this.focused_field(active) : undefined;
+    const customJobs = root.querySelector('#build-custom-jobs:enabled');
+    current.customJobs = customJobs?.value;
     this.method_focus = current.focus?.method && current.focus.method !== state.method ?
       build_target_key({...state, method:current.focus.method}) : undefined;
     current.picker = root.querySelector('.target-picker') ? picker.snapshot() : undefined;
   }
 
   focused_field(field) {
-    if (field.id === 'build-parallel-jobs') return {id:field.id};
     if (field.id === 'build-arguments') return {id: field.id, start: field.selectionStart, end: field.selectionEnd};
+    if (field.id) return {id:field.id};
+    if (field.name === 'sysbuild') return {sysbuild:true};
+    if (field.matches('[data-compiler-options]')) return {compiler:true};
+    if (field.matches('[data-apply-compiler]')) return {applyCompiler:true};
+    if (field.dataset.inputPath) return {file:field.dataset.inputPath};
     if (field.name === 'build-method') return {method: field.value};
     if (field.dataset.inputAction) return {inputKind:field.dataset.inputKind, inputAction:field.dataset.inputAction};
     if (field.dataset.act) return {action: field.dataset.act};
@@ -223,11 +290,7 @@ class build_view_state {
     }
     if (current.picker) {
       const anchor = this.control(root, current.picker.action);
-      if (anchor && !anchor.disabled) {
-        anchor.click();
-        picker.restoreInput(current.picker);
-        return;
-      }
+      if (anchor && !anchor.disabled) picker.show(current.picker.kind, anchor, current.picker);
     }
     const focus = current.focus;
     if (!focus) return;
@@ -239,6 +302,10 @@ class build_view_state {
   focus_target(root, focus) {
     if (focus.inputKind) return root.querySelector('[data-input-kind="'+CSS.escape(focus.inputKind)+'"][data-input-action="'+CSS.escape(focus.inputAction)+'"]');
     if (focus.id) return root.querySelector('#'+CSS.escape(focus.id));
+    if (focus.sysbuild) return root.querySelector('[name="sysbuild"]');
+    if (focus.compiler) return root.querySelector('[data-compiler-options]');
+    if (focus.applyCompiler) return root.querySelector('[data-apply-compiler]');
+    if (focus.file) return root.querySelector('[data-input-path="'+CSS.escape(focus.file)+'"]');
     if (focus.method) return root.querySelector('[name="build-method"][value="'+CSS.escape(focus.method)+'"]');
     if (focus.summary) return root.querySelector('[data-build-section="'+CSS.escape(focus.summary)+'"] summary');
     return this.control(root, focus.action);

@@ -90,24 +90,33 @@
   flex-wrap: wrap;
   gap: .3rem var(--wb-gap, .8rem);
   padding-block: var(--wb-space-block, .65rem);
-  border-block-start: 1px solid var(--line);
 }
-.build-workflow .actions {gap: .3rem}
+.build-page .build-workflow .actions {gap:.3rem; margin:0; max-inline-size:100%; min-inline-size:0}
+.build-launch {display:inline-flex; align-items:center; gap:.25rem; max-inline-size:100%; min-inline-size:0}
+.build-launch select {flex:0 1 auto; min-inline-size:0; max-inline-size:min(17em,56vw)}
+.build-launch button {flex:none}
+.build-feedback + .target-fields,.build-workflow + .target-fields {border-block-start:1px solid var(--line)}
 .build-workflow [role="status"], .build-section small {color: var(--muted); font-size: .9em}
 .build-feedback:not(:empty) {padding: 0 0 var(--wb-space-block, .65rem)}
 .build-feedback summary {cursor: pointer; color: var(--warn)}
 .build-feedback ul {padding-inline-start: 1.3em; margin: .35em 0 0}
 .build-feedback li {overflow-wrap: anywhere}
 .build-feedback li button {margin-inline-start: .6em}
-.build-inspection {border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface)}
-.build-section + .build-section {border-block-start: 1px solid var(--line)}
-.build-section > summary {
+.build-inspection {container:build-target / inline-size; border:1px solid var(--line); border-radius:var(--radius); background:var(--surface)}
+.build-inspection > details + details {border-block-start: 1px solid var(--line)}
+.build-page .build-inspection > details,.build-page .build-feedback > details {padding:0}
+.build-inspection > details > summary {
   cursor: pointer;
   min-inline-size: 0;
   padding: var(--wb-space-block, .65rem) var(--wb-space-inline, 1rem);
   overflow-wrap: anywhere;
 }
-.build-section > summary:hover {background: var(--sub)}
+.build-inspection > details > summary:hover {background: var(--sub)}
+.build-inspection > details > summary:focus-visible {outline-offset:-2px}
+.build-inspection > details[data-build-section="flash"] > :is(div,p) {margin-inline:var(--wb-space-inline,1rem)}
+.build-section-body > .target-compiler,.build-section-body > .build-parallel-field:first-child {border-block-start:0}
+.build-section-body > .target-compiler .compiler-caption > strong {display:none}
+.build-section-body > .target-compiler .compiler-caption:not(:has(small)) {display:none}
 .build-section > summary small {margin-inline-start: .75em}
 .build-section-body {
   display: grid;

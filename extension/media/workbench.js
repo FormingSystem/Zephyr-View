@@ -50,6 +50,13 @@
   }
 
   window.addEventListener('message', ({data}) => {
+    if (data?.selectedLaunch && state?.page === 'build' && data.version === state.version) {
+      const choice = document.getElementById('build-launch-choice');
+      if (choice && state.launch?.choices.some(item => item.id === data.selectedLaunch)) {
+        state.launch.selected = choice.value = data.selectedLaunch;
+      }
+      return;
+    }
     if (data?.threadPatch && threads && data.threadScope === threadScope) {
       threads.update(data.threadPatch);
       return;

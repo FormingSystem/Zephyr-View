@@ -37,7 +37,7 @@ function fixture(t) {
       executeCommand:(...args)=>calls.push(args)
     }};
   const state = {folder:folders[0],active:false,count:0,inspect:async folder=>target_data(folder)};
-  const provider = {folder:()=>state.folder, onDidChangeTreeData:changed.event, detectedFolders:new Set(),
+  const provider = {folder:()=>state.folder, launch_profile:()=>({choices:[]}), onDidChangeTreeData:changed.event, detectedFolders:new Set(),
     ideTarget:folder=>{state.count++;return state.inspect(folder);}};
   const ide = create_ide_context(vscode,{},provider,{
     method:(_folder,west) => state.method || (west ? 'west' : 'CMake'),

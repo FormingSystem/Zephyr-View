@@ -213,7 +213,7 @@ class DebugTarget {
     const manifest = snapshot.manifest || await workspaceManifest(folder,snapshot.checkout,snapshot.explicit,
       this.context.workspaceState.get('workbench.method:' + folder.uri.toString()));
     const evaluatedMethod = snapshot === this.workbenchSnapshot ? this.snapshotMethod : undefined;
-    return {snapshot, evaluatedMethod, westDefault:Boolean(manifest.root), launches:launchOptions(folder),
+    return {snapshot, evaluatedMethod, westDefault:Boolean(manifest.root),
       rows:await this.targetRows(snapshot,false),
       app:this.directoryLabel(folder,Uri.file(snapshot.setup.app)), buildDir:this.directoryLabel(folder,build)};
   }
@@ -263,6 +263,20 @@ class DebugTarget {
     if (!location || this.folder()?.uri.toString() !== folder.uri.toString()) return;
     await this.context.workspaceState.update('build:' + folder.uri.toString(), location.toString());
     await this.refresh();
+  }
+
+  launch_profile(folder) {
+    const choices = launchOptions(folder);
+    const saved = this.context.workspaceState.get('debug.launch:' + folder.uri.toString());
+    return {choices, selected:choices.find(choice => choice.id === saved)?.id};
+  }
+
+  async select_launch(id, displayed_folder) {
+    const folder = this.folder();
+    if (!folder || folder.uri.toString() !== displayed_folder) return;
+    if (!launchOptions(folder).some(choice => choice.id === id)) return;
+    await this.context.workspaceState.update('debug.launch:' + displayed_folder, id);
+    return this.launch_profile(folder).selected;
   }
 
   async launchWorkspace(id, displayedFolder) {

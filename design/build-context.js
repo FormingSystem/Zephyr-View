@@ -233,12 +233,17 @@ function createTargetPicker(adapter){
       const saved=open.restored;
       open.restored=undefined;
       list.scrollTop=saved.scroll;
-      if(saved.focus && open.box.contains(document.activeElement)){
+      if(saved.focus && document.activeElement===open.term){
         [...list.children].find(button=>button.title===saved.focus)?.focus({preventScroll:true});
+      }else if(saved.control>0 && document.activeElement===open.term){
+        fixedControls()[saved.control]?.focus({preventScroll:true});
       }
     }
   }
-  function show(kind,button){
+  function fixedControls(){
+    return [...open.box.querySelectorAll('input,button')].filter(control=>!open.list.contains(control));
+  }
+  function show(kind,button,saved){
     if(open?.button===button){close(true);return;}
     close();
     const request=++serial,box=document.createElement('section');box.className='target-picker';
@@ -292,7 +297,16 @@ function createTargetPicker(adapter){
         else open.list.firstElementChild?.focus();
       }
     };
-    update();open.term.focus();adapter.load(kind,request);
+    if(saved){
+      open.term.value=saved.term;
+      open.limit=saved.limit;
+      open.restored=saved;
+    }
+    update();
+    if(!saved || saved.focus || saved.control>=0)open.term.focus({preventScroll:Boolean(saved)});
+    if(saved?.control===0)open.term.setSelectionRange(saved.start,saved.end);
+    if(saved?.control>0)fixedControls()[saved.control]?.focus({preventScroll:true});
+    adapter.load(kind,request);
   }
   function results(data){
     if(!open||data?.picker!==open.request)return;
@@ -305,12 +319,10 @@ function createTargetPicker(adapter){
   }
   function snapshot(){
     if(!open)return;
-    return {action:open.button.dataset.act,term:open.term.value,limit:open.limit,scroll:open.list.scrollTop,
-      focus:open.list.contains(document.activeElement)?document.activeElement.title:undefined};
+    const active=document.activeElement;
+    return {kind:open.kind,action:open.button.dataset.act,term:open.term.value,limit:open.limit,scroll:open.list.scrollTop,
+      start:open.term.selectionStart,end:open.term.selectionEnd,control:fixedControls().indexOf(active),
+      focus:open.list.contains(active)?active.title:undefined};
   }
-  function restoreInput(saved){
-    if(!open||saved.action!==open.button.dataset.act)return;
-    open.term.value=saved.term;open.limit=saved.limit;open.restored=saved;update();
-  }
-  return {show,close,results,snapshot,restoreInput};
+  return {show,close,results,snapshot};
 }

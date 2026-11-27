@@ -28,6 +28,7 @@ function create_ide_commands(host) {
     if (action === 'openSourceFile') return host.openSourceFile(id,displayed_folder);
     if (action === 'openSource') return host.openSource(displayed_folder);
     if (action === 'debug') return host.debug(id,displayed_folder);
+    if (action === 'selectLaunch') return host.selectLaunch(id,displayed_folder);
     if (action === 'selectFolder') return host.selectFolder(id);
     if (action === 'openRow') return host.openRow(id,displayed_folder);
     if (tools.has(action)) return host.execute('zephyrWorkbench.' + tools.get(action));

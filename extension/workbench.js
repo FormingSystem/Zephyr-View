@@ -41,7 +41,7 @@ function documentHtml(view, base, title) {
   const template=fs.readFileSync(Uri.joinPath(base,shared,'index.html').fsPath,'utf8');
   const policy=`default-src 'none'; img-src ${view.cspSource}; style-src ${view.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src https://api.github.com https://gitee.com`;
   const scripts=['fuzzy.js','pathDisplay.js','vendor/js-yaml/js-yaml.min.js','appearance.js','build-context.js','configuration-inputs.js','build-panel.js','toolchain-controls.js','configuration-tree.js','configuration-workspace.js','module-identification.js','module-pagination.js','module-lists.js','module-sources.js','probe-list.js']
-    .map(name=>shared+name).concat(['nativeModules.js','kconfigFields.js','fragmentFields.js','deviceTreeDraft.js','studioMap.js','studioView.js','discoveryDiagnostics.js','probeControls.js','setupViews.js','targetPicker.js','buildControls.js','flashPlan.js','flashPanel.js','build_page.js','ideHome.js','threadStudio/model.js','threadStudio/ui.js','threadStudio/draftView.js','threadStudio/evidenceView.js','threadStudio/studio.js','workbench.js']);
+    .map(name=>shared+name).concat(['nativeModules.js','kconfigFields.js','fragmentFields.js','deviceTreeDraft.js','studioMap.js','studioView.js','discoveryDiagnostics.js','probeControls.js','setupViews.js','targetPicker.js','buildControls.js','flashPlan.js','flashPanel.js','buildLaunch.js','build_page.js','ideHome.js','threadStudio/model.js','threadStudio/ui.js','threadStudio/draftView.js','threadStudio/evidenceView.js','threadStudio/studio.js','workbench.js']);
   return template.replace('lang="zh-CN"', `lang="${vscode.env.language.startsWith('zh')?'zh-CN':'en'}" data-path-platform="${process.platform}"`).replace('<title>',`<meta http-equiv="Content-Security-Policy" content="${policy}"><title>`)
     .replace('href="marketplace-icon.png"',`href="${asset('marketplace-icon.png')}"`)
     .replace('href="appearance.css"',`href="${asset(shared+'appearance.css')}"`)
@@ -219,6 +219,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       system:s.setup.system,defaultImage:currentSystem?.main?.name,images:currentSystem?.domains?.map(image=>image.name),
       plan:previewPlan(s.setup.plan), parallelism:s.setup.parallelism, argsText:s.setup.argsText,error:s.setup.error, conflict:s.setup.conflict, canConfigure:s.setup.canConfigure, canBuild:s.setup.canBuild,
       buildVariables:s.buildVariables,devicetree:s.devicetree,configurationFiles:s.configurationFiles,
+      launch:page === 'build' && s.folder ? provider.launch_profile(s.folder) : undefined,
       readiness:s.setup.readiness,missingModules:s.setup.missingModules||[],lastFailure:s.lastFailure,
       busy:running.has(s.build?.toString()),flash:s.flash,flashLoaded:s.flashLoaded,
       hostPrograms:environmentConfig.programs,
@@ -443,7 +444,10 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       if(uri)return vscode.commands.executeCommand('vscode.openFolder',uri);
       return;
     }
-    if (m.action==='launch') return provider.launch();
+    if (m.action === 'launch' || m.action === 'selectLaunch') {
+      if (page !== 'build' || !s.folder || !vscode.workspace.isTrusted || running.has(s.build?.toString())) return;
+      return services.dispatch(m.action === 'launch' ? 'debug' : m.action, m.id, s.folder.uri.toString());
+    }
     if(m.action==='studioOpen'||m.action==='studioNew'){
       if(page!=='configuration'||!s.folder)return;
       const view=panel;
@@ -659,6 +663,11 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     get detached() { return configurationWindow.detached; },
     get originColumn() { return configurationWindow.homeGroup?.viewColumn; },
     postThread:patch => panel?.webview.postMessage({threadPatch:patch,threadScope:threadHost.scope}),
+    update_launch(folder, id) {
+      if (page === 'build' && snapshot?.folder?.uri.toString() === folder) {
+        return panel?.webview.postMessage({selectedLaunch:id, version:generation});
+      }
+    },
     threadCurrent:scope => page === 'threads' && panel && snapshot && studio_scope(snapshot) === scope &&
       snapshot.folder?.uri.toString() === provider.folder()?.uri.toString(),
     rescan() { resetDiscovery(provider.folder()); },
@@ -714,6 +723,11 @@ function registerWorkbench(context, provider) {
     folder:() => provider.folder()?.uri.toString() || '', selectFolder:id => provider.selectWorkspace(id),
     open, run:action => (editors.main || editors.configuration).run(action), execute, openSource:id => sources.browse(id), openSourceFile:(id,folder) => sources.open(id,folder),
     debug:(id,folder) => provider.launchWorkspace(id,folder),
+    async selectLaunch(id,folder) {
+      const selected = await provider.select_launch(id,folder);
+      if (!selected) return;
+      await Promise.all([sidebar.refresh(), ...editors.each(editor => editor.update_launch(folder,selected))]);
+    },
     openRow:(id,folder) => ide.open_row(id,folder)
   });
   const sidebar = create_ide_sidebar(vscode,context,{read:ide.read,dispatch:commands,onVisible:() => open('home')});

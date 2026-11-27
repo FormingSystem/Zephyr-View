@@ -68,9 +68,11 @@ function create_ide_context(vscode, context, provider, options) {
     const method = options.method(folder,data.westDefault);
     const evaluated = data.evaluatedMethod === method;
     const canBuild = evaluated ? setup.canBuild : undefined;
+    const launch = provider.launch_profile(folder);
     return {...model, app:data.app, board:setup.board || '', buildDir:data.buildDir,
       method, canBuild, canConfigure:evaluated ? setup.canConfigure : undefined,
-      state:target_state(vscode,data.snapshot,busy,canBuild), busy, rows:data.rows, launches:data.launches};
+      state:target_state(vscode,data.snapshot,busy,canBuild), busy, rows:data.rows,
+      launches:launch.choices, selectedLaunch:launch.selected};
   }
 
   async function open_row(id, folder) {

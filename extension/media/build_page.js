@@ -5,21 +5,8 @@ const target_compiler = new compiler_selection(
   (scope,action) => host.postMessage({action,scope,version:live?.version})
 );
 
-/** Render host-derived inputs, files and commands for the selected Zephyr target. */
-function build_target_fields(state) {
-  const disabled = state.busy || !state.folder || !state.trusted;
-  const field = (kind, label, value) => build_target_row(kind, label, value, build_path_label(value, state.folder),
-    {search:'target:search:'+kind, browse:'target:browse:'+kind, path:'target:path:'+kind}, disabled);
-  const rows = [
-    field('app', tr('应用目录 · -S', 'Application · -S'), state.app),
-    field('board', tr('开发板与 CPU', 'Board and CPU'), state.projectBoard ?
-      [tr('工程设置','Project settings'),state.board].filter(Boolean).join(' · ') : state.board),
-    board_root_details(state),
-    target_compiler.render(state),
-    configuration_input_rows(state, ['dts','kconfig','overlay']) || boardDevicetreeRow(state.board, state.devicetree),
-    field('build', tr('构建目录 · -B', 'Build directory · -B'), state.build)
-  ];
-  return targetFields(rows.join(''));
+function build_target_routes(kind) {
+  return {search:'target:search:'+kind, browse:'target:browse:'+kind, path:'target:path:'+kind};
 }
 
 function build_typical_action(state) {
@@ -38,7 +25,7 @@ function build_workflow(state) {
   const button = (label, action) => b(label, 'build-run:'+action, next === action ? 'primary' : '', '', state.busy);
   const actions = button(tr('配置', 'Configure'), 'configure')+button(tr('构建', 'Build'), 'build')+
     b(tr('配置 Kconfig', 'Configure Kconfig'), 'build-open:kconfig', 'plain', '', !state.folder)+
-    b(tr('启动调试…', 'Start debugging…'), 'build-open:debug', 'plain', '', state.busy || !state.trusted || !state.folder);
+    build_launch_controls(state);
   const status = state.busy ? tr('任务运行中', 'Task running') :
     [build_status(state, 'configure'), build_status(state, 'build')].join(' · ');
   return build_action_bar(actions, status);
@@ -95,14 +82,17 @@ class build_page {
     const app = state.app?.split(/[\\/]/).filter(Boolean).pop() || tr('构建', 'Build');
     const action = view.action && build_prerequisites(state, view.action).length ? view.action : 'build';
     const readiness = build_problem_details(state, action);
-    const target = build_method_field(state)+build_target_fields(state)+sysbuild_field(state)+parallel_field(state)+build_workflow(state)+
+    const workflow = build_workflow(state)+
       '<div class="build-feedback" aria-live="polite">'+readiness+build_last_failure(state)+'</div>';
-    parent.innerHTML = build_section_layout(app, target, flashPanel.render(state)+build_arguments(state)+build_variables(state.buildVariables)+
+    const options = build_target_options(state, target_compiler.render(state));
+    parent.innerHTML = build_section_layout(app, build_target_form(state, build_target_routes, workflow),
+      options+flashPanel.render(state)+build_arguments(state)+build_variables(state.buildVariables)+
       build_files(state)+build_command_preview(state));
     this.root = parent.querySelector('[data-build-view]');
-    bind_parallel_field(this.root,state,value => send('parallelJobs',value));
+    bind_parallel_field(this.root,state,value => send('parallelJobs',value),view.customJobs);
     this.root.onclick = event => this.click(event);
     this.root.onchange = event => {
+      if (event.target.id === 'build-launch-choice') return send('selectLaunch',event.target.value);
       if (event.target.dataset.flash) return flashPanel.change(this.root,event.target,state.busy);
       if (event.target.name === 'build-method' && event.target.checked) send('method', event.target.value);
       if (event.target.name === 'sysbuild') send('sysbuild',event.target.checked);
@@ -135,7 +125,7 @@ class build_page {
     if (group==='flash') return flashPanel.action(key);
     if (group === 'build-run') return this.attempt(key);
     if (group === 'build-fix') return build_recovery(key, this.root);
-    if (group === 'build-open') return key === 'kconfig' ? studioView.showKconfig() : send('launch');
+    if (group === 'build-open') return key === 'kconfig' ? studioView.showKconfig() : start_build_debug(this.root, this.state);
     if (group === 'build-file') return send('file', Number(key));
     if (group === 'build-apply') send('arguments', this.root.querySelector('#build-arguments').value);
   }

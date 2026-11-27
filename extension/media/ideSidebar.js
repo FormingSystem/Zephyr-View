@@ -66,12 +66,23 @@
   function set_launches(next) {
     const launches = next.launches || [];
     const field = by_id('launch');
-    const signature = JSON.stringify([next.folder, launches]);
+    const signature = JSON.stringify([next.folder, launches, next.selectedLaunch]);
     by_id('launch-field').hidden = launches.length < 2;
     if (signature === launches_signature) return;
-    const saved = vscode.getState()?.launchByFolder?.[next.folder];
     field.replaceChildren(...launches.map(item => new Option(item.label, item.id)));
-    if (launches.some(item => item.id === saved)) field.value = saved;
+    const state = vscode.getState();
+    const legacy = state?.launchByFolder?.[next.folder];
+    if (next.selectedLaunch) {
+      field.value = next.selectedLaunch;
+      if (legacy) {
+        const remaining = {...state.launchByFolder};
+        delete remaining[next.folder];
+        vscode.setState({...state, launchByFolder:remaining});
+      }
+    } else if (launches.some(item => item.id === legacy)) {
+      field.value = legacy;
+      send('selectLaunch', legacy);
+    }
     launches_signature = signature;
   }
 
@@ -108,9 +119,7 @@
     send(action, action === 'debug' ? by_id('launch').value : button.dataset.id);
   });
   by_id('launch').addEventListener('change', event => {
-    const state = vscode.getState();
-    const launchByFolder = { ...state?.launchByFolder, [snapshot.folder]: event.target.value };
-    vscode.setState({ ...state, launchByFolder });
+    send('selectLaunch', event.target.value);
   });
   by_id('folder').addEventListener('change', event => {
     const selected = event.target.value;

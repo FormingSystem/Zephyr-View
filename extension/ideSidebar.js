@@ -98,6 +98,7 @@ function permitted(message, snapshot) {
   if (message.action === 'openFolder') return !snapshot.folder;
   if (message.action === 'selectFolder') return snapshot.folders.some(folder => folder.id === message.id);
   if (!snapshot.folder) return false;
+  if (message.action === 'selectLaunch') return snapshot.launches?.some(item => item.id === message.id);
   if (message.action === 'openRow') {
     return typeof message.id === 'string' && snapshot.rows?.some(row => row.action && row.id === message.id);
   }

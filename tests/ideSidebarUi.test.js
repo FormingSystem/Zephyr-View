@@ -48,16 +48,28 @@ function exercise() {
     }
     check(element('launch-field').hidden && messages.at(-1).id === '', 'no launch picker without configurations');
     const launches = [{id:'north',label:'Probe A'},{id:'south',label:'Probe B'}];
+    const oldFolder = 'file:///legacy';
+    deliver({ ...project, folder:oldFolder, launches });
+    check(messages.at(-1).action === 'selectLaunch' && messages.at(-1).id === 'south', 'migrate previous sidebar choice');
+    deliver({ ...project, folder:oldFolder, launches, selectedLaunch:'south' });
+    const migrated = messages.length;
+    deliver({ ...project, folder:oldFolder, launches });
+    check(messages.length === migrated && element('launch').value === 'north', 'removed host selection cannot revive a migrated preference');
+    deliver({ ...project, folder:'file:///unvisited', launches });
+    check(messages.length === migrated+1 && messages.at(-1).id === 'south', 'each folder migrates independently');
     deliver({ ...project, launches });
     check(!element('launch-field').hidden && element('launch').value === 'north', 'multiple debug configurations inline');
     element('launch').value = 'south';
     element('launch').dispatchEvent(new Event('change', { bubbles: true }));
+    check(messages.at(-1).action === 'selectLaunch' && messages.at(-1).id === 'south', 'share choice with the build page');
     button('debug').click();
     check(messages.at(-1).id === 'south', 'start chosen launch configuration');
     deliver({ ...project, folder:'file:///beta', launches });
     check(element('launch').value === 'north', 'launch selection belongs to its workspace');
-    deliver({ ...project, launches });
-    check(element('launch').value === 'south', 'restore selection on returning to workspace');
+    deliver({ ...project, launches, selectedLaunch:'south' });
+    check(element('launch').value === 'south', 'restore host selection on returning to workspace');
+    deliver({ ...project, launches, selectedLaunch:'north' });
+    check(element('launch').value === 'north', 'apply build page choice without changing workspace');
     deliver({ ...project, launches: launches.slice(0, 1) });
     button('debug').click();
     check(element('launch-field').hidden && messages.at(-1).id === 'north', 'use the single configuration automatically');
@@ -94,7 +106,7 @@ function fixture(language, dark) {
   const webview = { asWebviewUri: file => pathToFileURL(file).href, cspSource: 'file:' };
   const html = sidebar_html(webview, vscode, root);
   const nonce = html.match(/script nonce="([^"]+)"/)[1];
-  const before = `<script nonce="${nonce}">let state = {};
+  const before = `<script nonce="${nonce}">let state = {launchByFolder:{'file:///legacy':'south','file:///unvisited':'south'}};
     window.actions = []; window.acquireVsCodeApi = () => ({
       postMessage: m => actions.push(m), getState: () => state, setState: s => state = s
     });</script>`;

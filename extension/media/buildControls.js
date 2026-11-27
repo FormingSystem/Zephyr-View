@@ -48,22 +48,27 @@ function build_recovery(key, root) {
   if (key==='systemSource') return send('environment','ZEPHYR_BASE');
   if (key.startsWith('files-')) {
     const row = root.querySelector('[data-file-group="'+key.slice(6)+'"]');
-    return (row?.querySelector('[data-input-action="list"]:enabled') || row?.querySelector('[data-input-action="browse"]'))?.click();
+    const choice = row?.querySelector('[data-input-action="list"]:enabled') || row?.querySelector('[data-input-action="browse"]:enabled');
+    return reveal_build_control(choice)?.click();
   }
-  if (key === 'parallelJobs') return root.querySelector('#build-parallel-jobs')?.focus();
+  if (key === 'parallelJobs') return reveal_build_control(root.querySelector('#build-parallel-jobs'));
   const targets = {application:'search:app', board:'search:board', directory:'browse:build',compilerDirectory:'browse:build',sourceCheckout:'browse:build'};
-  if (targets[key]) return root.querySelector('[data-act="target:'+targets[key]+'"]')?.click();
-  if (key === 'arguments') {
-    const input = root.querySelector('#build-arguments');
-    input.closest('details').open = true;
-    input.focus();
-    return;
-  }
+  if (targets[key]) return reveal_build_control(root.querySelector('[data-act="target:'+targets[key]+'"]'))?.click();
+  if (key === 'arguments') return reveal_build_control(root.querySelector('#build-arguments'));
   if (key === 'cmake' || key === 'west') return send('environment', key);
   if (key === 'ninja' || key === 'modules') return send('page', key === 'ninja' ? 'workspace' : 'modules');
   const route = {folder:'folder', workspace:'folder', trust:'manageTrust', manifest:'westConfig',
     configureFirst:'configure', configureFailed:'configure', reconfigure:'configure', terminal:'showTerminal'};
   if (route[key]) send(route[key]);
+}
+
+function reveal_build_control(control) {
+  if (!control || control.disabled) return;
+  for (let section = control.closest('details'); section; section = section.parentElement?.closest('details')) {
+    section.open = true;
+  }
+  control.focus();
+  return control;
 }
 
 if (typeof module !== 'undefined') module.exports = {build_prerequisites};

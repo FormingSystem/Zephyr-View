@@ -170,13 +170,20 @@ test('IDE debugging uses scoped inline launch options and opens native setup for
   config.configurations.push({type:'cppdbg',request:'attach',name:'M0'});
   config.configurations.push({type:'cppdbg',request:'launch',name:'Hidden',presentation:{hidden:true}});
   config.compounds.push({name:'Both cores',configurations:['M0','M4']});
-  assert.deepEqual((await target.ideTarget(a)).launches.map(option=>option.id),['M4','M0','Both cores']);
+  assert.deepEqual(target.launch_profile(a).choices.map(option=>option.id),['M4','M0','Both cores']);
+  assert.equal(await target.select_launch('M0',b.uri.toString()),undefined);
+  assert.equal(await target.select_launch('Hidden',folder),undefined);
+  assert.equal(await target.select_launch('Both cores',folder),'Both cores');
+  assert.equal(target.launch_profile(a).selected,'Both cores');
+  assert.equal(target.launch_profile(b).selected,undefined);
   await target.launchWorkspace('',folder);
   await target.launchWorkspace('Hidden',folder);
   await target.launchWorkspace('M0',b.uri.toString());
   assert.equal(launches.length,1);
   await target.launchWorkspace('Both cores',folder);
   assert.deepEqual(launches[1],['A','Both cores']);
+  config.compounds.length = 0;
+  assert.equal(target.launch_profile(a).selected,undefined);
 });
 
 test('the directory prompt displays forward slashes and accepts the native path as well as its displayed value',async t=>{
