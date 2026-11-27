@@ -18,9 +18,9 @@
 
 ## 自由布局画布
 
-在 **UML 建模 → 自由布局画布（UMLet）** 选择新建或打开。新建时在保存对话框选一个未使用的 `.uxf` 文件名，即得到空白画布。双击右侧面板中的图元将其加入画布，在属性区改名或填写成员，拖动图元调整布局，按系统保存快捷键写回原文件。需要复用已有布局时选择“打开画布”。系统缺少 UMLet 时，可以从提示进入扩展详情页。
+在 **UML 建模** 表单选择 **UMLet**，浏览存放目录并确认 `.uxf` 文件名后创建。在右侧图元库双击一个图元，将它拖到合适的位置，在属性区填写名称和成员。保存后可用表单上的打开按钮选回原 `.uxf` 继续编辑。缺少 UMLet 时可从提示进入扩展详情。
 
-适配器通过 `vscode.openWith` 指定上游注册的 `uxfCustoms.umletEditor`。UMLet 自己也提供 `umlet.createNewDiagram`，本扩展使用保存对话框以支持命名和选目录。UXF 保存图元、属性与坐标；PlantUML 草图单独保存为 `.puml`，两条路径各自使用对应的编辑器。[官方编辑器注册及命令](https://github.com/umlet/umlet/blob/master/umlet-vscode/package.json) · [空文件与图元操作](https://github.com/umlet/umlet/blob/master/umlet-vscode/README.md)
+适配器使用 `vscode.openWith` 在 `uxfCustoms.umletEditor` 中打开画布。UXF 保存图元、属性与坐标。PlantUML 草图保存为 `.puml`，使用文本编辑器和预览。两者共用建模表单的目录、命名与文件选择控件。[编辑器注册及命令](https://github.com/umlet/umlet/blob/master/umlet-vscode/package.json) · [空文件与图元操作](https://github.com/umlet/umlet/blob/master/umlet-vscode/README.md)
 
 ## 十四种图该何时选
 
@@ -45,7 +45,7 @@
 
 ## 预览、离线与许可
 
-1. **创建与编辑。** 在图种列表中按名称或用途搜索，选择图种和保存位置，使用尚未占用的文件名创建图稿。需要接着画时，从同一列表打开已有的 `.puml` 或 `.plantuml`。取消保存即返回。普通文本编辑和保存无需 Java、Graphviz 或网络。
+1. **创建与编辑。** 点击图种并检查表单中的默认目录和文件名即可创建。浏览目录可调用系统选择器，也可输入工作区相对路径或绝对路径。打开按钮支持 `.puml`、`.plantuml` 和 `.uxf`。在目录选择器中取消会保留原值。普通 PlantUML 文本编辑和保存可以离线完成。
 2. **可选预览。** 在受信任的工作区，用户发起预览时，将目标图稿置于活动编辑器。插件清单声明语言 ID `plantuml`、后缀 `.puml` 和命令 `plantuml.preview`。插件还提供 `plantuml.exportCurrent`，在其自身界面可将当前图导出。插件不可用时，保留编辑中的文本。[插件命令与语言注册](https://github.com/qjebbs/vscode-plantuml/blob/master/package.json)
 3. **离线部署。** 希望全程本地渲染时，在 PlantUML 插件中显式选择 `plantuml.render = Local`，准备 Java 和本地 JAR。类图等布局会用到 Graphviz 的 `dot`；顺序图可用于先验证 Java 路径。Windows 发行包可能已提供所需的 JAR 和 Graphviz，先试实际图种，再补缺项。示例使用随包文本，不引用网络资源。[本地渲染设置](https://github.com/qjebbs/vscode-plantuml#requirements-for-local-render) · [Graphviz 所需图种与自检](https://plantuml.com/graphviz-dot)
 4. **服务器渲染。** `PlantUMLServer` 将图稿发往 `plantuml.server` 对应的服务，内容可能包括展开的 include。即使 GET 请求中的图稿已压缩编码，接收方仍然能恢复原文。用户主动选择预览，扩展沿用插件配置；已选服务器渲染时，先确认是否发送图稿。涉及未公开的接口或芯片名称时，选择本地渲染或团队认可的服务器。[服务器渲染](https://github.com/qjebbs/vscode-plantuml#about-render) · [文本编码](https://plantuml.com/text-encoding)
@@ -53,7 +53,7 @@
 
 ## 验收方法
 
-- **创建与保存。** 在未装提供方的 VS Code 中逐一创建十四种草图，修改一个元素或一条消息，保存为 `.puml` 后重开，核对修改仍在。取消保存后检查磁盘，重复创建后检查第一份草图。
+- **创建与保存。** 从侧栏和工作室进入同一工作区的建模表单，使用鼠标选择模板、浏览目录并用建议名称创建。测试相对路径、绝对路径、重名重试，以及取消浏览后草稿和已有文件仍然完整。打开刚创建的文件核对格式与内容。
 - **记法。** 离线渲染十四份样例并检查图中实际文本和方向。检查通信图的编号、组合结构的内外层级、剖面图的构造型和交互概览的分支。成功产生图片只验证语法，还要核对图意。
 - **提供方。** 打开两个不同的图稿，从其中一份启动预览，确认预览采用的是它。分别核对提供方缺失、运行时缺失和正常预览时的编辑与恢复路径。
 - **工作室。** 在独立窗口和窄编辑组中检查图种名称及有限记法提示，键盘可完成选择。已有源码类图的点击定位与导出仍可单独使用。

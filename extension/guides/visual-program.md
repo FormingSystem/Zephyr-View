@@ -16,13 +16,13 @@
 
 ## 为线程交互建立 UML 模型
 
-从 Zephyr View 左栏或工作室的 **工具 → UML 建模…** 打开图种列表。输入“时序”或 `sequence`，选择时序图并保存为 `.puml`。将模板里的参与者改为自己的线程，将箭头上的消息改为工程使用的 API。点击编辑器右上角的预览图标，对照图的方向和调用顺序。再次进入 **UML 建模… → 打开已有图…** 可继续编辑。
+从 Zephyr View 左栏或工作室的 **工具 → UML 建模…** 打开建模表单。在交互图中点击时序图，保留默认文件名，点目录旁的浏览按钮选一个文件夹，然后创建。目录也可填写工作区相对路径或绝对路径，搜索框可按“时序”或 `sequence` 过滤模板。勾选创建后预览，可在图文件旁查看渲染结果。将参与者改为工程的线程，把箭头标签改成实际的 C/C++ 调用。用表单上的打开按钮可继续编辑已有图。
 
 ![从工作室新建并预览线程交互时序图](media/uml-modeling.gif)
 
-[图种选择器](media/uml-modeling-chooser.png) · [查看时序图与并排源码](media/uml-modeling-sequence.png)
+[UML 建模表单](media/uml-modeling-chooser.png) · [查看时序图与并排源码](media/uml-modeling-sequence.png)
 
-要用鼠标摆放图元，选 **自由布局画布（UMLet）…**。安装 UMLet 后新建或打开 `.uxf`，在画布上排列图元、连接端点，保存即可保留布局。从右上方的图元库双击一个类添加到图中，拖动它调整位置，右下方的属性框可编辑类名及成员。`.puml` 与 `.uxf` 各自保存，可一同纳入版本管理。[查看拖放画布](media/uml-free-layout.png)
+要用鼠标摆放图元，在同一表单选择 **UMLet**，核对目录和 `.uxf` 文件名后创建。打开已有的 `.uxf` 也会进入图形编辑器。双击右侧图元库中的类，将其拖到所需位置，在属性区编辑名称和成员，保存即可保留布局。[查看拖放画布](media/uml-free-layout.png)
 
 列表提供 14 种起图模板。需要表达一条消息何时发生可选时序图，描述线程等候、运行和故障恢复可选状态机，比较信号随时间的变化可选时间图。首次预览可从提示打开 PlantUML 扩展详情。离线渲染使用 `plantuml.render = Local`，准备好 Java 和所需的 Graphviz。如果终端能找到的 Java 与预期不同，可在 VS Code 的 **PlantUML: Java** 设置中选择对应的 `java` 可执行文件。模板和编辑功能随 Zephyr View 安装。[PlantUML 插件说明](https://github.com/qjebbs/vscode-plantuml)
 

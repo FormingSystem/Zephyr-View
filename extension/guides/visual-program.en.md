@@ -16,13 +16,13 @@ Select an entry point, thread, function or kernel object in the library on the l
 
 ## Model thread interactions with UML
 
-Open **Tools → UML modeling…** in the studio or choose the modeling entry in the Zephyr View sidebar. Search for `sequence`, choose the sequence diagram and save it as a `.puml` file. Rename the participants to match your threads and replace the arrow labels with your project's API calls. Open the preview from the editor toolbar to check direction and order. Reopen your work through **UML modeling… → Open existing diagram…**.
+Open **Tools → UML modeling…** in the studio or use the entry in the Zephyr View sidebar. In the form, click the sequence template under Interactions, keep its suggested filename, browse for a folder and create the diagram. The folder field also accepts a workspace-relative or absolute path. To narrow the catalog, search for `sequence`. Select preview on creation to show the rendered diagram alongside the file. Rename the participants to match your threads and label the arrows with actual C/C++ calls. Use the form’s open button to resume an existing diagram.
 
 ![Creating and previewing a thread interaction diagram in Programming Studio](media/uml-modeling.gif)
 
-[Diagram picker](media/uml-modeling-chooser.png) · [Sequence diagram beside its source](media/uml-modeling-sequence.png)
+[UML modeling form](media/uml-modeling-chooser.png) · [Sequence diagram beside its source](media/uml-modeling-sequence.png)
 
-For drag-and-drop editing, select **Free-layout canvas (UMLet)…**. With UMLet installed, create or open a `.uxf` file, arrange shapes, connect their endpoints and save the layout. Double-click a class in the upper-right palette to add it, drag it into position, and edit its name and members in the properties pane below. Both `.puml` and `.uxf` files can be tracked in Git. [View the canvas](media/uml-free-layout.png)
+For drag-and-drop editing, select **UMLet** in the same form, review the folder and `.uxf` filename and create the canvas. Opening an existing `.uxf` also launches the graphical editor. Double-click a class in the palette, drag it into position, edit its name and members in Properties and save the layout. [View the canvas](media/uml-free-layout.png)
 
 The picker offers 14 starting templates. Use a sequence diagram for message order, a state machine for waiting and recovery, or a timing diagram to compare signals over time. The preview action offers the PlantUML extension when it is missing. For offline rendering select `Local` for `plantuml.render` and provide Java and the required Graphviz tools. If the Java runtime you want is outside your terminal’s search path, set **PlantUML: Java** in VS Code to the path of that Java executable. Templates and text editing ship with Zephyr View. [PlantUML extension](https://github.com/qjebbs/vscode-plantuml)
 

@@ -7,6 +7,12 @@
 
 [Native pickers, manual paths and workspace discovery](review/local-selection.en.md)
 
+## Interaction rules for visual forms
+
+Keep choices, current values and the action button on the page that owns the operation. Make known choices clickable and use search to narrow them. Directory fields offer a system browser and accept paths relative to the workspace or absolute paths. Opening an existing file uses the system file dialog. Keep the draft on cancellation, a name conflict or an invalid directory and report the issue in place.
+
+Enter from both the sidebar and the studio, complete a mouse-only creation, then check keyboard access, cancellation and retry. In UML 0.5.34 both entries opened a top Quick Pick. The previous test returned a predetermined answer from a mock picker, so it missed what users actually experienced. Review the entry point, the visible form and the resulting file together. [UML modeling review and acceptance](review/uml-modeling.en.md)
+
 ## Configuration graph interactions
 
 The application is the root. Branches show containment, such as Kconfig menus containing symbols or devicetree buses containing peripherals. Double-click a node to see its effective value, available choices and destination file in place. Application file changes first enter a draft. Save the current file's draft as a copy or review the diff and write back to the project. Drag empty canvas space to pan. Ctrl + wheel zooms at the pointer, with equivalent keyboard and button controls. Show known inputs before first configuration. Add the Zephyr-generated menu and hardware hierarchy after successful configuration. [Implementation and acceptance](review/configuration-modules.en.md)
