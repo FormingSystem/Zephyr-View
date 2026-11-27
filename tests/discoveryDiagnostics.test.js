@@ -47,7 +47,18 @@ function exercisePicker() {
   }
   const filename='C:/Worktrees/Current checkout/boards/vendor/board with spaces/board.yml';
   const issued=[{kind:'boardFile',path:filename,message:'Invalid SoC reference: <board>'}];
+  function keyboard(field,key) {
+    field.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+  }
+  function searchFor(value) {
+    const input=get('.picker-bar input');
+    input.focus();
+    input.value=value;
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    return input;
+  }
   try {
+    window.live={folder:'C:/workspace/zephyr'};
     get('main').innerHTML=targetFields(targetField('board',cn?'开发板与 CPU':'Board and CPU','',''));
     const first=opened();
     receive(first,['kit/cpuapp'],issued);
@@ -75,7 +86,19 @@ function exercisePicker() {
     click(buttonWith(cn?'使用此 BOARD':'Use this BOARD'));
     check(messages.at(-1).action==='targetBoard' && messages.at(-1).id.value===field.value,'manual target lost');
 
-    window.live={folder:'C:/workspace/zephyr'};
+    live.board='dual@1.0/soc/cpuapp';
+    const boards=['kit_cpu','kit','dual/soc/cpuapp','dual@1.0/soc/cpunet',live.board];
+    receive(opened(),boards);
+    const selected=get('.picker-results [aria-current=true]');
+    check(selected?.title===live.board && selected===get('.picker-results button'),'effective board is not marked first');
+    keyboard(get('.picker-bar input'),'Enter');
+    check(document.activeElement===selected && messages.at(-1).action==='targetList','empty search changed board');
+    keyboard(searchFor('kit'),'Enter');
+    check(messages.at(-1).id.value==='kit','exact legacy board lost to fuzzy result');
+    receive(opened(),boards);
+    keyboard(searchFor('net dual 1.0'),'Enter');
+    check(messages.at(-1).id.value==='dual@1.0/soc/cpunet','qualified multicore revision lost');
+
     const current=cn?'当前目录':'Current directory';
     for(const [kind,value] of [['app','.'],['build',live.folder]]) {
       get('main').innerHTML=targetFields(targetField(kind,kind,value,value));
@@ -91,6 +114,17 @@ function exercisePicker() {
       click(result);
       check(messages.at(-1).action==='targetSelect' && messages.at(-1).id.value===value,'directory value changed during selection');
     }
+    live.app=live.folder+'/samples/hello_world';
+    get('main').innerHTML=targetFields(targetField('app','Application',live.app,live.app));
+    click(get('[data-act="target:search:app"]'));
+    const sibling=live.folder+'/tests/hello_world';
+    receive(messages.at(-1).id.request,[sibling,live.app]);
+    check(get('.picker-results [aria-current=true] small')?.textContent==='samples/hello_world','current application path unclear');
+    keyboard(searchFor('hello tests'),'ArrowDown');
+    const chosen=document.activeElement;
+    check(chosen.title===sibling && chosen.querySelector('small').textContent==='tests/hello_world','wrong same-name directory');
+    click(chosen);
+    check(messages.at(-1).id.value===sibling,'display label replaced actual application path');
     parent.postMessage({lang:document.documentElement.lang,width:innerWidth,ok:true},'*');
   } catch(error) {
     parent.postMessage({lang:document.documentElement.lang,width:innerWidth,error:error.message},'*');

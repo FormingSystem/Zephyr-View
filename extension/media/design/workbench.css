@@ -135,6 +135,8 @@ header nav button {padding-inline:clamp(5px,.8vw,16px)}
 .picker-results {display:grid;max-height:14rem;overflow-y:auto;margin:4px 0}
 .picker-results button {display:block;text-align:start;overflow-wrap:anywhere;white-space:normal}
 .picker-results small {display:block;color:var(--muted)}
+.picker-results [aria-current=true] {background:var(--accent2);border-color:var(--accent)}
+.picker-current {display:inline-block;margin-inline-start:.6em;color:var(--accent);font-size:.85em}
 
 .stage #map {
   width:calc(clamp(28em,100%,var(--map-width,108vh)) * var(--map-zoom));

@@ -151,6 +151,62 @@ function applySetup() {
   $('#dialog').close();commitDemo();notify(model.env.report);
 }
 
+function selectedDirectory(path, selected, root) {
+  if (!selected) return false;
+  const currentPath = value => value === '.' || value === './';
+  if (currentPath(path)) return currentPath(ZephyrPathDisplay.relative(selected, root));
+  return ZephyrPathDisplay.relative(path, currentPath(selected) ? root : selected) === '.';
+}
+
+function targetChoice(value, kind, root, selected) {
+  const board = kind === 'board';
+  const path = board ? value : ZephyrPathDisplay.path(value);
+  const directory = board ? undefined : ZephyrPathDisplay.directory(path, root);
+  const label = directory === path ? path.split('/').filter(Boolean).pop() || path : directory || value;
+  const detail = directory === path ? ZephyrPathDisplay.relative(path, root) : path;
+  const current = board ? value === selected : selectedDirectory(path, selected, root);
+  return {value, path, label, current, detail:!board && detail !== label && detail !== '.' && detail !== './' ? detail : '',
+    name:label.toLowerCase(), searchable:path.toLowerCase().replaceAll('\\','/')};
+}
+
+/** Rank exact paths and names ahead of partial or fuzzy matches. Keep catalog order within a rank. */
+function matchingTargets(choices, query) {
+  const term = query.trim().toLowerCase().replaceAll('\\','/');
+  const words = term.split(/\s+/);
+  const ranks = [[], [], [], [], []];
+  for (const choice of choices) {
+    const {name, searchable} = choice;
+    if (!term) ranks[choice.current ? 0 : 1].push(choice);
+    else if (searchable === term || name === term) ranks[0].push(choice);
+    else if (name.startsWith(term)) ranks[1].push(choice);
+    else if (searchable.includes(term) || name.includes(term)) ranks[2].push(choice);
+    else if (words.every(word => searchable.includes(word) || name.includes(word))) ranks[3].push(choice);
+    else if (words.every(word => fuzzy(searchable, word) || fuzzy(name, word))) ranks[4].push(choice);
+  }
+  return ranks.flat();
+}
+
+function targetChoiceButton(choice, select) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.title = choice.path;
+  button.textContent = choice.label;
+  if (choice.current) {
+    button.setAttribute('aria-current', 'true');
+    const marker = document.createElement('span');
+    marker.className = 'picker-current';
+    marker.textContent = tr('当前', 'Current');
+    button.append(marker);
+  }
+  if (choice.detail) {
+    const detail = document.createElement('small');
+    detail.textContent = choice.detail;
+    button.append(detail);
+  }
+  button.onclick = () => select(choice.value);
+  return button;
+}
+
 function createTargetPicker(adapter){
   let serial=0,open;
   function close(focus=false){
@@ -160,25 +216,17 @@ function createTargetPicker(adapter){
     open=undefined;
   }
   function update(){
-    const {term,list,status,items,error,kind}=open;
+    const {term,list,status,choices,error,kind}=open;
     if(open.customBoard){
       const name=term.value.trim();
       open.customBoard.disabled=!name;
     }
-    if(!items){status.textContent=error||tr('正在发现候选项…','Discovering choices…');return;}
-    const display=value=>kind==='board'?value:ZephyrPathDisplay.path(value);
-    const caption=value=>kind==='board'?value:ZephyrPathDisplay.directory(value,open.root);
-    const q=display(term.value.trim()).toLowerCase();
-    const matches=items.filter(v=>fuzzy(display(v).toLowerCase(),q) || fuzzy(caption(v).toLowerCase(),q));
+    if(!choices){status.textContent=error||tr('正在发现候选项…','Discovering choices…');return;}
+    const matches=matchingTargets(choices,term.value);
     status.textContent=matches.length?tr('匹配 ','Matches · ')+matches.length:tr('没有匹配项','No matches');
     const displayed=matches.slice(0,open.limit);
-    list.replaceChildren(...displayed.map(v=>{
-      const path=display(v),label=caption(v);
-      const b=document.createElement('button');b.type='button';b.title=path;
-      b.textContent=kind==='board'||label!==path?label:path.split('/').pop()||path;
-      if(kind!=='board' && path!=='.' && path!=='./'){const small=document.createElement('small');small.textContent=path;b.append(small);}
-      b.onclick=()=>{close(true);adapter.select(kind,v);};return b;
-    }));
+    const select=value=>{close(true);adapter.select(kind,value);};
+    list.replaceChildren(...displayed.map(choice=>targetChoiceButton(choice,select)));
     open.more.hidden=matches.length<=displayed.length;
     if(!open.more.hidden)status.textContent+=' · '+tr('已显示 ','Showing ')+displayed.length;
     if(open.restored){
@@ -199,6 +247,7 @@ function createTargetPicker(adapter){
     const anchor=button.closest('.target-field,.studio-target,.row')||button;
     anchor.after(box);button.setAttribute('aria-expanded','true');
     open={request,box,button,kind,root:kind!=='board' && adapter.directoryRoot?.(),term:box.querySelector('input'),status:box.querySelector('[role=status]'),list:box.querySelector('.picker-results')};
+    open.selected=adapter.current?.(kind) ?? anchor.querySelector('code[title]')?.title;
     open.limit=100;open.more=document.createElement('button');open.more.type='button';open.more.hidden=true;
     open.more.textContent=tr('显示更多','Show more');
     open.more.onclick=()=>{
@@ -237,13 +286,18 @@ function createTargetPicker(adapter){
       const idx=nodes.indexOf(document.activeElement);
       if(idx<0)return;
       if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();nodes[Math.max(0,Math.min(nodes.length-1,idx+(e.key==='ArrowDown'?1:-1)))].focus();}
-      if(e.key==='Enter'&&idx===0){e.preventDefault();nodes[1]?.click();}
+      if(e.key==='Enter'&&idx===0){
+        e.preventDefault();
+        if(open.term.value.trim())open.list.firstElementChild?.click();
+        else open.list.firstElementChild?.focus();
+      }
     };
     update();open.term.focus();adapter.load(kind,request);
   }
   function results(data){
     if(!open||data?.picker!==open.request)return;
-    open.items=data.items;open.error=data.error;update();
+    open.choices=data.items?.map(value=>targetChoice(value,open.kind,open.root,open.selected));
+    open.error=data.error;update();
     open.box.querySelector('.discovery-diagnostics')?.remove();
     if(adapter.diagnostics && data.diagnostics?.length){
       open.status.insertAdjacentHTML('afterend',adapter.diagnostics(data.diagnostics));

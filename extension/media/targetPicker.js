@@ -1,6 +1,7 @@
 'use strict';
 const targetPicker=createTargetPicker({
   directoryRoot:()=>live?.folder,
+  current:kind=>live?.[kind],
   load:(kind,request)=>send('targetList',{kind,request}),
   select:(kind,value)=>send('targetSelect',{kind,value}),
   boardChoice:value=>send('targetBoard',{kind:'board',value}),
