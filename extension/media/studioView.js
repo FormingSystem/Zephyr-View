@@ -3,6 +3,10 @@ const studioView=(()=>{
   let state,node='kconfig',scope='',selected={},requestedNode,reviewFile;
   const draftsByTarget=new Map((stored().studioDraftsV1||[]).map(([key,entries])=>[key,new Map(entries)]));
   let drafts,saveTimer,restoreView=stored().studioMapView,restoredSelection=stored().studioSelection;
+  const preview = new draft_preview();
+  const pending = new Map(), feedback = new Map();
+  let serial = 0, visible = false;
+  const file_key = file => JSON.stringify([scope,file]);
   const baseName=value=>(value||'—').split(/[\\/]/).pop();
   const files=()=>state.inputs.filter(f=>f.kind===node);
   function preferred(kind){
@@ -14,12 +18,15 @@ const studioView=(()=>{
     toggleWindow:()=>send('studioWindowFullscreen'),
     present:()=>send('studioPresentation',persistDrafts()),
     moveWindow:direction=>send(direction,persistDrafts()),
-    contextChanged:schedulePersist
+    contextChanged:() => {schedulePersist(); update_review();}
   });
   const tree=createStudioMap({state:()=>state,preferred,draft:file=>drafts.get(file),stage:stageText,inspect:selectNode,chooseFile,changed:checkpointEdit});
+  function stored_drafts(){
+    return [...draftsByTarget].filter(([,files])=>files.size).map(([key,files])=>[key,[...files]]);
+  }
   function persistDrafts(){
     clearTimeout(saveTimer);
-    const entries=[...draftsByTarget].filter(([,files])=>files.size).map(([key,files])=>[key,[...files]]);
+    const entries=stored_drafts();
     const snapshot={studioDraftsV1:entries,studioMapView:tree.snapshot(),studioSelection:{scope,node,selected,reviewFile,pane:workspace.pane},
       studioArguments:state?.app ? {app:state.app,text:studioArgumentDrafts.get(state.app)} : undefined};
     persist(snapshot);
@@ -109,24 +116,46 @@ const studioView=(()=>{
     return configurationTreeHeader(baseName(state.app),state.board,state.method,
       workspace.controls());
   }
-  function reviewed(){
-    return state.inputs.find(f=>f.file===reviewFile)||active()||state.inputs[0];
+  function review_files() {
+    const result = [...state.inputs];
+    const known = new Set(result.map(item => item.file));
+    for (const [file, draft] of drafts) {
+      if (!known.has(file)) result.push({file,missing:true,bom:draft.bom});
+    }
+    return result;
   }
+
+  function reviewed(inputs = review_files()) {
+    return inputs.find(f=>f.file===reviewFile)||active()||inputs[0];
+  }
+
+  function update_review() {
+    const panel = $('#studio-changes');
+    if (page === 'configuration' && panel && state && drafts) panel.innerHTML = changes();
+  }
+
   function changes(){
-    const f=reviewed(),d=f&&drafts.get(f.file),stale=Boolean(d&&d.base!==f.base);
-    const status=stale?tr('原文件已变化','Source changed'):d?tr('有未保存的草稿','Unsaved draft'):tr('已同步','No pending edits');
-    const paths=state.inputs.map(item=>'<option value="'+esc(item.file)+'"'+(item===f?' selected':'')+'>'+esc(studioFileLabel(item,state.app))+
-      (drafts.has(item.file)?' •':'')+'</option>').join('');
+    const inputs=review_files(), f=reviewed(inputs), d=f&&drafts.get(f.file);
+    const missing=Boolean(f?.missing || (f?.creating && d?.base != null));
+    const stale=Boolean(d && (missing || d.base!==f.base));
+    const file_status=f && feedback.get(file_key(f.file));
+    const waiting=file_status?.waiting;
+    const status=missing ? tr('源文件已移除，可另存草稿','Source removed. You can save a copy.') :
+      stale ? tr('工程文件已变化，可另存草稿或放弃修改','Source changed. Save a copy or discard this draft.') :
+      d ? tr('有未保存的草稿','Unsaved draft') : tr('已同步','No pending edits');
+    const paths=inputs.map(item=>'<option value="'+esc(item.file)+'"'+(item===f?' selected':'')+'>'+
+      esc(ZephyrPathDisplay.relative(item.file,state.app))+(drafts.has(item.file)?' •':'')+'</option>').join('');
     const include=f&&!f.creating&&f.applied===false?((state.includedInputs||[]).includes(f.file)?
       '<small>'+tr('已加入 · 待重新配置','Included · configure to apply')+'</small>':
       b(tr('加入当前构建','Include in this target'),'studio:include','plain','',!state.trusted||state.busy)):'';
     const controls='<div class="map-draft-actions"><select id="studio-review" aria-label="'+tr('核对目标片段','Review fragment')+'">'+paths+'</select>'+
-      b(tr('另存副本…','Save a copy…'),'studio:saveAs','','',!f||!state.trusted||state.busy||(!d&&f.creating))+
-      b(f?.creating?tr('保存到工程','Save to project'):tr('覆盖工程原配置','Overwrite project file'),'studio:save','primary','',!d||stale||!state.trusted||state.busy)+
-      (d?b(tr('放弃修改','Discard'),'studio:discard','plain'):'')+include+'</div>';
-    const diff=d?'<details open><summary>'+tr('修改预览','Review changes')+'</summary><small>'+tr('原文件','Original')+'</small><pre>'+esc(d.original)+
-      '</pre><small>'+tr('草稿','Draft')+'</small><pre>'+esc(d.text)+'</pre></details>':'';
-    return panel(tr('配置草稿','Configuration drafts'),wrap(controls+diff),'<small role="status">'+status+'</small>');
+      b(tr('另存副本…','Save a copy…'),'studio:saveAs','','',waiting||!f||!state.trusted||state.busy||(!d&&f.creating))+
+      b(f?.creating&&!missing?tr('保存到工程','Save to project'):tr('覆盖工程原配置','Overwrite project file'),'studio:save','primary','',waiting||!d||stale||!state.trusted||state.busy)+
+      (d?b(tr('放弃修改','Discard'),'studio:discard','plain','',waiting):'')+include+'</div>';
+    const diff = d && workspace.pane === 'drafts' ?
+      preview.render(f.file, stale && !missing ? f.text : d.original, d.text, stale && !missing) : '';
+    const notice = file_status?.text ? '<p class="draft-notice" role="status">'+esc(file_status.text)+'</p>' : '';
+    return panel(tr('配置草稿','Configuration drafts'),wrap(controls+notice+diff),'<small role="status">'+status+'</small>');
   }
   function render(route){
     const previous=restoreView||tree.snapshot();
@@ -141,10 +170,44 @@ const studioView=(()=>{
     tree.attach($('#main'));
     if(!route)tree.restoreEditor(previous);
   }
+  function inspector_context(){
+    const inspector=$('#studio-inspector');
+    if(!inspector)return;
+    const focused=document.activeElement;
+    const control=inspector.contains(focused) && focused.id ? focused : undefined;
+    const details=['.overlay-editor','#source-draft','#fragment-form details','.kconfig-tools']
+      .map(selector=>[selector,inspector.querySelector(selector)?.open]);
+    return {file:active()?.file, details, top:$('#canvas-inspector').scrollTop,
+      id:control?.id, start:control?.selectionStart, end:control?.selectionEnd, direction:control?.selectionDirection,
+      scroll:control?.scrollTop, symbol:$('#field-name')?.value, value:control?.dataset.editing ? control.value : undefined};
+  }
+
+  function restore_inspector(context){
+    if(!context || context.file!==active()?.file)return;
+    for(const [selector,open] of context.details){
+      const details=$('#studio-inspector '+selector);
+      if(details && open!==undefined)details.open=open;
+    }
+    $('#canvas-inspector').scrollTop=context.top;
+    const control=context.id && document.getElementById(context.id);
+    if(!control || workspace.pane!=='inspector' || control.disabled)return;
+    if(context.id==='field-value'){
+      if(context.symbol!==$('#field-name')?.value)return;
+      if(context.value!==undefined){control.value=context.value;control.dataset.editing='true';}
+    }
+    control.focus({preventScroll:true});
+    if(context.start!=null)control.setSelectionRange(context.start,context.end,context.direction);
+    control.scrollTop=context.scroll;
+  }
   function open(data){
     const next=JSON.stringify([data.folder,data.app,data.board,data.build]);
-    if(data.studioRestore)receiveTransfer(data.studioRestore,next,data.app);
-    workspace.setWindow(Boolean(data.studioDetached),data.studioRestore?.studioSelection?.pane,Boolean(data.studioPresentation));
+    const transfer=data.studioRestore?.studioMapView?.scope===next ? data.studioRestore : undefined;
+    const route=['kconfig','device'].includes(data.inspector)?data.inspector:requestedNode;
+    const context=visible && scope===next && !route && !transfer ? inspector_context() : undefined;
+    visible=true;
+    if(transfer)receiveTransfer(transfer,next,data.app);
+    const restoredPane=restoredSelection?.scope===next ? restoredSelection.pane : '';
+    workspace.setWindow(Boolean(data.studioDetached),next!==scope?restoredPane:undefined,Boolean(data.studioPresentation));
     if(next!==scope){
       scope=next;selected={};reviewFile=undefined;node='kconfig';
       drafts=draftsByTarget.get(scope)||new Map();draftsByTarget.set(scope,drafts);
@@ -152,26 +215,36 @@ const studioView=(()=>{
         selected=restoredSelection.selected||{};node=restoredSelection.node==='device'?'device':'kconfig';reviewFile=restoredSelection.reviewFile;restoredSelection=undefined;
       }
     }
-    const route=['kconfig','device'].includes(data.inspector)?data.inspector:requestedNode;
     if(route){
       node=route;requestedNode=undefined;
       const hardware=route==='device'&&data.devicetree?.catalog?.nodes?.length;
       workspace.openPane(hardware?'':'inspector');
     }
-    state=data;render(route);
+    state=data;render(route);restore_inspector(context);
     if(route)requestAnimationFrame(()=>tree.route(route));
   }
   function action(kind){
     if(kind==='openFile'||kind==='newFile')return send(kind==='newFile'?'studioNew':'studioOpen',node);
     const routes={menuconfig:'menuconfig',guiconfig:'guiconfig'};
     if(routes[kind])return send(routes[kind]);
+    if(kind==='next'||kind==='previous'){
+      preview.move(kind==='next'?1:-1);update_review();
+      const button=$('#studio-changes button[data-act="studio:'+kind+'"]:enabled') || $('#studio-changes .draft-diff button:enabled');
+      button?.focus({preventScroll:true});return;
+    }
     const f=reviewed(),draft=f&&drafts.get(f.file);
     if(kind==='include'&&f)return send('studioInclude',f.file);
     if(f&&(kind==='saveAs'||(kind==='save'&&draft))){
-      return send(kind==='saveAs'?'studioSaveAs':'studioSave',{file:f.file,base:draft?draft.base:f.base,text:draft?draft.text:f.text});
+      const key=file_key(f.file);
+      if(feedback.get(key)?.waiting)return;
+      const request={file:f.file,base:draft?draft.base:f.base,text:draft?draft.text:f.text,bom:draft?.bom??f.bom,request:++serial};
+      pending.set(request.request,{scope,key,request});
+      feedback.set(key,{waiting:true,writing:kind==='save',text:tr('正在保存…','Saving…')});
+      update_review();
+      return send(kind==='saveAs'?'studioSaveAs':'studioSave',request);
     }
     if(kind==='discard'&&f){
-      drafts.delete(f.file);
+      drafts.delete(f.file);feedback.delete(file_key(f.file));
       checkpointEdit();
       if(f.creating&&!f.automatic)return send('studioDiscardNew',f.file);
     }
@@ -200,6 +273,7 @@ const studioView=(()=>{
     }catch(error){notify(error.message);}
   });
   document.addEventListener('input',e=>{
+    if(e.target.id==='field-value')e.target.dataset.editing='true';
     if(e.target.id==='field-search'){
       const value=e.target.value;fragmentFields.search(value);updateFields();$('#field-search').focus();return;
     }
@@ -207,9 +281,11 @@ const studioView=(()=>{
     stageText(active(),e.target.value,false);
   });
   function stageText(f,text,fromGraph=true){
-    const d=drafts.get(f.file)||{base:f.base,original:f.text};
+    const key=file_key(f.file), response=feedback.get(key);
+    if(!response?.waiting)feedback.delete(key);
+    const d=drafts.get(f.file)||{base:f.base,original:f.text,bom:f.bom};
     d.text=text.replace(/\r?\n/g,d.original.includes('\r\n')?'\r\n':'\n');
-    if(d.text===d.original&&!f.creating)drafts.delete(f.file);else drafts.set(f.file,d);
+    if(d.text===d.original&&!f.creating&&!response?.writing)drafts.delete(f.file);else drafts.set(f.file,d);
     workspace.showCount(drafts.size);
     reviewFile=f.file;
     checkpointEdit();
@@ -227,11 +303,29 @@ const studioView=(()=>{
       if(f.creating&&!drafts.has(f.file))drafts.set(f.file,{base:null,original:'',text:''});
       checkpointEdit();
     }
-    if(data?.savedFile){
-      const saved=data.savedScope?draftsByTarget.get(data.savedScope):drafts;
-      const pending=saved?.get(data.savedFile);
-      if(pending&&pending.base===data.savedBase&&pending.text===data.savedText){saved.delete(data.savedFile);checkpointEdit();}
-    }});
+    if(data?.draft_reply) saved_reply(data);
+  });
+
+  function saved_reply(result) {
+    const writing = pending.get(result.draft_reply);
+    if (!writing) return;
+    pending.delete(result.draft_reply);
+    const {scope:target,key,request} = writing;
+    const saved = draftsByTarget.get(target);
+    feedback.delete(key);
+    if (result.base) {
+      acknowledge_draft(saved,request,result.base);
+      if (scope === target) {
+        const file = state?.inputs.find(item => item.file === request.file);
+        if (file && file.base === request.base) Object.assign(file,{base:result.base,text:request.text,creating:false});
+      }
+      feedback.set(key,{text:tr('已保存到工程','Saved to project')+' · '+baseName(request.file)});
+      if (visible && scope === target) persistDrafts();
+      else persist({studioDraftsV1:stored_drafts()});
+    } else if (result.error) feedback.set(key,{text:result.error});
+    else if (result.copy) feedback.set(key,{text:tr('副本已保存','Copy saved')+' · '+result.copy});
+    if (scope === target) {workspace.showCount(drafts.size);update_review();}
+  }
   function flushDetached(){
     if(workspace.detached&&page==='configuration'&&state)persistDrafts();
   }
@@ -247,5 +341,5 @@ const studioView=(()=>{
   window.addEventListener('blur',flushDetached);
   function showNode(id){requestedNode=id;send('page','configuration');}
   return {open,showKconfig(){showNode('kconfig');},showDevicetree(){showNode('device');},
-    leave(){workspace.leave();}};
+    leave(){if(visible)persistDrafts();visible=false;workspace.leave();}};
 })();

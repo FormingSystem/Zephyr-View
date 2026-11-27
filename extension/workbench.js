@@ -41,7 +41,7 @@ function documentHtml(view, base, title) {
   const template=fs.readFileSync(Uri.joinPath(base,shared,'index.html').fsPath,'utf8');
   const policy=`default-src 'none'; img-src ${view.cspSource}; style-src ${view.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src https://api.github.com https://gitee.com`;
   const scripts=['fuzzy.js','pathDisplay.js','vendor/js-yaml/js-yaml.min.js','appearance.js','build-context.js','configuration-inputs.js','build-panel.js','toolchain-controls.js','configuration-tree.js','configuration-workspace.js','module-identification.js','module-pagination.js','module-lists.js','module-sources.js','probe-list.js']
-    .map(name=>shared+name).concat(['nativeModules.js','kconfigFields.js','fragmentFields.js','deviceTreeDraft.js','studioMap.js','studioView.js','discoveryDiagnostics.js','probeControls.js','setupViews.js','targetPicker.js','buildControls.js','flashPlan.js','flashPanel.js','buildLaunch.js','build_page.js','ideHome.js','threadStudio/model.js','threadStudio/ui.js','threadStudio/draftView.js','threadStudio/evidenceView.js','threadStudio/studio.js','workbench.js']);
+    .map(name=>shared+name).concat(['nativeModules.js','kconfigFields.js','fragmentFields.js','deviceTreeDraft.js','studioMap.js','configuration_draft.js','studioView.js','discoveryDiagnostics.js','probeControls.js','setupViews.js','targetPicker.js','buildControls.js','flashPlan.js','flashPanel.js','buildLaunch.js','build_page.js','ideHome.js','threadStudio/model.js','threadStudio/ui.js','threadStudio/draftView.js','threadStudio/evidenceView.js','threadStudio/studio.js','workbench.js']);
   return template.replace('lang="zh-CN"', `lang="${vscode.env.language.startsWith('zh')?'zh-CN':'en'}" data-path-platform="${process.platform}"`).replace('<title>',`<meta http-equiv="Content-Security-Policy" content="${policy}"><title>`)
     .replace('href="marketplace-icon.png"',`href="${asset('marketplace-icon.png')}"`)
     .replace('href="appearance.css"',`href="${asset(shared+'appearance.css')}"`)
@@ -128,7 +128,6 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     clearToolchainDiscovery();
   }
   const studioFiles=new Map();
-  const pendingWrites = new Set();
   const studio_scope = s => JSON.stringify([s?.folder?.uri.fsPath, s?.setup?.app, s?.setup?.board, s?.build?.fsPath]);
   function openedInputs(s){
     const scope=studio_scope(s);
@@ -286,31 +285,31 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
   }
 
   async function save_studio_input(s, message) {
-    if (page !== 'configuration' || !s.folder || !s.inputs) return;
-    const view = panel;
-    const scope = studio_scope(s);
-    const still_current = () => view === panel && page === 'configuration' &&
+    const view = panel, draft = message.id;
+    if (!view || !Number.isSafeInteger(draft?.request)) return;
+    const scope = s && studio_scope(s);
+    const reply = result => view === panel && view.webview.postMessage({draft_reply:draft.request, ...result});
+    const still_current = () => view === panel && page === 'configuration' && s?.folder &&
       scope === studio_scope(snapshot) && provider.folder()?.uri.toString() === s.folder.uri.toString() &&
-      vscode.workspace.isTrusted;
-    if (!still_current()) return;
-    const draft = message.id;
-    if (message.action === 'studioSaveAs') {
-      const location = await studio.save_copy(s, draft, still_current);
-      if (location) void vscode.window.showInformationMessage(l10n.t('Draft copy saved to {0}', displayPath(location)));
-      return;
+      vscode.workspace.isTrusted && !running.has(s.build?.toString());
+    if (message.version !== generation || !still_current()) {
+      return reply({error:l10n.t('The target is refreshing. Review the current draft and save again.')});
     }
-    if (pendingWrites.has(draft?.file)) return;
-    pendingWrites.add(draft?.file);
     try {
-      await studio.save(s, draft, still_current);
-      await setup.remember_new_overlay(context,s,s.inputs.find(input=>input.file===draft.file));
+      if (message.action === 'studioSaveAs') {
+        const location = await studio.save_copy(s, draft, still_current);
+        return await reply(location ? {copy:displayPath(location)} : {cancelled:true});
+      }
+      const base = await studio.save(s, draft, still_current);
       const input = openedInputs(s).get(draft.file);
       if (input) input.creating = false;
-      if (view === panel) await view.webview.postMessage({savedScope:scope,savedFile:draft.file,savedBase:draft.base,savedText:draft.text});
-    } finally {
-      pendingWrites.delete(draft?.file);
-      await safeRefresh();
+      await reply({base});
+      try {await setup.remember_new_overlay(context,s,s.inputs.find(file=>file.file===draft.file));}
+      catch (error) {report(error);}
+    } catch (error) {
+      await reply({error:error.message});
     }
+    if (message.action === 'studioSave') await safeRefresh();
   }
 
   async function edit_configuration_inputs(message) {
@@ -402,11 +401,8 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       }
     }
     if (m?.action === 'chooseConfigurationInput') return edit_configuration_inputs(m);
-    if (!s || m?.version !== generation) {
-      if (['studioSave', 'studioSaveAs'].includes(m?.action))
-        void vscode.window.showInformationMessage(l10n.t('The target is refreshing. Review the current draft and save again.'));
-      return;
-    }
+    if (m?.action === 'studioSaveAs' || m?.action === 'studioSave') return save_studio_input(s,m);
+    if (!s || m?.version !== generation) return;
     if(m.action==='manageTrust')return vscode.commands.executeCommand('workbench.trust.manage');
     if (m.action === 'probeList' || m.action === 'probeAction') {
       const owner = panel;
@@ -491,7 +487,6 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       if (added) void vscode.window.showInformationMessage(l10n.t('Fragment added to this target. Configure again to apply it.'));
       return refresh();
     }
-    if (m.action === 'studioSaveAs' || m.action === 'studioSave') return save_studio_input(s, m);
     const same_folder = () => Boolean(s.folder && s.folder.uri.toString() === provider.folder()?.uri.toString());
     if (['westOpen','westInit','westRepair'].includes(m.action) && page === 'workspace') {
       const actions = require('./westWorkspaceActions');

@@ -109,6 +109,7 @@
   "Choose a local .{0} file for the copy.": "请选择本地 .{0} 文件作为副本。",
   "Choose a different filename for the copy.": "请为副本选择与原配置不同的文件名。",
   "Draft copy saved to {0}": "已将配置草稿副本保存到 {0}",
+  "Another save is in progress for this file.": "此文件正在保存。",
   "The target is refreshing. Review the current draft and save again.": "正在刷新工程目标。请确认当前草稿后再次保存。",
   "Fragment added to this target. Configure again to apply it.": "已将片段加入当前目标，重新配置后生效。",
   "Zephyr cannot use this fragment path in its file list: {0}. Choose a path without spaces, semicolons, or variable expansions.": "Zephyr 无法在片段列表中使用路径 {0}。请选择不含空格、分号或变量展开表达式的路径。",

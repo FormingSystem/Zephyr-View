@@ -100,8 +100,8 @@ async function symbols(s,env){
   lastCatalog={key,pending};
   return pending;
 }
-function draft_input(s, draft) {
-  const file = s.inputs?.find(item => item.file === draft?.file);
+function draft_input(s, draft, recovered) {
+  const file = s.inputs?.find(item => item.file === draft?.file) || recovered;
   if (!vscode.workspace.isTrusted || !file || typeof draft.text !== 'string')
     throw Error(vscode.l10n.t('Reopen the configuration input before saving.'));
   if (Buffer.byteLength(draft.text, 'utf8') > maxSize)
@@ -128,13 +128,29 @@ async function write_new_file(destination, text) {
   await handle.close();
 }
 
+const pending_writes = new Set();
+const conflict = () => Error(vscode.l10n.t('The file has changed. Your draft is still available.'));
+
 async function save(s, draft, still_current = () => true) {
   const file = draft_input(s, draft);
-  const conflict = () => Error(vscode.l10n.t('The file has changed. Your draft is still available.'));
   if (file.base !== draft.base) throw conflict();
   const actual = await projectFile(s.setup.app, file.file, file.kind, file.creating);
+  const key = process.platform === 'win32' ? actual.toLowerCase() : actual;
+  if (pending_writes.has(key)) throw Error(vscode.l10n.t('Another save is in progress for this file.'));
+  pending_writes.add(key);
+  try {
+    return await write_fragment(actual,file,draft,still_current);
+  } finally {
+    pending_writes.delete(key);
+  }
+}
+
+async function write_fragment(actual,file,draft,still_current) {
   if (!still_current()) throw conflict();
-  if (file.creating) return write_new_file(actual, draft.text);
+  if (file.creating) {
+    await write_new_file(actual, draft.text);
+    return fingerprint(draft.text);
+  }
 
   const uri = vscode.Uri.file(file.file);
   const doc = await vscode.workspace.openTextDocument(uri);
@@ -144,11 +160,20 @@ async function save(s, draft, still_current = () => true) {
   edit.replace(uri, new vscode.Range(doc.positionAt(0),doc.positionAt(doc.getText().length)), draft.text);
   if (!await vscode.workspace.applyEdit(edit) || !await doc.save())
     throw Error(vscode.l10n.t('Could not save the configuration input.'));
+  return fingerprint((file.bom ? '\uFEFF' : '') + draft.text);
+}
+
+/** A removed fragment can still supply the name for a copy. Its content comes only from the draft. */
+function copy_source(s,draft) {
+  if (typeof draft?.file !== 'string' || !path.isAbsolute(draft.file) || !s.setup?.app || !inside(s.setup.app,draft.file)) return;
+  const extension = path.extname(draft.file).slice(1).toLowerCase();
+  const kind = Object.keys(inputTypes).find(type => inputTypes[type].extension === extension);
+  if (kind) return {file:draft.file,kind,bom:draft.bom === true};
 }
 
 /** A copy belongs to the location explicitly chosen in the native dialog. Keep the active draft intact. */
 async function save_copy(s, draft, still_current) {
-  const file = draft_input(s, draft);
+  const file = draft_input(s, draft, copy_source(s,draft));
   const type = inputTypes[file.kind];
   const source = path.parse(file.file);
   const uri = await saveFileAs({
@@ -159,12 +184,17 @@ async function save_copy(s, draft, still_current) {
   if (!uri || !still_current()) return;
   if (uri.scheme !== 'file' || path.extname(uri.fsPath).toLowerCase() !== '.' + type.extension)
     throw Error(vscode.l10n.t('Choose a local .{0} file for the copy.', type.extension));
-  const source_path = path.join(await fs.realpath(source.dir), source.base);
+  const source_dir = await fs.realpath(source.dir).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return source.dir;
+  });
+  const source_path = path.join(source_dir, source.base);
   const output_path = path.join(await fs.realpath(path.dirname(uri.fsPath)), path.basename(uri.fsPath));
-  if (!path.relative(source_path, output_path))
+  if (!path.relative(source_path,uri.fsPath) || !path.relative(source_path, output_path))
     throw Error(vscode.l10n.t('Choose a different filename for the copy.'));
   if (!still_current()) return;
-  await write_new_file(output_path, (file.bom ? '\uFEFF' : '') + draft.text);
+  const bom = draft.bom ?? file.bom;
+  await write_new_file(output_path, (bom ? '\uFEFF' : '') + draft.text);
   return output_path;
 }
 

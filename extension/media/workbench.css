@@ -79,7 +79,13 @@ html {min-height:100%}
 .build-variable em {color:var(--muted)}
 .studio-window #main {max-width:none}
 #studio-text {display:block;width:100%;min-height:10em;padding:8px;resize:vertical;color:var(--text);background:var(--surface);border:1px solid var(--line);font:13px/1.6 Consolas,monospace}
-#studio-changes pre {max-height:10em;overflow:auto}
+#studio-changes .draft-diff {margin-block-start:.55em}
+.draft-diff ul {list-style:none;margin:.3em 0;padding:0}
+.draft-line {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.7em;padding:.12em .5em;font-family:var(--vscode-editor-font-family,monospace)}
+.draft-line.add {background:var(--vscode-diffEditor-insertedLineBackground,rgba(39,150,78,.16))}
+.draft-line.remove {background:var(--vscode-diffEditor-removedLineBackground,rgba(190,80,68,.16))}
+.draft-line code {white-space:pre-wrap;overflow-wrap:anywhere;color:inherit;background:transparent;padding:0}
+.draft-notice {overflow-wrap:anywhere;margin:.35em 0}
 .studio-layout label {display:grid;gap:4px}
 
 .fragment-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-block:8px}

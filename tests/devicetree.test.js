@@ -202,7 +202,8 @@ test('the default overlay exists only in memory until the selected draft is save
   assert.equal(empty.base, null);
   await assert.rejects(fs.stat(f.unused), {code:'ENOENT'});
   const edit = {file:empty.file, base:empty.base, text:'&{/soc} { status = "okay"; };\n'};
-  await studio.save(s, edit);
+  const hash = await studio.save(s, edit);
+  assert.equal(hash,(await studio.inputs(s)).find(item=>item.file===f.unused).base);
   assert.equal(await fs.readFile(f.unused, 'utf8'), edit.text);
   await assert.rejects(studio.save(s, {...edit, text:'replacement'}));
   assert.equal(await fs.readFile(f.unused, 'utf8'), edit.text);
@@ -229,6 +230,52 @@ test('a native Save As exports the draft after an external edit and never replac
   await assert.rejects(studio.save_copy(s, edit, () => true), /different filename/);
   assert.equal(await fs.readFile(file, 'utf8'), changed);
   assert.equal(await fs.readFile(copy, 'utf8'), '\uFEFF' + edit.text);
+});
+
+test('concurrent editors serialize writes to the same project fragment', async t => {
+  const f = await fixture(t), s = await f.snapshot();
+  s.inputs = await studio.inputs(s);
+  const source = s.inputs.find(item=>item.file.endsWith('prj.conf'));
+  const firstDraft = {...source,text:'CONFIG_PRINTK=n'};
+  const secondDraft = {...source,text:'CONFIG_PRINTK=y # other editor'};
+  let enter, resume;
+  const locked = new Promise(resolve=>{enter=resolve;});
+  const gate = new Promise(resolve=>{resume=resolve;});
+  vscode.workspace.openTextDocument = async () => {
+    enter();
+    await gate;
+    return {isDirty:true};
+  };
+  t.after(()=>{delete vscode.workspace.openTextDocument;});
+  const first = studio.save(s,firstDraft);
+  await locked;
+  try {
+    await assert.rejects(studio.save({...s},secondDraft), /Another save/);
+  } finally {resume();}
+  await assert.rejects(first,/file has changed/);
+  await assert.rejects(studio.save(s,secondDraft),/file has changed/);
+  assert.equal(await fs.readFile(source.file,'utf8'),source.text);
+});
+
+test('deleted inputs can be exported from the draft without recreating files or directories', async t => {
+  const f = await fixture(t);
+  const directory = path.join(f.app,'custom'), file = path.join(directory,'extra.conf');
+  await fs.mkdir(directory);
+  await fs.writeFile(file,'\uFEFFCONFIG_FOO=y');
+  const s = await f.snapshot();
+  const [source] = (await studio.inputs(s,[{file,kind:'kconfig'}])).filter(input=>input.file===file);
+  const draft = {...source,text:'CONFIG_FOO=n'};
+  await fs.rm(directory,{recursive:true});
+  s.inputs = await studio.inputs(s);
+  await assert.rejects(studio.save(s,draft));
+  const copy = path.join(f.app,'recovered.conf');
+  const dialog = t.mock.method(vscode.window,'showSaveDialog',async()=>uri(copy));
+  await studio.save_copy(s,draft,()=>true);
+  assert.equal(await fs.readFile(copy,'utf8'),'\uFEFF'+draft.text);
+  await assert.rejects(fs.stat(directory),{code:'ENOENT'});
+  dialog.mock.mockImplementation(async()=>uri(path.join(f.app,'other.conf')));
+  await assert.rejects(studio.save_copy(s,{...draft,file:path.join(f.app,'..','outside.conf')},()=>true));
+  assert.equal(dialog.mock.callCount(),1);
 });
 
 test('cancel, a switched project, and an untrusted workspace make no copy', async t => {
