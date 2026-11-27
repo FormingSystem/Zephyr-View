@@ -1,67 +1,76 @@
-/* Keep the map controls and draft entry points within the configuration viewport. */
-.canvas-dock { display: none; }
+/* The canvas takes the remaining editor height. Only its active drawer scrolls. */
 .map-page-header [data-canvas-action][hidden],
 .studio-layout > section[hidden] { display: none; }
 
-html[data-studio-expanded],
-html[data-studio-expanded] body { height: 100%; min-height: 0; overflow: hidden; }
+html[data-configuration-workspace],
+html[data-configuration-workspace] body { height: 100%; min-height: 0; overflow: hidden; }
 
-[data-studio-expanded] body > :is(header, footer),
+[data-configuration-workspace] body > footer,
+[data-studio-expanded] body > header,
 [data-studio-expanded] #debug-side { display: none; }
 
-[data-studio-expanded] .editor-shell {
+[data-configuration-workspace] .editor-shell {
   align-items: stretch;
   min-height: 0;
-  height: 100%;
+  flex: 1 1 0;
+  overflow: hidden;
 }
 
-[data-studio-expanded] .editor-shell > #main {
+[data-configuration-workspace] .editor-shell > #main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 0;
   inline-size: 100%;
   max-width: none;
   margin: 0;
   padding: 0;
-  overflow: hidden;
+  overflow: auto;
 }
 
-[data-studio-expanded] .map-page-header {
+[data-configuration-workspace] .map-page-header {
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   gap: .35rem 1rem;
   padding: .35rem var(--wb-space-inline, .8rem);
 }
-[data-studio-expanded] .map-page-header h1 { font-size: 1rem; }
-[data-studio-expanded] .map-page-header .actions { gap: .35rem; }
-[data-studio-expanded] .map-page-header button { padding: .2rem .5rem; }
-[data-studio-expanded] .map-page-header small { font-size: .85em; }
+[data-configuration-workspace] .map-page-header h1 { font-size: 1rem; }
+[data-configuration-workspace] .map-page-header .actions { gap: .35rem; margin-block: 0; }
+[data-configuration-workspace] .map-page-header button { padding: .2rem .5rem; }
+[data-configuration-workspace] .map-page-header small { font-size: .85em; }
 
-[data-studio-expanded] #main .studio-layout {
+[data-configuration-workspace] #main .studio-layout {
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  min-block-size: 14rem;
+  min-inline-size: 0;
   margin: 0;
   gap: 0;
 }
-[data-studio-expanded] .canvas-diagram,
-[data-studio-expanded] .canvas-diagram > .panel,
-[data-studio-expanded] .canvas-diagram .config-map {
+/* Keep the toolbars and one complete graph node usable as the terminal grows. */
+[data-configuration-workspace] #main .studio-layout:has(.canvas-divider:not([hidden])) {
+  min-block-size: 23rem;
+}
+[data-configuration-workspace] .canvas-diagram,
+[data-configuration-workspace] .canvas-diagram > .panel,
+[data-configuration-workspace] .canvas-diagram .config-map {
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
   min-height: 0;
   min-width: 0;
 }
-[data-studio-expanded] .canvas-diagram > .panel { border: 0; border-radius: 0; }
-[data-studio-expanded] .canvas-diagram > .panel > .ph { display: none; }
-[data-studio-expanded] .canvas-diagram .config-map-stage {
+[data-configuration-workspace] .canvas-diagram > .panel { border: 0; border-radius: 0; }
+[data-configuration-workspace] .canvas-diagram > .panel > .ph { display: none; }
+[data-configuration-workspace] .canvas-diagram .config-map-stage {
   flex: 1 1 0;
   min-height: 0;
   height: auto;
 }
-[data-studio-expanded] .map-toolbar { flex-shrink: 0; }
+[data-configuration-workspace] .map-toolbar { flex-shrink: 0; }
 
-[data-studio-expanded] .canvas-dock {
+[data-configuration-workspace] .canvas-dock {
   display: flex;
   align-items: center;
   flex: 0 0 auto;
@@ -87,19 +96,68 @@ html[data-studio-expanded] body { height: 100%; min-height: 0; overflow: hidden;
   padding-inline: .45em;
   background: var(--accent2);
 }
-[data-studio-expanded] :is(#canvas-drafts, #canvas-inspector) {
-  flex: 0 1 auto;
-  max-block-size: 45%;
+[data-configuration-workspace] :is(#canvas-drafts, #canvas-inspector) {
+  flex: 0 1 var(--canvas-pane-size, auto);
+  max-block-size: min(var(--canvas-pane-size, 43%), calc(100% - 12rem));
+  min-block-size: 0;
   overflow: auto;
-  overscroll-behavior: contain;
   border-top: 1px solid var(--line);
 }
-[data-studio-expanded] :is(#canvas-drafts, #canvas-inspector) .panel { border: 0; border-radius: 0; }
-[data-studio-expanded] #canvas-inspector .panel > .ph { display: none; }
+[data-configuration-workspace] :is(#canvas-drafts, #canvas-inspector) .panel { border: 0; border-radius: 0; }
+[data-configuration-workspace] #canvas-inspector .panel > .ph,
+[data-configuration-workspace] #canvas-drafts .ph {
+  justify-content: flex-start;
+  padding-block: .25rem;
+}
+:is(#canvas-inspector, #canvas-drafts) .panel > .ph > h2 { display: none; }
+.map-draft-actions select { min-inline-size: 0; max-inline-size: 100%; }
+
+.canvas-divider {
+  flex: 0 0 8px;
+  position: relative;
+  cursor: row-resize;
+  touch-action: none;
+  background: var(--surface);
+}
+.canvas-divider[hidden] { display: none; }
+.canvas-divider::after {
+  content: "";
+  position: absolute;
+  inset: 3px 0 auto;
+  height: 1px;
+  background: var(--line);
+}
+.canvas-divider:is(:hover,:focus-visible)::after { height: 2px; background: var(--focus); }
+.canvas-divider:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+.canvas-divider:not([hidden]) + .canvas-dock { border-top: 0; }
+.canvas-dock .canvas-help {
+  anchor-name: --canvas-help-button;
+  margin-inline-start: auto;
+  min-width: 1.65rem;
+  border: 1px solid var(--line);
+  padding: 0 .25rem;
+  border-radius: 50%;
+}
+#canvas-help {
+  margin: auto;
+  max-inline-size: min(30rem, 85vw);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: .65rem 1rem;
+}
+@supports (bottom: anchor(top)) {
+  #canvas-help {
+    position-anchor: --canvas-help-button;
+    inset: auto anchor(right) anchor(top) auto;
+    margin: 0 0 .35rem;
+  }
+}
 
 @media (max-width: 50rem) {
-  [data-studio-expanded] .map-page-header button span { display: none; }
-  [data-studio-expanded] .map-page-header button { min-width: 2.25rem; min-height: 2rem; }
-  [data-studio-expanded] .map-page-header > div:first-child { flex: 1 1 0; }
-  [data-studio-expanded] .map-page-header small { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+  [data-configuration-workspace] .map-page-header button span { display: none; }
+  [data-configuration-workspace] .map-page-header button { min-width: 2.25rem; min-height: 2rem; }
+  [data-configuration-workspace] .map-page-header > div:first-child { flex: 1 1 0; }
+  [data-configuration-workspace] .map-page-header small { max-width: 100%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 }

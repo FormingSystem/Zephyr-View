@@ -53,7 +53,7 @@ function render() {
   else if (page==='modules') renderModulePage($('#main'));
   else $('#main').innerHTML=pages[page]();
   if(page==='build')restore_demo_build();
-  if(page==='graph'){
+  if(page==='graph' && !(debugSide.source && !studioWindow)){
     demoWorkspace.attach(Object.keys(draft).length);
     designTree.attach($('#main'));
   }else demoWorkspace.leave();
