@@ -137,6 +137,17 @@ header nav button {padding-inline:clamp(5px,.8vw,16px)}
 .picker-results small {display:block;color:var(--muted)}
 .picker-results [aria-current=true] {background:var(--accent2);border-color:var(--accent)}
 .picker-current {display:inline-block;margin-inline-start:.6em;color:var(--accent);font-size:.85em}
+.config-input > .input-editor {grid-column:1 / -1;align-self:stretch}
+.input-editor {min-width:0;margin:0;padding:.5rem .65rem;border:1px solid var(--line);border-radius:5px;background:var(--sub)}
+.input-editor legend {padding-inline:.35em;font-weight:600}
+.input-editor-list,.input-editor-order ol {max-height:12rem;overflow:auto;margin:.35rem 0}
+.input-editor-list label {display:flex;align-items:baseline;gap:.5em;cursor:pointer;padding:.18em .25em}
+.input-editor-list label:hover {background:var(--accent2)}
+.input-editor-list span,.input-editor-order li>span:first-child {overflow-wrap:anywhere}
+.input-editor-order ol {padding-inline-start:2em}
+.input-editor-order li>span:last-child {display:inline-flex;gap:.2em;margin-inline-start:.45em}
+.input-editor-order button {padding:.05em .45em}
+.input-editor-footer {display:flex;gap:.5em;align-items:center;flex-wrap:wrap}
 
 .stage #map {
   width:calc(clamp(28em,100%,var(--map-width,108vh)) * var(--map-zoom));

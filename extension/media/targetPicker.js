@@ -33,9 +33,13 @@ document.addEventListener('click',e=>{
 });
 window.addEventListener('message',({data})=>targetPicker.results(data));
 
+const inputEditor = new configuration_input_editor(() => live, request => send('chooseConfigurationInput',request), text => notify(text));
+window.addEventListener('message',({data}) => inputEditor.reply(data?.configurationInputReply,data?.error));
 document.addEventListener('click',event=>{
   const button=event.target.closest('button[data-input-action],button[data-input-path]');
   if(!button || button.disabled)return;
   if(button.dataset.inputPath)return send('viewConfigurationInput',button.dataset.inputPath);
+  if (['list','order'].includes(button.dataset.inputAction)) return inputEditor.open(button);
+  inputEditor.close();
   send('chooseConfigurationInput',{kind:button.dataset.inputKind,action:button.dataset.inputAction});
 });

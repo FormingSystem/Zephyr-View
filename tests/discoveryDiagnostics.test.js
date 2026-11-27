@@ -10,7 +10,7 @@ const {execFile} = require('node:child_process');
 const run = require('node:util').promisify(execFile);
 
 // Runs inside a real Chromium frame. Only the VS Code extension-host transport is substituted.
-function exercisePicker() {
+async function exercisePicker() {
   const cn=document.documentElement.lang==='zh';
   const check=(condition,message)=>{if(!condition) throw Error(message);};
   const get=selector=>document.querySelector(selector);
@@ -125,26 +125,95 @@ function exercisePicker() {
     check(chosen.title===sibling && chosen.querySelector('small').textContent==='tests/hello_world','wrong same-name directory');
     click(chosen);
     check(messages.at(-1).id.value===sibling,'display label replaced actual application path');
+    await exerciseConfigurationInputs(get,click,check,messages);
     parent.postMessage({lang:document.documentElement.lang,width:innerWidth,ok:true},'*');
   } catch(error) {
     parent.postMessage({lang:document.documentElement.lang,width:innerWidth,error:error.message},'*');
   }
 }
 
+async function exerciseConfigurationInputs(get,click,check,messages) {
+  const root=get('main'), app='C:/work/app', config=app+'/prj.conf', debug=app+'/profiles/debug.conf';
+  const primary=app+'/primary.dts', alternate=app+'/alternate.dts';
+  const overlays=[app+'/board.overlay',app+'/display.overlay'];
+  const group=(variable,files,candidates)=>({variable,files,candidates,missing:[],source:'automatic',status:'resolved'});
+  Object.assign(live,{page:'build',folder:app,app,board:'kit',build:app+'/build',method:'CMake',trusted:true,
+    configurationFiles:{kconfig:group('CONF_FILE',[config],[config,debug]),dts:group('DTS_SOURCE',[primary],[primary,alternate]),
+      overlay:group('DTC_OVERLAY_FILE',overlays,overlays)}});
+  const render=()=>{root.innerHTML=targetFields(configuration_input_rows(live,['kconfig','dts','overlay']));};
+  const open=(kind,action='list')=>click(get('[data-input-kind="'+kind+'"][data-input-action="'+action+'"]'));
+  const form=()=>get('.input-editor');
+  const order=()=>[...form().querySelectorAll('li>span:first-child')].map(node=>node.textContent);
+  const receive=error=>window.dispatchEvent(new MessageEvent('message',{data:{configurationInputReply:messages.at(-1).id.request,error}}));
+  render();
+  const before=messages.length;
+  open('overlay','order');
+  click(get('[data-index="1"][data-move="-1"]'));
+  click(get('[data-file-cancel]'));
+  check(messages.length===before && !form(),'cancel wrote a file selection');
+  open('kconfig');
+  const search=get('[data-file-search]');
+  search.value='prof/dbg';search.dispatchEvent(new Event('input'));
+  check(form().querySelectorAll('[data-file]').length===1,'inline file fuzzy search');
+  click(get('[data-file]'));
+  click(get('[data-index="1"][data-move="-1"]'));
+  check(order().join(',')==='profiles/debug.conf,prj.conf','draft order');
+  const move=document.activeElement.dataset.move;
+  check(!!move,'reordered file lost keyboard focus');
+  render();
+  await Promise.resolve();
+  check(get('[data-file-search]').value==='prof/dbg' && order().join(',')==='profiles/debug.conf,prj.conf','refresh lost draft');
+  check(document.activeElement.dataset.move===move && document.activeElement.dataset.index==='0','refresh lost reorder focus');
+  get('[data-file-search]').focus();
+  get('[data-file-search]').setSelectionRange(2,5);
+  render();
+  await Promise.resolve();
+  check(document.activeElement===get('[data-file-search]') && document.activeElement.selectionStart===2 &&
+    document.activeElement.selectionEnd===5,'refresh lost search focus or caret');
+  const outside=document.createElement('button');
+  document.body.prepend(outside);outside.focus();
+  render();
+  await Promise.resolve();
+  check(document.activeElement===outside,'refresh stole focus from outside the editor');
+  outside.remove();
+  click(get('[data-file-apply]'));
+  check(messages.at(-1).action==='chooseConfigurationInput' && messages.at(-1).id.files.join(',')===[debug,config].join(','),'applied merge order');
+  receive('file changed');
+  check(!form().disabled && get('.input-editor [role="status"]').textContent==='file changed','missing host error');
+  click(get('[data-file-cancel]'));
+  open('dts');
+  click(get('input[data-file="1"]'));
+  check(form().querySelectorAll('input[type=radio]:checked').length===1 && !form().querySelector('ol'),'DTS must have one choice');
+  click(get('[data-file-apply]'));
+  check(messages.at(-1).id.files.join(',')===alternate,'wrong DTS applied');
+  receive();
+  check(!form(),'accepted editor remained open');
+  open('overlay');
+  live.board='another_board';render();
+  await Promise.resolve();
+  check(!form(),'editor from another board restored');
+  live.page='configuration';
+  root.innerHTML='<div class="map-node-editor">'+configuration_input_rows(live,['overlay'])+'</div>';
+  open('overlay');
+  live.page='build';render();
+  await Promise.resolve();
+  check(!form(),'map editor leaked into the build page');
+}
+
 const chrome=process.env.ZEPHYR_TEST_CHROME;
-test('board recovery and directory selection work in English and Chinese at narrow and desktop widths',
+test('inline target and configuration file pickers work in English and Chinese at narrow and desktop widths',
   {skip:!chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable to verify browser layout'},async t=>{
     const temp=await fs.mkdtemp(path.join(os.tmpdir(),'zephyr-picker-browser-'));
     t.after(()=>fs.rm(temp,{recursive:true,force:true,maxRetries:6,retryDelay:100}));
     const asset=name=>pathToFileURL(path.resolve(__dirname,'..',name)).href;
     const css=['design/workbench.css','design/build-panel.css','design/appearance.css','extension/media/workbench.css']
       .map(name=>'<link rel="stylesheet" href="'+asset(name)+'">').join('');
-    const scripts=['design/fuzzy.js','design/pathDisplay.js','design/build-context.js','extension/media/discoveryDiagnostics.js','extension/media/targetPicker.js']
+    const scripts=['design/fuzzy.js','design/pathDisplay.js','design/build-context.js','design/configuration-inputs.js','extension/media/discoveryDiagnostics.js','extension/media/targetPicker.js']
       .map(name=>'<script src="'+asset(name)+'"></script>').join('');
     const languages=['en','zh'], widths=[360,1200];
     for(const lang of languages) {
       await fs.writeFile(path.join(temp,lang+'.html'),'<!doctype html><html lang="'+lang+'"><meta charset="utf-8">'+css+
-        '<body><main class="native-grid"></main>'+scripts+'<script>('+exercisePicker.toString()+')()</script></body></html>');
+        '<body><main class="native-grid"></main>'+scripts+'<script>'+exerciseConfigurationInputs.toString()+'\n('+exercisePicker.toString()+')()</script></body></html>');
     }
     const runner=path.join(temp,'test.html');
     const frames=languages.flatMap(lang=>widths.map(width=>'<iframe width="'+width+'" height="640" src="'+lang+'.html"></iframe>'));

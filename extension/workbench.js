@@ -313,6 +313,32 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     }
   }
 
+  async function edit_configuration_inputs(message) {
+    const view = panel, target = snapshot, origin = page;
+    const request = message.id;
+    const inline = request?.action === 'apply';
+    const buildMethod = target?.folder && method(target);
+    const current = () => view === panel && origin === page && target?.folder &&
+      (!inline || message.version === generation) && method(target) === buildMethod &&
+      studio_scope(target) === studio_scope(snapshot) && target.setup.projectBoard === snapshot?.setup?.projectBoard &&
+      target.folder.uri.toString() === provider.folder()?.uri.toString() &&
+      vscode.workspace.isTrusted && !running.has(target.build?.toString());
+    const reply = error => view === panel && view?.webview.postMessage({configurationInputReply:request.request, error});
+    if (!['build','configuration'].includes(origin) || message.version !== generation || !current() || !target.configurationFiles) {
+      if (inline) await reply(l10n.t('The build target changed. Reopen the file list and review your selection.'));
+      return;
+    }
+    let applied;
+    try {
+      applied = await choose_configuration_files(context, target, request, current);
+    } catch (error) {
+      if (inline) return reply(error.message);
+      throw error;
+    }
+    if (inline) await reply(applied ? undefined : l10n.t('The file selection is no longer available. Reopen the list to choose again.'));
+    if (applied && current()) await refresh();
+  }
+
   async function message(m) {
     if (m?.action === 'appearance') {
       try { await appearance.update(m.changes); }
@@ -375,6 +401,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
         return refresh();
       }
     }
+    if (m?.action === 'chooseConfigurationInput') return edit_configuration_inputs(m);
     if (!s || m?.version !== generation) {
       if (['studioSave', 'studioSaveAs'].includes(m?.action))
         void vscode.window.showInformationMessage(l10n.t('The target is refreshing. Review the current draft and save again.'));
@@ -418,13 +445,6 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       const known = Object.values(s.configurationFiles || {}).some(group =>
         (group.files.includes(m.id) || group.confirmedFiles?.includes(m.id)) && !group.missing.includes(m.id));
       if (known) return openBuildReference(Uri.file(m.id));
-      return;
-    }
-    if (m.action === 'chooseConfigurationInput' && s.configurationFiles) {
-      const owner = panel, origin = page, scope = studio_scope(s);
-      const current = () => owner === panel && origin === page && scope === studio_scope(snapshot) &&
-        provider.folder()?.uri.toString() === s.folder.uri.toString() && vscode.workspace.isTrusted && !running.has(s.build.toString());
-      if (await choose_configuration_files(context, s, m.id, current)) await refresh();
       return;
     }
     if (m.action==='file' && Number.isInteger(m.id) && s.files[m.id]) {

@@ -127,7 +127,7 @@ async function selects_merge_output(s,files) {
   return selected.some(file => outputs.has(key(file)));
 }
 
-async function save_selection(context,s,kind,files) {
+async function save_selection(context,s,kind,files,still_current) {
   if (!Object.hasOwn(types,kind) || !s.setup?.app || (!s.setup.board && !s.setup.projectBoard)) return false;
   const id = scope(s,s.setup), choices = {...context.workspaceState.get(id,{})};
   const [name] = types[kind], previous = choices[kind];
@@ -156,6 +156,7 @@ async function save_selection(context,s,kind,files) {
       restore:await previous_cache_value(s,kind,name),automatic:s.setup.cacheStatus === 'current' ? s.target.cache.get(name) : undefined});
     choices[kind] = {files:files.map(file => path.relative(s.setup.app,file).split(path.sep).join('/')),previous:restore,value,initialValue,imageOrigin};
   }
+  if (!still_current()) return false;
   await context.workspaceState.update(id,choices);
   return true;
 }
@@ -167,8 +168,8 @@ function update(operation) {
   return result;
 }
 
-function selectFiles(context,s,kind,files) {
-  return update(() => save_selection(context,s,kind,files));
+function selectFiles(context,s,kind,files,still_current = () => true) {
+  return update(() => save_selection(context,s,kind,files,still_current));
 }
 
 function acknowledgeFileReset(context,receipt) {

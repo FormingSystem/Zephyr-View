@@ -116,6 +116,8 @@
   "This build rewrites the selected file. Select an input file or save a copy first.": "此构建会重写所选文件。请选择输入文件，或先另存副本。",
   "Select a source fragment outside the build directory.": "请选择构建目录以外的源配置片段。",
   "Select build inputs · {0}": "选择构建输入文件 · {0}",
+  "The build target changed. Reopen the file list and review your selection.": "构建目标已变化，请重新打开文件列表并核对选择。",
+  "The file selection is no longer available. Reopen the list to choose again.": "所选文件已不可用，请重新打开列表选择。",
   "Search by filename or path": "按文件名或路径搜索",
   "Current directory": "当前目录",
   "Check the INI syntax and duplicate entries in .west/config.": "请检查 .west/config 的 INI 语法和重复配置项。",

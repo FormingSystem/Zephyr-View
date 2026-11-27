@@ -42,25 +42,11 @@ test('discovery leaves Zephyr in control; only an explicitly selected missing so
   assert.equal(setup.canConfigure,false);
 });
 
-test('list reopens with the stored order, allows path search, and excludes missing files',async()=>{
-  window.createQuickPick = () => ({
-    onDidChangeValue(fn) {this.search=fn;}, onDidAccept(fn) {this.accept=fn;},
-    onDidHide(fn) {this.hide=fn;}, dispose() {},
-    show() {
-      assert.equal(this.canSelectMany,true);
-      assert.equal(this.matchOnDescription,true);
-      assert.deepEqual(this.selectedItems.map(item=>item.file),[b,a]);
-      this.search('DBcF');
-      assert.deepEqual(this.items.map(item=>item.alwaysShow),[true,false]);
-      assert.deepEqual(this.selectedItems.map(item=>item.file),[b,a]);
-      this.search('prof\\dbg');
-      assert.equal(this.items[0].alwaysShow,true);
-      this.selectedItems = [this.items[1]];
-      this.accept();
-    }
-  });
-  assert.ok(await choose({},state,{kind:'kconfig',action:'list'},()=>true));
-  assert.deepEqual(commits.pop(),{kind:'kconfig',files:[a]});
+test('an inline draft can apply known inputs in either merge order',async()=>{
+  for (const files of [[a,b],[b,a],[b]]) {
+    assert.ok(await choose({},state,{kind:'kconfig',action:'apply',files},()=>true));
+    assert.deepEqual(commits.pop(),{kind:'kconfig',files});
+  }
 });
 
 test('native browse allows an external DTS and discards a result if its target changed',async()=>{
@@ -78,10 +64,13 @@ test('native browse allows an external DTS and discards a result if its target c
   assert.equal(commits.length,0);
 });
 
-test('cancelling a partially reordered list makes no change',async()=>{
-  let count = 0;
-  window.showQuickPick = items => ++count === 1 ? items[1] : undefined;
-  const snapshot={...state,configurationFiles:{kconfig:{...state.configurationFiles.kconfig,files:[a,b,path.join(app,'final.conf')],missing:[]}}};
-  assert.equal(await choose({},snapshot,{kind:'kconfig',action:'order'},()=>true),false);
+test('invalid, duplicate, unlisted and expired inputs cannot reach project settings',async()=>{
+  for (const files of [null,[],new Array(1),[a,a],[absent],[path.resolve('foreign.conf')],[a,17]]) {
+    assert.equal(await choose({},state,{kind:'kconfig',action:'apply',files},()=>true),false);
+  }
+  const boards = ['primary.dts','alternate.dts'].map(file=>path.join(app,file));
+  const snapshot={...state,configurationFiles:{dts:{...state.configurationFiles.dts,candidates:boards}}};
+  assert.equal(await choose({},snapshot,{kind:'dts',action:'apply',files:boards},()=>true),false);
+  assert.equal(await choose({},snapshot,{kind:'dts',action:'apply',files:[boards[0]]},()=>false),false);
   assert.equal(commits.length,0);
 });
