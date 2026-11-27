@@ -35,6 +35,15 @@ class ConfigurationWindow {
     return Boolean(last);
   }
 
+  // Returning from another native window must target this panel, regardless of editor focus.
+  returnColumn(panel, groups, scope, state) {
+    if (!this.detached || this.moving || !Array.isArray(state?.studioDraftsV1) ||
+        state.studioMapView?.scope !== scope) return;
+    this.remember(panel, scope, state);
+    const group = groups.all.includes(this.homeGroup) ? this.homeGroup : groups.all[0];
+    return group?.viewColumn;
+  }
+
   async move({detach, presentation, panel, groups, scope, state, execute}) {
     if (!panel.active || this.moving || this.detached === detach) return;
     const origin = this.homeGroup;

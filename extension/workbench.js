@@ -21,31 +21,19 @@ const {previewPlan} = require('./buildVariables');
 const {pickDirectory,inputDirectory}=require('./fileDialogs');
 const {path: displayPath} = require('./media/pathDisplay');
 const {ConfigurationWindow} = require('./configurationWindow');
+const {WorkbenchEditors} = require('./workbenchEditors');
 const {describeFiles, acknowledgeFileReset, prepareFileConfigure} = require('./configurationFiles');
 const {choose_configuration_files, apply_file_readiness} = require('./configurationFilePicker');
 const {inspectWorkspace, buildFiles} = require('./workspace');
 const {targetChoiceReply} = require('./targetChoiceReply');
 const {debugRunner, hasCurrentBuild, lastBuildFailure, taskScope} = require('./target');
+const {create_ide_sidebar} = require('./ideSidebar');
+const {create_ide_context} = require('./ideContext');
+const {create_ide_commands} = require('./ideCommands');
+const {create_ide_sources} = require('./ideSources');
 const {Uri, l10n} = vscode;
 const running = new Set();
-const sections = {build:'Build',workspace:'Workspace',configuration:'Project configuration',modules:'Modules',threads:'Concurrency analysis'};
-function navigation() {
-  function action(title, icon, command) {
-    const row = new vscode.TreeItem(title);
-    row.iconPath = new vscode.ThemeIcon(icon);
-    row.command = {command, title};
-    return row;
-  }
-  const actions = [
-    action(l10n.t('Open workbench'), 'layout', 'zephyrWorkbench.show'),
-    action(l10n.t('Programming Studio'), 'type-hierarchy', 'zephyrWorkbench.openProgrammingStudio'),
-    action(l10n.t('UML modeling…'), 'symbol-class', 'zephyrWorkbench.umlModeling'),
-    action(l10n.t('Configure Kconfig'), 'settings-gear', 'zephyrWorkbench.kconfig'),
-    action(l10n.t('Getting started'), 'book', 'zephyrWorkbench.gettingStarted')
-  ];
-  return {getTreeItem:row=>row,getChildren:parent=>parent?[]:actions};
-}
-
+const sections = {home:'Project home',build:'Build',workspace:'Workspace',configuration:'Project configuration',modules:'Modules',threads:'Concurrency analysis'};
 function documentHtml(view, base, title) {
   const nonce = randomBytes(20).toString('hex');
   const asset = name => view.asWebviewUri(Uri.joinPath(base, name));
@@ -53,7 +41,7 @@ function documentHtml(view, base, title) {
   const template=fs.readFileSync(Uri.joinPath(base,shared,'index.html').fsPath,'utf8');
   const policy=`default-src 'none'; img-src ${view.cspSource}; style-src ${view.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src https://api.github.com https://gitee.com`;
   const scripts=['fuzzy.js','pathDisplay.js','vendor/js-yaml/js-yaml.min.js','appearance.js','build-context.js','configuration-inputs.js','build-panel.js','toolchain-controls.js','configuration-tree.js','configuration-workspace.js','module-identification.js','module-pagination.js','module-lists.js','module-sources.js','probe-list.js']
-    .map(name=>shared+name).concat(['nativeModules.js','kconfigFields.js','fragmentFields.js','deviceTreeDraft.js','studioMap.js','studioView.js','discoveryDiagnostics.js','probeControls.js','setupViews.js','targetPicker.js','buildControls.js','flashPlan.js','flashPanel.js','build_page.js','threadStudio/model.js','threadStudio/ui.js','threadStudio/draftView.js','threadStudio/evidenceView.js','threadStudio/studio.js','workbench.js']);
+    .map(name=>shared+name).concat(['nativeModules.js','kconfigFields.js','fragmentFields.js','deviceTreeDraft.js','studioMap.js','studioView.js','discoveryDiagnostics.js','probeControls.js','setupViews.js','targetPicker.js','buildControls.js','flashPlan.js','flashPanel.js','build_page.js','ideHome.js','threadStudio/model.js','threadStudio/ui.js','threadStudio/draftView.js','threadStudio/evidenceView.js','threadStudio/studio.js','workbench.js']);
   return template.replace('lang="zh-CN"', `lang="${vscode.env.language.startsWith('zh')?'zh-CN':'en'}" data-path-platform="${process.platform}"`).replace('<title>',`<meta http-equiv="Content-Security-Policy" content="${policy}"><title>`)
     .replace('href="marketplace-icon.png"',`href="${asset('marketplace-icon.png')}"`)
     .replace('href="appearance.css"',`href="${asset(shared+'appearance.css')}"`)
@@ -97,36 +85,8 @@ async function openDiscoveryIssue(filename) {
   }
 }
 
-function registerWorkbench(context, provider) {
-  const flash = new FlashTasks(context,running);
-  let flashScope;
-  const title = context.extension.packageJSON.displayName;
-  const base = Uri.joinPath(context.extensionUri, 'media');
-  const appearance = new appearance_settings(vscode.workspace, vscode.ConfigurationTarget.Global);
-  const send_appearance = () => panel?.webview.postMessage({appearanceSettings: appearance.read()});
-  const discovery = require('./workspaceLocations').createDiscovery();
-  const manifests = createManifestResolver();
-  const probes = new ProbeSupport(context, update => {
-    if (page === 'workspace' && update.folder === provider.folder()?.uri.fsPath) {
-      return panel?.webview.postMessage({probeList: update});
-    }
-  });
-  function resetDiscovery(folder) {
-    probes.reset();
-    manifests.clear();
-    discovery.reset(folder);
-    modules.clearStatusCache();
-    clearToolchainDiscovery();
-  }
-  const resultFiles=new Map();
-  const studioFiles=new Map();
-  const pendingWrites = new Set();
-  const studio_scope = s => JSON.stringify([s?.folder?.uri.fsPath, s?.setup?.app, s?.setup?.board, s?.build?.fsPath]);
-  function openedInputs(s){
-    const scope=studio_scope(s);
-    if(!studioFiles.has(scope))studioFiles.set(scope,new Map());
-    return studioFiles.get(scope);
-  }
+function result_view(context) {
+  const resultFiles = new Map();
   const resultChanges=new vscode.EventEmitter();
   context.subscriptions.push(resultChanges,vscode.workspace.registerTextDocumentContentProvider('zephyr-build-result',{
     onDidChange:resultChanges.event,
@@ -141,44 +101,88 @@ function registerWorkbench(context, provider) {
     resultChanges.fire(result);
     return vscode.commands.executeCommand('vscode.open', result);
   }
-  let panel, ready = false, page = 'workspace', snapshot, generation = 0;
-  const threadHost = new ThreadStudioHost(
-    patch => panel?.webview.postMessage({threadPatch:patch,threadScope:threadHost.scope}),
-    scope => page === 'threads' && panel && snapshot && studio_scope(snapshot) === scope &&
-      snapshot.folder?.uri.toString() === provider.folder()?.uri.toString());
-  context.subscriptions.push(threadHost);
-  let requestedInspector;
+  return openBuildReference;
+}
+
+// Each editor owns its page, webview, generation and draft checkpoint.
+function create_workbench_editor(context, provider, services, viewType = 'zephyrWorkbench.home') {
+  const {ide, sources, storedMethod, build_method, openBuildReference, threadHost, openPage} = services;
+  let configurationTitle = false;
+  const flash = new FlashTasks(context,running);
+  let flashScope;
+  const title = context.extension.packageJSON.displayName;
+  const base = Uri.joinPath(context.extensionUri, 'media');
+  const appearance = new appearance_settings(vscode.workspace, vscode.ConfigurationTarget.Global);
+  const send_appearance = () => panel?.webview.postMessage({appearanceSettings: appearance.read()});
+  const {discovery, manifests} = services;
+  const probes = new ProbeSupport(context, update => {
+    if (page === 'workspace' && update.folder === provider.folder()?.uri.fsPath) {
+      return panel?.webview.postMessage({probeList: update});
+    }
+  });
+  function resetDiscovery(folder) {
+    probes.reset();
+    manifests.clear();
+    discovery.reset(folder);
+    modules.clearStatusCache();
+    clearToolchainDiscovery();
+  }
+  const studioFiles=new Map();
+  const pendingWrites = new Set();
+  const studio_scope = s => JSON.stringify([s?.folder?.uri.fsPath, s?.setup?.app, s?.setup?.board, s?.build?.fsPath]);
+  function openedInputs(s){
+    const scope=studio_scope(s);
+    if(!studioFiles.has(scope))studioFiles.set(scope,new Map());
+    return studioFiles.get(scope);
+  }
+  let panel, ready = false, page = 'home', snapshot, generation = 0;
+  let requestedInspector, returnColumn;
   let requestedProbes;
   const configurationWindow = new ConfigurationWindow();
   const execute = (...args) => vscode.commands.executeCommand(...args);
   const activateConfigurationWindow = () => panel && configurationWindow.activate(panel,vscode.window.tabGroups,execute);
-  const storedMethod = folder => 'workbench.method:' + (folder?.uri.toString() || '');
-  const method = s => context.workspaceState.get(storedMethod(s.folder), s.manifest.root ? 'west' : 'CMake');
-
-  let moduleQueue=Promise.resolve();
-  async function refresh() {
-    if (!panel || !ready) return;
-    const version = ++generation;
+  const method = s => build_method(s.folder, Boolean(s.manifest.root));
+  async function prepare_target(with_files, current) {
     const s = await inspectWorkspace(provider,context,discovery);
-    if (version !== generation) return;
+    if (!current()) return;
     Object.assign(s,environmentConfig.resolve(context,s));
     if (s.folder) {
       const west = vscode.workspace.isTrusted ? s.tools.west : undefined;
       s.manifest = await manifests.resolve(s.manifest, west, setup.taskEnvironment(context,s));
     }
-    if (version !== generation) return;
+    if (!current()) return;
     await discovery.apply(context,s);
-    if (version !== generation) return;
+    if (!current()) return;
     s.setup = await setup.describe(context,s,method(s));
     s.lastFailure=await lastBuildFailure(context,s);
     setup.applyLastConfigureResult(s.setup,s.lastFailure);
-    if (version !== generation) return;
+    if (!current()) return;
     s.devicetree = await devicetreeReferences(context, s);
-    if (version !== generation) return;
-    if (s.folder && vscode.workspace.isTrusted && ['build','configuration'].includes(page)) {
+    if (!current()) return;
+    if (s.folder && vscode.workspace.isTrusted && with_files) {
       s.configurationFiles = await describeFiles(context, s, setup.taskEnvironment(context, s));
       apply_file_readiness(s.setup,s.configurationFiles);
     }
+    return current() ? s : undefined;
+  }
+
+  let requestedReadiness;
+  async function refresh() {
+    if (!panel || !ready) return;
+    const version = ++generation;
+    const current = () => version === generation && Boolean(panel);
+    if (page === 'home') {
+      snapshot = undefined;
+      services.threadState(editor);
+      const folder = provider.folder()?.uri.toString() || '';
+      const [model, files] = await Promise.all([ide.read(), sources.list(folder)]);
+      if (current() && model.folder === folder) {
+        await panel.webview.postMessage({page,version,home:model,sources:files,method:model.method});
+      }
+      return;
+    }
+    const s = await prepare_target(['build','configuration'].includes(page),current);
+    if (!s) return;
     s.files = page==='build' ? await buildFiles(s) : [];
     s.flashLoaded = page==='build' && flashScope===studio_scope(s);
     if (s.flashLoaded) s.flash=await flash.describe(s);
@@ -196,7 +200,7 @@ function registerWorkbench(context, provider) {
     const variants=page==='workspace'?await environmentConfig.variants(s):[];
     if (version !== generation || !panel) return;
     snapshot = s;
-    provider.showSelection(s);
+    services.showSelection(editor,s,method(s));
     const show_toolchain = page === 'workspace' || page === 'build';
     const variables = show_toolchain ? environmentRows(s,s.folder ? setup.taskEnvironment(context,s) : s.environment) : [];
     const compilerChoices = page === 'build' && s.folder && vscode.workspace.isTrusted
@@ -208,9 +212,9 @@ function registerWorkbench(context, provider) {
     s.discoveryIssues = [...(s.manifest.diagnostics || []), ...(s.locations?.diagnostics || [])];
     const probeRequest = page === 'workspace' ? requestedProbes : undefined;
     const threadScope = page === 'threads' ? studio_scope(s) : undefined;
-    const threadState = threadScope ? threadHost.enter(s,threadScope) : undefined;
-    if (!threadScope) threadHost.leave();
-    const delivered = await panel.webview.postMessage({page,threadScope,threadState,studioDetached:configurationWindow.detached,studioPresentation:configurationWindow.presentation,studioRestore:transfer?.state,inspector:requestedInspector,version,language:vscode.env.language,method:method(s),
+    const threadState = services.threadState(editor, s, threadScope);
+    const readinessRequest = page === 'build' ? requestedReadiness : undefined;
+    const delivered = await panel.webview.postMessage({page,readinessRequest,threadScope,threadState,studioDetached:configurationWindow.detached,studioPresentation:configurationWindow.presentation,studioRestore:transfer?.state,inspector:requestedInspector,version,language:vscode.env.language,method:method(s),
       folder:s.folder?.uri.fsPath, app:s.setup.app, board:s.setup.board, projectBoard:s.setup.projectBoard, build:s.build?.fsPath,
       system:s.setup.system,defaultImage:currentSystem?.main?.name,images:currentSystem?.domains?.map(image=>image.name),
       plan:previewPlan(s.setup.plan), parallelism:s.setup.parallelism, argsText:s.setup.argsText,error:s.setup.error, conflict:s.setup.conflict, canConfigure:s.setup.canConfigure, canBuild:s.setup.canBuild,
@@ -227,6 +231,7 @@ function registerWorkbench(context, provider) {
       environmentCacheStatus:s.setup.cacheStatus,overrides:Object.keys(s.saved),inputs:s.inputs||[],symbols,selectedModules,includedInputs:s.setup.includedFragments||[],
       root:s.manifest.root?.fsPath, manifest:s.manifest.uri?.fsPath, invalid:s.manifest.invalid, manifestScope:s.manifest.scope,
       variants,moduleScope:s.folder?modules.scope(s,method(s)):null,moduleRows,projects:graphProjects||s.manifest.projects, files:s.files.map(f=>f.fsPath), trusted:vscode.workspace.isTrusted});
+    if (delivered && readinessRequest === requestedReadiness) requestedReadiness = undefined;
     if (delivered && transfer) configurationWindow.delivered(transfer);
     if (delivered && probeRequest === requestedProbes) requestedProbes = undefined;
     if (version === generation) requestedInspector = undefined;
@@ -251,17 +256,32 @@ function registerWorkbench(context, provider) {
       overlayDiscovery:action==='configure'?s.setup.overlayDiscovery:undefined,
       fileReset:action==='configure'?s.setup.fileReset:undefined},s.folder,name,'Zephyr',exec);
     task.presentationOptions={reveal:vscode.TaskRevealKind.Always,panel:vscode.TaskPanelKind.Dedicated};
-    if(!listing) running.add(key);
+    if(!listing) { running.add(key); ide.refresh(); }
     let restore;
     try {
       if(action==='configure')restore=await prepareFileConfigure(s);
       await vscode.tasks.executeTask(task);
     } catch(error) {
-      if(!listing)running.delete(key);
+      if(!listing) { running.delete(key); ide.refresh(); }
       if(restore)await restore();
       throw error;
     }
     await refresh();
+  }
+
+  async function run_current_task(action) {
+    const folder = provider.folder();
+    const revision = provider.refreshNumber;
+    const selected_method = () => context.workspaceState.get(storedMethod(folder));
+    const original_method = selected_method();
+    const current = () => provider.refreshNumber === revision && selected_method() === original_method &&
+      provider.folder()?.uri.toString() === folder?.uri.toString();
+    if (folder && vscode.workspace.isTrusted) {
+      const s = await prepare_target(true,current);
+      if (!s || !current()) return;
+      if (action === 'configure' ? s.setup.canConfigure : s.setup.canBuild) return runTask(action,s);
+    }
+    return openPage('build',{readiness:action});
   }
 
   async function save_studio_input(s, message) {
@@ -304,11 +324,11 @@ function registerWorkbench(context, provider) {
         if(!s?.folder||m.scope!==modules.scope(s,currentMethod)||s.folder.uri.toString()!==provider.folder()?.uri.toString()||!snapshot?.folder||m.scope!==modules.scope(snapshot,method(snapshot)))throw Error('当前工程已切换。');
         return modules.operate(context,s,currentMethod,m);
       };
-      const result=moduleQueue.then(run);moduleQueue=result.catch(()=>{});
+      const result=services.queueModule(run);
       try{const value=await result;await view.webview.postMessage({reply:m.request,value});}
       catch(e){await view.webview.postMessage({reply:m.request,error:e.message});}
-      if (m.op==='apply') resetDiscovery(s.folder);
-      if(['apply','select','add'].includes(m.op))await refresh();
+      if (m.op==='apply' && s?.folder) resetDiscovery(s.folder);
+      if(['apply','select','add'].includes(m.op))await services.refreshEditors();
       return;
     }
     if (m?.action === 'ready') {
@@ -318,7 +338,14 @@ function registerWorkbench(context, provider) {
       await activateConfigurationWindow();
       return refresh();
     }
-    if (m?.action === 'page' && Object.hasOwn(sections,m.id)) {requestedInspector=undefined;requestedProbes=undefined;page=m.id;return refresh();}
+    if (m?.action === 'page' && Object.hasOwn(sections,m.id)) {
+      requestedInspector = requestedProbes = requestedReadiness = undefined;
+      return openPage(m.id);
+    }
+    if (m?.action === 'home') {
+      if (page === 'home' && m.version === generation) return services.dispatch(m.id,m.file,m.folder);
+      return;
+    }
     if (m?.action === 'refresh') {resetDiscovery(provider.folder());return refresh();}
     const s = snapshot;
     if (m.action === 'visualProgram') return execute('zephyrWorkbench.openProgrammingStudio');
@@ -331,13 +358,19 @@ function registerWorkbench(context, provider) {
       configurationWindow.remember(panel,studio_scope(s),m.id);
       return;
     }
+    if (page === 'configuration' && s && m.action === 'attach') {
+      returnColumn = configurationWindow.returnColumn(panel,vscode.window.tabGroups,studio_scope(s),m.id);
+      if (returnColumn !== undefined) panel.dispose();
+      return;
+    }
     if (page === 'configuration' && panel?.active) {
       if (m.action === 'studioWindowFullscreen') return vscode.commands.executeCommand('workbench.action.toggleFullScreen');
-      if (['detach','attach','studioPresentation'].includes(m.action)) {
+      if (['detach','studioPresentation'].includes(m.action)) {
         if (!s || m.id?.studioMapView?.scope !== studio_scope(s)) return;
-        await configurationWindow.move({detach:m.action !== 'attach',presentation:m.action === 'studioPresentation',
+        await configurationWindow.move({detach:true,presentation:m.action === 'studioPresentation',
           panel,groups:vscode.window.tabGroups,scope:studio_scope(s),state:m.id,execute});
         await activateConfigurationWindow();
+        services.rejoined();
         return refresh();
       }
     }
@@ -560,12 +593,18 @@ function registerWorkbench(context, provider) {
     }
     if (m.action==='method' && ['CMake','west'].includes(m.id)) {
       await context.workspaceState.update(storedMethod(s.folder),m.id);
+      ide.refresh();
       return refresh();
     }
     if (['configure','build','menuconfig','guiconfig','list'].includes(m.action)) return runTask(m.action,s);
   }
 
-  function open(id) {
+  function open(id = 'home', {inspector, probes:probe, readiness, column} = {}) {
+    requestedInspector = inspector;
+    requestedProbes = probe;
+    requestedReadiness = readiness;
+    if (id === 'home') sources.invalidate();
+    ide.enter();
     if (Object.hasOwn(sections,id)) page=id;
     if (panel) {
       const alreadyVisible = panel.visible;
@@ -573,42 +612,126 @@ function registerWorkbench(context, provider) {
       if (alreadyVisible) return safeRefresh();
       return;
     }
-    panel=vscode.window.createWebviewPanel('zephyrWorkbench.home',title,vscode.ViewColumn.Active,
+    panel=vscode.window.createWebviewPanel(viewType,title,column ?? vscode.ViewColumn.Active,
       {enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[base]});
+    setConfigurationTitle(configurationTitle);
     panel.iconPath=Uri.joinPath(base,'marketplace-icon.png');
     let wasVisible = panel.visible;
     panel.onDidChangeViewState(async ({webviewPanel}) => {
+      if (webviewPanel !== panel) return;
       const revealed = webviewPanel.visible && !wasVisible;
       wasVisible = webviewPanel.visible;
-      try { if ((await activateConfigurationWindow()) || revealed) await safeRefresh(); }
+      try {
+        if (await activateConfigurationWindow()) {
+          if (webviewPanel !== panel) return;
+          services.rejoined();
+          await safeRefresh();
+        } else if (revealed) await safeRefresh();
+      }
       catch (error) { report(error); }
     });
     panel.onDidDispose(()=>{
-      threadHost.leave();
+      services.threadState(editor);
       if (!configurationWindow.close()) studioFiles.clear();
       probes.reset();requestedProbes=undefined;
-      provider.showSelection(undefined);panel=undefined;ready=false;snapshot=undefined;++generation;
+      panel=undefined;ready=false;snapshot=undefined;++generation;services.clearSelection(editor);
+      if (returnColumn !== undefined) {
+        const column = returnColumn;
+        returnColumn = undefined;
+        open('configuration',{column});
+        services.rejoined();
+      }
     });
-    panel.webview.onDidReceiveMessage(m=>message(m).catch(report));
+    const owner = panel;
+    panel.webview.onDidReceiveMessage(m=>{ if (owner === panel) return message(m).catch(report); });
     panel.webview.html=documentHtml(panel.webview,base,title);
   }
   function report(e) {void vscode.window.showErrorMessage(title+' · '+e.message);}
   function safeRefresh() {return refresh().catch(report);}
-  const view=vscode.window.createTreeView('zephyrWorkbench.navigation',{treeDataProvider:navigation()});
-  context.subscriptions.push(view,view.onDidChangeVisibility(e=>{if(e.visible) open();}),
+  function setConfigurationTitle(enabled) {
+    configurationTitle = enabled;
+    if (panel) panel.title = enabled ? title + ' · ' + l10n.t('Project configuration') : title;
+  }
+
+  const editor = {
+    open, run:run_current_task, refresh:safeRefresh, sendAppearance:send_appearance, setConfigurationTitle,
+    get page() { return page; },
+    get detached() { return configurationWindow.detached; },
+    get originColumn() { return configurationWindow.homeGroup?.viewColumn; },
+    postThread:patch => panel?.webview.postMessage({threadPatch:patch,threadScope:threadHost.scope}),
+    threadCurrent:scope => page === 'threads' && panel && snapshot && studio_scope(snapshot) === scope &&
+      snapshot.folder?.uri.toString() === provider.folder()?.uri.toString(),
+    rescan() { resetDiscovery(provider.folder()); },
+    dispose() { panel?.dispose(); }
+  };
+  return editor;
+}
+
+function registerWorkbench(context, provider) {
+  const storedMethod = folder => 'workbench.method:' + (folder?.uri.toString() || '');
+  const build_method = (folder, has_west) => context.workspaceState.get(storedMethod(folder), has_west ? 'west' : 'CMake');
+  const open = (page,options) => editors.open(page,options);
+  const execute = (...args) => vscode.commands.executeCommand(...args);
+  const sources = create_ide_sources(vscode,provider);
+  context.subscriptions.push(provider.onDidChangeTreeData(() => sources.invalidate()));
+  const ide = create_ide_context(vscode, context, provider, {
+    method:build_method, busy:build => running.has(build?.toString()), openBuild:() => open('build')
+  });
+  let threadEditor, selectionEditor;
+  const threadHost = new ThreadStudioHost(
+    patch => threadEditor?.postThread(patch), scope => threadEditor?.threadCurrent(scope));
+  function threadState(editor, state, scope) {
+    if (scope) {
+      threadEditor = editor;
+      return threadHost.enter(state,scope);
+    }
+    if (threadEditor === editor) {
+      threadHost.leave();
+      threadEditor = undefined;
+    }
+  }
+  const services = {
+    ide, sources, storedMethod, build_method, openBuildReference:result_view(context), threadHost, threadState, openPage:open,
+    discovery:require('./workspaceLocations').createDiscovery(), manifests:createManifestResolver(),
+    refreshEditors:() => safeRefresh(),
+    queueModule(run) {
+      const result = moduleQueue.then(run);
+      moduleQueue = result.catch(() => {});
+      return result;
+    },
+    dispatch:(...args) => commands(...args),
+    rejoined:() => editors.rejoined(),
+    showSelection(editor,s,method) { selectionEditor = editor; provider.showSelection(s,method); },
+    clearSelection(editor) {
+      if (editor === selectionEditor) { selectionEditor = undefined; provider.showSelection(undefined); }
+    }
+  };
+  let moduleQueue = Promise.resolve();
+  const editors = new WorkbenchEditors(viewType => create_workbench_editor(context,provider,services,viewType));
+  const safeRefresh = () => Promise.all(editors.each(editor => editor.refresh()));
+  const report = error => { void vscode.window.showErrorMessage(context.extension.packageJSON.displayName+' · '+error.message); };
+  const commands = create_ide_commands({
+    folder:() => provider.folder()?.uri.toString() || '', selectFolder:id => provider.selectWorkspace(id),
+    open, run:action => (editors.main || editors.configuration).run(action), execute, openSource:id => sources.browse(id), openSourceFile:(id,folder) => sources.open(id,folder),
+    debug:(id,folder) => provider.launchWorkspace(id,folder),
+    openRow:(id,folder) => ide.open_row(id,folder)
+  });
+  const sidebar = create_ide_sidebar(vscode,context,{read:ide.read,dispatch:commands,onVisible:() => open('home')});
+  context.subscriptions.push(ide,sidebar,ide.onDidChange(() => {
+    sidebar.refresh();
+    editors.each(editor => { if (editor.page === 'home') editor.refresh(); });
+  }),
     vscode.commands.registerCommand('zephyrWorkbench.show',open),
+    vscode.commands.registerCommand('zephyrWorkbench.build',() => Promise.resolve(commands('build','',provider.folder()?.uri.toString() || '')).catch(report)),
     vscode.commands.registerCommand('zephyrWorkbench.threads', () => open('threads')),
-    vscode.commands.registerCommand('zephyrWorkbench.probeSupport', runner => {
-      requestedProbes = {id:runnerProfile(runner)};
-      return open('workspace');
-    }),
-    vscode.commands.registerCommand('zephyrWorkbench.kconfig', () => {requestedInspector='kconfig';open('configuration');}),
-    vscode.commands.registerCommand('zephyrWorkbench.inspectDevicetree', () => {requestedInspector='device';open('configuration');}),
+    vscode.commands.registerCommand('zephyrWorkbench.probeSupport', runner => open('workspace',{probes:{id:runnerProfile(runner)}})),
+    vscode.commands.registerCommand('zephyrWorkbench.kconfig', () => open('configuration',{inspector:'kconfig'})),
+    vscode.commands.registerCommand('zephyrWorkbench.inspectDevicetree', () => open('configuration',{inspector:'device'})),
     provider.onDidRefreshTarget(rescan => {
-      if (rescan === true) resetDiscovery(provider.folder());
+      if (rescan === true) editors.each(editor => editor.rescan());
       return safeRefresh();
     }),
-    {dispose:()=>panel?.dispose()});
+    threadHost,editors);
   context.subscriptions.push(vscode.tasks.onDidEndTaskProcess(async event=>{
     const task=event.execution.task.definition;
     if (task.type !== 'zephyrWorkbench' || event.exitCode === undefined) return;
@@ -634,13 +757,12 @@ function registerWorkbench(context, provider) {
   }));
   context.subscriptions.push(vscode.tasks.onDidEndTask(e=>{
     const def=e.execution.task.definition;
-    if(def.type==='zephyrWorkbench' && def.action!=='list'){running.delete(def.buildKey);safeRefresh();}
+    if(def.type==='zephyrWorkbench' && def.action!=='list'){running.delete(def.buildKey);ide.refresh();safeRefresh();}
   }));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e=>{
-    if(e.affectsConfiguration('zephyrWorkbench.locations')) {resetDiscovery(provider.folder());safeRefresh();}
-    if(e.affectsConfiguration('zephyrWorkbench.appearance'))void send_appearance();
+    if(e.affectsConfiguration('zephyrWorkbench.locations')) {editors.each(editor => editor.rescan());safeRefresh();}
+    if(e.affectsConfiguration('zephyrWorkbench.appearance')) editors.each(editor => editor.sendAppearance());
   }));
-  if (view.visible) open();
   return threadHost.runtime;
 }
 module.exports={registerWorkbench};

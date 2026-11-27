@@ -21,6 +21,15 @@
   }
 
   const navigation_bar = document.querySelector('header nav');
+  const identity = document.querySelector('header .identity');
+  const home_button = document.createElement('button');
+  home_button.id = 'ide-brand';
+  home_button.className = identity.className;
+  home_button.title = tr('返回工程首页','Project home');
+  home_button.setAttribute('aria-label', home_button.title);
+  home_button.append(...identity.childNodes);
+  home_button.onclick = () => send('page','home');
+  identity.replaceWith(home_button);
   for (const [key, labels] of Object.entries(sections)) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -32,6 +41,7 @@
   }
 
   function navigation(snapshot) {
+    document.body.classList.toggle('ide-at-home',snapshot.page === 'home');
     for (const button of navigation_bar.children) {
       if (button.dataset.page === snapshot.page) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
@@ -44,7 +54,7 @@
       threads.update(data.threadPatch);
       return;
     }
-    if (!data || !Object.hasOwn(sections, data.page)) return;
+    if (!data || !(data.page === 'home' || Object.hasOwn(sections, data.page))) return;
     if (threads && threadScope !== data.threadScope) {
       threads.dispose();
       threads = threadScope = undefined;
@@ -61,8 +71,15 @@
     navigation(data);
     if (data.page === 'configuration') return studioView.open(data);
     studioView.leave();
+    if (data.page === 'home') return project_home($('#main'),data.home,data.sources || [],(id,folder,file) => {
+      host.postMessage({action:'home',id,folder,file,version:data.version});
+    });
     if (data.page === 'threads') return openThreads(data);
-    if (data.page === 'build') return build_screen.render($('#main'), data);
+    if (data.page === 'build') {
+      build_screen.render($('#main'), data);
+      if (data.readinessRequest && build_prerequisites(data,data.readinessRequest).length) build_screen.attempt(data.readinessRequest);
+      return;
+    }
     if (data.page === 'workspace') {
       $('#main').innerHTML = setupViews.workspace(data);
       probeControls.enter(data);

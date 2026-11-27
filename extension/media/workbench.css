@@ -1,4 +1,31 @@
 /* Follow the editor palette, including custom and high-contrast themes. */
+#ide-brand {padding:3px 5px;border:1px solid transparent;background:transparent}
+#ide-brand:hover {background:var(--sub);border-color:var(--line)}
+.ide-at-home header nav,.ide-at-home #build-context {display:none}
+.ide-at-home #ide-brand strong {display:inline}
+.ide-at-home #main {max-width:84rem;margin-inline:0;padding-block:clamp(16px,3.5vh,38px)}
+#ide-home {max-inline-size:67rem}
+.home-heading h1 {font-size:clamp(1.45rem,2.5vw,2.3rem);line-height:1.15;margin:0;overflow-wrap:anywhere}
+.home-heading p {margin:6px 0 12px;color:var(--muted);overflow-wrap:anywhere}
+.home-files {margin-top:1.5rem}
+.home-section-title,.home-file-list,.home-setup {display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.home-section-title h2 {font-size:1em;margin:0}
+.home-section-title button,.home-setup button {border:1px solid transparent;background:transparent;color:var(--accent)}
+.home-section-title button:hover,.home-setup button:hover {background:var(--sub);border-color:var(--line)}
+.home-files p {color:var(--muted);margin:.25em 0}
+.home-file-list {margin-top:.4rem}
+.home-source {max-width:100%;overflow-wrap:anywhere;text-align:start}
+.home-source .ico {color:var(--accent)}
+.home-routes {margin-block:clamp(16px,3vh,30px);border-block:1px solid var(--line)}
+.home-route {display:grid;width:100%;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;text-align:start;
+  padding:clamp(8px,1.3vh,16px) 8px;border:0;border-radius:0;color:var(--text);background:transparent}
+.home-route + .home-route {border-top:1px solid var(--line)}
+.home-route > .ico {width:20px;height:20px;color:var(--accent)}
+.home-route strong,.home-route small {display:block;overflow-wrap:anywhere}
+.home-route small,.route-arrow {color:var(--muted)}
+.route-arrow {font-size:1.3em}
+.home-route:hover,.home-route:focus-visible {background:var(--sub)}
+@media (forced-colors:active){.home-route:focus-visible{outline:2px solid Highlight}}
 :root[data-scheme="system"] body {
   --ground: var(--vscode-editor-background);
   --surface: var(--vscode-editor-background);

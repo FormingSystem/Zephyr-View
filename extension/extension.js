@@ -301,9 +301,7 @@ function activate(context) {
   registerVisualProgram(context, target, debug_runtime);
   register_live_source(context);
   const register = (name, fn) => context.subscriptions.push(vscode.commands.registerCommand('zephyrWorkbench.' + name, fn));
-  for (const view of ['zephyrWorkbench.projectTarget', 'zephyrWorkbench.target']) {
-    context.subscriptions.push(vscode.window.registerTreeDataProvider(view, target));
-  }
+  context.subscriptions.push(vscode.window.registerTreeDataProvider('zephyrWorkbench.target', target));
   register_uml_modeling(vscode,register,target,context);
   register('refresh', () => target.refresh(true));
   register('gettingStarted', () => openGuide(context.extensionUri));

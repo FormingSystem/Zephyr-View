@@ -1,0 +1,109 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  padding: 0;
+  color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
+  background: var(--vscode-sideBar-background, transparent);
+  font-family: var(--vscode-font-family, system-ui, sans-serif);
+  font-size: var(--vscode-font-size, 13px);
+  line-height: 1.45;
+}
+
+main {
+  padding: .65rem clamp(.55rem, 4%, 1.1rem) 1rem;
+  --rule: var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, rgba(128, 128, 128, .29)));
+}
+h2, h3, p, dl, dd { margin: 0; }
+h2, .section-heading > label, summary { font-size: 1em; font-weight: 600; }
+h3, dt, .state { font-size: .92em; color: var(--vscode-descriptionForeground, currentColor); }
+h3 { font-weight: 500; }
+
+button, select { font: inherit; color: inherit; max-width: 100%; }
+button {
+  background: var(--vscode-button-secondaryBackground, ButtonFace);
+  color: var(--vscode-button-secondaryForeground, ButtonText);
+  border: 1px solid var(--vscode-button-border, var(--vscode-contrastBorder, transparent));
+  border-radius: 4px;
+  padding: .24em .55em;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+button:hover { background: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, .18)); }
+button.primary {
+  background: var(--vscode-button-background, Highlight);
+  color: var(--vscode-button-foreground, HighlightText);
+}
+button.primary:hover { background: var(--vscode-button-hoverBackground, Highlight); }
+button:disabled { opacity: .58; cursor: default; }
+:where(button, summary, select):focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, Highlight);
+  outline-offset: 1px;
+}
+.section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: .5em;
+}
+.link, .tool {
+  border-color: transparent;
+  background: transparent;
+  text-align: start;
+  color: var(--vscode-textLink-foreground, LinkText);
+}
+.link { padding: .1em .15em; }
+.home { margin-bottom: .55em; }
+.link:hover { background: transparent; text-decoration: underline; color: var(--vscode-textLink-activeForeground, LinkText); }
+
+select {
+  display: block;
+  width: 100%;
+  margin-top: .36em;
+  min-height: 2em;
+  padding: .18em .35em;
+  border: 1px solid var(--vscode-dropdown-border, var(--rule));
+  border-radius: 4px;
+  background: var(--vscode-dropdown-background, Field);
+  color: var(--vscode-dropdown-foreground, FieldText);
+}
+.target { margin-top: 1em; }
+.launch-field { margin-bottom: .6em; }
+.launch-field label { font-size: .92em; color: var(--vscode-descriptionForeground, currentColor); }
+.facts { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: .24em .65em; margin: .35em 0 .7em; }
+.facts dd, .path, .extra-facts dd { overflow-wrap: anywhere; }
+.facts dd { font-weight: 500; }
+.actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.25em), 1fr)); gap: .35em; }
+.actions button { padding: .28em .22em; }
+.state { margin-top: .5em; }
+
+details { border-top: 1px solid var(--rule); }
+details:first-of-type { margin-top: 1em; }
+summary { padding: .5em 0; cursor: pointer; }
+summary:hover { color: var(--vscode-list-hoverForeground, currentColor); background: var(--vscode-list-hoverBackground, transparent); }
+details[open] { padding-bottom: .5em; }
+.path { margin: .12em 0 .4em; }
+.extra-facts dt { margin-top: .4em; }
+.extra-facts { margin-bottom: .4em; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.file-row .link { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool { display: block; width: 100%; padding: .22em .4em; color: inherit; }
+.tool:hover { color: var(--vscode-list-hoverForeground, inherit); background: var(--vscode-list-hoverBackground, rgba(128,128,128,.15)); }
+nav h3 { margin: .35em 0 .15em; }
+.guide { margin-top: .4em; }
+#ide-empty p { margin: .35em 0 .75em; }
+#ide-error { margin-top: .5em; overflow-wrap: anywhere; color: var(--vscode-errorForeground, currentColor); }
+
+@media (max-width: 190px) {
+  .facts { grid-template-columns: 1fr; gap: 0; }
+  .facts dd { margin-bottom: .35em; }
+}

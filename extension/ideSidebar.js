@@ -1,0 +1,196 @@
+'use strict';
+
+const { randomBytes } = require('node:crypto');
+
+const view_id = 'zephyrWorkbench.navigation';
+const project_actions = new Set([
+  'goBuild', 'goWorkspace', 'goConfiguration', 'goModules',
+  'configure', 'build', 'debug', 'studio', 'uml', 'kconfig', 'guide', 'chooseBuild', 'refresh'
+]);
+const run_actions = new Set(['configure', 'build', 'debug']);
+
+function button(action, label, class_name = '') {
+  return `<button type="button" data-action="${action}" class="${class_name}">${label}</button>`;
+}
+
+function target_fields(t) {
+  return `<div class="section-heading">
+    <h2>${t('当前目标', 'Current target')}</h2>
+    ${button('goBuild', t('构建设置', 'Build settings'), 'link')}
+  </div>
+  <dl class="facts">
+    <dt>${t('应用', 'Application')}</dt><dd id="ide-app"></dd>
+    <dt>${t('开发板 / CPU', 'Board / CPU')}</dt><dd id="ide-board"></dd>
+    <dt>${t('构建方式', 'Build method')}</dt><dd id="ide-method"></dd>
+  </dl>
+  <div class="launch-field" id="ide-launch-field" hidden>
+    <label for="ide-launch">${t('启动配置', 'Launch configuration')}</label><select id="ide-launch"></select>
+  </div>
+  <div class="actions" role="group" aria-label="${t('目标操作', 'Target actions')}">
+    ${button('configure', t('配置', 'Configure'))}
+    ${button('build', t('构建', 'Build'), 'primary')}
+    ${button('debug', t('调试', 'Debug'))}
+  </div>
+  <p id="ide-state" class="state" role="status"></p>`;
+}
+
+function target_details(t) {
+  return `<details id="ide-details">
+    <summary>${t('目标详情', 'Target details')}</summary>
+    <div class="section-heading">
+      <h3>${t('构建目录', 'Build directory')}</h3>
+      ${button('chooseBuild', t('选择…', 'Choose…'), 'link')}
+    </div>
+    <p id="ide-build-dir" class="path"></p>
+    <dl id="ide-rows" class="extra-facts"></dl>
+    ${button('refresh', t('刷新目标信息', 'Refresh target'), 'link')}
+  </details>`;
+}
+
+function tools_section(t) {
+  return `<details id="ide-tools">
+    <summary>${t('工程工具', 'Project tools')}</summary>
+    <nav aria-label="${t('工程工具', 'Project tools')}">
+      <h3>${t('配置', 'Configuration')}</h3>
+      ${button('goConfiguration', t('工程配置图', 'Configuration map'), 'tool')}
+      ${button('kconfig', 'Kconfig', 'tool')}
+      ${button('goModules', t('模块管理', 'Modules'), 'tool')}
+      <h3>${t('设计', 'Design')}</h3>
+      ${button('studio', t('编程工作室', 'Programming Studio'), 'tool')}
+      ${button('uml', t('UML 建模', 'UML modeling'), 'tool')}
+      ${button('guide', t('使用手册', 'User guide'), 'tool guide')}
+    </nav>
+  </details>`;
+}
+
+function sidebar_html(webview, vscode, extension_uri) {
+  const chinese = /^zh\b/i.test(vscode.env.language);
+  const t = (zh, en) => chinese ? zh : en;
+  const asset = file => webview.asWebviewUri(vscode.Uri.joinPath(extension_uri, 'media', file));
+  const nonce = randomBytes(20).toString('hex');
+  return `<!doctype html><html lang="${t('zh-CN', 'en')}"><head><meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>${t('工程面板', 'Project panel')}</title>
+    <link rel="stylesheet" href="${asset('ideSidebar.css')}"></head>
+    <body><main data-unset="${t('未设置', 'Not set')}">
+      ${button('goHome', t('工作台首页', 'Workbench home'), 'link home')}
+      <p id="ide-loading" role="status">${t('正在读取工程…', 'Reading project…')}</p>
+      <section id="ide-empty" hidden><h2>${t('尚未打开工作区', 'No workspace open')}</h2>
+        <p>${t('打开应用或 Zephyr 工作区目录即可选择构建目标。', 'Open an application or a Zephyr workspace folder to choose a target.')}</p>
+        ${button('openFolder', t('打开文件夹…', 'Open folder…'), 'primary')}
+      </section>
+      <div id="ide-project" hidden>
+        <div class="section-heading"><label for="ide-folder">${t('工程', 'Project')}</label>
+          ${button('goWorkspace', t('工作区设置', 'Workspace settings'), 'link')}</div>
+        <select id="ide-folder"></select>
+        <section class="target">${target_fields(t)}</section>
+        ${target_details(t)}${tools_section(t)}
+      </div>
+      <div id="ide-error" role="alert" hidden><span id="ide-error-text"></span>
+        ${button('retry', t('重新读取', 'Retry'), 'link')}</div>
+    </main><script nonce="${nonce}" src="${asset('ideSidebar.js')}"></script></body></html>`;
+}
+
+function permitted(message, snapshot) {
+  if (!snapshot || message.folder !== snapshot.folder) return false;
+  if (message.action === 'goHome') return true;
+  if (message.action === 'openFolder') return !snapshot.folder;
+  if (message.action === 'selectFolder') return snapshot.folders.some(folder => folder.id === message.id);
+  if (!snapshot.folder) return false;
+  if (message.action === 'openRow') {
+    return typeof message.id === 'string' && snapshot.rows?.some(row => row.action && row.id === message.id);
+  }
+  if (message.action === 'debug' && message.id && !snapshot.launches?.some(item => item.id === message.id)) return false;
+  return project_actions.has(message.action) && !(snapshot.busy && run_actions.has(message.action));
+}
+
+/** Own the sidebar bridge for one resolved WebviewView. Only the host model grants an action a target. */
+class SidebarSession {
+  constructor(view, callbacks) {
+    this.view = view;
+    this.callbacks = callbacks;
+    this.generation = 0;
+    this.listeners = [
+      view.webview.onDidReceiveMessage(message => this.receive(message)),
+      view.onDidChangeVisibility(() => this.visibility()),
+      view.onDidDispose(() => this.dispose())
+    ];
+  }
+
+  async receive(message) {
+    if (this.disposed || !message || typeof message.action !== 'string') return;
+    try {
+      if (message.action === 'ready') {
+        if (this.ready) return;
+        this.ready = true;
+        return await this.refresh();
+      }
+      if (message.action === 'retry') return await this.refresh();
+      if (!this.view.visible || !permitted(message, this.snapshot)) return;
+      await this.callbacks.dispatch(message.action, message.id || '', this.snapshot.folder);
+    } catch (error) {
+      await this.show_error(error);
+    }
+  }
+
+  async visibility() {
+    if (!this.view.visible) {
+      this.present = false;
+      this.generation++;
+      return;
+    }
+    if (this.present || this.disposed) return;
+    this.present = true;
+    await Promise.all([this.refresh(), this.callbacks.onVisible?.()]).catch(error => this.show_error(error));
+  }
+
+  async refresh() {
+    if (this.disposed || !this.ready || !this.view.visible) return;
+    const generation = ++this.generation;
+    try {
+      const snapshot = await this.callbacks.read();
+      if (generation !== this.generation) return;
+      this.snapshot = snapshot;
+      await this.view.webview.postMessage({ type: 'state', snapshot });
+    } catch (error) {
+      if (generation === this.generation) await this.show_error(error);
+    }
+  }
+
+  async show_error(error) {
+    if (!this.disposed && this.view.visible) {
+      await this.view.webview.postMessage({ type: 'error', message: error.message || String(error) });
+    }
+  }
+
+  dispose() {
+    this.generation++;
+    this.disposed = true;
+    for (const listener of this.listeners.splice(0)) listener.dispose();
+  }
+}
+
+/** Register the single IDE sidebar. The caller owns the returned disposable. */
+function create_ide_sidebar(vscode, context, callbacks) {
+  let session;
+  const provider = vscode.window.registerWebviewViewProvider(view_id, {
+    resolveWebviewView(view) {
+      session?.dispose();
+      const media_root = vscode.Uri.joinPath(context.extensionUri, 'media');
+      view.webview.options = { enableScripts: true, localResourceRoots: [media_root] };
+      session = new SidebarSession(view, callbacks);
+      view.webview.html = sidebar_html(view.webview, vscode, context.extensionUri);
+      void session.visibility();
+    }
+  }, { webviewOptions: { retainContextWhenHidden: true } });
+  return {
+    refresh: () => session?.refresh(),
+    dispose() {
+      session?.dispose();
+      provider.dispose();
+    }
+  };
+}
+
+module.exports = { create_ide_sidebar, sidebar_html };

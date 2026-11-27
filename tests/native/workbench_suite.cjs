@@ -165,6 +165,11 @@ exports.run = async function run() {
       name + ' must resolve inside the installed VSIX');
   }
   const {target} = await extension.activate();
+  const projectViews = extension.packageJSON.contributes.views['zephyr-workbench'];
+  assert.equal(projectViews.length, 1, 'The activity bar contains one project panel');
+  assert.equal(projectViews[0].type, 'webview');
+  assert.ok(extension.packageJSON.contributes.views.debug.some(view => view.id === 'zephyrWorkbench.target'),
+    'Run and Debug keeps the native target tree');
   await vscode.commands.executeCommand('zephyrWorkbench.refresh');
   assert.equal(target.folder().name, 'Zephyr project 工程');
   const {inspectWorkspace} = require(path.join(extension.extensionPath, 'workspace.js'));
@@ -175,6 +180,8 @@ exports.run = async function run() {
   await verify_visual_program(extension, target.folder());
   await verify_adapter(extension,target.folder());
   const cmake = await verify_cmake(tools, target.folder().uri.fsPath);
+  await vscode.commands.executeCommand('zephyrWorkbench.open');
+  await vscode.commands.executeCommand('zephyrWorkbench.openBuildStatus');
   await vscode.commands.executeCommand('zephyrWorkbench.show', 'workspace');
   await vscode.commands.executeCommand('zephyrWorkbench.probeSupport', 'jlink');
   const tabs = () => vscode.window.tabGroups.all.flatMap(group => group.tabs);

@@ -1,0 +1,125 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { execFile } = require('node:child_process');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const { pathToFileURL } = require('node:url');
+const { promisify } = require('node:util');
+const { sidebar_html } = require('../extension/ideSidebar');
+
+function exercise() {
+  const element = name => document.getElementById('ide-' + name);
+  const button = action => document.querySelector('[data-action="' + action + '"]');
+  const messages = window.actions;
+  const check = (truth, reason) => { if (!truth) throw Error(reason); };
+  const deliver = snapshot => window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', snapshot } }));
+  const empty = { folder: '', folders: [], rows: [] };
+  const project = {
+    folder: 'file:///alpha',
+    folders: ['alpha', 'beta'].map(label => ({ label, id: 'file:///' + label })),
+    app: 'projects/application/' + 'a'.repeat(80), board: 'nrf5340dk/nrf5340/cpuapp', method: 'CMake',
+    buildDir: '/application/build', state: 'Ready', busy: false,
+    rows: [{ label: 'CMakeCache.txt', value: '<img src=x onerror=alert(1)>', kind: 'file', action: 'openRow', id: 'cache' },
+      {label:'Debug runner',value:'pyocd',action:'openRow',id:'runner'},
+      {label:'Debug session',value:'Firmware launch'}]
+  };
+  try {
+    check(messages.length === 1 && messages[0].action === 'ready', 'ready handshake');
+    deliver(empty);
+    check(element('project').hidden && !element('empty').hidden, 'empty workspace');
+    button('openFolder').click();
+    check(messages.at(-1).action === 'openFolder', 'open workspace action');
+    deliver(project);
+    check(!element('project').hidden && element('empty').hidden, 'active workspace');
+    check(element('folder').value === project.folder && element('folder').options.length === 2, 'inline workspace list');
+    check(element('app').textContent === project.app && element('board').textContent === project.board, 'target and board');
+    check(!element('tools').open && !element('details').open, 'advanced groups collapsed by default');
+    const action = button('build');
+    check(action.getBoundingClientRect().height > 0 && action.offsetTop < element('tools').offsetTop, 'persistent build before tool group');
+    action.focus();
+    deliver(project);
+    check(document.activeElement === action, 'refresh preserves keyboard focus');
+    for (const name of ['configure', 'build', 'debug']) {
+      button(name).click();
+      check(messages.at(-1).action === name && messages.at(-1).folder === project.folder, name + ' scoped to workspace');
+    }
+    check(element('launch-field').hidden && messages.at(-1).id === '', 'no launch picker without configurations');
+    const launches = [{id:'north',label:'Probe A'},{id:'south',label:'Probe B'}];
+    deliver({ ...project, launches });
+    check(!element('launch-field').hidden && element('launch').value === 'north', 'multiple debug configurations inline');
+    element('launch').value = 'south';
+    element('launch').dispatchEvent(new Event('change', { bubbles: true }));
+    button('debug').click();
+    check(messages.at(-1).id === 'south', 'start chosen launch configuration');
+    deliver({ ...project, folder:'file:///beta', launches });
+    check(element('launch').value === 'north', 'launch selection belongs to its workspace');
+    deliver({ ...project, launches });
+    check(element('launch').value === 'south', 'restore selection on returning to workspace');
+    deliver({ ...project, launches: launches.slice(0, 1) });
+    button('debug').click();
+    check(element('launch-field').hidden && messages.at(-1).id === 'north', 'use the single configuration automatically');
+    element('folder').value = 'file:///beta';
+    element('folder').dispatchEvent(new Event('change', { bubbles: true }));
+    check(messages.at(-1).action === 'selectFolder' && messages.at(-1).id === 'file:///beta', 'choose project inline');
+    check(element('folder').value === project.folder, 'old target remains active until host switches');
+    element('tools').querySelector('summary').click();
+    button('uml').click();
+    check(element('tools').open && messages.at(-1).action === 'uml', 'UML navigation');
+    element('details').querySelector('summary').click();
+    check(button('openRow').textContent === 'CMakeCache.txt' && button('openRow').title.includes('<img'), 'compact file and full path tooltip');
+    check(button('openRow').getAttribute('aria-label').includes('<img') && !element('rows').querySelector('img'), 'file path available to screen readers');
+    button('openRow').click();
+    check(messages.at(-1).id === 'cache', 'open target file row');
+    const runner = element('rows').querySelector('[data-id="runner"]');
+    check(runner.textContent === 'pyocd' && runner.offsetHeight > 0, 'show runner value beside label');
+    check(runner.parentElement.previousElementSibling.textContent === 'Debug runner' &&
+      !runner.parentElement.previousElementSibling.classList.contains('sr-only'), 'show runner label');
+    runner.click();
+    check(messages.at(-1).id === 'runner', 'runner opens its metadata');
+    check(element('rows').lastElementChild.textContent === 'Firmware launch', 'show debug session name');
+    check(document.documentElement.scrollWidth <= innerWidth, 'no horizontal overflow at ' + innerWidth);
+    deliver({ ...project, busy: true });
+    check(button('build').disabled && button('debug').disabled, 'task state disables conflicting actions');
+    check(element('tools').open && element('details').open, 'preserve expanded context');
+    parent.postMessage('pass', '*');
+  } catch (error) { parent.postMessage(error.message, '*'); }
+}
+
+function fixture(language, dark) {
+  const root = path.resolve(__dirname, '../extension');
+  const vscode = { env: { language }, Uri: { joinPath: path.join } };
+  const webview = { asWebviewUri: file => pathToFileURL(file).href, cspSource: 'file:' };
+  const html = sidebar_html(webview, vscode, root);
+  const nonce = html.match(/script nonce="([^"]+)"/)[1];
+  const before = `<script nonce="${nonce}">let state = {};
+    window.actions = []; window.acquireVsCodeApi = () => ({
+      postMessage: m => actions.push(m), getState: () => state, setState: s => state = s
+    });</script>`;
+  const after = `<script nonce="${nonce}">(${exercise.toString()})();</script>`;
+  return html.replace('<body>', '<body class="vscode-' + (dark ? 'dark' : 'light') + '">')
+    .replace('</head>', '<link rel="stylesheet" href="theme.css"></head>')
+    .replace('<script nonce=', before + '<script nonce=').replace('</body>', after + '</body>');
+}
+
+const chrome = process.env.ZEPHYR_TEST_CHROME;
+test('sidebar displays narrow and wide target panels, inline workspace selection and scoped actions',
+  { skip: !chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable' }, async t => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'zephyr-ide-sidebar-'));
+    t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }));
+    const frames = [['zh-cn', 390], ['en', 164]];
+    for (const [lang] of frames) await fs.writeFile(path.join(dir, lang + '.html'), fixture(lang, lang === 'en'));
+    await fs.writeFile(path.join(dir, 'theme.css'),
+      '.vscode-dark{--vscode-sideBar-background:#242424;--vscode-sideBar-foreground:#eee}');
+    const runner = path.join(dir, 'index.html');
+    await fs.writeFile(runner, '<!doctype html><script>const results=[];onmessage=e=>{results.push(e.data);'
+      + 'document.body.dataset.results=results.join(";")};</script><body>'
+      + frames.map(([lang, width]) => '<iframe width="' + width + '" height="800" src="' + lang + '.html"></iframe>').join(''));
+    const { stdout } = await promisify(execFile)(chrome, [
+      '--headless', '--disable-gpu', '--no-first-run', '--disable-extensions', '--user-data-dir=' + path.join(dir, 'profile'),
+      '--virtual-time-budget=3000', '--dump-dom', pathToFileURL(runner).href
+    ], { windowsHide: true, timeout: 30000, maxBuffer: 1024 * 1024 });
+    assert.equal(stdout.match(/data-results="([^"]+)"/)?.[1], 'pass;pass');
+  });
