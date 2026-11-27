@@ -89,3 +89,23 @@ test('map labels share one path style while file and module actions keep their o
   assert.equal(source.label,'my_board.dts');
   assert.equal(source.action.path,boardFile);
 });
+
+test('exact symbols outrank earlier prefixes, including unprefixed names and repeated menu placements',()=>{
+  const items = Array.from({length:60}, (_,i) => ({name:'CONFIG_UART_'+i,menuPath:['Drivers']}));
+  items.push({name:'CONFIG_UART',menuPaths:[['Common','Serial'],['SoC','Console']]});
+  const tree = configurationTreeModel({symbols:{items}},en);
+  const index = new Map();
+  function visit(entry,parent) {
+    index.set(entry.id,{entry,parent});
+    entry.children.forEach(child => visit(child,entry.id));
+  }
+  visit(tree);
+  for (const query of ['uart','CONFIG_UART']) {
+    const hits = configurationSearchResults(index,query,pathDisplay);
+    assert.equal(hits.length,62);
+    assert.deepEqual(hits.slice(0,2).map(node => node.label),['CONFIG_UART','CONFIG_UART']);
+  }
+  const focused = configurationSearchResults(index,'console UART',pathDisplay);
+  assert.equal(focused.length,1);
+  assert.match(index.get(focused[0].id).search.caption,/SoC › Console/);
+});

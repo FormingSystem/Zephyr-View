@@ -105,19 +105,146 @@ function configurationMapFitScale(width,height,treeWidth,treeHeight) {
   return Math.min(1,ratio(width,treeWidth),ratio(height,treeHeight));
 }
 
-function configurationSearchResults(index,term,pathDisplay) {
-  const matches=[],pathTerm=pathDisplay.path(term);
-  for(const {entry} of index.values()){
-    const action=entry.action,record=action?.record;
-    const file=action?.path||action?.project?.path||(['app','build'].includes(action?.target)?entry.detail:'');
-    const fields=[entry.label,entry.detail];
-    if(action?.kind==='hardware')fields.push(record.path,...(record.labels||[]),...(record.aliases||[]),...(record.compatible||[]));
-    if(action?.kind==='property'&&term.includes(':'))fields.push(record.path+':'+entry.label);
-    const fileMatches=file&&pathDisplay.path(file).toLowerCase().includes(pathTerm);
-    if(fileMatches||fields.some(value=>value&&String(value).toLowerCase().includes(term)))matches.push(entry);
-    if(matches.length===40)break;
+/** Describe this occurrence of a symbol, including the menu it was reached through. */
+function configuration_menu_path(index, parent) {
+  const parts = [];
+  while (parent && parent !== 'kconfig') {
+    const menu = index.get(parent);
+    if (!menu) break;
+    parts.unshift(menu.entry.label);
+    parent = menu.parent;
   }
-  return matches;
+  return parts.join(' › ');
+}
+
+function configuration_search_record(index, node, paths) {
+  const {entry, parent} = node;
+  const {action, detail, label} = entry;
+  const keys = [label];
+  let context = '';
+  if (action?.kind === 'hardware') {
+    const record = action.record;
+    context = record.path;
+    keys.push(record.path, ...(record.labels || []), ...(record.aliases || []), ...(record.compatible || []));
+  } else if (action?.kind === 'property') {
+    context = action.record.path;
+    keys.push(context + ':' + label);
+  } else if (action?.kind === 'symbol') {
+    context = configuration_menu_path(index,parent);
+    if (label.startsWith('CONFIG_')) keys.push(label.slice(7));
+  } else if (action?.path || action?.project?.path) {
+    context = paths.path(action.path || action.project.path);
+    keys.push(context);
+  }
+  const caption = [context,detail].filter((part,i,parts) => part && parts.indexOf(part) === i).join(' · ');
+  return {keys:keys.map(key => key.toLowerCase()), caption, text:[...keys,caption].join(' ').toLowerCase()};
+}
+
+/** Rank the complete target before limiting the number of DOM nodes shown. */
+function configurationSearchResults(index,query,paths) {
+  const term = paths.path(query.trim()).toLowerCase();
+  if (!term) return [];
+  const words = term.split(/\s+/);
+  const hardware_path = words.length === 1 && term.startsWith('/') && !term.includes(':');
+  const ranks = [[],[],[],[]];
+  for (const node of index.values()) {
+    if (hardware_path && node.entry.action?.kind === 'property' && !String(node.entry.detail).toLowerCase().includes(term)) continue;
+    const item = node.search ??= configuration_search_record(index,node,paths);
+    if (item.keys.includes(term)) ranks[0].push(node.entry);
+    else if (item.keys.some(key => key.startsWith(term))) ranks[1].push(node.entry);
+    else if (item.text.includes(term)) ranks[2].push(node.entry);
+    else if (words.every(word => item.text.includes(word))) ranks[3].push(node.entry);
+  }
+  return ranks.flat();
+}
+
+/** Handle search input, keyboard navigation and progressive rendering for one mounted canvas. */
+class configuration_map_search {
+  constructor(box, index, choose) {
+    this.index = index;
+    this.input = box.querySelector('[data-map-search]');
+    this.list = box.querySelector('.map-search-results');
+    this.input.oninput = () => this.search();
+    this.input.onfocus = () => this.search();
+    this.input.onclick = () => { if (this.list.hidden) this.search(); };
+    this.input.onkeydown = event => this.input_key(event);
+    this.list.onkeydown = event => this.result_key(event);
+    this.list.onclick = event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (button.hasAttribute('data-map-more')) return this.append_results(true);
+      this.list.hidden = true;
+      choose(button.dataset.mapResult);
+    };
+    box.addEventListener('focusout', event => {
+      if (event.relatedTarget !== this.input && !this.list.contains(event.relatedTarget)) this.list.hidden = true;
+    });
+  }
+
+  search() {
+    this.list.hidden = !this.input.value.trim();
+    this.list.replaceChildren();
+    if (this.list.hidden) return;
+    this.matches = configurationSearchResults(this.index,this.input.value,ZephyrPathDisplay);
+    this.count = 0;
+    this.list.innerHTML = '<small class="map-result-count" role="status"></small>';
+    this.append_results(false);
+    this.list.scrollTop = 0;
+  }
+
+  append_results(focus_next) {
+    const first = this.count;
+    const batch = this.matches.slice(first,first + 40);
+    const markup = batch.map(entry => {
+      const context = this.index.get(entry.id).search.caption;
+      return '<button type="button" data-map-result="'+esc(entry.id)+'" title="'+esc(context)+'"><strong>'+esc(entry.label)+
+        '</strong><small>'+esc(context)+'</small></button>';
+    });
+    this.count += batch.length;
+    const total = this.matches.length;
+    // Insert before the focused "more" button so the browser doesn't drop focus onto the document.
+    const more = this.list.querySelector('[data-map-more]');
+    if (more) more.insertAdjacentHTML('beforebegin',markup.join(''));
+    else this.list.insertAdjacentHTML('beforeend',markup.join(''));
+    if (focus_next) this.list.querySelectorAll('[data-map-result]')[first]?.focus();
+    if (this.count === total) more?.remove();
+    else if (!more) this.list.insertAdjacentHTML('beforeend','<button type="button" data-map-more>'+tr('显示更多','Show more')+'</button>');
+    this.list.firstElementChild.textContent = total ?
+      tr('匹配 '+total+' 项','Matches: '+total)+(this.count < total ? tr('，已显示 '+this.count,' · Showing '+this.count) : '') :
+      tr('无匹配节点','No matching nodes');
+  }
+
+  input_key(event) {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape' && !this.list.hidden) {
+      event.preventDefault();
+      this.list.hidden = true;
+    } else if (event.key === 'ArrowDown' || event.key === 'Enter') {
+      if (this.list.hidden && event.key === 'ArrowDown') this.search();
+      if (this.list.hidden) return;
+      event.preventDefault();
+      const first = this.list.querySelector('[data-map-result]');
+      if (event.key === 'Enter') first?.click();
+      else first?.focus();
+    }
+  }
+
+  result_key(event) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.input.focus({preventScroll:true});
+      this.list.hidden = true;
+      return;
+    }
+    if (!['ArrowUp','ArrowDown','Home','End'].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = [...this.list.querySelectorAll('button')];
+    const position = buttons.indexOf(event.target);
+    if (event.key === 'Home') buttons[0]?.focus();
+    else if (event.key === 'End') buttons.at(-1)?.focus();
+    else if (event.key === 'ArrowDown') buttons[position+1]?.focus();
+    else (buttons[position-1] || this.input).focus();
+  }
 }
 
 /** Size the scrollable sheet to the drawn tree while leaving a fixed panning margin around it. */
@@ -259,7 +386,7 @@ function createConfigurationTree(onOpen,restoredView) {
     setData(state);
     return '<div class="config-map"><div class="map-toolbar"><label><input class="input" type="search" data-map-search placeholder="'+
       tr('查找符号、硬件或模块…','Find a symbol, device or module…')+'" aria-label="'+tr('搜索配置节点','Search configuration nodes')+'"></label>'+
-      '<div class="map-search-results" hidden></div>'+configurationMapTools(view.scale)+'</div>'+
+      '<div class="map-search-results" role="group" aria-label="'+tr('匹配节点','Matching nodes')+'" hidden></div>'+configurationMapTools(view.scale)+'</div>'+
       '<div class="config-map-stage" aria-label="'+title()+'"><div class="map-sheet"><div class="map-content"><ul class="map-root" role="tree" aria-label="'+title()+'">'+
       nodeMarkup(root)+'</ul></div></div></div><div class="map-node-editor" role="dialog" hidden></div></div>';
   }
@@ -367,23 +494,10 @@ function createConfigurationTree(onOpen,restoredView) {
     }
     event.preventDefault();
   }
-  function bindSearch(box){
-    const input=box.querySelector('[data-map-search]'),list=box.querySelector('.map-search-results');
-    input.oninput=()=>{
-      const term=input.value.trim().toLowerCase();list.hidden=!term;list.replaceChildren();if(!term)return;
-      const matches=configurationSearchResults(index,term,ZephyrPathDisplay);
-      list.innerHTML=matches.map(entry=>'<button type="button" data-map-result="'+esc(entry.id)+'"><strong>'+esc(entry.label)+
-        '</strong><small>'+esc(entry.action?.kind==='property'?entry.action.record.path:entry.detail||'')+'</small></button>').join('')||'<small>'+tr('无匹配节点','No matching nodes')+'</small>';
-    };
-    list.onclick=e=>{const result=e.target.closest('[data-map-result]');if(result){list.hidden=true;reveal(result.dataset.mapResult,true,true);}};
-    input.onkeydown=e=>{if(e.key==='Escape')list.hidden=true;if(e.key==='ArrowDown')list.querySelector('button')?.focus();
-      if(e.key==='Enter'&&!list.hidden){e.preventDefault();list.querySelector('button')?.click();}};
-    box.onfocusout=e=>{if(!box.contains(e.relatedTarget))list.hidden=true;};
-  }
   function attach(parent){
     viewport?.disconnect();
     stage=parent.querySelector('.config-map-stage');if(!stage)return;
-    bindSearch(stage.previousElementSibling);
+    new configuration_map_search(stage.previousElementSibling,index,id => reveal(id,true,true));
     const sheetStyle=getComputedStyle(stage.firstElementChild);
     viewport=new ConfigurationMapViewport(stage,view,offset||[parseFloat(sheetStyle.paddingLeft)-18,parseFloat(sheetStyle.paddingTop)-16],positionEditor);
     stage.onscroll=()=>{offset=[stage.scrollLeft,stage.scrollTop];positionEditor();};

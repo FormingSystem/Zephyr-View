@@ -18,6 +18,13 @@
 .config-map-stage { overflow-anchor: none }
 .map-content { position: relative; overflow: clip }
 .map-content > .map-root { position: absolute; inset: 0 auto auto 0; transform-origin: top left }
+.map-search-results { z-index: 4; max-block-size: min(19rem, 42vh); }
+.map-result-count { display: block; padding: .3rem .6rem; color: var(--muted); }
+.map-search-results [data-map-result] { display: block; white-space: normal; overflow-wrap: anywhere; }
+.map-search-results [data-map-result] small { display: block; color: var(--muted); }
+.map-search-results button:is(:hover,:focus-visible) { background: var(--sub); }
+.map-search-results button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.map-search-results [data-map-more] { color: var(--accent); }
 @container (max-width: 25rem) {
   .map-toolbar { flex-wrap: wrap; gap: 2px 6px }
   .map-toolbar label { flex: 1 0 100% }
