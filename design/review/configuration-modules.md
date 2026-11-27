@@ -101,4 +101,10 @@ Windows 的 `hello_world` 实测中，在首次运行配置前选择 `qemu_corte
 
 在 Windows 11 的 VS Code 中安装预发布 VSIX，分别打开 MPS2 AN386 和 HC32F4A0 工程。从设备树根节点展开到串口，在图上将 `current-speed` 从 `115200` 改为 `57600`。加入草稿和另存副本后，原 overlay 的字节内容保持一致。写回工程并重新运行 CMake 后，两份生成的 `zephyr.dts` 都读到了新值。另验证了寄存器地址和时钟引用的只读显示，以及折叠父节点后重新展开的操作。[1920 × 1080 安装版截图](installed/devicetree-properties-0.5.23.png)
 
+### 0.5.38 配置图与草稿
+
+0.5.37 的主编辑器纵向堆叠画布、草稿和检查器。在 612 × 594 的编辑区，检查器从第 646 像素才开始显示。新版将两者放在画布下沿，默认收起。用同一份 C++ 工程验证，1562 × 984 编辑区的画布从 541 增到 814 像素，612 × 594 时从 327 增到 396 像素。终端进一步挤压高度时，编辑区可以滚动，分隔线拉到最大仍能操作图节点。
+
+在 Windows 11 上使用 MPS2 AN386 目标，从 588 个 Kconfig 符号中定位 `CONFIG_MAIN_STACK_SIZE`，把 2048 改为 3072。暂存、逐行核对和另存副本都保留了原文件。返回主窗口写回后，CMake 成功构建固件，生成的 `.config` 中该值为 3072。浏览器回归另覆盖同名设备树节点、过长文件名、输入选区和外部文件改动。[安装版截图](installed/configuration-canvas-0.5.38.png) · [鼠标操作演示](../../extension/media/guide/configuration-map.gif)
+
 **简体中文** | [English](configuration-modules.en.md)

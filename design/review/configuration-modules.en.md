@@ -101,4 +101,10 @@ On a 1920 × 1080 display, entering Full-screen configuration and pressing Esc n
 
 With the preview VSIX installed in VS Code on Windows 11, we expanded the tree from the root to a UART on both MPS2 AN386 and HC32F4A0 and changed `current-speed` from `115200` to `57600` in the graph. Staging the change and saving a copy preserved the original overlay byte for byte. After writing the change to the project and running CMake again, both generated `zephyr.dts` files contained the new value. We also checked read-only register addresses and clock references, and collapsed and reopened a parent node. [1920 × 1080 screenshot of the installed extension](installed/devicetree-properties-0.5.23.png)
 
+### 0.5.38 configuration canvas and drafts
+
+Version 0.5.37 stacked the canvas, drafts and inspector in the main editor. In a 612 × 594 editor the inspector started at pixel 646, below the viewport. The new bottom panel keeps both tools within reach and starts closed. With the same C++ project, canvas height increased from 541 to 814 pixels in a 1562 × 984 editor and from 327 to 396 pixels in a 612 × 594 editor. When an open terminal leaves less space, the editor can scroll and graph nodes remain usable at the largest drawer size.
+
+On Windows 11 with the MPS2 AN386 target, we found `CONFIG_MAIN_STACK_SIZE` among 588 Kconfig symbols and changed 2048 to 3072. Staging, reviewing the changed lines and saving a copy preserved the original file. After returning to the main window and writing the draft back, CMake built the firmware and the generated `.config` contained 3072. Renderer regressions also cover duplicate devicetree names, long file names, text selections and external file changes. [Installed extension in the dark theme](installed/configuration-canvas-dark-0.5.38.png) · [Pointer walkthrough](../../extension/media/guide/configuration-map.gif)
+
 [简体中文](configuration-modules.md) | **English**

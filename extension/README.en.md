@@ -87,7 +87,9 @@ Use **Choose from list…** to search by filename or path, or **Browse…** to s
 
 **Work offline.** Select local sources, an SDK, a Python wheel directory and any modules that the project requires. Review each tool's source and destination before installation.
 
-**Navigating the configuration map.** Use **Locate selected node** beside the search box to bring the selection back to the center. **Fit map to view** shows all expanded branches. Choose **Full-screen configuration** to fill the display or **Configure in new window** for a resizable canvas on a second monitor. Open **Inspector** or **Drafts** along the bottom to edit, compare, save a copy or write back to the project. Use the top-right return button to bring the editor and its drafts back to the original group.
+**Find and edit nodes.** Search for a symbol with or without `CONFIG_`, a devicetree path or a property name. Results with the same name show their Kconfig menu or devicetree path. Use the arrow keys to select a result and press Enter to locate its node. After panning, **Locate selected node** brings the selection back to the center. **Fit map to view** shows all expanded branches.
+
+In the main editor, full screen and detached windows, open **Inspector** or **Drafts** along the bottom. Drag the divider to give the active panel more space. **Drafts** shows the changed lines for the selected file. Review them before saving a copy or writing back to that file. Use **Configure in new window** to move the map to a second monitor. The top-right return button brings your drafts back to the original editor group.
 
 [Configuration map walkthrough](media/guide/configuration-map.gif) · [Board selection walkthrough](media/guide/board-picker.gif). Full Kconfig dependency inspection, binding-driven devicetree forms and automatic downloading of all board dependencies remain under review.
 

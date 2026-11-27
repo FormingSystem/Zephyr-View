@@ -57,6 +57,8 @@
 
 重新配置并构建后，`zephyr/.config` 应包含 `CONFIG_ONBOARDING_GREETING=y`。如果选项没有出现，先检查生成的 `zephyr_modules.txt` 是否列出模块，然后核对当前应用、板和 Kconfig 依赖。想学习驱动和外设，可在同一张图里展开 **设备树**，选择节点修改 overlay 草稿，保存后在 `zephyr/zephyr.dts` 核对。选板后，Zephyr 会自动加载它的基础 DTS。
 
+画布下沿有 **配置检查器** 和 **配置草稿**。点击前者可切换 Kconfig 与设备树覆盖，点击后者可核对所选文件的修改。拖动面板上边线可调整高度。使用键盘时，按 Tab 聚焦分隔线，用 ↑ 或 ↓ 调整，Enter 恢复自动高度。在面板内按 Esc 收起并回到对应按钮。「在新窗口配置」可把同一张图放到第二块显示器。
+
 ![配置图中展开节点、定位属性并编辑草稿](media/guide/configuration-map.gif)
 
 [在线完整手册](https://github.com/FormingSystem/Zephyr-View/blob/main/extension/README.md) · [Zephyr 官方入门指南](https://docs.zephyrproject.org/latest/develop/getting_started/index.html)

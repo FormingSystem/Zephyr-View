@@ -156,6 +156,10 @@ A branch tip differing from the project revision establishes a difference in com
 
 Use the editor for source code or project configuration. Run and Debug on the left keeps the active session's threads, stack frames, variables, watches and breakpoints. The Zephyr view adds application, board target, build directory, default runner and configuration files that can be opened. Users can move native VS Code views. Source files and debug configurations share the native editor. A detached configuration window keeps the full canvas. Stepping in the browser is a demonstration. The native extension starts an existing workspace debug configuration through VS Code.
 
+### Space for the configuration map
+
+The main editor keeps the workbench navigation. The detached window gives that space to the map. In both, Inspector and Drafts share one resizable panel at the bottom. The inspector switches between Kconfig and devicetree, and the Drafts count shows how many files have edits for this build target. Closing the panel gives its height back to the map.
+
 ## Environment page layout
 
 Tool groups sit above the configuration area. The selected group and the build process environment stack vertically, showing variable name, full value and source in order. Paths wrap to available width. The VS Code Activity Bar Z icon controls the sidebar. The standalone browser preview has its own toggle.

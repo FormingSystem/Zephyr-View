@@ -57,6 +57,8 @@ Open **Project configuration** and expand **Kconfig**. In a project with the gre
 
 Configure and build again. The generated `zephyr/.config` should contain `CONFIG_ONBOARDING_GREETING=y`. If the symbol is missing, check for the module in `zephyr_modules.txt`, then verify the active application, board and Kconfig dependencies. To explore drivers and peripherals, expand **Devicetree** on the same map, select a node and edit an overlay draft. After saving and configuring, verify it in `zephyr/zephyr.dts`. Zephyr selects the base DTS when you select a board.
 
+Use **Inspector** at the bottom of the canvas to switch between Kconfig and devicetree overlays. **Drafts** shows the changes to the selected file. Drag the upper edge of the panel to resize it, or Tab to the divider and use the Up and Down arrows. Enter restores automatic sizing. Press Esc inside the panel to close it and return to its button. **Configure in new window** lets you move the same map to a second monitor.
+
 ![Expand a configuration branch, locate a property and edit a draft](media/guide/configuration-map.gif)
 
 [Full extension manual online](https://github.com/FormingSystem/Zephyr-View/blob/main/extension/README.en.md) · [Zephyr Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html)
