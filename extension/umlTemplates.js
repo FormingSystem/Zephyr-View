@@ -118,8 +118,8 @@ Idle --> Sampling : start
 Sampling --> Idle : stop
 Sampling --> Fault : read error
 Fault --> Idle : reset`),
-  template('sequence','顺序图','Sequence diagram','interaction',
-    '按发生顺序查看线程、驱动和消息队列之间的调用与返回。',
+  template('sequence','时序图','Sequence diagram','interaction',
+    '用顺序图查看线程、驱动和消息队列之间的调用与返回。',
     'Follow calls and replies between a thread, a driver and a message queue in time order.',
 `participant "Sampler thread" as worker
 participant "Sensor driver" as driver

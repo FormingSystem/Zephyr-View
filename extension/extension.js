@@ -226,7 +226,7 @@ function activate(context) {
   for (const view of ['zephyrWorkbench.projectTarget', 'zephyrWorkbench.target']) {
     context.subscriptions.push(vscode.window.registerTreeDataProvider(view, target));
   }
-  register_uml_modeling(vscode,register,target);
+  register_uml_modeling(vscode,register,target,context);
   register('refresh', () => target.refresh(true));
   register('gettingStarted', () => openGuide(context.extensionUri));
   register('copyExamples', () => copyTutorialExamples(context.extensionUri));

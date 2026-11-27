@@ -53,18 +53,21 @@ async function verify_tutorial(extension, folder) {
 }
 
 async function verify_uml_modeling(extension,folder) {
-  const {open_modeling}=require(path.join(extension.extensionPath,'umlModeling'));
+  const {create_diagram}=require(path.join(extension.extensionPath,'umlModelFiles'));
   const {uml_templates}=require(path.join(extension.extensionPath,'umlTemplates'));
-  const model=uml_templates.find(item=>item.id==='sequence');
-  const file=vscode.Uri.joinPath(folder.uri,'thread-interaction.puml');
-  const window={
-    showQuickPick:async choices=>choices.find(choice=>choice.item?.id===model.id),
-    showSaveDialog:async()=>file,showTextDocument:doc=>vscode.window.showTextDocument(doc)
-  };
-  const {workspace,Uri,WorkspaceEdit,QuickPickItemKind}=vscode;
-  await open_modeling({window,workspace,Uri,WorkspaceEdit,QuickPickItemKind},folder.uri,(_zh,en)=>en);
-  assert.equal(Buffer.from(await workspace.fs.readFile(file)).toString('utf8'),model.source);
+  const panels=()=>vscode.window.tabGroups.all.flatMap(group=>group.tabs).filter(tab=>
+    tab.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith('zephyrWorkbench.umlModeling'));
+  await vscode.commands.executeCommand('zephyrWorkbench.umlModeling',folder.uri);
+  await vscode.commands.executeCommand('zephyrWorkbench.umlModeling',folder.uri);
+  for (let i=0;i<80 && !panels().length;i++) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(panels().length,1,'Both invocations reuse the modeling form');
+  const params={template:'sequence',folder:'',name:'thread-interaction.puml',preview:false};
+  const model=uml_templates.find(item=>item.id===params.template);
+  await create_diagram(vscode,folder.uri,params,(_zh,en)=>en);
+  const file=vscode.Uri.joinPath(folder.uri,params.name);
+  assert.equal(Buffer.from(await vscode.workspace.fs.readFile(file)).toString('utf8'),model.source);
   assert.equal(vscode.window.activeTextEditor.document.uri.toString(),file.toString());
+  await vscode.window.tabGroups.close(panels(),true);
 }
 
 async function verify_thread_studio(extension, folder) {
