@@ -115,6 +115,19 @@ west 与 CMake 各用一个空构建目录。两次都由缺板提示进入搜�
 
 `workbench_appearance` 管理外观对话框的预览、取消和应用。`appearance_settings` 只写入用户选择的外观字段。外观变更可以在没有工程时使用，也不需要触发设备树、模块或工具扫描。原型将偏好保存在浏览器内。
 
+## 0.5.37 构建页验收
+
+在 Windows 11 的 VS Code 中打开含 C 和 C++ 源文件的应用，以 `mps2/an386` 为目标。从活动栏进入构建页，分别在展开终端的窄窗口与 1920×1080 桌面检查按钮的位置。下表坐标以编辑区的内容顶边为起点。
+
+| 编辑区可用尺寸 | 0.5.36 构建按钮顶边 | 0.5.37 构建按钮顶边 |
+| --- | ---: | ---: |
+| 612 × 594 | 1004 px | 237 px |
+| 1562 × 984 | 841 px | 252 px |
+
+在浅色主题下，打开开发板列表能看到标为「当前」的 `mps2/an386`，输入 `mps2an386` 可定位它。在深色主题下，从构建页编译应用生成 ELF，选择工程的调试配置后，Microsoft C/C++ 使用 GNU GDB 连接 QEMU，停在 `c_sensor.c` 的 `main` 断点。仅有源文件的测试工程会在「配置」旁提示缺少 `CMakeLists.txt`；点击这条提示的操作即可在页面内搜索应用。
+
+在页内选中两份同名 Kconfig 片段后，实际 `CMakeCache.txt` 按 `prj.conf`、`profiles/release/logging.conf`、`profiles/bringup/logging.conf` 排列，最后一份将 `CONFIG_LOG_DEFAULT_LEVEL` 设为 3。恢复工程设置并重新配置后，缓存和 `.config` 均恢复。板级 DTS 单选与 overlay 取消也在原生窗口中验证。[构建页](installed/build-workflow-0.5.37.png) · [按目标选板](installed/build-picker-0.5.37.png) · [配置文件与合并顺序](installed/build-input-files-0.5.37.png)
+
 ## 0.5.4 安装验收
 
 | 场景 | 在 VS Code 中观察到的结果 |

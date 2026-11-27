@@ -28,12 +28,28 @@ Press `F1` in VS Code and run **Zephyr View: Copy Tutorial Examples…**. Choose
 ## Build your first image
 
 1. Open **Zephyr View → Workspace setup**. Check the detected Zephyr sources, SDK and Python. You can point to existing local tools or install missing components under **Environment setup**. Check that the tools and build settings belong to your project.
-2. Open **Build**. Choose **west** for an existing west workspace, or **CMake** for a standalone setup with local sources and modules. Select `onboarding/app` as the application and search for the `mps2/an386` board target. Choose a fresh build directory, such as `build/first`.
-3. Review the recommended **Target compiler** and its executable. Leave parallel jobs on **Automatic** for the first build. With standalone CMake, prepare the local modules your board needs as described in the [offline example](guides/cmake-integration.en.md).
-4. Choose **Configure**, then **Build**. The terminal should report linking `zephyr.elf`. Inspect `zephyr/.config` in the build directory for the board and architecture, and `zephyr/zephyr.dts` for hardware. To see serial output, run the example with QEMU as shown in the compiler guide.
-5. Choose a fresh build directory when switching boards or toolchains. Keeping both directories makes it easier to compare their build settings and images. If configuration fails, start at the first relevant terminal error or use the action beside the missing prerequisite on Build.
+2. Open **Build target** from the workbench home. Choose **west** for an existing west workspace, or **CMake** for a standalone setup with local sources and modules. In the **Application** row, choose **Browse…** to select `onboarding/app`, or **Search…** to pick a discovered application. The directory distinguishes applications with the same name.
+3. Under **Board and CPU → Select target**, type `mps2/an386` and select the matching result. **Current** marks the active target. To find a target on a multicore board, enter separate terms such as `nrf5340dk cpunet`, then check the revision and qualifiers in the result. You can also navigate with the arrow keys and press Enter to select. If your project uses an unlisted board alias, enter the full name and choose **Use this BOARD**.
+4. Choose a fresh **Build directory**, such as `build/first`. Expand **Target compiler** to check the compiler name and executable. For the local modules needed with standalone CMake, see the [offline example](guides/cmake-integration.en.md).
+5. Choose **Configure**, then **Build** after configuration succeeds. If a prerequisite is missing, follow the prompt on the page and retry. After a successful build, expand **Build outputs** to inspect the board and architecture in `zephyr/.config` and the hardware in `zephyr/zephyr.dts`. The firmware is `zephyr/zephyr.elf`. To see serial output, run the example with QEMU as shown in the compiler guide.
+
+When switching boards or toolchains, select the new target on the same page and choose a fresh build directory before configuring. Expand **Build options** to enable multi-image Sysbuild or adjust parallel build jobs on the host. You can leave parallel jobs on **Automatic** for your first build.
 
 ![Search for a board on Build and select a SoC-qualified target](media/guide/board-picker.gif)
+
+### Choose configuration files and their merge order
+
+Expand **Devicetree and application configuration** to check the detected files. To override them, select **Choose from list…** in the corresponding row and search by filename or path beneath the field. Choose one board DTS. You can select several application Kconfig fragments or devicetree overlays. Use the arrows under **Merge order** to arrange them, for example with `prj.conf` before `profiles/debug.conf`. Choose **Merge order…** to revisit an existing sequence.
+
+Choose **Apply** to save the build inputs for this target. The next configure reads them in the displayed order. **Cancel** discards the selection. Use **Browse…** to pick a file outside the scan roots with the system file picker, or **Use project settings** to restore automatic selection. These controls select the files passed to Zephyr and preserve their contents.
+
+![Choose two Kconfig fragments with the same filename, reorder them and apply](media/guide/build-input-files.gif)
+
+## Start debugging from Build
+
+If your project has multiple debug setups, choose one under **Launch configuration** beside **Debug** on the build page. The **Current target** sidebar uses the same selection. Start with **Debug** on the build page, or use the sidebar when you have a source file open. If the project has one configuration, select **Debug** to start it.
+
+If the button reads **Set up debugging…**, select it to open VS Code’s debug configuration interface. Choose an installed debugger for the project, follow its prompts to create a launch configuration, then save it and return to Build.
 
 ## Change an option and check the firmware
 

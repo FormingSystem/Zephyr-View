@@ -115,6 +115,19 @@ west and CMake each used an empty build directory. Both tests followed the missi
 
 `workbench_appearance` manages preview, cancel and apply in the appearance dialog. `appearance_settings` writes only the selected appearance fields. Appearance changes also work without an open project and do not require rescanning devicetree, modules or tools. The prototype stores preferences in the browser.
 
+## 0.5.37 Build page checks
+
+The test used a mixed C and C++ application targeting `mps2/an386` in VS Code on Windows 11. We opened Build from the Activity Bar and measured the top of its Build button relative to the editor content area, both in a narrow window and on a 1920×1080 desktop.
+
+| Editor viewport | Build button top in 0.5.36 | Build button top in 0.5.37 |
+| --- | ---: | ---: |
+| 612 × 594 | 1004 px | 237 px |
+| 1562 × 984 | 841 px | 252 px |
+
+In the light theme the board list marked `mps2/an386` as **Current**, and searching for `mps2an386` found that board. In the dark theme the Build page compiled the application to an ELF. Starting the selected launch configuration connected Microsoft C/C++ and GNU GDB to QEMU and stopped at a breakpoint in `main` in `c_sensor.c`. A separate project containing only source files reported the missing `CMakeLists.txt` beside Configure. Its recovery action opened the application search on the same page.
+
+After selecting two Kconfig fragments with the same filename, `CMakeCache.txt` listed `prj.conf`, `profiles/release/logging.conf` and `profiles/bringup/logging.conf` in that order. The last fragment set `CONFIG_LOG_DEFAULT_LEVEL` to 3. Restoring project settings and reconfiguring restored both the cache and `.config`. The native window also verified single-file DTS selection and cancelling an overlay selection. [Build page](installed/build-workflow-0.5.37.png) · [Board selector](installed/build-picker-0.5.37.png) · [Configuration files and merge order](installed/build-input-files-0.5.37.png)
+
 ## 0.5.4 Installation acceptance
 
 | Scenario | Observed in VS Code |

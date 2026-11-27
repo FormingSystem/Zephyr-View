@@ -17,6 +17,14 @@ With the configuration map in a separate window, the main window can still show 
 
 To check the layout with a C/C++ project, enter from the Activity Bar, click a real source file and start a build from the sidebar. Returning through the Activity Bar should reveal the same Home tab. Check control visibility in both light and dark themes. [Chinese Home screenshot](review/installed/ide-layout-0.5.36.png) · [Source and build terminal screenshot](review/installed/ide-layout-source-0.5.36.png) · [English dark UML screenshot](review/installed/ide-layout-uml-dark-0.5.36.png)
 
+### Build page workflow
+
+Configure, Build and Debug sit below the build method so they remain within reach when source or the terminal shares the window. The application, board and CPU, and build directory belong to one form. Expand the compiler, configuration files or build options to inspect or change them. Their summaries show the current values. The action beside a missing prerequisite opens the relevant field.
+
+The board and application lists put the current target first and mark it **Current**. Enter with an empty query focuses a candidate. A full name takes priority in a search, and the board and CPU can be entered as separate words. Directory labels distinguish applications with the same name. The Build page and project sidebar share the selected launch configuration for each workspace folder. One configuration offers a single Debug action. With no configuration the action reads **Set up debugging…**.
+
+The configuration file list opens beneath its field. Choose one base DTS, or multiple files for `CONF_FILE` and `DTC_OVERLAY_FILE`. Move the selected files up or down in merge order. Apply updates the inputs for the current build target. Cancel discards the draft. Browse opens the system file dialog for files outside the scan. Use project settings restores automatic discovery.
+
 ## Interaction rules for visual forms
 
 Keep choices, current values and the action button on the page that owns the operation. Make known choices clickable and use search to narrow them. Directory fields offer a system browser and accept paths relative to the workspace or absolute paths. Opening an existing file uses the system file dialog. Keep the draft on cancellation, a name conflict or an invalid directory and report the issue in place.
