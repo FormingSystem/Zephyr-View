@@ -2,7 +2,9 @@
 
 [简体中文](GETTING_STARTED.md) | **English**
 
-Start with a supported board and build one working image. Then add a module, change a configuration option or bring in your own hardware. The examples and animations ship with the extension. Reopen this page from **Getting started** in the Zephyr View sidebar or from the Command Palette.
+Start with a supported board and build one working image. Then add a module, change a configuration option or bring in your own hardware. The examples and animations ship with the extension. In an open project, expand **Project tools → User guide** in the sidebar to return to this page. An empty workbench home also offers **Getting started**.
+
+Select **Zephyr View** in the VS Code Activity Bar to open the workbench home. It shows the current project, application, board and build method. The home lists up to four C/C++ files from the application’s `src/` directory, or from the application root when it has no `src/`. Select a filename to edit it. Use **Browse…** to open another file with the system file picker. You can configure, build and debug the current target from the sidebar while reading code. Select the target in the status bar to return to Build.
 
 ## Make a writable copy
 
@@ -25,7 +27,7 @@ Press `F1` in VS Code and run **Zephyr View: Copy Tutorial Examples…**. Choose
 
 ## Build your first image
 
-1. Open **Zephyr View → Open workbench → Workspace** from the Activity Bar. Check the detected Zephyr sources, SDK and Python. You can point to existing local tools or install missing components under **Environment setup**. Check that the tools and build settings belong to your project.
+1. Open **Zephyr View → Workspace setup**. Check the detected Zephyr sources, SDK and Python. You can point to existing local tools or install missing components under **Environment setup**. Check that the tools and build settings belong to your project.
 2. Open **Build**. Choose **west** for an existing west workspace, or **CMake** for a standalone setup with local sources and modules. Select `onboarding/app` as the application and search for the `mps2/an386` board target. Choose a fresh build directory, such as `build/first`.
 3. Review the recommended **Target compiler** and its executable. Leave parallel jobs on **Automatic** for the first build. With standalone CMake, prepare the local modules your board needs as described in the [offline example](guides/cmake-integration.en.md).
 4. Choose **Configure**, then **Build**. The terminal should report linking `zephyr.elf`. Inspect `zephyr/.config` in the build directory for the board and architecture, and `zephyr/zephyr.dts` for hardware. To see serial output, run the example with QEMU as shown in the compiler guide.

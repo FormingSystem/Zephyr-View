@@ -2,7 +2,7 @@
 
 [简体中文](visual-program.md) | **English**
 
-Open **Zephyr View → Open Programming Studio** from the Activity Bar. In the separate window choose **File → Play firmware example** to open a separate design document with its matching QEMU recording. Both ship with the extension and work offline. To start your own program, choose **New design** and add instructions at the `main` entry point.
+Select **Zephyr View** in the Activity Bar and open **Programming Studio** from its home. In the separate window choose **File → Play firmware example** to open a separate design document with its matching QEMU recording. Both ship with the extension and work offline. To start your own program, choose **New design** and add instructions at the `main` entry point.
 
 ![Select program nodes and replay values captured from firmware](media/visual-program.gif)
 
@@ -16,7 +16,7 @@ Select an entry point, thread, function or kernel object in the library on the l
 
 ## Model thread interactions with UML
 
-Open **Tools → UML modeling…** in the studio or use the entry in the Zephyr View sidebar. In the form, click the sequence template under Interactions, keep its suggested filename, browse for a folder and create the diagram. The folder field also accepts a workspace-relative or absolute path. To narrow the catalog, search for `sequence`. Select preview on creation to show the rendered diagram alongside the file. Rename the participants to match your threads and label the arrows with actual C/C++ calls. Use the form’s open button to resume an existing diagram.
+Open **Tools → UML modeling…** in the studio or expand **Project tools → UML modeling** in the Zephyr View sidebar. In the form, click the sequence template under Interactions, keep its suggested filename, browse for a folder and create the diagram. The folder field also accepts a workspace-relative or absolute path. To narrow the catalog, search for `sequence`. Select preview on creation to show the rendered diagram alongside the file. Rename the participants to match your threads and label the arrows with actual C/C++ calls. Use the form’s open button to resume an existing diagram.
 
 ![Creating and previewing a thread interaction diagram in Programming Studio](media/uml-modeling.gif)
 

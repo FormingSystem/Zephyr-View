@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-Open **Programming Studio** from the Zephyr View sidebar. In its separate window, design architecture, control flow and signal pipelines on the left and follow the selected node in C on the right. Switch to **Project source** to explore calls and type members in hand-written code or set a breakpoint on a selected line. Use **UML classes** to distinguish value members, references and explicit inheritance, follow an edge to its member declaration, open a target type in a directly included header, or export to PlantUML. Open **UML modeling…**, click one of 14 templates and choose a folder for the diagram. Select UMLet on the same form to edit shapes on a canvas. [Walkthrough and 1080p animation](extension/guides/visual-program.en.md)
+Open **Programming Studio** from the Zephyr View home. In its separate window, design architecture, control flow and signal pipelines on the left and follow the selected node in C on the right. Switch to **Project source** to explore calls and type members in hand-written code or set a breakpoint on a selected line. Use **UML classes** to distinguish value members, references and explicit inheritance, follow an edge to its member declaration, open a target type in a directly included header, or export to PlantUML. Open **UML modeling…**, click one of 14 templates and choose a folder for the diagram. Select UMLet on the same form to edit shapes on a canvas. [Walkthrough and 1080p animation](extension/guides/visual-program.en.md)
 
 Configure, build and debug Zephyr applications in VS Code. Use a west workspace or a standalone CMake project with existing sources, modules, SDKs and offline installers.
 
@@ -12,7 +12,7 @@ Expand **Assets** on the release page and download the `.vsix` file. In the VS C
 
 Start with [Getting started](extension/GETTING_STARTED.en.md) for step-by-step animations, a buildable application and local module, and an out-of-tree board and SoC example.
 
-Open **Zephyr View** in the Activity Bar. The workbench opens on **Workspace**. Its tabs are **Build**, **Workspace**, **Project configuration**, **Modules** and **Programming Studio**. Workspace shows the environment available to the build process. Build shows the inputs for the next configure alongside the last values recorded by CMake. Select a board to see the detected board DTS. In Project configuration, expand the application's graph and double-click a Kconfig symbol or hardware node to edit it in place. Drag the canvas to pan, use Ctrl + wheel to zoom, then save a copy or write the reviewed changes to the application configuration.
+Open **Zephyr View** in the Activity Bar. The home shows the current project and target. Open source, a build target, the configuration map, Programming Studio, workspace setup or modules. While editing code, the sidebar keeps Configure, Build and Debug within reach. Workspace shows the environment available to the build process. Build shows the inputs for the next configure alongside the last values recorded by CMake. Select a board to see the detected board DTS. In Project configuration, expand the application's graph and double-click a Kconfig symbol or hardware node to edit it in place. Drag the canvas to pan, use Ctrl + wheel to zoom, then save a copy or write the reviewed changes to the application configuration.
 
 Open **Workspace → Environment setup → Probes and drivers** to see local tool paths and connected devices. Select an existing tool folder or deploy the tool and its supported drivers from the same row.
 

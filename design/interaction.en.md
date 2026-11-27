@@ -7,6 +7,16 @@
 
 [Native pickers, manual paths and workspace discovery](review/local-selection.en.md)
 
+## IDE home and project sidebar
+
+Entering Zephyr View from the Activity Bar reveals the same workbench home. The page takes its name from the current project and shows the application, board and build method. From here, open source, a build target, the configuration map, Programming Studio, workspace setup or modules. The home lists up to four actual C/C++ files from the selected application’s `src/` directory, falling back to its root when `src/` is absent. Select a filename to open it in the VS Code editor. Browse opens the system file picker for other files. An empty window offers a project folder picker and the getting started guide.
+
+The sidebar presents the project selector, target summary and Configure, Build and Debug in that order. When several launch configurations exist, choose one above the action buttons. The choice belongs to its project. Expand Target details to change the build directory or inspect the runner, session and configuration files. Expand Project tools to open Kconfig, UML or the user guide. Refreshing the sidebar preserves the active editor, keyboard focus and expanded sections. The current target in the status bar opens its Build page. Stack frames, variables and breakpoints stay in VS Code’s Run and Debug view.
+
+With the configuration map in a separate window, the main window can still show Home, edit source or build. Each window keeps its own page. Unsaved configuration drafts belong to the map. The project console uses the VS Code sidebar API. Task output and debugging use the native terminal and debugger, whose sizes the user controls. [VS Code workbench extension API](https://code.visualstudio.com/api/extension-capabilities/overview#workbench-extensions)
+
+To check the layout with a C/C++ project, enter from the Activity Bar, click a real source file and start a build from the sidebar. Returning through the Activity Bar should reveal the same Home tab. Check control visibility in both light and dark themes. [Chinese Home screenshot](review/installed/ide-layout-0.5.36.png) · [Source and build terminal screenshot](review/installed/ide-layout-source-0.5.36.png) · [English dark UML screenshot](review/installed/ide-layout-uml-dark-0.5.36.png)
+
 ## Interaction rules for visual forms
 
 Keep choices, current values and the action button on the page that owns the operation. Make known choices clickable and use search to narrow them. Directory fields offer a system browser and accept paths relative to the workspace or absolute paths. Opening an existing file uses the system file dialog. Keep the draft on cancellation, a name conflict or an invalid directory and report the issue in place.
@@ -52,7 +62,7 @@ Component order, tool names and CPU qualifiers vary by Zephyr version. Discovery
 
 ## Responsive layout decisions
 
-Navigation order is Build, Workspace, Project Configuration, Modules. First launch opens Workspace, as do the old `#tools` link and `#workspace`. Each page uses a single column of functional sections. Environment Setup is at the top of Workspace and remains available without west. Optional west information follows below and has a direct navigation entry. VS Code manages the native debug sidebar.
+In the browser prototype the navigation order is Build, Workspace, Project Configuration and Modules. The prototype opens Workspace on first launch, as do the old `#tools` link and `#workspace`. Each page uses a single column of functional sections. Environment Setup is at the top of Workspace and remains available without west. Optional west information follows below and has a direct navigation entry. VS Code manages the native debug sidebar.
 
 | Scenario | Behavior to verify |
 | --- | --- |
