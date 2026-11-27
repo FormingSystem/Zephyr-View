@@ -58,6 +58,18 @@
 - **提供方。** 打开两个不同的图稿，从其中一份启动预览，确认预览采用的是它。分别核对提供方缺失、运行时缺失和正常预览时的编辑与恢复路径。
 - **工作室。** 在独立窗口和窄编辑组中检查图种名称及有限记法提示，键盘可完成选择。已有源码类图的点击定位与导出仍可单独使用。
 
+### 用 C 和 C++ 固件验证
+
+[混合语言示例](../../tests/fixtures/uml-firmware/CMakeLists.txt)把 C 传感器和 C++ 处理类编入同一份 Zephyr 固件。在工作室分别打开 [c_sensor.c](../../tests/fixtures/uml-firmware/src/c_sensor.c) 和 [cpp_pipeline.cpp](../../tests/fixtures/uml-firmware/src/cpp_pipeline.cpp)，选择该构建的目录。C 图中的 `calibration` 是按值成员，`input` 是指针。C++ 图中的 `calibrated_pipeline` 继承 `sample_stage`，按值保存 `offset`，以引用保存 `limit`。点击连线可核对成员声明，点击头文件中的类型可跳至定义。
+
+在已配置 Zephyr SDK、CMake、Ninja、Node.js 和 ARM QEMU 的 Zephyr Python 环境里运行下列命令。测试为 `mps2/an386` 编译并链接两种语言，使用这次构建生成的 `compile_commands.json` 检查类型关系，再运行固件核对串口中的调用、返回和数值。
+
+```sh
+python tests/native/uml_firmware.py --qemu qemu-system-arm
+```
+
+可在运行前把环境变量 `ZEPHYR_UML_EVIDENCE` 指向输出目录，以保留串口记录和时序图。用 VS Code 打开 `firmware-sequence.puml` 并启动 PlantUML 本地预览。实线记录调用，虚线记录返回。C 驱动将 21 乘以 2 得到 42，C++ 加上偏置后把 43 返回给 C 入口。图中只包含示例显式记录的函数边界。
+
 ### 拖放与保存实测
 
 在单独的 VS Code 配置中从微软市场安装 UMLet 15.1.0，打开包含 `Sampler` 类的 UXF。编辑器标签报告 `uxfCustoms.umletEditor`。鼠标向右拖动 130、向下拖动 80，保存后重新读取磁盘 XML，坐标从 `(140,160)` 变为 `(270,240)`，宽高仍为 `140 × 80`，`read()` 成员仍在。验证覆盖本地 Windows 桌面编辑器。

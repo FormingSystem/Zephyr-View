@@ -58,6 +58,18 @@ Choose a diagram by the engineering question it answers. The last four entries u
 - **Provider.** Open two different diagrams. Request a preview from one and verify that its contents appear. Check editing and recovery with the provider absent, with a missing renderer dependency, and with a working preview.
 - **Studio.** Inspect diagram names and limited-notation hints in a detached window and a narrow editor group. Complete selection using the keyboard. Verify that source class navigation and export remain independently accessible.
 
+### Checking a C and C++ firmware build
+
+The [mixed-language example](../../tests/fixtures/uml-firmware/CMakeLists.txt) links a C sensor and a C++ processing class into one Zephyr image. Open [c_sensor.c](../../tests/fixtures/uml-firmware/src/c_sensor.c) and [cpp_pipeline.cpp](../../tests/fixtures/uml-firmware/src/cpp_pipeline.cpp) separately in the studio and select the corresponding build directory. In the C diagram, `calibration` is stored by value and `input` is a pointer. In the C++ diagram, `calibrated_pipeline` derives from `sample_stage`, stores `offset` by value and holds `limit` by reference. Select an edge to inspect the member declaration or a header type to open its definition.
+
+Run the following in a Zephyr Python environment with the SDK, CMake, Ninja, Node.js and ARM QEMU available. The test compiles and links both languages for `mps2/an386`, checks the type relationships against this build’s `compile_commands.json`, then runs the firmware and checks the calls, returns and values on the serial console.
+
+```sh
+python tests/native/uml_firmware.py --qemu qemu-system-arm
+```
+
+Set `ZEPHYR_UML_EVIDENCE` to an output directory before running to retain the serial log and sequence diagram. Open `firmware-sequence.puml` in VS Code with PlantUML local preview. Solid arrows show calls and dashed arrows show returns. The C driver multiplies 21 by 2 to produce 42. C++ adds an offset and returns 43 to the C entry point. The diagram covers the function boundaries instrumented in this example.
+
 ### Verified drag and save
 
 Installed UMLet 15.1.0 from the Microsoft Marketplace in an isolated VS Code profile and opened a UXF containing a `Sampler` class. The tab reported `uxfCustoms.umletEditor`. After a pointer drag 130 units right and 80 units down, the saved XML read back from disk showed coordinates changing from `(140,160)` to `(270,240)`. The element retained its `140 × 80` size and `read()` member. This check covered the local Windows desktop editor.
