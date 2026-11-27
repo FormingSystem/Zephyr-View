@@ -134,6 +134,62 @@ function linked_fixture(t) {
   return {...h,main,header,request,reveal};
 }
 
+function disk_header_fixture(t,diskText,editorText,openDuringScan=false) {
+  const h=linked_fixture(t);
+  h.header.text=editorText;
+  h.workspace.textDocuments=[h.main];
+  const open=()=>{
+    if (!h.workspace.textDocuments.includes(h.header)) h.workspace.textDocuments.push(h.header);
+  };
+  h.workspace.fs.readFile=async uri=>{
+    assert.equal(uri.toString(),h.header.uri.toString());
+    if (openDuringScan) open();
+    return Buffer.from(diskText);
+  };
+  const openDocument=h.workspace.openTextDocument;
+  h.workspace.openTextDocument=async uri=>{
+    if (uri.toString()===h.header.uri.toString()) open();
+    return openDocument(uri);
+  };
+  return h;
+}
+
+test('the first header click selects the declaration and member on the editor’s logical lines',async t=>{
+  const lines=['// Header','#ifndef PIN_H','#define PIN_H','struct Pin {','  int level;','};','#endif',''];
+  const cases=[
+    ['LF',lines.join('\n'),'\r\n'],
+    ['CRLF',lines.join('\r\n'),'\n'],
+    ['CR',lines.join('\r'),'\n'],
+    ['mixed',lines[0]+'\r\n'+lines[1]+'\n'+lines[2]+'\r'+lines.slice(3).join('\r\n'),'\r\n']
+  ];
+  for (const [name,diskText,editorEol] of cases) {
+    await t.test(name,async t=>{
+      const h=disk_header_fixture(t,diskText,lines.join(editorEol),name==='mixed');
+      await h.host.handle({op:'enter'});
+      const pin=h.last()?.source.graph.class_diagram.nodes.find(node=>node.name==='Pin');
+      assert.equal(pin?.line,4);assert.equal(pin.members[0].line,5);
+      for (const line of [pin.line,pin.members[0].line]) {
+        await h.host.handle({...h.reveal(),line});
+        assert.equal(h.last().type,'projectHeader');assert.equal(h.last().line,line);
+        assert.equal(h.last().source.text.split(editorEol)[line-1],lines[line-1]);
+      }
+    });
+  }
+});
+
+test('a first header click discards a changed declaration and rebuilds from the editor',async t=>{
+  const h=disk_header_fixture(t,'struct Pin {\r\n  int level;\n};','struct Pin {\r\n  int state;\r\n};');
+  await h.host.handle({op:'enter'});
+  const before=h.last();
+  const refreshed=once(h.events,'rendered',{signal:AbortSignal.timeout(3000)});
+  await h.host.handle({...h.reveal(),line:2});
+  assert.equal(h.last(),before);
+  const [after]=await refreshed;
+  assert.equal(after.type,'projectSource');assert.notEqual(after.source.graphRevision,before.source.graphRevision);
+  const pin=after.source.graph.class_diagram.nodes.find(node=>node.name==='Pin');
+  assert.match(pin.members[0].name,/\bstate\b/);
+});
+
 test('a directly included type opens its own buffer; edits and breakpoints stay bound to that header',async t=>{
   const h=linked_fixture(t);
   await h.host.handle({op:'enter'});

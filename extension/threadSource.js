@@ -30,7 +30,8 @@ function mask(source, incomplete) {
 function tokenize(source, firstBranch=false) {
   const syntax = /#(?:\\\r?\n|[^\n])*|\s+|[A-Za-z_]\w*|\d[\w.]*|@+|->|::|./g;
   const tokens = [], preprocessor = new SourcePreprocessor(), literalErrors = [];
-  const masked = mask(source,offset=>literalErrors.push(offset));
+  // A lone CR starts a physical line too. Preserve token offsets into the original source.
+  const masked = mask(source.replace(/\r(?!\n)/g,'\n'),offset=>literalErrors.push(offset));
   const guard=header_guard(masked);
   if (guard) preprocessor.macros.set(guard,{defined:0,value:0});
   let line=1, problem=0, issueLine;

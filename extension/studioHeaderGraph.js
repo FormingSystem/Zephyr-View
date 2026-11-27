@@ -4,6 +4,11 @@ const {inspect_buffer}=require('./liveSourceGraph');
 const {link_header_diagram}=require('./sourceClassDiagram');
 const {discover_source_headers,direct_includes}=require('./sourceHeaderDiscovery');
 
+// Opening a mixed-EOL file in VS Code can normalize every line ending in its buffer.
+function same_header_text(buffer,disk) {
+  return buffer===disk || buffer.replace(/\r\n?/g,'\n')===disk.replace(/\r\n?/g,'\n');
+}
+
 function navigation_lines(diagram) {
   const lines=new Map();
   for (const node of diagram.nodes) {
@@ -92,7 +97,7 @@ class studio_header_graph {
     return headers.every(h=>{
       const doc=open.get(this.key(h.uri));
       if (h.document===doc) return !doc || doc.version===h.version;
-      return doc ? doc.getText()===h.text : !h.document;
+      return doc ? same_header_text(doc.getText(),h.text) : !h.document;
     });
   }
 
@@ -132,7 +137,7 @@ class studio_header_graph {
     if (!header) return;
     const doc=await this.vscode.workspace.openTextDocument(header.uri).then(value=>value,()=>undefined);
     if (this.navigation!==ticket) return;
-    if (!doc || doc.isClosed || doc.getText()!==header.text) {this.refresh();return;}
+    if (!doc || doc.isClosed || !same_header_text(doc.getText(),header.text)) {this.refresh();return;}
     this.displayed={doc,version:doc.version,line,navigationId};
     return this.displayed;
   }
