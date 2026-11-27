@@ -40,6 +40,7 @@ const vscode = {
         ? [{type:'cortex-debug',request:'launch',name:'launch '+path.basename(folder.fsPath)}] : otherwise};
     },
     asRelativePath:file=>file.fsPath, onDidChangeWorkspaceFolders:ignore, onDidCloseTextDocument:ignore,
+    onDidChangeConfiguration:ignore,
     createFileSystemWatcher:()=>({onDidCreate:ignore,onDidChange:ignore,onDidDelete:ignore}),
     fs:{
       async readFile(file) {
@@ -127,6 +128,55 @@ test('an editor, explicit root selection, and scoped debug sessions own the targ
   vscode.window.showQuickPick=async options=>{edit(b);return options[0];};
   await commands.get('zephyrWorkbench.launch')();
   assert.equal(launches.length,1);
+});
+
+test('the IDE selector persists only open folders and shares the native target rows',async t=>{
+  const {a,b,target,saved,directory}=await setup(t);
+  assert.equal(await target.selectWorkspace(uri(path.join(directory,'outside')).toString()),false);
+  assert.equal(target.folder(),a);
+  assert.equal(await target.selectWorkspace(b.uri.toString()),true);
+  assert.equal(saved.get('debug.workspaceFolder'),b.uri.toString());
+  const state=await target.ideTarget(b);
+  assert.equal(state.snapshot.setup.board,'board_B');
+  assert.equal(state.westDefault,false);
+  assert.equal(state.app,'Current directory');
+  assert.equal(state.rows.some(row=>row.label==='Application'),false);
+  const runner = state.rows.find(row=>row.label==='Debug runner');
+  assert.equal(runner.description,'runner_B');
+  assert.equal(runner.kind,undefined);
+  assert.equal(runner.command.command,'vscode.open');
+  assert.equal(state.rows.find(row=>row.label==='CMakeCache.txt').kind,'file');
+  await fs.mkdir(path.join(b.uri.fsPath,'.west'));
+  await fs.writeFile(path.join(b.uri.fsPath,'.west','config'),'[manifest]\npath = .\n');
+  await fs.writeFile(path.join(b.uri.fsPath,'west.yml'),'manifest: {projects: []}\n');
+  await target.refresh();
+  assert.equal((await target.ideTarget(b)).westDefault,true);
+});
+
+test('IDE debugging uses scoped inline launch options and opens native setup for an empty target',async t=>{
+  const {a,b,target}=await setup(t);
+  const originalConfig=vscode.workspace.getConfiguration, originalExecute=vscode.commands.executeCommand;
+  const executed=[];
+  const config={configurations:[],compounds:[]};
+  t.after(()=>{vscode.workspace.getConfiguration=originalConfig;vscode.commands.executeCommand=originalExecute;});
+  vscode.workspace.getConfiguration=(section,uri)=>section==='launch' ? {get:key=>config[key]} : originalConfig(section,uri);
+  vscode.commands.executeCommand=async command=>{executed.push(command);};
+  const folder=a.uri.toString();
+  await target.launchWorkspace('',folder);
+  assert.deepEqual(executed,['workbench.action.debug.configure']);
+  config.configurations.push({type:'cortex-debug',request:'launch',name:'M4'});
+  await target.launchWorkspace('',folder);
+  assert.deepEqual(launches,[['A','M4']]);
+  config.configurations.push({type:'cppdbg',request:'attach',name:'M0'});
+  config.configurations.push({type:'cppdbg',request:'launch',name:'Hidden',presentation:{hidden:true}});
+  config.compounds.push({name:'Both cores',configurations:['M0','M4']});
+  assert.deepEqual((await target.ideTarget(a)).launches.map(option=>option.id),['M4','M0','Both cores']);
+  await target.launchWorkspace('',folder);
+  await target.launchWorkspace('Hidden',folder);
+  await target.launchWorkspace('M0',b.uri.toString());
+  assert.equal(launches.length,1);
+  await target.launchWorkspace('Both cores',folder);
+  assert.deepEqual(launches[1],['A','Both cores']);
 });
 
 test('the directory prompt displays forward slashes and accepts the native path as well as its displayed value',async t=>{

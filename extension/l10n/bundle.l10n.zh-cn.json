@@ -1,4 +1,5 @@
 {
+  "Open application source": "打开应用源码",
   "Programming Studio": "编程工作室",
   "UML modeling…": "UML 建模…",
   "Getting started": "入门指南",
@@ -130,5 +131,11 @@
   "The main image cache changed during configuration.": "主镜像缓存已发生变化，请重新配置。",
   "The main image cache is outside the selected sysbuild directory.": "主镜像缓存位于所选 sysbuild 构建目录之外。",
   "The main image cache belongs to a different application or build directory.": "主镜像缓存属于其他应用或构建目录。",
-  "Firmware flashing exited with code {0}. Check the task output.": "烧写任务退出，代码为 {0}。请查看任务终端。"
+  "Firmware flashing exited with code {0}. Check the task output.": "烧写任务退出，代码为 {0}。请查看任务终端。",
+  "Zephyr View build target": "Zephyr View 构建目标",
+  "Task running": "任务运行中",
+  "Ready to build": "可构建",
+  "Check build settings": "请检查构建设置",
+  "Configuration detected": "已识别构建配置",
+  "Unable to read build target": "无法读取构建目标"
 }

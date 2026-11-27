@@ -147,4 +147,4 @@ async function buildFiles({target, setup, build}) {
   return unique.filter((uri, index) => present[index]);
 }
 
-module.exports = {inspectWorkspace, buildFiles, explicitSource};
+module.exports = {inspectWorkspace, buildFiles, explicitSource, workspaceManifest};

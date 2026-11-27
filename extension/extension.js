@@ -14,7 +14,7 @@ const {imageDomains} = require('./sysbuild');
 const {selectedTarget, applyLastConfigureResult} = require('./buildSetup');
 const {cacheStatus} = require('./buildVariables');
 const {containingCheckout} = require('./checkout');
-const {explicitSource} = require('./workspace');
+const {explicitSource, workspaceManifest} = require('./workspace');
 const {Uri, TreeItem, ThemeIcon, l10n} = vscode;
 
 function item(label, value, icon, command) {
@@ -26,15 +26,37 @@ function item(label, value, icon, command) {
   return row;
 }
 
+function openFileCommand(label, uri) {
+  return {command:'vscode.open', title:label, arguments:[uri]};
+}
+
 function link(label, uri) {
-  return item(label, displayPath(vscode.workspace.asRelativePath(uri)), 'file', {
-    command: 'vscode.open', title: label, arguments: [uri]
-  });
+  const row = item(label, displayPath(vscode.workspace.asRelativePath(uri)), 'file', openFileCommand(label,uri));
+  row.kind = 'file';
+  return row;
 }
 
 function sessionFor(folder) {
   const session = vscode.debug.activeDebugSession;
   return session?.workspaceFolder?.uri.toString() === folder.uri.toString() ? session : undefined;
+}
+
+function launchConfigurations(launch) {
+  const entries = launch.get('configurations',[]);
+  return Array.isArray(entries) ? entries.filter(c => typeof c?.name === 'string' && c.type && c.request) : [];
+}
+
+function launchOptions(folder) {
+  const launch = vscode.workspace.getConfiguration('launch',folder.uri);
+  const compounds = launch.get('compounds',[]);
+  const entries = launchConfigurations(launch).filter(config => !config.presentation?.hidden);
+  const names = new Set(entries.map(config => config.name));
+  for (const compound of Array.isArray(compounds) ? compounds : []) {
+    if (typeof compound?.name === 'string' && Array.isArray(compound.configurations) && !compound.presentation?.hidden) {
+      names.add(compound.name);
+    }
+  }
+  return Array.from(names,name => ({id:name,label:name}));
 }
 
 class DebugTarget {
@@ -45,6 +67,7 @@ class DebugTarget {
     this.manual = context.workspaceState.get('targetVisible', false);
     this.refreshNumber = 0;
     this.rescanPending = false;
+    this.detectedFolders = new Set();
     this.targetChanged = new vscode.EventEmitter();
     this.onDidRefreshTarget = this.targetChanged.event;
     this.selectedRoot = context.workspaceState.get('debug.workspaceFolder');
@@ -71,10 +94,16 @@ class DebugTarget {
 
   async chooseFolder() {
     const folder = await vscode.window.showWorkspaceFolderPick({placeHolder:l10n.t('Select workspace folder')});
-    if (!folder) return;
+    if (folder) await this.selectWorkspace(folder.uri.toString());
+  }
+
+  async selectWorkspace(id) {
+    const folder = vscode.workspace.workspaceFolders?.find(root => root.uri.toString() === id);
+    if (!folder) return false;
     this.followFolder(folder);
     await this.context.workspaceState.update('debug.workspaceFolder',this.selectedRoot);
     await this.refresh();
+    return true;
   }
 
   async buildDir(folder, {debugImage = false} = {}) {
@@ -96,11 +125,16 @@ class DebugTarget {
   }
 
   async refresh(rescan = false) {
+    this.ideTargetCache = undefined;
+    this.workbenchSnapshot = undefined;
     this.rescanPending ||= rescan;
     const generation = ++this.refreshNumber;
     const folders = vscode.workspace.workspaceFolders || [];
-    const visible = this.manual || (await Promise.all(folders.map(f => looksLikeZephyr(f).catch(() => false)))).some(Boolean);
+    const detected = this.manual ? [] : await Promise.all(folders.map(async folder =>
+      await looksLikeZephyr(folder).catch(() => false) ? folder.uri.toString() : undefined));
     if (generation !== this.refreshNumber) return;
+    this.detectedFolders = new Set(detected.filter(Boolean));
+    const visible = this.manual || this.detectedFolders.size > 0;
     await vscode.commands.executeCommand('setContext', 'zephyrWorkbench.available', visible);
     if (generation !== this.refreshNumber) return;
     this.changed.fire();
@@ -109,13 +143,16 @@ class DebugTarget {
     this.targetChanged.fire(rescanRequested);
   }
 
-  showSelection(snapshot) {
+  showSelection(snapshot, method) {
+    this.ideTargetCache = undefined;
+    this.workbenchSnapshot = snapshot;
+    this.snapshotMethod = method;
     const selection = snapshot?.folder && {
       folder:snapshot.folder.uri.toString(), build:snapshot.build.toString(), app:snapshot.setup.app,
       board:snapshot.setup.board, projectBoard:snapshot.setup.projectBoard, boardFile:snapshot.devicetree.boardFile,
       source:snapshot.environment?.ZEPHYR_BASE || snapshot.checkout
     };
-    if (JSON.stringify(selection) === JSON.stringify(this.selection)) return;
+    if (!selection && !this.selection) return;
     this.selection = selection;
     this.changed.fire();
   }
@@ -126,10 +163,12 @@ class DebugTarget {
     const locations = vscode.workspace.getConfiguration('zephyrWorkbench',folder.uri).get('locations');
     const application = typeof locations?.application === 'string' && locations.application.trim()
       ? path.resolve(folder.uri.fsPath,locations.application) : undefined;
-    const source = selection?.source || explicitSource(folder,this.context) ||
-      (folder.uri.scheme === 'file' && await containingCheckout(folder.uri.fsPath));
+    const checkout = folder.uri.scheme === 'file' ? await containingCheckout(folder.uri.fsPath) : undefined;
+    const explicit = explicitSource(folder,this.context);
+    const source = selection?.source || explicit || checkout;
     const base = source ? path.resolve(folder.uri.fsPath,source) : undefined;
-    const s = {folder,build,target,application:selection?.app || application,environment:{...process.env,ZEPHYR_BASE:base}};
+    const s = {folder,build,target,checkout,explicit,application:selection?.app || application,environment:{...process.env,ZEPHYR_BASE:base}};
+    if (selection?.boardFile) s.devicetree = {boardFile:selection.boardFile};
     const inferred = selectedTarget(this.context,s);
     const {app,board,projectBoard} = selection || inferred;
     const status = inferred.sourceConflict ? 'conflict' : cacheStatus(target,app,board,build.fsPath);
@@ -145,34 +184,65 @@ class DebugTarget {
       command: 'vscode.openFolder', title: l10n.t('Open a workspace folder')
     })];
     const build = await this.buildDir(folder,{debugImage:true});
-    const target = await readTarget(folder, build);
+    const s = await this.targetSnapshot(folder, build);
+    return this.targetRows(s);
+  }
+
+  async targetSnapshot(folder, build) {
+    const snapshot = this.workbenchSnapshot;
+    if (snapshot?.folder?.uri.toString() === folder.uri.toString() && snapshot.build.toString() === build.toString()) return snapshot;
     const selection = this.selection?.folder === folder.uri.toString() &&
       this.selection.build === build.toString() ? this.selection : undefined;
-    const s = await this.sidebarSnapshot(folder,build,target,selection);
-    const current = hasCurrentBuild(s), runner = debugRunner(s);
-    const boardFile = selection ? selection.boardFile : current && target.devicetree.base?.fsPath;
-    const app = Uri.file(s.setup.app);
-    const directoryFor = uri => directoryLabel(path.relative(folder.uri.fsPath,uri.fsPath)
+    return this.sidebarSnapshot(folder,build,await readTarget(folder,build),selection);
+  }
+
+  directoryLabel(folder, uri) {
+    return directoryLabel(path.relative(folder.uri.fsPath,uri.fsPath)
       ? vscode.workspace.asRelativePath(uri) : '.',undefined,l10n.t('Current directory'));
+  }
+
+  ideTarget(folder) {
+    const id = folder.uri.toString();
+    if (this.ideTargetCache?.id !== id) this.ideTargetCache = {id, target:this.readIdeTarget(folder)};
+    return this.ideTargetCache.target;
+  }
+
+  async readIdeTarget(folder) {
+    const build = await this.buildDir(folder);
+    const snapshot = await this.targetSnapshot(folder, build);
+    const manifest = snapshot.manifest || await workspaceManifest(folder,snapshot.checkout,snapshot.explicit,
+      this.context.workspaceState.get('workbench.method:' + folder.uri.toString()));
+    const evaluatedMethod = snapshot === this.workbenchSnapshot ? this.snapshotMethod : undefined;
+    return {snapshot, evaluatedMethod, westDefault:Boolean(manifest.root), launches:launchOptions(folder),
+      rows:await this.targetRows(snapshot,false),
+      app:this.directoryLabel(folder,Uri.file(snapshot.setup.app)), buildDir:this.directoryLabel(folder,build)};
+  }
+
+  async targetRows(s, includeOverview = true) {
+    const {folder,build,target} = s;
+    const current = hasCurrentBuild(s), runner = debugRunner(s);
+    const boardFile = s.devicetree?.boardFile || (current && target.devicetree.base?.fsPath);
+    const app = Uri.file(s.setup.app);
     const session = sessionFor(folder);
     const choose = {command: 'zephyrWorkbench.chooseBuild', title: l10n.t('Select build directory')};
     const launch = {command: 'zephyrWorkbench.launch', title: l10n.t('Select launch configuration')};
     const config = Uri.joinPath(folder.uri, '.vscode', 'launch.json');
     const rows = [
-      item(l10n.t('Application'), directoryFor(app), 'project'),
-      item(l10n.t('Board / CPU'), s.setup.board || l10n.t('Awaiting CMake configuration'), 'circuit-board'),
-      item(l10n.t('Build directory'), directoryFor(build), 'folder-opened', choose),
       item(l10n.t('Debug runner'), runner.name || runner.message, 'debug-alt',
-        runner.file ? link('runners.yaml', target.runnersFile).command : undefined),
+        runner.file ? openFileCommand('runners.yaml', target.runnersFile) : undefined),
       item(l10n.t('Debug session'), session?.name || l10n.t('Idle'), 'debug', launch)
     ];
+    if (includeOverview) rows.unshift(
+      item(l10n.t('Application'), this.directoryLabel(folder,app), 'project'),
+      item(l10n.t('Board / CPU'), s.setup.board || l10n.t('Awaiting CMake configuration'), 'circuit-board'),
+      item(l10n.t('Build directory'), this.directoryLabel(folder,build), 'folder-opened', choose));
     if (boardFile) {
       const source = item(l10n.t('Board devicetree'), path.basename(boardFile), 'file-symlink-file',
         {command:'zephyrWorkbench.inspectDevicetree', title:l10n.t('Board devicetree')});
       source.tooltip = displayPath(boardFile);
-      rows.splice(2,0,source);
+      rows.splice(includeOverview ? 2 : 0,0,source);
     }
-    if (vscode.workspace.workspaceFolders?.length > 1) {
+    if (includeOverview && vscode.workspace.workspaceFolders?.length > 1) {
       const root = item(l10n.t('Workspace folder'),folder.name,'root-folder',
         {command:'zephyrWorkbench.chooseWorkspaceFolder',title:l10n.t('Select workspace folder')});
       root.tooltip = displayPath(folder.uri.fsPath);
@@ -182,7 +252,7 @@ class DebugTarget {
     if (current && target.cacheFile) rows.push(link('CMakeCache.txt', target.cacheFile));
     if (await hasFile(config)) rows.push(link('launch.json', config));
     const refresh = l10n.t('Refresh debug target');
-    rows.push(item(refresh, '', 'refresh', {command:'zephyrWorkbench.refresh', title:refresh}));
+    if (includeOverview) rows.push(item(refresh, '', 'refresh', {command:'zephyrWorkbench.refresh', title:refresh}));
     return rows;
   }
 
@@ -195,11 +265,19 @@ class DebugTarget {
     await this.refresh();
   }
 
+  async launchWorkspace(id, displayedFolder) {
+    const folder = this.folder();
+    if (!folder || folder.uri.toString() !== displayedFolder) return;
+    const choices = launchOptions(folder);
+    if (!choices.length && !id) return vscode.commands.executeCommand('workbench.action.debug.configure');
+    const selected = choices.find(choice => choice.id === id) || (!id && choices.length === 1 && choices[0]);
+    if (selected) return vscode.debug.startDebugging(folder, selected.id);
+  }
+
   async launch(studioFolder) {
     const folder = studioFolder ?? this.folder();
     if (!folder) return;
-    const configs = vscode.workspace.getConfiguration('launch', folder.uri).get('configurations', []);
-    const picks = configs.filter(c => typeof c.name === 'string' && c.type && c.request).map(c => ({
+    const picks = launchConfigurations(vscode.workspace.getConfiguration('launch',folder.uri)).map(c => ({
       label:c.name, description:c.type + ' · ' + c.request
     }));
     if (!picks.length) {
@@ -243,6 +321,7 @@ function activate(context) {
   const changes = vscode.workspace.createFileSystemWatcher('**/{CMakeCache.txt,build_info.yml,domains.yaml,zephyr.dts,runners.yaml,prj.conf,launch.json}');
   context.subscriptions.push(changes, changes.onDidCreate(refresh), changes.onDidChange(refresh), changes.onDidDelete(refresh),
     vscode.workspace.onDidChangeWorkspaceFolders(refresh),
+    vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('launch')) refresh(); }),
     vscode.window.onDidChangeActiveTextEditor(editor => { if (target.followEditor(editor)) refresh(); }),
     vscode.debug.onDidChangeActiveDebugSession(session => { target.followFolder(session?.workspaceFolder); refresh(); }),
     vscode.debug.onDidStartDebugSession(refresh),
