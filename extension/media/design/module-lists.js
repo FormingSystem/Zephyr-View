@@ -58,6 +58,10 @@ class ModuleListView {
     return document.querySelector('[data-module-list="'+this.kind+'"]');
   }
 
+  rowsElement() {
+    return this.element()?.querySelector('.module-page-rows');
+  }
+
   render(entries, row, empty) {
     this.entries = entries;
     this.row = row;

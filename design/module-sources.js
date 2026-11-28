@@ -40,9 +40,14 @@ function moduleRow([name,reason,revision,status,selected,meta,checkout]) {
 function renderModulePage(main) {
   const previous = moduleScope;
   const focus = moduleControlFocus(main) ?? (document.activeElement===document.body ? pendingModuleFocus : undefined);
+  const list = focus?.attr === 'data-select' ? moduleLists[focus.kind] : undefined;
+  const scrollTop = list?.rowsElement()?.scrollTop;
   pendingModuleFocus=undefined;
   main.innerHTML=modulesPage();
-  if (moduleScope === previous) restoreModuleFocus(focus);
+  if (moduleScope !== previous) return;
+  const rows = list?.rowsElement();
+  if (rows && scrollTop) rows.scrollTop = scrollTop;
+  restoreModuleFocus(focus);
 }
 
 function modulesPage() {
@@ -64,8 +69,9 @@ function modulesPage() {
   sourceGeneration++;resetRecognition();onlineInspection=false;
   const toolbar='<div class="module-search"><input class="input" id="filter" type="search" aria-label="'+tr('搜索模块或输入地址','Search modules or enter a location')+'" placeholder="'+tr("搜索工作区模块，或粘贴仓库链接、本地路径","Search modules or paste a repository URL or local path")+'" value="'+esc(sourceKind(query)==='local'?ZephyrPathDisplay.path(query):query)+'">'+
     b(tr('在线搜索','Search online'),'originlookup')+b(tr('选择目录','Select directory'),'originfolder')+(globalThis.zephyrModules?b(tr('输入目录…','Enter folder…'),'modulepath'):'')+'<input hidden id="module-folder" type="file" webkitdirectory multiple></div>';
-  return title+'<div class="stack module-sections">'+selectedModulePanel(chosen)+
-    panel(tr('待选模块','Available modules'),toolbar+'<div id="import-preview"></div><small id="source-message" role="status"></small><div id="candidates">'+localResults()+'</div>'+sourceGuide())+'</div>';
+  const candidates=panel(tr('待选模块','Available modules'),toolbar+
+    '<div id="import-preview"></div><small id="source-message" role="status"></small><div id="candidates">'+localResults()+'</div>'+sourceGuide());
+  return title+'<div class="stack module-sections">'+candidates+selectedModulePanel(chosen)+'</div>';
 }
 
 function showSelectedModules() {

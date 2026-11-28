@@ -63,7 +63,7 @@ In Zephyr, the application starts the build. `CMakeLists.txt` defines the applic
 | Workspace · west | West root, manifest repository and effective manifest | Associate, initialize, inspect the manifest, preview a full update and unlink on this page. |
 | Build | One build of an application | Application, board, build directory and arguments share one page. Configuration and build reuse VS Code Tasks and their terminal. Diagnostics lead to Problems. |
 | Configuration graph | Inputs for the selected build and image | Select an object in the graph and edit below. The model distinguishes explicit file values, draft values and the last evaluated result. Detach to a second screen when needed. |
-| Modules | Workspace manifest and local application modules | Selected modules appear above candidates. Search and pagination belong to the candidates. Download or sync a row or the selection. |
+| Modules | Workspace manifest and local application modules | Search the available modules at the top and review the selection below. Each list has its own pagination. Download or sync a row or the selection. |
 
 Links in build results open read-only output. Configuration input links locate their nodes. Long-lived preferences stay accessible from VS Code Settings. The workbench provides task navigation. Separate windows support side-by-side configuration graphs or native files. Routine navigation reuses the workbench.
 
@@ -90,7 +90,7 @@ Edges represent the application's configuration hierarchy. Expand menus to find 
 1. Select New Machine in Environment Setup, preview a Linux or Windows installation plan, then simulate preparation and validation. Open Workspace and initialize from a local manifest before viewing modules.
 2. Switch between west and CMake on Build and compare the commands. Filter for a different target and observe when Build becomes available again.
 3. Open software configuration, edit a value, stage it and detach the window. Discard or save, then check whether the Build result is stale.
-4. Allow network sources, search for `mbt` on Modules, select `mbedtls` and sync the selection. The selected section above should stay visible.
+4. Allow network sources, search for `mbt` on Modules, select `mbedtls` and sync the selection. After selection, the search box and the available-list heading should stay in place.
 5. Under Sources and Toolchains, enter a local SDK directory. Narrow the browser and switch themes to check that paths, actions and versions stay legible.
 
 This review covers browser interactions and layout. The current review records native extension builds and file writes. Hardware flashing has separate acceptance criteria. [Current review](review/README.en.md)
