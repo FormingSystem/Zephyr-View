@@ -13,7 +13,7 @@ function preview_html(web, resources) {
   const asset = name => web.asWebviewUri(vscode.Uri.joinPath(resources,name));
   return `<!DOCTYPE html><html lang="${t('zh-CN','en')}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${web.cspSource}; script-src 'nonce-${nonce}'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${web.cspSource}; script-src 'nonce-${nonce}'">
 <link rel="stylesheet" href="${asset('liveSource.css')}"><link rel="stylesheet" href="${asset('sourceRelations.css')}"><link rel="stylesheet" href="${asset('classDiagram.css')}"></head><body>
 <header><strong id="name"></strong><small id="status" role="status"></small></header>
 <nav id="modes" aria-label="${t('源码图视图','Source diagram views')}"></nav>

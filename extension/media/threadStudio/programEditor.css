@@ -16,8 +16,10 @@ body {margin:0;padding:0;display:flex;flex-direction:column;min-height:100dvh;}
 #commands .studio-stack-frames button{display:grid;min-width:0;flex:1;text-align:start;}
 .studio-stack-frames :is(b,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .studio-stack-frames small{color:var(--vscode-descriptionForeground);}
+.studio-menu>summary,#commands button:has(>.studio-tool-icon){display:inline-flex;align-items:center;gap:.4em;}
 .studio-menu>summary{list-style:none;white-space:nowrap;}
-.studio-menu>summary::after{content:'⌄';padding-inline-start:.4em;opacity:.72;}
+.studio-menu>summary>[data-icon=chevron-down]{inline-size:.8em;opacity:.8;}
+.studio-menu[open]>summary>[data-icon=chevron-down]{transform:rotate(180deg);}
 .studio-menu-list{position:absolute;z-index:10;inset-block-start:calc(100% + 3px);inset-inline-start:0;min-width:max-content;padding:.35em;border:1px solid var(--vscode-menu-border,var(--vscode-panel-border,#78888855));border-radius:6px;background:var(--vscode-menu-background,var(--vscode-editor-background));box-shadow:0 .4rem 1.6rem #0003;display:grid;}
 #commands .studio-menu-list button{text-align:start;}
 .studio-debug {display:flex;align-items:center;flex-wrap:wrap;gap:.15rem;margin-inline-start:auto;}

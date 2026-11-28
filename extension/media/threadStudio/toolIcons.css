@@ -1,0 +1,10 @@
+@import url("codicons/icons.css");
+.studio-tool-icon {
+  display:inline-block; inline-size:1em; block-size:1em; flex:none;
+  background-color:currentColor; vertical-align:-.12em;
+  mask:var(--tool-image) center / contain no-repeat;
+}
+@media (forced-colors: active) {
+  /* Preserve the silhouette using the control's system foreground. */
+  .studio-tool-icon {forced-color-adjust:preserve-parent-color;}
+}

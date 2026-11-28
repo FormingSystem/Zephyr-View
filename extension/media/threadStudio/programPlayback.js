@@ -36,10 +36,10 @@ globalThis.ZephyrProgramPlayback = (() => {
         });
         actions.append(this.watch);
       }
-      this.previous=button('‹',()=>this.step(-1));
-      this.next=button('›',()=>this.step(1));
-      this.previous.setAttribute('aria-label',t('上一条记录','Previous record'));
-      this.next.setAttribute('aria-label',t('下一条记录','Next record'));
+      this.previous=button(ThreadStudioUI.toolIcon('chevron-left'),()=>this.step(-1));
+      this.next=button(ThreadStudioUI.toolIcon('chevron-right'),()=>this.step(1));
+      this.previous.setAttribute('aria-label',this.previous.title=t('上一条记录','Previous record'));
+      this.next.setAttribute('aria-label',this.next.title=t('下一条记录','Next record'));
       this.play=button('',()=>this.toggle());
       this.range=el('input','vp-play-range');
       this.range.type='range'; this.range.min=0;this.range.step=1;

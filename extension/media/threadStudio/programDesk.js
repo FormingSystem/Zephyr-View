@@ -76,11 +76,11 @@ globalThis.ZephyrProgramDesk = (() => {
         const picker=select(t('预览文件','Preview file'),Object.keys(source.files).map(k=>[k,k]),this.file,v=>{
           this.file=v;this.context.showCode();
         });
-        const locate=this.context.command('⌖',()=>{
+        const locate=this.context.command('',()=>{
           this.context.sourceFollowsTrace=false;this.file=mainFile;this.context.showCode();
           const row=this.preview.current;
           if (row) this.preview.pre.scrollTop=Math.max(0,row.offsetTop-this.preview.pre.clientHeight/2);
-        },'locate',t('定位所选节点的 C 代码','Locate selected C code'));
+        },'locate',t('定位所选节点的 C 代码','Locate selected C code'),'go-to-file');
         const tools=el('div','vp-code-tools',picker,locate);
         if (this.editor) tools.append(this.context.command(t('编辑源码','Edit source'),()=>this.edit_line(),
           'editProjectSource',t('在此栏编辑当前文件','Edit the current file in this pane')));

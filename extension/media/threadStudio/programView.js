@@ -59,10 +59,12 @@ globalThis.ZephyrProgramView = (() => {
       this.build();
       this.refresh();
     }
-    command(label,fn,id,title) {
+    command(label,fn,id,title,iconName) {
       const b=button(label,fn,'vp-action');
+      if (iconName) b.prepend(ThreadStudioUI.toolIcon(iconName));
       b.dataset.action=id;
-      b.title=title||label;b.setAttribute('aria-label',b.title);
+      b.title=title||label;
+      if (!label) b.setAttribute('aria-label',title);
       return b;
     }
     build() {
@@ -124,9 +126,9 @@ globalThis.ZephyrProgramView = (() => {
       const type=select(t('新增对象类型','New object type'),Object.keys(model.operations).map(k=>[k,this.kind(k)]),this.objectKind,v=>{this.objectKind=v;});
       type.dataset.field='objectKind';
       this.addButtons=el('div','vp-add-buttons',
-        this.command(t('＋ 线程','＋ Thread'),()=>this.add('thread'),'thread'),
-        this.command(t('＋ 函数','＋ Function'),()=>this.add('function'),'function'),
-        el('div','vp-object-tools',type,this.command('＋',()=>this.add(this.objectKind),'object',t('添加所选内核对象','Add selected kernel object'))));
+        this.command(t('线程','Thread'),()=>this.add('thread'),'thread',t('添加线程','Add thread'),'add'),
+        this.command(t('函数','Function'),()=>this.add('function'),'function',t('添加函数','Add function'),'add'),
+        el('div','vp-object-tools',type,this.command('',()=>this.add(this.objectKind),'object',t('添加所选内核对象','Add selected kernel object'),'add')));
       const add=el('div','vp-map-modes');
       for(const [id,label] of [['architecture',t('架构','Architecture')],['flow',t('执行流程','Control flow')],
         ['pipeline',t('管道','Pipeline')],['sequence',t('时序','Sequence')]]){
@@ -135,12 +137,12 @@ globalThis.ZephyrProgramView = (() => {
       this.join=this.command(t('连接节点','Connect nodes'),()=>{
         if(this.connecting){this.cancelConnection();return;}
         this.mode='architecture';this.connecting={};this.refresh();
-      },'connect');
+      },'connect',undefined,'link');
       const zoom=el('div','vp-tools-group vp-zoom',
-        this.command('−',()=>this.canvas.zoom(1/1.25),'zoomOut',t('缩小','Zoom out')),this.zoomLevel,
-        this.command('+',()=>this.canvas.zoom(1.25),'zoomIn',t('放大','Zoom in')),
-        this.command('⌖',()=>this.canvas.fit(),'fit',t('定位全图 (Home)','Fit graph (Home)')),
-        this.command('◎',()=>this.canvas.center(this.stepId||this.selected),'center',t('聚焦选中节点','Center selected node')));
+        this.command('',()=>this.canvas.zoom(1/1.25),'zoomOut',t('缩小','Zoom out'),'zoom-out'),this.zoomLevel,
+        this.command('',()=>this.canvas.zoom(1.25),'zoomIn',t('放大','Zoom in'),'zoom-in'),
+        this.command('',()=>this.canvas.fit(),'fit',t('定位全图 (Home)','Fit graph (Home)'),'screen-full'),
+        this.command('',()=>this.canvas.center(this.stepId||this.selected),'center',t('聚焦选中节点','Center selected node'),'target'));
       this.zoomControls=zoom;
       return el('div','vp-tools',add,this.join,zoom);
     }

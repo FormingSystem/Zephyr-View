@@ -120,6 +120,7 @@ test('tracks evictions and resumes with the next complete line after excessive i
 function mountPlayback() {
   let graph=structuredClone(sample);
   class Element {
+    dataset = {};
     append() {}
     addEventListener() {}
     setAttribute() {}

@@ -1,4 +1,6 @@
+@import url("toolIcons.css");
 /* Zephyr View visual programming editor. The host can embed it in an editor group of any width. */
+.vp-action:has(>.studio-tool-icon) {display:inline-flex;align-items:center;justify-content:center;gap:.3em;}
 .vp-editor {
   --paper:var(--vscode-editor-background,var(--surface,#fff));--ink:var(--vscode-editor-foreground,var(--text,#213334));
   --soft:var(--vscode-sideBar-background,var(--sub,#f3f6f6));--muted-ink:var(--vscode-descriptionForeground,var(--muted,#52666a));

@@ -1,3 +1,4 @@
+@import url("toolIcons.css");
 .uml-workspace {
   --uml-ink:var(--vscode-editor-foreground,currentColor);
   --uml-action:var(--vscode-textLink-foreground,#3784bd);

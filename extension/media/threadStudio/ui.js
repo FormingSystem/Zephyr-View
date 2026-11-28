@@ -15,6 +15,13 @@ globalThis.ThreadStudioUI = (() => {
     return node;
   }
 
+  function toolIcon(name) {
+    const mark = el('span', 'studio-tool-icon');
+    mark.dataset.icon = name;
+    mark.setAttribute('aria-hidden', 'true');
+    return mark;
+  }
+
   function select(label, entries, value, change) {
     const node = el('select', 'ts-select');
     node.setAttribute('aria-label', label);
@@ -32,8 +39,7 @@ globalThis.ThreadStudioUI = (() => {
     msgq: ['M3 5h14v4H3z M3 12h14v4H3z'],
     sem: ['M5 18V3 M5 4h11l-3 3 3 3H5'],
     mutex: ['M5 9h11v9H5z M7 9V6a3.5 3.5 0 0 1 7 0v3 M10.5 12v3'],
-    thread: ['M5 4h3v3H5z M13 13h3v3h-3z M8 5.5h4a3 3 0 1 1 0 6H9a3 3 0 0 0 0 6'],
-    source: ['m7 5-5 5 5 5 M13 5l5 5-5 5']
+    thread: ['M5 4h3v3H5z M13 13h3v3h-3z M8 5.5h4a3 3 0 1 1 0 6H9a3 3 0 0 0 0 6']
   };
   function icon(id) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -61,5 +67,5 @@ globalThis.ThreadStudioUI = (() => {
     pre.tabIndex = 0;
     return pre;
   }
-  return {el, button, select, icon, section, details, codeBlock};
+  return {el, button, select, icon, toolIcon, section, details, codeBlock};
 })();

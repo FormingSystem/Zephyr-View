@@ -22,8 +22,8 @@ globalThis.ZephyrStudioProjectSource = (() => {
         if (!['ArrowUp','ArrowDown'].includes(event.key)) return;
         event.preventDefault();this.user_line(this.selected+(event.key==='ArrowDown'?1:-1));
       });
-      this.previous=button('‹',()=>this.user_line(this.selected-page_size));
-      this.next=button('›',()=>this.user_line(this.selected+page_size));
+      this.previous=button(ThreadStudioUI.toolIcon('chevron-left'),()=>this.user_line(this.selected-page_size));
+      this.next=button(ThreadStudioUI.toolIcon('chevron-right'),()=>this.user_line(this.selected+page_size));
       for (const [control,label] of [[this.previous,t('上一段源码','Previous lines')],[this.next,t('下一段源码','Next lines')]]) {
         control.title=label;control.setAttribute('aria-label',label);
       }
@@ -33,9 +33,8 @@ globalThis.ZephyrStudioProjectSource = (() => {
         if (user) this.track_cursor(line);
       },()=>this.edit_state());
       const open_label=t('在 VS Code 中打开原文件','Open original file in VS Code');
-      this.open=button('',()=>this.act('edit'),'ps-open-file');
+      this.open=button(ThreadStudioUI.toolIcon('link-external'),()=>this.act('edit'),'ps-open-file');
       this.open.title=open_label;this.open.setAttribute('aria-label',open_label);
-      this.open.append(ThreadStudioUI.icon('source'));
       this.breakpoint=button(t('切换断点','Toggle breakpoint'),()=>this.act('breakpoint'));
       this.root=el('section','ps-reader',
         el('header','ps-heading',this.heading,this.position,this.back,this.edit,this.open,this.breakpoint),

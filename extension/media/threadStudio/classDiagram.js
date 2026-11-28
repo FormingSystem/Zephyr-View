@@ -103,8 +103,8 @@ globalThis.ZephyrClassDiagram = (() => {
       this.uri=uri;this.version=version;this.diagram=diagram;this.stale=stale;this.render();
     }
 
-    action(label,title,click) {
-      const item=button(label,click);item.title=title;item.setAttribute('aria-label',title);return item;
+    action(iconName,title,click) {
+      const item=button(ThreadStudioUI.toolIcon(iconName),click);item.title=title;item.setAttribute('aria-label',title);return item;
     }
 
     controls(groups) {
@@ -114,14 +114,14 @@ globalThis.ZephyrClassDiagram = (() => {
         this.toolbar.querySelector('select').focus();
       });
       picker.dataset.umlFocus='';
-      const fit=this.action('⊙',t('定位当前类型','Center current type'),()=>{
+      const fit=this.action('target',t('定位当前类型','Center current type'),()=>{
         this.zoom(1);
         this.canvas.scrollTo(0,0);
       });
       this.percent=el('output','',Math.round(this.scale*100)+'%');
       const tools=el('div','uml-zoom',
-        this.action('−',t('缩小','Zoom out'),()=>this.zoom(this.scale-.15)),this.percent,
-        this.action('+',t('放大','Zoom in'),()=>this.zoom(this.scale+.15)),fit);
+        this.action('zoom-out',t('缩小','Zoom out'),()=>this.zoom(this.scale-.15)),this.percent,
+        this.action('zoom-in',t('放大','Zoom in'),()=>this.zoom(this.scale+.15)),fit);
       const children=[picker,tools];
       if (this.export) {
         const item=button(t('导出 PlantUML…','Export PlantUML…'),()=>{if (!this.stale) this.export();});
@@ -133,8 +133,8 @@ globalThis.ZephyrClassDiagram = (() => {
       const notes=[];
       if (last) {
         const move=by=>{this.page+=by;this.canvas.scrollTo(0,0);this.render();this.foot.querySelector('button:enabled')?.focus();};
-        const prev=this.action('‹',t('上一组关系','Previous relationships'),()=>move(-1));prev.disabled=!this.page;
-        const next=this.action('›',t('下一组关系','Next relationships'),()=>move(1));next.disabled=this.page===last;
+        const prev=this.action('chevron-left',t('上一组关系','Previous relationships'),()=>move(-1));prev.disabled=!this.page;
+        const next=this.action('chevron-right',t('下一组关系','Next relationships'),()=>move(1));next.disabled=this.page===last;
         notes.push(prev,el('span','',(this.page+1)+' / '+(last+1)),next);
       }
       const omitted=Object.values(this.diagram.omitted||{}).some(Boolean);

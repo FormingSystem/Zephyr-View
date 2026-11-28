@@ -1,11 +1,11 @@
 'use strict';
 
 globalThis.ZephyrStudioToolbar = (() => {
-  const {el,button,select}=ThreadStudioUI;
+  const {el,button,select,toolIcon}=ThreadStudioUI;
 
-  function menu(label,controls) {
+  function menu(label,controls,iconName) {
     const list=el('div','studio-menu-list',...controls);
-    const summary=el('summary','',label);
+    const summary=el('summary','',iconName && toolIcon(iconName),label,toolIcon('chevron-down'));
     const details=el('details','studio-menu',summary,list);
     list.addEventListener('click',event=>{if(event.target.closest('button')) details.open=false;});
     details.addEventListener('keydown',event=>{
@@ -112,12 +112,16 @@ globalThis.ZephyrStudioToolbar = (() => {
       export:t('导出新应用…','Export application…'),apply:t('审查源码更新…','Review source changes…'),
       liveSource:t('实时 C 源码图','Live C source diagram'),analysis:t('分析工程并发','Analyze project concurrency'),
       umlModeling:t('UML 建模…','UML modeling…'),window:t('独立窗口','Separate window')};
+    const icons={umlModeling:'type-hierarchy',analysis:'graph',liveSource:'file-code',window:'link-external'};
     const make=name=>{
-      const control=button(labels[name],()=>action(name));control.dataset.command=name;return control;
+      const control=button(labels[name],()=>action(name));
+      if (icons[name]) control.prepend(toolIcon(icons[name]));
+      control.dataset.command=name;
+      return control;
     };
     const debug=new DebugControls(t,action);
     toolbar.append(menu(t('文件','File'),['new','open','demo','save','copy','text','export','apply'].map(make)),
-      menu(t('工具','Tools'),['umlModeling','analysis','liveSource'].map(make)),debug.root,make('window'));
+      menu(t('工具','Tools'),['umlModeling','analysis','liveSource'].map(make),'tools'),debug.root,make('window'));
     return debug;
   }
   return {mount};

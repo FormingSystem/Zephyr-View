@@ -10,6 +10,12 @@ respective owners.
 
 Third-party software distributed in the VSIX
 
+Visual Studio Code Codicons 0.0.45 (designer toolbar icons)
+    https://github.com/microsoft/vscode-codicons
+    Copyright Microsoft Corporation. SVG icons embedded as CSS masks are distributed
+    under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+    The license is included at media/threadStudio/codicons/LICENSE.
+
 js-yaml 4.1.1 (webview) and 4.3.2 (extension host)
     https://github.com/nodeca/js-yaml
     MIT License. Copyright (C) 2011-2015 by Vitaly Puzrin.
