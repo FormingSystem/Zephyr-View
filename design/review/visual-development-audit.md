@@ -54,4 +54,10 @@
 | 工具部署、烧写与探针 | 已有探针列表、选目录、检测、官方下载和部分工具部署。烧写计划取当前构建产物；sysbuild 可选择镜像。厂商驱动安装、真实 USB 探针写入目标板和完整 SDK 下载仍有实机覆盖缺口。[烧写验收](installation-and-flashing.md) |
 | 双语、安装与分发 | 独立扩展使用 Apache-2.0，手册和设计文档支持中英文，提供带鼠标指引的 1080p 动图。0.5.26 的六项托管平台检查通过。2026-11-26 查得公开 GitHub Release 和标签各一个，均为 `v0.5.23`。Marketplace 按扩展清单中的完整标识精确查询返回零项，当日未确认可从市场搜索安装。早期 zephyr-ide 上游合并属于原项目的评审历史。[入门手册](../../extension/GETTING_STARTED.md) · [0.5.26 流水线](https://github.com/FormingSystem/Zephyr-View/actions/runs/45810801260) · [GitHub Releases](https://github.com/FormingSystem/Zephyr-View/releases) · [市场扩展标识](../../extension/package.json) |
 
+## 工程源码与调用栈验收（0.5.39）
+
+旧版独立窗口缩到 650 × 521 时，点击调用点后，源码从纵向第 1069 像素才开始显示。新版在窄窗切到目标行，返回关系图时恢复原选择，宽窗保留可调分隔线。编辑使用 VS Code 文档工作副本。源码解析按文档版本跟随输入，点击保存才请求写入文件。[操作动图](../../extension/guides/media/program-source-workflow.gif)
+
+用含 C、C++ 类外成员函数的 Zephyr 应用验证两条路径。静态分析能从调用点定位到实现，跨文件定义沿用 VS Code 当前语言服务，多个目标列在原处供选择。调试时在 QEMU 的 Cortex-M4 上运行同一应用，用 GDB 暂停在 `c_sensor_read`，从真实调用栈选择 `pipeline_run` 后，源码窗定位到 C++ 文件第 43 行。编辑后的应用通过 CMake 重编译和链接。[实拍](../../extension/guides/media/studio-call-stack.png) · [VS Code 定义查询](https://code.visualstudio.com/api/references/commands) · [调试适配器协议](https://microsoft.github.io/debug-adapter-protocol/specification)
+
 **简体中文** | [English](visual-development-audit.en.md)

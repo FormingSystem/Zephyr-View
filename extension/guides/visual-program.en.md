@@ -48,12 +48,33 @@ Choose **Play firmware example** and switch to **Pipeline**. Follow `sensor → 
 
 ## Work with the design, project source and debugger in one window
 
-1. Move the studio to another monitor or maximize it. Opening the same design again brings its window forward. Select a condition, function or queue operation on the left to highlight its line in **Generated source** on the right. Drag the divider to make space for long lines. The dock below the source switches between properties, checks and playback.
-2. For existing firmware, switch to **Project source**. The studio looks for an open C/C++ file in this workspace or the application's `src/main.c`. Use **Choose file…** to search the project or browse the disk. Expand a struct, union or bit-field and select a member to locate its declaration on the right. Use **Edit source** to change the file in the native editor. The studio follows unsaved changes.
-3. Select an executable line and choose **Toggle breakpoint**. Use **Start debugging** to launch a project debug configuration. When paused, continue, step over, step into or out, or reveal the stack frame. If several sessions are running, select the session you want to control. Projects using Cortex-Debug can reuse their installed adapter, probe and launch configuration.
-4. Calls and signals in the source view come from the current file. An unfinished delimiter retains the last valid diagram until source navigation can resume. Check cross-file macro expansion, indirect call targets and runtime values against the actual build or debug session.
+1. In a wide window or on a second monitor, drag the divider to adjust the space for the diagram and source. In a narrow window, use **Diagram** and **Source** to switch panes. Following a source location opens the corresponding line. Return to **Diagram** to continue from the selected item.
+2. Open **Project source → Choose file…**. The studio prefers a C/C++ file already open in this project and also looks for the application’s `src/main.c` or `src/main.cpp`. Search the project files or browse the disk. When viewing generated C in an exported project, **Edit project source** also opens the corresponding project file.
+3. In a trusted workspace, select **Edit source** to change the current file inside the studio. The diagram reads unsaved edits from the VS Code document. Select **Save** or press Ctrl+S (⌘S on macOS) to write the file. For native editing features such as completion and refactoring, use the **Open original file in VS Code** icon beside the source heading. If concurrent edits conflict, choose **Use file contents** or **Apply my changes**.
 
-![Follow a design step into source and locate a project type member in the separate studio window](media/programming-studio.gif)
+When a breakpoint hits, VS Code may switch to a native source tab. Return to the same design tab to restore the project file, line, diagram tab and editing state.
+
+![Follow a C++ call, edit and save the project source, then inspect a paused stack](media/program-source-workflow.gif)
+
+[Watch a design step lead to a project type member](media/programming-studio.gif)
+
+## Trace a function to its call site
+
+In **Project source → Call paths**, select a root function. Expand **Callees →** to follow calls made by the function or **← Callers** to trace the functions that call it. Select a function name for its definition or **Call L…** to see the arguments at the call site. A recursive path ends at the repeated function. Selecting a source line or moving the editing caret can also locate its call or enclosing function in the diagram.
+
+For example, open `tests/fixtures/uml-firmware/src/cpp_pipeline.cpp` from the repository. Select `calibrated_pipeline::process`, then the call site for `c_sensor_read`. The source shows `c_sensor_read(raw)`. Select **Go to definition** to query the C/C++ language service in VS Code. A single result opens in the studio. Multiple candidates appear in a list with their files and lines. Choose **Back to call site** to return to the line that passes `raw`. If no result appears, check whether the language service has indexed the project with its build configuration.
+
+Static paths show relationships the studio can read in the current file. Unexpanded macros and conditional compilation affect coverage. For function pointers and member calls such as `pipeline.process(raw)`, the target taken depends on the program and its runtime state. Set a breakpoint in the target and inspect the thread’s stack to check which implementation handled a particular input.
+
+## Inspect a thread’s call stack at a breakpoint
+
+1. Select an executable line under **Project source** and choose **Toggle breakpoint**. In a trusted workspace, use **Start debugging** in the toolbar. A single project debug configuration starts immediately. If the project has several, select one from **Debug configuration** in the same toolbar first. A project configured for Cortex-Debug can use its existing adapter and probe.
+2. Once stopped at a breakpoint, open **Call stack** in the toolbar. If several sessions are active, pick the **Debug session** first. Use **Stopped thread** to switch between paused threads when more than one is available. Frame `#0` is where the selected thread stopped, followed by its callers. These frames come from the debug adapter for this stop through the Debug Adapter Protocol (DAP).
+3. Select a frame with a source location to inspect its file and line. The studio requests up to 32 frames at a time. Choose **More frames** to inspect a deeper stack. Optimization and debug symbols affect the frames and source locations available. Use **Stepping** to step into, over or out of a call, then compare the new stop.
+
+![The studio shows the stopped thread, numbered stack frames and their source locations](media/studio-call-stack.png)
+
+In this QEMU run, frame `#0` stopped in `c_sensor_read` at `c_sensor.c:14`. Select frame `#1` to return to `cpp_pipeline.cpp:24` and see where `calibrated_pipeline::process` passed `raw`. The remaining callers are `pipeline_run` and `main`.
 
 ## Define a flag type and check a high bit
 
