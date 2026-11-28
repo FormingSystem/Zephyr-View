@@ -1,6 +1,6 @@
 'use strict';
 
-const {studio_source_buffers}=require('./studioSourceBuffer');
+const {studio_source_buffers,show_source_selection}=require('./studioSourceBuffer');
 const {bounded_source_text}=require('./sourceDocument');
 const {designFile,preview_source_line}=require('./visualProgramFiles');
 const path=require('node:path').posix;
@@ -33,7 +33,7 @@ class studio_designer_source {
       const doc=this.buffers.document(message.uri);
       if (!doc || doc.isClosed) return;
       const row=Math.max(1,Math.min(Number.isSafeInteger(message.line)?message.line:1,doc.lineCount));
-      return this.api.window.showTextDocument(doc,{viewColumn:this.api.ViewColumn.Beside,preview:false,selection:doc.lineAt(row-1).range});
+      return show_source_selection(this.api,doc,this.api.ViewColumn.Beside,doc.lineAt(row-1).range,message.selection);
     }
     if (message.op!=='generated' || path.basename(this.design.uri.path)!==designFile ||
         !['file','vscode-remote'].includes(this.design.uri.scheme)) return;
@@ -55,7 +55,7 @@ class studio_designer_source {
     if (!this.panel.visible || this.disposed || !this.buffers.bind(doc)) return;
     this.listen();
     const text=bounded_source_text(doc);
-    await this.post({type:'designerFile',request,line:line||1,unverifiedLine:!line,issue:text===undefined?'size':undefined,source:{
+    await this.post({type:'designerFile',request,line:line||undefined,unverifiedLine:request!==undefined && !line,issue:text===undefined?'size':undefined,source:{
       uri:doc.uri.toString(),name:this.api.workspace.asRelativePath(doc.uri,false),
       current:doc.version,text:text??'',dirty:doc.isDirty}});
   }

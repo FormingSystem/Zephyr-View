@@ -89,7 +89,10 @@ globalThis.ZephyrProgramDesk = (() => {
       }
       if (context.options.programSymbols) {
         this.symbols=ZephyrProjectSymbols.mount({mount:this.root,T:context.t,onAction:context.options.programSymbols,
-          onVisibility:visible=>this.update_title(visible)});
+          onVisibility:visible=>{
+            if (visible) this.editor?.remember_position();
+            this.update_title(visible);
+          }});
         this.editor?.tools.append(this.project_file_button(),this.symbols_button());
       }
     }
@@ -156,7 +159,7 @@ globalThis.ZephyrProgramDesk = (() => {
     edit_line(line) {
       const source=this.preview.source;
       const selected=this.file===mainFile?source.index[this.currentId]:undefined;
-      this.editor.edit(this.file,this.currentId,source,line||selected||1);
+      this.editor.edit(this.file,this.currentId,source,line,selected||1);
     }
 
     project_file_button() {

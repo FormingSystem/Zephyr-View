@@ -71,11 +71,11 @@ class studio_program_symbols {
     if (!this.current(generation) || doc.isClosed) return {status:'stale'};
     if (direct) {
       if (doc.lineAt(0).text?.includes('\0')) return {status:'binary'};
-      await this.host.show(doc,1);
+      await this.host.show(doc);
       return {status:'ok'};
     }
     const answer=await this.indexed(doc,this.register(uri),generation);
-    if (answer.status==='ok' && message.op!=='index') await this.host.show(doc,1);
+    if (answer.status==='ok' && message.op!=='index') await this.host.show(doc);
     return answer;
   }
 

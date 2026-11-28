@@ -50,8 +50,7 @@ globalThis.ZephyrProjectSymbols=(()=>{
       this.file_only=false;this.choose.hidden=false;
       if (this.root.hidden) this.opener=document.activeElement;
       if (create) {this.creating=true;this.update_view();}
-      this.root.hidden=false;
-      this.onVisibility?.(true);
+      this.show_panel();
       if (this.picking) {this.load_files();this.files.search.focus();}
       else if (!this.writing) {
         if (!this.creating) this.read_file();
@@ -61,7 +60,7 @@ globalThis.ZephyrProjectSymbols=(()=>{
     open_files() {
       this.opener=document.activeElement;
       this.file_only=true;this.choose.hidden=true;
-      this.root.hidden=false;this.onVisibility?.(true);
+      this.show_panel();
       this.picking=true;this.files.root.hidden=this.browse.hidden=false;
       this.update_view();this.load_files();this.files.search.focus();
     }
@@ -70,6 +69,11 @@ globalThis.ZephyrProjectSymbols=(()=>{
       this.onVisibility?.(false);
       if (this.opener?.isConnected) this.opener.focus({preventScroll:true});
       this.opener=undefined;
+    }
+    show_panel() {
+      // Let the editor capture its scroll position while the source pane is still visible.
+      this.onVisibility?.(true);
+      this.root.hidden=false;
     }
 
     request(kind,op,fields={}) {

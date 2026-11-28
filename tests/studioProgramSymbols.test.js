@@ -162,12 +162,13 @@ test('the project picker edits shared sources outside the app and isolates other
   assert.deepEqual(roots,[project.path]);
   assert.deepEqual(files.map(f=>f.path),[shared.uri.path]);
   assert.equal((await send('openSource',{id:files[0].id})).status,'ok');
-  assert.deepEqual(shows.at(-1),[shared,1]);assert.equal(indexing,0);
+  assert.deepEqual(shows.at(-1),[shared,undefined],'a plain file choice does not request a cursor jump');
+  assert.equal(indexing,0);
   const projectFiles=(await send('listProjectFiles')).files;
   assert.deepEqual(projectFiles.map(f=>f.path),[config.uri.path,shared.uri.path]);
   api.workspace.openTextDocument=async uri=>String(uri)===String(config.uri)?config:shared;
   assert.equal((await send('openSource',{id:projectFiles[0].id})).status,'ok');
-  assert.deepEqual(shows.at(-1),[config,1]);
+  assert.deepEqual(shows.at(-1),[config,undefined]);
   assert.equal((await send('openFile',{id:projectFiles[0].id})).status,'outside','types require a C/C++ file');
   api.window.showOpenDialog=async options=>{assert.equal(options.defaultUri,project);return [shared.uri];};
   assert.equal((await send('browseSource')).status,'ok');

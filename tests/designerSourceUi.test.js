@@ -41,10 +41,18 @@ async function exercise(attached) {
   if (!attached) {
     const box=q('[aria-label="Edit generated source draft"]'),file='src/main.c';
     check(!box.hidden && box.value===ZephyrProgramModel.source_files(graph).generated[file],'start with generated source');
-    const retained='/* project draft */\nint main(void) { return 7; }\n';
+    const retained='/* project draft */\n'.repeat(80)+'int main(void) { return 7; }\n';
     input(box,retained);
+    const start=retained.indexOf('main(');
+    box.setSelectionRange(start,start+4,'backward');
+    box.scrollTop=box.scrollHeight;
+    const scroll=box.scrollTop;
     by_text('Back to preview').click();q('[data-action="editProjectSource"]').click();
     check(box.value===retained,'uncommitted draft survives preview navigation');
+    check(box.selectionStart===start && box.selectionEnd===start+4 && box.selectionDirection==='backward' &&
+      scroll>0 && box.scrollTop===scroll,'continuing a draft restores its selection, direction and scroll');
+    by_text('Back to preview').click();row.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+    check(box.selectionStart===retained.indexOf('\n')+1,'double-click overrides remembered draft location');
     const other={...graph,sourceEdits:{[file]:'/* changed in JSON */\n'}};
     show(other,2);
     by_text('Save to design').click();
@@ -57,6 +65,9 @@ async function exercise(attached) {
     input(box,'still drafting');show(changed,4);by_text('Save to design').click();
     by_text('Use current design').click();
     check(box.value===changed.sourceEdits[file] && !window.sent.some(m=>m.action==='designerSource'),'draft flow writes only design');
+    by_text('Back to preview').click();
+    show(other,5);q('[data-action="editProjectSource"]').click();
+    check(box.value===other.sourceEdits[file],'a clean draft follows the design when reopened');
     return;
   }
   check(last().action==='designerSource' && last().op==='generated' && last().line===2,'resolve double-click to original project source');
@@ -99,6 +110,17 @@ async function exercise(attached) {
   check(q('.zv-project-symbols').hidden,'revealing the symbol returns to the source pane');
   for(let i=0;i<20 && box.scrollTop===0;i++) await new Promise(done=>setTimeout(done,35));
   check(box.scrollTop>0 && box.value.slice(0,box.selectionStart).split('\n').length===120,'the revealed symbol scrolls into view after the panel closes');
+  q('[data-action=newSourceType]').click();
+  check(!q('.zv-declaration').hidden && !q('.zv-project-symbols').hidden,'the component library opens the source type form for the selected file');
+  by_text('Back to source').click();
+  const selection=far.indexOf('sample_t'), scrollTop=box.scrollTop;
+  box.setSelectionRange(selection,selection+8,'backward');
+  pane().querySelector('.vp-source-edit [data-action=openProjectFile]').click();
+  symbol_reply('files',{files:[{id:2,path:'drivers/helper.cpp'}],offset:0,total:1});
+  q('.zv-symbol-results li button').click();
+  const opened=last().request;
+  post({type:'designerFile',source:{name:'drivers/helper.cpp',uri:'file:///work/drivers/helper.cpp',current:1,text:'int helper();',dirty:false}});
+  post({type:'programSymbols',kind:'opened',status:'ok',request:opened});
   by_text('Back to preview').click();
   const picker=q('[aria-label="Preview file"]');
   check(!q('.vp-source-heading output').hidden && picker.getBoundingClientRect().width>95,'preview restores its location and usable file picker');
@@ -107,8 +129,13 @@ async function exercise(attached) {
   check(last().file==='prj.conf' && last().line===1,'other files do not inherit the C node line number');
   post({type:'designerFile',request:last().request,issue:'size',source:{uri:'file:///work/app/prj.conf',name:'prj.conf',current:7,text:''},line:1});
   check(box.hidden && by_text('Open original') && q('.vp-source-edit [role=status]').textContent.includes('256 KiB'),'large file has a native fallback');
-  q('[data-action=newSourceType]').click();
-  check(!q('.zv-declaration').hidden && !q('.zv-project-symbols').hidden,'the component library opens the source type form for the selected file');
+  post({type:'designerFile',source:{...received.source,text:far,current:8,dirty:true}});
+  check(box.selectionStart===selection && box.selectionEnd===selection+8 && box.selectionDirection==='backward' &&
+    box.scrollTop===scrollTop,'opening the same project file without a target resumes its range and scroll');
+  by_text('Open original').click();
+  const range=last().selection, column=far.split('\n')[119].indexOf('sample_t');
+  check(range.anchor.line===119 && range.anchor.character===column+8 && range.active.line===119 &&
+    range.active.character===column,'native editor receives the backward selection and columns');
 }
 
 for (const [name,attached] of [['generated drafts',false],['project working copies',true]]) {
