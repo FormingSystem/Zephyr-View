@@ -11,8 +11,9 @@ globalThis.ZephyrDesignerSource=class designer_source {
     this.position=el('output','vp-line-location');
     this.back=button(t('返回预览','Back to preview'),()=>this.close());
     this.original=button(t('打开原文件','Open original'),()=>send('original',{uri:this.source.uri,line:this.line}));
-    this.buffer=new ZephyrSourceBuffer(t,send,line=>{this.line=line;this.position.textContent='L'+line;},()=>{});
+    this.buffer=new ZephyrSourceBuffer(t,send,line=>{this.line=line;this.position.textContent='L'+line;},()=>{},'buffer');
     this.draft=el('textarea','ps-source-input');this.draft.spellcheck=false;this.draft.wrap='off';
+    this.syntax=globalThis.ZephyrStudioSyntax?.editor(this.draft,'draft');
     this.draft.setAttribute('aria-label',t('编辑生成源码草稿','Edit generated source draft'));
     this.draft.oninput=()=>{
       const entry=this.drafts.get(this.file);
@@ -27,7 +28,7 @@ globalThis.ZephyrDesignerSource=class designer_source {
     this.notice=el('span','vp-muted');this.notice.setAttribute('role','status');
     this.tools=el('div','vp-code-tools',this.back,this.name,this.position,this.original);
     this.root=el('div','vp-source-edit',this.tools,
-      this.notice,this.buffer.input,this.buffer.footer,this.draft,el('div','vp-code-tools',this.save,this.keep,this.reload));
+      this.notice,this.buffer.element,this.buffer.footer,this.syntax?.root || this.draft,el('div','vp-code-tools',this.save,this.keep,this.reload));
     this.root.hidden=true;
     pane.root.append(this.root);
     this.resize=new ResizeObserver(()=>this.reveal_pending_line());
@@ -68,6 +69,7 @@ globalThis.ZephyrDesignerSource=class designer_source {
       this.drafts.set(file,{base:previous,text:source.files[file],generated:source.generated[file]});
     const item=this.drafts.get(file);
     item.saved=false;this.draft.value=item.text;
+    this.syntax?.update(file);
     this.notice.textContent=this.t('源码草稿随设计保存，导出时写入此文件。','Saved with the design and written to this file on export.');
     const offset=this.draft.value.split('\n').slice(0,Math.max(0,(line||1)-1)).reduce((length,row)=>length+row.length+1,0);
     this.draft.focus();this.draft.setSelectionRange(offset,offset);

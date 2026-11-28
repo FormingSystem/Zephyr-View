@@ -38,7 +38,7 @@ globalThis.ZephyrProgramDesk = (() => {
     return grip;
   }
 
-  /** Webview listings use the editor foreground. Language extensions color the native editor. */
+  /** Line nodes stay in place when themed spans and trace markers change. */
   function renderLine(number,text) {
     const row=el('span','vp-source-line');
     row.dataset.line=number;
@@ -102,6 +102,7 @@ globalThis.ZephyrProgramDesk = (() => {
         const fragment=document.createDocumentFragment();
         lines.forEach((value,index)=>fragment.append(renderLine(index+1,value)));
         pre.append(fragment);
+        globalThis.ZephyrStudioSyntax?.listing('preview',this.file,body,pre);
         this.body.replaceChildren(tools,pre);
         this.preview={source,file:this.file,pre};
       }

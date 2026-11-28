@@ -91,7 +91,7 @@
 .vp-code summary{font-weight:620;cursor:pointer;}
 .vp-code-tools{margin:.55em 0;}
 .vp-code pre {max-height:24em;overflow:auto;position:relative;font:.85em/1.55 var(--vscode-editor-font-family,ui-monospace,monospace);background:var(--paper);border:1px solid var(--rule);padding:.5em;}
-.vp-code pre span{display:block;white-space:pre;}
+.vp-code pre>.vp-source-line{display:block;white-space:pre;}
 .vp-code .current{background:var(--selected);color:var(--action-ink);box-shadow:inset 2px 0 var(--action-ink);}
 .vp-muted,.vp-none{color:var(--muted-ink);}
 .vp-access-list {display:flex;gap:.25em;flex-wrap:wrap;margin-top:.5em;}

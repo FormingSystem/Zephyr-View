@@ -65,7 +65,7 @@ A Zephyr application containing both C and out-of-class C++ member definitions e
 ## Designer source and cross-file call hierarchy
 
 - The right pane used to leave the graph when editing generated C. Double-click now edits the selected line beside the graph. In the exported fixture we edited a hook at line 6, saved it, and inspected the same file in the native editor. A new design can retain an edited file as a draft and export it with the application.
-- Source panes use the active editor foreground, background, font, line-number and selection colors. Full syntax coloring and language tools run in the original VS Code editor. The studio no longer tokenizes source for cosmetic highlighting.
+- Source panes use the active editor foreground, background, font, line-number and selection colors. C/C++ previews and inline editing in the program designer use the language extension's TextMate grammar and the active theme's token rules. The native editor provides semantic highlighting and language tools.
 - In a C/C++ fixture with a compilation database, Microsoft C/C++ resolved both directions across translation units. Selecting a call site leaves the tree expanded. A cold index can return no root. The refresh action and the local scope remain available. In the tested clangd setup, incoming calls resolved and the same outgoing query returned no callees.
 - The symbol browser separates file-scope data from functions and types. A declaration form shows its target file. Manually edited documents use VS Code's working copy, conflict checks and explicit save.
 

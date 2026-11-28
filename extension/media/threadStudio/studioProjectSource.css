@@ -40,6 +40,17 @@
 .vp-source-edit>button {align-self:flex-end;margin:.35em .75em;}
 .ps-listing,.ps-source-input {color:var(--vscode-editor-foreground);background:var(--vscode-editor-background);font-weight:var(--vscode-editor-font-weight,normal);caret-color:var(--vscode-editorCursor-foreground);}
 .ps-source-input::selection,.vp-source-line::selection {background:var(--vscode-editor-selectionBackground);}
+.zv-syntax-input {position:relative;flex:1;min-height:0;background:var(--vscode-editor-background);}
+.zv-syntax-input:has(>textarea[hidden]) {display:none;}
+.zv-syntax-input>textarea,.zv-syntax-mirror {
+  position:absolute;inset:0;width:100%;height:100%;margin:0;box-sizing:border-box;
+  white-space:pre;tab-size:4;padding:.5em .8em;border:0;
+  font:var(--vscode-editor-font-weight,normal) var(--vscode-editor-font-size,14px)/1.65 var(--vscode-editor-font-family,monospace);
+}
+.zv-syntax-mirror {pointer-events:none;overflow:auto;color:var(--vscode-editor-foreground);visibility:hidden;}
+.zv-syntax-mirror::-webkit-scrollbar {visibility:hidden;}
+.zv-syntax-ready>.zv-syntax-mirror {visibility:visible;}
+.zv-syntax-ready>textarea {background:transparent;-webkit-text-fill-color:transparent;caret-color:var(--vscode-editorCursor-foreground,var(--vscode-editor-foreground));}
 .ps-pager {justify-content:flex-end;border:0;border-top:1px solid var(--rule);min-height:30px;}
 @media (max-width:700px) {
   .ps-grid {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);}

@@ -14,7 +14,7 @@
     "baseContentUrl": "https://github.com/FormingSystem/Zephyr-View/blob/main/extension",
     "baseImagesUrl": "https://raw.githubusercontent.com/FormingSystem/Zephyr-View/main/extension"
   },
-  "version": "0.5.41",
+  "version": "0.5.42",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -184,7 +184,10 @@
     }
   },
   "dependencies": {
-    "js-yaml": "^4.1.1"
+    "js-yaml": "^4.1.1",
+    "jsonc-parser": "3.3.1",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.3.2"
   },
   "scripts": {
     "vscode:prepublish": "node packageDesign.js"

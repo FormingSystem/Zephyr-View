@@ -8,6 +8,7 @@ const {ProgramDebugControls} = require('./programDebugControls');
 const {studio_project_sources} = require('./studioProjectSourceHost');
 const {studio_designer_source} = require('./studioDesignerSource');
 const {studio_program_symbols} = require('./studioProgramSymbols');
+const {studio_syntax} = require('./studioSyntax');
 const {studio_source_sessions} = require('./studioSourceSessions');
 const {FirmwareLog,encoding} = require('./firmwareLog');
 const {randomBytes} = require('node:crypto');
@@ -61,7 +62,7 @@ function replaceDocument(document, text) {
 function editorHtml(view, root) {
   const nonce = randomBytes(20).toString('hex');
   const asset = name => view.asWebviewUri(Uri.joinPath(root,'threadStudio',name));
-  const scripts = ['model','programModel','ui','programFlow','programAuthoring','programReview','programDiagrams','programCanvas','programTypeEditor','programInspector','programDesk','programView','programTrace','programPlayback','studioToolbar','classDiagram','call_paths','projectCallTree','sourceRelations','sourceWorkspace','sourceBuffer','designerSource','sourceTypeForm','projectSymbols','studioProjectSource','programEditor'];
+  const scripts = ['model','programModel','ui','programFlow','programAuthoring','programReview','programDiagrams','programCanvas','programTypeEditor','programInspector','sourceSyntax','programDesk','programView','programTrace','programPlayback','studioToolbar','classDiagram','call_paths','projectCallTree','sourceRelations','sourceWorkspace','sourceBuffer','designerSource','sourceTypeForm','projectSymbols','studioProjectSource','programEditor'];
   const styles = ['programView','programTypeEditor','programPlayback','programEditor','sourceRelations','classDiagram','studioProjectSource','projectSymbols'];
   return `<!doctype html><html lang="${zh()?'zh-CN':'en'}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -156,6 +157,7 @@ class VisualProgramEditor {
     let disposed = false;
     const send = data => disposed ? Promise.resolve(false) : web.postMessage(data);
     const notice = message => send({notice:message});
+    const syntax = new studio_syntax(vscode,send);
     const follower = new FirmwareLog((text,options)=>send({type:'follow',text,options}),
       error=>{void send({type:'stopped'});void notice(errorMessage(error));});
     const update = force => {
@@ -224,6 +226,7 @@ class VisualProgramEditor {
     };
     let reviewing = false;
     const listener = web.onDidReceiveMessage(message => {
+      if (message?.type==='syntaxRequest') return syntax.highlight(message);
       const dispatch = async () => {
         if (message?.action !== 'apply') return handle(message);
         if (reviewing) return;
@@ -239,7 +242,7 @@ class VisualProgramEditor {
       if (message?.action === 'edit' || message?.action === 'ready') queue = result;
     });
     const changes = workspace.onDidChangeTextDocument(e=>{ if (e.document===document && e.contentChanges.length) void update(false); });
-    panel.onDidDispose(()=>{disposed=true;symbols.dispose();designer_source.dispose();follower.stop();debug?.dispose();visibility.dispose();changes.dispose();listener.dispose();});
+    panel.onDidDispose(()=>{disposed=true;syntax.dispose();symbols.dispose();designer_source.dispose();follower.stop();debug?.dispose();visibility.dispose();changes.dispose();listener.dispose();});
     this.sessions.set(this.target.folder()?.uri.toString() || '',document);
     web.html = editorHtml(web,this.root);
   }

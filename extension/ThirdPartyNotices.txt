@@ -28,6 +28,15 @@ argparse 2.0.1 (dependency of js-yaml)
     Python-2.0, as declared by the npm package. Its complete upstream
     license and copyright notices are included in node_modules/argparse/LICENSE.
 
+vscode-textmate 9.3.2, vscode-oniguruma 2.0.1 and jsonc-parser 3.3.1
+    https://github.com/microsoft/vscode-textmate
+    https://github.com/microsoft/vscode-oniguruma
+    https://github.com/microsoft/node-jsonc-parser
+    MIT License. The licenses are included under node_modules in
+    vscode-textmate/LICENSE.md, vscode-oniguruma/LICENSE.txt and
+    jsonc-parser/LICENSE.md. vscode-oniguruma/NOTICES.txt includes the
+    notices for the embedded Oniguruma engine.
+
 pyOCD USB device access rules for Linux
     https://github.com/pyocd/pyOCD/tree/e5f75eae468cadea39ccd607ad5b46141f62131c/udev
     Unmodified CMSIS-DAP and ST-LINK rules. The upstream project credits

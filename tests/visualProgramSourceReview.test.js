@@ -68,7 +68,9 @@ async function openEditor(t) {
     tabGroups:{all:[group],onDidChangeTabs:callback=>{events.on('tabs',callback);return disposable;},
       close:async closed=>{for(const tab of closed) tabs.splice(tabs.indexOf(tab),1);events.emit('tabs',{closed});}}
   });
+  vscode.extensions={all:[],onDidChange:()=>disposable};
   Object.assign(workspace,{
+    onDidChangeConfiguration:()=>disposable,
     onDidCloseTextDocument:()=>disposable,getWorkspaceFolder:()=>({uri:Uri.file(root)}),isTrusted:true,textDocuments:[doc],onDidChangeTextDocument:callback=>{events.on('change',callback);return disposable;},
     registerTextDocumentContentProvider:(_,provider)=>{contents=provider;return disposable;},
     applyEdit:async edit=>{

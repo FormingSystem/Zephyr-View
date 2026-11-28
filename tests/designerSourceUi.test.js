@@ -20,7 +20,8 @@ async function exercise(attached) {
   q('[data-action="inspector"]').click();
   const pre=q('.vp-code pre');
   const row=pre.querySelector('[data-line="2"]');
-  check(!row.children.length,'preview uses plain text lines; language tokens belong to VS Code');
+  check(row.textContent.trim()===ZephyrProgramModel.source_files(graph).files['src/main.c'].split('\n')[1].trim(),
+    'source line is readable before the language grammar responds');
   const theme=(ink,paper)=>{
     document.body.style.setProperty('--vscode-editor-foreground',ink);
     document.body.style.setProperty('--vscode-editor-background',paper);
@@ -106,7 +107,7 @@ async function exercise(attached) {
 for (const [name,attached] of [['generated drafts',false],['project working copies',true]]) {
   test('the designer edits '+name+' beside its diagram and resolves conflicting changes',browser_required,t=>
     exercise_webview(t,{exercise,input:attached,scripts:['model','programModel','ui','programFlow','programAuthoring','programReview','programDiagrams',
-      'programCanvas','programTypeEditor','programInspector','programDesk','programView','programTrace','programPlayback','studioToolbar',
+      'programCanvas','programTypeEditor','programInspector','sourceSyntax','programDesk','programView','programTrace','programPlayback','studioToolbar',
       'sourceBuffer','designerSource','sourceTypeForm','projectSymbols','programEditor'],
     styles:['programView','programTypeEditor','programEditor','studioProjectSource','projectSymbols'],
     body:'<header id="commands"></header><div id="feedback"></div><main id="designer"></main>'+

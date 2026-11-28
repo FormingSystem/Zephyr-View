@@ -2,11 +2,13 @@
 
 /** Keep the editable working copy and its VS Code document version together per source URI. */
 globalThis.ZephyrSourceBuffer=class source_buffer {
-  constructor(t,send,on_line,refresh) {
+  constructor(t,send,on_line,refresh,channel='projectBuffer') {
     const {el,button}=ThreadStudioUI;
     this.t=t;this.send=send;this.on_line=on_line;this.refresh=refresh;
     this.files=new Map();this.serial=0;
     this.input=el('textarea','ps-source-input');
+    this.syntax=globalThis.ZephyrStudioSyntax?.editor(this.input,channel);
+    this.element=this.syntax?.root || this.input;
     this.input.spellcheck=false;this.input.wrap='off';
     this.input.setAttribute('aria-label',t('编辑工程源码','Edit project source'));
     this.input.oninput=()=>this.type();
@@ -167,6 +169,7 @@ globalThis.ZephyrSourceBuffer=class source_buffer {
     const file=this.file, t=this.t;
     this.footer.hidden=this.input.hidden=!this.visible;
     if (!this.visible) return;
+    this.syntax?.update(this.uri);
     this.input.readOnly=!this.trusted;
     this.save.disabled=!this.trusted || Boolean(file.issue) || !(file.dirty || file.pending || file.value!==file.base);
     this.discard.hidden=this.retry.hidden=!['conflict','write','save'].includes(file.issue);

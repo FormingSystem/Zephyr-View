@@ -38,7 +38,7 @@ globalThis.ZephyrStudioProjectSource = (() => {
       this.breakpoint=button(t('切换断点','Toggle breakpoint'),()=>this.act('breakpoint'));
       this.root=el('section','ps-reader',
         el('header','ps-heading',this.heading,this.position,this.back,this.edit,this.open,this.breakpoint),
-        this.code,this.buffer.input,this.buffer.footer,el('footer','ps-pager',this.previous,this.next));
+        this.code,this.buffer.element,this.buffer.footer,el('footer','ps-pager',this.previous,this.next));
     }
 
     edit_state() {
@@ -132,6 +132,7 @@ globalThis.ZephyrStudioProjectSource = (() => {
           row.classList.toggle('ps-break',this.points.has(number));
           return row;
         }));
+        if (this.source && count) globalThis.ZephyrStudioSyntax?.listing('project',this.source.name,this.source.text.replace(/\r\n?/g,'\n'),this.code);
       }
       this.code.querySelector('.current')?.classList.remove('current');
       const row=this.code.querySelector('[data-line="'+this.selected+'"]');
