@@ -4,21 +4,23 @@
 globalThis.ZephyrStudioSyntax=(()=>{
   const channels=new Map();
   let host,serial=0;
-  function request(channel,file,text,paint,delay=0) {
+  function request(channel,entry,delay=0) {
     if (!host) return;
     clearTimeout(channels.get(channel)?.timer);
-    const entry={file,text,paint,request:++serial};
-    channels.set(channel,entry);
+    const {file,text,paint}=entry;
+    entry.request=++serial;
+    entry.colors=undefined;
     if (text.length>256*1024) {
       channels.delete(channel);paint([],[]);return;
     }
+    channels.set(channel,entry);
     entry.timer=setTimeout(()=>{
       host.postMessage({type:'syntaxRequest',channel,request:entry.request,file,text,theme:document.body.dataset.vscodeThemeId});
     },delay);
   }
 
   function refresh() {
-    for (const [channel,entry] of channels) request(channel,entry.file,entry.text,entry.paint);
+    for (const [channel,entry] of channels) request(channel,entry);
   }
 
   function bind(api) {
@@ -28,7 +30,10 @@ globalThis.ZephyrStudioSyntax=(()=>{
       if (data?.type==='syntaxRefresh') return refresh();
       if (data?.type!=='syntaxColors') return;
       const entry=channels.get(data.channel);
-      if (entry && entry.request===data.request) entry.paint(data.lines || [],data.palette || []);
+      if (!entry || entry.request!==data.request) return;
+      const {lines=[],palette=[]}=data;
+      if (entry.listing) entry.colors={lines,palette};
+      entry.paint(lines,palette);
     });
   }
 
@@ -52,13 +57,20 @@ globalThis.ZephyrStudioSyntax=(()=>{
   }
 
   function listing(channel,file,text,pre) {
-    const lines=text.split('\n');
-    request(channel,file,text,(tokens,palette)=>{
+    function paint(tokens,palette) {
       for (const row of pre.children) {
         const index=Number(row.dataset.line)-1;
-        row.replaceChildren(lineContent(lines[index] || '',tokens[index],palette),'\n');
+        const source=row.textContent.replace(/\n$/,'');
+        row.replaceChildren(lineContent(source,tokens[index],palette),'\n');
       }
-    });
+    }
+    const current=channels.get(channel);
+    if (current?.listing && current.file===file && current.text===text) {
+      current.paint=paint;
+      if (current.colors) paint(current.colors.lines,current.colors.palette);
+      return;
+    }
+    request(channel,{file,text,paint,listing:true});
   }
 
   function editor(input,channel) {
@@ -88,12 +100,13 @@ globalThis.ZephyrStudioSyntax=(()=>{
       // Keep unchanged lines colored while the grammar processes the edit.
       if (painted?.file===file) paint(source);
       else root.classList.remove('zv-syntax-ready');
-      request(channel,file,text,(lines,palette)=>{
+      function applyColors(lines,palette) {
         if (input.value!==text || previous?.file!==name || !lines.length) {
           painted=undefined;root.classList.remove('zv-syntax-ready');return;
         }
         painted={file,text:source,tokens:lines,palette};paint(source,true);
-      },65);
+      }
+      request(channel,{file,text,paint:applyColors},65);
     }
     input.addEventListener('input',()=>update());
     input.addEventListener('scroll',scroll,{passive:true});

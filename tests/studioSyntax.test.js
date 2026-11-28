@@ -85,3 +85,35 @@ async function exercise() {
 test('preview and editable source keep theme token colors while typing and switching themes',browser_required,t=>
   exercise_webview(t,{scripts:['sourceSyntax'],styles:['programView','studioProjectSource'],exercise,
     body:'<main></main><section class="vp-code"><pre><span class="vp-source-line" data-line="1">int a;</span></pre></section><textarea class="ps-source-input"></textarea>'}));
+
+test('paging a source listing reuses its colors and always paints the current rows',browser_required,t=>
+  exercise_webview(t,{scripts:['sourceSyntax'],body:'<pre></pre>',exercise:async function(){
+    const requests=[],file='drivers/example.c',pre=document.querySelector('pre');
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const tick=()=>new Promise(resolve=>setTimeout(resolve,30));
+    ZephyrStudioSyntax.bind({postMessage:m=>requests.push(m)});
+    function page(text,number) {
+      const row=document.createElement('span');
+      row.dataset.line=number;row.textContent=text.split('\n')[number-1]+'\n';
+      pre.replaceChildren(row);ZephyrStudioSyntax.listing('project',file,text,pre);
+      return row;
+    }
+    function reply(request,ink) {
+      const lines=request.text.split('\n').map(()=>[0,3,2,0]);
+      window.dispatchEvent(new MessageEvent('message',{data:{...request,type:'syntaxColors',lines,palette:[null,null,ink]}}));
+    }
+    const source='int a;\nint b;',first=page(source,1);await tick();
+    const second=page(source,2);await tick();
+    check(requests.length===1,'page changed while highlighting: repeated full source request');
+    reply(requests[0],'#123456');
+    check(!first.querySelector('span') && second.querySelector('span')?.textContent==='int','only the visible row is painted');
+    const again=page(source,1);await tick();
+    check(requests.length===1 && again.textContent==='int a;\n' && again.querySelector('span'),'revisiting a page reuses tokens');
+    document.body.dataset.vscodeThemeId='Light';await tick();
+    check(requests.length===2 && requests[1].theme==='Light','theme invalidates colors');
+    const edited=page('int newer;',1);await tick();
+    check(requests.length===3,'editing the document invalidates colors');
+    reply(requests[1],'#123456');check(!edited.querySelector('span'),'ignored old theme response for previous document');
+    reply(requests[2],'#abcdef');
+    check(edited.textContent==='int newer;\n' && edited.querySelector('span')?.style.color==='rgb(171, 205, 239)','edited colors');
+  }}));
