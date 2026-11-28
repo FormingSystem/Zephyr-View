@@ -15,6 +15,8 @@ globalThis.ZephyrDesignerSource=class designer_source {
     this.draft=el('textarea','ps-source-input');this.draft.spellcheck=false;this.draft.wrap='off';
     this.syntax=globalThis.ZephyrStudioSyntax?.editor(this.draft,'draft');
     this.draft.setAttribute('aria-label',t('编辑生成源码草稿','Edit generated source draft'));
+    const draft_line=()=>{this.position.textContent='L'+this.draft.value.slice(0,this.draft.selectionStart).split('\n').length;};
+    for (const event of ['click','keyup','select','input']) this.draft.addEventListener(event,draft_line);
     this.draft.oninput=()=>{
       const entry=this.drafts.get(this.file);
       entry.text=this.draft.value;entry.saved=false;
@@ -26,8 +28,8 @@ globalThis.ZephyrDesignerSource=class designer_source {
     this.keep=button(t('保留我的源码','Keep my source'),()=>this.resolve_draft(true));
     this.reload=button(t('采用当前设计','Use current design'),()=>this.resolve_draft(false));
     this.notice=el('span','vp-muted');this.notice.setAttribute('role','status');
-    this.tools=el('div','vp-code-tools',this.back,this.name,this.position,this.original);
-    this.root=el('div','vp-source-edit',this.tools,
+    this.tools=el('div','vp-code-tools',this.back,this.original);
+    this.root=el('div','vp-source-edit',el('div','vp-file-info',this.name,this.position),this.tools,
       this.notice,this.buffer.element,this.buffer.footer,this.syntax?.root || this.draft,el('div','vp-code-tools',this.save,this.keep,this.reload));
     this.root.hidden=true;
     pane.root.append(this.root);
@@ -41,7 +43,7 @@ globalThis.ZephyrDesignerSource=class designer_source {
   }
 
   display(name,draft) {
-    this.name.textContent=name;this.pane.body.hidden=true;this.root.hidden=false;
+    this.name.textContent=this.name.title=name;this.pane.body.hidden=true;this.root.hidden=false;
     this.notice.textContent='';this.position.textContent='';
     this.keep.hidden=this.reload.hidden=true;
     this.save.hidden=this.draft.hidden=!draft;
@@ -73,6 +75,7 @@ globalThis.ZephyrDesignerSource=class designer_source {
     this.notice.textContent=this.t('源码草稿随设计保存，导出时写入此文件。','Saved with the design and written to this file on export.');
     const offset=this.draft.value.split('\n').slice(0,Math.max(0,(line||1)-1)).reduce((length,row)=>length+row.length+1,0);
     this.draft.focus();this.draft.setSelectionRange(offset,offset);
+    this.position.textContent='L'+this.draft.value.slice(0,offset).split('\n').length;
   }
 
   save_draft() {
@@ -118,6 +121,7 @@ globalThis.ZephyrDesignerSource=class designer_source {
     const source=message.source;
     if (source) {
       this.display(source.name,false);this.source=source;this.line=message.line||1;this.original.hidden=false;
+      this.position.textContent='L'+this.line;
     }
     if (!source || message.issue) {
       this.notice.textContent=message.issue==='size'?this.t('文件超过 256 KiB，可打开原文件。','Over 256 KiB. Open the original file.'):

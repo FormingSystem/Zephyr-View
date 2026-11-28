@@ -3,8 +3,8 @@
 const path = require('node:path');
 const {inspect_buffer,max_bytes} = require('./liveSourceGraph');
 
-const source_suffixes = ['c','h','cc','hh','cpp','hpp','cxx','hxx'];
-const source_pattern = '**/*.{'+source_suffixes.join(',')+'}';
+const source_suffixes = ['c','h','cc','hh','cpp','hpp','cxx','hxx','ipp','inl','tcc','tpp'];
+const source_pattern = '**/*.{'+source_suffixes.flatMap(suffix=>[suffix,suffix.toUpperCase()]).join(',')+'}';
 const supports_source = doc => doc && (['c','cpp'].includes(doc.languageId) ||
   source_suffixes.includes(path.extname(doc.uri.path).slice(1).toLowerCase()));
 

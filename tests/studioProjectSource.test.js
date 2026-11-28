@@ -27,7 +27,9 @@ function fixture(t,sessions,initial_scheme) {
   const events=new EventEmitter(),docs=new Map(),messages=[];
   const on=name=>listener=>{events.on(name,listener);return {dispose:()=>events.off(name,listener)};};
   const workspace={isTrusted:true,fs:{stat:async uri=>{
-    if (docs.has(uri.toString())) return {type:1};throw Error('No file');
+    if (docs.has(uri.toString())) return {type:1};
+    if ([...docs.values()].some(doc=>doc.uri.path.startsWith(uri.path+'/'))) return {type:2};
+    throw Error('No file');
   }},
     onDidChangeTextDocument:on('change'),onDidSaveTextDocument:on('save'),onDidCloseTextDocument:on('close'),
     asRelativePath:uri=>uri.path,openTextDocument:async uri=>docs.get(uri.toString()),
@@ -91,6 +93,19 @@ test('the default document belongs to the active app even when another app in th
   await h.host.handle({op:'enter'});
   assert.equal(h.last().source.uri,main.uri.toString());
   assert.equal(h.last().source.graph.symbols[0].name,'target');
+});
+
+test('the source browser lists project-wide C++ files without opening a peer workspace',async t=>{
+  const h=fixture(t);
+  h.add('/work/apps/current/src/main.c','int main(void) {}');
+  const header=h.add('/work/drivers/board.hpp','struct Board {};');
+  h.add('/other/drivers/board.hpp','struct Other {};');
+  h.add('/work/board.txt','other');
+  await h.host.handle({op:'enter'});await h.host.handle({op:'list'});
+  const paths=h.last().files.map(file=>file.label);
+  assert.deepEqual(paths,['/work/apps/current/src/main.c','/work/drivers/board.hpp']);
+  await h.host.handle({op:'pick',uri:header.uri.toString()});
+  assert.equal(h.last().source.uri,header.uri.toString());
 });
 
 test('a debugger saving an associated untitled design restores its exact workspace source and presentation',async t=>{

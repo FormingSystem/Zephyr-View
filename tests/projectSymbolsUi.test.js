@@ -71,7 +71,14 @@ function exercise() {
   reply('index',{status:'cancelled'});check(!files.hidden,'cancel browse stays on file list');
   by_text(source,'Browse…').click();
   reply('index',{status:'outside'});
-  check(source.querySelector('output[role=status]').textContent.includes('inside the current application'),'picker explains project boundary');
+  check(source.querySelector('output[role=status]').textContent.includes('in this project'),'picker explains project boundary');
+  view.close();view.open_files();check(last().op==='listProjectFiles','direct picker searches project sources and configuration');
+  reply('files',{files:[{id:77,path:'drivers/common/board.hpp'}]});
+  put(files.querySelector('input'),'dcbh');files.querySelector('li button').click();
+  check(last().op==='openSource' && last().id===77,'direct project picker opens the selected source');
+  reply('opened');check(source.hidden,'successful direct selection returns to the editable file');
+  view.open_files();by_text(source,'Browse…').click();check(last().op==='browseSource','direct native file picker');
+  reply('opened',{status:'cancelled'});check(!source.hidden && !files.hidden,'cancelling native browse retains results');
   view.reset();reply('files',{files:[file]},files_query.request);view.open();
   check(files.querySelectorAll('li').length===0 && last().op==='listFiles','cleared project ignores old messages');
   check(document.documentElement.scrollWidth<=innerWidth,'layout fits viewport');

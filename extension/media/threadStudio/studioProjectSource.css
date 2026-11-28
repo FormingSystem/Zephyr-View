@@ -32,7 +32,10 @@
 .ps-buffer-status {margin-inline-end:auto;color:var(--muted-ink);}
 .vp-source-edit {display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;}
 .vp-source-edit .vp-code-tools {flex-wrap:wrap;}
-.vp-source-edit .vp-code-tools strong {flex:1;min-width:0;overflow-wrap:anywhere;}
+.vp-file-info {display:flex;align-items:center;gap:.65em;padding:0 .8em .4em;}
+.vp-file-info strong {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.vp-file-info .vp-line-location {flex:none;}
+.vp-code .vp-file-picker select {flex:1 1 15ch;min-width:min(15ch,100%);}
 .vp-source-edit>.vp-muted {padding-inline:.75em;}
 .vp-source-edit>.ps-source-input {min-height:4em;}
 .vp-code:has(>.zv-project-symbols:not([hidden]))>:is(.vp-code-body,.vp-source-edit) {display:none;}

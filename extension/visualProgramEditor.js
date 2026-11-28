@@ -168,9 +168,7 @@ class VisualProgramEditor {
     const folder = workspace.getWorkspaceFolder(document.uri.scheme==='untitled' ? Uri.file(document.uri.fsPath) : document.uri);
     const project_sources = new studio_project_sources(panel,document,this.target,this.sourceSessions);
     const designer_source=new studio_designer_source(vscode,panel,document,send,()=>decode(document.getText()));
-    const symbols=new studio_program_symbols(vscode,{folder:project_sources.folder,panel,
-      application_root:()=>localFile(document.uri) && path.basename(document.uri.fsPath)===designFile
-        ? Uri.joinPath(document.uri,'..') : project_sources.application_root(),
+    const symbols=new studio_program_symbols(vscode,{catalog:project_sources.catalog,panel,
       show:(doc,line)=>designer_source.show(doc,line)});
     const debug = this.runtime && new ProgramDebugControls({runtime:this.runtime,folder,
       launch:(scope,id)=>this.target.launch_profile_id(scope,id),profiles:scope=>this.target.launch_profile(scope),

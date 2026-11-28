@@ -60,7 +60,7 @@ globalThis.ZephyrProgramDesk = (() => {
       if (context.options.programSymbols) {
         this.symbols=ZephyrProjectSymbols.mount({mount:this.root,T:context.t,onAction:context.options.programSymbols,
           onVisibility:visible=>this.update_title(visible)});
-        this.editor?.tools.append(this.symbols_button());
+        this.editor?.tools.append(this.project_file_button(),this.symbols_button());
       }
     }
     reset(message) {
@@ -81,7 +81,9 @@ globalThis.ZephyrProgramDesk = (() => {
           const row=this.preview.current;
           if (row) this.preview.pre.scrollTop=Math.max(0,row.offsetTop-this.preview.pre.clientHeight/2);
         },'locate',t('定位所选节点的 C 代码','Locate selected C code'),'go-to-file');
-        const tools=el('div','vp-code-tools',picker,locate);
+        const fileTools=el('div','vp-code-tools vp-file-picker',picker);
+        if (this.symbols) fileTools.append(this.project_file_button());
+        const tools=el('div','vp-code-tools',locate);
         if (this.editor) tools.append(this.context.command(t('编辑源码','Edit source'),()=>this.edit_line(),
           'editProjectSource',t('在此栏编辑当前文件','Edit the current file in this pane')));
         if (this.symbols) tools.append(this.symbols_button());
@@ -103,7 +105,7 @@ globalThis.ZephyrProgramDesk = (() => {
         lines.forEach((value,index)=>fragment.append(renderLine(index+1,value)));
         pre.append(fragment);
         globalThis.ZephyrStudioSyntax?.listing('preview',this.file,body,pre);
-        this.body.replaceChildren(tools,pre);
+        this.body.replaceChildren(fileTools,tools,pre);
         this.preview={source,file:this.file,pre};
       }
       const {pre,current}=this.preview;
@@ -126,6 +128,12 @@ globalThis.ZephyrProgramDesk = (() => {
       this.editor.edit(this.file,this.currentId,source,line||selected||1);
     }
 
+    project_file_button() {
+      const {t}=this.context;
+      return this.context.command(t('打开工程文件…','Open project file…'),()=>this.symbols.open_files(),
+        'openProjectFile',t('查找并编辑工程中的源码或配置文件','Find and edit a project source or configuration file'));
+    }
+
     symbols_button() {
       const {t}=this.context;
       return this.context.command(t('工程符号','Project symbols'),()=>this.symbols.open(),
@@ -134,7 +142,8 @@ globalThis.ZephyrProgramDesk = (() => {
 
     update_title(symbols=this.symbols && !this.symbols.root.hidden) {
       const {t}=this.context,editing=this.editor && !this.editor.root.hidden;
-      this.heading.textContent=symbols?t('工程符号','Project symbols'):!editing?t('生成源码','Generated source'):
+      this.location.hidden=!!(symbols || editing);
+      this.heading.textContent=symbols?(this.symbols?.file_only?t('打开工程文件','Open project file'):t('工程符号','Project symbols')):!editing?t('生成源码','Generated source'):
         this.editor.draft.hidden?t('工程源码','Project source'):t('源码草稿','Source draft');
     }
   }

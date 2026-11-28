@@ -5,6 +5,7 @@ const assert=require('node:assert/strict');
 const {lexical_index,provider_index}=require('../extension/studioProgramIndex');
 const {make_insertion}=require('../extension/studioProgramTypes');
 const {studio_program_symbols}=require('../extension/studioProgramSymbols');
+const {studio_project_files}=require('../extension/studioProjectFiles');
 
 const kinds={File:0,Module:1,Namespace:2,Package:3,Class:4,Method:5,Field:7,Constructor:8,Enum:9,
   Interface:10,Function:11,Variable:12,Constant:13,Struct:22};
@@ -83,7 +84,8 @@ test('type forms reject code injection, reserved names, duplicate members, macro
 });
 
 function uri(path,authority='ssh-remote+dev') {
-  return {scheme:'vscode-remote',authority,path,toString(){return this.scheme+'://'+this.authority+path;}};
+  return {scheme:'vscode-remote',authority,path,with:fields=>uri(fields.path,authority),
+    toString(){return this.scheme+'://'+this.authority+path;}};
 }
 function document(path,content) {
   const doc={uri:uri(path),languageId:'cpp',version:1,isDirty:true,eol:1,
@@ -97,12 +99,13 @@ function document(path,content) {
 function fixture() {
   const root=uri('/workspace/app'),doc=document(root.path+'/src/main.cpp','int original;\n');
   const messages=[],shows=[],edits=[];
-  const api={SymbolKind:kinds,EndOfLine:{CRLF:2},RelativePattern:class{},WorkspaceEdit:class{
+  const api={SymbolKind:kinds,EndOfLine:{CRLF:2},FileType:{SymbolicLink:64},RelativePattern:class{},WorkspaceEdit:class{
     insert(uri,at,text){Object.assign(this,{uri,at,text});}},
-    workspace:{isTrusted:true,asRelativePath:u=>u.path,findFiles:async()=>[doc.uri,uri('/workspace/app-other/foreign.cpp')],
+    workspace:{isTrusted:true,fs:{stat:async()=>({type:1})},asRelativePath:u=>u.path,findFiles:async()=>[doc.uri,uri('/workspace/app-other/foreign.cpp')],
       openTextDocument:async()=>doc,applyEdit:async edit=>{edits.push(edit);doc.edit(doc.offsetAt(edit.at),edit.text);return true;}},
     commands:{executeCommand:async()=>[]},window:{showOpenDialog:async()=>undefined}};
-  const service=new studio_program_symbols(api,{folder:{uri:root},application_root:()=>root,
+  const catalog=new studio_project_files(api,()=>({project:root}));
+  const service=new studio_program_symbols(api,{catalog,
     panel:{webview:{postMessage:m=>messages.push(m)}},show:(d,line)=>{shows.push([d,line]);}});
   let request=0;
   async function send(op,fields={}) {await service.handle({op,request:++request,...fields});return messages.at(-1);}
@@ -139,4 +142,41 @@ test('changing the document while its language provider is running cannot publis
   api.commands.executeCommand=async()=>{doc.edit(0,'// changed\n');return [symbol('old',kinds.Function,0,0)];};
   assert.equal((await send('openFile',{id:f.id})).status,'stale');
   assert.equal(shows.length,0);
+});
+
+test('the project picker edits shared sources outside the app and isolates other workspace folders',async()=>{
+  const {api,service,send,shows}=fixture();
+  const project=uri('/firmware'),app=uri('/firmware/apps/demo'),shared=document('/firmware/hal/driver.hpp','struct Driver {};');
+  const nested=uri('/firmware/unrelated'),other=uri('/other');
+  api.workspace.workspaceFolders=[project,nested,other].map(uri=>({uri}));
+  const roots=[];
+  api.RelativePattern=class {constructor(base){roots.push(base.path);}};
+  const config=document('/firmware/boards/Kconfig.custom','config BOARD_TEST\n\tbool');
+  api.workspace.findFiles=async()=>[shared.uri,uri(nested.path+'/test.h'),uri(other.path+'/other.cpp'),config.uri,
+    uri('/firmware/.git/config'),uri('/firmware/image.elf')];
+  service.host.catalog=new studio_project_files(api,()=>({project,application:app}));
+  let indexing=0;
+  api.commands.executeCommand=async()=>{indexing++;return [];};
+  api.workspace.openTextDocument=async()=>shared;
+  const {files}=await send('listFiles');
+  assert.deepEqual(roots,[project.path]);
+  assert.deepEqual(files.map(f=>f.path),[shared.uri.path]);
+  assert.equal((await send('openSource',{id:files[0].id})).status,'ok');
+  assert.deepEqual(shows.at(-1),[shared,1]);assert.equal(indexing,0);
+  const projectFiles=(await send('listProjectFiles')).files;
+  assert.deepEqual(projectFiles.map(f=>f.path),[config.uri.path,shared.uri.path]);
+  api.workspace.openTextDocument=async uri=>String(uri)===String(config.uri)?config:shared;
+  assert.equal((await send('openSource',{id:projectFiles[0].id})).status,'ok');
+  assert.deepEqual(shows.at(-1),[config,1]);
+  assert.equal((await send('openFile',{id:projectFiles[0].id})).status,'outside','types require a C/C++ file');
+  api.window.showOpenDialog=async options=>{assert.equal(options.defaultUri,project);return [shared.uri];};
+  assert.equal((await send('browseSource')).status,'ok');
+  api.window.showOpenDialog=async()=>[uri(nested.path+'/test.h')];
+  assert.equal((await send('browseSource')).status,'outside');
+  api.window.showOpenDialog=async()=>[shared.uri];
+  const file=(await send('browse')).file;
+  api.workspace.applyEdit=async edit=>{shared.edit(shared.offsetAt(edit.at),edit.text);return true;};
+  assert.equal((await send('createType',{file:file.id,version:file.version,form:alias})).status,'ok');
+  api.workspace.fs.stat=async u=>({type:u.path==='/firmware/hal'?64:1});
+  assert.equal((await send('browseSource')).status,'outside','linked directories cannot escape the project');
 });

@@ -1,46 +1,18 @@
 'use strict';
 
 const path=require('node:path');
-const fs=require('node:fs/promises');
-const {contains_uri,source_suffixes,source_pattern,bounded_source_text}=require('./sourceDocument');
+const {source_suffixes,bounded_source_text}=require('./sourceDocument');
 const {lexical_index,provider_index}=require('./studioProgramIndex');
 const {make_insertion}=require('./studioProgramTypes');
 
-const replies={listFiles:'files',openFile:'index',browse:'index',index:'index',createType:'created',reveal:'revealed'};
-const excluded='**/{.git,.west,.venv,node_modules,build,build-*}/**';
-const cpp_extensions=new Set(['cc','cpp','cxx','hpp','hxx','hh']);
+const replies={listFiles:'files',listProjectFiles:'files',openFile:'index',browse:'index',openSource:'opened',browseSource:'opened',
+  index:'index',createType:'created',reveal:'revealed'};
+const cpp_extensions=new Set(['cc','cpp','cxx','hpp','hxx','hh','ipp','inl','tcc','tpp']);
 
 /** File handles are minted by discovery or the native picker, and scoped again before each write. */
 class studio_program_symbols {
   constructor(api,host) {
     this.api=api;this.host=host;this.files=new Map();this.file_ids=new Map();this.generation=0;
-  }
-
-  root() {return this.host.application_root?.() || this.host.folder?.uri;}
-
-  allowed(uri) {
-    return uri && ['file','vscode-remote'].includes(uri.scheme) && !uri.query && !uri.fragment &&
-      source_suffixes.includes(path.posix.extname(uri.path).slice(1).toLowerCase()) && contains_uri(this.root(),uri);
-  }
-
-  async authorized(uri) {
-    if (!this.allowed(uri)) return false;
-    if (uri.scheme!=='file') {
-      const {workspace,FileType}=this.api;
-      const rootPath=path.posix.resolve(this.root().path);
-      let current=uri;
-      // A remote provider may expose a linked directory whose target is outside the project.
-      while (workspace.fs && current.path!==rootPath) {
-        if ((await workspace.fs.stat(current)).type & FileType.SymbolicLink) return false;
-        const parent=path.posix.dirname(current.path);
-        if (parent===current.path) return false;
-        current=current.with({path:parent});
-      }
-      return true;
-    }
-    const [root,file]=await Promise.all([fs.realpath(this.root().fsPath),fs.realpath(uri.fsPath)]);
-    const relative=path.relative(root,file);
-    return relative!=='' && relative!=='..' && !relative.startsWith('..'+path.sep) && !path.isAbsolute(relative);
   }
 
   register(uri) {
@@ -51,11 +23,9 @@ class studio_program_symbols {
     return {id,path:this.api.workspace.asRelativePath(uri,false)};
   }
 
-  async list() {
-    const root=this.root();
-    if (!root) return {status:'unavailable',files:[]};
-    const found=await this.api.workspace.findFiles(new this.api.RelativePattern(root,source_pattern),excluded);
-    const files=found.filter(uri=>this.allowed(uri)).map(uri=>this.register(uri));
+  async list(kind) {
+    const found=await this.host.catalog.list(kind);
+    const files=Array.from(found.values(),uri=>this.register(uri));
     files.sort((a,b)=>a.path.localeCompare(b.path));
     return {status:'ok',files};
   }
@@ -67,7 +37,7 @@ class studio_program_symbols {
     if (text===undefined) return {status:'unavailable'};
     const lexical=lexical_index(text);
     const provider=await this.api.commands.executeCommand('vscode.executeDocumentSymbolProvider',doc.uri).catch(()=>undefined);
-    if (!this.current(generation) || !this.allowed(doc.uri) || doc.version!==version || doc.isClosed) return {status:'stale'};
+    if (!this.current(generation) || !this.host.catalog.root_for(doc.uri) || doc.version!==version || doc.isClosed) return {status:'stale'};
     let rows=provider_index(this.api,doc,provider,lexical),source='provider';
     if (!rows.length) {rows=lexical.rows;source='lexical';}
     for (const row of rows) lexical.names.add(row.name);
@@ -89,14 +59,20 @@ class studio_program_symbols {
   }
 
   async open_selection(message,generation) {
-    const browsing=message.op==='browse';
-    const uri=browsing ? (await this.api.window.showOpenDialog({defaultUri:this.root(),canSelectFiles:true,canSelectFolders:false,
-      canSelectMany:false,filters:{'C/C++':source_suffixes}}))?.[0] : this.files.get(message.id ?? message.file);
+    const browsing=message.op==='browse' || message.op==='browseSource';
+    const direct=replies[message.op]==='opened';
+    const uri=browsing ? (await this.api.window.showOpenDialog({defaultUri:this.host.catalog.scope().roots[0],canSelectFiles:true,canSelectFolders:false,
+      canSelectMany:false,filters:direct?undefined:{'C/C++':source_suffixes}}))?.[0] : this.files.get(message.id ?? message.file);
     if (!uri) return {status:browsing ? 'cancelled' : 'unavailable'};
-    if (!await this.authorized(uri)) return {status:'outside'};
+    if (!await this.host.catalog.authorized(uri,direct?'project':'source')) return {status:'outside'};
     if (!this.current(generation)) return {status:'stale'};
     const doc=await this.api.workspace.openTextDocument(uri);
     if (!this.current(generation) || doc.isClosed) return {status:'stale'};
+    if (direct) {
+      if (doc.lineAt(0).text?.includes('\0')) return {status:'binary'};
+      await this.host.show(doc,1);
+      return {status:'ok'};
+    }
     const answer=await this.indexed(doc,this.register(uri),generation);
     if (answer.status==='ok' && message.op!=='index') await this.host.show(doc,1);
     return answer;
@@ -104,7 +80,7 @@ class studio_program_symbols {
 
   selected(message) {
     const selected=this.selection;
-    if (selected && this.current(selected.generation) && !selected.doc.isClosed && this.allowed(selected.doc.uri) &&
+    if (selected && this.current(selected.generation) && !selected.doc.isClosed && this.host.catalog.root_for(selected.doc.uri) &&
         selected.file.id===message.file && selected.version===message.version && selected.doc.version===message.version) return selected;
   }
 
@@ -122,7 +98,7 @@ class studio_program_symbols {
     if (!selected || this.writing) return {status:'stale'};
     this.writing=true;
     try {
-      if (!await this.authorized(selected.doc.uri)) return {status:'outside'};
+      if (!await this.host.catalog.authorized(selected.doc.uri)) return {status:'outside'};
       if (!this.current(selected.generation) || selected!==this.selected(message)) return {status:'stale'};
       const {doc,file,names,generation}=selected;
       const eol=doc.eol===this.api.EndOfLine.CRLF ? '\r\n' : '\n';
@@ -144,7 +120,7 @@ class studio_program_symbols {
     let answer;
     try {
       if (!this.api.workspace.isTrusted) answer={status:'restricted'};
-      else if (op==='listFiles') answer=await this.list();
+      else if (replies[op]==='files') answer=await this.list(op==='listProjectFiles'?'project':'source');
       else if (op==='reveal') answer=await this.reveal(message);
       else if (op==='createType') answer=await this.create(message);
       else answer=await this.open(message);

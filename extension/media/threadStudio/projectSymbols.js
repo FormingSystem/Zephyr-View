@@ -11,9 +11,9 @@ globalThis.ZephyrProjectSymbols=(()=>{
     return search;
   }
 
-  function matches(text,search) {
+  function matches(text,words) {
     const value=text.toLowerCase();
-    return search.value.trim().toLowerCase().split(/\s+/).every(word=>{
+    return words.every(word=>{
       let index=-1;
       for (const char of word) {
         index=value.indexOf(char,index+1);
@@ -41,7 +41,9 @@ globalThis.ZephyrProjectSymbols=(()=>{
 
     set(entries) {this.entries=entries;this.filter();}
     filter() {
-      this.filtered=this.entries.filter(entry=>matches(entry.label+' '+(entry.detail || ''),this.search));
+      const query=this.search.value.trim().toLowerCase();
+      const words=query.split(/\s+/);
+      this.filtered=query?this.entries.filter(entry=>matches(entry.label+' '+(entry.detail || ''),words)):this.entries;
       this.shown=0;this.items.replaceChildren();this.append_page();
     }
     append_page() {
@@ -69,7 +71,7 @@ globalThis.ZephyrProjectSymbols=(()=>{
         global:t('全局变量','Global variables'),static:t('文件静态变量','File-static variables')};
       this.kind=select(t('符号种类','Symbol kind'),[['all',t('全部符号','All symbols')],...Object.entries(this.labels)],'all',()=>this.filter_symbols());
       this.choose=button(t('选择文件','Choose file'),()=>this.show_files(!this.picking));
-      this.browse=button(t('浏览…','Browse…'),()=>this.request('index','browse'));
+      this.browse=button(t('浏览…','Browse…'),()=>this.pick_source(true));
       this.reload=button(t('刷新','Refresh'),()=>this.picking?this.load_files():this.read_file());
       this.new_type=button(t('新建源码类型','New source type'),()=>this.show_form(true));
       this.back=button(t('返回源码','Back to source'),()=>this.close());
@@ -102,6 +104,7 @@ globalThis.ZephyrProjectSymbols=(()=>{
     }
 
     open(create=false) {
+      this.file_only=false;this.choose.hidden=false;
       if (this.root.hidden) this.opener=document.activeElement;
       if (create) {this.creating=true;this.update_view();}
       this.root.hidden=false;
@@ -111,6 +114,13 @@ globalThis.ZephyrProjectSymbols=(()=>{
         if (!this.creating) this.read_file();
         (this.creating?this.form.name:this.symbols.search).focus();
       }
+    }
+    open_files() {
+      this.opener=document.activeElement;
+      this.file_only=true;this.choose.hidden=true;
+      this.root.hidden=false;this.onVisibility?.(true);
+      this.picking=true;this.files.root.hidden=this.browse.hidden=false;
+      this.update_view();this.load_files();this.files.search.focus();
     }
     close() {
       this.root.hidden=true;
@@ -127,7 +137,9 @@ globalThis.ZephyrProjectSymbols=(()=>{
 
     load_files() {
       this.status.textContent=this.t('正在查找工程文件…','Finding project files…');
-      this.request('files','listFiles');
+      const prompt=this.file_only?this.t('搜索工程文件','Search project files'):this.t('搜索源文件或头文件','Find a source or header file');
+      this.files.search.placeholder=prompt;this.files.search.setAttribute('aria-label',prompt);
+      this.request('files',this.file_only?'listProjectFiles':'listFiles');
     }
 
     show_files(picking) {
@@ -140,8 +152,17 @@ globalThis.ZephyrProjectSymbols=(()=>{
     }
 
     select_file(file) {
-      this.status.textContent=this.t('正在读取符号…','Reading symbols…');
-      this.request('index','openFile',{id:file.id});
+      this.pick_source(false,file);
+    }
+
+    pick_source(browse,file) {
+      if (this.file_only) {
+        this.status.textContent=this.t('正在打开工程文件…','Opening project file…');
+        this.request('opened',browse?'browseSource':'openSource',file?{id:file.id}:{});
+      } else {
+        this.status.textContent=this.t('正在读取符号…','Reading symbols…');
+        this.request('index',browse?'browse':'openFile',file?{id:file.id}:{});
+      }
     }
 
     read_file() {
@@ -157,7 +178,7 @@ globalThis.ZephyrProjectSymbols=(()=>{
     }
 
     update_view() {
-      this.path.textContent=this.file?.path || this.t('工程文件','Project files');
+      this.path.textContent=(this.file_only?'':this.file?.path) || this.t('工程文件','Project files');
       this.path.title=this.file?.path || '';
       this.results.hidden=this.picking || this.creating;
       this.form.root.hidden=this.picking || !this.creating;
@@ -192,7 +213,7 @@ globalThis.ZephyrProjectSymbols=(()=>{
       if (message.status==='cancelled') {this.status.textContent='';return;}
       if (message.status!=='ok') return this.report_issue(message);
       this.status.textContent='';
-      if (kind==='revealed') {this.close();return;}
+      if (kind==='revealed' || kind==='opened') {this.close();return;}
       if (kind==='files') this.files.set(message.files.map(file=>({...file,label:file.path})));
       if (kind==='index' || kind==='created') {
         const choosing=this.picking,changed=this.file?.id!==message.file.id;
@@ -211,7 +232,9 @@ globalThis.ZephyrProjectSymbols=(()=>{
     report_issue(message) {
       const t=this.t;
       const feedback=message.error || ({restricted:t('请先信任工作区。','Trust the workspace to continue.'),
-        outside:t('请选择当前应用目录内的 C/C++ 源文件或头文件。','Choose a C/C++ source or header inside the current application.'),
+        outside:this.file_only?t('请选择当前工程中的文本文件。','Choose a text file in this project.'):
+          t('请选择当前工程中的 C/C++ 源文件或头文件。','Choose a C/C++ source or header in this project.'),
+        binary:t('无法在源码编辑器中编辑二进制文件。','A binary file cannot be edited in the source editor.'),
         stale:t('文件已修改。刷新后可继续使用当前草稿。','The file changed. Refresh to continue with this draft.'),
         invalid:t('请检查类型和成员名、字段类型及枚举值。','Check the type and member names, field types and enum values.'),
         conflict:t('此文件已有同名声明，请修改名称。','This file contains a declaration with that name. Choose another name.'),

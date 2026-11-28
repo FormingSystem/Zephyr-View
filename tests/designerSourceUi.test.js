@@ -16,6 +16,9 @@ async function exercise(attached) {
   const graph=ZephyrProgramModel.starter();
   const show=(g,version)=>post({type:'document',graph:g,version,attached,trusted:true});
   show(graph,1);
+  const openFile=q('[data-action="openProjectFile"]'),locate=q('[data-action="locate"]');
+  check((openFile.getAttribute('aria-label') || openFile.textContent)==='Open project file…','match visible file action name');
+  check(locate.getAttribute('aria-label')==='Locate selected C code','name the icon-only source locator');
   const diagram=q('.vp-graph');
   q('[data-action="inspector"]').click();
   const pre=q('.vp-code pre');
@@ -64,6 +67,9 @@ async function exercise(attached) {
   check(q('[aria-label="Edit project source"]').hidden,'ignore superseded file lookup');
   post({...received,request});
   const box=q('[aria-label="Edit project source"]');
+  check(q('.vp-source-heading output').hidden && q('.vp-file-info output').textContent==='L3','editor shows only the current file line');
+  check(q('.vp-file-info strong').title==='src/main.c' && getComputedStyle(q('.vp-file-info strong')).whiteSpace==='nowrap',
+    'the full file path is available without wrapping single characters');
   check(!box.hidden && box.value===disk && last().op==='bufferEnter','actual working copy and host buffer');
   const sync=(fields={})=>post({type:'designerBuffer',uri,version:5,text:disk,request:last().request,...fields});
   sync();by_text('Open original').click();check(last().op==='original' && last().line===3 && last().uri===uri,'open exact source and caret line');
@@ -95,6 +101,7 @@ async function exercise(attached) {
   check(box.scrollTop>0 && box.value.slice(0,box.selectionStart).split('\n').length===120,'the revealed symbol scrolls into view after the panel closes');
   by_text('Back to preview').click();
   const picker=q('[aria-label="Preview file"]');
+  check(!q('.vp-source-heading output').hidden && picker.getBoundingClientRect().width>95,'preview restores its location and usable file picker');
   picker.value='prj.conf';picker.dispatchEvent(new Event('change'));
   q('[data-action="editProjectSource"]').click();
   check(last().file==='prj.conf' && last().line===1,'other files do not inherit the C node line number');

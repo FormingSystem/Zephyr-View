@@ -7,9 +7,10 @@ const {studio_header_graph} = require('./studioHeaderGraph');
 const {studio_source_buffers} = require('./studioSourceBuffer');
 const {studio_definitions} = require('./studioDefinitions');
 const {studio_call_hierarchy} = require('./studioCallHierarchy');
+const {studio_project_files} = require('./studioProjectFiles');
 const {containingCheckout} = require('./checkout');
 const {export_class_diagram} = require('./studioClassExport');
-const {bounded_source_text,read_source_document,source_pattern,source_suffixes,supports_source,contains_uri} = require('./sourceDocument');
+const {bounded_source_text,read_source_document,source_suffixes,supports_source,contains_uri} = require('./sourceDocument');
 
 const t = (zh,en) => vscode.env.language.startsWith('zh') ? zh : en;
 
@@ -25,6 +26,7 @@ class studio_project_sources {
     this.design=design;
     this.target=target;
     this.folder=vscode.workspace.getWorkspaceFolder?.(design.uri) || target.folder();
+    this.catalog=new studio_project_files(vscode,()=>this.file_roots());
     let design_key=design.uri;
     // Starting a debugger saves an associated untitled document and reopens its custom editor as a file.
     if (design_key.scheme==='untitled' && design_key.path.startsWith('/') && this.folder &&
@@ -119,8 +121,8 @@ class studio_project_sources {
       this.definitions.query=undefined;
       return this.list_files(message.request);
     }
-    if (message.op==='pick' && this.choices?.has(message.uri)) return this.select(this.choices.get(message.uri));
-    if (message.op==='browse') return this.select(pickFile({defaultUri:this.application_root(),filters:{'C / C++':source_suffixes}}));
+    if (message.op==='pick' && this.choices?.has(message.uri)) return this.select(this.choices.get(message.uri),true);
+    if (message.op==='browse') return this.select(pickFile({defaultUri:this.catalog.scope().roots[0],filters:{'C / C++':source_suffixes}}),true);
     if (message.op==='exportClassDiagram') return this.export_diagram(message);
     if (message.op==='edit' || message.op==='breakpoint') return this.at_line(message);
   }
@@ -147,6 +149,13 @@ class studio_project_sources {
     return preferred ? resolveDirectory(folder.uri,preferred) : folder.uri;
   }
 
+  file_roots() {
+    const uri=this.design.uri;
+    const saved=['file','vscode-remote'].includes(uri.scheme);
+    if (saved && !contains_uri(this.folder?.uri,uri)) return {project:vscode.Uri.joinPath(uri,'..')};
+    return {project:this.folder?.uri,application:this.application_root()};
+  }
+
   async default_uri() {
     const app=this.application_root();
     const designRoot=['file','vscode-remote'].includes(this.design.uri.scheme) ? vscode.Uri.joinPath(this.design.uri,'..') : undefined;
@@ -168,23 +177,27 @@ class studio_project_sources {
 
   async list_files(request) {
     const ticket=this.request;
-    const root=this.application_root();
-    const found = root ? await vscode.workspace.findFiles(new vscode.RelativePattern(root,source_pattern),
-      '**/{.git,.west,.venv,node_modules,build,build-*}/**') : [];
-    const visible = vscode.window.visibleTextEditors.filter(e=>supports_source(e.document)).map(e=>e.document.uri);
+    const found=await this.catalog.list(),scope=this.catalog.scope();
+    for (const {document} of vscode.window.visibleTextEditors) {
+      if (this.catalog.root_for(document.uri,scope)) found.set(document.uri.toString(),document.uri);
+    }
     if (this.disposed || !this.active || ticket!==this.request) return;
-    this.choices=new Map([...visible.filter(uri=>root && contains_uri(root,uri)),...found].map(uri=>[uri.toString(),uri]));
+    this.choices=found;
     const files=Array.from(this.choices,([uri,value])=>({uri,label:vscode.workspace.asRelativePath(value,false)}));
     files.sort((a,b)=>a.label.localeCompare(b.label));
     return this.panel.webview.postMessage({type:'projectChoices',files,request});
   }
 
-  async select(selected) {
+  async select(selected,checkProject=false) {
     const ticket=++this.request;
     const uri = await (selected || this.default_uri());
     let document;
     if (uri) {
-      try { document=await vscode.workspace.openTextDocument(uri); }
+      try {
+        if (checkProject && !await this.catalog.authorized(uri))
+          throw Error(t('请选择当前工程中的 C/C++ 源文件或头文件。','Choose a C/C++ source or header in this project.'));
+        document=await vscode.workspace.openTextDocument(uri);
+      }
       catch (error) {
         if (ticket===this.request && this.active && !this.disposed) {
           void vscode.window.showWarningMessage(t('无法打开所选源码','Could not open the selected source')+' · '+error.message);
