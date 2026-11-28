@@ -48,6 +48,7 @@
   function mount(next) {
     editor = ZephyrProgramView.mount(root,{language:zh?'zh-CN':'en',graph:next,onChange:change,
       openSource:trusted && attached ? (file,step,protocol)=>action('source',{file,step,protocol}) : undefined,
+      editSource:trusted && attached ? (file,step,protocol)=>action('editProjectSource',{file,step,protocol}) : undefined,
       breakpoint:trusted && attached ? (file,step,protocol)=>action('breakpoint',{file,step,protocol}) : undefined});
     playback = ZephyrProgramPlayback.mount(editor.traceRoot,{language:zh?'zh-CN':'en',
       model:()=>graph,onEvent:event=>editor.showTrace(event),
@@ -96,5 +97,5 @@
   });
   window.addEventListener('pagehide',()=>{playback?.dispose(); editor?.dispose();});
   globalThis.ZephyrStudioProjectSource?.bind(host,root,toolbar,t);
-  host.postMessage({action:'ready'});
+  host.postMessage({action:'ready',presentation:host.getState?.()?.sourceView});
 })();

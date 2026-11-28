@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const {ProgramStudioWindow} = require('./programStudioWindow');
 const {ProgramDebugControls} = require('./programDebugControls');
 const {studio_project_sources} = require('./studioProjectSourceHost');
+const {studio_source_sessions} = require('./studioSourceSessions');
 const {FirmwareLog,encoding} = require('./firmwareLog');
 const {randomBytes} = require('node:crypto');
 const {pickFile, pickDirectory} = require('./fileDialogs');
@@ -58,7 +59,7 @@ function replaceDocument(document, text) {
 function editorHtml(view, root) {
   const nonce = randomBytes(20).toString('hex');
   const asset = name => view.asWebviewUri(Uri.joinPath(root,'threadStudio',name));
-  const scripts = ['model','programModel','ui','programFlow','programAuthoring','programReview','programDiagrams','programCanvas','programTypeEditor','programInspector','programDesk','programView','programTrace','programPlayback','studioToolbar','classDiagram','call_paths','sourceRelations','studioProjectSource','programEditor'];
+  const scripts = ['model','programModel','ui','programFlow','programAuthoring','programReview','programDiagrams','programCanvas','programTypeEditor','programInspector','programDesk','programView','programTrace','programPlayback','studioToolbar','classDiagram','call_paths','sourceRelations','sourceWorkspace','sourceBuffer','studioProjectSource','programEditor'];
   const styles = ['programView','programTypeEditor','programPlayback','programEditor','sourceRelations','classDiagram','studioProjectSource'];
   return `<!doctype html><html lang="${zh()?'zh-CN':'en'}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -77,6 +78,7 @@ class VisualProgramEditor {
     this.root = Uri.joinPath(context.extensionUri,'media');
     this.recording = Uri.joinPath(context.extensionUri,'examples','visual-program');
     this.samples = new WeakMap();
+    this.sourceSessions=new studio_source_sessions();
     this.sessions = new Map();
     this.number = 0;
   }
@@ -160,7 +162,7 @@ class VisualProgramEditor {
       catch (err) { return send({type:'invalid',message:err.message,version:document.version}); }
     };
     const folder = workspace.getWorkspaceFolder(document.uri.scheme==='untitled' ? Uri.file(document.uri.fsPath) : document.uri);
-    const project_sources = new studio_project_sources(panel,document,this.target);
+    const project_sources = new studio_project_sources(panel,document,this.target,this.sourceSessions);
     const debug = this.runtime && new ProgramDebugControls({runtime:this.runtime,folder,
       launch:selected => this.target.launch(selected),showFrame:open_debug_frame,
       report:notice,isVisible:() => panel.visible,send:data => { if (panel.visible) void send(data); }});
@@ -171,6 +173,7 @@ class VisualProgramEditor {
       if (disposed) return;
       if (m.action === 'ready') {
         await update(true);
+        await project_sources.ready(m.presentation);
         debug?.refresh();
         const text = this.samples.get(document);
         if (text) {this.samples.delete(document); await send({type:'trace',text,autoplay:true});}
@@ -205,7 +208,7 @@ class VisualProgramEditor {
       if (!workspace.isTrusted) return;
       if (m.action === 'trace' || m.action === 'follow') return this.readTrace(send,follower,m.action==='follow',()=>!disposed);
       if (m.version !== document.version) return update(true);
-      if (m.action === 'source' || m.action === 'breakpoint') return this.open_source(document,m);
+      if (['source','editProjectSource','breakpoint'].includes(m.action)) return this.open_source(document,m,project_sources);
       if (m.action === 'export') return this.export(document,notice);
       if (m.action === 'apply') return this.apply(document,notice);
     };
@@ -231,7 +234,7 @@ class VisualProgramEditor {
     web.html = editorHtml(web,this.root);
   }
 
-  async open_source(design, request) {
+  async open_source(design, request, project_sources) {
     if (!localFile(design.uri) || path.basename(design.uri.fsPath)!==designFile) return;
     const names = ['src/main.c','src/user_hooks.c','prj.conf','CMakeLists.txt'];
     if (!names.includes(request.file)) return;
@@ -248,7 +251,11 @@ class VisualProgramEditor {
       }
       return toggle_breakpoint(uri,range);
     }
-    await window.showTextDocument(document,{viewColumn:vscode.ViewColumn.Beside,preview:false,selection:range});
+    if (request.action==='editProjectSource') {
+      await project_sources.reveal_document(document,line,true);
+    } else {
+      await window.showTextDocument(document,{viewColumn:vscode.ViewColumn.Beside,preview:false,selection:range});
+    }
     if (request.file==='src/main.c' && step && !line) {
       void window.showInformationMessage(say('工程源码与图中预览不同，已打开实际文件。请审查源码更新后再按步骤定位。',
         'Project source differs from the preview. Review the source changes to enable step navigation.'));

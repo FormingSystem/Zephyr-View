@@ -4,6 +4,8 @@ const path = require('node:path');
 const vscode = require('vscode');
 const {pickFile,resolveDirectory} = require('./fileDialogs');
 const {studio_header_graph} = require('./studioHeaderGraph');
+const {studio_source_buffers} = require('./studioSourceBuffer');
+const {studio_definitions} = require('./studioDefinitions');
 const {containingCheckout} = require('./checkout');
 const {export_class_diagram} = require('./studioClassExport');
 const {read_source_document,source_pattern,source_suffixes,supports_source} = require('./sourceDocument');
@@ -23,14 +25,24 @@ function contains_uri(root, uri) {
 
 /** Bind the studio source browser to documents explicitly opened in this window. */
 class studio_project_sources {
-  constructor(panel, design, target) {
+  constructor(panel, design, target, sessions) {
     this.panel=panel;
     this.design=design;
     this.target=target;
     this.folder=vscode.workspace.getWorkspaceFolder?.(design.uri) || target.folder();
+    let design_key=design.uri;
+    // Starting a debugger saves an associated untitled document and reopens its custom editor as a file.
+    if (design_key.scheme==='untitled' && design_key.path.startsWith('/') && this.folder &&
+        (!design_key.authority || design_key.authority===this.folder.uri.authority)) {
+      const saved=this.folder.uri.with({path:design_key.path,query:'',fragment:''});
+      if (contains_uri(this.folder.uri,saved)) design_key=saved;
+    }
+    this.session=sessions?.attach(this.folder?.uri,design_key);
     this.request=0;
     this.listeners=[];
     this.headers=new studio_header_graph(vscode,()=>this.schedule());
+    this.buffers=new studio_source_buffers(vscode,message=>panel.webview.postMessage(message));
+    this.definitions=new studio_definitions(vscode,this);
     panel.onDidDispose(()=>this.dispose());
   }
 
@@ -39,10 +51,18 @@ class studio_project_sources {
     const {workspace,debug} = vscode;
     this.listeners.push(
       workspace.onDidChangeTextDocument(e=>{
+        if (e.contentChanges.length) this.buffers.notify(e.document);
         if (this.active && e.contentChanges.length && this.affects(e.document)) this.schedule(e.document!==this.document);
       }),
-      workspace.onDidSaveTextDocument(d=>{if (this.active && this.affects(d)) this.schedule(d!==this.document);}),
+      workspace.onDidSaveTextDocument(d=>{
+        this.buffers.notify(d);
+        if (this.active && this.affects(d)) this.schedule(d!==this.document);
+      }),
       workspace.onDidCloseTextDocument(d=>{
+        if (this.buffers.document(d.uri.toString())===d) {
+          this.buffers.notify(d,{issue:'unavailable'});
+          this.buffers.release(d.uri.toString());
+        }
         if (d!==this.document) {if (this.active && this.headers.affects(d.uri)) this.schedule();return;}
         this.headers.reset();
         this.document=this.snapshot=this.localSnapshot=undefined; this.render();
@@ -58,17 +78,40 @@ class studio_project_sources {
 
   async handle(message) {
     if (this.disposed) return;
-    if (message.op==='leave') {this.active=false; ++this.request; this.headers.reset(); return;}
+    if (message.op==='remember') return this.remember(message);
+    if (['bufferChange','bufferSave'].includes(message.op)) return this.buffers.handle(message);
+    if (message.op==='leave') {
+      this.session?.update({open:false});
+      this.active=false;++this.request;this.choices=this.location=this.editing_header=undefined;
+      this.headers.reset();return;
+    }
     if (!this.panel.visible) return;
     if (message.op==='enter') {
       this.listen(); this.active=true;
+      this.session?.update({open:true});
       if (!this.document) return this.select(false);
       return this.render();
     }
     if (!this.active) return;
-    if (message.op==='leaveHeader') return this.headers.leave_header();
+    if (message.op==='definition') return this.definitions.find(message);
+    if (message.op==='chooseDefinition') return this.definitions.select(message.id,message.index);
+    if (message.op==='backDefinition') return this.definitions.back();
+    if (message.op==='bufferEnter') {
+      const doc=this.resolve_document(message);
+      if (doc && this.buffers.bind(doc)) {
+        if (doc!==this.document) this.editing_header={doc,root:this.document};
+        return this.buffers.notify(doc,{request:message.request});
+      }
+      return this.panel.webview.postMessage({type:'projectBuffer',uri:message.uri,request:message.request,issue:'unavailable'});
+    }
+    if (message.op==='leaveHeader') {this.editing_header=undefined;return this.headers.leave_header();}
     if (message.op==='revealHeader') return this.reveal_header(message);
-    if (message.op==='pick') return this.select(true);
+    if (message.op==='list') {
+      this.definitions.query=undefined;
+      return this.list_files(message.request);
+    }
+    if (message.op==='pick' && this.choices?.has(message.uri)) return this.select(this.choices.get(message.uri));
+    if (message.op==='browse') return this.select(pickFile({defaultUri:this.application_root(),filters:{'C / C++':source_suffixes}}));
     if (message.op==='exportClassDiagram') return this.export_diagram(message);
     if (message.op==='edit' || message.op==='breakpoint') return this.at_line(message);
   }
@@ -107,29 +150,29 @@ class studio_project_sources {
     for (const root of roots.values()) {
       const visible=editors.find(editor=>supports_source(editor?.document) && contains_uri(root,editor.document.uri));
       if (visible) return visible.document.uri;
-      const main=vscode.Uri.joinPath(root,'src','main.c');
-      if ((await vscode.workspace.fs.stat(main).catch(()=>null))?.type & vscode.FileType.File) return main;
+      for (const name of ['main.c','main.cpp','main.cc','main.cxx']) {
+        const main=vscode.Uri.joinPath(root,'src',name);
+        if ((await vscode.workspace.fs.stat(main).catch(()=>null))?.type & vscode.FileType.File) return main;
+      }
     }
   }
 
-  async choose_uri() {
-    const browse = {label:t('浏览文件…','Browse files…'),alwaysShow:true};
+  async list_files(request) {
+    const ticket=this.request;
     const root=this.application_root();
     const found = root ? await vscode.workspace.findFiles(new vscode.RelativePattern(root,source_pattern),
-      '**/{.git,.west,.venv,node_modules,build,build-*}/**',200) : [];
+      '**/{.git,.west,.venv,node_modules,build,build-*}/**') : [];
     const visible = vscode.window.visibleTextEditors.filter(e=>supports_source(e.document)).map(e=>e.document.uri);
-    const locations = new Map([...visible,...found].map(uri=>[uri.toString(),uri]));
-    const files = Array.from(locations.values(), uri=>({label:path.basename(uri.path),
-      description:vscode.workspace.asRelativePath(uri,(vscode.workspace.workspaceFolders?.length ?? 0)>1),uri}));
-    files.sort((a,b)=>a.description.localeCompare(b.description));
-    const choice = await vscode.window.showQuickPick([...files,browse],{
-      placeHolder:t('按文件名或路径搜索源码','Search source files by name or path'),matchOnDescription:true});
-    return choice===browse ? pickFile({defaultUri:root,filters:{'C / C++':source_suffixes}}) : choice?.uri;
+    if (this.disposed || !this.active || ticket!==this.request) return;
+    this.choices=new Map([...visible.filter(uri=>root && contains_uri(root,uri)),...found].map(uri=>[uri.toString(),uri]));
+    const files=Array.from(this.choices,([uri,value])=>({uri,label:vscode.workspace.asRelativePath(value,false)}));
+    files.sort((a,b)=>a.label.localeCompare(b.label));
+    return this.panel.webview.postMessage({type:'projectChoices',files,request});
   }
 
-  async select(pick) {
+  async select(selected) {
     const ticket=++this.request;
-    const uri = await (pick ? this.choose_uri() : this.default_uri());
+    const uri = await (selected || this.default_uri());
     let document;
     if (uri) {
       try { document=await vscode.workspace.openTextDocument(uri); }
@@ -142,13 +185,69 @@ class studio_project_sources {
     }
     if (ticket!==this.request || !this.active || this.disposed) return;
     if (document && supports_source(document)) {
-      if (document!==this.document) {this.headers.reset();this.localSnapshot=this.snapshot=undefined;}
+      if (document!==this.document) {
+        this.headers.reset();this.localSnapshot=this.snapshot=this.editing_header=undefined;
+        this.definitions.history=[];
+      }
       this.document=document;
     }
     return this.render();
   }
 
   affects(document) {return document===this.document || this.headers.affects(document.uri);}
+
+  remember(message) {
+    const entry=this.session?.read(), root=this.document;
+    if (!entry?.token || !this.active || message.token!==entry.token || !this.can_restore(root?.uri) ||
+        message.root!==root.uri.toString()) return;
+    const header=this.headers.displayed?.doc || this.editing_header?.doc;
+    const doc=message.file===root.uri.toString() ? root : header;
+    if (!doc || doc.uri.toString()!==message.file || !Number.isSafeInteger(message.line)) return;
+    const line=Math.max(1,Math.min(message.line,doc.lineCount));
+    const tab=['paths','calls','signals','symbols','entries','class_diagram'].includes(message.tab)?message.tab:undefined;
+    const anchor=doc!==root ? this.headers.displayed?.line ?? entry.view?.anchor : undefined;
+    this.session.update({open:true,uri:root.uri,view:{root:message.root,file:message.file,line,anchor,tab,
+      editing:message.editing===true,pane:message.pane==='source'?'source':'graph'}});
+  }
+
+  can_restore(uri) {
+    return uri && this.folder && ['file','vscode-remote'].includes(uri.scheme) && contains_uri(this.folder.uri,uri);
+  }
+
+  async ready(local) {
+    const entry=this.session?.read();
+    const token=this.session?.handshake();
+    if (entry) await this.panel.webview.postMessage({type:'projectViewSession',key:this.session.key,token});
+    if (!this.active && !entry?.open) return;
+    const ticket=this.request;
+    if (!this.document && this.can_restore(entry?.uri)) {
+      const doc=await vscode.workspace.openTextDocument(entry.uri).then(value=>value,()=>undefined);
+      if (ticket!==this.request || this.disposed || entry.token!==token) return;
+      if (supports_source(doc)) this.document=doc;
+    }
+    this.listen();this.active=true;
+    const previous=entry?.view;
+    // Local presentation may outlive the iframe. It cannot select a path or a different design.
+    const view=previous || (local && this.session && local.key===this.session.key && local.root===this.document?.uri.toString() &&
+      local?.file===local.root ? local : undefined);
+    await this.panel.webview.postMessage({type:'openProjectSource',view});
+    if (!this.document) return this.select(false);
+    return this.render();
+  }
+
+  /** Follow a host-resolved design step or debugger frame in the same studio. */
+  async reveal_document(document,line,edit=false) {
+    if (this.disposed || !this.panel.visible || !supports_source(document)) return false;
+    this.listen();this.active=true;
+    ++this.request;
+    this.headers.reset();
+    this.localSnapshot=this.snapshot=this.editing_header=undefined;
+    this.document=document;
+    this.location={uri:document.uri.toString(),line:Math.max(1,Math.min(line || 1,document.lineCount)),edit};
+    await this.panel.webview.postMessage({type:'openProjectSource'});
+    await this.render();
+    return true;
+  }
 
   schedule(dependencies=true) {
     this.headers.invalidate(dependencies);
@@ -182,8 +281,18 @@ class studio_project_sources {
     }
     if (this.document && this.snapshot?.graphRevision!==this.headers.revision) return;
     const lines=this.document ? breakpoints_at(this.document).map(bp=>bp.location.range.start.line+1) : [];
-    void this.panel.webview.postMessage({type:'projectSource', source:this.snapshot && {...this.snapshot,displayPath:vscode.workspace.asRelativePath(this.document.uri,false)},breakpoints:lines,
-      trusted:vscode.workspace.isTrusted});
+    if (this.can_restore(this.document?.uri)) {
+      const uri=this.document.uri, prior=this.session?.read();
+      this.session?.update({open:true,uri,view:prior?.view?.root===uri.toString() ? prior.view : undefined});
+    } else this.session?.update({open:true,uri:undefined,view:undefined});
+    const headerVersions=Object.fromEntries([...this.headers.files].filter(([,header])=>header.version!==undefined)
+      .map(([uri,header])=>[uri,header.version]));
+    void this.panel.webview.postMessage({type:'projectSource', source:this.snapshot && {...this.snapshot,headerVersions,displayPath:vscode.workspace.asRelativePath(this.document.uri,false)},breakpoints:lines,
+      trusted:vscode.workspace.isTrusted,canReturn:this.definitions.history.length>0});
+    if (read && this.location && this.snapshot?.uri===this.location.uri) {
+      void this.panel.webview.postMessage({type:'projectLocation',...this.location});
+      this.location=undefined;
+    }
     if (!read) this.post_header();
   }
 
@@ -191,7 +300,10 @@ class studio_project_sources {
     if (!this.document || this.snapshot?.issue || uri!==this.document.uri.toString() ||
         version!==this.document.version || graphRevision!==this.headers.revision ||
         this.snapshot?.graphRevision!==graphRevision || !Number.isSafeInteger(navigationId)) return;
-    if (await this.headers.reveal(file,line,navigationId)) this.post_header();
+    if (await this.headers.reveal(file,line,navigationId)) {
+      if (this.editing_header?.doc.uri.toString()!==file) this.editing_header=undefined;
+      this.post_header();
+    }
   }
 
   post_header() {
@@ -205,15 +317,25 @@ class studio_project_sources {
         dirty:doc.isDirty,displayPath:vscode.workspace.asRelativePath(doc.uri,false)}});
   }
 
-  async at_line({op,uri,version,line,rootUri,graphRevision}) {
+  resolve_document({uri,rootUri,graphRevision}) {
     let doc=this.document;
     if (doc && uri!==doc.uri.toString()) {
+      const pinned=this.editing_header;
+      if (vscode.workspace.isTrusted && rootUri===doc.uri.toString() && pinned?.root===doc &&
+          pinned.doc.uri.toString()===uri && !pinned.doc.isClosed) return pinned.doc;
       if (rootUri!==doc.uri.toString() || graphRevision!==this.headers.revision ||
-          !vscode.workspace.isTrusted || this.headers.displayed?.version!==version) return;
+          !vscode.workspace.isTrusted || this.headers.displayed?.version!==this.headers.displayed?.doc.version) return;
       doc=this.headers.displayed?.doc;
     }
-    if (!doc || doc.isClosed || doc.uri.toString()!==uri || doc.version!==version ||
-      !Number.isSafeInteger(line) || line<1 || line>doc.lineCount) return;
+    if (doc && doc.uri.toString()===uri && !doc.isClosed) return doc;
+  }
+
+  async at_line({op,uri,version,line,rootUri,graphRevision,liveBuffer}) {
+    const doc=this.resolve_document({uri,rootUri,graphRevision});
+    if (!doc || !Number.isSafeInteger(line) || line<1) return;
+    // Opening the native editor also provides access to a newer revision during conflict resolution.
+    if (op==='edit' && liveBuffer && this.buffers.document(uri)===doc) line=Math.min(line,doc.lineCount);
+    else if (doc.version!==version || line>doc.lineCount) return;
     const range=doc.lineAt(line-1).range;
     if (op==='edit') {
       const found=vscode.window.visibleTextEditors.find(editor=>editor.document===doc);
@@ -227,6 +349,7 @@ class studio_project_sources {
 
   dispose() {
     this.disposed=true; ++this.request;
+    this.buffers.clear();
     this.headers.reset();
     clearTimeout(this.timer);
     this.listeners.splice(0).forEach(item=>item.dispose());

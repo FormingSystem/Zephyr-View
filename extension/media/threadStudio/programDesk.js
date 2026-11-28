@@ -83,6 +83,9 @@ globalThis.ZephyrProgramDesk = (() => {
           if (row) this.preview.pre.scrollTop=Math.max(0,row.offsetTop-this.preview.pre.clientHeight/2);
         },'locate',t('定位所选节点的 C 代码','Locate selected C code'));
         const tools=el('div','vp-code-tools',picker,locate);
+        if (options.editSource && this.file.endsWith('.c')) tools.append(this.context.command(t('编辑工程源码','Edit project source'),()=>{
+          options.editSource(this.file,this.currentId,this.preview.source.protocol);
+        },'editProjectSource',t('在工作室编辑对应的工程文件','Edit the corresponding project file in the studio')));
         if (options.openSource) tools.append(this.context.command(t('打开源码','Open source'),()=>{
           options.openSource(this.file,this.currentId,this.preview.source.protocol);
         },'openSource',t('在源码编辑器中定位','Reveal in source editor')));

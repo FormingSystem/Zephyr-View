@@ -9,7 +9,7 @@ const {test}=require('node:test');
 const {pathToFileURL}=require('node:url');
 const {promisify}=require('node:util');
 
-function check_header_navigation(check,t) {
+async function check_header_navigation(check,t) {
   const fixture=document.createElement('section'), design=document.createElement('div'), toolbar=document.createElement('header');
   document.body.append(fixture);fixture.append(toolbar,design);
   const messages=[], q=selector=>fixture.querySelector(selector);
@@ -39,6 +39,7 @@ function check_header_navigation(check,t) {
   const action=op=>messages.filter(m=>m.op===op).at(-1);
   const control=(cn,en)=>Array.from(fixture.querySelectorAll('.ps-reader button')).find(b=>b.textContent===t(cn,en));
   q('[data-studio-mode="source"]').click();deliver(root);q('[data-mode="class_diagram"]').click();
+  check(Boolean(q('.ps-graph .source-filter input')),'source search mounts inside the studio');
   open_modeling();
   q('button[data-uml-edge]').click();check(row()===5,'root evidence line');
   q('button[data-uml-type="chip"]').click();const first=action('revealHeader');
@@ -48,7 +49,7 @@ function check_header_navigation(check,t) {
   deliver(header(second));check(heading()==='chip.h' && row()===8 && q('.ps-reader h2').title==='include/chip.h','show header member');
   check(q('.ps-graph strong').textContent==='root.h','keep UML source');
   q('[data-command="export-class-diagram"]').click();check(action('exportClassDiagram').uri===uri,'export root diagram');
-  control('编辑源码','Edit source').click();control('切换断点','Toggle breakpoint').click();
+  q('.ps-open-file').click();control('切换断点','Toggle breakpoint').click();
   for (const op of ['edit','breakpoint']) {
     const m=action(op);check(m.uri===file && m.line===8 && m.version===11 && m.rootUri===uri && m.graphRevision===7,op+' header context');
   }
@@ -62,12 +63,83 @@ function check_header_navigation(check,t) {
   q('button[data-uml-type="chip"]').click();const fourth=action('revealHeader');deliver(header(fourth));
   deliver({...root,source:{...root.source,graphRevision:8}});deliver(header(fourth));
   check(heading()==='root.h' && row()===5,'invalidated header closes after graph changes');
+  control('编辑源码','Edit source').click();
+  const input=q('.ps-source-input'), buffer=(response,body)=>deliver({type:'projectBuffer',uri,request:response?.request,...body});
+  buffer(action('bufferEnter'),{version,text,dirty:false});
+  check(!input.hidden && input.value.slice(input.selectionStart,input.selectionEnd)==='line 5','edit at graph evidence');
+  const type=value=>{input.value=value;input.dispatchEvent(new Event('input'));};
+  type(text+' // first');
+  const first_edit=action('bufferChange');
+  type(text+' // second');
+  input.setSelectionRange(4,6);
+  input.dispatchEvent(new KeyboardEvent('keydown',{key:'s',ctrlKey:true,cancelable:true}));
+  check(!action('bufferSave'),'save waits for buffered changes');
+  buffer(undefined,{version:4,text:first_edit.text,dirty:true});
+  buffer(first_edit,{version:4,text:first_edit.text,dirty:true});
+  const second_edit=action('bufferChange');
+  check(second_edit.version===4 && second_edit.text.endsWith('second') && input.selectionStart===4 && input.selectionEnd===6,'typed ahead while writing');
+  buffer(second_edit,{version:5,text:second_edit.text,dirty:true});
+  const save=action('bufferSave');
+  check(save.version===5,'save targets latest accepted edit');
+  buffer(save,{version:5,text:second_edit.text,dirty:false});
+  type(text+' // mine');
+  const third_edit=action('bufferChange');
+  buffer(third_edit,{version:6,text:text+' // external',dirty:true,issue:'conflict'});
+  check(input.value.endsWith('mine') && !control('采用文件内容','Use file contents').hidden,'conflict preserves local work');
+  control('采用文件内容','Use file contents').click();
+  check(input.value.endsWith('external') && action('bufferChange')===third_edit,'adopt native content on request');
+  input.focus();input.setSelectionRange(input.value.length,input.value.length);
+  check(document.execCommand('insertText',false,'!'),'native typing');
+  const typed=action('bufferChange');
+  buffer(typed,{version:7,text:typed.text,dirty:true});
+  check(document.execCommand('undo') && input.value.endsWith('external'),'ack preserves native textarea undo');
+  const undone=action('bufferChange');
+  buffer(undone,{version:8,text:undone.text,dirty:true});
+  input.setSelectionRange(0,0);
+  const previous_pick=q('[data-uml-type="device"]').getAttribute('aria-pressed');
+  input.dispatchEvent(new KeyboardEvent('keyup',{key:'Home'}));
+  check(q('[data-uml-type="device"]').getAttribute('aria-pressed')===previous_pick,'cursor waits for matching source analysis');
+  deliver({...root,source:{...root.source,graphRevision:8,current:8,version:8,text:undone.text}});
+  check(q('[data-uml-type="device"]').getAttribute('aria-pressed')==='true' && input.selectionStart===0,'fresh graph follows the edited source cursor');
+  input.setSelectionRange(input.value.length,input.value.length);
+  const evidence=q('button[data-uml-type="device"]');
+  evidence.focus();evidence.click();
+  const focused=document.activeElement===input;
+  await new Promise(resolve=>setTimeout(resolve,25));
+  check(focused && input.value.slice(input.selectionStart,input.selectionEnd)==='line 1',
+    'graph caret '+input.selectionStart+'/'+input.selectionEnd+' focused '+focused);
+  evidence.focus();
+  deliver({...root,source:{...root.source,graphRevision:8,current:8,version:8,text:undone.text}});
+  check(document.activeElement===evidence,'background source refresh preserves graph focus');
+  control('阅读','Read').click();
+  check(q('.ps-listing').textContent.includes('// external'),'reading view follows approved buffer');
+  q('button[data-uml-type="chip"]').click();const fifth=action('revealHeader');
+  deliver({...header(fifth),graphRevision:8});
+  control('编辑源码','Edit source').click();
+  const header_edit=action('bufferEnter');
+  deliver({type:'projectBuffer',uri:file,request:header_edit.request,version:11,text,dirty:false});
+  type(text+' // header draft');
+  const header_change=action('bufferChange');
+  deliver({...root,source:{...root.source,graphRevision:9,current:8,version:8,text:undone.text,graph:{...graph,class_diagram:{nodes:[nodes[0]],edges:[]}}}});
+  check(heading()==='chip.h' && input.value.endsWith('header draft'),'graph updates keep active header editor');
+  input.setSelectionRange(3,7);
+  control('← 返回来源','← Back to source').click();
+  deliver({type:'projectBuffer',uri:file,request:header_change.request,version:12,text:header_change.text,dirty:true});
+  check(heading()==='root.h' && !q('.ps-listing').textContent.includes('header draft'),'late header acknowledgement stays in its own file');
   q('[data-studio-mode="design"]').click();q('[data-studio-mode="source"]').click();
   check(!q('.ps-listing .current') && control('编辑源码','Edit source').disabled,'reopening waits for the new source');
+  deliver({type:'projectViewSession',key:'design-a',token:'new-webview'});
+  deliver({type:'openProjectSource',view:{root:uri,file:uri,line:3,tab:'symbols',editing:true,pane:'source'}});
+  deliver(root);
+  check(q('[data-mode="symbols"]').getAttribute('aria-pressed')==='true' && q('.ps-grid').dataset.sourcePane==='source',
+    'restored relation tab and compact pane');
+  check(!input.hidden && input.value.slice(input.selectionStart,input.selectionEnd)==='line 3',
+    'restored editor cursor is on the selected source line');
+  check(action('remember').token==='new-webview' && action('remember').line===3,'remember the active webview presentation');
   q('[data-studio-mode="design"]').click();fixture.remove();
 }
 
-function exercise() {
+async function exercise() {
   const q=s=>document.querySelector(s);
   const check=(condition,detail)=>{if (!condition) throw Error(detail);};
   const result={width:innerWidth,theme:document.documentElement.dataset.theme};
@@ -109,7 +181,7 @@ function exercise() {
     view.update({...state,graph:{...model,class_diagram:{nodes:[],edges:[]}}});
     check(q('.uml-layout.empty') && !q('[data-uml-member]'),'empty source');
     q('[data-mode="signals"]').click();check(!q('.uml-workspace'),'switch away');
-    check_header_navigation(check,t);
+    await check_header_navigation(check,t);
     result.ok=true;
   } catch(error) {result.error=error.message;}
   parent.postMessage(result,'*');
@@ -121,7 +193,7 @@ test('UML canvas links declarations and directional edges to source at narrow an
     const dir=await fs.mkdtemp(path.join(os.tmpdir(),'zephyr-uml-ui-'));
     t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:4,retryDelay:100}));
     const uri=name=>pathToFileURL(path.resolve(__dirname,'../extension/media/threadStudio',name)).href;
-    const scripts=['ui','classDiagram','call_paths','sourceRelations','programDesk','studioToolbar','studioProjectSource'].map(n=>'<script src="'+uri(n+'.js')+'"></script>').join('');
+    const scripts=['ui','classDiagram','call_paths','sourceRelations','programDesk','studioToolbar','sourceWorkspace','sourceBuffer','studioProjectSource'].map(n=>'<script src="'+uri(n+'.js')+'"></script>').join('');
     const styles=['liveSource','sourceRelations','classDiagram'].map(n=>'<link rel="stylesheet" href="'+uri(n+'.css')+'">').join('');
     const widths=[360,720,1640],themes=['dark','light'];
     for (const theme of themes) {

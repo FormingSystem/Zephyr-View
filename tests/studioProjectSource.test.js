@@ -22,7 +22,7 @@ function document(uri,text) {
     offsetAt(){return this.text.length;},getText(){return this.text;}};
 }
 
-function fixture(t) {
+function fixture(t,sessions,initial_scheme) {
   const folder={uri:new Uri('/work')}, peer={uri:new Uri('/other')};
   const events=new EventEmitter(),docs=new Map(),messages=[];
   const on=name=>listener=>{events.on(name,listener);return {dispose:()=>events.off(name,listener)};};
@@ -33,11 +33,12 @@ function fixture(t) {
     asRelativePath:uri=>uri.path,openTextDocument:async uri=>docs.get(uri.toString()),
     getWorkspaceFolder:uri=>uri.path.startsWith('/work/') ? folder : peer,
     getConfiguration:()=>({get:()=>undefined}),findFiles:async()=>Array.from(docs.values(),d=>d.uri)};
-  const window={visibleTextEditors:[],showQuickPick:async()=>undefined};
+  const window={visibleTextEditors:[],showOpenDialog:async()=>undefined};
   const debug={breakpoints:[],onDidChangeBreakpoints:on('points'),
     addBreakpoints(points){this.breakpoints.push(...points);events.emit('points');},
     removeBreakpoints(points){this.breakpoints=this.breakpoints.filter(p=>!points.includes(p));events.emit('points');}};
   const vscode={Uri,FileType:{File:1},env:{language:'en'},SourceBreakpoint,Location,workspace,window,debug,
+    commands:{},Position:class {constructor(line,character){Object.assign(this,{line,character});}},
     extensions:{getExtension:()=>undefined},
     RelativePattern:class {constructor(base,pattern){Object.assign(this,{base,pattern});}}};
   const mod=require.resolve('../extension/studioProjectSourceHost'),dialogs=require.resolve('../extension/fileDialogs');
@@ -51,11 +52,13 @@ function fixture(t) {
   const panel={visible:true,onDidDispose:on('dispose'),webview:{postMessage:async msg=>{
     messages.push(msg);events.emit('rendered',msg);
   }}};
-  const design={uri:new Uri('/work/apps/current/design.zephyr-program.json')};
-  const host=new ctor(panel,design,{selection:{folder:folder.uri.toString(),app:'apps/current'},folder:()=>folder});
+  const design_path='/work/apps/current/design.zephyr-program.json';
+  const target={selection:{folder:folder.uri.toString(),app:'apps/current'},folder:()=>folder};
+  const recreate=(scheme,name=design_path)=>new ctor(panel,{uri:new Uri(name,scheme)},target,sessions);
+  const host=recreate(initial_scheme);
   t.after(()=>host.dispose());
   const add=(name,text,scheme)=>{const doc=document(new Uri(name,scheme),text);docs.set(doc.uri.toString(),doc);return doc;};
-  return {host,add,events,workspace,window,debug,last:()=>messages.at(-1)};
+  return {host,recreate,add,events,workspace,window,debug,commands:vscode.commands,messages,last:()=>messages.at(-1)};
 }
 
 test('the default document belongs to the active app even when another app in the same folder is visible',async t=>{
@@ -69,6 +72,42 @@ test('the default document belongs to the active app even when another app in th
   assert.equal(h.last().source.graph.symbols[0].name,'target');
 });
 
+test('a debugger saving an associated untitled design restores its exact workspace source and presentation',async t=>{
+  const {studio_source_sessions}=require('../extension/studioSourceSessions');
+  const h=fixture(t,new studio_source_sessions(),'untitled');
+  h.add('/work/apps/current/src/main.c','int main(void) {}');
+  const cpp=h.add('/work/apps/current/src/pipeline.cpp','void poll() {\n sample();\n}');
+  const file=cpp.uri.toString();
+  await h.host.ready();
+  const token=h.last().token;
+  await h.host.handle({op:'enter'});
+  await h.host.handle({op:'list',request:1});
+  await h.host.handle({op:'pick',uri:file});
+  await h.host.handle({op:'remember',token,root:file,file,line:2,tab:'calls',editing:true,pane:'source'});
+  const next=h.recreate('vscode-remote');
+  t.after(()=>next.dispose());
+  // The obsolete panel must not clear the new panel's state while VS Code is replacing it.
+  await h.host.handle({op:'leave'});
+  h.host.dispose();
+  const at=h.messages.length;
+  await next.ready({root:'file:///outside/forged.cpp',file:'file:///outside/forged.cpp',line:8});
+  const restored=h.messages.slice(at);
+  assert.equal(restored.find(m=>m.type==='projectSource').source.uri,file);
+  const view=restored.find(m=>m.type==='openProjectSource').view;
+  assert.deepEqual(view,{root:file,file,line:2,anchor:undefined,tab:'calls',editing:true,pane:'source'});
+  const forged={op:'remember',token:restored[0].token,root:file,file:'file:///outside/forged.cpp',line:11};
+  await next.handle(forged);
+  await next.handle({...forged,token,file,line:3});
+  assert.equal(next.session.read().view.line,2);
+  const other=h.recreate('vscode-remote','/work/apps/current/another.zephyr-program.json');
+  t.after(()=>other.dispose());
+  const before=h.messages.length;await other.ready({...view,key:next.session.key});
+  assert.deepEqual(h.messages.slice(before).map(m=>m.type),['projectViewSession']);
+  await next.handle({op:'leave'});
+  const closed=h.recreate('vscode-remote');t.after(()=>closed.dispose());
+  await closed.ready();assert.equal(h.last().type,'projectViewSession');assert.ok(!closed.active);
+});
+
 test('editing observes the unsaved document version; a new incomplete file never inherits another file’s graph',async t=>{
   const h=fixture(t),main=h.add('/work/apps/current/src/main.c','void task(void) {k_sem_take(&sem,K_FOREVER);}');
   await h.host.handle({op:'enter'});
@@ -80,12 +119,12 @@ test('editing observes the unsaved document version; a new incomplete file never
   assert.equal(edit.source.dirty,true);assert.equal(edit.source.current,2);
   assert.equal(edit.source.text,main.text);assert.equal(edit.source.graph.signals[0].direction,'out');
   const broken=h.add('/work/apps/current/src/draft.h','struct partial {');
-  h.window.showQuickPick=async items=>items.find(item=>item.uri===broken.uri);
-  await h.host.handle({op:'pick'});
+  await h.host.handle({op:'list'});
+  assert.ok(h.last().files.some(file=>file.uri===broken.uri.toString()));
+  await h.host.handle({op:'pick',uri:broken.uri.toString()});
   assert.equal(h.last().source.issue,'incomplete');assert.equal(h.last().source.uri,broken.uri.toString());
   assert.equal(h.last().source.graph,undefined);
-  h.window.showQuickPick=async()=>undefined;
-  await h.host.handle({op:'pick'});assert.equal(h.last().source.uri,broken.uri.toString());
+  await h.host.handle({op:'browse'});assert.equal(h.last().source.uri,broken.uri.toString());
 });
 
 test('source breakpoints require the bound URI, revision, valid line and trusted workspace',async t=>{
@@ -234,6 +273,51 @@ test('dependency edits during export invalidate the diagram even if the source r
   assert.equal(writes,0);assert.equal(warnings,1);
 });
 
+test('editing an included header updates the live UML before explicit file save',async t=>{
+  const h=linked_fixture(t), doc=h.header, uri=doc.uri.toString(), api=h.host.buffers.api;
+  const original=doc.text;
+  let disk=original;
+  api.EndOfLine={CRLF:2};
+  api.Range=class {constructor(start,end){Object.assign(this,{start,end});}};
+  api.WorkspaceEdit=class {replace(uri,range,text){Object.assign(this,range,{uri,text});}};
+  doc.positionAt=offset=>offset;
+  doc.save=async()=>{disk=doc.text;doc.isDirty=false;h.events.emit('save',doc);return true;};
+  h.workspace.applyEdit=async({uri:target,start,end,text})=>{
+    assert.equal(target,doc.uri);
+    doc.text=doc.text.slice(0,start)+text+doc.text.slice(end);
+    doc.version++;doc.isDirty=true;
+    h.events.emit('change',{document:doc,contentChanges:[{}]});
+    return true;
+  };
+  await h.host.handle({op:'enter'});
+  const context={rootUri:h.main.uri.toString(),graphRevision:h.request().graphRevision};
+  await h.host.handle({op:'bufferEnter',uri,...context,request:1});
+  assert.equal(h.last().issue,'unavailable');
+  await h.host.handle(h.reveal());
+  await h.host.handle({op:'bufferEnter',uri,...context,request:2});
+  assert.equal(h.last().text,original);
+  const updated=original.replace('level','voltage');
+  await h.host.handle({op:'bufferChange',uri,version:1,request:3,text:updated});
+  assert.equal(h.last().text,updated);assert.equal(h.last().dirty,true);
+  assert.equal(disk,original);
+  const [graph]=await once(h.events,'rendered',{signal:AbortSignal.timeout(3000)});
+  const pin=graph.source.graph.class_diagram.nodes.find(node=>node.file===uri);
+  assert.equal(pin.members[0].name,'int voltage');
+  assert.notEqual(graph.source.graphRevision,context.graphRevision);
+  assert.equal(graph.source.headerVersions[uri],doc.version);
+  await h.host.handle({op:'breakpoint',...context,uri,version:doc.version,line:doc.lineCount+1});
+  assert.equal(h.debug.breakpoints.length,0);
+  const opened=[];
+  api.ViewColumn={Beside:-2};h.window.showTextDocument=async(d,options)=>opened.push([d,options.selection.start.line]);
+  await h.host.handle({op:'edit',...context,liveBuffer:true,uri,version:1,line:99});
+  assert.deepEqual(opened,[[doc,doc.lineCount-1]]);
+  await h.host.handle({op:'leaveHeader'});
+  await h.host.handle({op:'edit',...context,liveBuffer:true,uri,version:1,line:1});
+  assert.equal(opened.length,1);
+  await h.host.handle({op:'bufferSave',uri,version:2,request:4});
+  assert.equal(disk,updated);assert.equal(h.last().dirty,false);
+});
+
 test('late headers cannot reopen after return; restricted workspaces stay in the root file',async t=>{
   const h=linked_fixture(t);
   await h.host.handle({op:'enter'});
@@ -253,9 +337,97 @@ test('leaving while a picker is open does not apply the late selection on reentr
   const temp=h.add('/work/apps/current/src/temp.c','void next(void) {}');
   await h.host.handle({op:'enter'});
   const pending=once(h.events,'choices');let settle;
-  h.window.showQuickPick=items=>new Promise(resolve=>{settle=resolve;h.events.emit('choices',items);});
-  const pick=h.host.handle({op:'pick'}),[items]=await pending;
+  h.window.showOpenDialog=()=>new Promise(resolve=>{settle=resolve;h.events.emit('choices');});
+  const pick=h.host.handle({op:'browse'});await pending;
   await h.host.handle({op:'leave'});
-  settle(items.find(item=>item.uri===temp.uri));await pick;
+  settle([temp.uri]);await pick;
   await h.host.handle({op:'enter'});assert.equal(h.last().source.uri,main.uri.toString());
+});
+
+test('a C++ main and a debugger-selected C implementation open at their real application locations',async t=>{
+  const h=fixture(t),cpp=h.add('/work/apps/current/src/main.cpp','int main() {}');
+  const c=h.add('/work/apps/current/drivers/sensor.c','int read(void) {\nreturn 2;\n}');
+  await h.host.handle({op:'enter'});
+  assert.equal(h.last().source.uri,cpp.uri.toString());
+  await h.host.reveal_document(c,2,true);
+  assert.deepEqual(h.last(),{type:'projectLocation',uri:c.uri.toString(),line:2,edit:true});
+});
+
+test('language definitions resolve the exact C++ token, offer ambiguous results and return to the call',async t=>{
+  const h=fixture(t),cpp=h.add('/work/apps/current/src/main.cpp','int main() {\n  return sensor_read();\n}');
+  const c=h.add('/work/apps/current/src/sensor.c','int sensor_read(void) { return 4; }');
+  const alt=h.add('/work/apps/current/src/mock.c','int sensor_read(void) { return 0; }');
+  const range={start:{line:0,character:4}};
+  const query={op:'definition',uri:cpp.uri.toString(),version:1,line:2,column:9,name:'sensor_read'};
+  let answer=[{uri:c.uri,range},{targetUri:alt.uri,targetSelectionRange:range}];
+  h.commands.executeCommand=async(command,uri,position)=>{
+    assert.equal(command,'vscode.executeDefinitionProvider');assert.equal(uri,cpp.uri);
+    assert.deepEqual([position.line,position.character],[1,9]);return answer;
+  };
+  await h.host.handle({op:'enter'});await h.host.handle(query);
+  assert.equal(h.last().type,'projectDefinitions');assert.equal(h.last().files.length,2);
+  await h.host.handle({op:'chooseDefinition',id:h.last().id,index:0});
+  assert.equal(h.last().uri,c.uri.toString());
+  await h.host.handle({op:'backDefinition'});
+  assert.equal(h.last().uri,cpp.uri.toString());assert.equal(h.last().line,2);
+  answer=[{uri:alt.uri,range}];await h.host.handle(query);
+  assert.equal(h.last().uri,alt.uri.toString());
+});
+
+test('a C++ member definition request uses the method token at the selected call site',async t=>{
+  const h=fixture(t), line='  input->process(); output->process();';
+  const doc=h.add('/work/apps/current/src/main.cpp','void run(Stage *input, Stage *output) {\n'+line+'\n}');
+  const target=h.add('/work/apps/current/src/output.cpp','int Output::process() { return 42; }');
+  await h.host.handle({op:'enter'});
+  const site=h.host.snapshot.graph.calls.find(row=>row.operation==='output->process');
+  assert.equal(site.lookupName,'process');
+  assert.equal(site.column,line.lastIndexOf('process'));
+  const query={op:'definition',uri:doc.uri.toString(),version:doc.version,line:site.line,name:site.lookupName,column:site.column};
+  const calls=[];
+  h.commands.executeCommand=async(command,uri,position)=>{
+    calls.push([command,uri,position.line,position.character]);
+    return [{targetUri:target.uri,targetSelectionRange:{start:{line:0,character:12}}}];
+  };
+  await h.host.handle({...query,column:line.indexOf('output')});
+  await h.host.handle({...query,name:'output'});
+  assert.deepEqual(calls,[]);
+  await h.host.handle(query);
+  assert.deepEqual(calls,[['vscode.executeDefinitionProvider',doc.uri,1,line.lastIndexOf('process')]]);
+  assert.equal(h.last().uri,target.uri.toString());
+  await h.host.handle({op:'backDefinition'});
+  assert.equal(h.last().uri,doc.uri.toString());
+  assert.equal(h.last().line,site.line);
+});
+
+test('a delayed language-provider result cannot replace a newer source location',async t=>{
+  for (const change of ['edited buffer','switched source','newer query']) {
+    await t.test(change,async t=>{
+      const h=fixture(t);
+      const doc=h.add('/work/apps/current/src/main.c','void run() { slow(); fast(); }');
+      const target=h.add('/work/apps/current/src/worker.c','void slow() {}');
+      const range={start:{line:0,character:5}};
+      await h.host.handle({op:'enter'});
+      const query=name=>({op:'definition',uri:doc.uri.toString(),version:doc.version,line:1,name,column:doc.text.indexOf(name)});
+      let complete;
+      h.commands.executeCommand=()=>new Promise(resolve=>{complete=resolve;});
+      const lookup=h.host.handle(query('slow'));
+      assert.equal(typeof complete,'function');
+      if(change==='edited buffer') {
+        doc.version++;
+        doc.text='\n'+doc.text;
+        h.events.emit('change',{document:doc,contentChanges:[{}]});
+      } else if(change==='switched source') {
+        await h.host.reveal_document(target,1);
+      } else {
+        h.commands.executeCommand=async()=>[];
+        await h.host.handle(query('fast'));
+        assert.equal(h.last().name,'fast');
+      }
+      const before=h.last();
+      complete([{uri:target.uri,range}]);await lookup;
+      assert.equal(h.last(),before);
+      await h.host.handle({op:'backDefinition'});
+      assert.equal(h.last(),before);
+    });
+  }
 });

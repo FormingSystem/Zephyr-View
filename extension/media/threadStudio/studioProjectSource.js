@@ -16,46 +16,114 @@ globalThis.ZephyrStudioProjectSource = (() => {
       this.code.setAttribute('aria-label',t('工程源码','Project source'));
       this.code.addEventListener('click',event=>{
         const row=event.target.closest('[data-line]');
-        if (row) this.locate(Number(row.dataset.line));
+        if (row) this.user_line(Number(row.dataset.line));
       });
       this.code.addEventListener('keydown',event=>{
         if (!['ArrowUp','ArrowDown'].includes(event.key)) return;
-        event.preventDefault();this.locate(this.selected+(event.key==='ArrowDown'?1:-1));
+        event.preventDefault();this.user_line(this.selected+(event.key==='ArrowDown'?1:-1));
       });
-      this.previous=button('‹',()=>this.locate(this.selected-page_size));
-      this.next=button('›',()=>this.locate(this.selected+page_size));
+      this.previous=button('‹',()=>this.user_line(this.selected-page_size));
+      this.next=button('›',()=>this.user_line(this.selected+page_size));
       for (const [control,label] of [[this.previous,t('上一段源码','Previous lines')],[this.next,t('下一段源码','Next lines')]]) {
         control.title=label;control.setAttribute('aria-label',label);
       }
-      this.edit=button(t('编辑源码','Edit source'),()=>this.act('edit'));
+      this.edit=button(t('编辑源码','Edit source'),()=>this.buffer.toggle(this.source,this.context,this.selected));
+      this.buffer=new ZephyrSourceBuffer(t,send,(line,count,user)=>{
+        this.selected=line;this.position.textContent='L'+line+' / '+count;
+        if (user) this.track_cursor(line);
+      },()=>this.edit_state());
+      const open_label=t('在 VS Code 中打开原文件','Open original file in VS Code');
+      this.open=button('',()=>this.act('edit'),'ps-open-file');
+      this.open.title=open_label;this.open.setAttribute('aria-label',open_label);
+      this.open.append(ThreadStudioUI.icon('source'));
       this.breakpoint=button(t('切换断点','Toggle breakpoint'),()=>this.act('breakpoint'));
       this.root=el('section','ps-reader',
-        el('header','ps-heading',this.heading,this.position,this.back,this.edit,this.breakpoint),
-        this.code,el('footer','ps-pager',this.previous,this.next));
+        el('header','ps-heading',this.heading,this.position,this.back,this.edit,this.open,this.breakpoint),
+        this.code,this.buffer.input,this.buffer.footer,el('footer','ps-pager',this.previous,this.next));
+    }
+
+    edit_state() {
+      const editing=this.buffer.visible;
+      this.code.hidden=this.previous.parentElement.hidden=editing;
+      this.edit.setAttribute('aria-pressed',String(editing));
+      this.edit.textContent=editing ? this.t('阅读','Read') : this.t('编辑源码','Edit source');
+      if (editing) this.buffer.report_line();
+      else this.locate(this.selected,false);
+    }
+
+    user_line(line) {
+      this.locate(line);
+      if (this.source && this.selected) this.track_cursor(this.selected);
+    }
+
+    track_cursor(line) {
+      this.cursor={line,uri:this.source.uri};
+      this.follow_cursor(this.graph);
+    }
+
+    follow_cursor(graph) {
+      this.graph=graph;
+      const cursor=this.cursor,file=this.buffer.file;
+      if (!graph || !cursor || cursor.uri!==this.source?.uri) return;
+      if (this.buffer.visible && (file.value!==file.base || file.issue)) return;
+      const version=cursor.uri===graph.uri ? graph.current : graph.headerVersions?.[cursor.uri];
+      if (version!==undefined && version!==(file?.version ?? this.source.current)) return;
+      this.onLine?.(cursor.line,cursor.uri);
+    }
+
+    receive_buffer(message) {
+      this.buffer.receive(message);
+      const file=this.buffer.file;
+      if (!file || file.uri!==message.uri || !this.source || this.source.current>file.version) return;
+      const text=file.base;
+      if (text!==this.source.text) {
+        this.lines=text.split('\n');
+        this.start=undefined;
+      }
+      this.source={...this.source,current:file.version,text,dirty:file.dirty};
+      if (!this.buffer.visible) this.locate(this.selected,false);
     }
 
     act(op) {
-      if (this.source) this.send(op,{...this.context,uri:this.source.uri,version:this.source.current,line:this.selected});
+      if (!this.source) return;
+      const version=this.buffer.visible?this.buffer.file.version:this.source.current;
+      const line=Math.min(this.selected,this.lines.length);
+      this.send(op,{...this.context,uri:this.source.uri,version,line,liveBuffer:this.buffer.visible});
     }
 
     update(source,points,trusted,context) {
       const changed = source?.uri!==this.source?.uri;
+      if (changed) this.cursor=undefined;
+      const buffer=this.buffer.files.get(source?.uri);
+      if (buffer && buffer.version>source.current) {
+        source={...source,current:buffer.version,text:buffer.base,dirty:buffer.dirty};
+      }
+      const changed_text=changed || source?.text!==this.source?.text || source?.issue!==this.source?.issue || !this.lines;
       this.source=source;
       this.context=context;
       this.heading.textContent=source?.name || this.t('工程源码','Project source');
       this.heading.title=source?.displayPath || '';
       this.back.hidden=!context;
-      this.lines=source && source.issue!=='size' ? source.text.split(/\r\n|\r|\n/) : [];
+      if (changed_text) {
+        this.lines=source && source.issue!=='size' ? source.text.split(/\r\n|\r|\n/) : [];
+        this.start=undefined;
+      }
       this.points=new Set(points);
       this.trusted=trusted;
-      this.start=undefined;
+      this.buffer.show(source,trusted);
       this.locate(changed ? 1 : this.selected,false);
+      for (const row of this.code.children) row.classList.toggle('ps-break',this.points.has(Number(row.dataset.line)));
+      this.edit_state();
     }
 
     locate(line,scroll=true) {
+      if (scroll) this.cursor=undefined;
       const count=this.lines?.length || 0;
       this.selected=Math.min(count,Math.max(1,line));
-      const start=count ? Math.floor((this.selected-1)/page_size)*page_size : 0;
+      const margin=4;
+      const near_edge=this.selected-1-margin<this.start || this.selected+margin>this.start+page_size;
+      const start=this.start===undefined || near_edge ?
+        Math.max(0,Math.min(count-page_size,this.selected-1-Math.floor(page_size/2))) : this.start;
       if (start!==this.start) {
         this.start=start;
         this.code.replaceChildren(...(this.lines || []).slice(start,start+page_size).map((text,index)=>{
@@ -67,14 +135,16 @@ globalThis.ZephyrStudioProjectSource = (() => {
       this.code.querySelector('.current')?.classList.remove('current');
       const row=this.code.querySelector('[data-line="'+this.selected+'"]');
       row?.classList.add('current');
-      if (scroll && row) {
+      if (scroll && this.buffer.visible) this.buffer.locate(this.selected);
+      else if (scroll && row) {
         const offset=row.getBoundingClientRect().top-this.code.getBoundingClientRect().top;
         if (offset<0 || offset+row.offsetHeight>this.code.clientHeight) this.code.scrollTop+=offset-this.code.clientHeight/2;
       }
       this.position.textContent=count?'L'+this.selected+' / '+count:'';
       this.previous.disabled=start===0;
       this.next.disabled=start+page_size>=count;
-      this.edit.disabled=!count;
+      this.open.disabled=!count;
+      this.edit.disabled=!count || !this.trusted || !/^(file|vscode-remote):/.test(this.source?.uri || '');
       this.breakpoint.disabled=!count || !this.trusted || !/^(file|vscode-remote):/.test(this.source?.uri || '');
       this.breakpoint.setAttribute('aria-pressed',String(this.points.has(this.selected)));
     }
@@ -99,6 +169,8 @@ globalThis.ZephyrStudioProjectSource = (() => {
       const sameRevision=sameFile && last.graphRevision===file.graphRevision && last.current===file.current && !file.issue;
       const restore=this.request && sameFile ? this.returnLine : undefined;
       this.root=message;
+      if (!sameRevision && sameFile && this.request?.shown && this.reader.buffer.visible &&
+          this.reader.source?.uri===this.request.file) return;
       if (!sameRevision) this.request=undefined;
       if (!this.request || this.reader.source?.uri===file?.uri) {
         this.reader.update(file,message.breakpoints,message.trusted);
@@ -117,6 +189,7 @@ globalThis.ZephyrStudioProjectSource = (() => {
         this.reader.update(this.root.source,this.root.breakpoints,this.root.trusted);
       }
       this.reader.locate(line);
+      return Boolean(this.reader.lines.length);
     }
     select(line,file) {
       const root=this.root_fields();
@@ -134,6 +207,7 @@ globalThis.ZephyrStudioProjectSource = (() => {
       request.shown=true;
       this.reader.update(file,message.breakpoints,message.trusted,{rootUri:request.uri,graphRevision:request.graphRevision});
       if (!refresh) this.reader.locate(message.line);
+      return !refresh;
     }
     export() {
       const fields=this.root_fields();
@@ -141,35 +215,85 @@ globalThis.ZephyrStudioProjectSource = (() => {
     }
   }
 
+  function source_status(file,t) {
+    if (!file) return '';
+    if (file.issue==='size') return t('超过 256 KiB','Exceeds 256 KiB');
+    if (file.issue) return t('输入未完成','Incomplete input')+' · L'+file.line;
+    return file.dirty ? t('未保存','Unsaved') : '';
+  }
+
   function bind(host,design,toolbar,t) {
     const send=(op,fields={})=>host.postMessage({action:'projectSource',op,...fields});
     const nav=el('nav',''), data=el('div','ps-relations'), label=el('strong',''), status=el('span','ps-status');
-    const pick=button(t('选择文件…','Choose file…'),()=>send('pick'));
+    const chooser=new ZephyrSourceWorkspace.source_chooser(t,send);
+    const pick=button(t('选择文件…','Choose file…'),()=>chooser.toggle());
+    const back=button(t('返回调用点','Back to call site'),()=>send('backDefinition'));back.hidden=true;
     const reader=new source_reader(t,send);
     const navigation=new source_navigation(reader,send);
-    const relations=ZephyrSourceRelations.mount({nav,container:data,t,onLine:(line,file)=>navigation.select(line,file),
+    const side=el('section','ps-graph',el('header','ps-heading',label,status,back,pick),chooser.root,nav,data);
+    const relations=ZephyrSourceRelations.mount({nav,container:data,t,onLine:(line,file)=>{
+      if (navigation.select(line,file)) layout.show('source',true,true);
+    },
+      onDefinition:(line,name,column)=>send('definition',{...navigation.root_fields(),line,name,column}),
       onExportClassDiagram:()=>navigation.export()});
     const view=el('div','ps-grid');
-    const side=el('section','ps-graph',el('header','ps-heading',label,status,pick),nav,data);
-    view.append(side,ZephyrProgramDesk.divider(view,t),reader.root);
+    const layout=new ZephyrSourceWorkspace.source_layout(view,side,reader,relations,t);
+    reader.onLine=(line,uri)=>relations.follow_line(line,uri,navigation.root?.source?.uri);
+    view.append(layout.controls,side,ZephyrProgramDesk.divider(view,t),reader.root);
     view.id='project-source';view.hidden=true;
     design.after(view);
-    let open=false;
+    let open=false,session,restore,last_snapshot;
+    function remember() {
+      const root=navigation.root?.source?.uri, file=reader.source?.uri;
+      if (!open || !session || restore || !root || !file) return;
+      const snapshot={key:session.key,root,file,line:reader.selected,editing:reader.buffer.visible,
+        pane:view.dataset.sourcePane,tab:nav.querySelector('[aria-pressed="true"]')?.dataset.mode};
+      const key=JSON.stringify(snapshot);
+      if (last_snapshot===key) return;
+      last_snapshot=key;
+      host.setState?.({...host.getState?.(),sourceView:snapshot});
+      send('remember',{...snapshot,token:session.token});
+    }
+    for (const event of ['click','input','keyup','pointerup']) view.addEventListener(event,remember);
+    function restore_reader() {
+      const state=restore;
+      if (!state || state.file!==reader.source?.uri) return;
+      layout.show(state.pane==='source'?'source':'graph');
+      reader.locate(state.line);
+      if (state.editing && !reader.buffer.visible && !reader.edit.disabled) reader.edit.click();
+      restore=undefined;
+      remember();
+    }
+    function restore_root(file) {
+      if (!restore) return;
+      if (restore.root!==file?.uri) {restore=undefined;return;}
+      const tab=[...nav.querySelectorAll('[data-mode]')].find(item=>item.dataset.mode===restore.tab);
+      if (tab?.getAttribute('aria-pressed')==='false') tab.click();
+      if (restore.file===file.uri) return restore_reader();
+      const header=file.graph?.class_diagram?.nodes.find(node=>node.file===restore.file &&
+        (node.line===restore.anchor || node.members?.some(member=>member.line===restore.anchor)));
+      if (header && !file.issue && file.version===file.current) {
+        if (!navigation.request) navigation.select(restore.anchor,header.file);
+      } else restore=undefined;
+    }
     const modes=el('div','ps-modes');
     modes.setAttribute('role','group');modes.setAttribute('aria-label',t('工作模式','Studio mode'));
     const graph=button(t('设计图','Design'),()=>switch_view(false)),source=button(t('工程源码','Project source'),()=>switch_view(true));
     graph.dataset.studioMode='design';source.dataset.studioMode='source';
     modes.append(graph,source);toolbar.prepend(modes);
-    function switch_view(visible) {
+    function switch_view(visible,notify=true) {
       if (visible===open) return;
       open=visible; design.hidden=open;view.hidden=!open;
       if (!open) {
+        restore=last_snapshot=undefined;
+        host.setState?.({...host.getState?.(),sourceView:undefined});
+        chooser.root.hidden=true;layout.show('graph');
         navigation.reset();
         reader.update(undefined,[],false);
         relations.update({current:0});
         label.textContent='';label.title='';status.textContent='';
       }
-      reflect();send(open?'enter':'leave');
+      reflect();if (notify) send(open?'enter':'leave');
     }
     function reflect() {
       graph.setAttribute('aria-pressed',String(!open));source.setAttribute('aria-pressed',String(open));
@@ -177,17 +301,33 @@ globalThis.ZephyrStudioProjectSource = (() => {
       if (file_menu) file_menu.hidden=open;
     }
     function receive({data:message}) {
+      if (message?.type==='projectViewSession') {session=message;return;}
+      if (message?.type==='openProjectSource') {restore=message.view;switch_view(true,false);}
+      if (message?.type==='projectBuffer') return reader.receive_buffer(message);
       if (!open) return;
-      if (message?.type==='projectHeader') return navigation.show_header(message);
+      if (message?.type==='projectChoices') return chooser.show_files(message);
+      if (message?.type==='projectDefinitions') {layout.show('graph');chooser.show_definitions(message);return;}
+      if (message?.type==='projectLocation' && message.uri===navigation.root?.source?.uri) {
+        navigation.select(message.line,message.uri);layout.show('source',true,true);
+        if (message.edit && !reader.buffer.visible && !reader.edit.disabled) reader.edit.click();
+        remember();
+        return;
+      }
+      if (message?.type==='projectHeader') {
+        if (navigation.show_header(message)) layout.show('source',true,true);
+        restore_reader();remember();
+        return;
+      }
       if (message?.type!=='projectSource') return;
       const file=message.source;
+      back.hidden=!message.canReturn;
       label.textContent=file?.name || t('选择 C 源文件或头文件','Choose a C source or header file');
       label.title=file?.displayPath || '';
-      status.textContent=file ? file.issue==='size' ? t('超过 256 KiB','Exceeds 256 KiB') :
-        file.issue ? t('输入未完成','Incomplete input')+' · L'+file.line :
-        file.dirty?t('未保存','Unsaved'):'' : '';
+      status.textContent=source_status(file,t);
       navigation.update(message);
       relations.update(file || {current:0});
+      reader.follow_cursor(file);
+      restore_root(file);remember();
     }
     reflect();
     window.addEventListener('message',receive);
