@@ -2,7 +2,8 @@
 
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {studio_source_buffers,changed_range}=require('../extension/studioSourceBuffer');
+const {studio_source_buffers,changed_range,editor_selection,show_source_selection}=require('../extension/studioSourceBuffer');
+const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
 function fixture() {
   const messages=[], operations=[];
@@ -71,3 +72,72 @@ test('two studios cannot write the same pending document version concurrently',a
   await finish();await first;
   assert.equal(doc.text,'int first;');
 });
+
+test('native editor selection retains direction and clamps positions to the current document',async()=>{
+  class Selection {
+    constructor(anchor,active) {Object.assign(this,{anchor,active});}
+    get isReversed() {return this.anchor.line>this.active.line;}
+  }
+  class Position {constructor(line,character) {this.line=line;this.character=character;}}
+  const api={Selection,Position};
+  const doc={validatePosition:({line,character})=>new Position(Math.min(2,line),Math.min(5,character))};
+  const backward={anchor:{line:7,character:2},active:{line:0,character:11}};
+  assert.deepEqual(editor_selection(api,doc,backward),new Selection(new Position(2,2),new Position(0,5)));
+  assert.equal(editor_selection(api,doc,{...backward,anchor:{line:1,character:-1}}),undefined);
+  assert.equal(editor_selection(api,doc),undefined);
+  let options;
+  const native={};
+  api.window={async showTextDocument(doc,args) {options=args;return native;}};
+  await show_source_selection(api,doc,-2,undefined,backward);
+  assert.equal(native.selection,options.selection);
+  assert.deepEqual(native.selection,new Selection(new Position(2,2),new Position(0,5)));
+});
+
+test('source editor restores the selection and scroll, and rebinds a reopened file without losing queued edits',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','sourceBuffer'],body:'<main></main>',exercise:async function(){
+    const messages=[],check=(ok,why)=>{if (!ok) throw Error(why);};
+    let cursor_line;
+    const buffer=new ZephyrSourceBuffer((cn,en)=>en,(op,fields)=>messages.push({...fields,op}),line=>cursor_line=line,()=>{});
+    const {input}=buffer;
+    Object.assign(input.style,{height:'60px',width:'180px',lineHeight:'18px'});
+    document.querySelector('main').append(buffer.element,buffer.footer);
+    const a={uri:'file:///app/main.cpp',text:('/* 😀 */ '+'x'.repeat(100)+'\n').repeat(160),current:7};
+    const b={uri:'file:///app/helper.cpp',text:'int other;',current:2};
+    const ack=(source,more={})=>buffer.receive({uri:source.uri,request:messages.at(-1).request,
+      text:source.text,version:source.current,dirty:false,...more});
+    buffer.show(a,true);buffer.toggle(a,{},1);ack(a);
+    const anchor=a.text.indexOf('\n')+4;
+    input.setSelectionRange(3,anchor,'backward');input.scrollTop=420;input.scrollLeft=90;
+    const view={top:input.scrollTop,left:input.scrollLeft};
+    check(view.top>0 && view.left>0,'scrollable C++ fixture');
+    buffer.show(b,true);buffer.toggle(b,{},1);ack(b);buffer.show(undefined,true);buffer.show(a,true);
+    check(input.scrollTop===view.top && input.scrollLeft===view.left,'restored both scroll axes after hidden input');
+    check(input.selectionStart===3 && input.selectionEnd===anchor && input.selectionDirection==='backward','restored backwards selection');
+    const range=buffer.document_selection();
+    check(range.anchor.line===1 && range.anchor.character===3 && range.active.line===0 && range.active.character===3,'UTF-16 positions');
+    input.setSelectionRange(3,anchor,'forward');buffer.report_line();
+    check(cursor_line===2,'cursor line follows the active end');
+    input.value='int unsent;';input.dispatchEvent(new Event('input'));
+    const old=messages.at(-1);
+    buffer.show(b,true);
+    buffer.receive({uri:a.uri,issue:'unavailable',text:a.text,version:a.current});
+    buffer.show({...a,current:1,text:'int reopened;'},true);
+    check(messages.at(-1).op==='bufferEnter','reopening explicitly binds the new document');
+    ack(a,{version:1,text:'int reopened;'});
+    buffer.receive({uri:a.uri,request:old.request,text:'old callback',version:8});
+    check(input.value==='int unsent;' && buffer.file.version===1 && !buffer.retry.hidden,'retained edits on the new version');
+    buffer.retry.click();
+    check(messages.at(-1).text==='int unsent;' && messages.at(-1).version===1,'retry targets new working copy');
+    ack(a,{text:'int unsent;',version:2,dirty:true});
+    buffer.receive({uri:a.uri,issue:'unavailable',text:'int unsent;',version:2});
+    buffer.show(undefined,true);
+    buffer.receive({uri:a.uri,text:'int disk;',version:2});
+    buffer.show({...a,text:'int disk;',current:2},true);
+    ack(a,{version:2,text:'int disk;'});
+    check(input.value==='int disk;' && !buffer.file.issue,'reopening a clean buffer adopts disk state');
+    input.value='int mine;';input.dispatchEvent(new Event('input'));
+    buffer.receive({uri:a.uri,text:'int latest;',version:4,dirty:true});
+    ack(a,{version:3,text:'int earlier;',issue:'conflict'});
+    buffer.discard.click();
+    check(input.value==='int latest;' && buffer.file.version===4,'use current host text after out-of-order conflict');
+  }}));

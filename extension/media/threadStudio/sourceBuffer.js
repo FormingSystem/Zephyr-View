@@ -28,19 +28,24 @@ globalThis.ZephyrSourceBuffer=class source_buffer {
 
   get visible() {return Boolean(this.file?.editing);}
 
-  show(source,trusted) {
-    if (source?.uri!==this.uri) {
-      if (this.visible) this.file.selection=this.selection();
+  remember_position() {
+    if (this.visible && this.input.clientHeight) this.file.selection=this.selection();
+  }
+
+  show(source,trusted,context) {
+    const changed=source?.uri!==this.uri;
+    if (changed) {
+      this.remember_position();
       this.uri=source?.uri;
       this.file=this.files.get(this.uri);
-      if (this.file) {
-        this.input.value=this.file.value;
-        this.restore(this.file.selection);
-      }
+      if (this.file) this.input.value=this.file.value;
     }
     this.trusted=trusted;
     if (this.file) this.file.trusted=trusted;
     this.draw();
+    if (changed && this.visible) this.restore(this.file.selection);
+    if (trusted && this.visible && !this.file.pending && this.file.issue==='unavailable')
+      this.request(this.file,'bufferEnter',context);
   }
 
   toggle(source,context,line,column) {
@@ -95,25 +100,37 @@ globalThis.ZephyrSourceBuffer=class source_buffer {
     const file=this.files.get(message.uri);
     if (!file) return;
     if (message.request!==undefined && message.request!==file.pending?.request) return;
+    if (file.issue==='unavailable' && message.request===undefined && !message.issue && !file.pending) return;
     if (message.request===undefined && file.pending && message.issue!=='unavailable') {
       if (!file.observed || file.observed.version<=message.version) file.observed=message;
       return;
     }
     const pending=message.request===undefined ? undefined : file.pending;
     if (pending || message.issue==='unavailable') file.pending=undefined;
-    const next=typeof message.text==='string' ? message.text.replace(/\r\n?/g,'\n') : undefined;
-    if (next!==undefined && message.version>=file.version) {
-      const edited=file.value!==file.base;
-      if (!edited && !file.issue && pending?.op!=='bufferChange') this.replace_value(file,next);
-      else if (pending?.op!=='bufferChange' && next!==file.base && next!==file.value) file.issue='conflict';
-      file.version=message.version;file.base=next;file.dirty=message.dirty;
-    }
+    this.accept_snapshot(file,message,pending?.op);
     if (message.issue) {file.issue=message.issue;file.save_requested=false;}
     const observed=file.observed;
     file.observed=undefined;
-    if (!message.issue && observed?.version>file.version) return this.receive(observed);
+    if (message.issue!=='unavailable' && observed?.version>file.version) return this.receive(observed);
     this.flush(file);
     if (file===this.file) this.refresh();
+  }
+
+  accept_snapshot(file,message,operation) {
+    if (typeof message.text!=='string' || !Number.isSafeInteger(message.version)) return;
+    // Versions restart when VS Code reopens a closed TextDocument.
+    const reopened=operation==='bufferEnter' && file.issue==='unavailable' && !message.issue;
+    if (!reopened && message.version<file.version) return;
+    const next=message.text.replace(/\r\n?/g,'\n');
+    const edited=file.value!==file.base;
+    if (reopened) {
+      file.issue=edited && file.value!==next ? 'conflict' : undefined;
+      if (!file.issue) this.replace_value(file,next);
+    } else if (operation!=='bufferChange') {
+      if (!edited && !file.issue) this.replace_value(file,next);
+      else if (next!==file.base && next!==file.value) file.issue='conflict';
+    }
+    file.version=message.version;file.base=next;file.dirty=message.dirty;
   }
 
   replace_value(file,text) {
@@ -124,16 +141,31 @@ globalThis.ZephyrSourceBuffer=class source_buffer {
     this.restore(selection);
   }
 
-  selection() {
-    const {selectionStart:start,selectionEnd:end,selectionDirection:direction,scrollTop,scrollLeft}=this.input;
+  selection() {return source_buffer.selection(this.input);}
+  restore(selection) {source_buffer.restore(this.input,selection);}
+  document_selection() {return source_buffer.document_selection(this.input);}
+
+  static selection(input) {
+    const {selectionStart:start,selectionEnd:end,selectionDirection:direction,scrollTop,scrollLeft}=input;
     return {start,end,direction,scrollTop,scrollLeft};
   }
 
-  restore(selection) {
+  static restore(input,selection) {
     if (!selection) return;
     const {start,end,direction,scrollTop,scrollLeft}=selection;
-    this.input.setSelectionRange(start,end,direction);
-    this.input.scrollTop=scrollTop;this.input.scrollLeft=scrollLeft;
+    input.setSelectionRange(start,end,direction);
+    input.scrollTop=scrollTop;input.scrollLeft=scrollLeft;
+  }
+
+  /** VS Code positions count UTF-16 code units within an LF-normalized textarea. */
+  static document_selection(input) {
+    const position=offset=>{
+      const lines=input.value.slice(0,offset).split('\n');
+      return {line:lines.length-1,character:lines.at(-1).length};
+    };
+    const start=position(input.selectionStart);
+    const end=input.selectionEnd===input.selectionStart?start:position(input.selectionEnd);
+    return input.selectionDirection==='backward'?{anchor:end,active:start}:{anchor:start,active:end};
   }
 
   resolve(keep_local) {
@@ -161,7 +193,8 @@ globalThis.ZephyrSourceBuffer=class source_buffer {
 
   report_line(user=false) {
     if (!this.visible) return;
-    const line=this.input.value.slice(0,this.input.selectionStart).split('\n').length;
+    const end=this.input.selectionDirection==='backward'?this.input.selectionStart:this.input.selectionEnd;
+    const line=this.input.value.slice(0,end).split('\n').length;
     this.on_line(line,this.input.value.split('\n').length,user);
   }
 

@@ -3,6 +3,22 @@
 const {max_bytes}=require('./liveSourceGraph');
 const writing_documents=new WeakSet();
 
+/** Map a studio selection onto the current document before opening its native editor. */
+function editor_selection(api,doc,selection) {
+  const valid=position=>position && ['line','character'].every(key=>Number.isSafeInteger(position[key]) && position[key]>=0);
+  if (!valid(selection?.anchor) || !valid(selection.active)) return;
+  const position=({line,character})=>doc.validatePosition(new api.Position(line,character));
+  return new api.Selection(position(selection.anchor),position(selection.active));
+}
+
+/** showTextDocument receives a Range; restore the active end of a backwards selection afterward. */
+async function show_source_selection(api,doc,view_column,fallback,selection) {
+  const exact=editor_selection(api,doc,selection);
+  const editor=await api.window.showTextDocument(doc,{viewColumn:view_column,preview:false,selection:exact??fallback});
+  if (exact?.isReversed && editor) editor.selection=exact;
+  return editor;
+}
+
 /** Replace only the changed UTF-16 range, so native Undo and editor selections remain useful. */
 function changed_range(before,after) {
   let start=0, old_end=before.length, new_end=after.length;
@@ -70,4 +86,4 @@ class studio_source_buffers {
   }
 }
 
-module.exports={studio_source_buffers,changed_range};
+module.exports={studio_source_buffers,changed_range,editor_selection,show_source_selection};
