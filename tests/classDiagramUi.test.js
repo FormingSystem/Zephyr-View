@@ -14,7 +14,14 @@ async function check_header_navigation(check,t) {
   document.body.append(fixture);fixture.append(toolbar,design);
   const messages=[], q=selector=>fixture.querySelector(selector);
   const deliver=data=>window.dispatchEvent(new MessageEvent('message',{data}));
-  ZephyrStudioToolbar.mount(toolbar,t,action=>messages.push({action}));
+  const debugger_ui=ZephyrStudioToolbar.mount(toolbar,t,(action,fields)=>messages.push({action,...fields}));
+  debugger_ui.trust(true);
+  debugger_ui.update({active:true,paused:true,token:'stop5',thread:{id:7,name:'sensor'},threads:[{id:7,name:'sensor'}],
+    frames:[{id:3,name:'capture',path:'sensor.cpp',line:14}]});
+  const stack=q('.studio-stack');stack.open=true;
+  q('[data-frame="3"]').click();
+  check(!stack.open && messages.at(-1).op==='frame' && messages.at(-1).threadId===7,'select the actual paused thread and frame');
+  debugger_ui.update({active:true,phase:'running'});check(stack.hidden,'hide stack after resume');
   ZephyrStudioProjectSource.bind({postMessage:message=>messages.push(message)},design,toolbar,t);
   function open_modeling() {
     const item=q('[data-command="umlModeling"]'), menu=item.closest('details');

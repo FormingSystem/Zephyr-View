@@ -282,6 +282,11 @@ class DebugTarget {
   async launchWorkspace(id, displayedFolder) {
     const folder = this.folder();
     if (!folder || folder.uri.toString() !== displayedFolder) return;
+    return this.launch_profile_id(folder,id);
+  }
+
+  async launch_profile_id(folder,id) {
+    if (!vscode.workspace.workspaceFolders?.some(root=>root.uri.toString()===folder.uri.toString())) return;
     const choices = launchOptions(folder);
     if (!choices.length && !id) return vscode.commands.executeCommand('workbench.action.debug.configure');
     const selected = choices.find(choice => choice.id === id) || (!id && choices.length === 1 && choices[0]);

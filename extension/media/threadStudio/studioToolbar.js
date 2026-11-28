@@ -17,10 +17,47 @@ globalThis.ZephyrStudioToolbar = (() => {
     return details;
   }
 
+  class runtime_stack_view {
+    constructor(t,send) {
+      this.t=t;this.send=send;
+      this.panel=el('div','studio-stack-content');
+      this.root=el('details','studio-stack',el('summary','',t('调用栈','Call stack')),this.panel);
+      this.root.addEventListener('keydown',event=>{
+        if (event.key==='Escape') {this.root.open=false;this.root.firstChild.focus();}
+      });
+    }
+    update(state,trusted) {
+      const {t,panel}=this;
+      this.root.hidden=!state.paused;
+      if (!state.paused) this.root.open=false;
+      panel.replaceChildren();
+      const threads=state.threads || [];
+      if (threads.length>1) panel.append(select(t('已暂停线程','Stopped thread'),threads.map(({id,name})=>[id,name]),
+        state.thread?.id,id=>this.send('thread',Number(id))));
+      else if (state.thread) panel.append(el('strong','',state.thread.name));
+      const list=el('ol','studio-stack-frames');
+      for (const [index,frame] of (state.frames || []).entries()) {
+        const item=button('',()=>{
+          this.root.open=false;this.root.firstChild.focus();this.send('frame',frame.id,state.thread.id);
+        });
+        item.dataset.frame=String(frame.id);
+        const file=frame.path?.split(/[\\/]/).pop() || frame.sourceName;
+        item.append(el('b','',frame.name),el('small','',file ? file+':'+frame.line : t('无源码位置','No source location')));
+        item.title=frame.path || frame.name;
+        item.disabled=!trusted || !Number.isSafeInteger(frame.id) || !(frame.path || frame.sourceReference>0) || !(frame.line>0);
+        list.append(el('li','',el('span','studio-frame-index','#'+index),item));
+      }
+      if (list.children.length) panel.append(list);
+      if (state.hasMore && !state.loadingStack) panel.append(button(t('更多栈帧','More frames'),()=>this.send('moreFrames',undefined,state.thread.id)));
+      if (state.stackError || state.loadingStack || !list.children.length)
+        panel.append(el('small','',state.stackError || (state.loadingStack ? t('读取调用栈…','Reading stack…') : t('没有可用栈帧','No frames available'))));
+    }
+  }
+
   class DebugControls {
     constructor(t,send) {
       this.t=t;this.send=send;this.state={};this.trusted=false;
-      this.start=button(t('启动调试','Start debugging'),()=>this.dispatch('start'),'studio-debug-start');
+      this.start=button(t('启动调试','Start debugging'),()=>this.dispatch('start',this.profile),'studio-debug-start');
       this.start.dataset.command='debug';
       const labels={continue:t('继续','Continue'),pause:t('暂停','Pause'),next:t('逐过程','Step over'),
         stepIn:t('步入','Step into'),stepOut:t('跳出','Step out'),frame:t('定位栈帧','Reveal stack frame'),stop:t('停止','Stop')};
@@ -32,15 +69,17 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.sessionSlot=el('span','studio-sessions');this.label=el('span','studio-debug-state');
       this.label.setAttribute('role','status');
       this.more=menu(t('单步','Stepping'),[this.buttons.next,this.buttons.stepIn,this.buttons.stepOut,this.buttons.frame]);
-      this.root=el('div','studio-debug',this.sessionSlot,this.label,this.start,this.buttons.continue,this.buttons.pause,this.more,this.buttons.stop);
+      this.stack=new runtime_stack_view(t,(...args)=>this.dispatch(...args));
+      this.root=el('div','studio-debug',this.sessionSlot,this.label,this.start,this.buttons.continue,this.buttons.pause,this.more,this.stack.root,this.buttons.stop);
       this.update({});
     }
-    dispatch(op,id) {
-      if(this.trusted) this.send('debug',{op,token:this.state.token,id});
+    dispatch(op,id,threadId) {
+      if(this.trusted) this.send('debug',{op,token:this.state.token,id,threadId});
     }
     trust(value){if(this.trusted!==value){this.trusted=value;this.update(this.state);}}
     update(state){
       this.state=state;
+      this.stack.update(state,this.trusted);
       const active=Boolean(state.active),stopped=Boolean(state.paused || state.phase==='stopped');
       this.start.hidden=active;this.start.disabled=!this.trusted;
       this.start.title=this.trusted?this.t('启动工程调试配置','Start a project debug configuration'):this.t('请先信任工作区','Trust the workspace to debug');
@@ -53,8 +92,16 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.more.hidden=!active || !stopped;
       this.buttons.frame.disabled=!this.trusted || !state.frame;
       this.sessionSlot.replaceChildren();
+      if (!active) this.show_profiles(state.profiles);
       if(active && state.sessions?.length>1) this.sessionSlot.append(select(this.t('调试会话','Debug session'),
         state.sessions.map(s=>[s.id,s.name]),state.sessionId,id=>this.dispatch('session',id)));
+    }
+    show_profiles(profiles) {
+      const choices=profiles?.choices || [];
+      this.profile=choices.find(choice=>choice.id===this.profile)?.id || profiles?.selected || choices[0]?.id;
+      if (choices.length>1) this.sessionSlot.append(select(this.t('调试配置','Debug configuration'),
+        choices.map(choice=>[choice.id,choice.label]),this.profile,id=>{this.profile=id;this.start.title=id;}));
+      if (this.profile) this.start.title=this.profile;
     }
   }
 

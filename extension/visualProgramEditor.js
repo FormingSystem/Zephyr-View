@@ -164,7 +164,8 @@ class VisualProgramEditor {
     const folder = workspace.getWorkspaceFolder(document.uri.scheme==='untitled' ? Uri.file(document.uri.fsPath) : document.uri);
     const project_sources = new studio_project_sources(panel,document,this.target,this.sourceSessions);
     const debug = this.runtime && new ProgramDebugControls({runtime:this.runtime,folder,
-      launch:selected => this.target.launch(selected),showFrame:open_debug_frame,
+      launch:(scope,id)=>this.target.launch_profile_id(scope,id),profiles:scope=>this.target.launch_profile(scope),
+      showFrame:(frame,scope,current,session)=>open_debug_frame(frame,scope,project_sources,current,session),
       report:notice,isVisible:() => panel.visible,send:data => { if (panel.visible) void send(data); }});
     const visibility = panel.onDidChangeViewState(() => { if (panel.visible) debug?.refresh(); });
     let queue = Promise.resolve();
@@ -339,11 +340,16 @@ class VisualProgramEditor {
   }
 }
 
-async function open_debug_frame(frame,folder) {
-  if (!frame.path || !Number.isSafeInteger(frame.line) || frame.line<1) return;
-  const file = path.resolve(folder.uri.fsPath,frame.path);
-  const uri = folder.uri.with({path:Uri.file(file).path});
+async function open_debug_frame(frame,folder,project_sources,current,session) {
+  if (!Number.isSafeInteger(frame.line) || frame.line<1) return;
+  const uri = frame.sourceReference>0 ?
+    vscode.debug.asDebugSourceUri({name:frame.sourceName,path:frame.path,sourceReference:frame.sourceReference},session) :
+    folder.uri.scheme==='file' ? Uri.file(path.resolve(folder.uri.fsPath,frame.path)) :
+      folder.uri.with({path:path.posix.resolve(folder.uri.path,frame.path)});
+  const ticket=project_sources.request;
   const doc = await workspace.openTextDocument(uri);
+  if (!current() || ticket!==project_sources.request || project_sources.disposed) return;
+  if (await project_sources.reveal_document(doc,frame.line)) return;
   const range = doc.lineAt(Math.min(frame.line,doc.lineCount)-1).range;
   return window.showTextDocument(doc,{viewColumn:vscode.ViewColumn.Beside,selection:range,preview:true});
 }
