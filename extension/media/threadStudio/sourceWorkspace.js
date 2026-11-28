@@ -31,47 +31,42 @@ globalThis.ZephyrSourceWorkspace=(()=>{
 
   class source_chooser {
     constructor(t,send) {
-      this.send=send;this.t=t;this.files=[];this.request=0;
-      this.search=el('input','');this.search.type='search';
-      this.search.placeholder=t('搜索工程源码','Search project files');
-      this.search.setAttribute('aria-label',this.search.placeholder);
-      this.list=el('div','ps-file-list');this.list.setAttribute('aria-live','polite');
-      this.search.addEventListener('input',()=>this.update(this.files));
+      this.send=send;this.t=t;this.request=0;
+      this.results=new ZephyrResultList(t,t('搜索工程源码','Search project files'),file=>this.pick(file));
       this.browse=button(t('浏览…','Browse…'),()=>send('browse'));
-      this.root=el('section','ps-chooser',el('div','ps-heading',this.search,this.browse),this.list);
+      this.results.items.classList.add('ps-file-list');
+      this.root=el('section','ps-chooser',el('div','ps-heading',this.results.search,this.browse),this.results.items,this.results.footer);
       this.root.hidden=true;
     }
     toggle() {
-      ++this.request;
+      const session=++this.request;
       this.definitions=undefined;this.browse.hidden=false;
       this.root.hidden=!this.root.hidden;
       if (this.root.hidden) return;
-      this.search.value='';this.list.replaceChildren();this.send('list',{request:this.request});this.search.focus();
+      this.results.search.value='';
+      this.results.remote(offset=>this.send('list',{session,request:++this.request,offset,query:this.results.search.value}));
+      this.results.search.focus();
     }
     show_definitions(message) {
       ++this.request;
       this.definitions=message;this.root.hidden=false;this.browse.hidden=true;
-      this.search.value='';
-      this.update(message.files);
+      this.results.search.value='';this.results.set(message.files);
+      if (!message.files.length) this.results.count.textContent=this.t('语言服务尚未定位到定义。请检查 C/C++ 索引及工程的编译配置。',
+        'No definition returned. Check the C/C++ index and project build configuration.');
     }
     show_files(message) {
-      if (this.request===message.request && !this.definitions && !this.root.hidden) this.update(message.files);
+      if (this.request!==message.request || this.definitions || this.root.hidden) return;
+      if (message.error) {
+        this.results.more.disabled=false;
+        this.results.count.textContent=this.t('文件列表读取失败。请重新打开列表或浏览文件。','Could not read the file list. Reopen the list or browse for a file.');
+        return;
+      }
+      this.results.page(message.files,message.offset,message.total);
     }
-    update(files) {
-      this.files=files;
-      const query=this.search.value.trim().toLowerCase();
-      const matches=files.filter(file=>file.label.toLowerCase().includes(query));
-      const page=matches.slice(0,80);
-      this.list.replaceChildren(...page.map(({label,uri})=>button(label,()=>{
-        this.root.hidden=true;
-        if (this.definitions) this.send('chooseDefinition',{id:this.definitions.id,index:uri});
-        else this.send('pick',{uri});
-      })));
-      if (matches.length>page.length) this.list.append(ThreadStudioUI.el('small','',
-        this.t('显示前 80 项，可继续输入以缩小范围。','Showing the first 80. Type to narrow the list.')));
-      if (!matches.length) this.list.textContent=this.definitions && !files.length ?
-        this.t('语言服务尚未定位到定义。请检查 C/C++ 索引及工程的编译配置。','No definition returned. Check the C/C++ index and project build configuration.') :
-        this.t('未找到匹配文件','No matching files');
+    pick(file) {
+      this.root.hidden=true;
+      if (this.definitions) this.send('chooseDefinition',{id:this.definitions.id,index:file.uri});
+      else this.send('pick',{uri:file.uri});
     }
   }
   return {source_layout,source_chooser};

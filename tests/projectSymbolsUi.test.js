@@ -31,10 +31,16 @@ function exercise() {
   check(source.hidden,'opt-in source tools');
   view.open();check(last().op==='listFiles','ask for user workspace C and C++ files');
   const files_query=last();
-  reply('files',{files:[file,...Array.from({length:68},(_,i)=>({id:i+1,path:'src/gpio'+i+'.c'}))]});
+  const all_files=[file,...Array.from({length:68},(_,i)=>({id:i+1,path:'src/gpio'+i+'.c'}))];
+  const page=(files,total,offset=0)=>reply('files',{files,total,offset});
+  page(all_files.slice(0,32),all_files.length);
   check(files.querySelectorAll('li').length===32,'bounded source listing');
-  by_text(files,'Show more').click();check(files.querySelectorAll('li').length===64,'file pagination');
-  put(files.querySelector('input'),'fmh');check(files.querySelectorAll('li').length===1,'fuzzy file search');
+  by_text(files,'Show more').click();
+  check(last().session===files_query.session && last().offset===32,'continue the same catalog');
+  page(all_files.slice(32,64),all_files.length,32);check(files.querySelectorAll('li').length===64,'file pagination');
+  put(files.querySelector('input'),'fmh');
+  check(last().offset===0 && last().query==='fmh','search the entire catalog');
+  page([file],1);check(files.querySelectorAll('li').length===1,'fuzzy file search');
   files.querySelector('li button').click();check(last().id===0 && last().op==='openFile','selected actual indexed file');
   index();check(browser.querySelectorAll('li').length===4 && !browser.hidden,'show file symbols');
   put(label('Symbol kind'),'static');put(label('Search symbols in file'),'rcst');
@@ -73,8 +79,8 @@ function exercise() {
   reply('index',{status:'outside'});
   check(source.querySelector('output[role=status]').textContent.includes('in this project'),'picker explains project boundary');
   view.close();view.open_files();check(last().op==='listProjectFiles','direct picker searches project sources and configuration');
-  reply('files',{files:[{id:77,path:'drivers/common/board.hpp'}]});
-  put(files.querySelector('input'),'dcbh');files.querySelector('li button').click();
+  put(files.querySelector('input'),'dcbh');
+  page([{id:77,path:'drivers/common/board.hpp'}],1);files.querySelector('li button').click();
   check(last().op==='openSource' && last().id===77,'direct project picker opens the selected source');
   reply('opened');check(source.hidden,'successful direct selection returns to the editable file');
   view.open_files();by_text(source,'Browse…').click();check(last().op==='browseSource','direct native file picker');
@@ -108,5 +114,31 @@ async function verify_forms(forms) {
 }
 
 test('the source panel browses project symbols and preserves enum, struct and alias drafts through failed edits',
-  browser_required,t=>exercise_webview(t,{exercise,verify:verify_forms,scripts:['ui','sourceTypeForm','projectSymbols'],
+  browser_required,t=>exercise_webview(t,{exercise,verify:verify_forms,scripts:['ui','sourceTypeForm','resultList','projectSymbols'],
     styles:['programView','projectSymbols'],body:'<main style="max-width:30rem"></main>'}));
+
+test('the project source graph reaches the final file and keeps the system picker and definition locations',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','resultList','sourceWorkspace'],styles:['studioProjectSource','projectSymbols'],exercise:()=>{
+    const check=(value,why)=>{if(!value) throw Error(why);};
+    const calls=[],last=()=>calls.at(-1);
+    const picker=new ZephyrSourceWorkspace.source_chooser((_,en)=>en,(op,fields)=>calls.push({op,...fields}));
+    document.body.append(picker.root);picker.toggle();
+    const files=Array.from({length:99},(_,i)=>({label:'project/driver'+i+'.hpp',uri:'file:///'+i}));
+    const reply=(items=files,request=last().request,offset=last().offset)=>picker.show_files({request,
+      files:items.slice(offset,offset+32),offset,total:items.length});
+    const {more,items,search}=picker.results;
+    reply();
+    while (!more.hidden) {more.click();reply();}
+    check(items.children.length===99 && document.activeElement.textContent==='project/driver96.hpp','final page reached with focus');
+    items.lastChild.querySelector('button').click();
+    check(last().op==='pick' && last().uri===files.at(-1).uri,'last source can be opened');
+    picker.toggle();
+    const stale=last().request;search.value='dr99';search.dispatchEvent(new Event('input'));
+    reply(files,stale,0);check(!items.children.length,'outdated page ignored');
+    reply([files.at(-1)]);check(last().query==='dr99' && items.children.length===1,'query addresses the full catalog');
+    picker.browse.click();check(last().op==='browse','system dialog is still available');
+    picker.show_definitions({id:17,files});
+    while (!more.hidden) more.click();
+    items.lastChild.querySelector('button').click();
+    check(last().op==='chooseDefinition' && last().id===17 && last().index===files.at(-1).uri,'all definition locations reachable');
+  }}));

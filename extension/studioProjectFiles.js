@@ -35,10 +35,11 @@ class studio_project_files {
     if (kind==='project' ? !binary_suffixes.has(extension) : source_suffixes.includes(extension)) return root;
   }
 
-  async list(kind='source') {
-    const {workspace,RelativePattern}=this.api, scope=this.scope();
+  async list(kind='source',scope=this.scope()) {
+    const {workspace,RelativePattern}=this.api;
     const pattern=kind==='project'?'**/*':source_pattern;
-    const groups=await Promise.all(scope.roots.map(root=>workspace.findFiles(new RelativePattern(root,pattern),excluded)));
+    // VS Code applies a provider default limit when maxResults is omitted. Page the full index in the host.
+    const groups=await Promise.all(scope.roots.map(root=>workspace.findFiles(new RelativePattern(root,pattern),excluded,Number.MAX_SAFE_INTEGER)));
     const files=new Map();
     for (const group of groups) for (const uri of group) {
       if (this.root_for(uri,scope,kind)) files.set(uri.toString(),uri);

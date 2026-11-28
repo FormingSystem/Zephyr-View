@@ -2,71 +2,14 @@
 
 globalThis.ZephyrProjectSymbols=(()=>{
   const {el,button,select}=ThreadStudioUI;
-  const page_size=32;
-
-  function search_box(label,update) {
-    const search=el('input');
-    search.type='search';search.placeholder=label;search.setAttribute('aria-label',label);
-    search.addEventListener('input',update);
-    return search;
-  }
-
-  function matches(text,words) {
-    const value=text.toLowerCase();
-    return words.every(word=>{
-      let index=-1;
-      for (const char of word) {
-        index=value.indexOf(char,index+1);
-        if (index<0) return false;
-      }
-      return true;
-    });
-  }
-
-  /** Bound the DOM while keeping every filtered file or symbol reachable by mouse or keyboard. */
-  class result_list {
-    constructor(t,label,choose) {
-      this.t=t;this.choose=choose;
-      this.search=search_box(label,()=>this.filter());
-      this.items=el('ul','zv-symbol-results');
-      this.count=el('small');
-      this.more=button(t('显示更多','Show more'),()=>{
-        const first=this.shown;
-        this.append_page();
-        this.items.children[first]?.querySelector('button')?.focus();
-      });
-      this.root=el('div','zv-symbol-list',this.search,this.items,el('div','zv-symbol-footer',this.count,this.more));
-      this.set([]);
-    }
-
-    set(entries) {this.entries=entries;this.filter();}
-    filter() {
-      const query=this.search.value.trim().toLowerCase();
-      const words=query.split(/\s+/);
-      this.filtered=query?this.entries.filter(entry=>matches(entry.label+' '+(entry.detail || ''),words)):this.entries;
-      this.shown=0;this.items.replaceChildren();this.append_page();
-    }
-    append_page() {
-      const end=Math.min(this.filtered.length,this.shown+page_size);
-      while(this.shown<end) {
-        const entry=this.filtered[this.shown++];
-        const pick=button('',()=>this.choose(entry));
-        pick.append(el('span','',entry.label));
-        if (entry.detail) pick.append(el('small','',entry.detail));
-        this.items.append(el('li','',pick));
-      }
-      this.count.textContent=this.filtered.length ? this.shown+' / '+this.filtered.length : this.t('没有匹配项','No matches');
-      this.more.hidden=this.shown>=this.filtered.length;
-    }
-  }
 
   class symbols_panel {
     constructor({mount,T,onAction,onVisibility}) {
       this.onVisibility=onVisibility;
       this.t=T;this.send=onAction;this.serial=0;this.requests=new Map();
       const t=T;
-      this.files=new result_list(t,t('搜索源文件或头文件','Find a source or header file'),file=>this.select_file(file));
-      this.symbols=new result_list(t,t('搜索文件内符号','Search symbols in file'),symbol=>this.reveal(symbol));
+      this.files=new ZephyrResultList(t,t('搜索源文件或头文件','Find a source or header file'),file=>this.select_file(file));
+      this.symbols=new ZephyrResultList(t,t('搜索文件内符号','Search symbols in file'),symbol=>this.reveal(symbol));
       this.labels={type:t('类型','Types'),function:t('函数','Functions'),
         global:t('全局变量','Global variables'),static:t('文件静态变量','File-static variables')};
       this.kind=select(t('符号种类','Symbol kind'),[['all',t('全部符号','All symbols')],...Object.entries(this.labels)],'all',()=>this.filter_symbols());
@@ -139,7 +82,9 @@ globalThis.ZephyrProjectSymbols=(()=>{
       this.status.textContent=this.t('正在查找工程文件…','Finding project files…');
       const prompt=this.file_only?this.t('搜索工程文件','Search project files'):this.t('搜索源文件或头文件','Find a source or header file');
       this.files.search.placeholder=prompt;this.files.search.setAttribute('aria-label',prompt);
-      this.request('files',this.file_only?'listProjectFiles':'listFiles');
+      const session=++this.serial;
+      this.files.remote(offset=>this.request('files',this.file_only?'listProjectFiles':'listFiles',
+        {session,offset,query:this.files.search.value}));
     }
 
     show_files(picking) {
@@ -214,7 +159,7 @@ globalThis.ZephyrProjectSymbols=(()=>{
       if (message.status!=='ok') return this.report_issue(message);
       this.status.textContent='';
       if (kind==='revealed' || kind==='opened') {this.close();return;}
-      if (kind==='files') this.files.set(message.files.map(file=>({...file,label:file.path})));
+      if (kind==='files') this.files.page(message.files.map(file=>({...file,label:file.path})),message.offset,message.total);
       if (kind==='index' || kind==='created') {
         const choosing=this.picking,changed=this.file?.id!==message.file.id;
         if (changed) {this.symbols.search.value='';this.kind.value='all';}

@@ -1,6 +1,7 @@
 'use strict';
 
 const path=require('node:path');
+const {studio_file_search}=require('./studioFileSearch');
 const {source_suffixes,bounded_source_text}=require('./sourceDocument');
 const {lexical_index,provider_index}=require('./studioProgramIndex');
 const {make_insertion}=require('./studioProgramTypes');
@@ -15,19 +16,19 @@ class studio_program_symbols {
     this.api=api;this.host=host;this.files=new Map();this.file_ids=new Map();this.generation=0;
   }
 
-  register(uri) {
+  register(uri,path=this.api.workspace.asRelativePath(uri,false)) {
     let id=this.file_ids.get(String(uri));
     if (!id) {
       id=this.files.size+1;this.files.set(id,uri);this.file_ids.set(String(uri),id);
     }
-    return {id,path:this.api.workspace.asRelativePath(uri,false)};
+    return {id,path};
   }
 
-  async list(kind) {
-    const found=await this.host.catalog.list(kind);
-    const files=Array.from(found.values(),uri=>this.register(uri));
-    files.sort((a,b)=>a.path.localeCompare(b.path));
-    return {status:'ok',files};
+  async list(kind,message) {
+    const catalog=this.host.catalog;
+    if (this.search?.catalog!==catalog) this.search=new studio_file_search(catalog,uri=>this.api.workspace.asRelativePath(uri,false));
+    const page=await this.search.page(kind,message);
+    return {status:'ok',...page,files:page.files.map(({uri,path})=>this.register(uri,path))};
   }
 
   current(generation) {return !this.disposed && this.api.workspace.isTrusted && generation===this.generation;}
@@ -120,7 +121,7 @@ class studio_program_symbols {
     let answer;
     try {
       if (!this.api.workspace.isTrusted) answer={status:'restricted'};
-      else if (replies[op]==='files') answer=await this.list(op==='listProjectFiles'?'project':'source');
+      else if (replies[op]==='files') answer=await this.list(op==='listProjectFiles'?'project':'source',message);
       else if (op==='reveal') answer=await this.reveal(message);
       else if (op==='createType') answer=await this.create(message);
       else answer=await this.open(message);

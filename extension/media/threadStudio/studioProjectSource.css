@@ -13,8 +13,8 @@
 .ps-reader .ps-location {margin-inline-end:auto;}
 .ps-graph .ps-heading button:first-of-type {margin-inline-start:auto;}
 .ps-reader .ps-heading button[hidden] {display:none;}
-.ps-grid :is(.ps-heading,.ps-pager) button {font:inherit;color:inherit;background:transparent;border:1px solid var(--rule);border-radius:4px;padding:.25em .65em;cursor:pointer;}
-.ps-grid :is(.ps-heading,.ps-pager) button:hover:enabled {background:var(--vscode-toolbar-hoverBackground);}
+.ps-grid :is(.ps-heading,.ps-pager,.zv-symbol-footer) button {font:inherit;color:inherit;background:transparent;border:1px solid var(--rule);border-radius:4px;padding:.25em .65em;cursor:pointer;}
+.ps-grid :is(.ps-heading,.ps-pager,.zv-symbol-footer) button:hover:enabled {background:var(--vscode-toolbar-hoverBackground);}
 .ps-grid button:disabled {opacity:.48;cursor:default;}
 .ps-grid :focus-visible {outline:1px solid var(--vscode-focusBorder);outline-offset:-1px;}
 .ps-graph nav {padding:.5em .8em;}
@@ -68,6 +68,8 @@
 body:has(#project-source:not([hidden])){height:100dvh;min-height:0;}
 .ps-chooser{border-bottom:1px solid var(--rule);}
 .ps-chooser input{flex:1;min-width:0;background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--rule);padding:.35em;}
+.ps-chooser .zv-symbol-footer{padding:.2em .65em;}
+.ps-chooser .zv-symbol-footer [hidden]{display:none;}
 .ps-file-list{display:grid;max-height:24dvh;overflow:auto;}
 .ps-file-list button{text-align:start;overflow-wrap:anywhere;}
 .ps-file-list button:hover{background:var(--vscode-list-hoverBackground);}

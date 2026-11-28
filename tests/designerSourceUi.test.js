@@ -88,7 +88,7 @@ async function exercise(attached) {
   open_symbols.click();
   const symbol_reply=(kind,fields)=>post({type:'programSymbols',kind,status:'ok',request:last().request,...fields});
   const writing={id:1,path:'src/main.c',version:8,language:'c'};
-  symbol_reply('files',{files:[writing]});
+  symbol_reply('files',{files:[writing],offset:0,total:1});
   q('.zv-symbol-results li button').click();
   symbol_reply('index',{file:writing,source:'lexical',symbols:[{id:1,kind:'type',name:'sample_t',line:120,column:0}]});
   q('.zv-symbol-browser li button').click();
@@ -115,7 +115,7 @@ for (const [name,attached] of [['generated drafts',false],['project working copi
   test('the designer edits '+name+' beside its diagram and resolves conflicting changes',browser_required,t=>
     exercise_webview(t,{exercise,input:attached,scripts:['model','programModel','ui','programFlow','programAuthoring','programReview','programDiagrams',
       'programCanvas','programTypeEditor','programInspector','sourceSyntax','programDesk','programView','programTrace','programPlayback','studioToolbar',
-      'sourceBuffer','designerSource','sourceTypeForm','projectSymbols','programEditor'],
+      'sourceBuffer','designerSource','sourceTypeForm','resultList','projectSymbols','programEditor'],
     styles:['programView','programTypeEditor','programEditor','studioProjectSource','projectSymbols'],
     body:'<header id="commands"></header><div id="feedback"></div><main id="designer"></main>'+
       '<script>window.sent=[];window.acquireVsCodeApi=()=>({postMessage:m=>window.sent.push(m)})</script>'}));

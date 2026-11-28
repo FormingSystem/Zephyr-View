@@ -7,6 +7,7 @@ const {studio_header_graph} = require('./studioHeaderGraph');
 const {studio_source_buffers} = require('./studioSourceBuffer');
 const {studio_definitions} = require('./studioDefinitions');
 const {studio_call_hierarchy} = require('./studioCallHierarchy');
+const {studio_file_search}=require('./studioFileSearch');
 const {studio_project_files} = require('./studioProjectFiles');
 const {containingCheckout} = require('./checkout');
 const {export_class_diagram} = require('./studioClassExport');
@@ -27,6 +28,8 @@ class studio_project_sources {
     this.target=target;
     this.folder=vscode.workspace.getWorkspaceFolder?.(design.uri) || target.folder();
     this.catalog=new studio_project_files(vscode,()=>this.file_roots());
+    this.file_search=new studio_file_search(this.catalog,uri=>vscode.workspace.asRelativePath(uri,false),
+      ()=>vscode.window.visibleTextEditors.map(editor=>editor.document.uri));
     let design_key=design.uri;
     // Starting a debugger saves an associated untitled document and reopens its custom editor as a file.
     if (design_key.scheme==='untitled' && design_key.path.startsWith('/') && this.folder &&
@@ -119,7 +122,7 @@ class studio_project_sources {
     }
     if (message.op==='list') {
       this.definitions.query=undefined;
-      return this.list_files(message.request);
+      return this.list_files(message);
     }
     if (message.op==='pick' && this.choices?.has(message.uri)) return this.select(this.choices.get(message.uri),true);
     if (message.op==='browse') return this.select(pickFile({defaultUri:this.catalog.scope().roots[0],filters:{'C / C++':source_suffixes}}),true);
@@ -175,17 +178,19 @@ class studio_project_sources {
     }
   }
 
-  async list_files(request) {
+  async list_files(message) {
     const ticket=this.request;
-    const found=await this.catalog.list(),scope=this.catalog.scope();
-    for (const {document} of vscode.window.visibleTextEditors) {
-      if (this.catalog.root_for(document.uri,scope)) found.set(document.uri.toString(),document.uri);
-    }
-    if (this.disposed || !this.active || ticket!==this.request) return;
-    this.choices=found;
-    const files=Array.from(this.choices,([uri,value])=>({uri,label:vscode.workspace.asRelativePath(value,false)}));
-    files.sort((a,b)=>a.label.localeCompare(b.label));
-    return this.panel.webview.postMessage({type:'projectChoices',files,request});
+    this.choice_query=message;
+    const page=await this.file_search.page('source',message).catch(()=>undefined);
+    if (this.disposed || !this.active || ticket!==this.request || this.choice_query!==message) return;
+    if (!page) return this.panel.webview.postMessage({type:'projectChoices',error:true,request:message.request});
+    const session=message.session??message.request;
+    if (!this.choices || session!==this.choice_session) {this.choice_session=session;this.choices=new Map();}
+    const files=page.files.map(({uri,path})=>{
+      this.choices.set(uri.toString(),uri);
+      return {uri:uri.toString(),label:path};
+    });
+    return this.panel.webview.postMessage({type:'projectChoices',...page,files,request:message.request});
   }
 
   async select(selected,checkProject=false) {

@@ -180,3 +180,26 @@ test('the project picker edits shared sources outside the app and isolates other
   api.workspace.fs.stat=async u=>({type:u.path==='/firmware/hal'?64:1});
   assert.equal((await send('browseSource')).status,'outside','linked directories cannot escape the project');
 });
+
+test('file paging searches the whole project once per session and refreshes changed paths',async()=>{
+  const {api,send,service}=fixture();
+  let found=Array.from({length:300},(_,i)=>uri('/workspace/app/src/chip/sensor_'+i+'.h'));
+  found.push(uri('/workspace/app/really/long/tree/temperature.c'),uri('/workspace/app/sensors/temperature_monitor.c'));
+  let scans=0;
+  api.workspace.findFiles=async(_include,_exclude,maxResults)=>{scans++;return found.slice(0,maxResults??200);};
+  const page=(query,offset=0,session=1)=>send('listProjectFiles',{session,query,offset});
+  const first=await page('');
+  assert.equal(first.total,302);assert.equal(first.files.length,32);
+  assert.equal(service.files.size,32);
+  const second=await page('',32);
+  assert.equal(second.files.length,32);
+  assert.equal(new Set(first.files.concat(second.files).map(row=>row.id)).size,64);
+  assert.equal((await page('Temperature')).files[0].path,'/workspace/app/really/long/tree/temperature.c');
+  assert.equal((await page('lgtre tmpr')).total,1);
+  assert.equal((await page('src\\chip\\sensor_299.h')).total,1);
+  assert.equal(scans,1);
+  found=[uri('/workspace/app/new_board.c')];
+  assert.deepEqual((await page('',0,2)).files.map(row=>row.path),['/workspace/app/new_board.c']);
+  assert.equal((await page('temperature',0,2)).total,0);
+  assert.equal(scans,2);
+});
