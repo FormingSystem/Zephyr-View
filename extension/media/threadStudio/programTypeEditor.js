@@ -156,9 +156,12 @@ globalThis.ZephyrProgramTypeEditor = (() => {
 
   function panel(ctx) {
     const {t}=ctx, types=types_of(ctx.graph);
-    const add=button_for(t('添加类型','Add type'),'addType',()=>new type_form(ctx).open());
+    const add=button_for(t('添加枚举','Add enum'),'addType',()=>new type_form(ctx).open());
     add.disabled=types.length>=32;
-    const root=el('section','vp-type-library',el('div','vp-tools-group vp-type-head',el('h3','',t('自定义类型','Custom types')),add));
+    const root=el('section','vp-type-library',el('div','vp-tools-group vp-type-head',el('h3','',t('设计枚举','Design enums')),add));
+    if (ctx.sourcePane?.symbols) root.append(button_for(t('新建源码类型…','New source type…'),'newSourceType',()=>{
+      ctx.setDrawer('right');ctx.sourcePane.symbols.open(true);
+    }));
     for(const type of types) {
       const pick=button_for(type.name+' · '+type.members.length,'editType',()=>new type_form(ctx,type).open());
       pick.className='vp-tree-node';pick.dataset.typeId=type.id;

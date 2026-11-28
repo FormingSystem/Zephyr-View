@@ -7,6 +7,7 @@ const {ProgramStudioWindow} = require('./programStudioWindow');
 const {ProgramDebugControls} = require('./programDebugControls');
 const {studio_project_sources} = require('./studioProjectSourceHost');
 const {studio_designer_source} = require('./studioDesignerSource');
+const {studio_program_symbols} = require('./studioProgramSymbols');
 const {studio_source_sessions} = require('./studioSourceSessions');
 const {FirmwareLog,encoding} = require('./firmwareLog');
 const {randomBytes} = require('node:crypto');
@@ -60,8 +61,8 @@ function replaceDocument(document, text) {
 function editorHtml(view, root) {
   const nonce = randomBytes(20).toString('hex');
   const asset = name => view.asWebviewUri(Uri.joinPath(root,'threadStudio',name));
-  const scripts = ['model','programModel','ui','programFlow','programAuthoring','programReview','programDiagrams','programCanvas','programTypeEditor','programInspector','programDesk','programView','programTrace','programPlayback','studioToolbar','classDiagram','call_paths','projectCallTree','sourceRelations','sourceWorkspace','sourceBuffer','designerSource','studioProjectSource','programEditor'];
-  const styles = ['programView','programTypeEditor','programPlayback','programEditor','sourceRelations','classDiagram','studioProjectSource'];
+  const scripts = ['model','programModel','ui','programFlow','programAuthoring','programReview','programDiagrams','programCanvas','programTypeEditor','programInspector','programDesk','programView','programTrace','programPlayback','studioToolbar','classDiagram','call_paths','projectCallTree','sourceRelations','sourceWorkspace','sourceBuffer','designerSource','sourceTypeForm','projectSymbols','studioProjectSource','programEditor'];
+  const styles = ['programView','programTypeEditor','programPlayback','programEditor','sourceRelations','classDiagram','studioProjectSource','projectSymbols'];
   return `<!doctype html><html lang="${zh()?'zh-CN':'en'}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${view.cspSource} data:; style-src ${view.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'">
@@ -165,6 +166,10 @@ class VisualProgramEditor {
     const folder = workspace.getWorkspaceFolder(document.uri.scheme==='untitled' ? Uri.file(document.uri.fsPath) : document.uri);
     const project_sources = new studio_project_sources(panel,document,this.target,this.sourceSessions);
     const designer_source=new studio_designer_source(vscode,panel,document,send,()=>decode(document.getText()));
+    const symbols=new studio_program_symbols(vscode,{folder:project_sources.folder,panel,
+      application_root:()=>localFile(document.uri) && path.basename(document.uri.fsPath)===designFile
+        ? Uri.joinPath(document.uri,'..') : project_sources.application_root(),
+      show:(doc,line)=>designer_source.show(doc,line)});
     const debug = this.runtime && new ProgramDebugControls({runtime:this.runtime,folder,
       launch:(scope,id)=>this.target.launch_profile_id(scope,id),profiles:scope=>this.target.launch_profile(scope),
       showFrame:(frame,scope,current,session)=>open_debug_frame(frame,scope,project_sources,current,session),
@@ -173,6 +178,7 @@ class VisualProgramEditor {
     let queue = Promise.resolve();
     const handle = async m => {
       if (disposed || !m) return;
+      if (m.type==='programSymbols') return symbols.handle(m);
       if (typeof m.action!=='string') return;
       if (m.action === 'ready') {
         await update(true);
@@ -233,7 +239,7 @@ class VisualProgramEditor {
       if (message?.action === 'edit' || message?.action === 'ready') queue = result;
     });
     const changes = workspace.onDidChangeTextDocument(e=>{ if (e.document===document && e.contentChanges.length) void update(false); });
-    panel.onDidDispose(()=>{disposed=true;designer_source.dispose();follower.stop();debug?.dispose();visibility.dispose();changes.dispose();listener.dispose();});
+    panel.onDidDispose(()=>{disposed=true;symbols.dispose();designer_source.dispose();follower.stop();debug?.dispose();visibility.dispose();changes.dispose();listener.dispose();});
     this.sessions.set(this.target.folder()?.uri.toString() || '',document);
     web.html = editorHtml(web,this.root);
   }

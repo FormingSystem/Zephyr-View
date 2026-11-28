@@ -52,10 +52,15 @@ globalThis.ZephyrProgramDesk = (() => {
       this.file=mainFile;
       this.body=el('div','vp-code-body');
       this.location=el('output','vp-line-location');
-      this.root=el('section','vp-code',el('header','vp-source-heading',
-        el('h2','',context.t('生成源码','Generated source')),this.location),this.body);
+      this.heading=el('h2','',context.t('生成源码','Generated source'));
+      this.root=el('section','vp-code',el('header','vp-source-heading',this.heading,this.location),this.body);
       if (context.options.designerSource) {
         this.editor=new ZephyrDesignerSource(this,context.options.designerSource,context.options.attached);
+      }
+      if (context.options.programSymbols) {
+        this.symbols=ZephyrProjectSymbols.mount({mount:this.root,T:context.t,onAction:context.options.programSymbols,
+          onVisibility:visible=>this.update_title(visible)});
+        this.editor?.tools.append(this.symbols_button());
       }
     }
     reset(message) {
@@ -79,6 +84,7 @@ globalThis.ZephyrProgramDesk = (() => {
         const tools=el('div','vp-code-tools',picker,locate);
         if (this.editor) tools.append(this.context.command(t('编辑源码','Edit source'),()=>this.edit_line(),
           'editProjectSource',t('在此栏编辑当前文件','Edit the current file in this pane')));
+        if (this.symbols) tools.append(this.symbols_button());
         if (options.openSource) tools.append(this.context.command(t('打开源码','Open source'),()=>{
           options.openSource(this.file,this.currentId,this.preview.source.protocol);
         },'openSource',t('在源码编辑器中定位','Reveal in source editor')));
@@ -119,6 +125,17 @@ globalThis.ZephyrProgramDesk = (() => {
       this.editor.edit(this.file,this.currentId,source,line||selected||1);
     }
 
+    symbols_button() {
+      const {t}=this.context;
+      return this.context.command(t('工程符号','Project symbols'),()=>this.symbols.open(),
+        'projectSymbols',t('按文件查看符号或创建类型','List symbols by file or create a type'));
+    }
+
+    update_title(symbols=this.symbols && !this.symbols.root.hidden) {
+      const {t}=this.context,editing=this.editor && !this.editor.root.hidden;
+      this.heading.textContent=symbols?t('工程符号','Project symbols'):!editing?t('生成源码','Generated source'):
+        this.editor.draft.hidden?t('工程源码','Project source'):t('源码草稿','Source draft');
+    }
   }
 
   function inspectorDock(editor,panels) {

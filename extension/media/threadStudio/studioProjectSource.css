@@ -36,6 +36,8 @@
 .vp-source-edit .vp-code-tools strong {flex:1;min-width:0;overflow-wrap:anywhere;}
 .vp-source-edit>.vp-muted {padding-inline:.75em;}
 .vp-source-edit>.ps-source-input {min-height:4em;}
+.vp-code:has(>.zv-project-symbols:not([hidden]))>:is(.vp-code-body,.vp-source-edit) {display:none;}
+.vp-code>.zv-project-symbols {flex:1;}
 .vp-source-edit>button {align-self:flex-end;margin:.35em .75em;}
 .ps-listing,.ps-source-input {color:var(--vscode-editor-foreground);background:var(--vscode-editor-background);font-weight:var(--vscode-editor-font-weight,normal);caret-color:var(--vscode-editorCursor-foreground);}
 .ps-source-input::selection,.vp-source-line::selection {background:var(--vscode-editor-selectionBackground);}

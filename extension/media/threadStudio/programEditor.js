@@ -48,6 +48,7 @@
   function mount(next) {
     editor = ZephyrProgramView.mount(root,{language:zh?'zh-CN':'en',graph:next,onChange:change,
       attached,designerSource:trusted?(op,fields)=>host.postMessage({action:'designerSource',op,designVersion:version,...fields}):undefined,
+      programSymbols:trusted?(op,fields)=>host.postMessage({type:'programSymbols',op,...fields}):undefined,
       openSource:trusted && attached ? (file,step,protocol)=>action('source',{file,step,protocol}) : undefined,
       breakpoint:trusted && attached ? (file,step,protocol)=>action('breakpoint',{file,step,protocol}) : undefined});
     playback = ZephyrProgramPlayback.mount(editor.traceRoot,{language:zh?'zh-CN':'en',
@@ -84,6 +85,7 @@
     update_actions();
   }
   window.addEventListener('message',({data})=>{
+    if (data?.type==='programSymbols') editor?.sourcePane.symbols?.receive(data);
     if (['designerFile','designerBuffer'].includes(data?.type)) editor?.sourcePane.editor?.receive(data);
     if (data?.type==='debugState') debug.update(data);
     if (data?.type==='document') receive(data);

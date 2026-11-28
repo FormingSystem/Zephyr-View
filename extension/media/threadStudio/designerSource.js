@@ -36,6 +36,7 @@ globalThis.ZephyrDesignerSource=class designer_source {
 
   close() {
     ++this.serial;this.pending_line=undefined;this.root.hidden=true;this.pane.body.hidden=false;
+    this.pane.update_title();
   }
 
   display(name,draft) {
@@ -44,6 +45,7 @@ globalThis.ZephyrDesignerSource=class designer_source {
     this.keep.hidden=this.reload.hidden=true;
     this.save.hidden=this.draft.hidden=!draft;
     this.original.hidden=true;this.buffer.show(undefined,true);
+    this.pane.update_title();
   }
 
   edit(file,step,source,line) {
