@@ -129,6 +129,7 @@ globalThis.ZephyrDesignerSource=class designer_source {
       return;
     }
     if (this.buffer.files.has(source.uri)) this.buffer.receive({uri:source.uri,version:source.current,text:source.text,dirty:source.dirty});
+    if (message.unverifiedLine) this.notice.textContent=this.t('无法核对预览行，已打开工程文件开头。','Preview location could not be verified. Opened the start of the project file.');
     this.buffer.show(source,true);
     const line=this.line;
     if (!this.buffer.visible) this.buffer.toggle(source,{},line);

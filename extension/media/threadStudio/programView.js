@@ -218,19 +218,28 @@ globalThis.ZephyrProgramView = (() => {
     cancelConnection(){
       this.connecting=null;this.refresh();this.join.focus();
     }
-    selectNode(id) {
+    revealNode(id,protocol) {
+      this.connecting=null;
+      if(flow.findStep(this.graph,id)) {
+        this.mode='flow';this.selectStep(id,protocol);
+      } else {
+        this.mode='architecture';this.selectNode(id,protocol);
+      }
+      this.canvas.center(id);
+    }
+    selectNode(id,protocol) {
       this.sourcePane.file='src/main.c';this.dock.activate('properties');
       this.sourceFollowsTrace=false;
       this.selected=id;this.stepId=null;this.deleting=null;this.pendingStep=null;this.editing=false;
       if(this.mode==='flow' && this.graph.objects.some(o=>o.id===id))this.mode='architecture';
-      this.refresh();
+      this.refresh(false,protocol);
     }
-    selectStep(id) {
+    selectStep(id,protocol) {
       const m=flow.findStep(this.graph,id);
       if(!m){this.choose(id);return;}
       this.sourceFollowsTrace=false;
       this.sourcePane.file='src/main.c';this.dock.activate('properties');
-      this.selected=m.owner.id;this.stepId=id;this.editing=true;this.deleting=null;this.pendingStep=null;this.connecting=null;this.refresh();
+      this.selected=m.owner.id;this.stepId=id;this.editing=true;this.deleting=null;this.pendingStep=null;this.connecting=null;this.refresh(false,protocol);
     }
     change(edit,typing=false) {
       this.source=null;
@@ -322,7 +331,7 @@ globalThis.ZephyrProgramView = (() => {
       if(index+delta<0 || index+delta>=steps.length)return;
       this.change(()=>{const [step]=steps.splice(index,1);steps.splice(index+delta,0,step);});
     }
-    refresh(typing=false) {
+    refresh(typing=false,sourceProtocol) {
       this.diagnostics=this.tooLarge?[{field:'JSON',code:'size'}]:model.validate(this.graph);
       const safe=safe_structure(this.graph) && !this.diagnostics.some(issue=>issue.code==='id');
       this.errors.replaceChildren(...this.diagnostics.slice(0,8).map(issue=>el('p','',el('code','',issue.field),' · ',this.t(...(problems[issue.code]||[issue.code,issue.code])))));
@@ -352,7 +361,7 @@ globalThis.ZephyrProgramView = (() => {
       this.diagrams.show(this.mode,this.graph);this.updateMode();
       this.shell.querySelectorAll('.vp-map-modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.action===this.mode));
       if(!typing)this.inspector.replaceChildren(ZephyrProgramInspector.render(this,nodes.find(n=>n.id===this.selected)));
-      this.showCode();
+      this.showCode(sourceProtocol);
     }
     libraryContent(){
       const t=this.t,nodes=this.nodes();
@@ -403,9 +412,9 @@ globalThis.ZephyrProgramView = (() => {
       }
       return this.source;
     }
-    showCode() {
+    showCode(protocol) {
       const event=this.sourceFollowsTrace ? this.observed : null;
-      this.sourcePane.show(this.sources(event?.protocol),event?.stepId || this.stepId || this.selected);
+      this.sourcePane.show(this.sources(event?.protocol ?? protocol),event?.stepId || this.stepId || this.selected);
     }
     setGraph(graph) {
       const tooLarge=!bounded(graph),next=graph!==undefined && !tooLarge?graph:null;

@@ -46,6 +46,36 @@ globalThis.ZephyrProgramDesk = (() => {
     return row;
   }
 
+  function linkSourceRows(pre,source,editor) {
+    const rows=[];
+    for (const [id,line] of Object.entries(source.index)) {
+      const row=pre.children[line-1];
+      if (!row) continue;
+      row.dataset.sourceNode=id;
+      row.setAttribute('role','link');
+      row.title=editor.t('在图中定位','Show in diagram');
+      row.tabIndex=-1;
+      rows.push(row);
+    }
+    if (!rows.length) return;
+    rows.sort((left,right)=>Number(left.dataset.line)-Number(right.dataset.line));
+    pre.onclick=event=>{
+      const id=event.target.closest('[data-source-node]')?.dataset.sourceNode;
+      if (id && event.detail<2 && window.getSelection()?.isCollapsed) editor.revealNode(id,source.protocol);
+    };
+    pre.onkeydown=event=>{
+      const current=event.target.closest('[data-source-node]');
+      if (current && event.key==='Enter') {
+        event.preventDefault();editor.revealNode(current.dataset.sourceNode,source.protocol);
+      } else if (event.key==='ArrowDown' || event.key==='ArrowUp') {
+        event.preventDefault();
+        const index=rows.indexOf(current);
+        const next=index<0?(event.key==='ArrowDown'?0:rows.length-1):index+(event.key==='ArrowDown'?1:-1);
+        rows[Math.max(0,Math.min(rows.length-1,next))].focus();
+      }
+    };
+  }
+
   class SourcePane {
     constructor(context) {
       this.context=context;
@@ -104,6 +134,7 @@ globalThis.ZephyrProgramDesk = (() => {
         const fragment=document.createDocumentFragment();
         lines.forEach((value,index)=>fragment.append(renderLine(index+1,value)));
         pre.append(fragment);
+        if (this.file===mainFile) linkSourceRows(pre,source,this.context);
         globalThis.ZephyrStudioSyntax?.listing('preview',this.file,body,pre);
         this.body.replaceChildren(fileTools,tools,pre);
         this.preview={source,file:this.file,pre};

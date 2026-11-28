@@ -2,8 +2,7 @@
 
 const {studio_source_buffers}=require('./studioSourceBuffer');
 const {bounded_source_text}=require('./sourceDocument');
-const {designFile,generatedBody,step_source_line}=require('./visualProgramFiles');
-const model=require('./media/threadStudio/programModel');
+const {designFile,preview_source_line}=require('./visualProgramFiles');
 const path=require('node:path').posix;
 
 /** Keep the designer on screen while the right pane edits a real VS Code working copy. */
@@ -44,8 +43,8 @@ class studio_designer_source {
       const uri=this.api.Uri.joinPath(this.design.uri,'..',message.file);
       const doc=await this.api.workspace.openTextDocument(uri);
       const text=bounded_source_text(doc);
-      const line=text!==undefined && message.designVersion===this.design.version && generated_line(this.read_graph(),text,doc.lineCount,message);
-      await this.show(doc,line||1,request);
+      const line=text!==undefined && message.designVersion===this.design.version && preview_source_line(this.read_graph(),text,message);
+      await this.show(doc,line,request);
     } catch (error) {
       const missing=error.code==='FileNotFound' || error.code==='ENOENT';
       await this.post({type:'designerFile',request,issue:missing?'missing':'unavailable'});
@@ -56,7 +55,7 @@ class studio_designer_source {
     if (!this.panel.visible || this.disposed || !this.buffers.bind(doc)) return;
     this.listen();
     const text=bounded_source_text(doc);
-    await this.post({type:'designerFile',request,line,issue:text===undefined?'size':undefined,source:{
+    await this.post({type:'designerFile',request,line:line||1,unverifiedLine:!line,issue:text===undefined?'size':undefined,source:{
       uri:doc.uri.toString(),name:this.api.workspace.asRelativePath(doc.uri,false),
       current:doc.version,text:text??'',dirty:doc.isDirty}});
   }
@@ -66,14 +65,6 @@ class studio_designer_source {
     for (const listener of this.listeners) listener.dispose();
     this.buffers.clear();
   }
-}
-
-function generated_line(graph,text,lineCount,{file,line,step,protocol}) {
-  const expected=model.source_files(graph,protocol).files[file];
-  const actual=text.replace(/\r\n/g,'\n');
-  if (Number.isSafeInteger(line) && line>0 && line<=lineCount &&
-      (actual===expected || (file==='src/main.c' && generatedBody(actual)===expected))) return line;
-  return file==='src/main.c' && step_source_line(graph,actual,step,protocol);
 }
 
 module.exports={studio_designer_source};

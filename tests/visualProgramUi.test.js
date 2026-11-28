@@ -45,6 +45,18 @@ function exercise(){
     q('.vp-code').open=true;editor.showCode();
     editor.showTrace({protocol:1,contextId:'relay',stepId:'double',op:'multiply',value:84});
     check(q('.vp-code .current').textContent.includes('*= 2U'),'legacy event locates executed then branch');
+    const legacyRow=q('[data-source-node="process"]');
+    legacyRow.click();
+    check(editor.mode==='flow' && editor.stepId==='process' && editor.selected==='relay' && !editor.canvas.autoFit,
+      'source click centers the instruction in its owning flow');
+    check(q('.vp-code .current')===legacyRow && editor.sourcePane.preview.source.protocol===1,
+      'click on a recorded source keeps the displayed version and exact row for double-click editing');
+    key(q('[data-source-node="samples"]'),'Enter');
+    check(editor.mode==='architecture' && editor.selected==='samples' && !editor.stepId,'source declaration reveals its kernel object');
+    q('.vp-source-line:not([data-source-node])').click();
+    check(editor.selected==='samples','unmapped source cannot select an unrelated node');
+    key(q('.vp-code pre'),'ArrowDown');
+    check(document.activeElement.hasAttribute('data-source-node'),'keyboard reaches mapped lines from the source pane');
     editor.selectStep('offset');act('locate');
     check(q('.vp-code .current').textContent.includes('+= 1U'),'inspecting unexecuted else locates selection while paused');
     act('architecture');
@@ -121,6 +133,9 @@ function exercise(){
     check(ZephyrProgramModel.validate(graph()).length===0,'buildable semantic graph');
     check(JSON.stringify(original)===snapshot && mutations>9,'isolated draft mutations');
     editor.setGraph(original);check(graph().threads.length===original.threads.length,'undo from host');
+    editor.setGraph({...original,sourceEdits:{'src/main.c':'/* edited */\n'+ZephyrProgramModel.generate(original)['src/main.c']}});
+    check(!q('[data-source-node]'),'hand-edited source has no speculative links to the diagram');
+    editor.setGraph(original);
     editor.selectStep('threshold');
     const editsBeforePrompt=mutations;
     q('.vp-subhead button:last-child').click();

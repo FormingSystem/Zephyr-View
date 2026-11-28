@@ -32,6 +32,18 @@ function step_source_line(graph, text, step, protocol) {
   return Object.hasOwn(lines,step) ? lines[step] : undefined;
 }
 
+/** The preview and export may share a saved source edit even when regeneration is unsafe. */
+function preview_source_line(graph, text, {file,line,protocol}) {
+  const {files}=model.source_files(graph,protocol);
+  const preview=files[file]?.replace(/\r\n/g,'\n');
+  if (!Number.isSafeInteger(line) || line<1 || preview===undefined || line>preview.split('\n').length) return;
+  const actual=text.replace(/\r\n/g,'\n');
+  if (actual===preview) return line;
+  if (file!==sourceFile || !actual.startsWith(preview+marker)) return;
+  const footer=actual.slice(preview.length+marker.length);
+  if (/^[a-f0-9]{64} \*\/\n$/.test(footer)) return line;
+}
+
 function projectName(graph) {
   const name = String(graph.name || '').trim().replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0,60);
   return 'zephyr-visual-' + (name || 'program');
@@ -88,4 +100,4 @@ async function updateProgram(designPath, graph, approved) {
   }
 }
 
-module.exports = {designFile, sourceFile, graphText, generatedBody, step_source_line, exportProgram, preview_program, inspectProgram, updateProgram};
+module.exports = {designFile, sourceFile, graphText, generatedBody, step_source_line, preview_source_line, exportProgram, preview_program, inspectProgram, updateProgram};

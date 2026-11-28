@@ -142,6 +142,9 @@
 .vp-source-line::before {content:attr(data-line);display:inline-block;min-width:3.5em;margin-inline-end:.85em;padding-inline:.6em;text-align:end;color:var(--vscode-editorLineNumber-foreground);font-size:.86em;user-select:none;}
 .vp-code .current {color:var(--ink);}
 .vp-source-line.current::before {color:var(--vscode-editorLineNumber-activeForeground);font-weight:700;}
+.vp-source-line[data-source-node]::before {color:var(--vscode-textLink-foreground);text-decoration:underline;cursor:pointer;}
+.vp-source-line[data-source-node]:hover {background:var(--vscode-list-hoverBackground);}
+.vp-source-line[data-source-node]:focus-visible {outline:1px solid var(--vscode-focusBorder);outline-offset:-1px;}
 .vp-dock {display:grid;grid-template-rows:auto minmax(0,1fr);min-height:0;border-top:1px solid var(--rule);}
 .vp-dock-tools {border-bottom:1px solid var(--rule);padding-block:0;gap:.65em;}
 .vp-editor .vp-dock-tools button,.vp-editor .vp-map-modes button {border:0;border-radius:0;background:transparent;color:var(--muted-ink);padding:.55em .35em;}

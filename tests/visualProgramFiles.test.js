@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const {example,generate} = require('../extension/media/threadStudio/programModel');
-const {exportProgram,preview_program,inspectProgram,updateProgram,designFile,step_source_line} = require('../extension/visualProgramFiles');
+const {exportProgram,preview_program,inspectProgram,updateProgram,designFile,step_source_line,preview_source_line} = require('../extension/visualProgramFiles');
 const {FirmwareLog} = require('../extension/firmwareLog');
 
 async function sandbox(t) {
@@ -25,6 +25,12 @@ test('export retains source edits saved in a new design and protects edited main
   const output=await fs.readFile(path.join(root,'src/main.c'),'utf8');
   assert.ok(output.startsWith(main));
   assert.equal(step_source_line(graph,output,'process',2),undefined);
+  const request={file:'src/main.c',line:12,protocol:2};
+  assert.equal(preview_source_line(graph,output.replaceAll('\n','\r\n'),request),12);
+  graph.threads[0].initialValue=123;
+  assert.equal(preview_source_line(graph,output,request),12,'saved preview still matches after the model changes');
+  assert.equal(preview_source_line(graph,'/* separate edit */\n'+output,request),undefined);
+  assert.equal(preview_source_line(graph,output,{...request,line:output.split('\n').length}),undefined);
   await assert.rejects(inspectProgram(design,graph),{code:'SOURCE_EDITED'});
   await assert.rejects(fs.stat(path.join(dir,'outside.c')),{code:'ENOENT'});
 });

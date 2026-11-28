@@ -122,10 +122,7 @@
     }
 
     jump(step_id) {
-      this.ctx.mode = 'flow';
-      this.ctx.connecting = null;
-      this.ctx.selectStep(step_id);
-      this.ctx.canvas.center(step_id);
+      this.ctx.revealNode(step_id);
       this.ctx.setDrawer('right');
     }
 
