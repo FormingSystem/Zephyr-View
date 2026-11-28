@@ -48,3 +48,16 @@
 .call-target { display:flex; align-items:center; flex-wrap:wrap; gap:.3em; min-width:0; }
 .call-definition { font-size:.92em; }
 .call-coverage { display:block; margin-top:.5em; }
+.call-coverage[hidden] {display:none;}
+.call-scope {display:inline-flex;align-items:center;padding:2px;gap:2px;border:1px solid var(--vscode-panel-border);border-radius:6px;}
+.call-scope [aria-pressed=true] {background:var(--vscode-list-activeSelectionBackground);color:var(--vscode-list-activeSelectionForeground);}
+.project-call-tree .call-tree {padding:0;overflow:visible;}
+.call-coverage>small {display:block;font-size:inherit;}
+.project-lookup {display:flex;align-items:baseline;flex-wrap:wrap;gap:.2em .5em;}
+.project-lookup .project-refresh {font-size:.92em;color:var(--vscode-textLink-foreground);}
+.project-call-tree :is(.call-function,.call-site) {max-width:100%;display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:.3em .5em;text-align:start;}
+.project-call-tree :is(small,.project-roots select) {min-width:0;max-width:100%;overflow-wrap:anywhere;}
+.project-call-tree summary {cursor:pointer;color:var(--vscode-textLink-foreground);}
+.project-roots {display:flex;flex-wrap:wrap;align-items:center;gap:.5em;padding:.2em 0;}
+.project-call-tree .project-sites {display:grid;justify-items:start;gap:2px;}
+.project-call-status:not(:empty) {display:block;margin:.35em 0;}

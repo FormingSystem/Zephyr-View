@@ -4,7 +4,7 @@ globalThis.ZephyrSourceRelations = (() => {
   const {el,button} = ThreadStudioUI;
 
   /** Render the current document's lexical index and locate selected lines in the owning editor. */
-  function mount({nav,container,t,onLine,onExportClassDiagram,onDefinition}) {
+  function mount({nav,container,t,onLine,onExportClassDiagram,onDefinition,onHierarchy}) {
     nav.classList.add('zv-source-tabs');
     container.classList.add('zv-source-relations');
     const tabs = {signals:t('信号流','Signals'),paths:t('调用路径','Call paths'),calls:t('调用点','Call sites'),entries:t('线程入口','Entries'),symbols:t('声明','Declarations'),class_diagram:t('UML 类图','UML classes')};
@@ -122,10 +122,10 @@ globalThis.ZephyrSourceRelations = (() => {
       report_coverage(graph);
     }
 
-    function report_coverage(graph) {
-      if (graph.omitted) container.append(el('small','',t('已省略 ','Omitted ')+graph.omitted+t(' 项。',' items.')));
-      if (graph.coverage?.opaqueMacros) container.append(el('small','',t('未展开的宏调用：','Unexpanded macro calls: ')+graph.coverage.opaqueMacros));
-      if (graph.coverage?.branchProjection) container.append(el('small','',t('互斥分支共用定界符，仅展示一组候选分支。','Conditional alternatives share delimiters. Showing one candidate branch selection.')));
+    function report_coverage(graph,parent=container) {
+      if (graph.omitted) parent.append(el('small','',t('已省略 ','Omitted ')+graph.omitted+t(' 项。',' items.')));
+      if (graph.coverage?.opaqueMacros) parent.append(el('small','',t('未展开的宏调用：','Unexpanded macro calls: ')+graph.coverage.opaqueMacros));
+      if (graph.coverage?.branchProjection) parent.append(el('small','',t('互斥分支共用定界符，仅展示一组候选分支。','Conditional alternatives share delimiters. Showing one candidate branch selection.')));
     }
 
     function switch_tab(id) {
@@ -159,8 +159,9 @@ globalThis.ZephyrSourceRelations = (() => {
         }
         uml.update(graph.class_diagram || {nodes:[],edges:[]},Boolean(state.issue) || state.current!==state.version,state.uri,state.graphRevision ?? state.version);
       } else if(mode==='paths') {
-        paths??=new source_call_paths(t,source_link,definition_link,()=>{selected=undefined;});
-        container.replaceChildren(paths.mount(graph));report_coverage(graph);
+        paths??=new source_call_paths(t,source_link,definition_link,()=>{selected=undefined;},onHierarchy);
+        container.replaceChildren(paths.mount(graph,state));
+        if (paths.root) report_coverage(graph,paths.coverage);
       } else {
         draw_list();
       }
@@ -172,7 +173,7 @@ globalThis.ZephyrSourceRelations = (() => {
       const new_file=!mode || state?.uri!==next.uri || !state.graph;
       if(new_file || state.version!==next.version){
         selected=undefined;expanded.clear();
-        if(new_file) paths=undefined; else paths?.reset_revision();
+        if(new_file) {paths?.project?.close();paths=undefined;} else paths?.reset_revision();
       }
       if(new_file){
         mode=Object.keys(tabs).find(id=>id==='paths' ? next.graph?.calls.length : id==='class_diagram' ?
@@ -199,6 +200,7 @@ globalThis.ZephyrSourceRelations = (() => {
     function follow_line(line,file,root_uri) {
       if(!Number.isSafeInteger(line) || line<1 || !state?.graph || root_uri!==state.uri || state.current!==state.version || state.issue) return false;
       if(mode==='class_diagram') return uml?.follow_line(line,file) ?? false;
+      if(mode==='paths' && paths?.scope==='project') return paths.project?.follow_line(line,file) ?? false;
       if(file!==state.uri) return false;
       const same=container.querySelector('[data-source-line="'+line+'"][aria-pressed="true"]');
       if(same){same.scrollIntoView({block:'nearest',inline:'nearest'});return true;}
@@ -218,7 +220,10 @@ globalThis.ZephyrSourceRelations = (() => {
       control.scrollIntoView({block:'nearest',inline:'nearest'});
       return true;
     }
-    return {update,focus_selection,follow_line};
+    function receive_hierarchy(message) {
+      if (message?.type==='projectHierarchy') paths?.project?.receive(message);
+    }
+    return {update,focus_selection,follow_line,receive_hierarchy};
   }
   return {mount};
 })();

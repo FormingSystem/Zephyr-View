@@ -41,7 +41,7 @@ globalThis.ZephyrSourceBuffer=class source_buffer {
     this.draw();
   }
 
-  toggle(source,context,line) {
+  toggle(source,context,line,column) {
     if (!source || !this.trusted) return;
     let file=this.file;
     if (file?.editing) {
@@ -55,7 +55,7 @@ globalThis.ZephyrSourceBuffer=class source_buffer {
     }
     file.editing=true;
     this.input.value=file.value;
-    this.draw();this.refresh();this.locate(line);
+    this.draw();this.refresh();this.locate(line,column);
     if (!file.pending) this.request(file,'bufferEnter',context);
   }
 
@@ -143,7 +143,7 @@ globalThis.ZephyrSourceBuffer=class source_buffer {
     this.flush(file);
   }
 
-  locate(line) {
+  locate(line,column) {
     if (!this.visible) return;
     const lines=this.input.value.split('\n');
     line=Math.min(lines.length,Math.max(1,line));
@@ -151,7 +151,8 @@ globalThis.ZephyrSourceBuffer=class source_buffer {
     for (let i=1;i<line;i++) offset+=lines[i-1].length+1;
     // Chromium restores the old caret when a blurred textarea regains focus.
     this.input.focus({preventScroll:true});
-    this.input.setSelectionRange(offset,offset+lines[line-1].length);
+    const caret=Number.isSafeInteger(column)?offset+Math.max(0,Math.min(column,lines[line-1].length)):undefined;
+    this.input.setSelectionRange(caret??offset,caret??(offset+lines[line-1].length));
     this.input.scrollTop=Math.max(0,(line-.5)*parseFloat(getComputedStyle(this.input).lineHeight)-this.input.clientHeight/2);
     this.report_line();
   }

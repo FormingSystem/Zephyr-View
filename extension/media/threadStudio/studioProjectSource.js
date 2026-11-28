@@ -27,7 +27,7 @@ globalThis.ZephyrStudioProjectSource = (() => {
       for (const [control,label] of [[this.previous,t('上一段源码','Previous lines')],[this.next,t('下一段源码','Next lines')]]) {
         control.title=label;control.setAttribute('aria-label',label);
       }
-      this.edit=button(t('编辑源码','Edit source'),()=>this.buffer.toggle(this.source,this.context,this.selected));
+      this.edit=button(t('编辑源码','Edit source'),()=>this.buffer.toggle(this.source,this.context,this.selected,this.column));
       this.buffer=new ZephyrSourceBuffer(t,send,(line,count,user)=>{
         this.selected=line;this.position.textContent='L'+line+' / '+count;
         if (user) this.track_cursor(line);
@@ -52,11 +52,13 @@ globalThis.ZephyrStudioProjectSource = (() => {
     }
 
     user_line(line) {
+      this.column=undefined;
       this.locate(line);
       if (this.source && this.selected) this.track_cursor(this.selected);
     }
 
     track_cursor(line) {
+      this.column=undefined;
       this.cursor={line,uri:this.source.uri};
       this.follow_cursor(this.graph);
     }
@@ -87,13 +89,12 @@ globalThis.ZephyrStudioProjectSource = (() => {
     act(op) {
       if (!this.source) return;
       const version=this.buffer.visible?this.buffer.file.version:this.source.current;
-      const line=Math.min(this.selected,this.lines.length);
-      this.send(op,{...this.context,uri:this.source.uri,version,line,liveBuffer:this.buffer.visible});
+      this.send(op,{...this.context,uri:this.source.uri,version,line:this.selected,column:this.column,liveBuffer:this.buffer.visible});
     }
 
     update(source,points,trusted,context) {
       const changed = source?.uri!==this.source?.uri;
-      if (changed) this.cursor=undefined;
+      if (changed) this.cursor=this.column=undefined;
       const buffer=this.buffer.files.get(source?.uri);
       if (buffer && buffer.version>source.current) {
         source={...source,current:buffer.version,text:buffer.base,dirty:buffer.dirty};
@@ -116,10 +117,11 @@ globalThis.ZephyrStudioProjectSource = (() => {
       this.edit_state();
     }
 
-    locate(line,scroll=true) {
+    locate(line,scroll=true,column) {
       if (scroll) this.cursor=undefined;
       const count=this.lines?.length || 0;
-      this.selected=Math.min(count,Math.max(1,line));
+      if (scroll) this.column=column;
+      this.selected=Math.min(count || this.source?.lineCount || 0,Math.max(1,line));
       const margin=4;
       const near_edge=this.selected-1-margin<this.start || this.selected+margin>this.start+page_size;
       const start=this.start===undefined || near_edge ?
@@ -127,7 +129,7 @@ globalThis.ZephyrStudioProjectSource = (() => {
       if (start!==this.start) {
         this.start=start;
         this.code.replaceChildren(...(this.lines || []).slice(start,start+page_size).map((text,index)=>{
-          const number=start+index+1, row=ZephyrProgramDesk.renderLine(number,text,true);
+          const number=start+index+1, row=ZephyrProgramDesk.renderLine(number,text);
           row.classList.toggle('ps-break',this.points.has(number));
           return row;
         }));
@@ -135,22 +137,23 @@ globalThis.ZephyrStudioProjectSource = (() => {
       this.code.querySelector('.current')?.classList.remove('current');
       const row=this.code.querySelector('[data-line="'+this.selected+'"]');
       row?.classList.add('current');
-      if (scroll && this.buffer.visible) this.buffer.locate(this.selected);
+      if (scroll && this.buffer.visible) this.buffer.locate(this.selected,column);
       else if (scroll && row) {
         const offset=row.getBoundingClientRect().top-this.code.getBoundingClientRect().top;
         if (offset<0 || offset+row.offsetHeight>this.code.clientHeight) this.code.scrollTop+=offset-this.code.clientHeight/2;
       }
-      this.position.textContent=count?'L'+this.selected+' / '+count:'';
+      this.position.textContent=count?'L'+this.selected+' / '+count:
+        this.source?.issue==='size'?this.t('超过 256 KiB，请打开原文件','Over 256 KiB · Open original file'):'';
       this.previous.disabled=start===0;
       this.next.disabled=start+page_size>=count;
-      this.open.disabled=!count;
+      this.open.disabled=!this.selected;
       this.edit.disabled=!count || !this.trusted || !/^(file|vscode-remote):/.test(this.source?.uri || '');
       this.breakpoint.disabled=!count || !this.trusted || !/^(file|vscode-remote):/.test(this.source?.uri || '');
       this.breakpoint.setAttribute('aria-pressed',String(this.points.has(this.selected)));
     }
   }
 
-  // The left diagram stays bound to its source while the reader follows a header declaration.
+  // The diagram keeps its root while the reader follows a header or a project call.
   class source_navigation {
     constructor(reader,send) {
       this.reader=reader;
@@ -169,6 +172,7 @@ globalThis.ZephyrStudioProjectSource = (() => {
       const sameRevision=sameFile && last.graphRevision===file.graphRevision && last.current===file.current && !file.issue;
       const restore=this.request && sameFile ? this.returnLine : undefined;
       this.root=message;
+      if (sameFile && this.request?.kind==='hierarchy') return;
       if (!sameRevision && sameFile && this.request?.shown && this.reader.buffer.visible &&
           this.reader.source?.uri===this.request.file) return;
       if (!sameRevision) this.request=undefined;
@@ -198,6 +202,26 @@ globalThis.ZephyrStudioProjectSource = (() => {
       const request={...root,file,line,navigationId:++this.serial};
       this.request=request;
       this.send('revealHeader',request);
+    }
+    hierarchy(op,fields) {
+      const root=this.root_fields();
+      if (!root) return;
+      if (op!=='hierarchyReveal') return this.send(op,{...root,...fields});
+      if (!this.request) this.returnLine=this.reader.selected;
+      const navigationId=++this.serial;
+      this.request={...root,kind:'hierarchy',navigationId,previous:this.request?.shown?this.request:this.request?.previous};
+      this.send(op,{...root,...fields,navigationId});
+    }
+    show_hierarchy(message) {
+      const request=this.request;
+      if (request?.kind!=='hierarchy' || request.uri!==message.rootUri || request.navigationId!==message.navigationId) return;
+      if (message.closed) return this.show_root(this.returnLine);
+      const first=!request.shown;
+      request.shown=true;
+      request.previous=undefined;
+      this.reader.update(message.source,message.breakpoints,message.trusted,{rootUri:request.uri,hierarchyNavigation:request.navigationId});
+      if (first) this.reader.locate(message.line,true,message.column);
+      return first;
     }
     show_header(message) {
       const request=this.request, file=message.source;
@@ -234,10 +258,12 @@ globalThis.ZephyrStudioProjectSource = (() => {
     const relations=ZephyrSourceRelations.mount({nav,container:data,t,onLine:(line,file)=>{
       if (navigation.select(line,file)) layout.show('source',true,true);
     },
+      onHierarchy:(op,fields)=>navigation.hierarchy(op,fields),
       onDefinition:(line,name,column)=>send('definition',{...navigation.root_fields(),line,name,column}),
       onExportClassDiagram:()=>navigation.export()});
     const view=el('div','ps-grid');
     const layout=new ZephyrSourceWorkspace.source_layout(view,side,reader,relations,t);
+    reader.onBack=()=>{navigation.show_root(navigation.returnLine);layout.show('graph',true);};
     reader.onLine=(line,uri)=>relations.follow_line(line,uri,navigation.root?.source?.uri);
     view.append(layout.controls,side,ZephyrProgramDesk.divider(view,t),reader.root);
     view.id='project-source';view.hidden=true;
@@ -305,6 +331,16 @@ globalThis.ZephyrStudioProjectSource = (() => {
       if (message?.type==='openProjectSource') {restore=message.view;switch_view(true,false);}
       if (message?.type==='projectBuffer') return reader.receive_buffer(message);
       if (!open) return;
+      if (message?.type==='projectHierarchy') {
+        if (message.navigationId!==undefined && message.navigationId!==navigation.request?.navigationId) return;
+        if (message.kind==='reveal' && message.status!=='ok' && message.navigationId!==undefined) navigation.request=navigation.request?.previous;
+        relations.receive_hierarchy(message);
+        return;
+      }
+      if (message?.type==='projectHierarchySource') {
+        if (navigation.show_hierarchy(message)) layout.show('source',true,true);
+        return;
+      }
       if (message?.type==='projectChoices') return chooser.show_files(message);
       if (message?.type==='projectDefinitions') {layout.show('graph');chooser.show_definitions(message);return;}
       if (message?.type==='projectLocation' && message.uri===navigation.root?.source?.uri) {

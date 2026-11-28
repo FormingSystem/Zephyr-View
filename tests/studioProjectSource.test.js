@@ -61,6 +61,27 @@ function fixture(t,sessions,initial_scheme) {
   return {host,recreate,add,events,workspace,window,debug,commands:vscode.commands,messages,last:()=>messages.at(-1)};
 }
 
+test('a hierarchy location binds the side reader to a real document while leaving the original graph mounted',async t=>{
+  const h=fixture(t),main=h.add('/work/apps/current/src/main.c','int main(void) {}');
+  const cpp=h.add('/work/apps/current/src/helper.cpp','int helper() {return 1;}');
+  await h.host.handle({op:'enter'});
+  const rootUri=main.uri.toString(),uri=cpp.uri.toString();
+  assert.equal(h.host.reveal_hierarchy_document(cpp,1,4,6),true);
+  assert.equal(h.host.document,main);
+  assert.equal(h.last().source.text,cpp.text);
+  assert.equal(h.last().column,4);
+  await h.host.handle({op:'bufferEnter',uri,rootUri,hierarchyNavigation:5,request:1});
+  assert.equal(h.last().issue,'unavailable');
+  await h.host.handle({op:'bufferEnter',uri,rootUri,hierarchyNavigation:6,request:2});
+  assert.equal(h.last().version,1);
+  cpp.text='int helper() {return 2;}';cpp.version++;
+  h.events.emit('change',{document:cpp,contentChanges:[{}]});
+  assert.equal(h.last().source.text,cpp.text);
+  await h.host.handle({op:'leaveHeader'});
+  assert.equal(h.host.resolve_document({uri,rootUri,hierarchyNavigation:6}),undefined);
+  assert.equal(h.host.document,main);
+});
+
 test('the default document belongs to the active app even when another app in the same folder is visible',async t=>{
   const h=fixture(t);
   const external=h.add('/other/src/main.c','void unrelated(void) {}');

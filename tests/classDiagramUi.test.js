@@ -200,7 +200,7 @@ test('UML canvas links declarations and directional edges to source at narrow an
     const dir=await fs.mkdtemp(path.join(os.tmpdir(),'zephyr-uml-ui-'));
     t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:4,retryDelay:100}));
     const uri=name=>pathToFileURL(path.resolve(__dirname,'../extension/media/threadStudio',name)).href;
-    const scripts=['ui','classDiagram','call_paths','sourceRelations','programDesk','studioToolbar','sourceWorkspace','sourceBuffer','studioProjectSource'].map(n=>'<script src="'+uri(n+'.js')+'"></script>').join('');
+    const scripts=['ui','classDiagram','call_paths','projectCallTree','sourceRelations','programDesk','studioToolbar','sourceWorkspace','sourceBuffer','studioProjectSource'].map(n=>'<script src="'+uri(n+'.js')+'"></script>').join('');
     const styles=['liveSource','sourceRelations','classDiagram'].map(n=>'<link rel="stylesheet" href="'+uri(n+'.css')+'">').join('');
     const widths=[360,720,1640],themes=['dark','light'];
     for (const theme of themes) {

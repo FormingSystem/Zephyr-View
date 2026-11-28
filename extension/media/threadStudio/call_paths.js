@@ -60,11 +60,13 @@ class source_call_index {
 
 /** A branch is one path through the file. Expand only the branch explicitly requested. */
 class source_call_paths {
-  constructor(t,source_link,definition_link,clear_selection) {
+  constructor(t,source_link,definition_link,clear_selection,on_hierarchy) {
     this.t=t;
     this.source_link=source_link;
     this.definition_link=definition_link;
     this.clear_selection=clear_selection;
+    this.on_hierarchy=on_hierarchy;
+    this.scope='file';
     this.direction='outgoing';
     this.expanded=new Set();
     this.limits=new Map();
@@ -88,8 +90,9 @@ class source_call_paths {
     this.limits.clear();
   }
 
-  mount(graph) {
+  mount(graph,source) {
     const {el,select}=ThreadStudioUI, t=this.t;
+    this.source=source;
     this.index=new source_call_index(graph);
     if(this.previous_root) {
       const old=this.previous_root;
@@ -98,7 +101,7 @@ class source_call_paths {
       this.previous_root=undefined;
     }
     if (!this.index.functions.has(this.root)) this.root=this.index.initial();
-    if (!this.root) return el('p','empty',t('当前文件没有可识别的函数定义。','No function definitions found in this file.'));
+    if (!this.root) {this.project?.close();return el('p','empty',t('当前文件没有可识别的函数定义。','No function definitions found in this file.'));}
     const names=new Set(), overloaded=new Set();
     for(const fn of this.index.functions.values()) {
       if(names.has(fn.name)) overloaded.add(fn.name);
@@ -107,20 +110,46 @@ class source_call_paths {
     const options=[...this.index.functions].sort(([,a],[,b])=>a.name.localeCompare(b.name)||a.line-b.line)
       .map(([id,fn])=>[id,(overloaded.has(fn.name) && fn.signature || fn.name)+' · L'+fn.line+
         (this.index.entries.has(id)?t(' · 入口',' · entry'):'')]);
-    this.canvas=el('div','call-tree');
-    this.draw();
     this.picker=select(t('起点函数','Root function'),options,this.root,id=>this.select_root(id,this.direction));
     this.direction_picker=select(t('调用方向','Call direction'),[
       ['outgoing',t('被调函数 →','Callees →')],['incoming',t('← 调用者','← Callers')]
     ],this.direction,id=>this.select_root(this.root,id));
     const tools=el('div','call-tools',el('label','',t('起点','Root'),this.picker),this.direction_picker);
-    return el('section','source-call-paths',tools,this.canvas,
-      el('small','call-coverage',t('当前文件的静态直接调用。间接调用和未解析的 C++ 成员调用可能缺失。',
-        'Static direct calls in this file. Indirect calls and unresolved C++ member calls may be missing.')));
+    if (this.on_hierarchy) tools.prepend(this.scope_controls());
+    this.canvas=el('div','call-tree');
+    this.coverage=el('small','call-coverage',t('当前文件的静态直接调用。间接调用和未解析的 C++ 成员调用可能缺失。',
+        'Static direct calls in this file. Indirect calls and unresolved C++ member calls may be missing.'));
+    this.draw();
+    return el('section','source-call-paths',tools,this.canvas,this.coverage);
+  }
+
+  scope_controls() {
+    const {el,button}=ThreadStudioUI,t=this.t;
+    this.scope_group=el('div','call-scope');
+    this.scope_group.setAttribute('role','group');
+    this.scope_group.setAttribute('aria-label',t('调用范围','Call scope'));
+    for (const [id,label] of [['file',t('当前文件','Current file')],['project',t('工程','Project')]]) {
+      const control=button(label,()=>{
+        if (this.scope===id) return;
+        this.scope=id;this.clear_selection();
+        if (id==='file') this.project?.close();
+        this.draw();
+      });
+      control.dataset.callScope=id;this.scope_group.append(control);
+    }
+    return this.scope_group;
   }
 
   draw() {
     const {el}=ThreadStudioUI, t=this.t, root=this.index.functions.get(this.root);
+    for (const control of this.scope_group?.children || [])
+      control.setAttribute('aria-pressed',String(control.dataset.callScope===this.scope));
+    this.coverage.hidden=this.scope==='project';
+    if (this.scope==='project') {
+      this.project??=new ZephyrProjectCallTree(t,this.on_hierarchy);
+      this.canvas.replaceChildren(this.project.show(this.source,this.root,this.direction));
+      return;
+    }
     const head=this.function_link(root,'root');
     const sites=this.index[this.direction].get(this.root);
     const empty=this.direction==='incoming'?t('未识别到调用者。','No indexed callers.'):t('未识别到被调函数。','No indexed callees.');

@@ -57,7 +57,7 @@ function diagram(records,types) {
     relation(signals, receives ? endpoint : actor, receives ? actor : endpoint, call.name,call,
       receives ? 'in' : outbound.has(call.name) ? 'out' : 'access');
   }
-  const symbols = [...types,...records.functions.map(r=>({...function_node(r),endLine:r.endLine,signature:r.signature})),
+  const symbols = [...types,...records.functions.map(r=>({...function_node(r),column:r.column,endLine:r.endLine,signature:r.signature})),
     ...records.objects.map(r=>node(r.name,r.api,r.line,r.conditional))].sort((a,b)=>a.line-b.line);
   return {entries,calls,signals,symbols:symbols.slice(0,max_relations),
     omitted:total-entries.length-calls.length-signals.length+Math.max(0,symbols.length-max_relations)};

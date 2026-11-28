@@ -234,8 +234,10 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage) {
     const body=!depth && !member_use ? definition_body(tokens,pairs,right+1) : -1;
     if (tokens[body]?.value === '{' && pairs.has(body)) {
       const direct = spelling === 'ISR_DIRECT_DECLARE' && directObject(args[0]);
+      const identifier_token=direct ? tokens[i+2] : token;
       ownerEnd = pairs.get(body);
-      owner = {...at,name:direct || spelling,fileLocal:storage_class(tokens,i,'static'),endLine:tokens[ownerEnd].line,
+      owner = {...at,name:direct || spelling,line:identifier_token.line,column:identifier_token.column,
+        fileLocal:storage_class(tokens,i,'static'),endLine:tokens[ownerEnd].line,
         signature:(spelling+'('+args.join(', ')+')').replace(/\s+/g,' ').slice(0,200)};
       result.functions.push(owner);
       if (direct && !at.conditional) bindings.set(owner.name,'interrupt');
@@ -304,4 +306,4 @@ function read_source_buffer(file, source, english = false) {
     class_diagram:source_class_diagram(source,tokens,pairs,macros,file.endsWith('.c')),coverage};
 }
 
-module.exports = {readSource,read_source_buffer,mask};
+module.exports = {readSource,read_source_buffer,mask,tokenize,delimiters};

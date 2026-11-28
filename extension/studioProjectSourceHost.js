@@ -6,21 +6,16 @@ const {pickFile,resolveDirectory} = require('./fileDialogs');
 const {studio_header_graph} = require('./studioHeaderGraph');
 const {studio_source_buffers} = require('./studioSourceBuffer');
 const {studio_definitions} = require('./studioDefinitions');
+const {studio_call_hierarchy} = require('./studioCallHierarchy');
 const {containingCheckout} = require('./checkout');
 const {export_class_diagram} = require('./studioClassExport');
-const {read_source_document,source_pattern,source_suffixes,supports_source} = require('./sourceDocument');
+const {bounded_source_text,read_source_document,source_pattern,source_suffixes,supports_source,contains_uri} = require('./sourceDocument');
 
 const t = (zh,en) => vscode.env.language.startsWith('zh') ? zh : en;
 
 function breakpoints_at(document) {
   return vscode.debug.breakpoints.filter(point => point instanceof vscode.SourceBreakpoint &&
     point.location.uri.toString() === document.uri.toString());
-}
-
-function contains_uri(root, uri) {
-  if (root.scheme !== uri.scheme || root.authority !== uri.authority) return false;
-  const relative = root.scheme === 'file' ? path.relative(root.fsPath,uri.fsPath) : path.posix.relative(root.path,uri.path);
-  return relative !== '..' && !relative.startsWith('..'+(root.scheme==='file' ? path.sep : '/')) && !path.isAbsolute(relative);
 }
 
 /** Bind the studio source browser to documents explicitly opened in this window. */
@@ -43,6 +38,7 @@ class studio_project_sources {
     this.headers=new studio_header_graph(vscode,()=>this.schedule());
     this.buffers=new studio_source_buffers(vscode,message=>panel.webview.postMessage(message));
     this.definitions=new studio_definitions(vscode,this);
+    this.hierarchy=new studio_call_hierarchy(vscode,this);
     panel.onDidDispose(()=>this.dispose());
   }
 
@@ -51,14 +47,18 @@ class studio_project_sources {
     const {workspace,debug} = vscode;
     this.listeners.push(
       workspace.onDidChangeTextDocument(e=>{
-        if (e.contentChanges.length) this.buffers.notify(e.document);
+        if (e.contentChanges.length) {
+          this.refresh_reader(e.document);
+          this.hierarchy.changed(e.document.uri);
+        }
         if (this.active && e.contentChanges.length && this.affects(e.document)) this.schedule(e.document!==this.document);
       }),
       workspace.onDidSaveTextDocument(d=>{
-        this.buffers.notify(d);
+        this.refresh_reader(d);
         if (this.active && this.affects(d)) this.schedule(d!==this.document);
       }),
       workspace.onDidCloseTextDocument(d=>{
+        if (this.linked_source?.doc===d) this.close_linked_source();
         if (this.buffers.document(d.uri.toString())===d) {
           this.buffers.notify(d,{issue:'unavailable'});
           this.buffers.release(d.uri.toString());
@@ -67,7 +67,7 @@ class studio_project_sources {
         this.headers.reset();
         this.document=this.snapshot=this.localSnapshot=undefined; this.render();
       }),
-      debug.onDidChangeBreakpoints(()=>this.render(false))
+      debug.onDidChangeBreakpoints(()=>{this.render(false);this.post_linked_source();})
     );
     const refresh=()=>{if (this.active) this.schedule();};
     if (this.target.onDidRefreshTarget) this.listeners.push(this.target.onDidRefreshTarget(refresh));
@@ -81,8 +81,9 @@ class studio_project_sources {
     if (message.op==='remember') return this.remember(message);
     if (['bufferChange','bufferSave'].includes(message.op)) return this.buffers.handle(message);
     if (message.op==='leave') {
+      this.hierarchy.close();
       this.session?.update({open:false});
-      this.active=false;++this.request;this.choices=this.location=this.editing_header=undefined;
+      this.active=false;++this.request;this.choices=this.location=this.editing_header=this.linked_source=undefined;
       this.headers.reset();return;
     }
     if (!this.panel.visible) return;
@@ -93,19 +94,27 @@ class studio_project_sources {
       return this.render();
     }
     if (!this.active) return;
+    if (message.op==='hierarchyPrepare') return this.hierarchy.prepare(message);
+    if (message.op==='hierarchyExpand') return this.hierarchy.expand(message);
+    if (message.op==='hierarchyReveal') return this.hierarchy.reveal(message);
+    if (message.op==='hierarchyClose') return this.hierarchy.close();
     if (message.op==='definition') return this.definitions.find(message);
     if (message.op==='chooseDefinition') return this.definitions.select(message.id,message.index);
     if (message.op==='backDefinition') return this.definitions.back();
     if (message.op==='bufferEnter') {
       const doc=this.resolve_document(message);
       if (doc && this.buffers.bind(doc)) {
-        if (doc!==this.document) this.editing_header={doc,root:this.document};
+        if (doc!==this.document && !message.hierarchyNavigation) this.editing_header={doc,root:this.document};
         return this.buffers.notify(doc,{request:message.request});
       }
       return this.panel.webview.postMessage({type:'projectBuffer',uri:message.uri,request:message.request,issue:'unavailable'});
     }
-    if (message.op==='leaveHeader') {this.editing_header=undefined;return this.headers.leave_header();}
-    if (message.op==='revealHeader') return this.reveal_header(message);
+    if (message.op==='leaveHeader' || message.op==='revealHeader') {
+      this.hierarchy.cancel_navigation();
+      if (message.op==='revealHeader') return this.reveal_header(message);
+      this.linked_source=this.editing_header=undefined;
+      return this.headers.leave_header();
+    }
     if (message.op==='list') {
       this.definitions.query=undefined;
       return this.list_files(message.request);
@@ -186,6 +195,8 @@ class studio_project_sources {
     if (ticket!==this.request || !this.active || this.disposed) return;
     if (document && supports_source(document)) {
       if (document!==this.document) {
+        this.hierarchy.close();
+        this.linked_source=undefined;
         this.headers.reset();this.localSnapshot=this.snapshot=this.editing_header=undefined;
         this.definitions.history=[];
       }
@@ -242,6 +253,7 @@ class studio_project_sources {
     ++this.request;
     this.headers.reset();
     this.localSnapshot=this.snapshot=this.editing_header=undefined;
+    this.linked_source=undefined;
     this.document=document;
     this.location={uri:document.uri.toString(),line:Math.max(1,Math.min(line || 1,document.lineCount)),edit};
     await this.panel.webview.postMessage({type:'openProjectSource'});
@@ -301,6 +313,7 @@ class studio_project_sources {
         version!==this.document.version || graphRevision!==this.headers.revision ||
         this.snapshot?.graphRevision!==graphRevision || !Number.isSafeInteger(navigationId)) return;
     if (await this.headers.reveal(file,line,navigationId)) {
+      this.linked_source=undefined;
       if (this.editing_header?.doc.uri.toString()!==file) this.editing_header=undefined;
       this.post_header();
     }
@@ -317,8 +330,47 @@ class studio_project_sources {
         dirty:doc.isDirty,displayPath:vscode.workspace.asRelativePath(doc.uri,false)}});
   }
 
-  resolve_document({uri,rootUri,graphRevision}) {
+  /** A language-service location changes the reader while the original graph stays mounted. */
+  reveal_hierarchy_document(doc,line,column,navigationId) {
+    if (this.disposed || !this.active || !this.panel.visible || !this.document || !vscode.workspace.isTrusted ||
+        !supports_source(doc) || doc.isClosed || !Number.isSafeInteger(navigationId)) return false;
+    this.headers.leave_header();
+    this.editing_header=undefined;
+    this.linked_source={root:this.document,doc,line,column,navigationId};
+    this.post_linked_source();
+    return true;
+  }
+
+  refresh_reader(doc) {
+    this.buffers.notify(doc);
+    if (this.linked_source?.doc===doc) this.post_linked_source();
+  }
+
+  close_linked_source() {
+    const {root,navigationId}=this.linked_source;
+    this.linked_source=undefined;
+    void this.panel.webview.postMessage({type:'projectHierarchySource',closed:true,rootUri:root.uri.toString(),navigationId});
+  }
+
+  post_linked_source() {
+    const link=this.linked_source;
+    if (!link || link.root!==this.document || !this.active || link.doc.isClosed || !vscode.workspace.isTrusted) return;
+    const {doc,line,column,navigationId}=link;
+    const text=bounded_source_text(doc);
+    void this.panel.webview.postMessage({type:'projectHierarchySource',rootUri:link.root.uri.toString(),
+      navigationId,line,column,trusted:true,breakpoints:breakpoints_at(doc).map(bp=>bp.location.range.start.line+1),
+      source:{uri:doc.uri.toString(),name:path.posix.basename(doc.uri.path),displayPath:vscode.workspace.asRelativePath(doc.uri,false),
+        current:doc.version,dirty:doc.isDirty,lineCount:doc.lineCount,issue:text===undefined?'size':undefined,text:text??''}});
+  }
+
+  resolve_document({uri,rootUri,graphRevision,hierarchyNavigation}) {
     let doc=this.document;
+    if (hierarchyNavigation!==undefined) {
+      const link=this.linked_source;
+      if (link && link.root===doc && rootUri===doc.uri.toString() && hierarchyNavigation===link.navigationId &&
+          uri===link.doc.uri.toString() && !link.doc.isClosed && vscode.workspace.isTrusted) return link.doc;
+      return;
+    }
     if (doc && uri!==doc.uri.toString()) {
       const pinned=this.editing_header;
       if (vscode.workspace.isTrusted && rootUri===doc.uri.toString() && pinned?.root===doc &&
@@ -330,8 +382,9 @@ class studio_project_sources {
     if (doc && doc.uri.toString()===uri && !doc.isClosed) return doc;
   }
 
-  async at_line({op,uri,version,line,rootUri,graphRevision,liveBuffer}) {
-    const doc=this.resolve_document({uri,rootUri,graphRevision});
+  async at_line(message) {
+    let {op,uri,version,line,column,liveBuffer}=message;
+    const doc=this.resolve_document(message);
     if (!doc || !Number.isSafeInteger(line) || line<1) return;
     // Opening the native editor also provides access to a newer revision during conflict resolution.
     if (op==='edit' && liveBuffer && this.buffers.document(uri)===doc) line=Math.min(line,doc.lineCount);
@@ -339,7 +392,9 @@ class studio_project_sources {
     const range=doc.lineAt(line-1).range;
     if (op==='edit') {
       const found=vscode.window.visibleTextEditors.find(editor=>editor.document===doc);
-      return vscode.window.showTextDocument(doc,{viewColumn:found?.viewColumn ?? vscode.ViewColumn.Beside,selection:range,preview:false});
+      const caret=Number.isSafeInteger(column) && column>=0 ? range.start.with(undefined,Math.min(column,range.end.character)) : undefined;
+      return vscode.window.showTextDocument(doc,{viewColumn:found?.viewColumn ?? vscode.ViewColumn.Beside,
+        selection:caret?new vscode.Range(caret,caret):range,preview:false});
     }
     if (!vscode.workspace.isTrusted || !['file','vscode-remote'].includes(doc.uri.scheme)) return;
     const existing=breakpoints_at(doc).filter(bp=>bp.location.range.start.line===line-1);
@@ -349,6 +404,7 @@ class studio_project_sources {
 
   dispose() {
     this.disposed=true; ++this.request;
+    this.hierarchy.close();
     this.buffers.clear();
     this.headers.reset();
     clearTimeout(this.timer);

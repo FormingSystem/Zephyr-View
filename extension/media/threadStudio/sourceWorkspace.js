@@ -24,7 +24,7 @@ globalThis.ZephyrSourceWorkspace=(()=>{
       if (!focus || !this.compact.matches) return;
       if (id==='graph') return this.relations.focus_selection();
       const {reader}=this;
-      if (locate) reader.locate(reader.selected);
+      if (locate) reader.locate(reader.selected,true,reader.column);
       (reader.buffer.visible ? reader.buffer.input : reader.code).focus({preventScroll:true});
     }
   }
