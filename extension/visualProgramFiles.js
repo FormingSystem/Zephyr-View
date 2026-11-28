@@ -12,8 +12,8 @@ const marker = '/* Zephyr View generated source: sha256=';
 const digest = body => createHash('sha256').update(body).digest('hex');
 const graphText = graph => JSON.stringify(graph, null, 2) + '\n';
 
-function markedSource(source) {
-  return source + marker + digest(source) + ' */\n';
+function markedSource(source,generated=source) {
+  return source + marker + digest(generated) + ' */\n';
 }
 
 function generatedBody(contents) {
@@ -38,9 +38,9 @@ function projectName(graph) {
 }
 
 async function exportProgram(parent, graph) {
-  const files = model.generate(graph);
+  const {files,generated}=model.source_files(graph);
   return writeNewProject(parent, projectName(graph), {...files,
-    [sourceFile]:markedSource(files[sourceFile]), [designFile]:graphText(graph)});
+    [sourceFile]:markedSource(files[sourceFile],generated[sourceFile]), [designFile]:graphText(graph)});
 }
 
 function conflict(code) { return Object.assign(new Error(code), {code}); }
@@ -88,4 +88,4 @@ async function updateProgram(designPath, graph, approved) {
   }
 }
 
-module.exports = {designFile, sourceFile, graphText, step_source_line, exportProgram, preview_program, inspectProgram, updateProgram};
+module.exports = {designFile, sourceFile, graphText, generatedBody, step_source_line, exportProgram, preview_program, inspectProgram, updateProgram};

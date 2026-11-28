@@ -15,6 +15,20 @@ async function sandbox(t) {
   return dir;
 }
 
+test('export retains source edits saved in a new design and protects edited main from regeneration',async t=>{
+  const dir=await sandbox(t),graph=example(),initial=generate(graph);
+  const hooks=initial['src/user_hooks.c']+'typedef int sample_t;\n';
+  const main='/* custom entry */\n'+initial['src/main.c'];
+  graph.sourceEdits={'src/main.c':main,'src/user_hooks.c':hooks,'../outside.c':'unrelated'};
+  const root=await exportProgram(dir,graph),design=path.join(root,designFile);
+  assert.equal(await fs.readFile(path.join(root,'src/user_hooks.c'),'utf8'),hooks);
+  const output=await fs.readFile(path.join(root,'src/main.c'),'utf8');
+  assert.ok(output.startsWith(main));
+  assert.equal(step_source_line(graph,output,'process',2),undefined);
+  await assert.rejects(inspectProgram(design,graph),{code:'SOURCE_EDITED'});
+  await assert.rejects(fs.stat(path.join(dir,'outside.c')),{code:'ENOENT'});
+});
+
 test('export can be reopened; regeneration preserves custom hooks, project files and C source line mappings',async t=>{
   const dir = await sandbox(t), graph = example();
   const root = await exportProgram(dir,graph);

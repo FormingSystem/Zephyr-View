@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const {ProgramStudioWindow} = require('./programStudioWindow');
 const {ProgramDebugControls} = require('./programDebugControls');
 const {studio_project_sources} = require('./studioProjectSourceHost');
+const {studio_designer_source} = require('./studioDesignerSource');
 const {studio_source_sessions} = require('./studioSourceSessions');
 const {FirmwareLog,encoding} = require('./firmwareLog');
 const {randomBytes} = require('node:crypto');
@@ -59,7 +60,7 @@ function replaceDocument(document, text) {
 function editorHtml(view, root) {
   const nonce = randomBytes(20).toString('hex');
   const asset = name => view.asWebviewUri(Uri.joinPath(root,'threadStudio',name));
-  const scripts = ['model','programModel','ui','programFlow','programAuthoring','programReview','programDiagrams','programCanvas','programTypeEditor','programInspector','programDesk','programView','programTrace','programPlayback','studioToolbar','classDiagram','call_paths','projectCallTree','sourceRelations','sourceWorkspace','sourceBuffer','studioProjectSource','programEditor'];
+  const scripts = ['model','programModel','ui','programFlow','programAuthoring','programReview','programDiagrams','programCanvas','programTypeEditor','programInspector','programDesk','programView','programTrace','programPlayback','studioToolbar','classDiagram','call_paths','projectCallTree','sourceRelations','sourceWorkspace','sourceBuffer','designerSource','studioProjectSource','programEditor'];
   const styles = ['programView','programTypeEditor','programPlayback','programEditor','sourceRelations','classDiagram','studioProjectSource'];
   return `<!doctype html><html lang="${zh()?'zh-CN':'en'}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -163,6 +164,7 @@ class VisualProgramEditor {
     };
     const folder = workspace.getWorkspaceFolder(document.uri.scheme==='untitled' ? Uri.file(document.uri.fsPath) : document.uri);
     const project_sources = new studio_project_sources(panel,document,this.target,this.sourceSessions);
+    const designer_source=new studio_designer_source(vscode,panel,document,send,()=>decode(document.getText()));
     const debug = this.runtime && new ProgramDebugControls({runtime:this.runtime,folder,
       launch:(scope,id)=>this.target.launch_profile_id(scope,id),profiles:scope=>this.target.launch_profile(scope),
       showFrame:(frame,scope,current,session)=>open_debug_frame(frame,scope,project_sources,current,session),
@@ -170,8 +172,8 @@ class VisualProgramEditor {
     const visibility = panel.onDidChangeViewState(() => { if (panel.visible) debug?.refresh(); });
     let queue = Promise.resolve();
     const handle = async m => {
-      if (!m || typeof m.action !== 'string') return;
-      if (disposed) return;
+      if (disposed || !m) return;
+      if (typeof m.action!=='string') return;
       if (m.action === 'ready') {
         await update(true);
         await project_sources.ready(m.presentation);
@@ -193,6 +195,7 @@ class VisualProgramEditor {
       if (m.action === 'text' && panel.visible) return this.edit_text_beside(document,panel.viewColumn);
       if (m.action==='umlModeling' && panel.visible) return commands.executeCommand('zephyrWorkbench.umlModeling',folder?.uri);
       if (m.action==='projectSource') return project_sources.handle(m);
+      if (m.action==='designerSource') return designer_source.handle(m);
       if (m.action==='analysis' && panel.visible) return commands.executeCommand('zephyrWorkbench.threads');
       if (m.action==='debug' && panel.visible && workspace.isTrusted) {
         if (!folder) return notice(say('请在应用的工作区中打开设计以开始调试。','Open the design in its application workspace to start debugging.'));
@@ -230,7 +233,7 @@ class VisualProgramEditor {
       if (message?.action === 'edit' || message?.action === 'ready') queue = result;
     });
     const changes = workspace.onDidChangeTextDocument(e=>{ if (e.document===document && e.contentChanges.length) void update(false); });
-    panel.onDidDispose(()=>{disposed=true;follower.stop();debug?.dispose();visibility.dispose();changes.dispose();listener.dispose();});
+    panel.onDidDispose(()=>{disposed=true;designer_source.dispose();follower.stop();debug?.dispose();visibility.dispose();changes.dispose();listener.dispose();});
     this.sessions.set(this.target.folder()?.uri.toString() || '',document);
     web.html = editorHtml(web,this.root);
   }

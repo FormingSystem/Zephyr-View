@@ -395,8 +395,9 @@ globalThis.ZephyrProgramView = (() => {
     sources(protocol=2){
       if(this.diagnostics.length)return;
       if(this.source?.protocol!==protocol){
-        const files=model.generate(this.graph,protocol);
-        this.source={protocol,files,index:model.describe(this.graph,protocol).lines,cLines:files['src/main.c'].split('\n')};
+        const {files,generated}=model.source_files(this.graph,protocol);
+        const main=files['src/main.c'];
+        this.source={protocol,files,generated,index:main===generated['src/main.c']?model.describe(this.graph,protocol).lines:{},cLines:main.split('\n')};
       }
       return this.source;
     }
@@ -412,7 +413,7 @@ globalThis.ZephyrProgramView = (() => {
       this.source=null;this.observed=null;this.diagrams.reset();this.canvas.trace(null);this.graph=clone(next);this.connecting=null;this.deleting=null;this.pendingStep=null;
       this.refresh();
     }
-    dispose(){this.canvas.dispose();this.shell.remove();}
+    dispose(){this.sourcePane.editor?.dispose();this.canvas.dispose();this.shell.remove();}
   }
   return {bounded,mount:(root,options={})=>new editor(root,options)};
 })();

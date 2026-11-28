@@ -38,20 +38,11 @@ globalThis.ZephyrProgramDesk = (() => {
     return grip;
   }
 
-  /** Format the generated text without interpreting source as markup. */
-  function renderLine(number,text,highlight) {
+  /** Webview listings use the editor foreground. Language extensions color the native editor. */
+  function renderLine(number,text) {
     const row=el('span','vp-source-line');
     row.dataset.line=number;
-    if (!highlight) {row.textContent=text+'\n';return row;}
-    const syntax=/(\/\/.*|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|^\s*#\s*\w+|\b(?:void|static|uint32_t|int|unsigned|struct|enum|const|for|if|else|while|return|sizeof|typedef)\b|\b(?:0x[\da-fA-F]+|\d+)\b)/g;
-    let offset=0;
-    for (const match of text.matchAll(syntax)) {
-      row.append(text.slice(offset,match.index));
-      const part=match[0],type=part.startsWith('/')?'comment':part.startsWith('"')?'string':/^\d/.test(part)?'number':'keyword';
-      row.append(el('i','vp-syntax-'+type,part));
-      offset=match.index+part.length;
-    }
-    row.append(text.slice(offset)+'\n');
+    row.textContent=text+'\n';
     return row;
   }
 
@@ -63,6 +54,9 @@ globalThis.ZephyrProgramDesk = (() => {
       this.location=el('output','vp-line-location');
       this.root=el('section','vp-code',el('header','vp-source-heading',
         el('h2','',context.t('生成源码','Generated source')),this.location),this.body);
+      if (context.options.designerSource) {
+        this.editor=new ZephyrDesignerSource(this,context.options.designerSource,context.options.attached);
+      }
     }
     reset(message) {
       this.preview=undefined;
@@ -83,9 +77,8 @@ globalThis.ZephyrProgramDesk = (() => {
           if (row) this.preview.pre.scrollTop=Math.max(0,row.offsetTop-this.preview.pre.clientHeight/2);
         },'locate',t('定位所选节点的 C 代码','Locate selected C code'));
         const tools=el('div','vp-code-tools',picker,locate);
-        if (options.editSource && this.file.endsWith('.c')) tools.append(this.context.command(t('编辑工程源码','Edit project source'),()=>{
-          options.editSource(this.file,this.currentId,this.preview.source.protocol);
-        },'editProjectSource',t('在工作室编辑对应的工程文件','Edit the corresponding project file in the studio')));
+        if (this.editor) tools.append(this.context.command(t('编辑源码','Edit source'),()=>this.edit_line(),
+          'editProjectSource',t('在此栏编辑当前文件','Edit the current file in this pane')));
         if (options.openSource) tools.append(this.context.command(t('打开源码','Open source'),()=>{
           options.openSource(this.file,this.currentId,this.preview.source.protocol);
         },'openSource',t('在源码编辑器中定位','Reveal in source editor')));
@@ -97,10 +90,11 @@ globalThis.ZephyrProgramDesk = (() => {
         }
         const pre=el('pre','');pre.tabIndex=0;
         pre.setAttribute('aria-label',this.file);
-        const body=source.files[this.file], highlight=this.file.endsWith('.c') && body.length<=120000;
+        if (this.editor) pre.ondblclick=event=>this.edit_line(Number(event.target.closest('[data-line]')?.dataset.line));
+        const body=source.files[this.file];
         const lines=this.file===mainFile?source.cLines:body.split('\n');
         const fragment=document.createDocumentFragment();
-        lines.forEach((value,index)=>fragment.append(renderLine(index+1,value,highlight)));
+        lines.forEach((value,index)=>fragment.append(renderLine(index+1,value)));
         pre.append(fragment);
         this.body.replaceChildren(tools,pre);
         this.preview={source,file:this.file,pre};
@@ -118,6 +112,13 @@ globalThis.ZephyrProgramDesk = (() => {
       const top=next.offsetTop,bottom=top+next.offsetHeight;
       if (top<pre.scrollTop || bottom>pre.scrollTop+pre.clientHeight) pre.scrollTop=Math.max(0,top-pre.clientHeight/2);
     }
+
+    edit_line(line) {
+      const source=this.preview.source;
+      const selected=this.file===mainFile?source.index[this.currentId]:undefined;
+      this.editor.edit(this.file,this.currentId,source,line||selected||1);
+    }
+
   }
 
   function inspectorDock(editor,panels) {

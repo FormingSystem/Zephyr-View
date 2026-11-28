@@ -491,7 +491,17 @@
     };
   }
 
-  const api = {operations,starter,example,validate,describe,generate,fingerprint,execution_contexts,enum_member,operand_text};
+  /** A saved source edit replaces only its named generated file when previewing or exporting. */
+  function source_files(graph,protocol=2) {
+    const generated=generate(graph,protocol),files={...generated};
+    for (const name of Object.keys(files)) {
+      const text=graph.sourceEdits?.[name];
+      if (typeof text==='string') files[name]=text;
+    }
+    return {generated,files};
+  }
+
+  const api = {operations,starter,example,validate,describe,generate,source_files,fingerprint,execution_contexts,enum_member,operand_text};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.ZephyrProgramModel = api;
 }());
