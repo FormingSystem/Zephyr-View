@@ -52,7 +52,7 @@ Choose **Play firmware example** and switch to **Pipeline**. Follow `sensor → 
 2. Open **Project source → Choose file…**. The studio prefers a C/C++ file already open in this project and also looks for the application’s `src/main.c` or `src/main.cpp`. Search the project files or browse the disk. Double-click a line under **Generated source** to edit it beside the design.
 3. In a trusted workspace, select **Edit source** to change the current file inside the studio. The diagram reads unsaved edits from the VS Code document. Select **Save** or press Ctrl+S (⌘S on macOS) to write the file. For native editing features such as completion and refactoring, use the **Open original file in VS Code** icon beside the source heading. If concurrent edits conflict, choose **Use file contents** or **Apply my changes**.
 
-When a breakpoint hits, VS Code may switch to a native source tab. Return to the same design tab to restore the project file, line, diagram tab and editing state.
+Switch between C/C++ files in the file picker and reopen one to return to its last reading line and scroll position. While editing, select a passage and choose **Open original file in VS Code** to continue with that selection in the native editor. After a breakpoint takes you to a native source tab, return to the same design tab to restore the project file, line, diagram tab and editing state.
 
 ![Follow a C++ call, edit and save the project source, then inspect a paused stack](media/program-source-workflow.gif)
 
@@ -61,6 +61,8 @@ When a breakpoint hits, VS Code may switch to a native source tab. Return to the
 ## Edit source and declare types beside the design
 
 Open `src/main.c` under **Generated source**. Click a declaration or instruction with an underlined line number to center its object or step on the diagram. You can also focus the preview, use the up and down arrow keys to choose a mapped line, and press Enter. Double-click a line or select **Edit source** to edit beside the diagram. In an exported application, **Save** or Ctrl+S (⌘S on macOS) writes the actual project file. If the file was edited elsewhere and its line numbers can no longer be verified, the editor opens at the top and displays a notice. For a new design, choose **Save to design**, then save the design document. Export writes the saved text for that file. A hand-edited `src/main.c` retains overwrite protection.
+
+After switching between files, select **Edit source** to resume at your last selection. Double-click a preview line to jump to that line. If you only opened a draft to read it, opening it again after a diagram change shows the regenerated code. If both your draft and the diagram have changed, you can choose which version to keep when saving.
 
 ![Edit a generated C hook in place, save, and open its native editor](media/designer-source.gif)
 

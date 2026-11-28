@@ -63,6 +63,10 @@ async function check_header_navigation(check,t) {
   q('.ps-listing').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
   deliver(root);deliver(header(second,[9]));
   check(row()===9 && q('.ps-listing .current').classList.contains('ps-break'),'preserve header cursor across breakpoint updates');
+  q('[data-studio-mode="design"]').click();q('[data-studio-mode="source"]').click();deliver(root);
+  const resumed=action('revealHeader');
+  check(resumed.navigationId!==second.navigationId && resumed.line===8,'returning to project source revalidates the header declaration');
+  deliver(header(resumed));check(heading()==='chip.h' && row()===9,'resume reading below the declaration');
   control('← 返回来源','← Back to source').click();check(heading()==='root.h' && row()===5,'return to original row');
   deliver(header(second));check(heading()==='root.h','ignore a response after returning');
   q('button[data-uml-type="chip"]').click();const third=action('revealHeader');deliver(header(third));

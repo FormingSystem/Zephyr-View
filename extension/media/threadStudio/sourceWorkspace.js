@@ -19,7 +19,16 @@ globalThis.ZephyrSourceWorkspace=(()=>{
       this.show('graph');
     }
     show(id,focus=false,locate=false) {
+      const hidden_source=this.compact.matches && this.view.dataset.sourcePane==='graph';
+      if (id==='graph' && this.compact.matches) {
+        this.reader.remember_listing();
+        this.reader.buffer.remember_position();
+      }
       this.view.dataset.sourcePane=id;
+      if (id==='source') {
+        this.reader.restore_listing_scroll();
+        if (hidden_source && !locate && this.reader.buffer.visible) this.reader.buffer.restore(this.reader.buffer.file.selection);
+      }
       for (const tab of this.controls.children) tab.setAttribute('aria-pressed',String(tab.dataset.sourcePane===id));
       if (!focus || !this.compact.matches) return;
       if (id==='graph') return this.relations.focus_selection();

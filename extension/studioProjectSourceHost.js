@@ -4,7 +4,7 @@ const path = require('node:path');
 const vscode = require('vscode');
 const {pickFile,resolveDirectory} = require('./fileDialogs');
 const {studio_header_graph} = require('./studioHeaderGraph');
-const {studio_source_buffers} = require('./studioSourceBuffer');
+const {studio_source_buffers,show_source_selection} = require('./studioSourceBuffer');
 const {studio_definitions} = require('./studioDefinitions');
 const {studio_call_hierarchy} = require('./studioCallHierarchy');
 const {studio_file_search}=require('./studioFileSearch');
@@ -411,8 +411,8 @@ class studio_project_sources {
     if (op==='edit') {
       const found=vscode.window.visibleTextEditors.find(editor=>editor.document===doc);
       const caret=Number.isSafeInteger(column) && column>=0 ? range.start.with(undefined,Math.min(column,range.end.character)) : undefined;
-      return vscode.window.showTextDocument(doc,{viewColumn:found?.viewColumn ?? vscode.ViewColumn.Beside,
-        selection:caret?new vscode.Range(caret,caret):range,preview:false});
+      return show_source_selection(vscode,doc,found?.viewColumn ?? vscode.ViewColumn.Beside,
+        caret?new vscode.Range(caret,caret):range,liveBuffer ? message.selection : undefined);
     }
     if (!vscode.workspace.isTrusted || !['file','vscode-remote'].includes(doc.uri.scheme)) return;
     const existing=breakpoints_at(doc).filter(bp=>bp.location.range.start.line===line-1);

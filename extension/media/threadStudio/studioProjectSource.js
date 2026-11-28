@@ -7,6 +7,7 @@ globalThis.ZephyrStudioProjectSource = (() => {
   class source_reader {
     constructor(t,send) {
       this.t=t; this.send=send; this.selected=1; this.points=new Set();
+      this.reading_positions=new Map();
       this.heading=el('h2','',t('工程源码','Project source'));
       this.back=button(t('← 返回来源','← Back to source'),()=>this.onBack?.());
       this.back.hidden=true;
@@ -41,13 +42,13 @@ globalThis.ZephyrStudioProjectSource = (() => {
         this.code,this.buffer.element,this.buffer.footer,el('footer','ps-pager',this.previous,this.next));
     }
 
-    edit_state() {
+    edit_state(refresh_listing=true) {
       const editing=this.buffer.visible;
       this.code.hidden=this.previous.parentElement.hidden=editing;
       this.edit.setAttribute('aria-pressed',String(editing));
       this.edit.textContent=editing ? this.t('阅读','Read') : this.t('编辑源码','Edit source');
       if (editing) this.buffer.report_line();
-      else this.locate(this.selected,false);
+      else if (refresh_listing) this.locate(this.selected,false);
     }
 
     user_line(line) {
@@ -88,14 +89,32 @@ globalThis.ZephyrStudioProjectSource = (() => {
     act(op) {
       if (!this.source) return;
       const version=this.buffer.visible?this.buffer.file.version:this.source.current;
-      this.send(op,{...this.context,uri:this.source.uri,version,line:this.selected,column:this.column,liveBuffer:this.buffer.visible});
+      const selection=op==='edit' && this.buffer.visible ? this.buffer.document_selection() : undefined;
+      this.send(op,{...this.context,uri:this.source.uri,version,line:this.selected,column:this.column,liveBuffer:this.buffer.visible,selection});
+    }
+
+    remember_listing() {
+      if (!this.source || this.buffer.visible || !this.lines?.length) return;
+      const prior=this.reading_positions.get(this.source.uri);
+      const visible=this.code.clientWidth>0;
+      this.reading_positions.set(this.source.uri,{line:this.selected,column:this.column,start:this.start,
+        top:visible?this.code.scrollTop:prior?.top,left:visible?this.code.scrollLeft:prior?.left});
+    }
+
+    restore_listing_scroll() {
+      if (!this.pending_scroll || !this.code.clientWidth) return;
+      this.code.scrollTop=this.pending_scroll.top ?? 0;
+      this.code.scrollLeft=this.pending_scroll.left ?? 0;
+      this.pending_scroll=undefined;
     }
 
     update(source,points,trusted,context) {
       const changed = source?.uri!==this.source?.uri;
-      if (changed) this.cursor=this.column=undefined;
+      if (changed) this.remember_listing();
+      const position=changed ? this.reading_positions.get(source?.uri) : undefined;
+      if (changed) {this.cursor=undefined;this.column=position?.column;}
       const buffer=this.buffer.files.get(source?.uri);
-      if (buffer && buffer.version>source.current) {
+      if (buffer && buffer.issue!=='unavailable' && buffer.version>source.current) {
         source={...source,current:buffer.version,text:buffer.base,dirty:buffer.dirty};
       }
       const changed_text=changed || source?.text!==this.source?.text || source?.issue!==this.source?.issue || !this.lines;
@@ -110,21 +129,25 @@ globalThis.ZephyrStudioProjectSource = (() => {
       }
       this.points=new Set(points);
       this.trusted=trusted;
-      this.buffer.show(source,trusted);
-      this.locate(changed ? 1 : this.selected,false);
+      this.buffer.show(source,trusted,context);
+      this.locate(changed ? position?.line ?? 1 : this.selected,false,undefined,position?.start);
       for (const row of this.code.children) row.classList.toggle('ps-break',this.points.has(Number(row.dataset.line)));
-      this.edit_state();
+      this.edit_state(false);
+      if (changed && !this.buffer.visible) {
+        this.pending_scroll=position ?? {};
+        this.restore_listing_scroll();
+      }
     }
 
-    locate(line,scroll=true,column) {
-      if (scroll) this.cursor=undefined;
+    locate(line,scroll=true,column,page_start) {
+      if (scroll) this.cursor=this.pending_scroll=undefined;
       const count=this.lines?.length || 0;
       if (scroll) this.column=column;
       this.selected=Math.min(count || this.source?.lineCount || 0,Math.max(1,line));
       const margin=4;
       const near_edge=this.selected-1-margin<this.start || this.selected+margin>this.start+page_size;
       const start=this.start===undefined || near_edge ?
-        Math.max(0,Math.min(count-page_size,this.selected-1-Math.floor(page_size/2))) : this.start;
+        Math.max(0,Math.min(count-page_size,page_start ?? this.selected-1-Math.floor(page_size/2))) : this.start;
       if (start!==this.start) {
         this.start=start;
         this.code.replaceChildren(...(this.lines || []).slice(start,start+page_size).map((text,index)=>{
@@ -223,15 +246,21 @@ globalThis.ZephyrStudioProjectSource = (() => {
       if (first) this.reader.locate(message.line,true,message.column);
       return first;
     }
-    show_header(message) {
+    show_header(message,follow_anchor=true) {
       const request=this.request, file=message.source;
       if (!request || message.rootUri!==request.uri || request.graphRevision!==message.graphRevision ||
           request.navigationId!==message.navigationId || file?.uri!==request.file || message.line!==request.line) return;
       const refresh=request.shown;
       request.shown=true;
       this.reader.update(file,message.breakpoints,message.trusted,{rootUri:request.uri,graphRevision:request.graphRevision});
-      if (!refresh) this.reader.locate(message.line);
+      if (!refresh && follow_anchor) this.reader.locate(message.line);
       return !refresh;
+    }
+
+    header_position() {
+      const target=this.request;
+      if (!target?.shown || target.file!==this.reader.source?.uri || !target.file) return;
+      return {root:target.uri,file:target.file,anchor:target.line};
     }
     export() {
       const fields=this.root_fields();
@@ -284,9 +313,11 @@ globalThis.ZephyrStudioProjectSource = (() => {
     function restore_reader() {
       const state=restore;
       if (!state || state.file!==reader.source?.uri) return;
-      layout.show(state.pane==='source'?'source':'graph');
-      reader.locate(state.line);
-      if (state.editing && !reader.buffer.visible && !reader.edit.disabled) reader.edit.click();
+      if (!state.in_place) {
+        layout.show(state.pane==='source'?'source':'graph');
+        reader.locate(state.line);
+        if (state.editing && !reader.buffer.visible && !reader.edit.disabled) reader.edit.click();
+      }
       restore=undefined;
       remember();
     }
@@ -309,16 +340,19 @@ globalThis.ZephyrStudioProjectSource = (() => {
     modes.append(graph,source);toolbar.prepend(modes);
     function switch_view(visible,notify=true) {
       if (visible===open) return;
-      open=visible; design.hidden=open;view.hidden=!open;
+      open=visible;
       if (!open) {
-        restore=last_snapshot=undefined;
+        const header=navigation.header_position();
+        restore=header && {...header,in_place:true};
+        last_snapshot=undefined;
         host.setState?.({...host.getState?.(),sourceView:undefined});
-        chooser.root.hidden=true;layout.show('graph');
+        chooser.root.hidden=true;
         navigation.reset();
         reader.update(undefined,[],false);
         relations.update({current:0});
         label.textContent='';label.title='';status.textContent='';
       }
+      design.hidden=open;view.hidden=!open;
       reflect();if (notify) send(open?'enter':'leave');
     }
     function reflect() {
@@ -350,7 +384,8 @@ globalThis.ZephyrStudioProjectSource = (() => {
         return;
       }
       if (message?.type==='projectHeader') {
-        if (navigation.show_header(message)) layout.show('source',true,true);
+        const resume=restore?.in_place && restore.file===message.source?.uri;
+        if (navigation.show_header(message,!resume) && !resume) layout.show('source',true,true);
         restore_reader();remember();
         return;
       }
