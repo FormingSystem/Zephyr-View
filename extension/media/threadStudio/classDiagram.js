@@ -167,12 +167,24 @@ globalThis.ZephyrClassDiagram = (() => {
     link(text,kind,value,line,key,conditional,file) {
       const item=button(text,()=>this.pick(key,line,file));
       item.dataset['uml'+kind]=value;item.dataset.line=line;item.dataset.pick=key;
+      item.dataset.sourceFile=file || this.uri;
       item.classList.toggle('picked',this.selected===key);
       item.setAttribute('aria-pressed',String(this.selected===key));item.disabled=this.stale;
       const evidence=this.t('源码第 ','Source line ')+line;
       item.title=(conditional?this.t('条件编译','Conditional')+' · ':'')+text+' · '+evidence;
       if (conditional) item.append(el('small','uml-conditional',this.t('条件','if')));
       return item;
+    }
+
+    /** 只同步当前类图中有精确文件和行号的证据，不重新导航源码。 */
+    follow_line(line,file) {
+      const candidates=[...this.grid.querySelectorAll('button[data-pick]')]
+        .filter(item=>item.dataset.sourceFile===file && Number(item.dataset.line)===line);
+      const chosen=candidates.find(item=>item.dataset.pick===this.selected) || (candidates.length===1?candidates[0]:undefined);
+      this.selected=chosen?.dataset.pick;
+      this.highlight();
+      chosen?.scrollIntoView({block:'nearest',inline:'nearest'});
+      return Boolean(chosen);
     }
 
     card(node) {

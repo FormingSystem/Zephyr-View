@@ -23,25 +23,31 @@ function declaration_index(rows) {
 function diagram(records,types) {
   const functions = declaration_index(records.functions), objects = declaration_index(records.objects);
   const owners = new Map(records.functions.map(row=>[row.id,row]));
+  const function_node = record => ({...node(record.name,'function',record.line,record.conditional),id:record.id});
+  function target(name,line) {
+    const definition=functions.get(name);
+    if (definition) return function_node(definition);
+    const use=node(name,'reference',line);
+    if (functions.has(name)) use.ambiguous=true;
+    return use;
+  }
   const entries = [], calls = [], signals = [];
   let total = 0;
   function relation(group,source,destination,operation,at,direction) {
     total++;
-    if (group.length < max_relations) group.push({source,destination,operation,line:at.line,
+    if (group.length < max_relations) group.push({source,destination,operation,line:at.line,column:at.column,lookupName:at.lookupName,
       conditional:at.conditional,direction,arguments:(at.args || []).join(', ').slice(0,240)});
   }
   for (const thread of records.threads) {
-    const entry = functions.get(thread.entry);
-    relation(entries,node(thread.name,'thread',thread.line),node(thread.entry,'function',entry?.line || thread.line),
+    relation(entries,node(thread.name,'thread',thread.line),target(thread.entry,thread.line),
       thread.api,thread,'entry');
   }
   for (const call of records.calls) {
     const fn = owners.get(call.ownerId) || functions.get(call.owner);
-    const actor = node(call.owner,'function',fn?.line || call.line);
+    const actor = fn ? function_node(fn) : node(call.owner,'reference',call.line);
     const objectName=call.object || call.member;
     if (!objectName) {
-      const definition = functions.get(call.name);
-      relation(calls,actor,node(call.name,definition ? 'function' : 'reference',definition?.line || call.line),
+      relation(calls,actor,call.memberUse ? node(call.name,'reference',call.line) : target(call.name,call.line),
         call.name,call,'call');
       continue;
     }
@@ -51,7 +57,7 @@ function diagram(records,types) {
     relation(signals, receives ? endpoint : actor, receives ? actor : endpoint, call.name,call,
       receives ? 'in' : outbound.has(call.name) ? 'out' : 'access');
   }
-  const symbols = [...types,...records.functions.map(r=>node(r.name,'function',r.line,r.conditional)),
+  const symbols = [...types,...records.functions.map(r=>({...function_node(r),endLine:r.endLine,signature:r.signature})),
     ...records.objects.map(r=>node(r.name,r.api,r.line,r.conditional))].sort((a,b)=>a.line-b.line);
   return {entries,calls,signals,symbols:symbols.slice(0,max_relations),
     omitted:total-entries.length-calls.length-signals.length+Math.max(0,symbols.length-max_relations)};

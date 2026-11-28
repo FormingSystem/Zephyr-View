@@ -20,3 +20,31 @@
 .zv-source-relations .type summary { cursor:pointer; overflow-wrap:anywhere; }
 .zv-source-relations .type .node { margin-block:5px; }
 .zv-source-relations .member { display:block; max-width:100%; text-align:start; overflow-wrap:anywhere; font-family:var(--vscode-editor-font-family,monospace); }
+.source-filter { display:flex; align-items:center; gap:.5rem; padding:0 .8em .4em; }
+.source-filter[hidden] { display:none; }
+.source-filter input { min-width:0; width:min(100%,30em); padding:.3em .55em; font:inherit; border-radius:4px;
+  border:1px solid var(--vscode-input-border,var(--vscode-widget-border,GrayText)); color:var(--vscode-input-foreground);
+  background:var(--vscode-input-background); }
+.source-filter output { color:var(--vscode-descriptionForeground); font-variant-numeric:tabular-nums; }
+.zv-source-relations [data-source-pick][aria-pressed="true"] {
+  background:var(--vscode-list-activeSelectionBackground); color:var(--vscode-list-activeSelectionForeground);
+  box-shadow:inset 2px 0 currentColor;
+}
+.zv-source-relations [data-source-pick][aria-pressed="true"] small { color:inherit; }
+.source-call-paths { min-width:0; }
+.call-tools,.call-tools label,.call-step { display:flex; align-items:center; flex-wrap:wrap; gap:.35em .6em; }
+.call-tools { padding-block:.3em .6em; }
+.call-tools label { min-width:0; max-width:100%; }
+.call-tools select { min-width:0; max-width:100%; font:inherit; padding:.2em; color:var(--vscode-dropdown-foreground); background:var(--vscode-dropdown-background); }
+.call-tree { overflow:auto; padding:3px; }
+.call-branches { list-style:none; margin:.2em 0 .2em .55em; padding-inline-start:1em; border-inline-start:1px solid var(--vscode-tree-indentGuidesStroke,GrayText); }
+.call-branches li { position:relative; margin-block:.2em; }
+.call-branches li::before { content:""; position:absolute; top:.95em; inset-inline-start:-1em; width:.85em; border-top:1px solid var(--vscode-tree-indentGuidesStroke,GrayText); }
+.call-tree button { padding:.2em .35em; }
+.call-function,.call-step code { overflow-wrap:anywhere; font-family:var(--vscode-editor-font-family,monospace); }
+.call-site { font-variant-numeric:tabular-nums; }
+.call-tree .call-site:not([aria-pressed="true"]) { color:var(--vscode-textLink-foreground); }
+.call-tree .call-expand { min-width:1.6em; }
+.call-target { display:flex; align-items:center; flex-wrap:wrap; gap:.3em; min-width:0; }
+.call-definition { font-size:.92em; }
+.call-coverage { display:block; margin-top:.5em; }

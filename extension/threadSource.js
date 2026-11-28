@@ -34,10 +34,11 @@ function tokenize(source, firstBranch=false) {
   const masked = mask(source.replace(/\r(?!\n)/g,'\n'),offset=>literalErrors.push(offset));
   const guard=header_guard(masked);
   if (guard) preprocessor.macros.set(guard,{defined:0,value:0});
-  let line=1, problem=0, issueLine;
+  let line=1, line_start=0, problem=0, issueLine;
   for (const match of masked.matchAll(syntax)) {
-    const value=match[0], start=line;
+    const value=match[0], start=line, column=match.index-line_start;
     line+=(value.match(/\n/g) || []).length;
+    if(line!==start) line_start=match.index+value.lastIndexOf('\n')+1;
     while (problem<literalErrors.length && literalErrors[problem]<match.index+value.length) {
       if (preprocessor.active!==0) issueLine??=start;
       problem++;
@@ -47,7 +48,7 @@ function tokenize(source, firstBranch=false) {
       continue;
     }
     if (/^\s/.test(value) || preprocessor.active===0 || firstBranch && !preprocessor.selected) continue;
-    tokens.push({value,start:match.index,end:match.index+value.length,line:start,
+    tokens.push({value,start:match.index,end:match.index+value.length,line:start,column,
       conditional:preprocessor.active===undefined,branch:preprocessor.branch_path,macro:preprocessor.opaque(value)});
   }
   return {tokens,macros:preprocessor.macros,issueLine:issueLine ?? preprocessor.issueLine ?? preprocessor.stack[0]?.line};
@@ -167,15 +168,41 @@ function defined_uppercase_functions(tokens,pairs) {
   return names;
 }
 
+/** Keep C++ scopes in definition names, so a free function cannot impersonate a method. */
+function scoped_name(tokens,index) {
+  let start=index;
+  if(tokens[start-1]?.value==='~') start--;
+  while(tokens[start-1]?.value==='::' && identifier.test(tokens[start-2]?.value || '')) start-=2;
+  return tokens.slice(start,index+1).map(token=>token.value).join('');
+}
+
+/** Skip ordinary method qualifiers and balanced constructor member initializers. */
+function definition_body(tokens,pairs,index) {
+  index=skip_decorations(tokens,pairs,index);
+  while (['const','volatile','&','override','final','noexcept'].includes(tokens[index]?.value)) {
+    const qualifier=tokens[index++].value;
+    if(qualifier==='noexcept' && tokens[index]?.value==='(' && pairs.has(index)) index=pairs.get(index)+1;
+  }
+  if(tokens[index]?.value!==':') return index;
+  do {
+    index++;
+    while(identifier.test(tokens[index]?.value || '') || tokens[index]?.value==='::') index++;
+    if(!['{','('].includes(tokens[index]?.value) || !pairs.has(index)) return -1;
+    index=pairs.get(index)+1;
+  } while(tokens[index]?.value===',');
+  return index;
+}
+
 /** A per-translation-unit lexical index. Unknown preprocessor alternatives are source candidates. */
 function extract(file, source, english, sourceId, tokens, pairs, coverage) {
   const result = {threads:[], functions:[], objects:[], calls:[], diagnostics:[]};
   const bindings = new Map();
-  const linkageEnds = new Set(), uppercase_functions=defined_uppercase_functions(tokens,pairs);
+  const linkageEnds = new Set(), uppercase_functions=defined_uppercase_functions(tokens,pairs), local_types=new Set();
   let owner, ownerEnd = -1, depth = 0;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i], name = token.value;
     if (i >= ownerEnd) owner = undefined;
+    if (['class','struct'].includes(name) && identifier.test(tokens[i+1]?.value || '')) local_types.add(tokens[i+1].value);
     if (!depth && name==='struct' && kernel_structs.has(tokens[i+1]?.value) &&
         identifier.test(tokens[i+2]?.value || '') && [';','='].includes(tokens[i+3]?.value) &&
         !storage_class(tokens,i,'typedef') && !tokens[i+2].macro) {
@@ -189,7 +216,8 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage) {
     }
     if (name === '}') { if (!linkageEnds.has(i)) depth--; continue; }
     if (!identifier.test(name) || tokens[i+1]?.value !== '(') continue;
-    if (['.', '->', '::'].includes(tokens[i-1]?.value)) continue;
+    const previous=tokens[i-1]?.value;
+    const member_use=previous==='.' || previous==='->';
     const right = pairs.get(i+1);
     if (right === undefined) continue;
     if (keywords.has(name)) {
@@ -202,16 +230,26 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage) {
     }
     const args = argumentsAt(tokens,pairs,i+1,right,source);
     const at = {file,line:token.line,id:sourceId+'#'+i,conditional:token.conditional || !!owner?.conditional};
-    const body=skip_decorations(tokens,pairs,right+1);
-    if (!depth && tokens[body]?.value === '{' && pairs.has(body)) {
-      const direct = name === 'ISR_DIRECT_DECLARE' && directObject(args[0]);
-      owner = {...at,name:direct || name,fileLocal:storage_class(tokens,i,'static')};
+    const spelling=previous==='::' || previous==='~' ? scoped_name(tokens,i) : name;
+    const body=!depth && !member_use ? definition_body(tokens,pairs,right+1) : -1;
+    if (tokens[body]?.value === '{' && pairs.has(body)) {
+      const direct = spelling === 'ISR_DIRECT_DECLARE' && directObject(args[0]);
       ownerEnd = pairs.get(body);
+      owner = {...at,name:direct || spelling,fileLocal:storage_class(tokens,i,'static'),endLine:tokens[ownerEnd].line,
+        signature:(spelling+'('+args.join(', ')+')').replace(/\s+/g,' ').slice(0,200)};
       result.functions.push(owner);
       if (direct && !at.conditional) bindings.set(owner.name,'interrupt');
-      if (name === 'main') result.threads.push({...at,name,entry:name,api:name});
+      if (spelling === 'main') result.threads.push({...at,name,entry:name,api:name});
       i = body-1; continue;
     }
+    if (member_use || spelling!==name) {
+      if (owner) {
+        const receiver=tokens[i-2]?.value, label=member_use?(identifier.test(receiver || '')?receiver:'…')+previous+name:spelling;
+        result.calls.push({...at,owner:owner.name,ownerId:owner.id,name:label,args,column:token.column,lookupName:name,memberUse:member_use});
+      }
+      continue;
+    }
+    if(owner && local_types.has(previous)) continue;
     readRegistration(result,at,name,args,owner);
     const binding = callbackContext(name,args);
     if (binding && !at.conditional && (owner || name === name.toUpperCase())) {
@@ -219,7 +257,7 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage) {
       if (symbol) bindings.set(symbol,context);
     }
     if (owner) {
-      const call = {...at,owner:owner.name,ownerId:owner.id,name,args,
+      const call = {...at,owner:owner.name,ownerId:owner.id,name,args,column:token.column,
         object:objectCall.test(name) ? directObject(args[0]) : undefined};
       if (!call.object && objectCall.test(name)) call.member=member_access(args[0]);
       result.calls.push(call);
