@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-Open **Zephyr View → Programming Studio** in the VS Code Activity Bar. Use its separate window to design architecture, control flow and signal pipelines. In **Project source → Call paths**, expand a function’s callees or trace its callers. Select a call site to edit and save its C/C++ source. A wide window shows the diagram beside the source. A narrow window lets you switch between them. Use **Go to definition** to follow a call into another file.
+Open **Zephyr View → Programming Studio** in the VS Code Activity Bar. Use its separate window to design architecture, control flow and signal pipelines. In **Project source → Call paths**, expand a function’s callees or trace its callers. Select a call site to edit and save its C/C++ source. A wide window shows the diagram beside the source. A narrow window lets you switch between them. Choose **Project** to follow callers and callees across files with the active C/C++ language service. In the design view, double-click generated source to edit in place. Open **Project symbols** to browse declarations by file or add a type.
 
 When the debugger pauses, open **Call stack** in the toolbar. Select a thread and a frame to locate its source line for this run. **UML classes** shows value members, pointer associations, inheritance and declarations in headers, and exports to PlantUML. **UML modeling…** offers 14 templates and a UMLet canvas for drag-and-drop editing. [Studio guide and 1080p walkthrough](extension/guides/visual-program.en.md)
 

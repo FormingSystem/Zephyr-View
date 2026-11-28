@@ -60,4 +60,17 @@ At 650 × 521 the old studio window placed the source pane 1069 pixels below the
 
 A Zephyr application containing both C and out-of-class C++ member definitions exercised two workflows. Static navigation resolved the selected call into its implementation through the current VS Code language service, with an inline choice for multiple matches. The same application ran under GDB on a QEMU Cortex-M4. From a breakpoint in `c_sensor_read`, choosing the `pipeline_run` stack frame opened line 43 of the C++ source in the studio. CMake rebuilt and linked the edited application. [Recorded stack](../../extension/guides/media/studio-call-stack.png) · [VS Code definition lookup](https://code.visualstudio.com/api/references/commands) · [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/specification)
 
+
+
+## Designer source and cross-file call hierarchy
+
+- The right pane used to leave the graph when editing generated C. Double-click now edits the selected line beside the graph. In the exported fixture we edited a hook at line 6, saved it, and inspected the same file in the native editor. A new design can retain an edited file as a draft and export it with the application.
+- Source panes use the active editor foreground, background, font, line-number and selection colors. Full syntax coloring and language tools run in the original VS Code editor. The studio no longer tokenizes source for cosmetic highlighting.
+- In a C/C++ fixture with a compilation database, Microsoft C/C++ resolved both directions across translation units. Selecting a call site leaves the tree expanded. A cold index can return no root. The refresh action and the local scope remain available. In the tested clangd setup, incoming calls resolved and the same outgoing query returned no callees.
+- The symbol browser separates file-scope data from functions and types. A declaration form shows its target file. Manually edited documents use VS Code's working copy, conflict checks and explicit save.
+
+In the live check, the C++ structure inserted on line 48 and the C enumeration inserted on line 112 both appeared in the symbol list. Choosing a declaration scrolled it into view. Disk contents changed on Save. Switching an open editor between Dark Modern and Light Modern also updated the inline source colors.
+
+[Designer walkthrough](../../extension/guides/media/designer-source.gif) · [Cross-file walkthrough](../../extension/guides/media/studio-project-calls.gif)
+
 [简体中文](visual-development-audit.md) | **English**

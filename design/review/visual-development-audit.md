@@ -60,4 +60,17 @@
 
 用含 C、C++ 类外成员函数的 Zephyr 应用验证两条路径。静态分析能从调用点定位到实现，跨文件定义沿用 VS Code 当前语言服务，多个目标列在原处供选择。调试时在 QEMU 的 Cortex-M4 上运行同一应用，用 GDB 暂停在 `c_sensor_read`，从真实调用栈选择 `pipeline_run` 后，源码窗定位到 C++ 文件第 43 行。编辑后的应用通过 CMake 重编译和链接。[实拍](../../extension/guides/media/studio-call-stack.png) · [VS Code 定义查询](https://code.visualstudio.com/api/references/commands) · [调试适配器协议](https://microsoft.github.io/debug-adapter-protocol/specification)
 
+
+
+## 设计器源码和跨文件调用树
+
+- 旧版修改生成 C 时会离开设计图。现在双击行可在图旁编辑。在已导出的测试工程中，从钩子文件第 6 行进入编辑、保存，再从原生编辑器检查同一文件。新设计可将修改存为源码草稿，随应用导出。
+- 源码区沿用 VS Code 编辑器的前景、背景、字体、行号和选区颜色。完整语法着色和语言工具由原生编辑器提供。工作室移除了仅用于着色的手写分词器。
+- 在带编译数据库的 C/C++ 工程中，Microsoft C/C++ 支持跨文件的双向调用查询。定位调用点后，树保留展开状态。首次索引可能尚无根节点，可以刷新或切回当前文件。在本次 clangd 环境中，同一工程可以反查调用者，传出查询返回空。
+- 工程符号按类型、函数和文件作用域数据分类。声明表单显示目标文件。手工改动进入 VS Code 文档缓冲区，经过版本核对再显式保存。
+
+实机验收中，C++ 结构体位于第 48 行，C 枚举位于第 112 行。两个声明均进入符号列表，点击后滚入源码可视区，保存后磁盘内容与表单一致。在打开的编辑器中切换 VS Code 的深色和浅色主题，内嵌源码的前景和背景也随之切换。
+
+[设计器实拍](../../extension/guides/media/designer-source.gif) · [跨文件调用实拍](../../extension/guides/media/studio-project-calls.gif)
+
 **简体中文** | [English](visual-development-audit.en.md)

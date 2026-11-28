@@ -1,5 +1,5 @@
 {
-  "README.md": "a8abc8d0bde5795ac6fe2f639e864f6a0ef8c2cb736c8424b9add20ec14cb4e2",
+  "README.md": "3a2ccabc5eadcaa9542ee586d48cb6fffcab6a5b9a09dec392204d6664208598",
   "design/README.md": "b0ba49b1d237c617ad2a59548da0dd1a7207c800d10521d3ec88201a3a33671e",
   "design/acceptance-0.2.0.md": "751a07079270856c708ce1709ef38a32d458697ea7dfbb437e0fac33e906b1cb",
   "design/interaction.md": "e10b990b65996d27159cddef4f1b7171fc55bb8813c355fa154552d052d5e382",
@@ -24,13 +24,13 @@
   "design/review/thread-studio-draft.md": "0fd0ff60df7f399c9d67608796d756416a51b8be3ceffcfa1bf27e5c264837ee",
   "design/review/thread-studio.md": "61740e678d641c0a1f78caa2809688ecfd42d3fa2456b9bb8b966dd1869075f4",
   "design/review/uml-modeling.md": "18a59d06da3ea88fca16b2a3befdbb9a3526355c0c9243afab2baf71fdcc2136",
-  "design/review/visual-development-audit.md": "a04cab46a6c8f94d12ae0f9aec7cd85d012d0f77dbe99c32abd300ab108dc43c",
+  "design/review/visual-development-audit.md": "a6f70944587ec95a3c4fe23285ff1f8e4e967c8fa37ce69e3d7e05791fff5d43",
   "design/review/workbench-debug.md": "71e87a7c88715b012751ad8c534a480a03fbc9b2808f038e8f0d6953ce81c5dd",
   "extension/GETTING_STARTED.md": "de99c0caebeb78fe0d1242a66332b27f670b17f26621b0ba64dd03a6dc2818aa",
-  "extension/README.md": "94b6ae93f3939d00b547590b10a0ce26949a123f2c8da87d5f5c96d6ecbca035",
+  "extension/README.md": "486e61083f72a021959b5d6ec21016ec63e65950ad971dd7d343a560d53ed51c",
   "extension/guides/cmake-integration.md": "e758b91a3a1c1502606aa471e36b40cbeb65ccd2dcb18c4339679e6988a29cfc",
   "extension/guides/hardware-port.md": "a5e238306429cdcdf6738848d223d37ff5ae079033054ed1bad83a1d4b120494",
   "extension/guides/threads.md": "135b9beebbd84e5a83d0f565e66f57b117ea4f07ed6ab7099294e6481521011e",
-  "extension/guides/visual-program.md": "e23ea01d6e8e6997dc2578e8b7a11ea444dbcd404c8832185da6822bf8d16a9a",
+  "extension/guides/visual-program.md": "594ec3a87b700a4ce811d210eef6b90350b5d60e61083202fee3461bb2eb2188",
   "extension/guides/west-workspace.md": "43d50b819eb8f096801cf8a039bbe0bf1055872aa796b43fb3fcb208421572b4"
 }
