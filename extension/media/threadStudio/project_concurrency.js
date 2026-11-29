@@ -73,8 +73,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
   }
 
   class project_concurrency {
-    constructor({t,send,onReport,history,activate}) {
-      Object.assign(this,{t,send,history,activate});
+    constructor({t,send,onReport,history,activate,onTrack}) {
+      Object.assign(this,{t,send,history,activate,onTrack});
+      this.watched=new Set();
       this.root=el('section','project-concurrency');
       this.status=el('p','concurrency-status',t('正在读取应用源码…','Reading application sources…'));
       this.status.setAttribute('role','status');
@@ -101,7 +102,39 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return node;
     }
 
-    reveal(row) {this.send('reveal',{revision:this.model.revision,id:row.id});}
+    reveal(row) {
+      if (row.trackKey) this.send('objectLocation',{revision:this.model.revision,key:row.trackKey,use:row.useIndex});
+      else this.send('reveal',{revision:this.model.revision,id:row.id});
+    }
+
+    tracked_item(item) {
+      const kernel=item.kernelId!==undefined && [...this.data.objects.values()].find(o=>o.decl?.id===item.kernelId);
+      const key=kernel?kernel.key:'data:'+item.key;
+      const object=this.data.objects.get(key) || {key,name:item.name,kind:item.kind==='global'?this.t('全局变量','Global variable'):item.kind,
+        decl:{...item,trackKey:item.key},general:true,sites:[]};
+      if (object.tracked) return key;
+      item.uses.forEach((use,useIndex)=>{
+        if (use.role==='declaration' || use.role==='definition') return;
+        const fn=this.data.functions.get(use.owner);if (!fn) return;
+        if (kernel && use.role==='api' && fn.calls.some(call=>call.object_id===item.kernelId && call.name===use.operation && call.line===use.line)) return;
+        for (const direction of ZephyrPanoramaModel.access_lanes(use)) {
+          const name=use.role==='readwrite'?(direction==='in'?this.t('读取','Read'):this.t('写入','Write')):ZephyrPanoramaModel.access_label(use,this.t);
+          object.sites.push({fn,direction,call:{...use,name,useIndex,trackKey:item.key}});
+        }
+      });
+      object.tracked=true;this.data.objects.set(key,object);
+      return key;
+    }
+
+    focus_object(item) {
+      if (!this.data || !item) return;
+      const key=this.tracked_item(item);if (!key) return;
+      this.watched.add(item.key);
+      if (!this.picker || ![...this.picker.options].some(option=>option.value===key)) {
+        this.selected=key;this.objects.replaceChildren();this.draw_objects();
+      }
+      this.choose(key);
+    }
 
     update(model) {
       this.source_nodes.clear();this.model=model;
@@ -118,6 +151,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
       const previous=this.selected;
       this.data=collect(model);
+      for (const item of model.trackedObjects || []) if (this.watched.has(item.key)) this.tracked_item(item);
       const accessed=[...this.data.objects.values()].find(obj=>obj.sites.length);
       this.selected=this.has_item(previous)?previous:(accessed?.key || this.data.interrupts.keys().next().value || this.data.objects.keys().next().value);
       this.draw_status();this.draw_interrupts();this.draw_entries();this.draw_objects();this.draw_diagnostics();this.highlight();
@@ -259,10 +293,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     draw_object(obj) {
       const {t}=this,row=obj.decl || obj.sites[0].call;
-      const center=this.card(row,obj.name,obj.kind || t('声明未定位','Unresolved declaration'),'concurrency-object');
+      const tracked=row.trackKey || row.trackedKey;
+      const actions=tracked && this.onTrack?[[t('跟踪对象','Track object'),()=>this.onTrack(tracked)]]:[];
+      const center=this.card(row,obj.name,obj.kind || t('声明未定位','Unresolved declaration'),'concurrency-object',actions);
       const mutex=obj.sites.some(site=>/^k_mutex_/.test(site.call.name)),sem=obj.sites.some(site=>/^k_sem_/.test(site.call.name));
-      const left=mutex?t('释放锁','Release'):sem?t('给出信号量','Give'):t('发送或访问','Send or access');
-      const right=mutex?t('获取锁','Acquire'):sem?t('获取信号量','Take'):t('读取或等待','Read or wait');
+      const left=obj.general?t('写入或引用','Writes or references'):mutex?t('释放锁','Release'):sem?t('给出信号量','Give'):t('发送或访问','Send or access');
+      const right=obj.general?t('读取','Reads'):mutex?t('获取锁','Acquire'):sem?t('获取信号量','Take'):t('读取或等待','Read or wait');
       const senders=[],receivers=[];
       for (const site of obj.sites) {
         const endpoint=this.operation(site),inbound=site.direction==='in';

@@ -2,6 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {inspect_buffer}=require('../extension/liveSourceGraph');
+const {index_object_file}=require('../extension/source_object_index');
 const {direct_includes}=require('../extension/sourceHeaderDiscovery');
 const {build_project_flow}=require('../extension/studio_project_flow');
 const {interrupt_config,bind_interrupts}=require('../extension/studio_interrupts');
@@ -12,7 +13,7 @@ function uri(path) {return {path,scheme:'file',toString:()=>'file://'+path,with:
 function model(sources) {
   const files=Object.entries(sources).map(([path,text])=>{
     const graph=inspect_buffer(path,text,{unlimited:true}).graph;
-    graph.includes=direct_includes(text);return {path,uri:uri('/app/'+path),graph};
+    graph.includes=direct_includes(text);return {path,uri:uri('/app/'+path),graph,object_index:index_object_file(text,graph,path)};
   });
   const {locations,...flow}=build_project_flow(files);
   return {...flow,status:'ready',revision:1};
@@ -35,7 +36,10 @@ test('generated IRQs compare controller-local devicetree claims and preserve con
     '#define DT_N_S_'+name+'_IRQ_LEVEL 1','#define DT_N_S_'+name+'_STATUS_okay 1',
     '#define DT_N_S_'+name+'_IRQ_IDX_0_CONTROLLER DT_N_S_ctrl'+Number(i===2),
     '#define DT_N_S_'+name+'_IRQ_IDX_0_VAL_irq 18'])].join('\n');
-  const cfg=await interrupt_config({workspace:{fs:{readFile:async u=>Buffer.from(u.path.endsWith('.config')?'CONFIG_SHARED_INTERRUPTS=y':header)}}},uri('/build'));
+  const macros=new Set();
+  const cfg=await interrupt_config({workspace:{fs:{readFile:async u=>Buffer.from(u.path.endsWith('.config')?'CONFIG_SHARED_INTERRUPTS=y':
+    u.path.endsWith('autoconf.h')?'#define CONFIG_BOOT_DELAY 10':header)}}},uri('/build'),macros);
+  for (const name of ['CONFIG_SHARED_INTERRUPTS','CONFIG_BOOT_DELAY','DT_N_NODELABEL_adc']) assert.ok(macros.has(name));
   assert.deepEqual(cfg.devices.map(d=>d.peers.length),[1,1,0]);assert.equal(cfg.shared,true);
   const data=model({'irq.c':'#if FEATURE\nIRQ_CONNECT(18, 2, a, 0, 0);\n#else\nIRQ_CONNECT(18, 2, b, 0, 0);\n#endif\nIRQ_CONNECT(DT_IRQN(DT_NODELABEL(adc)), 2, c, 0, 0);\nIRQ_CONNECT(runtime_line(), 2, d, 0, 0);'});
   const {bindings:[a,b,c,d]}=bind_interrupts(data.interrupts.bindings,cfg);
@@ -90,3 +94,31 @@ function exercise(data) {
 }
 test('panoramic call, IRQ, object and task routes stay navigable at desktop and split-editor widths',browser_required,t=>
   exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_panorama'],styles:['project_panorama','project_diagram'],exercise,input:model(fixture)}));
+
+test('panorama and concurrency follow the selected global and kernel object through the same indexed sites',browser_required,async t=>{
+  const input=model({'state.c':'int count;\nK_SEM_DEFINE(ready, 0, 1);',
+    'worker.c':'extern int count;\nextern struct k_sem ready;\nvoid put(void) { count++; k_sem_give(&ready); }\nvoid wait(void) { k_sem_take(&ready, K_FOREVER); observe(&ready); }',
+    'private.c':'static int count;\nint other(void) { return count; }'});
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_panorama','project_concurrency'],
+    styles:['project_panorama','project_diagram','project_concurrency'],input,exercise:function(model) {
+      const check=(truth,message)=>{if (!truth) throw Error(message);},t=(_,en)=>en;
+      const count=model.trackedObjects.find(o=>o.name==='count' && !o.file_local),sem=model.trackedObjects.find(o=>o.name==='ready');
+      const history=ZephyrProjectDiagram.history(window),events=[];
+      const panorama=ZephyrProjectPanorama.mount({t,history,reveal:row=>events.push(row)});
+      const concurrency=ZephyrProjectConcurrency.mount({t,history,send:(op,row)=>events.push({op,...row})});
+      document.body.append(panorama.root,concurrency.root);panorama.update(model);concurrency.update(model);
+      panorama.focus_object(count);check(panorama.data.nodes.get(panorama.selected).row.trackKey===count.key,'selected global identity');
+      const edges=panorama.data.edges.filter(e=>e.row.trackKey===count.key);
+      check(edges.length===2 && edges.every(e=>e.row.path==='worker.c'),'increment has read and write, private count excluded');
+      check(ZephyrPanoramaModel.access_lanes({role:'address',operation:'k_msgq_get'})[0]==='access','buffer address is not the kernel object');
+      concurrency.focus_object(count);
+      const obj=concurrency.data.objects.get(concurrency.selected);
+      check(obj.sites.length===2 && obj.sites.every(s=>s.fn.name==='put'),'count in both access lanes');
+      concurrency.reveal(obj.sites[0].call);
+      check(events.at(-1).key===count.key && events.at(-1).op==='objectLocation','source handle matches same definition');
+      concurrency.focus_object(sem);concurrency.focus_object(sem);
+      const sites=concurrency.data.objects.get(concurrency.selected).sites;
+      check(sites.length===3 && sites.some(s=>s.call.trackKey===sem.key),'two kernel calls and one extra address, no duplicates');
+      panorama.focus_object(sem);check(panorama.selected===sem.kernelId,'reuse existing semaphore node');
+    }});
+});

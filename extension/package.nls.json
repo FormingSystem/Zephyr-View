@@ -3,6 +3,7 @@
   "umlModeling": "UML modeling…",
   "previewUml": "Preview UML diagram",
   "programmingStudio": "Open Programming Studio",
+  "trackObject": "Track Object at Cursor",
   "liveSource": "Live C source diagram",
   "openVisualFile": "Open visual design file…",
   "threads": "Open concurrency analysis",

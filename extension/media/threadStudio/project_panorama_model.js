@@ -1,7 +1,7 @@
 'use strict';
 
 /** One immutable project topology per index revision. File focus is a view operation. */
-globalThis.ZephyrPanoramaModel=({files=[],functions=[],entries=[],objects=[],interrupts={}},t)=>{
+globalThis.ZephyrPanoramaModel=({files=[],functions=[],entries=[],objects=[],trackedObjects=[],interrupts={}},t,watched)=>{
   const groups=new Map(),nodes=new Map(),edges=[];
   const group=(uri,path)=>{
     if (!groups.has(uri)) groups.set(uri,{uri,path,nodes:[]});
@@ -59,6 +59,21 @@ globalThis.ZephyrPanoramaModel=({files=[],functions=[],entries=[],objects=[],int
     const target=direct?site.targets[0]:add(JSON.stringify([fn.id,site.name,unknown]),'ref',site.name,site,unknown);
     edge(fn.id,target,direct?'call':'ref',site,site.name);
   }
+  // A data object explicitly opened from the tracker appears within the existing call graph.
+  for (const item of trackedObjects) {
+    if (!watched?.has(item.key)) continue;
+    const key=item.kernelId ?? 'data:'+item.key;
+    if (!nodes.has(key)) add(key,item.kind==='global'?'global':'object',item.name,{...item,trackKey:item.key},
+      item.kind==='global'?t('全局变量','Global variable'):item.kind);
+    item.uses.forEach((use,useIndex)=>{
+      if (!nodes.has(use.owner) || use.role==='declaration' || use.role==='definition') return;
+      if (item.kernelId && use.role==='api' && nodes.get(use.owner).row.calls.some(site=>
+        site.object_id===item.kernelId && site.line===use.line && site.name===use.operation)) return;
+      const row={...use,trackKey:item.key,useIndex};
+      for (const lane of ZephyrPanoramaModel.access_lanes(use))
+        edge(lane==='in'?key:use.owner,lane==='in'?use.owner:key,'access',row,ZephyrPanoramaModel.access_label(use,t));
+    });
+  }
   // Keep call direction for execution from an ISR. Trace backwards from a read to its task entry.
   const outgoing=new Map(),incoming=new Map();
   function remember(map,key,edge) {
@@ -106,4 +121,22 @@ globalThis.ZephyrPanoramaModel=({files=[],functions=[],entries=[],objects=[],int
     return [...new Map(routes.map(route=>[JSON.stringify(route),route])).values()];
   }
   return {groups,nodes,edges,handoffs};
+};
+
+ZephyrPanoramaModel.access_label=(use,t)=>{
+  const labels={read:['读取','Read'],write:['写入','Write'],readwrite:['读写','Read/write'],address:['取址','Address taken'],
+    definition:['定义','Definition'],declaration:['声明','Declaration'],api:['接口访问','API access']};
+  const label=t(...(labels[use.role] || ['引用','Reference']));
+  return use.operation?(use.role==='api'?use.operation:label+' · '+use.operation):label;
+};
+
+ZephyrPanoramaModel.access_lanes=use=>{
+  if (use.role==='readwrite') return ['in','out'];
+  if (use.role==='read') return ['in'];
+  if (use.role==='write') return ['out'];
+  if (use.role==='api') {
+    if (/^k_(?:sem_take|msgq_get|fifo_get|lifo_get|mutex_lock)$/.test(use.operation)) return ['in'];
+    if (/^k_(?:sem_give|msgq_put|fifo_put|lifo_put|mutex_unlock)$/.test(use.operation)) return ['out'];
+  }
+  return ['access'];
 };

@@ -81,7 +81,13 @@
   const header=el('header','project-bar',title,debug.root,more);header.id='commands';
   const notice=el('p','project-feedback');notice.setAttribute('role','status');
   const send_flow=(op,fields)=>send('projectFlow',{op,...fields});
-  const overview=ZephyrProjectFlow.mount({t,send:send_flow,history:navigation,activate:()=>select('function'),
+  function track(key) {
+    if (scope==='function') overview.bookmark();
+    if (scope==='project' && panorama.data) panorama.bookmark();
+    if (scope==='concurrency' && concurrency.selected) concurrency.bookmark();
+    select('object');trace.choose(key);
+  }
+  const overview=ZephyrProjectFlow.mount({t,send:send_flow,history:navigation,activate:()=>select('function'),onTrack:track,
     onChoose:fn=>panorama.focus_file(fn.uri,fn.line,fn.column,true,scope==='project')});
   function show_function(fn,mode) {
     navigation.withoutVisit(()=>{
@@ -91,17 +97,22 @@
     });
     overview.bookmark();
   }
-  const panorama=ZephyrProjectPanorama.mount({t,history:navigation,activate:()=>select('project'),
+  const panorama=ZephyrProjectPanorama.mount({t,history:navigation,activate:()=>select('project'),onTrack:track,
     reveal:row=>overview.reveal(row),lookup:row=>send_flow('definition',{id:row.id,revision:overview.model.revision}),details:(fn,mode)=>{
     panorama.select(fn.id);show_function(fn,mode);
   }});
   overview.root.append(panorama.root);
-  const concurrency=ZephyrProjectConcurrency.mount({t,send:send_flow,history:navigation,activate:()=>select('concurrency'),onReport:()=>studio_action('analysis')});
+  const concurrency=ZephyrProjectConcurrency.mount({t,send:send_flow,history:navigation,activate:()=>select('concurrency'),onTrack:track,onReport:()=>studio_action('analysis')});
+  const trace=ZephyrProjectObjectTrace.mount({t,send:send_flow,history:navigation,activate:()=>select('object'),
+    reveal:row=>overview.reveal(row),showFunction:show_function,
+    showPanorama:item=>{select('project');panorama.focus_object(item);},
+    showConcurrency:item=>{select('concurrency');concurrency.focus_object(item);}});
   const panorama_tab=button(t('工程全景','Project panorama'),()=>select('project'));
   const graph_tab=button(t('函数调用图','Call graph'),()=>select('function'));
+  const object_tab=button(t('对象跟踪','Object trace'),()=>select('object'));
   const concurrency_tab=button(t('并发分析','Concurrency'),()=>select('concurrency'));
   const file_tab=button(t('当前文件','Current file'),()=>select('file'));
-  const tabs=el('nav','project-views',panorama_tab,graph_tab,concurrency_tab,file_tab);tabs.setAttribute('aria-label',t('源码分析','Source analysis'));
+  const tabs=el('nav','project-views',panorama_tab,graph_tab,object_tab,concurrency_tab,file_tab);tabs.setAttribute('aria-label',t('源码分析','Source analysis'));
   const file_title=el('strong'),file_status=el('small','project-status');
   const open_file=icon('link-external',t('在原生编辑器中打开当前文件','Open current file in native editor'),()=>reveal(cursor?.uri===file?.uri?cursor.line:1));
   const back=button(t('返回调用点','Back to call site'),()=>source('backDefinition'));
@@ -128,16 +139,17 @@
     onExportClassDiagram:()=>source('exportClassDiagram',root_fields())});
   let file,cursor,serial=0,started=false,scope;
   const root=document.getElementById('project-studio');
-  root.replaceChildren(header,picker.root,current_file,tabs,notice,definitions,overview.root,concurrency.root,file_pane);
+  root.replaceChildren(header,picker.root,current_file,tabs,notice,definitions,overview.root,trace.root,concurrency.root,file_pane);
   select(host.getState()?.scope || 'project');set_file({});
 
   function select(next) {
-    scope=['concurrency','file','function'].includes(next)?next:'project';
+    scope=['concurrency','file','function','object'].includes(next)?next:'project';
     overview.root.hidden=scope!=='project' && scope!=='function';
-    for (const [id,tab,pane] of [['project',panorama_tab,panorama.root],['function',graph_tab,overview.graph.root],['concurrency',concurrency_tab,concurrency.root],['file',file_tab,file_pane]]) {
+    for (const [id,tab,pane] of [['project',panorama_tab,panorama.root],['function',graph_tab,overview.graph.root],['object',object_tab,trace.root],['concurrency',concurrency_tab,concurrency.root],['file',file_tab,file_pane]]) {
       tab.setAttribute('aria-pressed',String(scope===id));pane.hidden=scope!==id;
     }
     if (scope==='project' && panorama.needsCenter && panorama.selected!==undefined) panorama.center(panorama.selected);
+    if (scope==='object') trace.show();
     host.setState({...host.getState(),scope});
   }
   function root_fields() {return file && {uri:file.uri,version:file.current,graphRevision:file.graphRevision};}
@@ -223,8 +235,10 @@
     case 'debugState': debug.update(message);break;
     case 'projectFlow':
       notice.textContent='';
-      overview.update(message);concurrency.update(message);panorama.update(message);
+      overview.update(message);concurrency.update(message);panorama.update(message);trace.update(message);
       break;
+    case 'trackAtLocation': select('object');trace.at_location(message);break;
+    case 'projectObjectRename': trace.result(message);break;
     case 'projectControlFlow': overview.receive_control(message);break;
     case 'projectChoices': picker.page(message);break;
     case 'projectPathResult': picker.result(message);break;

@@ -71,12 +71,18 @@ function exercise(graph) {
     more.querySelector('summary').click();more.querySelectorAll('button')[index].click();check(last().op===op,'project action '+op);
   }
   q('.studio-debug-start').click();check(last().action==='debug' && last().op==='start','native project debug action');
+  const object={uri,path:'src/main.c',line:1,column:4,name:'gate',kind:'k_sem',key:'src/main.c:gate'};
+  const use={uri,path:'src/main.c',line:2,column:9,role:'api',operation:'k_sem_take'};
+  receive({type:'trackAtLocation',uri,line:2,column:11});
+  receive({type:'projectFlow',status:'ready',revision:8,functions:[],entries:[],objects:[],files:[],scanned:1,trackedObjects:[{...object,uses:[{...object,role:'definition'},use]}]});
+  check(tab('Object trace').getAttribute('aria-pressed')==='true' && q('.trace-heading h2').textContent==='gate','track a native cursor while waiting for initial indexing');
+  q('.trace-access-list [aria-current=location] button').click();check(last().op==='objectLocation' && last().key===object.key && last().use===1 && last().revision===8,'exact native object evidence');
   check(document.documentElement.scrollWidth<=innerWidth,'fits current width');
 }
 
 test('the project flow and current file share a native editor and a scoped file picker',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_diagram','project_panorama_model','project_panorama_layout','project_panorama','project_concurrency','project_studio'],
-    styles:['project_studio','sourceRelations'],body:`<main id="project-studio"></main><script>
+  exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_diagram','project_panorama_model','project_panorama_layout','project_panorama','project_concurrency','project_object_trace','project_studio'],
+    styles:['project_studio','sourceRelations','project_panorama','project_diagram','project_object_trace'],body:`<main id="project-studio"></main><script>
     const messages=[];let state={};
     function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>state,setState:s=>state=s};}
     globalThis.ZephyrProjectFlow={mount:({send,history})=>({root:document.createElement('section'),graph:{root:document.createElement('section')},

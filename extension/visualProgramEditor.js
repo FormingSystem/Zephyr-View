@@ -131,7 +131,7 @@ class VisualProgramEditor {
 
   show(uri) { return this.studioWindow.show(uri); }
 
-  async openStudio(uri) {
+  async openStudio(uri,track) {
     const editor=uri ? window.visibleTextEditors.find(item=>item.document.uri.toString()===uri.toString()) : window.activeTextEditor;
     const folder=(uri && workspace.getWorkspaceFolder(uri)) || this.target.folder();
     const application=await selected_application(vscode,folder,this.target,this.context);
@@ -139,11 +139,16 @@ class VisualProgramEditor {
       const key=JSON.stringify([folder.uri.toString(),application.toString()]);
       const previous=this.application_panels.get(key);
       const focus=uri || contains_uri(application,editor?.document.uri) ? editor : undefined;
-      if (previous) return previous.show(focus);
+      if (previous) {
+        await previous.show(focus);
+        if (track) await previous.track(track);
+        return;
+      }
       const panel=new studio_application_panel(vscode,{folder,application,target:this.target,root:this.root,
         runtime:this.runtime,initial_source:focus,initial_source_explicit:!!uri,new_design:()=>this.new_design(),show_frame:open_debug_frame,
         closed:()=>this.application_panels.delete(key)});
       this.application_panels.set(key,panel);
+      if (track) await panel.track(track);
       return;
     }
     const build=say('选择应用','Select application'),create=say('新建设计','New design');
@@ -403,6 +408,12 @@ function registerVisualProgram(context, target, runtime) {
     window.registerCustomEditorProvider(viewType,editor,{webviewOptions:{retainContextWhenHidden:true}}),
     commands.registerCommand('zephyrWorkbench.visualProgram',()=>editor.open()),
     commands.registerCommand('zephyrWorkbench.openProgrammingStudio',uri=>editor.openStudio(uri)),
+    commands.registerCommand('zephyrWorkbench.trackObject',()=>{
+      const current=window.activeTextEditor;
+      if (!current || !['c','cpp'].includes(current.document.languageId)) return;
+      const at=current.document.getWordRangeAtPosition(current.selection.active)?.start || current.selection.active;
+      return editor.openStudio(current.document.uri,{uri:current.document.uri.toString(),line:at.line+1,column:at.character});
+    }),
     commands.registerCommand('zephyrWorkbench.openVisualFile',()=>editor.pick()));
 }
 

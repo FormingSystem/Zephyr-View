@@ -8,14 +8,14 @@ globalThis.ZephyrProjectFlow=(()=>{
 
   /** 工程函数与当前原生源码共享焦点。只使用宿主签发的定义和调用点句柄导航。 */
   class project_flow_view {
-    constructor({t,send,onChoose,history,activate}) {
+    constructor({t,send,onChoose,history,activate,onTrack}) {
       this.t=t;this.send=send;this.navigation=history || ZephyrProjectDiagram.history(window);this.activate=activate;
       this.by_id=new Map();this.charts=new Map();this.picker_start=0;this.mode='calls';this.request=0;
       this.root=el('section','project-flow');this.status=el('p','flow-status');
       this.search=el('input');this.functions=el('select');
       this.back=button(toolIcon('chevron-left'),()=>this.navigation.go(-1));
       this.back.title=t('后退 (Alt+←)','Back (Alt+←)');this.back.setAttribute('aria-label',this.back.title);
-      this.onChoose=onChoose;
+      this.onChoose=onChoose;this.onTrack=onTrack;
       this.search.type='search';this.search.placeholder=t('搜索函数名','Search function names');
       this.search.setAttribute('aria-label',this.search.placeholder);
       this.functions.setAttribute('aria-label',t('工程函数','Project functions'));
@@ -47,13 +47,16 @@ globalThis.ZephyrProjectFlow=(()=>{
     refresh() {this.send('refresh',{});}
     key(fn) {return JSON.stringify([fn.uri,fn.name,fn.line,fn.column]);}
     label(fn) {return fn.name+' · '+fn.path+' L'+fn.line;}
-    reveal(item) {this.send('reveal',{revision:this.model.revision,id:item.id});}
+    reveal(item) {
+      if (item.trackKey) this.send('objectLocation',{revision:this.model.revision,key:item.trackKey,use:item.useIndex});
+      else this.send('reveal',{revision:this.model.revision,id:item.id});
+    }
 
     step_actions(row) {
       const fn=this.by_id.get(this.selected);
       if (fn?.id!==row.id || !Number.isInteger(row.endColumn)) return [];
       const sites=fn.calls.filter(s=>contains(row,s) && !row.excludedCallRanges?.some(range=>contains(range,s)));
-      return sites.map(site=>{
+      const actions=sites.map(site=>{
         const suffix=' · '+site.name+' · L'+site.line+':'+(site.column+1);
         const target=site.direction==='call' && site.targets?.length===1 && this.by_id.get(site.targets[0]);
         if (target) return [this.t('进入被调函数','Enter callee')+suffix,()=>{
@@ -68,6 +71,15 @@ globalThis.ZephyrProjectFlow=(()=>{
           this.control.select(row.step);this.reveal(site);
         }];
       });
+      if (this.onTrack) {
+        const touched=new Map();
+        for (const [use,item] of this.object_uses.get(fn.id) || [])
+          if (contains(row,use)) touched.set(item.key,item);
+        for (const item of touched.values()) actions.push([this.t('跟踪对象','Track object')+' · '+item.name,()=>{
+          this.control.select(row.step);this.onTrack(item.key);
+        }]);
+      }
+      return actions;
     }
     open_function(id,direction) {
       this.bookmark();this.choose(id);
@@ -215,6 +227,11 @@ globalThis.ZephyrProjectFlow=(()=>{
       const old=this.by_id.get(this.selected),selection=this.graph.selection;
       if (message.revision!==this.model?.revision) this.charts.clear();
       this.model=message;this.by_id=new Map(message.functions.map(fn=>[fn.id,fn]));
+      this.object_uses=new Map();
+      for (const item of message.trackedObjects || []) for (const use of item.uses) if (use.owner!==undefined) {
+        if (!this.object_uses.has(use.owner)) this.object_uses.set(use.owner,[]);
+        this.object_uses.get(use.owner).push([use,item]);
+      }
       this.by_key=new Map(message.functions.map(fn=>[this.key(fn),fn]));
       const previous=old && this.by_key.get(this.key(old));
       this.selected=(previous || message.functions.find(fn=>fn.name==='main') || message.functions[0])?.id;

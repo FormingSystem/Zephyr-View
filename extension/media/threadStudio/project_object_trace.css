@@ -1,0 +1,33 @@
+.project-object-trace {min-width:0;margin:.55rem .7rem;}
+.trace-picker {position:relative;margin-bottom:.5rem;}
+.trace-picker input,.trace-rename input {box-sizing:border-box;width:100%;min-width:0;padding:.35em .55em;border:1px solid var(--vscode-input-border,var(--diagram-border));border-radius:4px;color:var(--vscode-input-foreground);background:var(--vscode-input-background);}
+.trace-results {max-height:32vh;overflow:auto;padding:.3rem;border:1px solid var(--diagram-border);border-radius:4px;}
+.trace-picker .zv-symbol-results,.trace-access-list,.trace-preview {list-style:none;padding:0;margin:0;}
+.trace-picker .zv-symbol-results button {padding:.3em .45em;display:flex;flex-wrap:wrap;align-items:baseline;gap:.2em .7em;width:100%;}
+.trace-status:empty {display:none;}
+.trace-heading,.trace-rename-tools,.trace-sites>header,.trace-pages {display:flex;align-items:center;gap:.38em .65em;flex-wrap:wrap;}
+.trace-heading h2,.trace-sites h3 {margin:0;font-size:1.06em;}
+.trace-heading,.trace-sites>header {padding:.35em 0;}
+.project-object-trace small,.trace-status,.trace-role {color:var(--diagram-muted);}
+.trace-heading .trace-uncertain {color:var(--vscode-editorWarning-foreground,var(--diagram-muted));}
+.trace-heading button,.trace-sites button,.trace-picker button,.trace-rename button {padding:.28em .45em;font:inherit;cursor:pointer;color:var(--vscode-textLink-foreground,LinkText);background:transparent;border:1px solid transparent;border-radius:3px;text-align:start;}
+.project-object-trace button:hover {background-color:var(--vscode-list-hoverBackground);}
+.trace-body>.project-panorama {margin:.25rem 0 .6rem;}
+.trace-body .pan-viewport {height:clamp(190px,34vh,500px);}
+.trace-location,.trace-heading h2 {overflow-wrap:anywhere;min-width:0;}
+.trace-access-list li {display:flex;align-items:baseline;flex-wrap:wrap;column-gap:.65em;padding:.18em 0;border-bottom:1px solid var(--diagram-border);}
+.trace-access-list code {overflow-wrap:anywhere;}
+.trace-access-list [aria-current=location] {background:var(--vscode-editor-inactiveSelectionBackground,var(--vscode-list-hoverBackground));}
+.trace-access-list .trace-location {margin-inline-start:auto;}
+.trace-pages {justify-content:center;margin-top:.3rem;}
+.trace-rename {padding:.45rem .55rem;margin:.35rem 0;border-inline-start:2px solid var(--diagram-accent);background:var(--vscode-list-hoverBackground);}
+.trace-rename-tools input {width:min(100%,18rem);}
+.trace-rename-tools button,.trace-sites select {border:1px solid var(--diagram-border);border-radius:3px;}
+.trace-rename-tools button:disabled {color:var(--vscode-disabledForeground);cursor:default;}
+.trace-preview {max-height:17vh;overflow:auto;}
+.trace-preview li {overflow-wrap:anywhere;padding:.16em 0;}
+.trace-rename-message:not(:empty) {display:block;margin:.3em 0;}
+.trace-body .diagram-edge[data-kind=write] {--stroke:var(--diagram-irq);}
+.trace-body .diagram-edge[data-kind=read] {--stroke:var(--diagram-io);}
+.trace-body .diagram-edge[data-kind=readwrite] {--stroke:var(--vscode-charts-purple,var(--diagram-accent));}
+.trace-body .diagram-edge[data-kind=address] .diagram-ink {stroke-dasharray:4 3;}

@@ -33,8 +33,8 @@ function panel_html(api,web,root) {
   const nonce=randomBytes(20).toString('hex');
   const asset=name=>web.asWebviewUri(api.Uri.joinPath(root,'threadStudio',name));
   const scripts=['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList',
-    'studioToolbar','project_diagram','project_panorama_model','project_panorama_layout','project_panorama','project_function_graph','project_flow','project_concurrency','project_studio'];
-  const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_studio','project_diagram'];
+    'studioToolbar','project_diagram','project_panorama_model','project_panorama_layout','project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','project_studio'];
+  const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram'];
   const lang=api.env.language.startsWith('zh')?'zh-CN':'en';
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -50,7 +50,12 @@ class studio_application_panel {
     const title=application.toString()===folder.uri.toString()?folder.name:api.workspace.asRelativePath(application,true);
     const panel=this.panel=api.window.createWebviewPanel('zephyrWorkbench.projectStudio',title,
       api.ViewColumn.Active,{enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[root]});
-    const send=data=>!this.disposed && panel.webview.postMessage(data);
+    const send=async data=>{
+      if (this.disposed) return;
+      await panel.webview.postMessage(data);
+      if (data.type==='projectFlow' && data.status==='ready' && this.ready && this.track_prepared && data.revision===this.flow.serial)
+        await this.send_track();
+    };
     this.sources=new studio_project_sources(panel,{uri:application},target,undefined,{native:true,folder,application,initial_source,initial_source_explicit});
     this.flow=new studio_project_flow(api,{application,folder,target,sources:this.sources,send});
     this.debug=runtime && new ProgramDebugControls({runtime,folder,send,isVisible:()=>panel.visible,
@@ -81,6 +86,8 @@ class studio_application_panel {
     if (action==='ready') {
       await this.panel.webview.postMessage({type:'openProjectStudio',application:this.panel.title,
         uri:this.application.toString(),trusted:this.api.workspace.isTrusted});
+      this.ready=true;
+      if (this.track_location) await this.track(this.track_location);
       this.debug?.refresh();return;
     }
     if (action==='projectSource') {
@@ -89,6 +96,8 @@ class studio_application_panel {
       return;
     }
     if (action==='projectFlow' && op==='refresh') return this.flow.refresh(message.includeDependencies);
+    if (action==='projectFlow' && op==='objectLocation') return this.flow.object_location(message);
+    if (action==='projectFlow' && ['renamePreview','renameApply'].includes(op)) return this.flow.rename_object(message);
     if (action==='projectFlow' && ['controlFlow','flowLocation'].includes(op)) return this.flow.control_flow(message);
     if (action==='projectFlow' && (op==='reveal' || op==='definition')) return this.flow.reveal(message);
     if (action==='debug' && this.api.workspace.isTrusted) return this.debug?.handle(message);
@@ -107,6 +116,23 @@ class studio_application_panel {
       await this.api.commands.executeCommand('workbench.action.moveEditorToNewWindow');
       if (this.sources.document) await this.sources.reveal_document(this.sources.document);
     }
+  }
+
+  async track(location) {
+    this.track_location=location;this.track_prepared=false;
+    if (!this.ready) return;
+    const uri=this.api.Uri.parse(location.uri);
+    await this.flow.include_source(uri);
+    if (this.track_location!==location || this.disposed) return;
+    this.track_prepared=true;
+    if (this.flow.revision!==undefined && this.flow.revision===this.flow.serial) await this.send_track();
+  }
+
+  async send_track() {
+    const location=this.track_location;
+    if (!location) return;
+    this.track_location=undefined;this.track_prepared=false;
+    await this.panel.webview.postMessage({type:'trackAtLocation',...location});
   }
 
   async show(editor) {
