@@ -5,7 +5,8 @@ const {createHash}=require('node:crypto');
 const {inspect_buffer}=require('./liveSourceGraph');
 const {contains_uri,source_pattern,supports_source}=require('./sourceDocument');
 const {studio_index_cache}=require('./studio_index_cache');
-const {database_entries,resolve_uri,uri_key,object_output,direct_includes}=require('./sourceHeaderDiscovery');
+const {interrupt_config,bind_interrupts}=require('./studio_interrupts');
+const {database_entries,resolve_uri,uri_key,object_output,direct_includes,include_roots,search_candidates}=require('./sourceHeaderDiscovery');
 
 const translation_unit=/\.(c|cc|cpp|cxx)$/i;
 const header_glob='**/*.{h,hh,hpp,hxx,ipp,inl,tcc,H,HH,HPP,HXX,IPP,INL,TCC}';
@@ -35,13 +36,18 @@ async function compiled_sources(api,application,build,catalog,current,allow_doma
   if (!owner || uri_key(owner)!==uri_key(application)) return;
   const entries=await database_entries(api,resolve_uri(build,'compile_commands.json'),()=>!current(),true);
   if (!entries.length) return;
-  const files=new Map(),dependencies=new Map(),scope=catalog.scope();
+  const files=new Map(),dependencies=new Map(),scope=catalog.scope(),contexts=new Map(),root_sets=new Map();
   const app_objects=resolve_uri(build,'CMakeFiles/app.dir');
   for (const entry of entries) {
     if (typeof entry?.directory!=='string' || typeof entry.file!=='string' || !translation_unit.test(entry.file)) continue;
     const directory=resolve_uri(build,entry.directory),uri=resolve_uri(directory,entry.file);
     if (!uri || contains_uri(build,uri) || !catalog.root_for(uri,scope)) continue;
     const key=uri_key(uri);
+    const roots=include_roots(entry,directory) || {ambiguous:true,skipCurrent:true};
+    const signature=JSON.stringify([roots.skipCurrent,...[roots.quote,roots.normal,roots.system].map(list=>list?.map(uri_key))]);
+    if (!root_sets.has(signature)) root_sets.set(signature,roots);
+    if (!contexts.has(key)) contexts.set(key,new Set());
+    contexts.get(key).add(root_sets.get(signature));
     if (files.has(key)) continue;
     const output=resolve_uri(directory,object_output(entry,directory));
     if (contains_uri(application,uri) || (output && contains_uri(app_objects,output))) {
@@ -49,12 +55,12 @@ async function compiled_sources(api,application,build,catalog,current,allow_doma
     } else dependencies.set(key,uri);
   }
   const sorted=map=>[...map.values()].sort((a,b)=>a.path.localeCompare(b.path));
-  return {application:sorted(files),dependencies:sorted(dependencies)};
+  return {application:sorted(files),dependencies:sorted(dependencies),build,contexts};
 }
 
 /** 将同一批文件的词法证据连接起来。导航句柄仅在当前索引版本内有效。 */
-function build_project_flow(files) {
-  const functions=[],entries=[],objects=[],locations=new Map(),by_name=new Map(),channels=new Map();
+function build_project_flow(files,irq_config) {
+  const functions=[],entries=[],objects=[],bindings=[],locations=new Map(),by_name=new Map(),channels=new Map();
   const included=new Map();
   let omitted=0;
   function location(file,row) {
@@ -66,7 +72,7 @@ function build_project_flow(files) {
     const directory=resolve_uri(file.uri,'..');
     const direct=(file.graph.includes || []).filter(row=>row.quoted && !row.conditional)
       .map(row=>resolve_uri(directory,row.name)).filter(Boolean);
-    included.set(file.uri.toString(),new Set(direct.map(uri_key)));
+    included.set(uri_key(file.uri),file.links || new Set(direct.map(uri_key)));
     const owners=new Map();
     for (const symbol of file.graph.symbols.filter(row=>row.kind==='function')) {
       const fn={...location(file,symbol),name:symbol.name,end:symbol.endLine,
@@ -79,15 +85,16 @@ function build_project_flow(files) {
       entries.push({...location(file,entry),name:entry.source.name,target:entry.destination.name,api:entry.operation,conditional:entry.conditional});
     }
     for (const object of file.graph.symbols.filter(is_kernel_object)) {
-      objects.push({...location(file,object),name:object.name,kind:object.kind,conditional:object.conditional});
+      objects.push({...location(file,object),name:object.name,kind:object.kind,conditional:object.conditional,external:object.external,file_local:object.file_local,handler:object.handler});
     }
+    for (const irq of file.graph.interrupts || []) bindings.push({...irq,...location(file,irq)});
     const sites=[...file.graph.calls,...file.graph.signals,...file.graph.macroSites].sort((a,b)=>a.line-b.line || a.column-b.column);
     for (const site of sites) {
       const incoming=site.direction==='in';
       const owner=owners.get((incoming?site.destination:site.source).id);
       if (!owner) {omitted++;continue;}
       owner.calls.push({...location(file,site),name:site.operation,args:site.arguments,direction:site.direction,
-        conditional:site.conditional,concurrency:site.concurrency,lookup:site.direction==='call' && !site.lookupName,
+        conditional:site.conditional,shadowed:site.shadowed,concurrency:site.concurrency,lookup:site.direction==='call' && !site.lookupName,
         object:['in','out','access'].includes(site.direction)?(incoming?site.source:site.destination).name:undefined});
       record_queue(channels,file,site,owner);
     }
@@ -96,13 +103,60 @@ function build_project_flow(files) {
   function matches(name,uri) {
     const named=by_name.get(name) || [];
     const local=named.filter(fn=>fn.uri===uri);
-    return (local.length?local:named.filter(fn=>!fn.file_local || included.get(uri)?.has(uri_key(locations.get(fn.id).file.uri)))).map(fn=>fn.id);
+    const source=files_by_uri.get(uri);
+    return (local.length?local:named.filter(fn=>!fn.file_local || visible_files(source).has(uri_key(locations.get(fn.id).file.uri)))).map(fn=>fn.id);
   }
+  const files_by_uri=new Map(files.map(file=>[file.uri.toString(),uri_key(file.uri)]));
+  const visible_files=include_closure(included);
   for (const entry of entries) entry.targets=matches(entry.target,entry.uri);
+  for (const irq of bindings) irq.targets=matches(irq.handler,irq.uri);
+  for (const obj of objects) if (obj.handler) obj.targets=matches(obj.handler,obj.uri);
+  bind_project_objects(objects,functions,visible_files,locations);
   for (const fn of functions) for (const call of fn.calls) if (call.lookup) call.targets=matches(call.name,fn.uri);
   const queues=[...channels.values()].filter(q=>q.senders.size && q.receivers.size)
     .map(q=>({...q,senders:[...q.senders],receivers:[...q.receivers]}));
-  return {functions,entries,objects,locations,omitted,queues};
+  const documents=new Map(files.map(file=>[uri_key(file.uri),location(file,{kind:'file',line:1})]));
+  const documents_view=[...documents].map(([key,row])=>({...row,includes:[...(included.get(key) || [])]
+    .map(id=>documents.get(id)?.uri).filter(Boolean)}));
+  return {files:documents_view,functions,entries,objects,locations,omitted,queues,
+    interrupts:bind_interrupts(bindings,irq_config)};
+}
+
+// Link an extern only through a visible declaration and a unique, type-compatible definition.
+function include_closure(included) {
+  const visible=new Map();
+  return function (uri) {
+    if (visible.has(uri)) return visible.get(uri);
+    const seen=new Set(),pending=[uri];
+    while (pending.length) {
+      const next=pending.pop();
+      if (seen.has(next)) continue;
+      seen.add(next);
+      for (const child of included.get(next) || []) pending.push(child);
+    }
+    visible.set(uri,seen);return seen;
+  };
+}
+
+function bind_project_objects(objects,functions,visible_files,locations) {
+  const names=new Map();
+  for (const obj of objects) {
+    if (!names.has(obj.name)) names.set(obj.name,[]);
+    names.get(obj.name).push(obj);
+  }
+  const family=obj=>obj.kind.toLowerCase().replace(/^struct /,'').replace(/_define$/,'');
+  for (const fn of functions) for (const call of fn.calls) {
+    const named=names.get(call.object);
+    if (!named || call.conditional || call.shadowed) continue;
+    const local=named.filter(obj=>obj.uri===fn.uri && obj.line<=call.line);
+    const scope=visible_files(uri_key(locations.get(fn.id).file.uri));
+    const seen=local.length?local:named.filter(obj=>scope.has(uri_key(locations.get(obj.id).file.uri)));
+    if (!seen.length || seen.some(obj=>obj.conditional)) continue;
+    const definitions=seen.filter(obj=>!obj.external);
+    const candidates=definitions.length?definitions:named.filter(obj=>!obj.external && !obj.file_local &&
+      seen.every(decl=>family(decl)===family(obj)));
+    if (candidates.length===1 && !candidates[0].conditional) call.object_id=candidates[0].id;
+  }
 }
 
 function is_kernel_object(row) {return /^(?:K_\w+_DEFINE|struct k_\w+)$/.test(row.kind);}
@@ -118,6 +172,8 @@ function record_queue(channels,file,site,owner) {
 }
 
 function matching_sites(graph,row) {
+  if (row.kind==='irq') return (graph.interrupts || []).filter(item=>item.api===row.api && item.number===row.number &&
+    item.expression===row.expression && item.priority===row.priority && item.flags===row.flags);
   if (row.kind==='function') return graph.symbols.filter(fn=>fn.kind==='function' && fn.name===row.name && fn.signature===row.signature);
   if (is_kernel_object(row)) return graph.symbols.filter(object=>object.kind===row.kind && object.name===row.name);
   const rows=row.direction==='entry'?graph.entries:row.direction==='unexpanded'?graph.macroSites:
@@ -131,7 +187,7 @@ class studio_project_flow {
     Object.assign(this,{api,application,folder,target,sources,send});
     this.serial=0;this.cache=new Map();this.listeners=[];
     this.disk=new studio_index_cache(folder.uri,()=>api.workspace.isTrusted);
-    this.dirty=new Set();
+    this.dirty=new Set();this.extra=new Map();this.include_dependencies=true;
   }
 
   listen() {
@@ -139,7 +195,7 @@ class studio_project_flow {
     const {workspace,RelativePattern}=this.api;
     const changed=(uri,membership=false)=>{
       if (!supports_source({uri})) return;
-      if (contains_uri(this.application,uri) || this.catalog?.keys.has(uri_key(uri))) this.schedule(membership?undefined:uri);
+      if (contains_uri(this.application,uri) || this.catalog?.keys.has(uri_key(uri)) || (membership && this.catalog?.probes.has(uri_key(uri)))) this.schedule(membership?undefined:uri);
     };
     this.listeners.push(workspace.onDidChangeTextDocument(event=>{if (event.contentChanges.length) changed(event.document.uri);}));
     for (const listen of [workspace.onDidSaveTextDocument,workspace.onDidCloseTextDocument]) {
@@ -160,13 +216,20 @@ class studio_project_flow {
     this.timer=setTimeout(()=>this.refresh(this.include_dependencies,true),220);
   }
 
+  async include_source(uri) {
+    if (!uri || !supports_source({uri}) || !this.api.workspace.isTrusted || this.disposed || contains_uri(this.application,uri)) return;
+    const key=uri_key(uri);
+    if (this.extra.has(key) || this.catalog?.keys.has(key) || !await this.sources.catalog.authorized(uri) || this.disposed) return;
+    this.extra.set(key,uri);this.schedule();
+  }
+
   watch_build(build) {
     const key=build && uri_key(build);
     if (this.build_key===key) return;
     this.build_watcher?.dispose();
     this.build_key=key;
     if (!build) return;
-    const watcher=this.api.workspace.createFileSystemWatcher(new this.api.RelativePattern(build,'**/{compile_commands.json,CMakeCache.txt,domains.yaml}'));
+    const watcher=this.api.workspace.createFileSystemWatcher(new this.api.RelativePattern(build,'**/{compile_commands.json,CMakeCache.txt,domains.yaml,devicetree_generated.h,.config}'));
     for (const listen of [watcher.onDidChange,watcher.onDidCreate,watcher.onDidDelete]) listen(()=>this.schedule());
     this.build_watcher=watcher;
   }
@@ -178,8 +241,9 @@ class studio_project_flow {
     const pattern=compiled?header_glob:source_pattern;
     const found=await this.api.workspace.findFiles(new this.api.RelativePattern(this.application,pattern),exclude,Number.MAX_SAFE_INTEGER);
     const ordered=compiled?[...compiled.application,...found,...(this.include_dependencies?compiled.dependencies:[])]:found;
-    const unique=new Map(ordered.filter(uri=>!contains_uri(build,uri)).map(uri=>[uri_key(uri),uri]));
+    const unique=new Map([...ordered,...this.extra.values()].filter(uri=>!contains_uri(build,uri)).map(uri=>[uri_key(uri),uri]));
     return {uris:[...unique.values()],keys:new Set(unique.keys()),mode:compiled?'database':'application',
+      irq_config:await interrupt_config(this.api,compiled?.build),contexts:compiled?.contexts,build,probes:new Map(),
       dependency_count:compiled?.dependencies.length || 0};
   }
 
@@ -194,11 +258,11 @@ class studio_project_flow {
       const reuse=incremental && this.catalog;
       const catalog=reuse || await this.discover(current);
       if (!current()) return;
-      const result=await this.scan(catalog.uris,current,reuse && this.dirty);
+      const result=await this.scan(catalog,current,reuse && this.dirty);
       if (!result || !current()) return;
       this.catalog=catalog;this.dirty.clear();
       const {files,...counts}=result;
-      const {locations,...view}=build_project_flow(files);
+      const {locations,...view}=build_project_flow(files,catalog.irq_config);
       this.previous={revision:this.revision,locations:this.locations};
       this.locations=locations;this.revision=revision;
       this.send({type:'projectFlow',status:'ready',revision,mode:catalog.mode,scanned:files.length,
@@ -225,22 +289,48 @@ class studio_project_flow {
     return {uri,path:this.api.workspace.asRelativePath(uri,false),digest,graph,stored};
   }
 
-  async scan(uris,current,dirty) {
-    const files=[],cache=new Map(),counts={parsed:0,reused:0,skipped:0,stale:0};
+  async scan(catalog,current,dirty) {
+    const cache=new Map(),visited=new Map(),counts={parsed:0,reused:0,skipped:0,stale:0};
     const open=new Map(this.api.workspace.textDocuments.filter(doc=>!doc.isClosed).map(doc=>[uri_key(doc.uri),doc]));
-    for (const uri of uris) {
+    const queue=catalog.uris.flatMap(uri=>[...(catalog.contexts?.get(uri_key(uri)) || [undefined])].map(roots=>({uri,roots})));
+    const scope=this.sources.catalog.scope();
+    for (let i=0;i<queue.length;i++) {
       if (!current()) return;
+      const {uri,roots}=queue[i],key=uri_key(uri);
+      if (!visited.has(key)) visited.set(key,new Set());
+      if (visited.get(key).has(roots)) continue;
+      visited.get(key).add(roots);
       try {
-        const key=uri_key(uri);
-        let file=this.cache.get(key);
-        if (file && dirty && !dirty.has(key)) counts.reused++;
-        else file=await this.index_file(uri,open.get(key),file,counts);
-        if (file) {files.push(file);cache.set(key,file);if (file.stale) counts.stale++;}
-        else counts.skipped++;
+        let file=cache.get(key);
+        if (!file) {
+          file=this.cache.get(key);
+          if (file && dirty && !dirty.has(key)) counts.reused++;
+          else file=await this.index_file(uri,open.get(key),file,counts);
+          if (!file) {counts.skipped++;continue;}
+          file={...file,links:new Set()};cache.set(key,file);if (file.stale) counts.stale++;
+        }
+        for (const inc of file.graph.includes || []) {
+          const candidates=search_candidates({document:{uri},application:this.application,folder:this.folder},inc,roots);
+          for (const candidate of candidates) {
+            const id=uri_key(candidate);
+            let exists=open.has(id) || catalog.probes.get(id);
+            if (!exists && !catalog.probes.has(id)) {
+              exists=!!((await this.api.workspace.fs?.stat(candidate).catch(()=>undefined))?.type & this.api.FileType.File);
+              catalog.probes.set(id,exists);
+            }
+            if (!exists) continue;
+            if (!contains_uri(catalog.build,candidate) && supports_source({uri:candidate}) &&
+                (contains_uri(this.application,candidate) || this.sources.catalog.root_for?.(candidate,scope))) {
+              if (!inc.conditional) file.links.add(id);
+              queue.push({uri:candidate,roots});
+            }
+            break;
+          }
+        }
       } catch {counts.skipped++;}
     }
-    if (current()) this.cache=cache;
-    return {files,...counts};
+    if (current()) {this.cache=cache;catalog.keys=new Set(cache.keys());}
+    return {files:[...cache.values()],...counts};
   }
 
   async reveal({revision,id,op}) {
@@ -255,7 +345,7 @@ class studio_project_flow {
     if (latest!==this.navigation || this.disposed || source_request!==this.sources.request) return;
     const text=doc.getText();
     let row=loc.row;
-    if (fingerprint(text)!==loc.file.digest) {
+    if (row.kind!=='file' && fingerprint(text)!==loc.file.digest) {
       const graph=inspect_buffer(loc.file.uri.path,text,{unlimited:true}).graph;
       const old=matching_sites(loc.file.graph,row),matches=graph && matching_sites(graph,row);
       if (old.length!==1 || matches?.length!==1 || graph.omitted || loc.file.graph.omitted) {

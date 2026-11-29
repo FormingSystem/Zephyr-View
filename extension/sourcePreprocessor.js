@@ -93,6 +93,7 @@ class SourcePreprocessor {
       if (!parts) return;
       const known=this.active===1, undef=key==='undef';
       this.macros.set(parts[1],{defined:known ? Number(!undef) : unknown,
+        spelling:known && !undef ? parts[2].trim() : undefined,
         value:known ? undef ? 0 : integer(parts[2].trim()) : unknown});
     }
   }

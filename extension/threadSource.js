@@ -50,7 +50,8 @@ function tokenize(source, firstBranch=false) {
     }
     if (/^\s/.test(value) || preprocessor.active===0 || firstBranch && !preprocessor.selected) continue;
     tokens.push({value,start:match.index,end:match.index+value.length,line:start,column,
-      conditional:preprocessor.active===undefined,branch:preprocessor.branch_path,macro:preprocessor.opaque(value)});
+      conditional:preprocessor.active===undefined,branch:preprocessor.branch_path,macro:preprocessor.opaque(value),
+      spelling:preprocessor.macros.get(value)?.spelling});
   }
   return {tokens,macros:preprocessor.macros,issueLine:issueLine ?? preprocessor.issueLine ?? preprocessor.stack[0]?.line};
 }
@@ -139,6 +140,11 @@ function readRegistration(result,at,name,args,owner) {
       priority:args[fixed?6:7],api:name});
   }
   if (definitions.has(name) && directObject(args[0])) result.objects.push({...at,name:directObject(args[0]),api:name,args});
+  if ((name==='IRQ_CONNECT' || name==='IRQ_DIRECT_CONNECT' || (name==='irq_connect_dynamic' && owner)) &&
+      args.length >= (name==='IRQ_DIRECT_CONNECT'?4:5)) {
+    result.interrupts.push({...at,kind:'irq',api:name,number:args[0],priority:args[1],
+      handler:directObject(args[2]),expression:args[2],flags:args.at(-1)});
+  }
 }
 
 // Recognize a direct lock → wait → unlock sequence only. Intervening branches, calls or aliases
@@ -228,11 +234,11 @@ function after_parameters(tokens,pairs,i,right) {
 
 /** A per-translation-unit lexical index. Unknown preprocessor alternatives are source candidates. */
 function extract(file, source, english, sourceId, tokens, pairs, coverage, unlimited=false) {
-  const result = {threads:[], functions:[], objects:[], calls:[], diagnostics:[]};
+  const result = {threads:[], functions:[], objects:[], interrupts:[], calls:[], diagnostics:[]};
   if (coverage) result.macroSites=[];
   const bindings = new Map();
   const linkageEnds = new Set(), uppercase_functions=defined_uppercase_functions(tokens,pairs), local_types=new Set();
-  let owner,pointers,ownerEnd = -1, depth = 0;
+  let owner,pointers,possible_locals,ownerEnd = -1, depth = 0;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i], name = token.value;
     if (i >= ownerEnd) {owner=undefined;pointers=undefined;}
@@ -241,7 +247,8 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage, unlim
         identifier.test(tokens[i+2]?.value || '') && [';','='].includes(tokens[i+3]?.value) &&
         !storage_class(tokens,i,'typedef') && !tokens[i+2].macro) {
       const tag=tokens[i+1].value, object=tokens[i+2];
-      result.objects.push({file,line:object.line,id:sourceId+'#'+(i+2),name:object.value,api:'struct '+tag,args:[],conditional:object.conditional});
+      result.objects.push({file,line:object.line,column:object.column,id:sourceId+'#'+(i+2),name:object.value,api:'struct '+tag,args:[],conditional:object.conditional,
+        external:storage_class(tokens,i,'extern'),fileLocal:storage_class(tokens,i,'static')});
     }
     if (name === '{') {
       if (tokens[i-2]?.value==='extern' && tokens[i-1].value.startsWith('@')) linkageEnds.add(pairs.get(i));
@@ -250,6 +257,9 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage, unlim
     }
     if (name === '}') { if (!linkageEnds.has(i)) {depth--;pointers?.scopes.pop();} continue; }
     if (!identifier.test(name)) continue;
+    if (owner && (identifier.test(tokens[i-1]?.value || '') || tokens[i-1]?.value==='*') &&
+        [';',',','=','[',')'].includes(tokens[i+1]?.value) &&
+        !['return','case','goto'].includes(tokens[i-1]?.value)) possible_locals.add(name);
     const declaration_end=pointers?.local(tokens,pairs,i,local_types);
     if (declaration_end!==undefined) {i=declaration_end;continue;}
     if (!['(',')'].includes(tokens[i+1]?.value)) continue;
@@ -287,6 +297,7 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage, unlim
         fileLocal:storage_class(tokens,i,'static'),endLine:tokens[ownerEnd].line,
         signature:unlimited?signature:signature.replace(/\s+/g,' ').slice(0,200)};
       result.functions.push(owner);
+      possible_locals=new Set(tokens.slice(i+2,right).filter(t=>identifier.test(t.value)).map(t=>t.value));
       pointers=new function_pointers(tokens,pairs,i+1);
       if (direct && !at.conditional) bindings.set(owner.name,'interrupt');
       if (spelling === 'main') result.threads.push({...at,name,entry:name,api:name});
@@ -300,7 +311,8 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage, unlim
       continue;
     }
     if(owner && local_types.has(previous)) continue;
-    readRegistration(result,at,name,args,owner);
+    const irqAlias=tokens[left+2]?.value===',' ? tokens[left+1]?.spelling : undefined;
+    readRegistration(result,{...at,column:token.column,branch:token.branch,irqAlias,fileLocal:definitions.has(name) && storage_class(tokens,i,'static')},name,args,owner);
     const binding = callbackContext(name,args);
     if (binding && !at.conditional && (owner || name === name.toUpperCase())) {
       const [context,callback] = binding, symbol = directObject(callback);
@@ -309,6 +321,7 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage, unlim
     if (owner) {
       const call = {...at,owner:owner.name,ownerId:owner.id,name,args,column:token.column,
         object:objectCall.test(name) ? directObject(args[0]) : undefined};
+      if (call.object && possible_locals.has(call.object)) call.shadowed=true;
       if (!call.object && objectCall.test(name)) call.member=member_access(args[0]);
       result.calls.push(call);
       const lock = heldMutex(call,i,right,tokens,pairs,pointers);

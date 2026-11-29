@@ -45,7 +45,7 @@ function diagram(records,types,unlimited) {
     const args=(at.args || []).join(', ');
     const preview=unlimited?args:direction==='unexpanded' && args.length>240 ? args.slice(0,239)+'…' : args.slice(0,240);
     const site={source,destination,operation,line:at.line,column:at.column,lookupName:at.lookupName,
-      conditional:at.conditional,direction,arguments:preview};
+      conditional:at.conditional,shadowed:at.shadowed,direction,arguments:preview};
     if (declaration || diagnostics.has(at.id)) site.concurrency={
       declaration:declaration && {line:declaration.line,kind:declaration.api,conditional:declaration.conditional},
       diagnostics:diagnostics.get(at.id)};
@@ -68,15 +68,16 @@ function diagram(records,types,unlimited) {
       relation(calls,actor,callee,call.name,call,call.indirect?'indirect':'call');
       continue;
     }
-    const object = objects.get(objectName);
+    const object = !call.shadowed && objects.get(objectName);
     const endpoint = node(objectName,object ? 'object' : 'reference',object?.line || call.line,object?.conditional);
     const receives = inbound.has(call.name);
     relation(signals, receives ? endpoint : actor, receives ? actor : endpoint, call.name,call,
       receives ? 'in' : outbound.has(call.name) ? 'out' : 'access',object);
   }
   const symbols = [...types,...records.functions.map(r=>({...function_node(r),column:r.column,endLine:r.endLine,signature:r.signature,file_local:r.fileLocal})),
-    ...records.objects.map(r=>node(r.name,r.api,r.line,r.conditional))].sort((a,b)=>a.line-b.line);
-  return {entries,calls,signals,macroSites,symbols:symbols.slice(0,limit),
+    ...records.objects.map(r=>({...node(r.name,r.api,r.line,r.conditional),column:r.column,external:r.external,file_local:r.fileLocal,
+      handler:/^K_WORK(?:_DELAYABLE|_USER)?_DEFINE$/.test(r.api)?/^\s*&?\s*([A-Za-z_]\w*)\s*$/.exec(r.args[1])?.[1]:undefined}))].sort((a,b)=>a.line-b.line);
+  return {entries,calls,signals,macroSites,interrupts:records.interrupts,symbols:symbols.slice(0,limit),
     omitted:total-entries.length-calls.length-signals.length-macroSites.length+Math.max(0,symbols.length-limit)};
 }
 

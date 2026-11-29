@@ -116,10 +116,26 @@ test('database ownership separates the app from the kernel fallback and includes
   sources.catalog.root_for=()=>true;flow.target.buildDir=()=>build;
   await flow.refresh();
   assert.equal(messages.at(-1).mode,'database');assert.equal(messages.at(-1).dependency_count,1);
-  assert.equal(messages.at(-1).entries.filter(entry=>entry.name==='main').length,1);
-  assert.ok(messages.at(-1).functions.some(fn=>fn.name==='board_driver'));
-  await flow.refresh(true);
   assert.equal(messages.at(-1).entries.filter(entry=>entry.name==='main').length,2);
+  assert.ok(messages.at(-1).functions.some(fn=>fn.name==='board_driver'));
+  await flow.refresh(false);
+  assert.equal(messages.at(-1).entries.filter(entry=>entry.name==='main').length,1);
+});
+
+test('follow a target include directory and nested quoted headers outside the application',async t=>{
+  const {flow,api,docs,sources,messages}=host_fixture();t.after(()=>flow.dispose());
+  const build=new uri('/work/build'),src=docs[0];
+  src.text='#include <board.h>\nint main(void) { return read_adc(); }';
+  const top={...src,uri:new uri('/work/board/include/board.h'),text:'#include "detail/adc.h"'};
+  const leaf={...src,uri:new uri('/work/board/include/detail/adc.h'),text:'static inline int read_adc(void) { return 4; }'};
+  docs.splice(1,docs.length-1,top,leaf);
+  const db=[{directory:build.path,file:src.uri.path,arguments:['cc','-I','/work/board/include','-c',src.uri.path]}];
+  api.workspace.fs={readFile:async u=>Buffer.from(u.path.endsWith('.json')?JSON.stringify(db):'APPLICATION_SOURCE_DIR:PATH=/work/app\n'),
+    stat:async()=>({type:1,size:100,mtime:1})};
+  api.workspace.findFiles=async()=>[];sources.catalog.root_for=()=>true;flow.target.buildDir=()=>build;
+  await flow.refresh();
+  const model=messages.at(-1),adc=model.functions.find(fn=>fn.name==='read_adc');
+  assert.equal(model.scanned,3);assert.deepEqual(model.functions.find(fn=>fn.name==='main').calls[0].targets,[adc.id]);
 });
 
 test('index and navigation include files and locations beyond the former limits',async t=>{
