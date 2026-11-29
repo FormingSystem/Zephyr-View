@@ -22,10 +22,10 @@ function skip_decorations(tokens,pairs,index) {
 }
 
 class DeclarationReader {
-  constructor(source,tokens,pairs) {
+  constructor(source,tokens,pairs,{unlimited=false}={}) {
     this.source=source;
     this.tokens=tokens;
-    this.pairs=pairs;
+    this.pairs=pairs;this.unlimited=unlimited;
   }
   value(index) { return this.tokens[index]?.value; }
 
@@ -40,8 +40,9 @@ class DeclarationReader {
   text(start,end) {
     if (start>=end) return '';
     const from=this.tokens[start].start,to=this.tokens[end-1].end;
-    const text=this.source.slice(from,Math.min(to,from+180)).trim().replace(/\s+/g,' ');
-    return to-from>180 ? text+'…' : text;
+    const shortened=!this.unlimited && to-from>180;
+    const text=this.source.slice(from,shortened?from+180:to).trim().replace(/\s+/g,' ');
+    return shortened ? text+'…' : text;
   }
   aggregate_at(index) {
     const kind=this.value(index);
@@ -60,7 +61,7 @@ class DeclarationReader {
       const end=this.boundary(start,group.right,[separator]);
       if (start<end) {
         count++;
-        if (members.length<max_members && depth<max_depth) members.push(this.member(start,end,depth));
+        if (this.unlimited || (members.length<max_members && depth<max_depth)) members.push(this.member(start,end,depth));
       }
       start=end+1;
     }
@@ -124,5 +125,5 @@ class DeclarationReader {
   }
 }
 
-function source_types(source,tokens,pairs) { return new DeclarationReader(source,tokens,pairs).declarations(); }
+function source_types(source,tokens,pairs,options) { return new DeclarationReader(source,tokens,pairs,options).declarations(); }
 module.exports={DeclarationReader,source_types,skip_decorations};

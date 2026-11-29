@@ -23,8 +23,8 @@ function navigation_lines(diagram) {
 
 /** Keep a revision of the root graph and the exact header declarations it exposes. */
 class studio_header_graph {
-  constructor(vscode,refresh) {
-    this.vscode=vscode;
+  constructor(vscode,refresh,{unlimited=false}={}) {
+    this.vscode=vscode;this.unlimited=unlimited;
     this.refresh=refresh;
     this.revision=0;
     this.navigation=0;
@@ -86,7 +86,7 @@ class studio_header_graph {
     const cancelled=()=>this.revision!==revision;
     const options=await context();
     if (cancelled()) return;
-    const result=await discover_source_headers({vscode:this.vscode,document,...options,includes,cancelled});
+    const result=await discover_source_headers({vscode:this.vscode,document,...options,includes,cancelled,unlimited:this.unlimited});
     if (cancelled()) return;
     this.discovery={key,result};
     return result;
@@ -114,7 +114,7 @@ class studio_header_graph {
       const uri=header.uri.toString();
       const previous=this.files.get(uri);
       const diagram=previous?.text===header.text ? previous.diagram :
-        inspect_buffer(header.uri.path,header.text).graph?.class_diagram;
+        inspect_buffer(header.uri.path,header.text,{unlimited:this.unlimited}).graph?.class_diagram;
       files.set(uri,{...header,diagram});
       if (diagram) inputs.push({uri,diagram,line:header.line,conditional:header.conditional});
     }

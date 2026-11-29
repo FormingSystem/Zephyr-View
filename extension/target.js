@@ -3,6 +3,7 @@
 const vscode = require('vscode');
 const path = require('node:path');
 const yaml = require('js-yaml');
+const {cacheEntries}=require('./cmake_cache');
 
 async function readText(uri) {
   try {
@@ -24,24 +25,6 @@ async function fileInfo(uri) {
 
 async function hasFile(uri) {
   return Boolean(await fileInfo(uri));
-}
-
-function cacheEntries(text) {
-  const cache = new Map();
-  const cacheTypes = new Map();
-  const commandDefinitions = [];
-  let commandLineHelp = false;
-  for (const line of text.split(/\r?\n/)) {
-    const match = /^([^#/][^:]*):(\w+)=(.*)$/.exec(line);
-    if (match) {
-      const [, name, type, value] = match;
-      cache.set(name, value);
-      cacheTypes.set(name, type);
-      if (commandLineHelp || type === 'UNINITIALIZED') commandDefinitions.push(name);
-    }
-    commandLineHelp = line.startsWith('//No help, variable specified on the command line.');
-  }
-  return {cache, cacheTypes, commandDefinitions};
 }
 
 function resolvePath(root, value) {

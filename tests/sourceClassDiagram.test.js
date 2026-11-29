@@ -130,3 +130,19 @@ test('limits on nodes, members and edges are reported; unavailable definitions n
   assert.deepEqual(read(['void main(void) {}']).model.nodes,[]);
   assert.equal(inspect_buffer('test.h','struct incomplete {').issue,'incomplete');
 });
+
+test('native file symbols and UML retain late types, members, edges and acyclic alias chains',()=>{
+  const lines=['struct Payload {};'];
+  for (let i=0;i<190;i++) lines.push('struct Padding'+i+' {};');
+  for (let i=0;i<70;i++) lines.push('typedef '+(i?'Alias'+(i-1):'Payload')+' Alias'+i+';');
+  lines.push('typedef CycleB CycleA;', 'typedef CycleA CycleB;','struct Tail {');
+  for (let i=0;i<450;i++) lines.push(' Alias69 item'+i+';');
+  lines.push(' CycleA unknown;','};');
+  const graph=inspect_buffer('source.cpp',lines.join('\n'),{unlimited:true}).graph,uml=graph.class_diagram;
+  const tail=uml.nodes.find(node=>node.name==='Tail'),payload=uml.nodes.find(node=>node.name==='Payload');
+  assert.equal(graph.symbols.find(node=>node.name==='Tail').members.length,451);
+  assert.equal(tail.members[449].name,'Alias69 item449');
+  assert.deepEqual(uml.omitted,{nodes:0,members:0,edges:0});
+  assert.equal(uml.edges.filter(edge=>edge.from===tail.id && edge.to===payload.id).length,450);
+  assert.ok(uml.edges.some(edge=>edge.label==='item449'));assert.ok(!uml.edges.some(edge=>edge.label==='unknown'));
+});

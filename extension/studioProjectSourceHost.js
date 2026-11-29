@@ -46,7 +46,7 @@ class studio_project_sources {
     this.session=sessions?.attach(this.folder?.uri,design_key);
     this.request=0;
     this.listeners=[];
-    this.headers=new studio_header_graph(vscode,()=>this.schedule());
+    this.headers=new studio_header_graph(vscode,()=>this.schedule(),{unlimited:!!options.native});
     this.buffers=new studio_source_buffers(vscode,message=>panel.webview.postMessage(message));
     this.definitions=new studio_definitions(vscode,this);
     this.hierarchy=new studio_call_hierarchy(vscode,this);
@@ -403,7 +403,7 @@ class studio_project_sources {
     } else if (this.document && read) {
       const doc=this.document;
       if (this.localSnapshot?.current!==doc.version || this.localSnapshot.dirty!==doc.isDirty)
-        this.localSnapshot=read_source_document(doc,this.localSnapshot);
+        this.localSnapshot=read_source_document(doc,this.localSnapshot,{unlimited:!!this.native});
       const source=await this.headers.analyze(this.localSnapshot,doc,()=>this.header_context());
       if (!source || !this.active || this.disposed || doc!==this.document) return;
       if (source.issue && this.snapshot?.graph) source.graph=this.snapshot.graph;

@@ -111,31 +111,30 @@ function include_roots(entry,directory) {
   return roots;
 }
 
-async function database_entries(vscode,uri,cancelled) {
+async function database_entries(vscode,uri,cancelled,unlimited=false) {
   const fs=vscode.workspace.fs, open=vscode.workspace.textDocuments.find(d=>d.isDirty && uri_key(d.uri)===uri_key(uri));
   const stat=open ? undefined:await fs.stat(uri);
-  if (cancelled?.()) return [];
+  if (cancelled?.() || (!unlimited && stat && stat.size>limits.database)) return [];
   const stamp=open?'d'+open.version:stat.mtime+':'+stat.size;
   let cache=database_cache.get(fs);
   if (!cache) {cache=new Map();database_cache.set(fs,cache);}
   const cached=cache.get(uri_key(uri));
-  if (cached?.stamp===stamp && cached.open===open) return cached.entries;
-  if (stat && stat.size>limits.database) return [];
+  if (cached?.stamp===stamp && cached.open===open) return unlimited || cached.length<=limits.database ? cached.entries : [];
   const content=open?open.getText():decode_utf8(await fs.readFile(uri));
-  if (cancelled?.() || content.length>limits.database) return [];
+  if (cancelled?.() || (!unlimited && content.length>limits.database)) return [];
   const entries=JSON.parse(content.replace(/^\uFEFF/,''));
   if (!Array.isArray(entries)) return [];
   if (cache.size>=3) cache.delete(cache.keys().next().value);
-  cache.set(uri_key(uri),{stamp,open,entries});
+  cache.set(uri_key(uri),{stamp,open,entries,length:content.length});
   return entries;
 }
 
-async function compiler_roots(vscode,build,file,watch,cancelled) {
+async function compiler_roots(vscode,build,file,watch,cancelled,unlimited) {
   if (!build) return;
   const database=resolve_uri(build,'compile_commands.json');
   watch(database);
   let entries;
-  try {entries=await database_entries(vscode,database,cancelled);} catch {return;}
+  try {entries=await database_entries(vscode,database,cancelled,unlimited);} catch {return;}
   if (cancelled?.()) return;
   let cache=roots_cache.get(entries);
   if (!cache) {cache=new Map();roots_cache.set(entries,cache);}
@@ -170,7 +169,9 @@ function search_candidates(options,include,roots) {
   const locations=[];
   if (include.quoted && !roots?.skipCurrent) locations.push(current);
   if (!roots && zephyrBase && include.name.startsWith('zephyr/')) locations.push(resolve_uri(zephyrBase,'include'));
-  if (roots && !roots.ambiguous) locations.push(...(include.quoted?roots.quote:[]),...roots.normal,...roots.system);
+  if (roots && !roots.ambiguous) {
+    for (const group of [include.quoted?roots.quote:[],roots.normal,roots.system]) for (const root of group) locations.push(root);
+  }
   return locations.flatMap(base=>{
     const uri=resolve_uri(base,include.name);
     if (!uri) return [];
@@ -198,14 +199,14 @@ class header_reader {
     const doc=this.open.get(uri_key(uri));
     if (doc) {
       const text=doc.getText();
-      return Buffer.byteLength(text)>max_bytes?{omitted:true}:{uri:doc.uri,document:doc,version:doc.version,text};
+      return !this.options.unlimited && Buffer.byteLength(text)>max_bytes?{omitted:true}:{uri:doc.uri,document:doc,version:doc.version,text};
     }
     const {vscode}=this.options;
     const stat=await vscode.workspace.fs.stat(uri);
     if (this.options.cancelled?.() || !(stat.type & vscode.FileType.File)) return;
-    if (stat.size>max_bytes) return {omitted:true};
+    if (!this.options.unlimited && stat.size>max_bytes) return {omitted:true};
     const raw=await vscode.workspace.fs.readFile(uri);
-    return raw.byteLength>max_bytes?{omitted:true}:{uri,text:decode_utf8(raw)};
+    return !this.options.unlimited && raw.byteLength>max_bytes?{omitted:true}:{uri,text:decode_utf8(raw)};
   }
 
   async locate(include,roots) {
@@ -213,7 +214,7 @@ class header_reader {
       if (this.options.cancelled?.()) return;
       const key=uri_key(uri);
       if (!this.cached.has(key)) {
-        if (this.cached.size>=limits.candidates) {this.omitted++;return;}
+        if (!this.options.unlimited && this.cached.size>=limits.candidates) {this.omitted++;return;}
         this.watch(uri);
         const item=await this.read(uri).catch(error=>
           ['FileNotFound','ENOENT','ENOTDIR','FileNotADirectory'].includes(error.code)?undefined:{omitted:true});
@@ -231,9 +232,10 @@ class header_reader {
     const stopped=()=>({headers:[],watchUris:[],omitted:0,unresolved:0,cancelled:true});
     if (cancelled?.()) return stopped();
     const includes=this.options.includes ?? direct_includes(document.getText());
-    const roots=includes.length && await compiler_roots(vscode,build,document.uri,uri=>this.watch(uri),cancelled);
-    this.omitted+=Math.max(0,includes.length-limits.includes);
-    for (const include of includes.slice(0,limits.includes)) {
+    const roots=includes.length && await compiler_roots(vscode,build,document.uri,uri=>this.watch(uri),cancelled,this.options.unlimited);
+    const considered=this.options.unlimited?includes:includes.slice(0,limits.includes);
+    this.omitted+=includes.length-considered.length;
+    for (const include of considered) {
       if (cancelled?.()) return stopped();
       const hit=await this.locate(include,roots);
       if (cancelled?.()) return stopped();
@@ -244,9 +246,11 @@ class header_reader {
         previous.conditional&&=include.conditional;
         if (!include.conditional) previous.line=Math.min(previous.line??Infinity,include.line);
       } else {
-        const size=Buffer.byteLength(hit.text);
-        if (this.found.size>=limits.headers || this.bytes+size>limits.bytes) {this.omitted++;continue;}
-        this.bytes+=size;
+        if (!this.options.unlimited) {
+          const size=Buffer.byteLength(hit.text);
+          if (this.found.size>=limits.headers || this.bytes+size>limits.bytes) {this.omitted++;continue;}
+          this.bytes+=size;
+        }
         this.found.set(key,{...hit,lines:[include.line],line:include.conditional?undefined:include.line,conditional:include.conditional});
       }
     }
@@ -256,4 +260,12 @@ class header_reader {
 
 /** Discover direct literal includes from this buffer using this translation unit's include order. */
 async function discover_source_headers(options) {return new header_reader(options).scan();}
-module.exports={discover_source_headers,direct_includes,database_entries,resolve_uri,uri_key};
+/** Read the compiler's output path from either form of a compilation database entry. */
+function object_output(entry,directory) {
+  if (typeof entry.output==='string') return entry.output;
+  const args=Array.isArray(entry.arguments)?entry.arguments:command_args(entry.command,windows_uri(directory));
+  const index=args.indexOf('-o');
+  if (index>=0 && typeof args[index+1]==='string') return args[index+1];
+}
+
+module.exports={discover_source_headers,direct_includes,database_entries,resolve_uri,uri_key,object_output};

@@ -137,3 +137,50 @@ test('a superseded scan stops pending reads and accepts already-parsed source in
   assert.equal(out.cancelled,true);
   assert.deepEqual(out.headers,[]);assert.deepEqual(out.watchUris,[]);assert.deepEqual(h.reads,[]);
 });
+
+test('the native project reads all direct includes and candidate roots, including large open and saved headers',async()=>{
+  const count=90,large=' '.repeat(1100*1024);
+  const h=fixture(Array.from({length:count},(_,i)=>'#include <type'+i+'.hpp>').join('\n'));
+  h.options.unlimited=true;
+  const roots=Array.from({length:9},(_,i)=>'-I/missing/'+i);
+  h.build([{file:'../app/src/main.c',directory:'/work/build',arguments:['cc',...roots,'-I/real']}]);
+  for (let i=0;i<count;i++) h.put('/real/type'+i+'.hpp',i===1?large+'struct Saved {};':'struct Chip'+i+' {};');
+  h.options.vscode.workspace.textDocuments.push({uri:new Uri('/real/type0.hpp'),version:2,getText:()=>large+'struct Unsaved {};'});
+  const result=await h.run();
+  assert.equal(result.headers.length,count);assert.equal(result.omitted,0);assert.equal(result.unresolved,0);
+  assert.equal(result.headers.at(-1).uri.path,'/real/type89.hpp');
+  assert.ok(result.headers[0].text.endsWith('struct Unsaved {};'));
+  assert.ok(result.headers[1].text.endsWith('struct Saved {};'));assert.ok(h.stats.length>768);
+});
+
+test('native header graph links declarations after the preview limits and keeps their original navigation lines',async()=>{
+  const {studio_header_graph}=require('../extension/studioHeaderGraph');
+  const {inspect_buffer}=require('../extension/liveSourceGraph');
+  const root=['#include "chip.hpp"','struct Device {',...Array.from({length:415},(_,i)=>' Chip pin'+i+';'),'};'].join('\n');
+  const h=fixture(root,'/work/app/src/main.cpp'),{vscode,document}=h.options;
+  const header=[' '.repeat(260*1024),...Array.from({length:175},(_,i)=>'struct Ignored'+i+' {};'),'struct Chip {',
+    ...Array.from({length:70},(_,i)=>' int bit'+i+';'),'};'].join('\n');
+  h.put('/work/app/src/chip.hpp',header);
+  vscode.workspace.isTrusted=true;
+  vscode.Uri={joinPath:(base,...parts)=>base.with({path:require('node:path').posix.join(base.path,...parts)})};
+  const graph=new studio_header_graph(vscode,()=>assert.fail('unexpected refresh'),{unlimited:true});
+  const local={...inspect_buffer('main.cpp',root,{unlimited:true}),text:root,current:1};
+  const result=await graph.analyze(local,document,async()=>({application:h.options.application}));
+  const linked=result.graph.class_diagram,chip=linked.nodes.find(node=>node.name==='Chip');
+  assert.equal(chip.members.length,70);assert.equal(linked.edges.length,415);
+  assert.ok(graph.lines.get(chip.file).has(chip.members.at(-1).line));assert.equal(linked.omitted.edges,0);
+});
+
+test('a large database cached by a native caller still respects the preview caller policy',async()=>{
+  const {database_entries}=require('../extension/sourceHeaderDiscovery');
+  const h=fixture(),{vscode}=h.options,uri=new Uri('/work/build/compile_commands.json');
+  const length=32*1024*1024+1,entries=[{directory:'/work',file:'app/main.c'}];
+  h.put(uri.path,JSON.stringify(entries));
+  vscode.workspace.fs.stat=async()=>({size:length,mtime:1,type:1});
+  assert.deepEqual(await database_entries(vscode,uri,undefined,true),entries);
+  assert.deepEqual(await database_entries(vscode,uri,undefined,false),[]);
+  const text=' '.repeat(length)+JSON.stringify(entries);
+  vscode.workspace.textDocuments.push({uri,isDirty:true,version:2,getText:()=>text});
+  assert.deepEqual(await database_entries(vscode,uri,undefined,true),entries);
+  assert.deepEqual(await database_entries(vscode,uri,undefined,false),[]);
+});

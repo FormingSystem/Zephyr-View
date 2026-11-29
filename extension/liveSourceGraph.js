@@ -20,7 +20,7 @@ function declaration_index(rows) {
 }
 
 /** Build per-file static relationships. An unresolved symbol still links to its use site. */
-function diagram(records,types) {
+function diagram(records,types,limit) {
   const functions = declaration_index(records.functions), objects = declaration_index(records.objects);
   const owners = new Map(records.functions.map(row=>[row.id,row]));
   const function_node = record => ({...node(record.name,'function',record.line,record.conditional),id:record.id});
@@ -32,14 +32,23 @@ function diagram(records,types) {
     return use;
   }
   const entries = [], calls = [], signals = [], macroSites = [];
+  const diagnostics=new Map();
+  for (const {id,rule,messages} of records.diagnostics) {
+    if (!diagnostics.has(id)) diagnostics.set(id,[]);
+    diagnostics.get(id).push({rule,messages});
+  }
   let total = 0;
-  function relation(group,source,destination,operation,at,direction) {
+  function relation(group,source,destination,operation,at,direction,declaration) {
     total++;
-    if (group.length >= max_relations) return;
+    if (group.length >= limit) return;
     const args=(at.args || []).join(', ');
     const preview=direction==='unexpanded' && args.length>240 ? args.slice(0,239)+'…' : args.slice(0,240);
-    group.push({source,destination,operation,line:at.line,column:at.column,lookupName:at.lookupName,
-      conditional:at.conditional,direction,arguments:preview});
+    const site={source,destination,operation,line:at.line,column:at.column,lookupName:at.lookupName,
+      conditional:at.conditional,direction,arguments:preview};
+    if (declaration || diagnostics.has(at.id)) site.concurrency={
+      declaration:declaration && {line:declaration.line,kind:declaration.api,conditional:declaration.conditional},
+      diagnostics:diagnostics.get(at.id)};
+    group.push(site);
   }
   for (const thread of records.threads) {
     relation(entries,node(thread.name,'thread',thread.line),target(thread.entry,thread.line),
@@ -59,22 +68,22 @@ function diagram(records,types) {
       continue;
     }
     const object = objects.get(objectName);
-    const endpoint = node(objectName,object ? 'object' : 'reference',object?.line || call.line);
+    const endpoint = node(objectName,object ? 'object' : 'reference',object?.line || call.line,object?.conditional);
     const receives = inbound.has(call.name);
     relation(signals, receives ? endpoint : actor, receives ? actor : endpoint, call.name,call,
-      receives ? 'in' : outbound.has(call.name) ? 'out' : 'access');
+      receives ? 'in' : outbound.has(call.name) ? 'out' : 'access',object);
   }
   const symbols = [...types,...records.functions.map(r=>({...function_node(r),column:r.column,endLine:r.endLine,signature:r.signature,file_local:r.fileLocal})),
     ...records.objects.map(r=>node(r.name,r.api,r.line,r.conditional))].sort((a,b)=>a.line-b.line);
-  return {entries,calls,signals,macroSites,symbols:symbols.slice(0,max_relations),
-    omitted:total-entries.length-calls.length-signals.length-macroSites.length+Math.max(0,symbols.length-max_relations)};
+  return {entries,calls,signals,macroSites,symbols:symbols.slice(0,limit),
+    omitted:total-entries.length-calls.length-signals.length-macroSites.length+Math.max(0,symbols.length-limit)};
 }
 
-function inspect_buffer(file, source) {
-  if (Buffer.byteLength(source,'utf8') > max_bytes) return {issue:'size'};
-  const {records,types,class_diagram,coverage,issue,line} = read_source_buffer(file,source);
+function inspect_buffer(file, source, {unlimited=false}={}) {
+  if (!unlimited && Buffer.byteLength(source,'utf8') > max_bytes) return {issue:'size'};
+  const {records,types,class_diagram,coverage,issue,line} = read_source_buffer(file,source,false,{unlimited});
   if (issue) return {issue,line};
-  return {graph:{...diagram(records,types),class_diagram,coverage}};
+  return {graph:{...diagram(records,types,unlimited?Infinity:max_relations),class_diagram,coverage}};
 }
 
 module.exports = {inspect_buffer,max_bytes};

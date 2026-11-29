@@ -116,9 +116,13 @@ function timeoutSymbol(expression) {
   return /^\(*K_NO_WAIT\)*$/.test(clean) ? 'K_NO_WAIT' : /^\(*K_FOREVER\)*$/.test(clean) ? 'K_FOREVER' : clean;
 }
 
+function diagnostic(call,rule,english,zh,en) {
+  return {...call,rule,message:english ? en : zh,messages:[zh,en]};
+}
+
 function diagnose(call,context,english) {
   const wait = timeoutSymbol(call.args[timeoutArg.get(call.name)]);
-  const warn = (rule,zh,en) => ({...call,rule,message:english ? en : zh});
+  const warn = (rule,zh,en) => diagnostic(call,rule,english,zh,en);
   if (context === 'interrupt' && ['k_mutex_lock','k_mutex_unlock'].includes(call.name))
     return warn('isr-mutex','中断回调中出现互斥锁操作。核对执行上下文，必要时移交工作队列。','A mutex operation appears in an interrupt callback. Check the context and consider deferring the work.');
   if (context === 'interrupt' && wait && wait !== 'K_NO_WAIT')
@@ -307,9 +311,9 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage) {
       result.calls.push(call);
       const lock = heldMutex(call,i,right,tokens,pairs,pointers);
       if (lock)
-        result.diagnostics.push({...call,rule:'held-mutex-wait',message:english ?
-          'A K_FOREVER wait appears between locking and unlocking '+lock+'. Check whether another task needs this mutex to satisfy the wait.' :
-          '持有 '+lock+' 的直线路径上出现 K_FOREVER 等待。请核对负责唤醒的线程是否也需要此锁。'});
+        result.diagnostics.push(diagnostic(call,'held-mutex-wait',english,
+          '持有 '+lock+' 的直线路径上出现 K_FOREVER 等待。请核对负责唤醒的线程是否也需要此锁。',
+          'A K_FOREVER wait appears between locking and unlocking '+lock+'. Check whether another task needs this mutex to satisfy the wait.'));
     }
   }
   for (const call of result.calls) {
@@ -331,7 +335,7 @@ function unpaired_token(tokens,pairs) {
 }
 
 /** Inspect one editable buffer and distinguish unfinished syntax from a valid empty index. */
-function read_source_buffer(file, source, english = false) {
+function read_source_buffer(file, source, english = false, options={}) {
   let {tokens,macros,issueLine}=tokenize(source);
   if (issueLine!==undefined) return {issue:'incomplete',line:issueLine};
   let pairs=delimiters(tokens), unpaired=unpaired_token(tokens,pairs);
@@ -344,8 +348,8 @@ function read_source_buffer(file, source, english = false) {
     coverage.branchProjection=true;
   }
   if (unpaired) return {issue:'incomplete',line:unpaired.line};
-  return {records:extract(file,source,english,file,tokens,pairs,coverage),types:source_types(source,tokens,pairs),
-    class_diagram:source_class_diagram(source,tokens,pairs,macros,file.endsWith('.c')),coverage};
+  return {records:extract(file,source,english,file,tokens,pairs,coverage),types:source_types(source,tokens,pairs,options),
+    class_diagram:source_class_diagram(source,tokens,pairs,macros,file.endsWith('.c'),options),coverage};
 }
 
 module.exports = {readSource,read_source_buffer,mask,tokenize,delimiters};

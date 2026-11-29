@@ -23,9 +23,9 @@ function contains_uri(root, uri) {
 }
 
 /** Capture one buffer version and keep the last valid relationships only for that URI. */
-function read_source_document(document, previous) {
-  const uri = document.uri.toString(),text=bounded_source_text(document);
-  const result = text===undefined ? {issue:'size'} : inspect_buffer(document.fileName,text);
+function read_source_document(document, previous, options) {
+  const uri = document.uri.toString(),text=options?.unlimited?document.getText():bounded_source_text(document);
+  const result = text===undefined ? {issue:'size'} : inspect_buffer(document.fileName,text,options);
   const valid = result.graph ? {graph:result.graph,version:document.version} :
     previous?.uri===uri ? {graph:previous.graph,version:previous.version} : {};
   return {...valid, uri, name:path.basename(document.fileName), current:document.version,

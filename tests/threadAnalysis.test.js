@@ -149,15 +149,19 @@ test('source scanning and compile database selection isolate adjacent, nested, l
   assert.equal(await analyzeApplication(app,build,true,()=>false),undefined);
 });
 
-test('analysis reports truncated calls and oversized files', async t=>{
+test('the full report includes every application file, call and large source', async t=>{
   const {app,write} = await fixture(t);
   await write(path.join(app,'many.c'),'void worker(void) {\n'+'call();\n'.repeat(2050)+'}');
-  await write(path.join(app,'big.c'),' '.repeat(256*1024+1));
+  await write(path.join(app,'big.c'),' '.repeat(256*1024+1)+'void big(void) { after_padding(); }');
+  for (let i=0;i<161;i++) await write(path.join(app,'file'+i+'.c'),'void f'+i+'(void) {}');
   const {data,locations} = await analyzeApplication(app);
-  assert.equal(data.coverage.partial,true);
-  assert.equal(data.coverage.omitted,1);
-  assert.equal(data.calls.length,2000);
-  assert.equal(locations.size,2001);
+  assert.equal(data.coverage.partial,false);
+  assert.equal(data.coverage.omitted,0);
+  assert.equal(data.coverage.scanned,163);
+  assert.equal(data.calls.length,2051);
+  assert.equal(data.functions.length,163);
+  assert.equal(locations.size,2214);
+  assert.ok(locations.has(data.calls.find(call=>call.name==='after_padding').id));
 });
 
 test('all exported exercises produce the same thread entries, kernel declarations and calls when re-read', () => {

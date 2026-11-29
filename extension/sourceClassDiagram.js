@@ -10,12 +10,14 @@ const is_name = token => token && !token.macro && /^[A-Za-z_]\w*$/.test(token.va
 const qualify = (scope,name) => scope ? scope+'::'+name : name;
 // Elaborated names such as 'struct handle' bypass the ordinary typedef namespace in C.
 const tag_key = name => name.replace(/([^:]+)$/, '#$1');
-const limits = {nodes:160,members:48,edges:400,depth:24};
+const preview_limits = {nodes:160,members:48,edges:400,depth:24};
+const project_limits = {nodes:Infinity,members:Infinity,edges:Infinity,depth:Infinity};
 
 
 // Resolve only declared names. An unresolved name in an inner scope shadows all outer scopes.
 class type_index {
-  constructor() {
+  constructor(depth_limit) {
+    this.depth_limit=depth_limit;
     this.bindings=new Map();
     this.aliases=new Map();
     this.imports=new Set();
@@ -42,25 +44,28 @@ class type_index {
     }
   }
 
-  resolve(scope,name,paths,external,seen=new Set()) {
-    const candidates=this.lookup(scope,name,external)?.filter(item=>paths.every(path=>compatible_branches(item.branch,path)));
-    if (!candidates?.length || seen.size>limits.depth) return;
-    if (candidates.length!==1) return {ambiguous:true};
-    const [item]=candidates;
-    if (item.ambiguous) return item;
-    if (item.unavailable || seen.has(item)) return;
-    if (item.node) return item;
-    seen.add(item);
-    const target=this.resolve(item.scope,item.type,item.branch ? [...paths,item.branch] : paths,external,seen);
-    if (target) return {...target,indirect:target.indirect || item.indirect,
-      conditional:target.conditional || item.conditional};
+  resolve(scope,name,paths,external) {
+    const seen=new Set(),branches=[...paths];let indirect,conditional;
+    while (seen.size<=this.depth_limit) {
+      const candidates=this.lookup(scope,name,external)?.filter(item=>branches.every(branch=>compatible_branches(item.branch,branch)));
+      if (!candidates?.length) return;
+      if (candidates.length!==1) return {ambiguous:true};
+      const [item]=candidates;
+      if (item.ambiguous) return item;
+      if (item.unavailable || seen.has(item)) return;
+      if (item.node) return {...item,indirect:item.indirect || indirect,conditional:item.conditional || conditional};
+      seen.add(item);indirect=indirect || item.indirect;conditional=conditional || item.conditional;
+      if (item.branch) branches.push(item.branch);
+      scope=item.scope;name=item.type;
+    }
   }
 }
 
 class class_reader extends DeclarationReader {
-  constructor(source,tokens,pairs) {
-    super(source,tokens,pairs);
-    this.index=new type_index();
+  constructor(source,tokens,pairs,options) {
+    super(source,tokens,pairs,options);
+    this.limits=this.unlimited?project_limits:preview_limits;
+    this.index=new type_index(this.limits.depth);
     this.pending=[];
     this.namespaces=new Set(['']);
     this.model={nodes:[],edges:[],omitted:{nodes:0,members:0,edges:0},ambiguous:0};
@@ -97,7 +102,7 @@ class class_reader extends DeclarationReader {
   }
 
   scopes(start,end,scope,depth) {
-    if (depth>limits.depth) return;
+    if (depth>this.limits.depth) return;
     for (let i=start;i<end;) {
       const at=this.boundary(i,end,[';','{']);
       if (at===end) break;
@@ -175,7 +180,7 @@ class class_reader extends DeclarationReader {
   add_node(token,kind,name,signature) {
     const node=this.item(token,{id:'t'+token.start,kind,name,members:[]});
     if (signature) node.signature=signature;
-    if (this.model.nodes.length>=limits.nodes) {this.model.omitted.nodes++;return;}
+    if (this.model.nodes.length>=this.limits.nodes) {this.model.omitted.nodes++;return;}
     this.model.nodes.push(node);
     return node;
   }
@@ -201,7 +206,7 @@ class class_reader extends DeclarationReader {
       this.index.bind(scope,alias.token.value,{type:tag_key(name),scope,indirect:alias.indirect,
         conditional:alias.token.conditional,branch:alias.token.branch},this.index.aliases);
     }
-    if (!node || depth>=limits.depth) return;
+    if (!node || depth>=this.limits.depth) return;
     if (header.kind!=='enum') this.bases(header.base,left,node,scope);
     this.fields(left+1,right,node,full,depth);
   }
@@ -235,7 +240,7 @@ class class_reader extends DeclarationReader {
         }
       }
       const token=this.tokens[i];
-      if (node.members.length<limits.members) node.members.push(this.item(token,{name:this.text(i,last)}));
+      if (node.members.length<this.limits.members) node.members.push(this.item(token,{name:this.text(i,last)}));
       else this.model.omitted.members++;
       if (!body && !is_enum) {
         this.alias_or_forward(i,stop,scope);
@@ -274,18 +279,18 @@ class class_reader extends DeclarationReader {
       const target=this.index.resolve(scope,type,[branch]);
       if (target?.ambiguous) {this.model.ambiguous++;continue;}
       if (!target?.node) {unresolved.push(use);continue;}
-      if (this.model.edges.length>=limits.edges) {this.model.omitted.edges++;continue;}
+      if (this.model.edges.length>=this.limits.edges) {this.model.omitted.edges++;continue;}
       const edge={from,to:target.node.id,kind:target.indirect && kind==='composition'?'association':kind,label,line};
       if (conditional || target.conditional || target.node.conditional) edge.conditional=true;
       this.model.edges.push(edge);
     }
-    register_header_evidence(this.model,{index:this.index,namespaces:this.namespaces,unresolved,limits,cSource,macroNames:[...macros.keys()].filter(name=>macros.get(name).defined!==0)});
+    register_header_evidence(this.model,{index:this.index,namespaces:this.namespaces,unresolved,limits:this.limits,cSource,macroNames:[...macros.keys()].filter(name=>macros.get(name).defined!==0)});
     return this.model;
   }
 }
 
-function source_class_diagram(source,tokens,pairs,macros=new Map(),cSource=false) {
-  return new class_reader(source,tokens,pairs).diagram(macros,cSource);
+function source_class_diagram(source,tokens,pairs,macros=new Map(),cSource=false,options) {
+  return new class_reader(source,tokens,pairs,options).diagram(macros,cSource);
 }
 
 module.exports={source_class_diagram,link_header_diagram};
