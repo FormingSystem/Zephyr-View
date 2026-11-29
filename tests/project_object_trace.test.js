@@ -76,5 +76,5 @@ function exercise() {
   check(document.documentElement.scrollWidth<=innerWidth,'compact and desktop widths fit');
 }
 test('object tracing follows exact definitions, access sites and IRQ paths and safely stages a renamed identity',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','resultList','project_diagram','project_panorama_model','project_panorama_layout','project_panorama','project_object_trace'],
+  exercise_webview(t,{scripts:['ui','resultList','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama','project_object_trace'],
     styles:['project_panorama','project_diagram','project_object_trace'],exercise}));

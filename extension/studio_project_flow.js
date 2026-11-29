@@ -65,7 +65,7 @@ async function compiled_sources(api,application,build,catalog,current,allow_doma
 }
 
 /** 将同一批文件的词法证据连接起来。导航句柄仅在当前索引版本内有效。 */
-function build_project_flow(files,irq_config) {
+function build_project_flow(files,irq_config,is_application=()=>false) {
   const functions=[],entries=[],objects=[],bindings=[],locations=new Map(),by_name=new Map(),channels=new Map();
   const included=new Map();
   let omitted=0;
@@ -121,7 +121,9 @@ function build_project_flow(files,irq_config) {
   for (const fn of functions) for (const call of fn.calls) if (call.lookup) call.targets=matches(call.name,fn.uri);
   const queues=[...channels.values()].filter(q=>q.senders.size && q.receivers.size)
     .map(q=>({...q,senders:[...q.senders],receivers:[...q.receivers]}));
-  const documents=new Map(files.map(file=>[uri_key(file.uri),location(file,{kind:'file',line:1})]));
+  const documents=new Map(files.map(file=>[uri_key(file.uri),{
+    ...location(file,{kind:'file',line:1}),application:is_application(file.uri)
+  }]));
   const documents_view=[...documents].map(([key,row])=>({...row,includes:[...(included.get(key) || [])]
     .map(id=>documents.get(id)?.uri).filter(Boolean)}));
   const trackedObjects=link_project_objects(files,functions);
@@ -272,6 +274,7 @@ class studio_project_flow {
     const ordered=compiled?[...compiled.application,...found,...(this.include_dependencies?compiled.dependencies:[])]:found;
     const unique=new Map([...ordered,...this.extra.values()].filter(uri=>!contains_uri(build,uri)).map(uri=>[uri_key(uri),uri]));
     return {uris:[...unique.values()],keys:new Set(unique.keys()),mode:compiled?'database':'application',
+      application_sources:new Set((compiled?.application || []).map(uri_key)),
       irq_config:await interrupt_config(this.api,compiled?.build,compiled?.defines),contexts:compiled?.contexts,defines:compiled?.defines,build,probes:new Map(),
       dependency_count:compiled?.dependencies.length || 0};
   }
@@ -291,13 +294,14 @@ class studio_project_flow {
       if (!result || !current()) return;
       this.catalog=catalog;this.dirty.clear();
       const {files,...counts}=result;
-      const {locations,...view}=build_project_flow(files,catalog.irq_config);
+      const {locations,...view}=build_project_flow(files,catalog.irq_config,
+        uri=>contains_uri(this.application,uri) || catalog.application_sources.has(uri_key(uri)));
       this.previous={revision:this.revision,locations:this.locations};
       this.locations=locations;this.revision=revision;
       this.object_context={revision,items:view.trackedObjects,files,defines:catalog.defines,complete:!counts.skipped && !counts.stale && (!catalog.dependency_count || this.include_dependencies)};
       this.by_object=new Map(view.trackedObjects.map(obj=>[obj.key,obj]));
       this.file_by_uri=new Map(files.map(file=>[file.uri.toString(),file]));
-      this.send({type:'projectFlow',status:'ready',revision,mode:catalog.mode,scanned:files.length,
+      this.send({type:'projectFlow',status:'ready',revision,mode:catalog.mode,applicationUri:this.application.toString(),scanned:files.length,
         dependency_count:catalog.dependency_count,include_dependencies:this.include_dependencies,...counts,...view});
     } catch {
       if (current()) this.send({type:'projectFlow',status:'error'});

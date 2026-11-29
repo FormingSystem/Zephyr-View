@@ -170,6 +170,9 @@ test('database ownership separates the app from the kernel fallback and includes
   sources.catalog.root_for=()=>true;flow.target.buildDir=()=>build;
   await flow.refresh();
   assert.equal(messages.at(-1).mode,'database');assert.equal(messages.at(-1).dependency_count,1);
+  assert.equal(messages.at(-1).applicationUri,flow.application.toString());
+  assert.equal(messages.at(-1).files.find(file=>file.uri===external.uri.toString()).application,true);
+  assert.equal(messages.at(-1).files.find(file=>file.uri===weak.uri.toString()).application,false);
   assert.equal(messages.at(-1).entries.filter(entry=>entry.name==='main').length,2);
   assert.ok(messages.at(-1).functions.some(fn=>fn.name==='board_driver'));
   await flow.refresh(false);

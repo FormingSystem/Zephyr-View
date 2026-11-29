@@ -17,7 +17,15 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.closeTip=D.hover(this.viewport);
       this.camera=D.camera(this.viewport,this.scene,t,()=>this.layout,()=>this.paint());
       this.overlay=el('input');this.overlay.type='checkbox';this.overlay.checked=true;
-      this.overlay.onchange=()=>this.arrange();
+      this.overlay.onchange=()=>{
+        const modules=this.modules;
+        if (modules?.ready) {
+          modules.refresh();
+          if (modules.mode==='overview') return modules.overview(false);
+          if (modules.mode==='local') return modules.index.owner.has(modules.anchor)?modules.focus(modules.anchor,false):modules.overview(false);
+        }
+        this.arrange();
+      };
       this.caption=el('small','pan-caption');
       const locate=button(t('定位文件','Locate file'),()=>this.focus_file(this.uri,this.line,0,true));
       const tools=el('div','pan-tools',...(flow || projection?[]:[el('label','',this.overlay,t('并发关系','Concurrency overlay'))]),this.caption,
@@ -29,6 +37,9 @@ globalThis.ZephyrProjectPanorama=(()=>{
         for (const [kind,zh,en] of [['call','调用','Call'],['irq','中断','IRQ'],['io','任务与传递','Task / transfer'],['ref','待解析','Unresolved']])
           legend.append(el('span',kind,t(zh,en)));
         this.viewport.after(legend);
+        if (globalThis.ZephyrPanoramaModules) {
+          this.modules=new ZephyrPanoramaModules(this);this.modules.toolbar.hidden=true;
+        }
       }
     }
     show_projection(data,centerKey,context,title) {
@@ -57,6 +68,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (n.kind==='fn' && this.details) for (const [mode,zh,en] of [['out','查看被调函数','Show callees'],['in','查看调用方','Show callers'],['flow','查看函数流程','Show control flow']])
         actions.push([this.t(zh,en),()=>this.details(n.row,mode)]);
       if (this.flow && this.stepActions) actions.push(...this.stepActions(n.row));
+      if (this.modules?.mode==='local') actions.push([this.t('展开相邻关系','Explore adjacent relationships'),()=>this.modules.focus(n.key)]);
       if (this.onTrack && (n.row.trackKey || n.row.trackedKey)) actions.push([this.t('跟踪对象','Track object'),()=>this.onTrack(n.row.trackKey || n.row.trackedKey)]);
       return actions;
     }
@@ -71,17 +83,25 @@ globalThis.ZephyrProjectPanorama=(()=>{
         ...pair.links.map(link=>[this.t('打开位置','Open location')+' · '+link.row.path+' L'+link.row.line,()=>this.reveal(link.row)])];
     }
     bookmark() {
+      if (this.modules?.mode==='overview') return this.modules.bookmark();
       const node=this.data.nodes.get(this.selected),edge=this.layout.pairs.get(this.edge);
       if (!node && !edge) return;
       const n=signature(node),a=edge && signature(this.data.nodes.get(edge.from)),b=edge && signature(this.data.nodes.get(edge.to)),k=edge?.kind;
       const context=this.context,label=edge?.links[0].detail;
-      this.history?.visit(JSON.stringify([this.flow,context,n,a,b,k,label]),()=>{
+      const modules=this.modules,local=modules?.mode==='local',anchor=local && signature(modules.full.nodes.get(modules.anchor));
+      this.history?.visit(JSON.stringify([this.flow,context,anchor,n,a,b,k,label]),()=>{
         if (!this.data || this.context!==context) return false;
-        const resolve=ref=>this.data.groups.get(ref[0])?.nodes.find(item=>same(signature(item),ref));
+        const resolve=ref=>(modules?.full || this.data).groups.get(ref[0])?.nodes.find(item=>same(signature(item),ref));
         const chosen=n && resolve(n),from=a && resolve(a),to=b && resolve(b);
         if (!chosen && (!from || !to)) return false;
         this.activate?.();
-        if (chosen) this.select(chosen.key,true);
+        if (local) {
+          const focus=resolve(anchor);if (!focus) return false;
+          modules.focus(focus.key,false);
+        } else if (modules && modules.mode!=='flat') {
+          modules.mode='flat';this.data=modules.full;modules.setTools();this.arrange();
+        }
+        if (chosen) {this.select(chosen.key,!local);if (local) this.center(chosen.key);}
         else {
           if (!this.overlay.checked && !this.flow) {this.overlay.checked=true;this.arrange();}
           const pair=[...this.layout.pairs.values()].find(p=>p.from===from.key && p.to===to.key && p.kind===k && (!this.flow || p.links[0].detail===label));
@@ -91,23 +111,50 @@ globalThis.ZephyrProjectPanorama=(()=>{
       });
     }
     update(model) {
+      const pending=this.pendingFocus;
+      this.apply_model(model);
+      if (model.status==='ready' && pending && this.data?.groups.has(pending.uri))
+        this.focus_file(pending.uri,pending.line,pending.column,true,pending.remember);
+    }
+    apply_model(model) {
       if (model.status!=='ready') {this.clear(this.t('索引尚未就绪','Index unavailable'));return;}
       const first=!this.data,previous=this.data?.nodes.get(this.selected),old=this.layout?.pairs.get(this.edge);
       const ends=old && [signature(this.data.nodes.get(old.from)),signature(this.data.nodes.get(old.to))];
-      this.model=model;this.data=ZephyrPanoramaModel(model,this.t,this.watched);this.main=model.functions.find(fn=>fn.name==='main')?.id;
+      const modules=this.modules,anchor=signature(modules?.full?.nodes.get(modules.anchor));
+      this.model=model;this.data=ZephyrPanoramaModel(model,this.t,this.watched);
+      this.main=(model.functions.find(fn=>fn.name==='main' && this.data.groups.get(fn.uri)?.document?.application) || model.functions.find(fn=>fn.name==='main'))?.id;
       this.caption.textContent=this.t('函数 ','Functions ')+model.functions.length;
       const resolve=ref=>ref && this.data.groups.get(ref[0])?.nodes.find(n=>same(signature(n),ref))?.key;
       this.selected=resolve(signature(previous));this.edge=old && JSON.stringify([resolve(ends[0]),resolve(ends[1]),old.kind]);
+      if (modules) {
+        modules.prepare(model,this.data);
+        if (modules.mode==='overview') {
+          const owner=modules.index.owner.get(this.data.groups.get(this.uri)?.nodes[0]?.key) || modules.index.owner.get(this.main);
+          modules.overview(false,modules.choice || owner);return;
+        }
+        if (modules.mode==='local') {
+          const key=resolve(anchor),selected=this.selected,bookmarkedEdge=this.edge;
+          if (key===undefined) {modules.overview(false);return;}
+          modules.focus(key,false);
+          if (this.layout.pairs.has(bookmarkedEdge)) {this.edge=bookmarkedEdge;this.selected=undefined;this.mark();this.inspect();}
+          else if (this.data.nodes.has(selected)) this.select(selected,false,false);
+          return;
+        }
+        modules.setTools();
+      }
       this.arrange();
       if (first || (this.selected===undefined && !this.edge)) this.focus_file(this.uri || this.data.nodes.get(this.main)?.file.uri,this.line,0,true,first && !this.root.hidden);
     }
     focus_object(item) {
       if (!this.model || !item) return;
       if (!this.watched.has(item.key)) {this.watched.add(item.key);this.update(this.model);}
-      this.select(item.kernelId ?? 'data:'+item.key,true);
+      const key=item.kernelId ?? 'data:'+item.key;
+      if (this.modules?.ready && this.modules.mode!=='flat') this.modules.focus(key);
+      else this.select(key,true);
     }
     clear(message) {
       this.data=this.layout=undefined;this.selected=this.edge=undefined;this.closeTip();
+      if (this.modules) {this.modules.ready=false;this.modules.toolbar.hidden=true;}
       this.scene.replaceChildren();this.info.replaceChildren();this.caption.textContent=message;
     }
     control(graph,fn) {
@@ -138,22 +185,39 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     arrange() {
       if (!this.data) return;
-      this.layout=ZephyrPanoramaLayout(this.data,this.overlay.checked,this.main,this.flow);
+      this.layout=ZephyrPanoramaLayout(this.data,this.overlay.checked,this.modules?.mode==='local'?this.modules.anchor:this.main,this.flow);
       if (!this.layout.pairs.has(this.edge)) this.edge=undefined;
       if (!this.layout.positions.has(this.selected)) this.selected=undefined;
       this.drawn=undefined;this.paint();this.inspect();
       if (this.camera.fitted) this.camera.fit();
     }
     focus_file(uri,line,column,force=false,remember=force) {
+      if (this.pendingFocus && uri!==this.pendingFocus.uri) this.pendingFocus=undefined;
       const changed=this.uri!==uri;this.uri=uri;this.line=line;
+      if (force && uri) this.pendingFocus=this.data?.groups.has(uri)?undefined:{uri,line,column,remember};
       if (!this.layout) return;
-      const group=this.data.groups.get(uri),fn=group?.nodes.find(n=>n.kind==='fn' && n.row.line<=line && line<=n.row.end);
+      const modules=this.modules,group=this.data.groups.get(uri),fn=group?.nodes.find(n=>n.kind==='fn' && n.row.line<=line && line<=n.row.end);
+      if (modules?.mode==='overview' || modules?.mode==='local') {
+        const best=fn || group?.nodes.find(n=>n.key===this.main) || group?.nodes.find(n=>n.kind==='fn') || group?.nodes[0];
+        if (force && best) modules.focus(best.key,remember);
+        else if (modules.mode==='overview') {
+          if (!force && modules.index.cells.has(modules.choice)) return;
+          if (best && (changed || !modules.choice)) modules.choose(modules.index.owner.get(best.key),false);
+          else if (!best && group?.document && (changed || force)) {
+            modules.choose(undefined,false);this.inspect();
+          }
+        } else if (force && group?.document) {this.selected=this.edge=undefined;this.mark();this.inspect();}
+        return;
+      }
       if (!force && !changed && (this.edge || !fn || fn.key===this.selected)) return;
       const node=fn || group?.nodes.find(n=>n.key===this.main) || group?.nodes.find(n=>this.layout.positions.has(n.key));
       if (node) this.select(node.key,true,remember);
       else {this.selected=this.edge=undefined;this.mark();this.inspect();}
     }
     select(key,center=false,remember=true) {
+      if (this.modules?.ready && this.modules.mode!=='flat' && (this.modules.mode==='overview' || !this.data.nodes.has(key) || center && this.modules.anchor!==key)) {
+        this.modules.focus(key,remember);return;
+      }
       if (!this.layout.positions.has(key)) {this.overlay.checked=true;this.arrange();}
       const n=this.data.nodes.get(key);if (!n) return;
       this.selected=key;this.edge=undefined;
@@ -176,6 +240,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     paint() {
       const layout=this.layout,c=this.camera;
+      if (this.modules?.mode==='overview') {this.modules.adapt();return;}
       if (!layout || !c || !this.viewport.clientWidth) return;
       const w=this.viewport.clientWidth/c.scale,h=this.viewport.clientHeight/c.scale,x=-c.x/c.scale,y=-c.y/c.scale;
       const old=this.drawn;
@@ -257,12 +322,14 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const heading=el('div','pan-selection',el('strong','',n.name),el('span','',this.kind(n)),el('small','',n.row.path+' · L'+n.row.line),
         button(this.t('打开源码','Open source'),()=>this.source(n)));
       this.info.append(heading);if (n.detail) this.info.append(el('small','pan-detail',n.detail));
+      if (this.modules?.mode==='local' && n.key!==this.modules.anchor) heading.append(button(this.t('展开相邻关系','Explore adjacent relationships'),()=>this.modules.focus(n.key)));
       if (this.onTrack && (n.row.trackKey || n.row.trackedKey)) heading.append(button(this.t('跟踪对象','Track object'),()=>this.onTrack(n.row.trackKey || n.row.trackedKey)));
       if (this.flow && this.stepActions) for (const [caption,action] of this.stepActions(n.row)) heading.append(button(caption,action));
       if (n.kind==='fn' && this.details) heading.append(button(this.t('函数流程','Function flow'),()=>this.details(n.row,'flow')));
       if (n.kind==='irq') for (const route of this.data.handoffs(n.key)) {
         const row=el('div','pan-route');
-        for (const id of route) {if (row.childNodes.length) row.append(' › ');row.append(button(this.data.nodes.get(id).name,()=>this.select(id,true)));}
+        const symbols=this.modules?.full?.nodes || this.data.nodes;
+        for (const id of route) {if (row.childNodes.length) row.append(' › ');row.append(button(symbols.get(id).name,()=>this.select(id,true)));}
         this.info.append(row);
       }
       for (const p of this.layout.pairs.values()) if (p.from===n.key || p.to===n.key) {

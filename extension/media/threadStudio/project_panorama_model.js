@@ -140,3 +140,48 @@ ZephyrPanoramaModel.access_lanes=use=>{
   }
   return ['access'];
 };
+
+/** Group the indexed evidence, including unresolved call sites, without inferring new links. */
+ZephyrPanoramaModel.modules=(data,applicationUri,t,overlay)=>{
+  const titles={
+    app:['当前应用','Application','应用','App'],kernel:['内核服务','Kernel services','内核','Kernel'],
+    drivers:['设备驱动','Device drivers','驱动','Drivers'],platform:['架构与平台','Architecture & platform','平台','Platform'],
+    subsys:['系统子系统','Subsystems','子系统','Subsystems'],lib:['公共库','Libraries','公共库','Libraries'],
+    other:['工程组件','Project components','组件','Components'],ref:['待解析目标','Unresolved targets','待解析','Unresolved']
+  };
+  const buckets=new Map(),owner=new Map(),cells=new Map(),incident=new Map();
+  const appRoot=applicationUri?.replace(/\/+$/,'');
+  function category(n) {
+    if (n.kind==='ref') return 'ref';
+    const document=n.file.document,p=n.file.path.replaceAll('\\','/').toLowerCase().replace(/^\.\//,'');
+    if (document?.application ?? (appRoot && n.file.uri.startsWith(appRoot+'/'))) return 'app';
+    const role=p.replace(/^include\/zephyr\//,'');
+    if (/^kernel(?:\/|[_.])/.test(role)) return 'kernel';
+    if (/^drivers\//.test(role)) return 'drivers';
+    if (/^(arch|soc|boards|platform|devicetree|dt-bindings)(?:\/|\.)/.test(role)) return 'platform';
+    if (/^(subsys|bluetooth|net|usb|logging|tracing|fs|settings|shell|mgmt)\//.test(role)) return 'subsys';
+    if (/^(lib|sys|toolchain|posix)\//.test(role)) return 'lib';
+    return 'other';
+  }
+  for (const n of data.nodes.values()) {
+    if (!overlay && !['fn','ref'].includes(n.kind)) continue;
+    const id=category(n),[zh,en,shortZh,shortEn]=titles[id];
+    if (!buckets.has(id)) buckets.set(id,{id,name:t(zh,en),short:t(shortZh,shortEn),members:[],functions:0,internal:0});
+    const bucket=buckets.get(id);bucket.members.push(n);if (n.kind==='fn') bucket.functions++;
+    owner.set(n.key,id);
+  }
+  function record(key,link) {
+    if (!incident.has(key)) incident.set(key,[]);
+    incident.get(key).push(link);
+  }
+  for (const link of data.edges) {
+    const from=owner.get(link.from),to=owner.get(link.to);
+    if (!from || !to || !overlay && !['call','ref'].includes(link.kind)) continue;
+    const id=from+'>'+to;
+    if (!cells.has(id)) cells.set(id,{id,from,to,links:[]});
+    cells.get(id).links.push(link);if (from===to) buckets.get(from).internal++;
+    record(link.from,link);if (link.from!==link.to) record(link.to,link);
+  }
+  const ordered=[...Object.keys(titles)].map(key=>buckets.get(key)).filter(Boolean);
+  return {buckets,owner,cells,ordered,incident};
+};

@@ -31,6 +31,77 @@ test('IRQ registrations and an extern queue join separate translation units with
   assert.notEqual(ref('adc_isr'),ref('private_use'));assert.equal(ref('unknown'),undefined);assert.equal(ref('local'),undefined);
 });
 
+function module_fixture() {
+  const data=model({'demo/main.c':'int main(void) { service(); service(); missing(); return 0; }',
+    'kernel/sem.c':'void service(void) { uart_write(); }\n'+Array.from({length:50},(_,i)=>'void worker_'+i+'(void) {}').join('\n'),
+    'drivers/serial/mock.c':'void uart_write(void) { service(); }'});
+  data.applicationUri='file:///app/demo';
+  data.files.find(f=>f.path==='demo/main.c').application=true;
+  return data;
+}
+
+test('module cells partition exact directed sites and preserve repeat calls and internal operations',()=>{
+  require('../extension/media/threadStudio/project_panorama_model');
+  const input=module_fixture(),t=(_,en)=>en;
+  const data=ZephyrPanoramaModel(input,t),index=ZephyrPanoramaModel.modules(data,input.applicationUri,t,true);
+  assert.deepEqual(index.ordered.map(b=>b.id),['app','kernel','drivers','ref']);
+  assert.deepEqual(index.cells.get('app>kernel').links.map(e=>e.row.column),input.functions[0].calls.slice(0,2).map(c=>c.column));
+  assert.equal(index.cells.get('kernel>drivers').links.length,1);assert.equal(index.cells.get('drivers>kernel').links.length,1);
+  assert.equal(index.cells.get('app>ref').links.length,1);
+  assert.equal([...index.cells.values()].reduce((sum,c)=>sum+c.links.length,0),data.edges.length);
+  input.files.find(file=>file.path.includes('serial')).application=true;
+  const owned=ZephyrPanoramaModel.modules(ZephyrPanoramaModel(input,t),input.applicationUri,t,true);
+  assert.equal(owned.buckets.get('app').functions,2);
+});
+
+test('large panorama opens a directed matrix and drills through real symbols at both widths',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama'],
+    styles:['project_panorama','project_diagram'],input:module_fixture(),exercise:function(input) {
+      const check=(truth,message)=>{if (!truth) throw Error(message);};
+      const opened=[],t=(_,en)=>en,history=ZephyrProjectDiagram.history(window);
+      const pan=ZephyrProjectPanorama.mount({t,history,reveal:row=>opened.push(row)});
+      document.body.append(pan.root);
+      const small={...input,functions:input.functions.slice(0,1)};
+      pan.update(small);check(pan.modules.mode==='flat','small model initially expanded');
+      pan.update(input);const q=s=>pan.root.querySelector(s),all=s=>[...pan.root.querySelectorAll(s)];
+      check(all('.pan-node.module').length===4 && !q('.pan-node.fn'),'grouped on crossing threshold');
+      const main=input.functions.find(f=>f.name==='main'),service=input.functions.find(f=>f.name==='service'),uart=input.functions.find(f=>f.name==='uart_write');
+      pan.focus_file(main.uri,main.line);check(!!q('.pan-matrix'),'passive source cursor stays in matrix');
+      q('[data-choice="app>kernel"]').click();check(all('.pan-inspector .pan-link').length===2,'one evidence row per site');
+      all('.pan-inspector .pan-link')[1].lastChild.click();check(opened.at(-1).column===main.calls[1].column,'right occurrence opens');
+      check(new Set(all('.pan-inspector .pan-link').map(row=>row.lastChild.textContent)).size===2,'same-line source positions are distinguishable');
+      pan.focus_file(service.uri,service.line,service.column);check(pan.modules.choice==='app>kernel','opening evidence preserves selected matrix cell');
+      all('.pan-inspector .pan-link')[0].children[2].click();check(pan.modules.anchor===service.id && pan.data.nodes.has(main.id) && pan.data.nodes.has(uart.id),'incoming and outgoing peers survive drill');
+      check([...q('.pan-member-picker').children].some(o=>o.label.startsWith('Synchronization and IPC')),'kernel symbols are subcategorized');
+      pan.focus_file(main.uri,main.line,true);check(pan.modules.anchor===service.id,'passive selection leaves intentional drill in place');
+      const next=all('.pan-inspector .pan-link button').find(b=>b.textContent==='uart_write');next.click();
+      check(pan.modules.anchor===uart.id && pan.data.nodes.has(service.id),'follow cross-module destination');
+      pan.update({...input,revision:2});check(pan.modules.mode==='local' && pan.modules.anchor===uart.id,'incremental refresh preserves chosen symbol');
+      q('.pan-up').click();check(!!q('.pan-matrix'),'return to overview');
+      history.go(-1);check(pan.modules.mode==='local' && pan.modules.anchor===uart.id,'back restores symbol view');
+      history.go(1);check(!!q('.pan-matrix'),'forward restores matrix');
+      pan.focus_file(main.uri,main.line,0,true);check(pan.modules.anchor===main.id && pan.data.nodes.has(service.id),'explicit file focus crosses modules');
+      const extra={...main,id:99001,name:'extra',uri:'file:///app/demo/late.c',path:'demo/late.c',calls:[]};
+      pan.modules.overview(false);pan.focus_file(extra.uri,1,0,true);
+      pan.update({...input,revision:3,files:[...input.files,{...extra,application:true}],functions:[...input.functions,extra]});
+      check(pan.modules.anchor===extra.id && !pan.pendingFocus,'a requested file joins the next index revision');
+      pan.update({...small,applicationUri:'file:///app/other'});check(pan.modules.mode==='flat','new small application resets presentation');
+    }}));
+
+test('an IRQ selected beside its handler exposes every handoff beyond the local neighborhood',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama'],
+    styles:['project_panorama','project_diagram'],input:model(fixture),exercise:function(input) {
+      const pan=ZephyrProjectPanorama.mount({t:(_,en)=>en,reveal:()=>{}});document.body.append(pan.root);pan.update(input);
+      const handler=input.functions.find(fn=>fn.name==='adc_isr'),task=input.entries.find(e=>e.name==='consumer');
+      pan.modules.overview(false);pan.focus_file(handler.uri,handler.line,0,true);
+      if (pan.data.nodes.has(task.id)) throw Error('test requires a receiving task outside the immediate neighborhood');
+      pan.select(input.interrupts.bindings.find(irq=>irq.handler==='adc_isr').id);
+      const consumer=[...pan.root.querySelectorAll('.pan-route button')].find(b=>b.textContent==='consumer');
+      if (!consumer) throw Error('missing downstream task');consumer.click();
+      if (pan.modules.anchor!==task.id || !pan.root.querySelector('.pan-selection strong')?.textContent.includes('consumer')) throw Error('cannot follow remote handoff step');
+      pan.overlay.click();if (!pan.root.querySelector('.pan-matrix') || pan.root.querySelector('[data-choice="other>other"]')?.textContent==='') throw Error('overlay can be disabled in object focus');
+    }}));
+
 test('generated IRQs compare controller-local devicetree claims and preserve conditional or unresolvable cases',async()=>{
   const header=['#define DT_N_NODELABEL_adc DT_N_S_adc',...['adc','timer','other'].flatMap((name,i)=>[
     '#define DT_N_S_'+name+'_IRQ_LEVEL 1','#define DT_N_S_'+name+'_STATUS_okay 1',
