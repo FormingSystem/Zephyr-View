@@ -1,4 +1,11 @@
 .project-panorama {min-width:0;}
+.pan-scope {display:inline-flex;flex-wrap:wrap;gap:2px;border:1px solid var(--diagram-border);border-radius:5px;padding:2px;margin-bottom:.42rem;}
+.pan-scope[hidden] {display:none;}
+.pan-scope button {padding:.26rem .58rem;}
+.pan-scope button[aria-pressed=true] {background:var(--vscode-button-background,Highlight);color:var(--vscode-button-foreground,HighlightText);}
+.pan-node.library .pan-tag {color:var(--diagram-accent);}
+.pan-node:is(.library,.ref,.site) .pan-text strong {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere;}
+.pan-edge[data-kind=definition] .diagram-ink {stroke:var(--diagram-muted);stroke-dasharray:3 3;}
 .pan-tools,.pan-selection,.pan-link,.irq-binding {display:flex;align-items:center;flex-wrap:wrap;gap:.45rem;}
 .pan-tools {padding:.2rem 0 .45rem;}
 .pan-tools label {display:inline-flex;align-items:center;gap:.25rem;}

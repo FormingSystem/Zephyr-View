@@ -32,7 +32,7 @@ globalThis.ZephyrProjectFlow=(()=>{
       this.flowTab=button(t('函数流程','Control flow'),()=>this.set_mode('flow'));
       this.graph.root.replaceChildren(el('nav','function-modes',this.callsTab,this.flowTab),this.calls,this.control.root);
       this.show_mode();
-      this.root.append(el('div','flow-tools',this.search,this.functions,this.back,button(t('刷新','Refresh'),()=>this.refresh())),
+      this.root.append(el('div','flow-tools',this.search,this.functions,this.back),
         this.status,this.graph.root);
       this.search.addEventListener('input',()=>{this.picker_start=0;if (this.model) this.draw_picker();});
       this.functions.addEventListener('change',()=>{
@@ -206,8 +206,9 @@ globalThis.ZephyrProjectFlow=(()=>{
         t('应用目录内的 C/C++ 源文件','C/C++ sources under the application');
       this.status.title=range;
       const count=model.scanned;
-      const scope=model.mode!=='database'?t('应用目录','Application directory'):
-        model.include_dependencies?t('应用与构建依赖','Application and build dependencies'):t('编译数据库中的应用','Application in compilation database');
+      const scope=model.mode!=='database'?t('无匹配编译数据库，按应用目录推断','Application directory estimate (no matching compilation database)'):
+        Number.isInteger(model.applicationFiles)?t('应用源文件 ','Application files ')+model.applicationFiles:
+        t('编译数据库中的应用','Application in compilation database');
       this.status.textContent=scope+' · '+t('已分析 '+count+' 个文件','Analyzed '+count+(count===1?' file':' files'))+
         (Number.isInteger(model.parsed)?' · '+t('本次解析 ','Parsed ')+model.parsed:'')+
         (Number.isInteger(model.reused)?' · '+t('复用 ','Reused ')+model.reused:'')+
@@ -219,7 +220,7 @@ globalThis.ZephyrProjectFlow=(()=>{
     update(message) {
       if (message.status!=='ready') {
         const messages={restricted:this.t('请信任工作区后读取工程源码。','Trust the workspace to index project sources.'),
-          error:this.t('无法读取工程源码，请刷新。','Could not read the project sources. Refresh to retry.'),
+          error:this.t('无法读取工程源码，请点击“静态统一解析”重试。','Could not read the project sources. Choose Analyze application to retry.'),
           stale:this.t('源码已变化，此位置需要重新索引。','Source changed. Refresh the index before navigating.')};
         this.status.textContent=messages[message.status] || '';
         this.charts.clear();this.control_request=undefined;this.control.clear(this.status.textContent);return;

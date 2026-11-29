@@ -3,11 +3,14 @@
 globalThis.ZephyrProjectPanorama=(()=>{
   const {el,button}=ThreadStudioUI,D=ZephyrProjectDiagram;
   const kindNames={fn:['函数','Function'],irq:['中断','IRQ'],task:['任务','Task'],object:['并发对象','Object'],ref:['待解析','Unresolved'],
-    global:['全局变量','Global variable'],start:['入口','Entry'],end:['出口','Exit'],step:['执行','Statement'],decision:['判断','Decision'],jump:['跳转','Jump'],opaque:['待核对','Unresolved']};
+    library:['已链接库函数','Linked library function'],site:['调用点','Call site'],global:['全局变量','Global variable'],start:['入口','Entry'],end:['出口','Exit'],step:['执行','Statement'],decision:['判断','Decision'],jump:['跳转','Jump'],opaque:['待核对','Unresolved']};
   const operation={call:['调用','Calls'],ref:['引用','References'],io:['传递','Transfer'],irq:['中断绑定','IRQ binding'],entry:['任务入口','Task entry'],handle:['处理','Handles'],overlap:['同号注册','Repeated IRQ'],
-    access:['对象访问','Object access'],read:['读取','Read'],write:['写入','Write'],readwrite:['读写','Read/write'],address:['取址','Address taken'],api:['接口访问','API access']};
+    definition:['实现','Implementation'],access:['对象访问','Object access'],read:['读取','Read'],write:['写入','Write'],readwrite:['读写','Read/write'],address:['取址','Address taken'],api:['接口访问','API access']};
   const signature=n=>n && [n.file.uri,n.kind,n.name,n.row.line,n.row.column];
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const siteNode=n=>n.kind==='ref' || n.kind==='library' || n.kind==='site';
+  const sourcePosition=row=>'L'+row.line+(Number.isInteger(row.column)?':'+(row.column+1):'');
+  const expression=row=>typeof row.args==='string'?row.name+'('+row.args+')':row.name;
   class panorama {
     constructor({t,reveal,details,lookup,history,activate,flow=false,stepActions,projection=false,onTrack}) {
       Object.assign(this,{t,reveal,details,lookup,history,activate,flow,stepActions,projection,onTrack});
@@ -33,6 +36,13 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.info=el('section','pan-inspector');this.info.setAttribute('aria-label',t('选中项详情','Selection details'));
       this.root.append(tools,this.viewport,this.info);
       if (!flow && !projection) {
+        this.scope='application';
+        this.applicationButton=button(t('应用设计全景','Application design'),()=>this.set_scope('application'));
+        this.buildButton=button(t('完整构建','Full build'),()=>this.set_scope('build'));
+        this.scopes=el('div','pan-scope',this.applicationButton,this.buildButton);
+        this.scopes.hidden=true;
+        this.scopes.setAttribute('role','group');this.scopes.setAttribute('aria-label',t('全景范围','Panorama scope'));
+        tools.before(this.scopes);
         const legend=el('div','pan-legend');
         for (const [kind,zh,en] of [['call','调用','Call'],['irq','中断','IRQ'],['io','任务与传递','Task / transfer'],['ref','待解析','Unresolved']])
           legend.append(el('span',kind,t(zh,en)));
@@ -58,13 +68,16 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (changed || (this.selected===undefined && !this.edge)) this.select(centerKey,true,false);
     }
     kind(n){return this.t(...(kindNames[n.kind] || kindNames.step));}
-    description(n){return [this.kind(n)+' · '+n.name,n.detail,n.row.path+' · L'+n.row.line].filter(Boolean).join('\n');}
+    description(n){return [this.kind(n)+' · '+n.name,siteNode(n)?expression(n.row):'',n.detail,n.row.path+' · '+sourcePosition(n.row)].filter(Boolean).join('\n');}
     source(n){this.reveal(n.row);}
     nodeActions(n) {
       const actions=[[this.t('查看详情','Show details'),()=>this.select(n.key)],
         [this.t('聚焦此节点','Center on this node'),()=>this.select(n.key,true)],
-        [n.kind==='ref'?this.t('打开调用点','Open call site'):this.t('打开源码','Open source'),()=>this.source(n)]];
-      if (n.kind==='ref' && this.lookup && n.row.direction==='call') actions.push([this.t('查找定义','Find definition'),()=>this.lookup(n.row)]);
+        [siteNode(n)?this.t('打开调用点','Open call site'):this.t('打开源码','Open source'),()=>this.source(n)]];
+      if (n.kind==='site') {
+        const target=this.data.nodes.get(n.target);
+        if (target) actions.push([this.t('打开实现','Open implementation'),()=>this.source(target)]);
+      } else if (siteNode(n) && this.lookup && n.row.direction==='call') actions.push([this.t('查找定义','Find definition'),()=>this.lookup(n.row)]);
       if (n.kind==='fn' && this.details) for (const [mode,zh,en] of [['out','查看被调函数','Show callees'],['in','查看调用方','Show callers'],['flow','查看函数流程','Show control flow']])
         actions.push([this.t(zh,en),()=>this.details(n.row,mode)]);
       if (this.flow && this.stepActions) actions.push(...this.stepActions(n.row));
@@ -87,10 +100,11 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const node=this.data.nodes.get(this.selected),edge=this.layout.pairs.get(this.edge);
       if (!node && !edge) return;
       const n=signature(node),a=edge && signature(this.data.nodes.get(edge.from)),b=edge && signature(this.data.nodes.get(edge.to)),k=edge?.kind;
-      const context=this.context,label=edge?.links[0].detail;
+      const context=this.context,label=edge?.links[0].detail,scope=this.scope,app=this.model?.applicationUri;
       const modules=this.modules,local=modules?.mode==='local',anchor=local && signature(modules.full.nodes.get(modules.anchor));
-      this.history?.visit(JSON.stringify([this.flow,context,anchor,n,a,b,k,label]),()=>{
-        if (!this.data || this.context!==context) return false;
+      this.history?.visit(JSON.stringify([this.flow,context,scope,app,anchor,n,a,b,k,label]),()=>{
+        if (!this.data || this.context!==context || this.model?.applicationUri!==app) return false;
+        if (scope!==this.scope) this.set_scope(scope,false);
         const resolve=ref=>(modules?.full || this.data).groups.get(ref[0])?.nodes.find(item=>same(signature(item),ref));
         const chosen=n && resolve(n),from=a && resolve(a),to=b && resolve(b);
         if (!chosen && (!from || !to)) return false;
@@ -113,21 +127,48 @@ globalThis.ZephyrProjectPanorama=(()=>{
     update(model) {
       const pending=this.pendingFocus;
       this.apply_model(model);
-      if (model.status==='ready' && pending && this.data?.groups.has(pending.uri))
+      if (model.status==='ready' && pending && this.catalog?.groups.has(pending.uri))
         this.focus_file(pending.uri,pending.line,pending.column,true,pending.remember);
     }
-    apply_model(model) {
+    set_scope(scope,remember=true,reset=false) {
+      if (!this.scopes || this.scope===scope && !reset) return;
+      if (remember && this.data) this.bookmark();
+      this.scope=scope;
+      if (reset) {this.uri=this.pendingFocus=undefined;this.line=1;}
+      if (!this.model || !this.catalog) return;
+      if (this.modules) {this.modules.mode='flat';this.modules.anchor=this.modules.choice=undefined;}
+      this.selected=this.edge=undefined;this.data=undefined;
+      this.apply_model(this.model,true);
+      if (remember && this.data) this.bookmark();
+    }
+    apply_model(model,reuse=false) {
       if (model.status!=='ready') {this.clear(this.t('索引尚未就绪','Index unavailable'));return;}
       const first=!this.data,previous=this.data?.nodes.get(this.selected),old=this.layout?.pairs.get(this.edge);
       const ends=old && [signature(this.data.nodes.get(old.from)),signature(this.data.nodes.get(old.to))];
       const modules=this.modules,anchor=signature(modules?.full?.nodes.get(modules.anchor));
-      this.model=model;this.data=ZephyrPanoramaModel(model,this.t,this.watched);
-      this.main=(model.functions.find(fn=>fn.name==='main' && this.data.groups.get(fn.uri)?.document?.application) || model.functions.find(fn=>fn.name==='main'))?.id;
-      this.caption.textContent=this.t('函数 ','Functions ')+model.functions.length;
+      if (this.model && this.model.applicationUri!==model.applicationUri) this.scope='application';
+      this.model=model;
+      const root=file=>!!file && (file.applicationRoot ?? file.application ?? (model.applicationUri && file.uri.startsWith(model.applicationUri+'/')));
+      if (!reuse) {
+        const watched=new Set(this.watched),rootFiles=new Set((model.files || []).filter(root).map(f=>f.uri));
+        for (const obj of model.trackedObjects || []) if (rootFiles.has(obj.uri) || obj.uses.some(use=>rootFiles.has(use.uri))) watched.add(obj.key);
+        this.catalog=ZephyrPanoramaModel(model,this.t,watched);
+        this.appGraph=ZephyrPanoramaModel.application(this.catalog,root);
+      }
+      const scoped=this.scopes && (model.applicationUri || (model.files || []).some(f=>f.application || typeof f.applicationRoot==='boolean'));
+      const application=scoped && this.scope==='application';
+      this.data=application?this.appGraph:this.catalog;
+      if (this.scopes) {
+        this.scopes.hidden=!scoped;
+        this.applicationButton.setAttribute('aria-pressed',String(!!application));this.buildButton.setAttribute('aria-pressed',String(!application));
+      }
+      const functions=model.functions.filter(fn=>this.data.nodes.has(fn.id));
+      this.main=(functions.find(fn=>fn.name==='main' && root(this.data.groups.get(fn.uri)?.document)) || functions.find(fn=>fn.name==='main') || functions[0])?.id;
+      this.caption.textContent=this.t('函数 ','Functions ')+functions.length;
       const resolve=ref=>ref && this.data.groups.get(ref[0])?.nodes.find(n=>same(signature(n),ref))?.key;
       this.selected=resolve(signature(previous));this.edge=old && JSON.stringify([resolve(ends[0]),resolve(ends[1]),old.kind]);
       if (modules) {
-        modules.prepare(model,this.data);
+        modules.prepare(model,this.data,functions.length);
         if (modules.mode==='overview') {
           const owner=modules.index.owner.get(this.data.groups.get(this.uri)?.nodes[0]?.key) || modules.index.owner.get(this.main);
           modules.overview(false,modules.choice || owner);return;
@@ -143,17 +184,23 @@ globalThis.ZephyrProjectPanorama=(()=>{
         modules.setTools();
       }
       this.arrange();
-      if (first || (this.selected===undefined && !this.edge)) this.focus_file(this.uri || this.data.nodes.get(this.main)?.file.uri,this.line,0,true,first && !this.root.hidden);
+      if (first || (this.selected===undefined && !this.edge)) {
+        const uri=this.data.groups.has(this.uri)?this.uri:this.data.nodes.get(this.main)?.file.uri;
+        this.focus_file(uri,this.line,0,true,first && !this.root.hidden);
+        if (application && first && this.layout.positions.size<=8) this.camera.fit();
+      }
+      if (application && !this.data.nodes.size) this.info.replaceChildren(el('small','',this.t('当前应用没有已索引的执行符号。','No execution symbols were indexed for this application.')));
     }
     focus_object(item) {
       if (!this.model || !item) return;
       if (!this.watched.has(item.key)) {this.watched.add(item.key);this.update(this.model);}
       const key=item.kernelId ?? 'data:'+item.key;
+      if (!this.data?.nodes.has(key) && this.scope==='application' && this.catalog?.nodes.has(key)) this.set_scope('build',false);
       if (this.modules?.ready && this.modules.mode!=='flat') this.modules.focus(key);
       else this.select(key,true);
     }
     clear(message) {
-      this.data=this.layout=undefined;this.selected=this.edge=undefined;this.closeTip();
+      this.data=this.catalog=this.appGraph=this.layout=undefined;this.selected=this.edge=undefined;this.closeTip();
       if (this.modules) {this.modules.ready=false;this.modules.toolbar.hidden=true;}
       this.scene.replaceChildren();this.info.replaceChildren();this.caption.textContent=message;
     }
@@ -192,11 +239,26 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (this.camera.fitted) this.camera.fit();
     }
     focus_file(uri,line,column,force=false,remember=force) {
+      if (force && !this.scopes?.hidden && this.scope==='application' && this.catalog?.groups.has(uri)) {
+        const fn=this.catalog.groups.get(uri).nodes.find(n=>n.kind==='fn' && n.row.line<=line && n.row.end>=line);
+        if (!this.appGraph.groups.has(uri) || fn && !this.appGraph.nodes.has(fn.key)) {
+          if (remember && this.data) this.bookmark();
+          this.set_scope('build',false);
+        }
+      }
       if (this.pendingFocus && uri!==this.pendingFocus.uri) this.pendingFocus=undefined;
       const changed=this.uri!==uri;this.uri=uri;this.line=line;
       if (force && uri) this.pendingFocus=this.data?.groups.has(uri)?undefined:{uri,line,column,remember};
       if (!this.layout) return;
       const modules=this.modules,group=this.data.groups.get(uri),fn=group?.nodes.find(n=>n.kind==='fn' && n.row.line<=line && line<=n.row.end);
+      if (!force && modules?.mode!=='overview') {
+        const site=group?.nodes.filter(n=>siteNode(n) && n.row.line===line && n.row.column<=column && this.layout.positions.has(n.key))
+          .sort((a,b)=>b.row.column-a.row.column)[0];
+        if (site) {
+          if (!this.edge && site.key!==this.selected) this.select(site.key,false,false);
+          return;
+        }
+      }
       if (modules?.mode==='overview' || modules?.mode==='local') {
         const best=fn || group?.nodes.find(n=>n.key===this.main) || group?.nodes.find(n=>n.kind==='fn') || group?.nodes[0];
         if (force && best) modules.focus(best.key,remember);
@@ -255,9 +317,10 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.mark();
     }
     drawNode(n,box) {
-      const tag={fn:'ƒ',task:'T',irq:'IRQ',object:'⇄',global:'v',ref:'↗',decision:'◇',jump:'↪',start:'▷',end:'◉',step:'',opaque:'?'}[n.kind];
-      const name=el('span','pan-text',el('strong','',n.name));
+      const tag={fn:'ƒ',task:'T',irq:'IRQ',object:'⇄',global:'v',ref:'↗',library:'ƒ',site:'↗',decision:'◇',jump:'↪',start:'▷',end:'◉',step:'',opaque:'?'}[n.kind];
+      const name=el('span','pan-text',el('strong','',siteNode(n)?expression(n.row):n.name));
       if (n.kind==='irq' && n.row.handler) name.append(el('small','',n.row.handler));
+      if (siteNode(n)) name.append(el('small','',[sourcePosition(n.row),n.kind==='library'?n.row.linkedArchive:n.detail].filter(Boolean).join(' · ')));
       const card=button(name,()=>this.select(n.key),'diagram-node pan-node '+n.kind);
       card.prepend(el('span','pan-tag',tag));card.style.left=box.x+'px';card.style.top=box.y+'px';
       card.style.width=box.w+'px';card.style.height=box.h+'px';card.dataset.tip=this.description(n);
@@ -313,14 +376,15 @@ globalThis.ZephyrProjectPanorama=(()=>{
           this.info.append(el('div','pan-selection',el('span','',this.t('此文件没有可显示的执行节点','No execution symbols in this file')),button(this.t('打开源码','Open source'),()=>this.reveal(group.document))));
           if (group.includedBy?.length) this.info.append(el('small','',this.t('引用此头文件','Included by')));
           for (const uri of group.includedBy || []) {
-            const peer=this.data.groups.get(uri);this.info.append(el('div','pan-link',button(peer.path,()=>this.focus_file(uri,1,0,true)),
+            const peer=this.catalog?.groups.get(uri) || this.data.groups.get(uri);if (!peer) continue;
+            this.info.append(el('div','pan-link',button(peer.path,()=>this.focus_file(uri,1,0,true)),
               button(this.t('打开源码','Open source'),()=>this.reveal(peer.document))));
           }
         }
         return;
       }
-      const heading=el('div','pan-selection',el('strong','',n.name),el('span','',this.kind(n)),el('small','',n.row.path+' · L'+n.row.line),
-        button(this.t('打开源码','Open source'),()=>this.source(n)));
+      const heading=el('div','pan-selection',el('strong','',siteNode(n)?expression(n.row):n.name),el('span','',this.kind(n)),el('small','',n.row.path+' · '+sourcePosition(n.row)),
+        button(siteNode(n)?this.t('打开调用点','Open call site'):this.t('打开源码','Open source'),()=>this.source(n)));
       this.info.append(heading);if (n.detail) this.info.append(el('small','pan-detail',n.detail));
       if (this.modules?.mode==='local' && n.key!==this.modules.anchor) heading.append(button(this.t('展开相邻关系','Explore adjacent relationships'),()=>this.modules.focus(n.key)));
       if (this.onTrack && (n.row.trackKey || n.row.trackedKey)) heading.append(button(this.t('跟踪对象','Track object'),()=>this.onTrack(n.row.trackKey || n.row.trackedKey)));

@@ -78,7 +78,40 @@
     button(t('UML 建模…','UML modeling…'),()=>studio_action('umlModeling')),
     button(t('新建程序设计…','New program design…'),()=>studio_action('newDesign')),
     button(t('在独立窗口打开','Open in separate window'),()=>studio_action('separate'))],'tools');
-  const header=el('header','project-bar',title,debug.root,more);header.id='commands';
+  const analyze=button(t('静态统一解析','Analyze application'),()=>{
+    select('project');panorama.set_scope('application',false,true);
+    analysis_state({status:'running'});
+    send_flow('analyzeApplication');
+  },'project-analyze');
+  analyze.disabled=true;
+  const header=el('header','project-bar',title,analyze,debug.root,more);header.id='commands';
+  const analysis_status=el('p','project-feedback analysis-status');analysis_status.setAttribute('role','status');
+  let analyzing=false;
+  function trust(value) {
+    debug.trust(value);analyze.disabled=!value || analyzing;
+    analyze.title=value?t('重新解析当前应用目标并更新所有分析视图','Reanalyze the active application target and update all analysis views'):
+      t('请先信任工作区','Trust this workspace to analyze its sources');
+  }
+  function analysis_state(message) {
+    const {status,applicationFiles,parsed,scanned,stale,skipped}=message;
+    analyzing=status==='running';
+    if (status==='restricted') trust(false);
+    overview.status.hidden=true;
+    analyze.disabled=analyzing || !debug.trusted;
+    analyze.textContent=analyzing?t('正在解析…','Analyzing…'):t('静态统一解析','Analyze application');
+    if (analyzing) analysis_status.textContent=t('正在读取当前应用的源文件、依赖和调用关系…','Reading application sources, dependencies and calls…');
+    else if (status==='ready') {
+      const parts=[t('静态解析完成','Static analysis complete')];
+      if (message.mode==='application') parts.push(t('按应用目录推断','Inferred from the application directory'));
+      if (Number.isInteger(applicationFiles)) parts.push(t('应用源文件 ','Application files ')+applicationFiles);
+      if (Number.isInteger(scanned)) parts.push(t('已索引文件 ','Indexed files ')+scanned);
+      if (Number.isInteger(parsed)) parts.push(t('本次解析 ','Parsed ')+parsed);
+      if (skipped) parts.push(t('跳过 ','Skipped ')+skipped);
+      if (stale) parts.push(t('输入未完成 ','Incomplete sources ')+stale);
+      analysis_status.textContent=parts.join(' · ');
+    } else analysis_status.textContent=status==='restricted'?t('请信任工作区后重试。','Trust the workspace and retry.'):
+      t('静态解析失败，可点击“静态统一解析”重试。','Static analysis failed. Choose Analyze application to retry.');
+  }
   const notice=el('p','project-feedback');notice.setAttribute('role','status');
   const send_flow=(op,fields)=>send('projectFlow',{op,...fields});
   function track(key) {
@@ -139,7 +172,7 @@
     onExportClassDiagram:()=>source('exportClassDiagram',root_fields())});
   let file,cursor,serial=0,started=false,scope;
   const root=document.getElementById('project-studio');
-  root.replaceChildren(header,picker.root,current_file,tabs,notice,definitions,overview.root,trace.root,concurrency.root,file_pane);
+  root.replaceChildren(header,analysis_status,picker.root,current_file,tabs,notice,definitions,overview.root,trace.root,concurrency.root,file_pane);
   select(host.getState()?.scope || 'project');set_file({});
 
   function select(next) {
@@ -209,7 +242,7 @@
     if (file?.uri!==next?.uri || file?.current!==next?.current) definitions.replaceChildren();
     if (next && file?.uri!==next.uri) panorama.focus_file(next.uri,1);
     file=next;
-    if (typeof message.trusted==='boolean') debug.trust(message.trusted);
+    if (typeof message.trusted==='boolean') trust(message.trusted);
     open_file.disabled=!file;back.hidden=!message.canReturn;
     file_title.textContent=file?.displayPath || file?.name || '';
     file_title.title=file_title.textContent;file_status.textContent=file_message(file);
@@ -229,12 +262,17 @@
     switch(message?.type) {
     case 'openProjectStudio':
       title.textContent=message.application || t('工程执行流','Project flow');title.title=title.textContent;
-      debug.trust(Boolean(message.trusted));
+      trust(Boolean(message.trusted));
       if (!started) {started=true;source('enter');overview.refresh();}
       break;
     case 'debugState': debug.update(message);break;
+    case 'projectAnalysisState': analysis_state(message);break;
     case 'projectFlow':
       notice.textContent='';
+      if (!analyzing) {
+        analysis_status.textContent='';
+        overview.status.hidden=false;
+      }
       overview.update(message);concurrency.update(message);panorama.update(message);trace.update(message);
       break;
     case 'trackAtLocation': select('object');trace.at_location(message);break;

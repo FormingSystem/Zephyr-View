@@ -64,7 +64,10 @@ test('large panorama opens a directed matrix and drills through real symbols at 
       const small={...input,functions:input.functions.slice(0,1)};
       pan.update(small);check(pan.modules.mode==='flat','small model initially expanded');
       pan.update(input);const q=s=>pan.root.querySelector(s),all=s=>[...pan.root.querySelectorAll(s)];
-      check(all('.pan-node.module').length===4 && !q('.pan-node.fn'),'grouped on crossing threshold');
+      check(pan.scope==='application' && pan.modules.mode==='flat' && pan.data.nodes.size===6,'default design includes three connected functions, the missing call and two sites for service');
+      check(all('.pan-node.site').length===2 && all('.pan-edge[data-kind=definition]').length===2,'both resolved calls lead to their implementation');
+      pan.buildButton.click();
+      check(all('.pan-node.module').length===4 && !q('.pan-node.fn'),'full build groups all indexed functions');
       const main=input.functions.find(f=>f.name==='main'),service=input.functions.find(f=>f.name==='service'),uart=input.functions.find(f=>f.name==='uart_write');
       pan.focus_file(main.uri,main.line);check(!!q('.pan-matrix'),'passive source cursor stays in matrix');
       q('[data-choice="app>kernel"]').click();check(all('.pan-inspector .pan-link').length===2,'one evidence row per site');
@@ -87,6 +90,45 @@ test('large panorama opens a directed matrix and drills through real symbols at 
       check(pan.modules.anchor===extra.id && !pan.pendingFocus,'a requested file joins the next index revision');
       pan.update({...small,applicationUri:'file:///app/other'});check(pan.modules.mode==='flat','new small application resets presentation');
     }}));
+
+test('application-owned units reach IRQ, task, queue and transitive dependencies without unrelated callers',()=>{
+  require('../extension/media/threadStudio/project_panorama_model');
+  const input=model({...fixture,'extra.c':'void unused(void) { process(1); }'});
+  for (const f of input.files) f.applicationRoot=f.path==='main.c';
+  const full=ZephyrPanoramaModel(input,(_,en)=>en),app=ZephyrPanoramaModel.application(full,f=>f?.applicationRoot);
+  const names=[...app.nodes.values()].map(n=>n.name);
+  for (const name of ['main','adc_isr','samples','consumer','worker','process']) assert.ok(names.includes(name),name);
+  assert.ok(!names.includes('unused'));
+});
+
+test('application and full build have independent navigation, linked calls and exact locations',browser_required,t=>{
+  const input=model({'main.c':'int main(void) { printf("one"); printf("two"); return 0; }',
+    'disabled.c':'void inactive(void) { fake(); }','kernel/main_weak.c':'int main(void) { return 0; }'});
+  input.applicationUri='file:///app';
+  for (const f of input.files) {f.application=true;f.applicationRoot=f.path==='main.c';f.inBuild=f.path!=='disabled.c';}
+  for (const s of input.functions[0].calls) s.linkedArchive='libc.a(printf.o)';
+  return exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama'],
+    styles:['project_panorama','project_diagram'],input,exercise:function(input){
+      const check=(truth,msg)=>{if (!truth) throw Error(msg);};
+      const history=ZephyrProjectDiagram.history(window),opens=[],pan=ZephyrProjectPanorama.mount({t:(_,en)=>en,history,reveal:r=>opens.push(r)});
+      document.body.append(pan.root);pan.set_scope('application',false);pan.update(input);
+      const library=[...pan.root.querySelectorAll('.pan-node.library')];
+      check(pan.data.nodes.size===3 && pan.layout.pairs.size===2 && library.length===2,'only main and two linked occurrences');
+      check(library[0].textContent.includes('"one"') && library[1].textContent.includes('"two"'),'individual operands');
+      check(pan.modules.countLabel(pan.modules.index.buckets.get('lib')).includes('2 linked library calls'),'library counts identify call sites');
+      library[1].click();check(pan.info.textContent.includes('libc.a(printf.o)') && pan.info.textContent.includes('Linked library function'),'linker evidence');
+      pan.info.querySelector('button').click();check(opens.at(-1).column===input.functions[0].calls[1].column,'exact source location');
+      pan.focus_file(opens.at(-1).uri,opens.at(-1).line,opens.at(-1).column);check(library[1].getAttribute('aria-pressed')==='true','native selection stays on the second library call');
+      pan.overlay.click();check(pan.root.querySelectorAll('.pan-node.library').length===2,'library independent of overlay');
+      pan.update({...input,revision:2});check(pan.info.textContent.includes('"two"'),'selection retained on incremental index');
+      pan.buildButton.click();check(pan.data.nodes.size>3 && pan.scope==='build','full index available');
+      history.go(-1);check(pan.scope==='application' && pan.info.textContent.includes('"two"'),'scope and exact occurrence restored');
+      pan.focus_file(input.functions.find(fn=>fn.name==='inactive').uri,1,0,true);
+      check(pan.scope==='build' && pan.info.textContent.includes('inactive'),'explicit search can focus another source');
+      pan.set_scope('application',false,true);
+      check(pan.modules.mode==='flat' && pan.selected===input.functions[0].id && pan.data.nodes.size===3,'parsing the application returns to the design entry');
+    }});
+});
 
 test('an IRQ selected beside its handler exposes every handoff beyond the local neighborhood',browser_required,t=>
   exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama'],

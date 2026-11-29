@@ -56,8 +56,9 @@ globalThis.ZephyrPanoramaModel=({files=[],functions=[],entries=[],objects=[],tra
     const direct=site.direction==='call' && site.targets?.length===1;
     const unknown=site.targets?.length>1?t('多个候选定义','Multiple candidates'):site.direction==='indirect'?t('间接调用','Indirect call'):
       site.direction==='unexpanded'?t('宏未展开','Unexpanded macro'):t('定义未定位','Definition unavailable');
-    const target=direct?site.targets[0]:add(JSON.stringify([fn.id,site.name,unknown]),'ref',site.name,site,unknown);
-    edge(fn.id,target,direct?'call':'ref',site,site.name);
+    const library=!direct && site.linkedArchive;
+    const target=direct?site.targets[0]:add('call:'+site.id,library?'library':'ref',site.name,site,library || unknown);
+    edge(fn.id,target,direct || library?'call':'ref',site,site.name);
   }
   // A data object explicitly opened from the tracker appears within the existing call graph.
   for (const item of trackedObjects) {
@@ -123,6 +124,73 @@ globalThis.ZephyrPanoramaModel=({files=[],functions=[],entries=[],objects=[],tra
   return {groups,nodes,edges,handoffs};
 };
 
+/** Project the selected application's translation units and statically connected execution paths. */
+ZephyrPanoramaModel.application=(full,isRoot)=>{
+  const nodes=new Map(),adjacent=new Map(),pending=[];
+  const callsByOwner=new Map(),ownersByTarget=new Map(),entries=[],ioOwners=new Set();
+  function include(key) {
+    const node=full.nodes.get(key);
+    if (!node || node.file.document?.inBuild===false || nodes.has(key)) return;
+    nodes.set(key,node);pending.push(node);
+  }
+  function connect(index,from,to) {
+    if (!index.has(from)) index.set(from,[]);
+    index.get(from).push(to);
+  }
+  for (const node of full.nodes.values()) {
+    if (isRoot(node.file.document) && !['ref','library'].includes(node.kind)) include(node.key);
+  }
+  for (const edge of full.edges) {
+    if (full.nodes.get(edge.from)?.file.document?.inBuild===false || full.nodes.get(edge.to)?.file.document?.inBuild===false) continue;
+    connect(adjacent,edge.from,edge.to);
+    // An object can be consumed by the application and produced by a peer. Registered
+    // entries can also be identified from their handler. Ordinary calls flow forward.
+    if (['io','access','handle','irq','entry','overlap'].includes(edge.kind)) connect(adjacent,edge.to,edge.from);
+    if (edge.kind==='call') {connect(callsByOwner,edge.from,edge.to);connect(ownersByTarget,edge.to,edge.from);}
+    if (edge.kind==='entry' || edge.kind==='irq' && full.nodes.get(edge.from)?.kind==='irq') entries.push(edge.to);
+    if (edge.kind==='io' || edge.kind==='access') {
+      const owner=full.nodes.get(edge.from)?.kind==='fn'?edge.from:edge.to;
+      ioOwners.add(owner);
+    }
+  }
+  // For a receive/send inside a helper, include the call chain back to its registered
+  // thread or ISR. A shared helper's other callers need not belong to this application.
+  const fromEntries=new Set(entries),callersVisited=new Set();
+  for (const key of fromEntries) for (const next of callsByOwner.get(key) || []) fromEntries.add(next);
+  function includeOwners(key) {
+    const work=[key];
+    for (let i=0;i<work.length;i++) {
+      const next=work[i];if (callersVisited.has(next)) continue;
+      callersVisited.add(next);
+      for (const owner of ownersByTarget.get(next) || []) if (fromEntries.has(owner)) {include(owner);work.push(owner);}
+    }
+  }
+  for (let i=0;i<pending.length;i++) {
+    const node=pending[i];
+    for (const peer of adjacent.get(node.key) || []) include(peer);
+    if (ioOwners.has(node.key) && fromEntries.has(node.key)) includeOwners(node.key);
+  }
+  const groups=new Map();
+  for (const [uri,group] of full.groups) {
+    const members=group.nodes.filter(n=>nodes.has(n.key));
+    if (members.length || isRoot(group.document)) groups.set(uri,{...group,nodes:members});
+  }
+  const included=full.edges.filter(e=>nodes.has(e.from) && nodes.has(e.to));
+  const calls=new Map();
+  for (const e of included) if (e.kind==='call' && nodes.get(e.to).kind==='fn') {
+    const pair=e.from+'>'+e.to;calls.set(pair,(calls.get(pair) || 0)+1);
+  }
+  const edges=[];
+  for (const e of included) {
+    if (e.kind!=='call' || !(calls.get(e.from+'>'+e.to)>1)) {edges.push(e);continue;}
+    const row=e.row,key='site:'+row.id,file=groups.get(row.uri);
+    const n={key,kind:'site',name:row.name,row,detail:'',file,target:e.to};
+    nodes.set(key,n);file.nodes.push(n);
+    edges.push({...e,to:key},{from:key,to:e.to,kind:'definition',row,detail:nodes.get(e.to).name});
+  }
+  return {groups,nodes,edges,handoffs:id=>full.handoffs(id).filter(route=>route.every(key=>nodes.has(key)))};
+};
+
 ZephyrPanoramaModel.access_label=(use,t)=>{
   const labels={read:['读取','Read'],write:['写入','Write'],readwrite:['读写','Read/write'],address:['取址','Address taken'],
     definition:['定义','Definition'],declaration:['声明','Declaration'],api:['接口访问','API access']};
@@ -153,6 +221,7 @@ ZephyrPanoramaModel.modules=(data,applicationUri,t,overlay)=>{
   const appRoot=applicationUri?.replace(/\/+$/,'');
   function category(n) {
     if (n.kind==='ref') return 'ref';
+    if (n.kind==='library') return 'lib';
     const document=n.file.document,p=n.file.path.replaceAll('\\','/').toLowerCase().replace(/^\.\//,'');
     if (document?.application ?? (appRoot && n.file.uri.startsWith(appRoot+'/'))) return 'app';
     const role=p.replace(/^include\/zephyr\//,'');
@@ -164,17 +233,21 @@ ZephyrPanoramaModel.modules=(data,applicationUri,t,overlay)=>{
     return 'other';
   }
   for (const n of data.nodes.values()) {
-    if (!overlay && !['fn','ref'].includes(n.kind)) continue;
+    if (n.kind==='site' || !overlay && !['fn','ref','library'].includes(n.kind)) continue;
     const id=category(n),[zh,en,shortZh,shortEn]=titles[id];
-    if (!buckets.has(id)) buckets.set(id,{id,name:t(zh,en),short:t(shortZh,shortEn),members:[],functions:0,internal:0});
+    if (!buckets.has(id)) buckets.set(id,{id,name:t(zh,en),short:t(shortZh,shortEn),members:[],functions:0,librarySites:0,internal:0});
     const bucket=buckets.get(id);bucket.members.push(n);if (n.kind==='fn') bucket.functions++;
+    if (n.kind==='library') bucket.librarySites++;
     owner.set(n.key,id);
   }
   function record(key,link) {
     if (!incident.has(key)) incident.set(key,[]);
     incident.get(key).push(link);
   }
-  for (const link of data.edges) {
+  for (const evidence of data.edges) {
+    if (evidence.kind==='definition') continue;
+    const site=data.nodes.get(evidence.to);
+    const link=site?.kind==='site'?{...evidence,to:site.target}:evidence;
     const from=owner.get(link.from),to=owner.get(link.to);
     if (!from || !to || !overlay && !['call','ref'].includes(link.kind)) continue;
     const id=from+'>'+to;

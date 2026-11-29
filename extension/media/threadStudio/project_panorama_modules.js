@@ -18,10 +18,10 @@ globalThis.ZephyrPanoramaModules=class {
     this.toolbar=el('div','pan-module-tools',this.up,this.path,this.picker,this.all);
     panel.viewport.before(this.toolbar);
   }
-  prepare(model,full) {
+  prepare(model,full,functionCount) {
     if (this.app!==model.applicationUri) {this.mode='flat';this.choice=this.anchor=undefined;}
-    this.full=full;this.app=model.applicationUri;
-    if (this.mode==='flat' && model.functions.length>50) this.mode='overview';
+    this.full=full;this.app=model.applicationUri;this.functionCount=functionCount;
+    if (this.mode==='flat' && functionCount>50) this.mode='overview';
     this.ready=true;this.refresh();
   }
   refresh() {
@@ -31,7 +31,7 @@ globalThis.ZephyrPanoramaModules=class {
     const {mode,index,panel}=this;
     this.toolbar.hidden=!this.ready;this.picker.hidden=mode!=='local';
     this.up.hidden=mode==='overview';this.path.hidden=mode==='flat';
-    this.all.hidden=mode==='flat' || panel.model.functions.length>50;
+    this.all.hidden=mode==='flat' || this.functionCount>50;
     this.path.textContent=mode==='local'?index.buckets.get(index.owner.get(this.anchor))?.name:this.t('模块依赖矩阵','Module dependency matrix');
     panel.root.classList.toggle('pan-matrix-mode',mode==='overview');
     const legend=panel.root.querySelector('.pan-legend');if (legend) legend.hidden=mode==='overview';
@@ -56,9 +56,10 @@ globalThis.ZephyrPanoramaModules=class {
     if (this.compact!==(width<840)) {this.draw();this.fitOnOpen();}
   }
   bookmark() {
-    const {panel,choice}=this;
-    panel.history?.visit(JSON.stringify(['panorama-modules',choice]),()=>{
-      if (!this.ready) return false;
+    const {panel,choice,app}=this,scope=panel.scope;
+    panel.history?.visit(JSON.stringify(['panorama-modules',app,scope,choice]),()=>{
+      if (!this.ready || app!==this.app) return false;
+      if (scope!==panel.scope) panel.set_scope(scope,false);
       if (choice && !this.index.buckets.has(choice) && !this.index.cells.has(choice)) return false;
       panel.activate?.();this.overview(false,choice);return true;
     });
@@ -84,7 +85,8 @@ globalThis.ZephyrPanoramaModules=class {
       const th=el('th','',group.short);th.scope='col';th.title=group.name;header.append(th);
     }
     for (const group of groups) {
-      const meta=this.countLabel(group),short=group.id==='ref'?t(group.members.length+' 个引用',group.members.length+' references'):t(group.functions+' 个函数',group.functions+' functions');
+      const meta=this.countLabel(group),short=group.id==='ref'?t(group.members.length+' 个引用',group.members.length+' references'):
+        group.librarySites && !group.functions?t(group.librarySites+' 处库调用',group.librarySites+' library calls'):t(group.functions+' 个函数',group.functions+' functions');
       const label=button(el('span','',el('strong','',group.name),el('small','',short)),()=>this.choose(group.id),'pan-node module');
       attach(label,group.id,group.name+' · '+meta);
       label.ondblclick=()=>this.openGroup(group);
@@ -109,8 +111,11 @@ globalThis.ZephyrPanoramaModules=class {
   }
   evidenceCount(n) {return this.t(n+' 条关系证据',n+' relationship site'+(n===1?'':'s'));}
   countLabel(group) {
-    return group.id==='ref'?this.t(group.members.length+' 个引用目标',group.members.length+' references'):
-      this.t(group.functions+' 个函数',group.functions+' functions')+(group.members.length>group.functions?' · '+this.t((group.members.length-group.functions)+' 个对象或入口',(group.members.length-group.functions)+' objects / entries'):'');
+    if (group.id==='ref') return this.t(group.members.length+' 个引用目标',group.members.length+' references');
+    const others=group.members.length-group.functions-group.librarySites;
+    return [group.functions && this.t(group.functions+' 个函数',group.functions+' functions'),
+      group.librarySites && this.t(group.librarySites+' 处已链接库调用',group.librarySites+' linked library calls'),
+      others && this.t(others+' 个其他符号',others+' other symbols')].filter(Boolean).join(' · ');
   }
   inspect() {
     const {el,button}=ThreadStudioUI,{panel,index,choice,t}=this,info=panel.info;

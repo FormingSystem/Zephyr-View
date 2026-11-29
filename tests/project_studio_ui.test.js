@@ -14,6 +14,15 @@ function exercise(graph) {
   receive({type:'openProjectStudio',application:'logger',trusted:true});
   receive({type:'openProjectStudio',application:'logger',trusted:true});
   check(messages.filter(m=>m.op==='enter').length===1 && messages.filter(m=>m.op==='refresh').length===1,'one initial scan and source');
+  const analyze=q('.project-analyze'),analysis=q('.analysis-status');
+  check(analyze.checkVisibility() && !analyze.disabled && analyze.textContent==='Analyze application','visible application analysis button');
+  tab('Concurrency').click();analyze.click();analyze.click();
+  check(last().op==='analyzeApplication' && messages.filter(m=>m.op==='analyzeApplication').length===1 &&
+    analyze.disabled && tab('Project panorama').getAttribute('aria-pressed')==='true','full analysis opens the application design and starts once');
+  receive({type:'projectAnalysisState',status:'error'});
+  check(!analyze.disabled && analysis.textContent.includes('retry'),'failed analysis can be retried inline');
+  analyze.click();receive({type:'projectAnalysisState',status:'ready',scanned:24,parsed:24,applicationFiles:3});
+  check(!analyze.disabled && analysis.textContent.includes('Application files 3') && analysis.textContent.includes('Parsed 24'),'report the shared analysis result');
   check(!q('.project-file-pane').checkVisibility() && !q('textarea') && !q('[data-command="export"]'),'open the project flow');
   const uri='file:///project/src/main.c',file={uri,current:4,version:4,graph,name:'main.c',displayPath:'src/main.c'};
   receive({type:'projectSource',source:file,trusted:true});
@@ -85,7 +94,7 @@ test('the project flow and current file share a native editor and a scoped file 
     styles:['project_studio','sourceRelations','project_panorama','project_diagram','project_object_trace'],body:`<main id="project-studio"></main><script>
     const messages=[];let state={};
     function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>state,setState:s=>state=s};}
-    globalThis.ZephyrProjectFlow={mount:({send,history})=>({root:document.createElement('section'),graph:{root:document.createElement('section')},
+    globalThis.ZephyrProjectFlow={mount:({send,history})=>({root:document.createElement('section'),status:document.createElement('p'),graph:{root:document.createElement('section')},
       model:{functions:[{uri:'file:///project/src/main.c',line:1,column:4,id:1,name:'main'}]},choose(){},set_mode(mode){messages.push({testMode:mode});},
       bookmark(){history.visit('function',()=>{});},update(){},focus_file(){},refresh(){send('refresh');}})};
     </script>`,exercise,input:inspect_buffer('main.c','int main(void) {\n  return poll();\n}').graph}));

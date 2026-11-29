@@ -119,6 +119,7 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
     }
     target_status(site) {
       const t=this.t;
+      if (site.linkedArchive) return t('上次链接的库函数','Library function in the last link')+' · '+site.linkedArchive;
       if (site.targets?.length>1) return t('存在多个候选定义','Multiple candidate definitions');
       if (site.direction==='unexpanded') return t('未展开的宏','Unexpanded macro');
       if (site.direction==='indirect') return t('间接调用 · 目标待核对','Indirect call · check target');
@@ -135,7 +136,7 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
       card.append(el(incoming?'code':'strong','function-expression',call));
       const detail=fn?this.label(fn):this.target_status(site);
       if (!fn) {
-        card.classList.add('function-terminal');card.append(el('small','',detail));
+        card.classList.add(site.linkedArchive?'function-library':'function-terminal');card.append(el('small','',detail));
         if (site.targets?.length>1) {
           const options=el('details','function-candidates',el('summary','',this.t('候选定义','Candidates')+' ('+site.targets.length+')'));
           card.append(options);options.addEventListener('toggle',()=>{
@@ -211,9 +212,9 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
           continue;
         }
         const {fn,site}=rel;
-        const line=D.wire(this.layer,{d,classes:'function-edge',kind:fn?'call':'ref',key:site.id,
+        const line=D.wire(this.layer,{d,classes:'function-edge',kind:fn || site.linkedArchive?'call':'ref',key:site.id,
           label:this.endpoints(rel)+'\n'+expression(site)+'\n'+site.path+' · '+position(site),pick:()=>this.pin('edge',site)});
-        line.classList.toggle('terminal-edge',!fn || !!site.conditional);D.actions(line,()=>this.actions(rel));
+        line.classList.toggle('terminal-edge',(!fn && !site.linkedArchive) || !!site.conditional);D.actions(line,()=>this.actions(rel));
         line.ondblclick=()=>this.reveal(site);link.edge=line;
       }
       this.highlight();
