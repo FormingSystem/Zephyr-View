@@ -47,6 +47,7 @@ When authoring, the canvas takes the left side and the source pane follows the s
 | Where is the code for a selected condition? | The condition and corresponding C line highlight together. The divider supports the mouse and keyboard. |
 | Which file opens when a workspace has several applications? | Default discovery stays within the current design or application. Explicit selection can cross directories. The host rejects navigation requests for another file or an older revision. |
 | Could macros make mutually exclusive paths look unconditional? | The reader evaluates conditions it can resolve locally and labels unknown branches and unexpanded macros. An incomplete buffer retains the last valid relationships. Build flags, cross-file expansion and actual call targets require build or debugger evidence. |
+| How do I find a macro invocation in the sampling thread? | Under Current file → Callees, show `DRIVER_READ(3)` in source order with a clickable line number. Mark the invocation as unexpanded and end the path there. A function name in a macro argument alone establishes neither a caller nor a signal. |
 | How can I tell a replay from a live stop? | Replay reads firmware events. Debug controls bind to the chosen VS Code session. In a separate window on Windows, a real adapter stopped at line 3, stepped to line 4, continued, paused and stopped. |
 
 [Interactive exercise and mouse walkthrough](../../extension/guides/visual-program.en.md)

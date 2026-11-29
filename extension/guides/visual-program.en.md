@@ -86,7 +86,11 @@ Choose **Current file** for locally recognized direct calls or **Project** for t
 
 For example, open `tests/fixtures/uml-firmware/src/cpp_pipeline.cpp` from the repository. Select `calibrated_pipeline::process`, then the call site for `c_sensor_read`. The source shows `c_sensor_read(raw)`. Select **Go to definition** to query the C/C++ language service in VS Code. A single result opens in the studio. Multiple candidates appear in a list with their files and lines. Choose **Back to call site** to return to the line that passes `raw`. If no result appears, check whether the language service has indexed the project with its build configuration.
 
-In **Current file** scope, static paths show relationships the studio can read from that file. Unexpanded macros and conditional compilation affect coverage. For function pointers and member calls such as `pipeline.process(raw)`, the target taken depends on the program and its runtime state. Set a breakpoint in the target and inspect the thread’s stack to check which implementation handled a particular input.
+If a sampling thread reads channel 3 through `DRIVER_READ(3)`, select its entry function under **Current file → Callees →**. The tree lists `DRIVER_READ(3)` in source order with the label “Unexpanded · check target”. Click **Source L…** next to it to inspect the invocation. Open the driver header and check the expansion against the active build’s macro definitions to identify the implementation. An all-caps spelling alone can also receive this label.
+
+![Selecting the sampling thread’s unexpanded invocation reveals line 12 in the source pane](media/studio-macro-site.png)
+
+For function pointers and member calls such as `pipeline.process(raw)`, the target taken depends on the program and its runtime state. Set a breakpoint in the target and inspect the thread’s stack to check which implementation handled a particular input.
 
 ## Inspect a thread’s call stack at a breakpoint
 

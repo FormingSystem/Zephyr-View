@@ -31,16 +31,23 @@ function diagram(records,types) {
     if (functions.has(name)) use.ambiguous=true;
     return use;
   }
-  const entries = [], calls = [], signals = [];
+  const entries = [], calls = [], signals = [], macroSites = [];
   let total = 0;
   function relation(group,source,destination,operation,at,direction) {
     total++;
-    if (group.length < max_relations) group.push({source,destination,operation,line:at.line,column:at.column,lookupName:at.lookupName,
-      conditional:at.conditional,direction,arguments:(at.args || []).join(', ').slice(0,240)});
+    if (group.length >= max_relations) return;
+    const args=(at.args || []).join(', ');
+    const preview=direction==='unexpanded' && args.length>240 ? args.slice(0,239)+'…' : args.slice(0,240);
+    group.push({source,destination,operation,line:at.line,column:at.column,lookupName:at.lookupName,
+      conditional:at.conditional,direction,arguments:preview});
   }
   for (const thread of records.threads) {
     relation(entries,node(thread.name,'thread',thread.line),target(thread.entry,thread.line),
       thread.api,thread,'entry');
+  }
+  for (const site of records.macroSites) {
+    relation(macroSites,function_node(owners.get(site.ownerId)),node(site.name,'reference',site.line),
+      site.name,site,'unexpanded');
   }
   for (const call of records.calls) {
     const fn = owners.get(call.ownerId) || functions.get(call.owner);
@@ -59,8 +66,8 @@ function diagram(records,types) {
   }
   const symbols = [...types,...records.functions.map(r=>({...function_node(r),column:r.column,endLine:r.endLine,signature:r.signature})),
     ...records.objects.map(r=>node(r.name,r.api,r.line,r.conditional))].sort((a,b)=>a.line-b.line);
-  return {entries,calls,signals,symbols:symbols.slice(0,max_relations),
-    omitted:total-entries.length-calls.length-signals.length+Math.max(0,symbols.length-max_relations)};
+  return {entries,calls,signals,macroSites,symbols:symbols.slice(0,max_relations),
+    omitted:total-entries.length-calls.length-signals.length-macroSites.length+Math.max(0,symbols.length-max_relations)};
 }
 
 function inspect_buffer(file, source) {

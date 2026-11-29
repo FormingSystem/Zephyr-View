@@ -15,7 +15,7 @@
   "design/review/multi-board-build.md": "ef5921ef7153999ceace47d682dd7aecd04ca2da5827a02f4b5cfd13dfc6f5c5",
   "design/review/onboarding.md": "7c7b2b558534175901fad7128ab5bcb9c5c7542347eefa83adae97672996c266",
   "design/review/platform-support.md": "b9e59e6e4ada96061110cbfb892eeb0551b3adb61222f042a707793fb988d3da",
-  "design/review/program-designer-details.md": "0e5f787d389c322610f7fb590b30384d76a504a0b88f310080b457cd6ee85872",
+  "design/review/program-designer-details.md": "3cd9ea2c92acab3cb61a689eb26966737297910dde28991a84669ebf16b57976",
   "design/review/prototype-layout.md": "35aae49d3d3e56ac50b7a07c7319969ba38e1fd9e34673d1f27b2d1656d368af",
   "design/review/source-class-diagram.md": "1804a9f07c5c4a8aa4cfa37043aa314e359b2d8481e432a5318f21a35915ff60",
   "design/review/standard-adaptation.md": "6f47e67f4bd54d9208e7b2e602a54238005d18c30f0288621769cf512cf55351",
@@ -31,6 +31,6 @@
   "extension/guides/cmake-integration.md": "e758b91a3a1c1502606aa471e36b40cbeb65ccd2dcb18c4339679e6988a29cfc",
   "extension/guides/hardware-port.md": "a5e238306429cdcdf6738848d223d37ff5ae079033054ed1bad83a1d4b120494",
   "extension/guides/threads.md": "135b9beebbd84e5a83d0f565e66f57b117ea4f07ed6ab7099294e6481521011e",
-  "extension/guides/visual-program.md": "3a177ed34d49d438516201ccb66c6f179a854ab9316fa964db9ae62cc7b455e3",
+  "extension/guides/visual-program.md": "ee62cb750a8970eeb1503761a6917a6904d07a96f5d38bb80280057358bf5f24",
   "extension/guides/west-workspace.md": "43d50b819eb8f096801cf8a039bbe0bf1055872aa796b43fb3fcb208421572b4"
 }

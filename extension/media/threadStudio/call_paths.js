@@ -10,7 +10,7 @@ class source_call_index {
     const interfaces=graph.signals.map(signal=>({...signal,
       source:signal.direction==='in'?signal.destination:signal.source,
       destination:{kind:'reference',name:signal.operation,line:signal.line},kernel:true}));
-    const sites=[...graph.calls,...interfaces].sort((a,b)=>a.line-b.line || (a.column ?? 0)-(b.column ?? 0));
+    const sites=[...graph.calls,...interfaces,...(graph.macroSites || [])].sort((a,b)=>a.line-b.line || (a.column ?? 0)-(b.column ?? 0));
     this.sites=sites.map((site,index)=>{
       const from=this.register(site.source), to=this.register(site.destination);
       const entry={site,index,from,to};
@@ -186,8 +186,16 @@ class source_call_paths {
     const next=this.direction==='incoming'?from:to;
     const item=this.direction==='incoming'?site.source:site.destination;
     const path=parent+'/'+index, recursive=ancestors.has(next);
-    const via=this.source_link(t('调用点 L','Call L')+site.line,site.line,'call-site','path:'+path+':site');
-    via.title=site.operation+'('+(site.arguments || '')+') · L'+site.line;
+    const opaque=site.direction==='unexpanded';
+    const caption=opaque?t('源码 L','Source L'):t('调用点 L','Call L');
+    const via=this.source_link(caption+site.line,site.line,'call-site','path:'+path+':site');
+    const spelling=site.operation+'('+(site.arguments || '')+')';
+    via.title=spelling+' · L'+site.line;
+    if (opaque) {
+      const line=el('div','call-step',el('code','',spelling),via,el('small','',t('未展开 · 目标待核对','Unexpanded · check target')));
+      if (site.conditional) line.append(el('small','',t('条件编译','Conditional')));
+      return el('li','',line);
+    }
     const label=next?this.function_link(item,path):el('code','',item.name);
     const line=el('div','call-step',label,via);
     if (site.conditional) line.append(el('small','',t('条件编译','Conditional')));

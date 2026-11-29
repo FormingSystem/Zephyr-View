@@ -176,7 +176,7 @@ globalThis.ZephyrSourceRelations = (() => {
         if(new_file) {paths?.project?.close();paths=undefined;} else paths?.reset_revision();
       }
       if(new_file){
-        mode=Object.keys(tabs).find(id=>id==='paths' ? next.graph?.calls.length : id==='class_diagram' ?
+        mode=Object.keys(tabs).find(id=>id==='paths' ? next.graph?.calls.length || next.graph?.macroSites?.length : id==='class_diagram' ?
           next.graph?.class_diagram?.nodes.length : next.graph?.[id]?.length) || 'signals';
         query.value='';limit=40;
       }

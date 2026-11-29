@@ -46,6 +46,34 @@ test('macro bodies, unevaluated arguments and shadows cannot inject thread relat
   assert.deepEqual(graph.signals,[]);assert.equal(graph.coverage.opaqueMacros,2);
 });
 
+test('opaque invocations retain their written arguments and source location independently of resolved edges',()=>{
+  const graph=inspect([
+    '#define sample(x) (x)',
+    'K_MSGQ_DEFINE(mail, sizeof(int), 4, 4);',
+    'void worker(int value) {',
+    '  k_msgq_put(&mail, &value, K_NO_WAIT);',
+    '#if CONFIG_DRIVER',
+    '  sample(read_driver(value));',
+    '#endif',
+    '  UNKNOWN_WRAPPER(k_msgq_get(&mail, &value, K_FOREVER));',
+    '  sample('+ 'v'.repeat(600) +');',
+    '  done();',
+    '}'
+  ]);
+  assert.deepEqual(graph.calls.map(site=>site.operation),['done']);
+  assert.deepEqual(graph.signals.map(site=>[site.operation,site.direction]),[['k_msgq_put','out']]);
+  const owner=graph.symbols.find(symbol=>symbol.name==='worker');
+  assert.deepEqual(graph.macroSites.map(site=>[site.source.id,site.operation,site.line,site.column,site.conditional]),[
+    [owner.id,'sample',6,2,true],
+    [owner.id,'UNKNOWN_WRAPPER',8,2,false],
+    [owner.id,'sample',9,2,false]
+  ]);
+  assert.equal(graph.macroSites[0].arguments,'read_driver(value)');
+  assert.equal(graph.macroSites[1].arguments,'k_msgq_get(&mail, &value, K_FOREVER)');
+  assert.match(graph.macroSites[2].arguments,/^v+/);
+  assert.ok(graph.macroSites[2].arguments.length <= 257);
+});
+
 test('mutually exclusive functions with a shared closing brace preserve location and flag the selected alternative',()=>{
   const source=['#if CONFIG_A','void first(void) {','#else','void other(void) {','#endif','  emit();','}',
     'static void after(void) __attribute__((noinline)) { done(); }'];

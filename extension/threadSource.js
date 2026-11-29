@@ -193,9 +193,20 @@ function definition_body(tokens,pairs,index) {
   return index;
 }
 
+/** Keep the written invocation in the editable buffer without evaluating its arguments. */
+function record_unexpanded(result,coverage,owner,tokens,pairs,index,right,source) {
+  if (!coverage) return;
+  coverage.opaqueMacros++;
+  if (!owner) return;
+  const {value:name,line,column,conditional}=tokens[index];
+  result.macroSites.push({ownerId:owner.id,name,line,column,conditional:conditional || owner.conditional,
+    args:argumentsAt(tokens,pairs,index+1,right,source)});
+}
+
 /** A per-translation-unit lexical index. Unknown preprocessor alternatives are source candidates. */
 function extract(file, source, english, sourceId, tokens, pairs, coverage) {
   const result = {threads:[], functions:[], objects:[], calls:[], diagnostics:[]};
+  if (coverage) result.macroSites=[];
   const bindings = new Map();
   const linkageEnds = new Set(), uppercase_functions=defined_uppercase_functions(tokens,pairs), local_types=new Set();
   let owner, ownerEnd = -1, depth = 0;
@@ -225,7 +236,7 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage) {
       continue;
     }
     if (token.macro || (!declared_macro_apis.has(name) && !uppercase_functions.has(name) && /^[A-Z][A-Z0-9_]+$/.test(name))) {
-      if (coverage) coverage.opaqueMacros++;
+      record_unexpanded(result,coverage,owner,tokens,pairs,i,right,source);
       i=right;continue;
     }
     const args = argumentsAt(tokens,pairs,i+1,right,source);

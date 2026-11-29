@@ -27,7 +27,11 @@ const source=[
   '  worker();',
   '  return 0;',
   '}',
-  ...Array.from({length:48},(_,i)=>'void helper'+i+'() { external(); }')
+  ...Array.from({length:48},(_,i)=>'void helper'+i+'() { external(); }'),
+  '#define DRIVER_WRAP(value) (value)',
+  'void wrapped() {',
+  ...Array.from({length:25},(_,i)=>'  DRIVER_WRAP(leaf() + '+i+');'),
+  '}'
 ].join('\n');
 const graph=inspect_buffer('example.cpp',source).graph;
 
@@ -101,10 +105,25 @@ function exercise(graph,edited) {
   direction().value='incoming';direction().dispatchEvent(new Event('change'));
   get('[aria-label="Expand worker"]').click();
   check(visible('.call-function').includes('main · L13'),'inverse path to main');
+  check(!visible('.call-function').some(name=>name.startsWith('wrapped ·')),'the unevaluated leaf spelling does not add a caller');
   check(view.follow_line(14,origin,origin),'incoming call line');
   view.update({...state,version:8,current:8,graph:edited});
   check(root().selectedOptions[0].textContent.startsWith('leaf ·') && direction().value==='incoming','edits above the selected function preserve the root and direction');
   view.update(state);
+  const wrapped=[...root().options].find(option=>option.textContent.startsWith('wrapped ·'));
+  root().value=wrapped.value;root().dispatchEvent(new Event('change'));
+  direction().value='outgoing';direction().dispatchEvent(new Event('change'));
+  const wrapped_rows=()=>all('.call-step');
+  check(wrapped_rows().length===24,'paginate opaque invocations in source order');
+  get('.call-tree button.more').click();
+  const last_row=wrapped_rows()[24],last_site=last_row.querySelector('.call-site');
+  check(last_row.textContent.includes('DRIVER_WRAP'),'show written wrapper spelling');
+  check([last_row.textContent,last_site.title].some(text=>text.includes('leaf() + 24')),'show written arguments');
+  check(!last_row.querySelector('.call-expand,.call-function,.call-definition'),'macro has no inferred callee or definition');
+  const last_line=graph.macroSites.at(-1).line;
+  last_site.click();
+  check(jumps.at(-1)===last_line,'open the macro spelling in the source');
+  check(view.follow_line(last_line,origin,origin) && get('.call-site[aria-pressed="true"]').dataset.sourceLine===String(last_line),'source selects the same macro');
   get('[data-mode="calls"]').click();
   const search=get('.source-filter input');
   search.value='helper47 external';search.dispatchEvent(new Event('input'));
