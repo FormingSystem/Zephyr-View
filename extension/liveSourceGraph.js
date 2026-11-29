@@ -20,7 +20,8 @@ function declaration_index(rows) {
 }
 
 /** Build per-file static relationships. An unresolved symbol still links to its use site. */
-function diagram(records,types,limit) {
+function diagram(records,types,unlimited) {
+  const limit=unlimited?Infinity:max_relations;
   const functions = declaration_index(records.functions), objects = declaration_index(records.objects);
   const owners = new Map(records.functions.map(row=>[row.id,row]));
   const function_node = record => ({...node(record.name,'function',record.line,record.conditional),id:record.id});
@@ -42,7 +43,7 @@ function diagram(records,types,limit) {
     total++;
     if (group.length >= limit) return;
     const args=(at.args || []).join(', ');
-    const preview=direction==='unexpanded' && args.length>240 ? args.slice(0,239)+'…' : args.slice(0,240);
+    const preview=unlimited?args:direction==='unexpanded' && args.length>240 ? args.slice(0,239)+'…' : args.slice(0,240);
     const site={source,destination,operation,line:at.line,column:at.column,lookupName:at.lookupName,
       conditional:at.conditional,direction,arguments:preview};
     if (declaration || diagnostics.has(at.id)) site.concurrency={
@@ -83,7 +84,7 @@ function inspect_buffer(file, source, {unlimited=false}={}) {
   if (!unlimited && Buffer.byteLength(source,'utf8') > max_bytes) return {issue:'size'};
   const {records,types,class_diagram,coverage,issue,line} = read_source_buffer(file,source,false,{unlimited});
   if (issue) return {issue,line};
-  return {graph:{...diagram(records,types,unlimited?Infinity:max_relations),class_diagram,coverage}};
+  return {graph:{...diagram(records,types,unlimited),class_diagram,coverage}};
 }
 
 module.exports = {inspect_buffer,max_bytes};

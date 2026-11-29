@@ -116,16 +116,21 @@ async function database_entries(vscode,uri,cancelled,unlimited=false) {
   const stat=open ? undefined:await fs.stat(uri);
   if (cancelled?.() || (!unlimited && stat && stat.size>limits.database)) return [];
   const stamp=open?'d'+open.version:stat.mtime+':'+stat.size;
-  let cache=database_cache.get(fs);
-  if (!cache) {cache=new Map();database_cache.set(fs,cache);}
-  const cached=cache.get(uri_key(uri));
-  if (cached?.stamp===stamp && cached.open===open) return unlimited || cached.length<=limits.database ? cached.entries : [];
+  let caches=database_cache.get(fs);
+  if (!caches) {caches={project:new Map(),preview:new Map()};database_cache.set(fs,caches);}
+  const key=uri_key(uri),cache=unlimited?caches.project:caches.preview;
+  const cached=[caches.project.get(key),caches.preview.get(key)].find(item=>item?.stamp===stamp && item.open===open);
+  if (cached) {
+    if (!unlimited && cached.length>limits.database) return [];
+    if (unlimited) caches.project.set(key,cached);
+    return cached.entries;
+  }
   const content=open?open.getText():decode_utf8(await fs.readFile(uri));
   if (cancelled?.() || (!unlimited && content.length>limits.database)) return [];
   const entries=JSON.parse(content.replace(/^\uFEFF/,''));
   if (!Array.isArray(entries)) return [];
-  if (cache.size>=3) cache.delete(cache.keys().next().value);
-  cache.set(uri_key(uri),{stamp,open,entries,length:content.length});
+  if (!unlimited && cache.size>=3 && !cache.has(key)) cache.delete(cache.keys().next().value);
+  cache.set(key,{stamp,open,entries,length:content.length});
   return entries;
 }
 

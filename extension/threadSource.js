@@ -76,19 +76,20 @@ function member_access(expression) {
   return /^[A-Za-z_]\w*(?:(?:\.|->)[A-Za-z_]\w*|\[(?:[A-Za-z_]\w*|\d+)\])+$/.test(text) ? text : undefined;
 }
 
-function argumentsAt(tokens, pairs, left, right, source) {
+function argumentsAt(tokens, pairs, left, right, source, unlimited) {
   const args = [];
   let first = left + 1;
   function append(end) {
     if (end === first) {args.push(''); return;}
     const start = tokens[first].start, finish = tokens[end-1].end;
-    const value = source.slice(start,Math.min(finish,start+256)).trim();
-    args.push(finish-start > 256 ? value+'…' : value);
+    const shortened=!unlimited && finish-start>256;
+    const value=source.slice(start,shortened?start+256:finish).trim();
+    args.push(shortened?value+'…':value);
   }
   for (let i = first; i < right; i++) {
     if (tokens[i].value === ',') {
       append(i);
-      if (args.length === 16) return [...args,'…'];
+      if (!unlimited && args.length === 16) return [...args,'…'];
       first = i + 1;
     } else if (pairs.get(i) > i) i = pairs.get(i);
   }
@@ -200,13 +201,13 @@ function definition_body(tokens,pairs,index) {
 }
 
 /** Keep the written invocation in the editable buffer without evaluating its arguments. */
-function record_unexpanded(result,coverage,owner,tokens,pairs,index,right,source) {
+function record_unexpanded(result,coverage,owner,tokens,pairs,index,right,source,unlimited) {
   if (!coverage) return;
   coverage.opaqueMacros++;
   if (!owner) return;
   const {value:name,line,column,conditional}=tokens[index];
   result.macroSites.push({ownerId:owner.id,name,line,column,conditional:conditional || owner.conditional,
-    args:argumentsAt(tokens,pairs,index+1,right,source)});
+    args:argumentsAt(tokens,pairs,index+1,right,source,unlimited)});
 }
 
 // A preceding call expression owns its argument list in factory(*pointer)(args).
@@ -226,7 +227,7 @@ function after_parameters(tokens,pairs,i,right) {
 }
 
 /** A per-translation-unit lexical index. Unknown preprocessor alternatives are source candidates. */
-function extract(file, source, english, sourceId, tokens, pairs, coverage) {
+function extract(file, source, english, sourceId, tokens, pairs, coverage, unlimited=false) {
   const result = {threads:[], functions:[], objects:[], calls:[], diagnostics:[]};
   if (coverage) result.macroSites=[];
   const bindings = new Map();
@@ -265,10 +266,10 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage) {
       continue;
     }
     if (token.macro || (!pointer && !declared_macro_apis.has(name) && !uppercase_functions.has(name) && /^[A-Z][A-Z0-9_]+$/.test(name))) {
-      record_unexpanded(result,coverage,owner,tokens,pairs,i,right,source);
+      record_unexpanded(result,coverage,owner,tokens,pairs,i,right,source,unlimited);
       i=right;continue;
     }
-    const args = argumentsAt(tokens,pairs,left,right,source);
+    const args = argumentsAt(tokens,pairs,left,right,source,unlimited);
     const at = {file,line:token.line,id:sourceId+'#'+i,conditional:token.conditional || !!owner?.conditional};
     if (pointer) {
       result.calls.push({...at,conditional:at.conditional || pointer.conditional,owner:owner.name,ownerId:owner.id,
@@ -281,9 +282,10 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage) {
       const direct = spelling === 'ISR_DIRECT_DECLARE' && directObject(args[0]);
       const identifier_token=direct ? tokens[i+2] : token;
       ownerEnd = pairs.get(body);
+      const signature=spelling+'('+args.join(', ')+')';
       owner = {...at,name:direct || spelling,line:identifier_token.line,column:identifier_token.column,
         fileLocal:storage_class(tokens,i,'static'),endLine:tokens[ownerEnd].line,
-        signature:(spelling+'('+args.join(', ')+')').replace(/\s+/g,' ').slice(0,200)};
+        signature:unlimited?signature:signature.replace(/\s+/g,' ').slice(0,200)};
       result.functions.push(owner);
       pointers=new function_pointers(tokens,pairs,i+1);
       if (direct && !at.conditional) bindings.set(owner.name,'interrupt');
@@ -348,7 +350,7 @@ function read_source_buffer(file, source, english = false, options={}) {
     coverage.branchProjection=true;
   }
   if (unpaired) return {issue:'incomplete',line:unpaired.line};
-  return {records:extract(file,source,english,file,tokens,pairs,coverage),types:source_types(source,tokens,pairs,options),
+  return {records:extract(file,source,english,file,tokens,pairs,coverage,options.unlimited),types:source_types(source,tokens,pairs,options),
     class_diagram:source_class_diagram(source,tokens,pairs,macros,file.endsWith('.c'),options),coverage};
 }
 

@@ -184,3 +184,15 @@ test('a large database cached by a native caller still respects the preview call
   assert.deepEqual(await database_entries(vscode,uri,undefined,true),entries);
   assert.deepEqual(await database_entries(vscode,uri,undefined,false),[]);
 });
+
+test('project database cache retains every accessed build independently of preview cache churn',async()=>{
+  const {database_entries}=require('../extension/sourceHeaderDiscovery');
+  const h=fixture(),uris=Array.from({length:8},(_,i)=>new Uri('/work/build'+i+'/compile_commands.json'));
+  for (const [i,uri] of uris.entries()) {
+    h.put(uri.path,JSON.stringify([{file:'unit'+i+'.c'}]));
+    await database_entries(h.options.vscode,uri,undefined,i<4);
+  }
+  const count=h.reads.length;
+  for (const uri of uris.slice(0,4)) await database_entries(h.options.vscode,uri,undefined,true);
+  assert.equal(h.reads.length,count);
+});

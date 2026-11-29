@@ -120,7 +120,6 @@ function record_queue(channels,file,site,owner) {
 function matching_sites(graph,row) {
   if (row.kind==='function') return graph.symbols.filter(fn=>fn.kind==='function' && fn.name===row.name && fn.signature===row.signature);
   if (is_kernel_object(row)) return graph.symbols.filter(object=>object.kind===row.kind && object.name===row.name);
-  if (row.arguments?.length>=240) return [];
   const rows=row.direction==='entry'?graph.entries:row.direction==='unexpanded'?graph.macroSites:
     ['out','in','access'].includes(row.direction)?graph.signals:graph.calls;
   return rows.filter(site=>site.direction===row.direction && site.operation===row.operation &&

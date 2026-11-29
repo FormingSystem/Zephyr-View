@@ -228,3 +228,24 @@ test('function nodes, directed call edges and native source locations in compact
   await exercise_webview(t,{scripts:['ui','project_function_graph','project_flow'],styles:['project_flow'],exercise,
     input:{...data,status:'ready',revision:42,mode:'application',scanned:files.length,parsed:1,reused:3}});
 });
+
+test('complete signatures and long calls with the same prefix navigate to distinct relocated lines',async t=>{
+  const {flow,docs,messages,opened}=host_fixture();t.after(()=>flow.dispose());
+  const long='"'+'a'.repeat(320)+'"';
+  const args=['0',long,...Array.from({length:16},(_,i)=>'value_'+i)];
+  const first=[...args,'1234'].join(', '),second=[...args,'9876'].join(', ');
+  const parameters=Array.from({length:18},(_,i)=>'int long_parameter_'+i).join(', ');
+  const one='work('+parameters+', int last)',two='work('+parameters+', long last)';
+  docs[0].text=['int main(void) {','  sink('+first+');','  sink('+second+');','  AUDIT('+second+');','}'].join('\n');
+  docs[1].text='int '+one+' { return 1; }\nint '+two+' { return 2; }';
+  await flow.refresh();const model=messages.at(-1);
+  const calls=model.functions.find(fn=>fn.name==='main').calls;
+  assert.deepEqual(calls.map(site=>site.args),[first,second,second]);assert.equal(calls[2].direction,'unexpanded');
+  const signatures=inspect_buffer('queue.cpp',docs[1].text,{unlimited:true}).graph.symbols.map(fn=>fn.signature);
+  assert.deepEqual(signatures,[one,two]);
+  docs[0].text='\n'+docs[0].text;docs[1].text='\n'+docs[1].text;
+  for (const call of calls) await flow.reveal({revision:model.revision,id:call.id});
+  assert.deepEqual(opened.map(row=>row[1]),[3,4,5]);
+  for (const fn of model.functions.filter(fn=>fn.name==='work')) await flow.reveal({revision:model.revision,id:fn.id});
+  assert.deepEqual(opened.slice(3).map(row=>row[1]),[2,3]);
+});
