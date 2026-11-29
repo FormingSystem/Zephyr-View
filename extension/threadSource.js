@@ -28,7 +28,7 @@ function mask(source, incomplete) {
   });
 }
 
-function tokenize(source, firstBranch=false) {
+function tokenize(source, firstBranch=false, onDirective) {
   const syntax = /#(?:\\\r?\n|[^\n])*|\s+|[A-Za-z_]\w*|\d[\w.]*|@+|->|::|./g;
   const tokens = [], preprocessor = new SourcePreprocessor(), literalErrors = [];
   // A lone CR starts a physical line too. Preserve token offsets into the original source.
@@ -46,6 +46,7 @@ function tokenize(source, firstBranch=false) {
     }
     if (value.startsWith('#')) {
       preprocessor.directive(value.replace(/\\\r?\n/g,' '),start);
+      if (onDirective) onDirective(value,start,column,match.index,preprocessor);
       continue;
     }
     if (/^\s/.test(value) || preprocessor.active===0 || firstBranch && !preprocessor.selected) continue;
@@ -367,4 +368,4 @@ function read_source_buffer(file, source, english = false, options={}) {
     class_diagram:source_class_diagram(source,tokens,pairs,macros,file.endsWith('.c'),options),coverage};
 }
 
-module.exports = {readSource,read_source_buffer,mask,tokenize,delimiters};
+module.exports = {readSource,read_source_buffer,mask,tokenize,delimiters,after_parameters,definition_body};

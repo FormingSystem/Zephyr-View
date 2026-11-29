@@ -1,0 +1,255 @@
+'use strict';
+
+const {tokenize,delimiters,after_parameters,definition_body}=require('./threadSource');
+
+const jumps=new Set(['return','co_return','throw','break','continue','goto']);
+const unsupported=new Set(['try','catch','else','asm','__asm__','__try','__except','__finally','co_yield']);
+const type_operators=new Set(['sizeof','alignof','_Alignof','__alignof','__alignof__','typeof','__typeof',
+  '__typeof__','typeof_unqual','decltype','noexcept','static_assert','_Static_assert','__builtin_types_compatible_p','__builtin_constant_p']);
+
+function body_at(tokens,pairs,at) {
+  // The index stores the handler argument as the source location of a direct ISR.
+  const name=tokens[at-2]?.value==='ISR_DIRECT_DECLARE'?at-2:at;
+  const right=pairs.get(name+1);
+  if (tokens[name+1]?.value!=='(' || right===undefined) return -1;
+  return definition_body(tokens,pairs,after_parameters(tokens,pairs,name,right));
+}
+
+// Introduce decision markers only for viable, mutually exclusive preprocessor arms.
+// Known branches have already been reduced by the same tokenizer that built the project index.
+function branch_tokens(tokens,start,end,directives) {
+  const stack=[],markers=[];
+  for (const event of directives) {
+    if (event.start<=tokens[start].start || event.start>=tokens[end].start) continue;
+    if (['if','ifdef','ifndef'].includes(event.key)) stack.push([]);
+    const arms=stack.at(-1);
+    if (!arms) return;
+    if (event.key!=='endif') {
+      if (event.active) arms.push(event);
+      continue;
+    }
+    stack.pop();
+    if (!arms.length || arms[0].final) continue;
+    arms.forEach((arm,i)=>markers.push({...arm,value:i===0?'#if':arm.final?'#else':'#elif'}));
+    markers.push({...event,value:'#endif'});
+  }
+  if (stack.length) return;
+  markers.sort((a,b)=>a.start-b.start);
+  let at=0;
+  const result=[];
+  for (const token of tokens) {
+    while (at<markers.length && markers[at].start<token.start) result.push(markers[at++]);
+    result.push(token);
+  }
+  return result;
+}
+
+/** Build a source-level CFG of the exact definition used by the project index. */
+function function_flow(text,definition) {
+  const directives=[];
+  let {tokens,issueLine}=tokenize(text,false,(raw,line,column,start,preprocessor)=>{
+    const key=/^#\s*(if|ifdef|ifndef|elif|else|endif)\b/.exec(raw)?.[1];
+    if (key) directives.push({key,raw:raw.trim(),line,column,start,end:start+raw.length,
+      active:preprocessor.active!==0,final:preprocessor.stack.at(-1)?.remaining===0});
+  });
+  const at=tokens.findIndex(t=>t.line===definition.line && t.column===definition.column);
+  if (at<0 || issueLine && issueLine<=definition.endLine) return;
+  let pairs=delimiters(tokens);
+  const start=body_at(tokens,pairs,at);
+  let end=pairs.get(start);
+  if (tokens[start]?.value!=='{' || tokens[end]?.line!==definition.endLine) return;
+  const base=tokens[start].branch;
+  if (tokens.slice(start+1,end+1).some(token=>token.branch!==base)) {
+    const close=tokens[end];
+    tokens=branch_tokens(tokens,start,end,directives);
+    if (!tokens) return {issue:'conditional'};
+    pairs=delimiters(tokens);end=pairs.get(start);
+    if (tokens[end]!==close) return {issue:'conditional'};
+  }
+  const directive_prefix=[0];
+  for (const token of tokens) directive_prefix.push(directive_prefix.at(-1)+(token.key?1:0));
+  function same_arm(first,last) {
+    if (directive_prefix[first]!==directive_prefix[last+1]) throw Error('conditional');
+  }
+
+  const nodes=[],edges=[],labels=new Map(),gotos=[];
+  const value=i=>tokens[i]?.value;
+  const spelling=(first,last)=>text.slice(tokens[first].start,tokens[last].end).trim();
+  const tail=id=>[[id,'']];
+  const link=(from,to,label='')=>edges.push({from,to,label});
+  const connect=(pending,to,label='')=>pending.forEach(([from,choice])=>link(from,to,choice || label));
+  function span(first,last) {
+    const {line,column}=tokens[first],stop=tokens[last];
+    // Executable intervals end on ordinary lexical tokens, which never span a physical line.
+    return {line,column,endLine:stop.line,endColumn:stop.column+stop.end-stop.start};
+  }
+  function operand_end(index,last) {
+    let i=index;
+    while (i<last && ['!','~','*','&','+','-'].includes(value(i))) i++;
+    i=Math.min(last,pairs.get(i)>i?pairs.get(i):i);
+    while (i<last) {
+      if (['[','('].includes(value(i+1)) && pairs.get(i+1)<=last) i=pairs.get(i+1);
+      else if (['.','->','::'].includes(value(i+1)) && i+2<=last) i+=2;
+      else break;
+    }
+    return i;
+  }
+  function excluded_calls(first,last) {
+    if (value(first)==='if' && value(first+1)==='constexpr') return [span(first,last)];
+    const ranges=[];
+    for (let i=first;i<last;i++) {
+      if (!type_operators.has(value(i))) continue;
+      const stop=operand_end(i+1,last);
+      ranges.push(span(i,stop));i=stop;
+    }
+    return ranges;
+  }
+  function add(kind,name,i,pending=[],last) {
+    const {line,column}=tokens[i],id=nodes.length;
+    const node={id,kind,name,line,column};
+    if (last!==undefined) {
+      Object.assign(node,span(i,last));
+      const excluded=excluded_calls(i,last);
+      if (excluded.length) node.excludedCallRanges=excluded;
+    }
+    nodes.push(node);connect(pending,id);return id;
+  }
+  const entry=add('start',definition.name,at),exit=add('end','',end);
+  let next=start+1;
+  function separator(first,last,chars) {
+    for (let i=first;i<last;i++) {
+      if (chars.includes(value(i))) return i;
+      if (pairs.get(i)>i) i=pairs.get(i);
+    }
+    return last;
+  }
+  function parentheses() {
+    const first=next,last=pairs.get(first);
+    if (value(first)!=='(' || last===undefined || last>=end) throw Error('Expected parentheses');
+    same_arm(first,last);
+    next=last+1;return [first,last];
+  }
+  function block(close,pending,ctx) {
+    while (next<close) pending=statement(pending,ctx);
+    if (next!==close) throw Error('Unbalanced block');
+    next++;return pending;
+  }
+  function for_loop(i,pending,ctx) {
+    const [a,b]=parentheses(),s=separator(a+1,b,[';']),s2=separator(s+1,b,[';']);
+    if (s2===b) throw Error('Unsupported for syntax');
+    if (s>a+1) pending=tail(add('step',spelling(a+1,s-1),a+1,pending,s-1));
+    const has_test=s2>s+1,test=add('decision',has_test?spelling(s+1,s2-1):'true',has_test?s+1:i,pending,has_test?s2-1:undefined);
+    const update=s2+1<b?add('step',spelling(s2+1,b-1),s2+1,[],b-1):test;
+    const breaks=[];
+    connect(statement([[test,'yes']],{...ctx,breaks,again:update}),update,update===test?'loop':'');
+    if (update!==test) link(update,test,'loop');
+    return has_test?[[test,'no'],...breaks]:breaks;
+  }
+  function do_loop(i,pending,ctx) {
+    const first=add('jump','do',i,pending),breaks=[],continues=[];
+    const ends=statement(tail(first),{...ctx,breaks,again:continues}),condition=next++;
+    if (value(condition)!=='while') throw Error('Expected while');
+    const [a,b]=parentheses(),test=add('decision',spelling(a+1,b-1),condition,[...ends,...continues],b);
+    if (value(next++)!==';') throw Error('Expected semicolon');
+    link(test,first,'yes');return [[test,'no'],...breaks];
+  }
+  function conditional(i,pending,ctx) {
+    const name=value(i);
+    if (name==='if' && value(next)==='constexpr') next++;
+    const [a,b]=parentheses(),test=add('decision',spelling(a+1,b-1),i,pending,b);
+    if (name==='if') {
+      const yes=statement([[test,'yes']],ctx),no=[[test,'no']];
+      if (value(next)!=='else') return yes.concat(no);
+      next++;return yes.concat(statement(no,ctx));
+    }
+    const breaks=[];
+    if (name==='while') {
+      connect(statement([[test,'yes']],{...ctx,breaks,again:test}),test,'loop');
+      return [[test,'no'],...breaks];
+    }
+    const branch={test,has_default:false};
+    const fall=statement([],{...ctx,breaks,branch});
+    return branch.has_default?[...fall,...breaks]:[...fall,...breaks,[test,'default']];
+  }
+  function labelled(i,pending,ctx) {
+    const name=value(i);
+    if (ctx.alternative) throw Error('conditional');
+    if (name==='case' || name==='default') {
+      if (!ctx.branch) throw Error('Orphan switch label');
+      let colon=next,ternary=0;
+      while (colon<end) {
+        colon=separator(colon,end,['?',':']);
+        if (colon===end) throw Error('Expected case separator');
+        if (value(colon)===':' && !ternary) break;
+        ternary+=value(colon)==='?'?1:-1;colon++;
+      }
+      if (colon===end) throw Error('Expected case separator');
+      same_arm(i,colon);
+      const label=name==='default'?'default':spelling(next,colon-1);
+      if (name==='default') ctx.branch.has_default=true;
+      pending=[...pending,[ctx.branch.test,label]];next=colon+1;
+    } else {
+      next++;const id=add('jump',name,i,pending);labels.set(name,id);pending=tail(id);
+    }
+    return value(next)==='}'?pending:statement(pending,ctx);
+  }
+  function simple(i,pending,ctx) {
+    const name=value(i),stop=separator(next,end,[';','}']);
+    if (value(stop)!==';') throw Error('Incomplete statement');
+    same_arm(i,stop);
+    if (value(next)==='(' && value(pairs.get(next)+1)==='{') throw Error('Unexpanded control macro');
+    next=stop+1;
+    const opaque=tokens[i].macro || /^[A-Z_][A-Z0-9_]*$/.test(name) && value(i+1)==='(';
+    const id=add(jumps.has(name)?'jump':opaque?'opaque':'step',spelling(i,stop),i,pending,stop);
+    switch (name) {
+      case 'return':case 'co_return':case 'throw':link(id,exit,name);break;
+      case 'break':ctx.breaks.push([id,'']);break;
+      case 'continue':
+        if (ctx.again===undefined) throw Error('Orphan continue');
+        if (Array.isArray(ctx.again)) ctx.again.push([id,'']);else link(id,ctx.again,'loop');
+        break;
+      case 'goto':gotos.push([id,value(i+1)]);break;
+      default:return tail(id);
+    }
+    return [];
+  }
+  function alternatives(i,pending,ctx) {
+    const ends=[],branch={...ctx,alternative:true};
+    while (true) {
+      const token=tokens[i],fallback=token.value==='#else';
+      let arm=pending;
+      if (!fallback) {
+        const test=add('decision',token.raw,i,pending);
+        arm=[[test,'yes']];pending=[[test,'no']];
+      }
+      while (next<end && !['#elif','#else','#endif'].includes(value(next))) arm=statement(arm,branch);
+      ends.push(...arm);
+      if (value(next)==='#endif') {next++;return fallback?ends:ends.concat(pending);}
+      if (next>=end || fallback) throw Error('conditional');
+      i=next++;
+    }
+  }
+  function statement(pending,ctx) {
+    const i=next++,name=value(i);
+    if (name==='#if') return alternatives(i,pending,ctx);
+    if (tokens[i]?.key) throw Error('conditional');
+    if (name==='{') return block(pairs.get(i),pending,ctx);
+    if (name===';') return pending;
+    if (name==='if' || name==='while' || name==='switch') return conditional(i,pending,ctx);
+    if (name==='for') return for_loop(i,pending,ctx);
+    if (name==='do') return do_loop(i,pending,ctx);
+    if (name==='case' || name==='default' || value(next)===':' && /^[a-z_]\w*$/i.test(name)) return labelled(i,pending,ctx);
+    if (unsupported.has(name)) throw Error('Unsupported statement');
+    return simple(i,pending,ctx);
+  }
+  try {
+    connect(block(end,tail(entry),{}),exit);
+    for (const [id,target] of gotos) {
+      if (!labels.has(target)) return {issue:'unsupported'};
+      link(id,labels.get(target));
+    }
+  } catch (error) {return {issue:error.message==='conditional'?'conditional':'unsupported'};}
+  return {nodes,edges,entry};
+}
+
+module.exports={function_flow};

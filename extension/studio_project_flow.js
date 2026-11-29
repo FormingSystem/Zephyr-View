@@ -6,6 +6,7 @@ const {inspect_buffer}=require('./liveSourceGraph');
 const {contains_uri,source_pattern,supports_source}=require('./sourceDocument');
 const {studio_index_cache}=require('./studio_index_cache');
 const {interrupt_config,bind_interrupts}=require('./studio_interrupts');
+const {function_flow}=require('./source_control_flow');
 const {database_entries,resolve_uri,uri_key,object_output,direct_includes,include_roots,search_candidates}=require('./sourceHeaderDiscovery');
 
 const translation_unit=/\.(c|cc|cpp|cxx)$/i;
@@ -331,6 +332,29 @@ class studio_project_flow {
     }
     if (current()) {this.cache=cache;catalog.keys=new Set(cache.keys());}
     return {files:[...cache.values()],...counts};
+  }
+
+  async control_flow({revision,id,request,step,op}) {
+    if (!this.api.workspace.isTrusted || this.disposed || revision!==this.revision || !Number.isSafeInteger(id)) return;
+    const loc=this.locations?.get(id);
+    if (loc?.row.kind!=='function') return;
+    const latest=op==='flowLocation'?(this.navigation=Symbol()):undefined;
+    const source_request=this.sources.request;
+    let doc,graph;
+    try {
+      if (!await this.sources.catalog.authorized(loc.file.uri)) return;
+      doc=await this.api.workspace.openTextDocument(loc.file.uri);
+      const text=doc.getText();
+      graph=fingerprint(text)===loc.file.digest?function_flow(text,loc.row):{issue:'stale'};
+    } catch {graph={issue:'unavailable'};}
+    if (this.disposed || revision!==this.revision) return;
+    if (op==='flowLocation') {
+      const row=graph?.nodes?.[step];
+      if (row && Number.isSafeInteger(step) && this.navigation===latest && this.sources.request===source_request)
+        return this.sources.reveal_document(doc,row.line,false,row.column);
+      return;
+    }
+    this.send({type:'projectControlFlow',id,revision,request,graph:graph || {issue:'unsupported'}});
   }
 
   async reveal({revision,id,op}) {
