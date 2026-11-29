@@ -61,3 +61,18 @@
 .project-roots {display:flex;flex-wrap:wrap;align-items:center;gap:.5em;padding:.2em 0;}
 .project-call-tree .project-sites {display:grid;justify-items:start;gap:2px;}
 .project-call-status:not(:empty) {display:block;margin:.35em 0;}
+.file-call-group {min-width:0;border:1px solid var(--vscode-panel-border,GrayText);border-radius:6px;overflow:hidden;}
+.file-call-heading {display:flex;align-items:center;flex-wrap:wrap;gap:.65em;padding:.65em .8em;
+  background:var(--vscode-sideBar-background,var(--vscode-editor-background));}
+.file-call-heading .node {padding:.15em .35em;border:0;background:transparent;}
+.file-call-heading .node small {font-size:.82em;}
+.file-call-heading .file-call-name {font:600 1em var(--vscode-editor-font-family,monospace);overflow-wrap:anywhere;}
+.file-call-arrow {position:relative;width:clamp(1.75em,8%,5em);height:0;border-top:2px solid var(--vscode-textLink-foreground);}
+.file-call-arrow::after {content:'';position:absolute;right:0;top:-4.5px;width:6px;height:6px;border:solid var(--vscode-textLink-foreground);border-width:2px 2px 0 0;transform:rotate(45deg);}
+.file-call-group[data-direction=indirect] .file-call-arrow {border-top-style:dashed;}
+.file-call-use {display:flex;flex-wrap:wrap;align-items:baseline;gap:.2em .5em;padding:.28em .7em;border-top:1px solid var(--vscode-panel-border);}
+.file-call-site {display:flex;flex:1 1 13em;min-width:0;align-items:baseline;gap:.65em;text-align:start;padding:.3em .1em;}
+.file-call-site code {font:1em var(--vscode-editor-font-family,monospace);overflow-wrap:anywhere;color:inherit;background:transparent;}
+.file-call-line {color:var(--vscode-textLink-foreground);font-variant-numeric:tabular-nums;}
+.file-call-site[aria-pressed=true] .file-call-line {color:inherit;}
+.file-call-use .call-definition {color:var(--vscode-textLink-foreground);padding:.3em;}

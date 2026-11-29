@@ -35,7 +35,8 @@ const source=[
   'void from_callback(void (*leaf)(int)) {',
   '  leaf(42);',
   '  (*leaf)(43);',
-  '}'
+  '}',
+  'void print_values() { printf("first"); printf("second"); }'
 ].join('\n');
 const graph=inspect_buffer('example.cpp',source).graph;
 
@@ -135,18 +136,21 @@ function exercise(graph,edited) {
   check(indirect_rows.length===2 && indirect_rows.every(row=>row.textContent.includes('Indirect call · check target') &&
     !row.querySelector('.call-expand,.call-function,.call-definition')),'callback sites remain unresolved and navigable');
   check(indirect_rows[1].querySelector('code').textContent==='(*leaf)(43)','explicit dereference retains its spelling and arguments');
-  const callback_line=graph.calls.at(-1).line;
+  const callback_line=graph.calls.find(call=>call.operation==='(*leaf)').line;
   indirect_rows[1].querySelector('.call-site').click();
   check(jumps.at(-1)===callback_line,'explicit callback opens its use site');
   get('[data-mode="calls"]').click();
   const search=get('.source-filter input');
   search.value='from_callback indirect';search.dispatchEvent(new Event('input'));
-  check(all('.relation[data-direction="indirect"]').length===2 && !get('.relation .call-definition'),'flat call list distinguishes indirect calls');
+  check(all('.file-call-group[data-direction="indirect"] .file-call-site').length===2 && !get('.file-call-group .call-definition'),'call sites distinguish indirect calls');
   search.value='helper47 external';search.dispatchEvent(new Event('input'));
-  check(all('.relation').length===1 && get('.relation').textContent.includes('helper47'),'find call after first 40');
-  get('.relation .via').click();
-  const selected=get('.via[aria-pressed="true"]').dataset.sourceLine;
-  check(view.follow_line(Number(selected),origin,origin),'flat relation follows file and line');
+  check(all('.file-call-group').length===1 && get('.file-call-group').textContent.includes('helper47'),'find call after first 40');
+  search.value='print_values printf';search.dispatchEvent(new Event('input'));
+  const sites=all('.file-call-site');
+  check(sites.length===2 && all('.file-call-group').length===1 && sites[1].textContent.includes('"second"'),'one relationship and two sets of arguments');
+  sites[0].click();
+  check(view.follow_line(Number(sites[1].dataset.sourceLine),origin,origin,Number(sites[1].dataset.column)) &&
+    sites[1].getAttribute('aria-pressed')==='true','select the second same-line call by column');
   view.update({...state,uri:'file:///src/other.cpp'});
   check(!get('[data-source-pick][aria-pressed="true"]') && !view.follow_line(14,origin,origin),'old file cannot select new target');
 }

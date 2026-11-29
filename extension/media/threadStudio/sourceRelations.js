@@ -89,6 +89,39 @@ globalThis.ZephyrSourceRelations = (() => {
       edge.dataset.direction=row.direction;
       return edge;
     }
+
+    // Group identical spellings within the same caller. Each use retains its own lookup position.
+    function call_groups(matches) {
+      const groups=new Map();
+      for (const pair of matches) {
+        const [row]=pair;
+        const key=JSON.stringify([row.source.id || [row.source.name,row.source.line],row.operation,
+          row.destination.id,row.lookupName,row.direction]);
+        if (!groups.has(key)) groups.set(key,[]);
+        groups.get(key).push(pair);
+      }
+      return [...groups.values()].map(sites=>{
+        const [row,key]=sites[0],target=row.destination;
+        const caller=symbol(row.source,key+'/source');
+        const callee=target.kind==='function'?symbol(target,key+'/target'):el('strong','file-call-name',target.name);
+        const arrow=el('span','file-call-arrow');
+        arrow.setAttribute('aria-label',directions[row.direction]);arrow.setAttribute('role','img');
+        const heading=el('div','file-call-heading',caller,arrow,callee);
+        const group=el('section','file-call-group',heading);
+        group.dataset.direction=row.direction;
+        if (row.direction==='indirect') heading.append(el('small','',directions.indirect));
+        for (const [site,id] of sites) {
+          const jump=source_link('',site.line,'file-call-site',id+'/site',()=>onLine(site.line,state.uri,site.column));
+          jump.dataset.column=site.column;
+          const expression=site.operation+'('+site.arguments+')';
+          jump.append(el('span','file-call-line','L'+site.line),el('code','',expression));
+          jump.title=expression+' · L'+site.line;
+          if (site.conditional) jump.append(el('small','',t('条件编译','Conditional')));
+          group.append(el('div','file-call-use',jump,definition_link(site,id+'/definition')));
+        }
+        return group;
+      });
+    }
     const search_text=new WeakMap();
     function searchable(item) {
       if (!search_text.has(item)) {
@@ -106,8 +139,9 @@ globalThis.ZephyrSourceRelations = (() => {
         if(terms.every(term=>searchable(item).includes(term))) matches.push([item,String(i)]);
       });
       const render=mode==='symbols' ? declaration : relation;
-      const items=matches.slice(0,limit).map(([item,key])=>render(item,key));
-      const first_new=items[focus_from];
+      const visible=matches.slice(0,limit);
+      const items=mode==='calls'?call_groups(visible):visible.map(([item,key])=>render(item,key));
+      const first_new=mode==='calls' && matches[focus_from]?matches[focus_from][1]+'/site':items[focus_from];
       if (!items.length) items.push(el('p','empty',terms.length ? t('没有匹配项。','No matches.') :
         t('当前文件未识别到此类关系。','No matching relationships in this file.')));
       if(limit<matches.length) items.push(button(t('显示更多','Show more'),()=>{
@@ -118,7 +152,8 @@ globalThis.ZephyrSourceRelations = (() => {
       for(const group of container.querySelectorAll('details')){
         if(terms.length && [...group.querySelectorAll('.member')].some(member=>terms.every(s=>member.textContent.toLowerCase().includes(s)))) group.open=true;
       }
-      const focus=first_new?.matches('button')?first_new:first_new?.querySelector('summary,button:enabled');
+      const focus=typeof first_new==='string'?container.querySelector('[data-source-pick="'+first_new+'"]'):
+        first_new?.matches('button')?first_new:first_new?.querySelector('summary,button:enabled');
       focus?.focus();
       report_coverage(graph);
     }
@@ -198,21 +233,23 @@ globalThis.ZephyrSourceRelations = (() => {
     }
 
     /** 同一版本内跟随源码行。没有可核对的唯一证据时清空旧选择。 */
-    function follow_line(line,file,root_uri) {
+    function follow_line(line,file,root_uri,column) {
       if(!Number.isSafeInteger(line) || line<1 || !state?.graph || root_uri!==state.uri || state.current!==state.version || state.issue) return false;
       if(mode==='class_diagram') return uml?.follow_line(line,file) ?? false;
       if(mode==='paths' && paths?.scope==='project') return paths.project?.follow_line(line,file) ?? false;
       if(file!==state.uri) return false;
       const same=container.querySelector('[data-source-line="'+line+'"][aria-pressed="true"]');
-      if(same){same.scrollIntoView({block:'nearest',inline:'nearest'});return true;}
+      if(same && !(mode==='calls' && Number.isInteger(column))){same.scrollIntoView({block:'nearest',inline:'nearest'});return true;}
       let control;
       if(mode==='paths') {
         const key=paths.reveal_line(line);
         if(key) control=container.querySelector('[data-source-pick="'+CSS.escape(key)+'"]');
       } else {
         const matches=container.querySelectorAll('[data-source-line="'+line+'"]');
-        const sites=[...matches].filter(item=>item.classList.contains('via'));
-        if(sites.length===1) control=sites[0];
+        const sites=[...matches].filter(item=>item.matches('.via,.file-call-site'));
+        if(sites.length>1 && mode==='calls' && Number.isInteger(column)) {
+          control=sites.findLast(item=>Number(item.dataset.column)<=column);
+        } else if(sites.length===1) control=sites[0];
         else if(matches.length===1) control=matches[0];
       }
       highlight(control);

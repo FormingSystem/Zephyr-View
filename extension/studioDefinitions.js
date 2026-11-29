@@ -21,7 +21,7 @@ class studio_definitions {
         !graph || host.snapshot.issue || host.snapshot.version!==version || !Number.isInteger(column) ||
         !graph.calls.some(site=>site.direction!=='indirect' && site.line===line &&
           (site.lookupName || site.operation)===name && site.column===column)) return;
-    const query=this.query={doc,version,line,ticket:host.request,id:++this.serial};
+    const query=this.query={doc,version,line,column,ticket:host.request,id:++this.serial};
     let results;
     try {
       results=await api.commands.executeCommand('vscode.executeDefinitionProvider',doc.uri,new api.Position(line-1,column));
@@ -53,9 +53,9 @@ class studio_definitions {
       const selection=document.lineAt(Math.min(selected.line,document.lineCount)-1).range;
       return this.api.window.showTextDocument(document,{selection,preview:true,viewColumn:this.api.ViewColumn.Beside});
     }
-    this.history.push({uri:query.doc.uri,line:query.line});
+    this.history.push({uri:query.doc.uri,line:query.line,column:query.column});
     if (this.history.length>40) this.history.shift();
-    return this.host.reveal_document(document,selected.line);
+    return this.host.reveal_document(document,selected.line,false,selected.column-1);
   }
 
   async back() {
@@ -64,7 +64,7 @@ class studio_definitions {
     const doc=await this.api.workspace.openTextDocument(last.uri);
     if (ticket!==this.host.request || this.host.disposed || !this.host.active) return;
     this.history.pop();
-    return this.host.reveal_document(doc,last.line);
+    return this.host.reveal_document(doc,last.line,false,last.column);
   }
 }
 
