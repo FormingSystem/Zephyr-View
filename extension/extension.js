@@ -15,6 +15,7 @@ const {selectedTarget, applyLastConfigureResult} = require('./buildSetup');
 const {cacheStatus} = require('./buildVariables');
 const {containingCheckout} = require('./checkout');
 const {explicitSource, workspaceManifest} = require('./workspace');
+const {automatic_configuration,debug_text} = require('./automatic_debug');
 const {Uri, TreeItem, ThemeIcon, l10n} = vscode;
 
 function item(label, value, icon, command) {
@@ -68,6 +69,11 @@ class DebugTarget {
     this.refreshNumber = 0;
     this.rescanPending = false;
     this.detectedFolders = new Set();
+    this.pending_debug = new Set();
+    this.debug_sessions = new Map();
+    context.subscriptions.push(vscode.debug.onDidStartDebugSession(session=>{
+      if (session.workspaceFolder) this.debug_sessions.set(session.id,session.workspaceFolder.uri.toString());
+    }),vscode.debug.onDidTerminateDebugSession(session=>this.debug_sessions.delete(session.id)));
     this.targetChanged = new vscode.EventEmitter();
     this.onDidRefreshTarget = this.targetChanged.event;
     this.selectedRoot = context.workspaceState.get('debug.workspaceFolder');
@@ -287,30 +293,61 @@ class DebugTarget {
 
   async launch_profile_id(folder,id) {
     if (!vscode.workspace.workspaceFolders?.some(root=>root.uri.toString()===folder.uri.toString())) return;
-    const choices = launchOptions(folder);
-    if (!choices.length && !id) return vscode.commands.executeCommand('workbench.action.debug.configure');
-    const selected = choices.find(choice => choice.id === id) || (!id && choices.length === 1 && choices[0]);
-    if (selected) return vscode.debug.startDebugging(folder, selected.id);
+    const {choices,selected:saved} = this.launch_profile(folder);
+    if (!choices.length && !id) return this.launch_automatic(folder);
+    const selected = choices.find(choice => choice.id === (id || saved)) || (!id && choices.length === 1 && choices[0]);
+    if (!selected) return;
+    const key = JSON.stringify([folder.uri.toString(),selected.id]);
+    if (this.pending_debug.has(key)) return;
+    this.pending_debug.add(key);
+    try { return await vscode.debug.startDebugging(folder,selected.id); }
+    finally { this.pending_debug.delete(key); }
+  }
+
+  debug_selection(folder) {
+    const key = folder.uri.toString(), state = this.context.workspaceState;
+    const selection = this.selection?.folder === key ? this.selection : undefined;
+    return JSON.stringify([this.folder()?.uri.toString(),selection?.app,selection?.board,selection?.build,
+      state.get('build:'+key),state.get('buildSetup.app:'+key),state.get('buildSetup.board:'+key)]);
+  }
+
+  async launch_automatic(folder) {
+    const key = folder.uri.toString(), selection = this.debug_selection(folder);
+    if (this.pending_debug.has(key) || sessionFor(folder) || [...this.debug_sessions.values()].includes(key)) return;
+    this.pending_debug.add(key);
+    try {
+      if (!vscode.workspace.isTrusted) throw Error(debug_text(vscode,'Trust this workspace before debugging.','请先信任当前工作区再启动调试。'));
+      const build = await this.buildDir(folder);
+      const selected = this.selection?.folder === key && this.selection?.build === build.toString() ? this.selection : undefined;
+      const snapshot = await this.sidebarSnapshot(folder,build,await readTarget(folder,build),selected);
+      const failure = await lastBuildFailure(this.context,snapshot);
+      if (failure?.action === 'build') throw Error(debug_text(vscode,'The last build failed. Build this application successfully before debugging.',
+        '上次构建失败，请先成功构建当前应用后再调试。'));
+      const config = await automatic_configuration(vscode,this.context,snapshot);
+      if (!config || selection !== this.debug_selection(folder) || launchOptions(folder).length || !vscode.workspace.isTrusted ||
+          !vscode.workspace.workspaceFolders?.some(root=>root.uri.toString()===key) || sessionFor(folder) ||
+          [...this.debug_sessions.values()].includes(key)) return;
+      return await vscode.debug.startDebugging(folder,config);
+    } catch (error) {
+      await vscode.window.showWarningMessage(error.message);
+    } finally { this.pending_debug.delete(key); }
   }
 
   async launch(studioFolder) {
     const folder = studioFolder ?? this.folder();
     if (!folder) return;
-    const picks = launchConfigurations(vscode.workspace.getConfiguration('launch',folder.uri)).map(c => ({
-      label:c.name, description:c.type + ' · ' + c.request
-    }));
-    if (!picks.length) {
-      const label = l10n.t('Configure debugging');
-      if (await vscode.window.showInformationMessage(l10n.t('This workspace has no launch configuration.'), label) === label)
-        await vscode.commands.executeCommand('workbench.action.debug.configure');
-      return;
-    }
+    const {choices:picks,selected:saved} = this.launch_profile(folder);
+    if (!picks.length) return this.launch_automatic(folder);
+    if (saved || picks.length === 1) return this.launch_profile_id(folder,saved || picks[0].id);
     const selected = await vscode.window.showQuickPick(picks, {placeHolder:l10n.t('Select launch configuration')});
     if (!selected) return;
     const target = studioFolder
       ? vscode.workspace.workspaceFolders?.find(root => root.uri.toString() === studioFolder.uri.toString())
       : this.folder();
-    if (target?.uri.toString() === folder.uri.toString()) await vscode.debug.startDebugging(folder, selected.label);
+    if (target?.uri.toString() === folder.uri.toString()) {
+      await this.select_launch(selected.id,folder.uri.toString());
+      return this.launch_profile_id(folder,selected.id);
+    }
   }
 }
 

@@ -82,7 +82,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.stack.update(state,this.trusted);
       const active=Boolean(state.active),stopped=Boolean(state.paused || state.phase==='stopped');
       this.start.hidden=active;this.start.disabled=!this.trusted;
-      this.start.title=this.trusted?this.t('启动工程调试配置','Start a project debug configuration'):this.t('请先信任工作区','Trust the workspace to debug');
+      this.start.title=this.trusted?this.t('调试当前工程目标','Debug the current project target'):this.t('请先信任工作区','Trust the workspace to debug');
       this.label.textContent=active ? [state.name,stopped?this.t('已暂停','Paused'):state.phase==='running'?this.t('运行中','Running'):null].filter(Boolean).join(' · ') : '';
       this.label.title=state.frame?.name || '';
       for(const [op,item] of Object.entries(this.buttons)) {

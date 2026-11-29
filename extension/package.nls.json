@@ -19,6 +19,8 @@
   "show": "Open Workbench",
   "navigation": "Project console",
   "buildCurrent": "Build active target",
+  "debugProbe": "CMSIS-DAP probe for automatic UYUP HC32 attach. Enter cmsisdap: followed by its complete USB serial number.",
+  "debugSerialPort": "Optional USB serial port on the UYUP board’s debug probe (for example COM6). Its USB serial number must match the selected CMSIS-DAP probe.",
   "appearance.theme": "Color scheme of the Zephyr workbench. System follows the active VS Code theme.",
   "appearance.density": "Spacing of workbench controls and sections. Adaptive adjusts to the available editor space.",
   "locations": "Saved application, Zephyr source, SDK and local modules. Relative paths resolve from the workspace folder."

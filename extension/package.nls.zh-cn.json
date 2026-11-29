@@ -19,6 +19,8 @@
   "show": "打开工程工作台",
   "navigation": "工程控制台",
   "buildCurrent": "构建当前目标",
+  "debugProbe": "UYUP HC32 自动附加使用的 CMSIS-DAP 探针。填写 cmsisdap: 和完整的 USB 序列号。",
+  "debugSerialPort": "可选。填写 UYUP 板载调试探针的 USB 串口（例如 COM6）。该串口的 USB 序列号须与所选 CMSIS-DAP 探针一致。",
   "appearance.theme": "工作台配色。选择 system 可跟随当前 VS Code 主题。",
   "appearance.density": "工作台控件和分区的间距。选择 auto 可按编辑区域大小自适应。",
   "locations": "为此工作区保存的应用、Zephyr 源码、SDK 和本地模块。相对路径从工作区文件夹解析。"

@@ -122,9 +122,13 @@ test('an editor, explicit root selection, and scoped debug sessions own the targ
   debug({name:'Unscoped session',configuration:{executable}});
   debug(undefined);
   assert.equal((await row('Workspace folder')).description,'A');
-  vscode.window.showQuickPick=async options=>options[0];
+  vscode.window.showQuickPick=()=>assert.fail('A single launch configuration must start directly');
   await commands.get('zephyrWorkbench.launch')();
   assert.deepEqual(launches,[['A','launch A']]);
+  const originalConfig=vscode.workspace.getConfiguration;
+  t.after(()=>{vscode.workspace.getConfiguration=originalConfig;});
+  vscode.workspace.getConfiguration=(section,uri)=>section==='launch'?{get:(key,otherwise)=>key==='configurations'?
+    [{name:'M4',type:'cortex-debug',request:'launch'},{name:'M0',type:'cortex-debug',request:'attach'}]:otherwise}:originalConfig(section,uri);
   vscode.window.showQuickPick=async options=>{edit(b);return options[0];};
   await commands.get('zephyrWorkbench.launch')();
   assert.equal(launches.length,1);
@@ -153,17 +157,22 @@ test('the IDE selector persists only open folders and shares the native target r
   assert.equal((await target.ideTarget(b)).westDefault,true);
 });
 
-test('IDE debugging uses scoped inline launch options and opens native setup for an empty target',async t=>{
+test('debug entry points report the current missing ELF and preserve single, saved and compound launches',async t=>{
   const {a,b,target}=await setup(t);
   const originalConfig=vscode.workspace.getConfiguration, originalExecute=vscode.commands.executeCommand;
-  const executed=[];
+  const executed=[],warnings=[];
   const config={configurations:[],compounds:[]};
-  t.after(()=>{vscode.workspace.getConfiguration=originalConfig;vscode.commands.executeCommand=originalExecute;});
+  const oldTrust=vscode.workspace.isTrusted,oldWarning=vscode.window.showWarningMessage;
+  t.after(()=>{vscode.workspace.getConfiguration=originalConfig;vscode.commands.executeCommand=originalExecute;
+    vscode.workspace.isTrusted=oldTrust;vscode.window.showWarningMessage=oldWarning;});
+  vscode.workspace.isTrusted=true;
+  vscode.window.showWarningMessage=message=>warnings.push(message);
   vscode.workspace.getConfiguration=(section,uri)=>section==='launch' ? {get:key=>config[key]} : originalConfig(section,uri);
   vscode.commands.executeCommand=async command=>{executed.push(command);};
   const folder=a.uri.toString();
   await target.launchWorkspace('',folder);
-  assert.deepEqual(executed,['workbench.action.debug.configure']);
+  assert.deepEqual(executed.filter(command=>command !== 'setContext'),[]);
+  assert.match(warnings[0],/ELF/);
   config.configurations.push({type:'cortex-debug',request:'launch',name:'M4'});
   await target.launchWorkspace('',folder);
   assert.deepEqual(launches,[['A','M4']]);
@@ -179,11 +188,42 @@ test('IDE debugging uses scoped inline launch options and opens native setup for
   await target.launchWorkspace('',folder);
   await target.launchWorkspace('Hidden',folder);
   await target.launchWorkspace('M0',b.uri.toString());
-  assert.equal(launches.length,1);
-  await target.launchWorkspace('Both cores',folder);
-  assert.deepEqual(launches[1],['A','Both cores']);
+  assert.deepEqual(launches,[['A','M4'],['A','Both cores']]);
+  vscode.window.showQuickPick=()=>assert.fail('Use the saved compound directly');
+  await commands.get('zephyrWorkbench.launch')();
+  assert.deepEqual(launches[2],['A','Both cores']);
   config.compounds.length = 0;
   assert.equal(target.launch_profile(a).selected,undefined);
+});
+
+test('automatic debug uses the current ARM ELF, generated QEMU path and a single pending launch',async t=>{
+  const {a,target}=await setup(t);
+  const originalConfig=vscode.workspace.getConfiguration,oldExtensions=vscode.extensions,oldTrust=vscode.workspace.isTrusted;
+  const oldWarning=vscode.window.showWarningMessage,warnings=[];
+  t.after(()=>{vscode.workspace.getConfiguration=originalConfig;vscode.extensions=oldExtensions;
+    vscode.workspace.isTrusted=oldTrust;vscode.window.showWarningMessage=oldWarning;});
+  vscode.workspace.getConfiguration=(section,uri)=>section==='launch'?{get:(_key,otherwise)=>otherwise}:originalConfig(section,uri);
+  vscode.workspace.isTrusted=true;
+  vscode.window.showWarningMessage=message=>warnings.push(message);
+  vscode.extensions={getExtension:id=>id==='marus25.cortex-debug'};
+  const directory=path.join(a.uri.fsPath,'build'),binary=path.join(directory,'zephyr','zephyr.elf');
+  const header=Buffer.alloc(20);
+  Buffer.from([0x7f,69,76,70,1,1]).copy(header);header.writeUInt16LE(40,18);
+  await fs.writeFile(binary,header);
+  const cache=path.join(directory,'CMakeCache.txt');
+  const tools='\nCMAKE_GDB:FILEPATH='+process.execPath+'\nQEMU:FILEPATH='+process.execPath;
+  await fs.writeFile(cache,(await fs.readFile(cache,'utf8')).replace('board_A','mps2/an386')+tools);
+  await Promise.all([target.launchWorkspace('',a.uri.toString()),commands.get('zephyrWorkbench.launch')()]);
+  assert.equal(launches.length,1);
+  const config=launches[0][1];
+  assert.equal(config.machine,'mps2-an386');
+  assert.equal(config.runToEntryPoint,'main');
+  assert.equal(config.executable,binary);
+  assert.equal(config.serverpath,process.execPath);
+  await fs.writeFile(cache,(await fs.readFile(cache,'utf8')).replace('mps2/an386','other'));
+  await target.launchWorkspace('',a.uri.toString());
+  assert.match(warnings.pop(),/No automatic debugger/);
+  assert.equal(launches.length,1);
 });
 
 test('the directory prompt displays forward slashes and accepts the native path as well as its displayed value',async t=>{

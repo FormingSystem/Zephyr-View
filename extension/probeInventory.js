@@ -82,11 +82,11 @@ function toolDirectories(context,folder,snapshot) {
   return [...dirs,...(snapshot?.toolDirectories || searchDirectories(context,folder))];
 }
 
-async function listProbeTools(context,folder,snapshot,fresh = false) {
+async function listProbeTools(context,folder,snapshot,fresh = false,only) {
   const trusted = workspace.isTrusted;
   const saved = folder && trusted ? context.workspaceState.get(toolsKey(folder),{}) : {};
   const dirs = trusted ? toolDirectories(context,folder,snapshot) : [];
-  return Promise.all(Object.entries(profiles).map(async ([id,{program}])=>{
+  return Promise.all(Object.entries(profiles).filter(([id])=>!only || id===only).map(async ([id,{program}])=>{
     const selectedPath = saved[id];
     if (selectedPath && program) {
       const file = await selectedProgram(selectedPath,program);

@@ -14,7 +14,7 @@
     "baseContentUrl": "https://github.com/FormingSystem/Zephyr-View/blob/main/extension",
     "baseImagesUrl": "https://raw.githubusercontent.com/FormingSystem/Zephyr-View/main/extension"
   },
-  "version": "0.5.46",
+  "version": "0.5.47",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -154,6 +154,14 @@
           "items": {"type": "string"},
           "uniqueItems": true,
           "description": "%toolDirectories%"
+        },
+        "zephyrWorkbench.debugProbe": {
+          "type": "string", "scope": "resource", "default": "",
+          "description": "%debugProbe%"
+        },
+        "zephyrWorkbench.debugSerialPort": {
+          "type": "string", "scope": "resource", "default": "",
+          "description": "%debugSerialPort%"
         },
         "zephyrWorkbench.locations": {
           "type": "object",

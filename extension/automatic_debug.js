@@ -1,0 +1,76 @@
+'use strict';
+
+const path = require('node:path');
+const fs = require('node:fs/promises');
+const {findProgram, usableProgram} = require('./hostExecutables');
+const {hasCurrentBuild} = require('./target');
+const {hc32_debug_connection} = require('./hc32_debug_connection');
+const {qemu_debug_target} = require('./qemu_debug_target');
+
+const cortex_debug = 'marus25.cortex-debug';
+
+function debug_text(vscode, en, zh) {
+  return /^zh\b/i.test(vscode.env?.language || '') ? zh : en;
+}
+
+async function recorded_program(file) {
+  if (typeof file === 'string' && path.isAbsolute(file) && await usableProgram(file,path.basename(file))) return file;
+}
+
+async function image_file(target) {
+  const reported = target.runnerData?.config?.elf_file;
+  const dir = path.join(target.buildDir.fsPath,'zephyr');
+  const file = path.resolve(dir,typeof reported === 'string' && reported ? reported : 'zephyr.elf');
+  const relative = path.relative(target.buildDir.fsPath,file);
+  if (path.isAbsolute(relative) || relative === '..' || relative.startsWith('..'+path.sep)) return;
+  const handle = await fs.open(file,'r').catch(()=>undefined);
+  if (!handle) return;
+  try {
+    const header = Buffer.alloc(20);
+    const {bytesRead} = await handle.read(header,0,20,0);
+    if (bytesRead === 20 && header.subarray(0,6).equals(Buffer.from([0x7f,69,76,70,1,1])) &&
+        header.readUInt16LE(18) === 40) return file;
+  } finally { await handle.close(); }
+}
+
+/** Construct a transient Cortex-Debug configuration from this image's generated build metadata. */
+async function automatic_configuration(vscode, context, snapshot) {
+  const {target,setup} = snapshot;
+  const tr = (en,zh)=>debug_text(vscode,en,zh);
+  const cache_dir = target.cache.get('CMAKE_CACHEFILE_DIR');
+  if (!hasCurrentBuild(snapshot) || target.conflictingRunnerMetadata || target.invalidRunners ||
+      (cache_dir && path.relative(cache_dir,target.buildDir.fsPath))) {
+    throw Error(tr('Configure and build the selected application and board in Build first.','请在构建页为所选应用和开发板重新配置并构建。'));
+  }
+  const board = target.board;
+  const hc32 = board === 'uyup_rpi_a/hc32f4a0pitb' && target.runner === 'pyocd';
+  const executable = await image_file(target);
+  if (!executable) throw Error(tr('Build this application for ARM first. Its selected image has no usable ARM ELF.','请先为 ARM 构建当前应用。所选构建目录中找不到可用的 ARM ELF。'));
+  const qemu = !hc32 && await qemu_debug_target(target,executable);
+  if (qemu?.unsupported) throw Error(tr('This generated QEMU target needs additional emulation options. Create a matching project launch configuration.',
+    '当前 QEMU 调试目标需要额外的模拟设备或启动参数。请为此工程添加匹配的启动配置。'));
+  if (!qemu && !hc32) throw Error(tr(
+    `No automatic debugger for ${board} (runner ${target.runner || '—'}). Add a matching launch configuration to this workspace.`,
+    `开发板 ${board}（runner ${target.runner || '—'}）尚无自动调试配置。请在当前工作区添加匹配的启动配置。`));
+  if (!vscode.extensions.getExtension(cortex_debug)) throw Error(tr(
+    'Install and enable Cortex-Debug (marus25.cortex-debug) in this workspace, then start debugging again.',
+    '请在当前工作区安装并启用 Cortex-Debug（marus25.cortex-debug），然后重新启动调试。'));
+  const recorded = target.runnerData?.config?.gdb || target.cache.get('CMAKE_GDB');
+  // The SDK's optional Python GDB can require a separate host Python DLL on Windows.
+  const plain = recorded?.replace(/-gdb-py(?=\.exe$|$)/i,'-gdb');
+  const gdbPath = await recorded_program(plain) || await recorded_program(recorded);
+  if (!gdbPath) throw Error(tr('Repair the ARM GDB recorded in runners.yaml and reconfigure the build.','请检查 runners.yaml 记录的 ARM GDB 路径，然后重新配置构建。'));
+  const config = {type:'cortex-debug',name:`Zephyr · ${board} · ${path.basename(setup.app)}`,cwd:setup.app,
+    executable,gdbPath,toolchainPath:path.dirname(gdbPath),toolchainPrefix:path.basename(gdbPath).replace(/-gdb(?:-py)?(?:\.exe)?$/i,'')};
+  if (hc32) {
+    const connection = await hc32_debug_connection(vscode,context,snapshot,executable,tr);
+    return connection && {...config,...connection};
+  }
+  const sdk = target.cache.get('ZEPHYR_SDK_INSTALL_DIR');
+  const serverpath = await recorded_program(target.cache.get('QEMU')) ||
+    await findProgram('qemu-system-arm',{directories:sdk ? [path.join(sdk,'hosttools','qemu'),path.join(sdk,'sysroots','x86_64-pokysdk-linux','usr','bin')] : []});
+  if (!serverpath) throw Error(tr('Install qemu-system-arm or the Zephyr SDK QEMU host tools and reconfigure.','请安装 qemu-system-arm 或 Zephyr SDK 的 QEMU 主机工具，然后重新配置。'));
+  return {...config,request:'launch',servertype:'qemu',serverpath,...qemu,runToEntryPoint:'main'};
+}
+
+module.exports = {automatic_configuration, debug_text};

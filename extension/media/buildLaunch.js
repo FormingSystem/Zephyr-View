@@ -3,7 +3,7 @@
 function build_launch_controls(state) {
   const {choices = [], selected} = state.launch || {};
   const disabled = state.busy || !state.trusted || !state.folder;
-  const caption = choices.length ? tr('调试', 'Debug') : tr('配置调试…', 'Set up debugging…');
+  const caption = choices.length ? tr('调试', 'Debug') : tr('自动调试', 'Auto debug');
   const title = choices.length === 1 ? caption + ' · ' + choices[0].label : caption;
   const button = '<button type="button" data-act="build-open:debug" class="plain" title="'+esc(title)+
     '" aria-label="'+esc(title)+'"'+(disabled ? ' disabled' : '')+'>'+esc(caption)+'</button>';
