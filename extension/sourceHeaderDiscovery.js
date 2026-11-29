@@ -256,4 +256,4 @@ class header_reader {
 
 /** Discover direct literal includes from this buffer using this translation unit's include order. */
 async function discover_source_headers(options) {return new header_reader(options).scan();}
-module.exports={discover_source_headers,direct_includes};
+module.exports={discover_source_headers,direct_includes,database_entries,resolve_uri,uri_key};

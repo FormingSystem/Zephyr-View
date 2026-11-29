@@ -4,7 +4,7 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const {contains_uri,source_pattern,source_suffixes}=require('./sourceDocument');
 
-const excluded='**/{.git,.hg,.svn,.west,.venv,node_modules,__pycache__,build,build-*,cmake-build-*}/**';
+const excluded='**/{.git,.hg,.svn,.west,.venv,.cache,node_modules,__pycache__,build,build-*,cmake-build-*}/**';
 const binary_suffixes=new Set(('a axf bin bmp bz2 class dll doc docx elf exe gif gz hex ico jar jpeg jpg lib mp3 mp4 '
   +'o obj pdf png pyc so tar wasm webm webp xlsx xz zip 7z').split(' '));
 

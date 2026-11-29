@@ -22,7 +22,7 @@ function document(uri,text) {
     offsetAt(){return this.text.length;},getText(){return this.text;}};
 }
 
-function fixture(t,sessions,initial_scheme) {
+function fixture(t,sessions,initial_scheme,native=false) {
   const folder={uri:new Uri('/work')}, peer={uri:new Uri('/other')};
   const events=new EventEmitter(),docs=new Map(),messages=[];
   const on=name=>listener=>{events.on(name,listener);return {dispose:()=>events.off(name,listener)};};
@@ -36,10 +36,22 @@ function fixture(t,sessions,initial_scheme) {
     getWorkspaceFolder:uri=>uri.path.startsWith('/work/') ? folder : peer,
     getConfiguration:()=>({get:()=>undefined}),findFiles:async()=>Array.from(docs.values(),d=>d.uri)};
   const window={visibleTextEditors:[],showOpenDialog:async()=>undefined};
+  const tabs=[{viewColumn:1},{viewColumn:2},{viewColumn:3}],opens=[];
+  window.onDidChangeActiveTextEditor=on('active');
+  window.onDidChangeTextEditorSelection=on('selection');
+  window.tabGroups={all:tabs};
+  window.showTextDocument=async(doc,options)=>{
+    const viewColumn=options.viewColumn===-2 ? 2 : options.viewColumn;
+    const active=options.selection?.start || {line:0,character:0};
+    const editor={document:doc,selection:{active,anchor:active},viewColumn};
+    opens.push({doc,options});window.activeTextEditor=editor;
+    events.emit('active',editor);return editor;
+  };
   const debug={breakpoints:[],onDidChangeBreakpoints:on('points'),
     addBreakpoints(points){this.breakpoints.push(...points);events.emit('points');},
     removeBreakpoints(points){this.breakpoints=this.breakpoints.filter(p=>!points.includes(p));events.emit('points');}};
   const vscode={Uri,FileType:{File:1},env:{language:'en'},SourceBreakpoint,Location,workspace,window,debug,
+    ViewColumn:{Beside:-2},Range:class{constructor(start,end){Object.assign(this,{start,end});}},
     commands:{},Position:class {constructor(line,character){Object.assign(this,{line,character});}},
     extensions:{getExtension:()=>undefined},
     RelativePattern:class {constructor(base,pattern){Object.assign(this,{base,pattern});}}};
@@ -51,17 +63,73 @@ function fixture(t,sessions,initial_scheme) {
     Module._load=function(id,...args){return id==='vscode' ? vscode : load.call(this,id,...args);};
     ctor=require(mod).studio_project_sources;
   } finally {Module._load=load;}
-  const panel={visible:true,onDidDispose:on('dispose'),webview:{postMessage:async msg=>{
+  const panel={visible:true,active:true,viewColumn:1,onDidDispose:on('dispose'),webview:{postMessage:async msg=>{
     messages.push(msg);events.emit('rendered',msg);
   }}};
   const design_path='/work/apps/current/design.zephyr-program.json';
   const target={selection:{folder:folder.uri.toString(),app:'apps/current'},folder:()=>folder};
-  const recreate=(scheme,name=design_path)=>new ctor(panel,{uri:new Uri(name,scheme)},target,sessions);
+  const recreate=(scheme,name=design_path)=>new ctor(panel,{uri:new Uri(name,scheme)},target,sessions,
+    native?{native,folder,application:new Uri('/work/apps/current')}:{});
   const host=recreate(initial_scheme);
   t.after(()=>host.dispose());
   const add=(name,text,scheme)=>{const doc=document(new Uri(name,scheme),text);docs.set(doc.uri.toString(),doc);return doc;};
-  return {host,recreate,add,events,workspace,window,debug,commands:vscode.commands,messages,last:()=>messages.at(-1)};
+  return {host,recreate,add,events,workspace,window,debug,opens,commands:vscode.commands,messages,last:()=>messages.at(-1)};
 }
+
+test('project diagrams use the same native group for source and configuration and preserve the current file on a bad path',async t=>{
+  const h=fixture(t,undefined,undefined,true);
+  const main=h.add('/work/apps/current/src/main.c','int main(void) {\n\treturn 0;\n}');
+  const conf=h.add('/work/apps/current/prj.conf','CONFIG_GPIO=y');conf.languageId='ini';
+  h.add('/work/prj.conf','CONFIG_SERIAL=y').languageId='ini';
+  await h.host.handle({op:'enter'});
+  assert.equal(h.opens[0].doc,main);
+  assert.equal(h.opens[0].options.viewColumn,-2);
+  assert.equal(h.messages.find(m=>m.type==='projectSource').source.text,undefined);
+  await h.host.handle({op:'openPath',path:'prj.conf',request:2});
+  assert.equal(h.last().ok,false);assert.match(h.last().message,/Several files/);
+  assert.equal(h.host.document,main);
+  await h.host.handle({op:'openPath',path:'apps/current/prj.conf',request:3});
+  assert.deepEqual(h.last(),{type:'projectPathResult',request:3,ok:true});
+  assert.equal(h.opens[1].doc,conf);
+  assert.equal(h.opens[1].options.viewColumn,2);
+  assert.equal(h.messages.filter(m=>m.type==='projectSource').at(-1).source.issue,'unsupported');
+  await h.host.handle({op:'browse',request:4});
+  assert.equal(h.last().cancelled,true);
+  assert.equal(h.host.document,conf);
+  const editor={document:conf,viewColumn:2,selection:{active:{line:0,character:4}}};
+  h.events.emit('selection',{textEditor:editor});
+  assert.deepEqual(h.last(),{type:'projectLocation',uri:conf.uri.toString(),line:1,column:4});
+  const count=h.messages.length;
+  h.events.emit('selection',{textEditor:{...editor,viewColumn:3}});
+  assert.equal(h.messages.length,count);
+});
+
+test('native project configuration uses the language provider outline and ignores a reply for a closed file',async t=>{
+  const h=fixture(t,undefined,undefined,true);
+  h.add('/work/apps/current/src/main.c','int main(void) {}');
+  const config=h.add('/work/apps/current/layout.json','{\n  "enabled":true\n}');
+  config.languageId='json';
+  const pending=[];
+  h.commands.executeCommand=async(command,uri)=>{
+    assert.equal(command,'vscode.executeDocumentSymbolProvider');
+    assert.equal(uri,config.uri);
+    return new Promise(resolve=>pending.push(resolve));
+  };
+  await h.host.handle({op:'enter'});
+  await h.host.handle({op:'openPath',path:'layout.json',request:1});
+  const symbol={name:'enabled',selectionRange:{start:{line:1,character:3}}};
+  const rendered=once(h.events,'rendered');
+  pending.shift()([symbol]);
+  const [reply]=await rendered;
+  assert.deepEqual(reply.source.outline,[{name:'enabled',detail:'',line:2,column:3,depth:0}]);
+  config.version++;
+  await h.host.render();
+  await h.host.handle({op:'openPath',path:'src/main.c',request:2});
+  const count=h.messages.length;
+  pending.shift()([symbol]);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.messages.length,count);
+});
 
 test('a hierarchy location binds the side reader to a real document while leaving the original graph mounted',async t=>{
   const h=fixture(t),main=h.add('/work/apps/current/src/main.c','int main(void) {}');

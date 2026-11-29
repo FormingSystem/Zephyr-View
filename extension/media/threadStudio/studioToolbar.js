@@ -124,5 +124,5 @@ globalThis.ZephyrStudioToolbar = (() => {
       menu(t('工具','Tools'),['umlModeling','analysis','liveSource'].map(make),'tools'),debug.root,make('window'));
     return debug;
   }
-  return {mount};
+  return {mount,DebugControls,menu};
 })();

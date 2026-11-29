@@ -4,6 +4,8 @@ const vscode = require('vscode');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const {ProgramStudioWindow} = require('./programStudioWindow');
+const {selected_application,studio_application_panel}=require('./studio_application_panel');
+const {contains_uri}=require('./sourceDocument');
 const {ProgramDebugControls} = require('./programDebugControls');
 const {studio_project_sources} = require('./studioProjectSourceHost');
 const {studio_designer_source} = require('./studioDesignerSource');
@@ -83,6 +85,7 @@ class VisualProgramEditor {
     this.samples = new WeakMap();
     this.sourceSessions=new studio_source_sessions();
     this.sessions = new Map();
+    this.application_panels=new Map();
     this.number = 0;
   }
 
@@ -128,9 +131,25 @@ class VisualProgramEditor {
 
   show(uri) { return this.studioWindow.show(uri); }
 
-  openStudio() {
-    const key = this.target.folder()?.uri.toString() || '';
-    return this.studioWindow.open(key,() => this.open());
+  async openStudio(uri) {
+    const editor=uri ? window.visibleTextEditors.find(item=>item.document.uri.toString()===uri.toString()) : window.activeTextEditor;
+    const folder=(uri && workspace.getWorkspaceFolder(uri)) || this.target.folder();
+    const application=await selected_application(vscode,folder,this.target,this.context);
+    if (application) {
+      const key=JSON.stringify([folder.uri.toString(),application.toString()]);
+      const previous=this.application_panels.get(key);
+      const focus=uri || contains_uri(application,editor?.document.uri) ? editor : undefined;
+      if (previous) return previous.show(focus);
+      const panel=new studio_application_panel(vscode,{folder,application,target:this.target,root:this.root,
+        runtime:this.runtime,initial_source:focus,initial_source_explicit:!!uri,new_design:()=>this.new_design(),show_frame:open_debug_frame,
+        closed:()=>this.application_panels.delete(key)});
+      this.application_panels.set(key,panel);
+      return;
+    }
+    const build=say('选择应用','Select application'),create=say('新建设计','New design');
+    const choice=await window.showInformationMessage(say('请先在构建页选择 Zephyr 应用。','Select a Zephyr application in Build.'),build,create);
+    if (choice===build) return commands.executeCommand('zephyrWorkbench.show');
+    if (choice===create) return this.new_design();
   }
 
   edit_text_beside(document, graphColumn) {
@@ -383,7 +402,7 @@ function registerVisualProgram(context, target, runtime) {
   context.subscriptions.push(workspace.onDidCloseTextDocument(document=>editor.studioWindow.forget(document.uri)),
     window.registerCustomEditorProvider(viewType,editor,{webviewOptions:{retainContextWhenHidden:true}}),
     commands.registerCommand('zephyrWorkbench.visualProgram',()=>editor.open()),
-    commands.registerCommand('zephyrWorkbench.openProgrammingStudio',()=>editor.openStudio()),
+    commands.registerCommand('zephyrWorkbench.openProgrammingStudio',uri=>editor.openStudio(uri)),
     commands.registerCommand('zephyrWorkbench.openVisualFile',()=>editor.pick()));
 }
 

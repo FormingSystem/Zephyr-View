@@ -1,0 +1,56 @@
+.project-flow {
+  --flow-border:var(--vscode-panel-border,var(--vscode-widget-border,GrayText));
+  --flow-link:var(--vscode-textLink-foreground,LinkText);
+  --flow-muted:var(--vscode-descriptionForeground,GrayText);
+  --flow-mono:var(--vscode-editor-font-family,monospace);
+  display:grid;gap:.7rem;min-width:0;margin:.7rem;color:var(--vscode-editor-foreground);
+}
+.project-flow h3 {margin:0 0 .35em;font-size:1em;line-height:1.5;font-weight:600;}
+.flow-tools,.flow-entry,.flow-edge {display:flex;align-items:center;flex-wrap:wrap;gap:.35em .55em;}
+.flow-tools input,.flow-tools select {
+  min-width:0;max-width:100%;padding:.32em .5em;border:1px solid var(--vscode-input-border,var(--flow-border));
+  border-radius:3px;line-height:1.4;color:var(--vscode-input-foreground);background:var(--vscode-input-background);
+}
+.flow-tools input {flex:1 1 11em;}
+.flow-tools select {flex:2 1 15em;color:var(--vscode-dropdown-foreground);background:var(--vscode-dropdown-background);}
+.flow-status,.flow-edge small,.flow-arrow {color:var(--flow-muted);}
+.flow-status {margin:-.35rem 0 0;font-size:.9em;}
+.flow-channels,.flow-entries,.flow-nodes {display:grid;gap:.16rem;min-width:0;}
+.flow-entries,.flow-nodes {border-top:1px solid var(--flow-border);padding-top:.65rem;}
+.project-flow button {
+  max-width:100%;min-width:0;padding:.22em .4em;border:1px solid transparent;border-radius:3px;
+  cursor:pointer;overflow-wrap:anywhere;white-space:normal;text-align:start;line-height:1.35;
+  color:var(--flow-link);background:transparent;
+}
+.project-flow button:hover {text-decoration:underline;background:var(--vscode-list-hoverBackground);}
+.project-flow button[aria-current=location] {
+  border-color:var(--vscode-focusBorder);background:var(--vscode-list-inactiveSelectionBackground);
+  color:var(--vscode-list-inactiveSelectionForeground,var(--vscode-foreground));
+}
+.project-flow .flow-tools button {display:grid;place-items:center;min-height:2em;color:inherit;}
+.project-flow .flow-tools button:hover {text-decoration:none;background:var(--vscode-toolbar-hoverBackground);}
+.project-flow button:disabled {cursor:default;text-decoration:none;background:transparent;}
+.project-flow .flow-owner {justify-self:start;font-weight:600;}
+.flow-channel {
+  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(4em,1fr) auto minmax(0,1fr);
+  align-items:center;gap:.4em;padding:.45em .6em;border:1px solid var(--flow-border);border-radius:4px;
+}
+.flow-channel+.flow-channel {margin-top:.15rem;}
+.flow-peers {display:grid;justify-items:center;gap:.2em;min-width:0;}
+#project-studio .flow-peers button,#project-studio .flow-site,.flow-queue {font-family:var(--flow-mono);}
+.flow-queue {
+  padding:.24em .5em;text-align:center;border-radius:3px;overflow-wrap:anywhere;
+  color:var(--vscode-badge-foreground);background:var(--vscode-badge-background);
+}
+.flow-arrow {font-size:1.1em;}
+.flow-entry {min-height:1.8em;}
+.flow-edge {
+  border-inline-start:2px solid var(--vscode-tree-indentGuidesStroke,var(--flow-border));
+  padding:.16em .45em;margin-inline-start:.5em;
+}
+.flow-edge .flow-line {min-width:2.2em;font-variant-numeric:tabular-nums;text-align:end;}
+.flow-edge.flow-current {border-inline-start-color:var(--vscode-focusBorder);background:var(--vscode-list-inactiveSelectionBackground);}
+@media(max-width:440px) {
+  .flow-channel {padding:.3em;gap:.2em;}
+  .flow-tools select {flex-basis:12em;}
+}

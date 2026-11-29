@@ -2,7 +2,7 @@
 
 [简体中文](visual-program.md) | **English**
 
-Select **Zephyr View** in the Activity Bar and open **Programming Studio** from its home. In the separate window choose **File → Play firmware example** to open a separate design document with its matching QEMU recording. Both ship with the extension and work offline. To start your own program, choose **New design** and add instructions at the `main` entry point.
+Select **Zephyr View** in the Activity Bar, choose an application in **Build**, and open **Programming Studio** in the top bar. The studio opens the existing application and its source. For the offline exercise below, choose **More → New program design…** and create a blank design, then choose **File → Play firmware example** in that document to load the bundled graph and QEMU recording.
 
 ![Select program nodes and replay values captured from firmware](media/visual-program.gif)
 
@@ -28,7 +28,7 @@ The picker offers 14 starting templates. Use a sequence diagram for message orde
 
 ## Read SD card data structures as a UML class diagram
 
-In **Programming Studio → Project source → Choose file…**, open `include/zephyr/sd/sd.h` from a Zephyr checkout and select **UML classes**. Start at `sd_card` and find the field `func0`. The filled diamond is at the `sd_card` end because the card stores an `sdio_func` by value. In the other direction, select the association labeled `card` to locate `struct sd_card *card` on the right. This pointer lets the function find its owning card. Select a type, member or edge to check its own source declaration. [Zephyr example header](https://github.com/zephyrproject-rtos/zephyr/blob/25c8f4a23988dd3b2cfb463613622738298c2d6c/include/zephyr/sd/sd.h)
+In the studio’s project file search, open `include/zephyr/sd/sd.h` from a Zephyr checkout and select **UML classes**. Start at `sd_card` and find the field `func0`. The filled diamond is at the `sd_card` end because the card stores an `sdio_func` by value. In the other direction, select the association labeled `card` to locate `struct sd_card *card` on the right. This pointer lets the function find its owning card. Select a type, member or edge to check its own source declaration. [Zephyr example header](https://github.com/zephyrproject-rtos/zephyr/blob/25c8f4a23988dd3b2cfb463613622738298c2d6c/include/zephyr/sd/sd.h)
 
 Select the `host_props` relationship on `sd_card` to read the member declaration in `sd.h`. Select its target, `sdhc_host_props`, to see the host controller properties in `sdhc.h`. Use the source pane’s back button to return to `sd.h`. If a header is open with unsaved edits, the diagram reads the editor buffer.
 
@@ -46,17 +46,15 @@ Choose **Play firmware example** and switch to **Pipeline**. Follow `sensor → 
 
 ![Follow the pointer through the pipeline, recorded sequence and corresponding step](media/program-diagrams.gif)
 
-## Work with the design, project source and debugger in one window
+## Follow an existing application in the native editor
 
-1. In a wide window or on a second monitor, drag the divider to adjust the space for the diagram and source. In a narrow window, use **Diagram** and **Source** to switch panes. Following a source location opens the corresponding line. Return to **Diagram** to continue from the selected item.
-2. Open **Project source → Choose file…**. The studio prefers a C/C++ file already open in this project and also looks for the application’s `src/main.c` or `src/main.cpp`. Search the project files or browse the disk. Double-click a line under **Generated source** to edit it beside the design.
-3. In a trusted workspace, select **Edit source** to change the current file inside the studio. The diagram reads unsaved edits from the VS Code document. Select **Save** or press Ctrl+S (⌘S on macOS) to write the file. For native editing features such as completion and refactoring, use the **Open original file in VS Code** icon beside the source heading. If concurrent edits conflict, choose **Use file contents** or **Apply my changes**.
+1. Open **Programming Studio** for the selected application. **Project flow** lists `main`, thread entries and function calls on the left. The original project file opens on the right. Select another thread to follow its calls within the same application. Source locations come from static analysis. The debugger supplies actual stopped locations.
+2. Type a filename, part of a path or a few letters in sequence in the search box. Select a result by path, or enter an application-relative, workspace-relative or absolute path and press Enter. If two files match the exact path, pick the intended result. Open `prj.conf`, devicetree files and build scripts here as well. Project flow remains available.
+3. Select a call site to locate its source. **Current file** shows calls, signals, entries and class relationships for the selected C/C++ file. Type, indent with Tab, paste or undo in the native editor. Unsaved changes update the diagram. An incomplete edit retains the last valid analysis. The studio icon in a C/C++ editor title opens the studio for that source.
+4. Set a breakpoint in the native editor gutter and select **Start debugging** to use a workspace debug configuration. When stopped, inspect the thread, frames and variables. Without a matching compilation database, the project flow indexes C/C++ sources in the selected application directory. The studio shows which scope it used. For text files such as JSON, **Current file** can list declarations returned by the installed language service. Select one to locate it in the editor.
 
-Switch between C/C++ files in the file picker and reopen one to return to its last reading line and scroll position. While editing, select a passage and choose **Open original file in VS Code** to continue with that selection in the native editor. After a breakpoint takes you to a native source tab, return to the same design tab to restore the project file, line, diagram tab and editing state.
+![Application threads and a call site beside the original file in the native editor](media/studio-native-project.png)
 
-![Follow a C++ call, edit and save the project source, then inspect a paused stack](media/program-source-workflow.gif)
-
-[Watch a design step lead to a project type member](media/programming-studio.gif)
 
 ## Edit source and declare types beside the design
 
@@ -78,7 +76,7 @@ Generated C/C++ source uses the active VS Code theme for keywords, strings and c
 
 ## Trace a function to its call site
 
-In **Project source → Call paths**, select a root function. Expand **Callees →** to follow calls made by the function or **← Callers** to trace the functions that call it. Select a function name for its definition or **Call L…** to see the arguments at the call site. A recursive path ends at the repeated function. Selecting a source line or moving the editing caret can also locate its call or enclosing function in the diagram.
+In the project studio under **Current file → Call paths**, select a root function. Expand **Callees →** to follow calls made by the function or **← Callers** to trace the functions that call it. Select a function name for its definition or **Call L…** to see the arguments at the call site. A recursive path ends at the repeated function. Selecting a source line or moving the editing caret can also locate its call or enclosing function in the diagram.
 
 Choose **Current file** for locally recognized direct calls or **Project** for the C/C++ language service's cross-file hierarchy. Expand `pipeline_run` from `main`. Click a function for its definition or expand its call sites to inspect the arguments. **Back to source** restores the root reader. If indexing is still in progress, use **Refresh hierarchy**. Incoming and outgoing coverage varies by provider.
 
@@ -90,11 +88,11 @@ If a sampling thread reads channel 3 through `DRIVER_READ(3)`, select its entry 
 
 ![Selecting the sampling thread’s unexpanded invocation reveals line 12 in the source pane](media/studio-macro-site.png)
 
-For function pointers and member calls such as `pipeline.process(raw)`, the target taken depends on the program and its runtime state. Set a breakpoint in the target and inspect the thread’s stack to check which implementation handled a particular input.
+In the processing thread, `int (*transform)(int) = driver_transform;` stores a function address. The next line, `transform(sample)`, passes the sample and makes the call. Select the processing thread under **Current file → Callees →**, then click the indirect call’s line number to see its argument. When a function pointer is passed as a parameter, the same call site can reach different functions on successive executions. To identify the implementation that handled a sample, break in a candidate function and check its argument and caller frame. You can use the same technique for dynamically dispatched member calls.
 
 ## Inspect a thread’s call stack at a breakpoint
 
-1. Select an executable line under **Project source** and choose **Toggle breakpoint**. In a trusted workspace, use **Start debugging** in the toolbar. A single project debug configuration starts immediately. If the project has several, select one from **Debug configuration** in the same toolbar first. A project configured for Cortex-Debug can use its existing adapter and probe.
+1. In the native source editor, click the gutter beside an executable line to set a breakpoint. In a trusted workspace, use **Start debugging** in the toolbar. A single project debug configuration starts immediately. If the project has several, select one from **Debug configuration** in the same toolbar first. A project configured for Cortex-Debug can use its existing adapter and probe.
 2. Once stopped at a breakpoint, open **Call stack** in the toolbar. If several sessions are active, pick the **Debug session** first. Use **Stopped thread** to switch between paused threads when more than one is available. Frame `#0` is where the selected thread stopped, followed by its callers. These frames come from the debug adapter for this stop through the Debug Adapter Protocol (DAP).
 3. Select a frame with a source location to inspect its file and line. The studio requests up to 32 frames at a time. Choose **More frames** to inspect a deeper stack. Optimization and debug symbols affect the frames and source locations available. Use **Stepping** to step into, over or out of a call, then compare the new stop.
 
@@ -110,7 +108,7 @@ Create an enum in the type library, add its members, and choose the type and mem
 
 ## Edit source with the diagram beside it
 
-Open an application’s `.c` or `.h` file and use the preview icon in the editor title or choose **Live C source diagram** from the Command Palette. In the source editor, change `k_sem_take(&ready, K_FOREVER)` to `k_sem_give(&ready)`. The signal arrow changes direction as you type. Switch views to inspect calls, thread entries or type declarations in the current file. Expand a struct, union or enum to see its members and follow source locations back to the definition. While a delimiter is incomplete, the preview retains the previous valid diagram and explains why. Use the firmware sequence to check which operations actually ran.
+Open an application’s `.c` or `.h` file and choose **Live C source diagram** from the Command Palette. In the source editor, change `k_sem_take(&ready, K_FOREVER)` to `k_sem_give(&ready)`. The signal arrow changes direction as you type. Switch views to inspect calls, thread entries or type declarations in the current file. Expand a struct, union or enum to see its members and follow source locations back to the definition. While a delimiter is incomplete, the preview retains the previous valid diagram and explains why. Use the firmware sequence to check which operations actually ran.
 
 For a visual design, choose **Edit JSON beside** to open its `.zephyr-program.json` text. Both editors share the document and undo history. While a JSON edit is incomplete, the last valid diagram stays visible with canvas editing suspended. Completing the edit restores the canvas.
 

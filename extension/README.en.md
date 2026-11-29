@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-Open **Zephyr View → Programming Studio** in the VS Code Activity Bar. Use its separate window to design architecture, control flow and signal pipelines. In **Project source → Call paths**, expand a function’s callees or trace its callers. Select a call site to edit and save its C/C++ source. A wide window shows the diagram beside the source. A narrow window lets you switch between them. Choose **Project** to follow callers and callees across files with the active C/C++ language service. In the design view, double-click generated source to edit in place. Open **Project symbols** to browse declarations by file or add a type.
+Select **Zephyr View** in the Activity Bar to configure the current application. Open **Programming Studio** in the top bar to inspect entries, threads and message queues on the left and edit source in the native VS Code editor on the right. Select a call to locate its source. Switching files preserves the project flow and unsaved edits. To author a visual program, select **More → New program design…** and edit its architecture, control flow and signal pipelines in the design document.
 
 When the debugger pauses, open **Call stack** in the toolbar. Select a thread and a frame to locate its source line for this run. **UML classes** shows value members, pointer associations, inheritance and declarations in headers, and exports to PlantUML. **UML modeling…** offers 14 templates and a UMLet canvas for drag-and-drop editing. [Studio guide and 1080p walkthrough](guides/visual-program.en.md)
 
@@ -14,9 +14,9 @@ Download the `.vsix` file under **Assets** on the GitHub release page. In the VS
 
 Local paths in the workbench and debug sidebar use `/`, as in `samples/hello_world`. On Windows, the path entry fields also accept `\` when pasting from File Explorer.
 
-Open **Zephyr View** in the VS Code Activity Bar. The workbench home shows your project, application, board and build method. Select a file under **Application source** to edit it, or use **Browse…** for another file. The home also provides access to a build target, the configuration map, Programming Studio, workspace setup or modules. While reading code, configure, build or debug from the sidebar. Select the target in the status bar to reopen Build. Variables, stack frames and breakpoints are available in VS Code’s Run and Debug view.
+Select **Zephyr View** in the Activity Bar to open the **Build** form. Choose the application, board, build method and toolchain there. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. These pages share one editor tab. While editing source, use the sidebar to configure, build or debug. Select the target in the status bar to return to Build.
 
-In **Programming Studio → Tools → Analyze project concurrency**, choose a concurrency component and how to create its threads. Select a node to inspect the generated C. Use **Source analysis** on an existing application and **Paused stack** to inspect variables at a breakpoint. [Follow a value between two threads](guides/threads.en.md)
+In **Programming Studio → More → Analyze project concurrency**, choose a concurrency component and how to create its threads. Select a node to inspect the generated C. Use **Source analysis** on an existing application and **Paused stack** to inspect variables at a breakpoint. [Follow a value between two threads](guides/threads.en.md)
 
 **Workspace folders and debugging.** Use the **Project** selector at the top of the sidebar to switch projects. Opening a file in a workspace folder or activating a debug session scoped to it also selects that folder. Moving to the workbench or terminal keeps the selection. The sidebar reads the debug runner from the current app and board’s generated `zephyr/runners.yaml` and shows the reason when it is unavailable. Expand **Target details** to inspect this information or use **Refresh target** to read it again. When several launch configurations exist, choose one in the sidebar’s **Launch configuration** list, then select **Debug**.
 

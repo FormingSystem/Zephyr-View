@@ -1,0 +1,69 @@
+'use strict';
+
+const test=require('node:test');
+const {exercise_webview,browser_required}=require('./helpers/studioWebview');
+const {inspect_buffer}=require('../extension/liveSourceGraph');
+
+function exercise(graph) {
+  const q=value=>document.querySelector(value), last=()=>messages.at(-1);
+  const check=(ok,message)=>{if (!ok) throw Error(message);};
+  const receive=data=>window.dispatchEvent(new MessageEvent('message',{data}));
+  const enter=input=>input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+  check(last().action==='ready','subscribe before asking for a project');
+  receive({type:'openProjectStudio',application:'logger',trusted:true});
+  receive({type:'openProjectStudio',application:'logger',trusted:true});
+  check(messages.filter(m=>m.op==='enter').length===1 && messages.filter(m=>m.op==='refresh').length===1,'one initial scan and source');
+  check(!q('.project-file-pane').checkVisibility() && !q('textarea') && !q('[data-command="export"]'),'open the project flow');
+  const uri='file:///project/src/main.c',file={uri,current:4,version:4,graph,name:'main.c',displayPath:'src/main.c'};
+  receive({type:'projectSource',source:file,trusted:true});
+  const input=q('.project-file-tools input');
+  input.focus();const before=last();input.value='smn';input.dispatchEvent(new Event('input'));
+  const query=last();check(query.query==='smn' && query.op==='list','filter over the project');
+  const page=(request,label)=>receive({type:'projectChoices',request,offset:0,total:1,files:[{label,uri}]});
+  page(before.request,'old');check(!q('.project-file-results li'),'late file search');page(query.request,'src/main.c');
+  q('.project-file-results li button').click();const pick=last();check(pick.op==='pick' && pick.uri===uri,'pick authorized result');
+  receive({type:'projectPathResult',request:pick.request,ok:true});
+  check(!q('.project-file-pane').checkVisibility() && !q('.project-file-results').checkVisibility(),'keep the project graph when opening a file');
+  q('.project-views button:last-child').click();
+  q('[data-mode=paths]').click();q('.call-site[data-source-line="2"]').click();
+  check(last().op==='edit' && last().uri===uri && last().version===4 && last().line===2,'route call evidence to native editor');
+  const count=messages.length;
+  receive({type:'projectLocation',uri,line:2,column:3});
+  check(messages.length===count && q('.call-site[data-source-line="2"]').getAttribute('aria-pressed')==='true','native selection synchronizes without opening again');
+  q('.project-file-heading .project-icon').click();check(last().line===2 && last().column===3,'open active location shortcut');
+  q('.project-views button').click();
+  input.focus();input.value='missing/file.c';input.dispatchEvent(new Event('input'));enter(input);const missing=last();
+  receive({type:'projectPathResult',request:missing.request-1,ok:true});
+  check(!q('.project-file-pane').checkVisibility(),'ignore an older open');
+  receive({type:'projectPathResult',request:missing.request,ok:false,message:'Missing file'});
+  check(input.value==='missing/file.c' && q('.project-picker .project-feedback').textContent==='Missing file','inline path error with original query');
+  q('[aria-label="Browse project files…"]').click();receive({type:'projectPathResult',request:last().request,ok:false,cancelled:true});
+  receive({type:'projectSource',source:{...file,current:5,version:5},trusted:true});
+  check(!q('.project-file-pane').checkVisibility() && !q('.project-picker .project-feedback').textContent,'cancel stays on project');
+  input.value='app/prj.conf';input.dispatchEvent(new Event('input'));enter(input);
+  check(last().op==='openPath' && last().path==='app/prj.conf','literal project path');
+  const request=last().request;
+  receive({type:'projectSource',source:{uri:'file:///project/app/prj.conf',displayPath:'app/prj.conf',issue:'unsupported',current:1}});
+  receive({type:'projectPathResult',request,ok:true});
+  check(q('.project-file-heading strong').textContent==='app/prj.conf' && q('.project-status').textContent.includes('No file symbols'),'native-only file without symbols');
+  const config='file:///project/app/config.json';
+  receive({type:'projectSource',source:{uri:config,issue:'unsupported',current:2,outline:[{name:'queue',detail:'number',line:9,column:4,depth:1}]}});
+  q('.project-views button:last-child').click();
+  check(!q('.zv-source-tabs').checkVisibility() && q('.project-outline button').textContent.includes('queue'),'language-service outline for the file');
+  q('.project-outline button').click();check(last().uri===config && last().line===9 && last().column===4,'native symbol location');
+  receive({type:'projectLocation',uri:config,line:9,column:4});check(q('.project-outline button').getAttribute('aria-current')==='location','native location updates selected symbol');
+  const more=q('.project-bar>.studio-menu');
+  for (const [index,op] of ['analysis','umlModeling','newDesign','separate'].entries()) {
+    more.querySelector('summary').click();more.querySelectorAll('button')[index].click();check(last().op===op,'project action '+op);
+  }
+  q('.studio-debug-start').click();check(last().action==='debug' && last().op==='start','native project debug action');
+  check(document.documentElement.scrollWidth<=innerWidth,'fits current width');
+}
+
+test('the project flow and current file share a native editor and a scoped file picker',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_studio'],
+    styles:['project_studio','sourceRelations'],body:`<main id="project-studio"></main><script>
+    const messages=[];let state={};
+    function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>state,setState:s=>state=s};}
+    globalThis.ZephyrProjectFlow={mount:({send})=>({root:document.createElement('section'),update(){},focus_file(){},refresh(){send('refresh');}})};
+    </script>`,exercise,input:inspect_buffer('main.c','int main(void) {\n  return poll();\n}').graph}));

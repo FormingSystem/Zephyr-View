@@ -40,7 +40,7 @@ Both targets also ran the bit-flag example. Six events cover setting and masking
 
 ## Separate studio layout and acceptance
 
-When authoring, the canvas takes the left side and the source pane follows the selected node on the right. Properties, checks and firmware playback share the dock below the source. To read an existing application, switch the same window to Project source. Selecting a call, signal or data member locates its line. Both modes share the divider, source-line renderer and debug controls. The window can be maximized or moved to another display. Opening the same design reuses its window. A VS Code auxiliary window retains the workspace, native editor and debug extensions. [VS Code floating windows](https://code.visualstudio.com/docs/configure/custom-layout) · [Debug adapters](https://code.visualstudio.com/api/extension-guides/debugger-extension)
+Open the selected application from the workbench or a source editor title. A project flow panel and the native source editor share the window. Application entries, threads and identifiable queue endpoints stay available on the left. Selecting a function or call site locates it in the VS Code document. An incomplete edit retains the last valid diagram. Stale locations require a fresh index. Open a design file or select New program design for source generation and playback. Use the separate window action to move it to another screen.
 
 | Review question | Acceptance evidence |
 | --- | --- |
@@ -48,6 +48,7 @@ When authoring, the canvas takes the left side and the source pane follows the s
 | Which file opens when a workspace has several applications? | Default discovery stays within the current design or application. Explicit selection can cross directories. The host rejects navigation requests for another file or an older revision. |
 | Could macros make mutually exclusive paths look unconditional? | The reader evaluates conditions it can resolve locally and labels unknown branches and unexpanded macros. An incomplete buffer retains the last valid relationships. Build flags, cross-file expansion and actual call targets require build or debugger evidence. |
 | How do I find a macro invocation in the sampling thread? | Under Current file → Callees, show `DRIVER_READ(3)` in source order with a clickable line number. Mark the invocation as unexpanded and end the path there. A function name in a macro argument alone establishes neither a caller nor a signal. |
+| How can I see where the processing thread calls through a pointer? | `int (*transform)(int) = driver_transform;` declares the pointer. In Current file, show the indirect call and its argument at `transform(sample)`. The line number opens the expression. A separate function named `transform` must not acquire this call in its callers list. |
 | How can I tell a replay from a live stop? | Replay reads firmware events. Debug controls bind to the chosen VS Code session. In a separate window on Windows, a real adapter stopped at line 3, stepped to line 4, continued, paused and stopped. |
 
 [Interactive exercise and mouse walkthrough](../../extension/guides/visual-program.en.md)

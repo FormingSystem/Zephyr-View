@@ -1,0 +1,53 @@
+@import url("programEditor.css");
+@import url("toolIcons.css");
+
+#project-studio {width:100%;min-width:0;padding-bottom:1rem;}
+#project-studio :is(button,input,select,summary) {font:inherit;}
+#project-studio :focus-visible {outline:2px solid var(--vscode-focusBorder);outline-offset:1px;}
+#project-studio .project-bar {padding:.45rem .7rem;}
+.project-bar h1 {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;font-size:1.05rem;font-weight:600;}
+.project-bar>.studio-menu .studio-menu-list {inset-inline:auto 0;}
+.project-picker,.project-file-pane,#project-studio>.project-feedback {margin:.55rem .7rem;}
+.project-file-tools,.project-file-heading,.project-views {display:flex;align-items:center;gap:.3em;}
+.project-file-tools input,.project-definitions input {
+  min-width:0;flex:1;padding:.35em .55em;line-height:1.4;
+  color:var(--vscode-input-foreground);background:var(--vscode-input-background);
+  border:1px solid var(--vscode-input-border,var(--vscode-widget-border,GrayText));border-radius:4px;
+}
+#project-studio :is(.project-icon,.project-views button,.project-file-heading button,.project-definitions button,.project-file-results button) {
+  color:inherit;background:transparent;border:1px solid transparent;border-radius:4px;cursor:pointer;padding:.28em .45em;
+}
+#project-studio :is(.project-icon,.project-views button,.project-file-heading button,.project-definitions button,.project-file-results button):hover {
+  background:var(--vscode-list-hoverBackground);
+}
+#project-studio button:disabled {color:var(--vscode-disabledForeground);cursor:default;}
+.project-picker .project-icon,.project-file-heading .project-icon {display:inline-grid;place-items:center;min-width:2em;min-height:2em;}
+.project-file-results,.project-definitions:not(:empty) {
+  margin-top:.35em;padding:.4em;border:1px solid var(--vscode-panel-border,GrayText);border-radius:4px;
+}
+#project-studio .zv-symbol-results {list-style:none;padding:0;margin:.15em 0;max-height:32vh;overflow:auto;}
+#project-studio .zv-symbol-results button {display:grid;text-align:start;max-width:100%;width:100%;overflow-wrap:anywhere;}
+#project-studio .zv-symbol-results small,.project-status,.project-feedback,.zv-symbol-footer {color:var(--vscode-descriptionForeground);}
+#project-studio .zv-symbol-footer {display:flex;align-items:center;gap:.5em;}
+.project-feedback:empty,.project-status:empty {display:none;}
+.project-feedback {overflow-wrap:anywhere;}
+.project-picker .project-feedback {margin:.2rem 0;color:var(--vscode-errorForeground);}
+.project-views {padding:.2rem .7rem;border-bottom:1px solid var(--vscode-panel-border);}
+#project-studio .project-views [aria-pressed=true] {
+  color:var(--vscode-tab-activeForeground);border-radius:0;border-bottom:2px solid var(--vscode-focusBorder);
+}
+.project-file-heading {flex-wrap:wrap;min-width:0;margin:.15rem .7rem .4rem;}
+.project-file-heading strong {min-width:0;overflow-wrap:anywhere;}
+.project-definitions:not(:empty) {display:grid;gap:.45em;justify-items:start;margin-bottom:.6rem;}
+.project-definitions .zv-symbol-list {width:100%;}
+.project-file-pane .zv-source-relations {min-width:0;}
+.project-outline h2 {font-size:1em;margin:.5rem 0;}
+.project-outline ul {list-style:none;margin:0;padding:0;}
+.project-outline button {
+  display:flex;align-items:baseline;gap:.6em;width:100%;padding:.3em .45em;cursor:pointer;
+  color:inherit;background:transparent;border:1px solid transparent;border-radius:3px;text-align:start;overflow-wrap:anywhere;
+}
+.project-outline button:hover {background:var(--vscode-list-hoverBackground);}
+.project-outline button[aria-current=location] {background:var(--vscode-list-inactiveSelectionBackground);}
+.project-outline small {color:var(--vscode-descriptionForeground);}
+.project-outline .outline-line {margin-inline-start:auto;white-space:nowrap;}

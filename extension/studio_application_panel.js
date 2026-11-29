@@ -1,0 +1,112 @@
+'use strict';
+
+const {randomBytes}=require('node:crypto');
+const {studio_project_flow}=require('./studio_project_flow');
+const {studio_project_sources}=require('./studioProjectSourceHost');
+const {ProgramDebugControls}=require('./programDebugControls');
+const {resolveDirectory}=require('./fileDialogs');
+const {supports_source}=require('./sourceDocument');
+const {isApplication}=require('./applicationCatalog');
+const {uri_key}=require('./sourceHeaderDiscovery');
+
+function configured_application(api,folder,target,context) {
+  const key=folder.uri.toString(),selection=target.selection;
+  const configured=api.workspace.getConfiguration('zephyrWorkbench',folder.uri).get('locations')?.application;
+  const value=context.workspaceState.get('buildSetup.app:'+key) || configured || (selection?.folder===key && selection.app);
+  if (typeof value==='string' && value.trim()) return resolveDirectory(folder.uri,value);
+}
+
+/** 按工作区区分构建页所选应用。工作区本身也可以是标准 Zephyr 应用。 */
+async function selected_application(api,folder,target,context) {
+  if (!folder) return;
+  const uri=configured_application(api,folder,target,context);
+  if (uri) {
+    const stat=await api.workspace.fs.stat(uri).catch(()=>undefined);
+    return stat?.type & api.FileType.Directory ? uri : undefined;
+  }
+  const cmake=api.Uri.joinPath(folder.uri,'CMakeLists.txt');
+  const bytes=await api.workspace.fs.readFile(cmake).catch(()=>undefined);
+  if (bytes && isApplication(Buffer.from(bytes).toString('utf8'))) return folder.uri;
+}
+
+function panel_html(api,web,root) {
+  const nonce=randomBytes(20).toString('hex');
+  const asset=name=>web.asWebviewUri(api.Uri.joinPath(root,'threadStudio',name));
+  const scripts=['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList',
+    'studioToolbar','project_flow','project_studio'];
+  const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_studio'];
+  const lang=api.env.language.startsWith('zh')?'zh-CN':'en';
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${web.cspSource} data:; font-src ${web.cspSource}; style-src ${web.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'">
+${styles.map(name=>'<link rel="stylesheet" href="'+asset(name+'.css')+'">').join('')}</head>
+<body><main id="project-studio"></main>${scripts.map(name=>'<script nonce="'+nonce+'" src="'+asset(name+'.js')+'"></script>').join('')}</body></html>`;
+}
+
+/** 一个已选应用的工程源码、流程索引与调试视图共享同一普通编辑器面板。 */
+class studio_application_panel {
+  constructor(api,{folder,application,target,root,runtime,initial_source,initial_source_explicit,new_design,show_frame,closed}) {
+    this.api=api;this.application=application;this.new_design=new_design;this.target=target;this.folder=folder;
+    const title=application.toString()===folder.uri.toString()?folder.name:api.workspace.asRelativePath(application,true);
+    const panel=this.panel=api.window.createWebviewPanel('zephyrWorkbench.projectStudio',title,
+      api.ViewColumn.Active,{enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[root]});
+    const send=data=>!this.disposed && panel.webview.postMessage(data);
+    this.sources=new studio_project_sources(panel,{uri:application},target,undefined,{native:true,folder,application,initial_source,initial_source_explicit});
+    this.flow=new studio_project_flow(api,{application,folder,target,sources:this.sources,send});
+    this.debug=runtime && new ProgramDebugControls({runtime,folder,send,isVisible:()=>panel.visible,
+      launch:async(scope,id)=>{
+        const active=await selected_application(api,scope,target,target.context);
+        const current=configured_application(api,scope,target,target.context) || scope.uri;
+        if (target.folder()?.uri.toString()!==scope.uri.toString() || !active ||
+            uri_key(active)!==uri_key(application) || uri_key(current)!==uri_key(application)) {
+          await send({notice:api.env.language.startsWith('zh')?'请先在构建页重新选择此应用，然后启动调试。':
+            'Select this application in Build before starting its debugger.'});
+          return false;
+        }
+        return target.launch_profile_id(scope,id);
+      },profiles:scope=>target.launch_profile(scope),
+      showFrame:(frame,scope,current,session)=>show_frame(frame,scope,this.sources,current,session),
+      report:notice=>send({notice})});
+    const messages=panel.webview.onDidReceiveMessage(message=>this.handle(message).catch(error=>send({notice:error.message})));
+    const visible=panel.onDidChangeViewState(()=>{if (panel.visible) this.debug?.refresh();});
+    panel.onDidDispose(()=>{
+      this.disposed=true;messages.dispose();visible.dispose();this.flow.dispose();this.debug?.dispose();closed();
+    });
+    panel.webview.html=panel_html(api,panel.webview,root);
+  }
+
+  async handle(message) {
+    if (!this.panel.visible || !message) return;
+    const {action,op}=message;
+    if (action==='ready') {
+      await this.panel.webview.postMessage({type:'openProjectStudio',application:this.panel.title,
+        uri:this.application.toString(),trusted:this.api.workspace.isTrusted});
+      this.debug?.refresh();return;
+    }
+    if (action==='projectSource') return this.sources.handle(message);
+    if (action==='projectFlow' && op==='refresh') return this.flow.refresh();
+    if (action==='projectFlow' && op==='reveal') return this.flow.reveal(message);
+    if (action==='debug' && this.api.workspace.isTrusted) return this.debug?.handle(message);
+    if (action!=='projectStudio') return;
+    if (op==='newDesign') return this.new_design();
+    if (op==='analysis' || op==='umlModeling') {
+      if (this.target.folder()?.uri.toString()!==this.folder.uri.toString()) {
+        await this.panel.webview.postMessage({notice:this.api.env.language.startsWith('zh')?'请先选中本工作区。':'Select this workspace first.'});return;
+      }
+      return this.api.commands.executeCommand(op==='analysis'?'zephyrWorkbench.threads':'zephyrWorkbench.umlModeling',this.folder.uri);
+    }
+    if (op==='debug' && this.api.workspace.isTrusted) return this.debug?.handle({op:'start'});
+    if (op==='separate') {
+      this.panel.reveal(this.panel.viewColumn,false);
+      await this.api.commands.executeCommand('workbench.action.moveEditorToNewWindow');
+      if (this.sources.document) await this.sources.reveal_document(this.sources.document);
+    }
+  }
+
+  async show(editor) {
+    this.panel.reveal(this.panel.viewColumn,false);
+    if (supports_source(editor?.document)) await this.sources.focus_editor(editor);
+  }
+}
+
+module.exports={selected_application,studio_application_panel};
