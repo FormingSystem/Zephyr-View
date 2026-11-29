@@ -80,6 +80,36 @@ test('a slow older read cannot replace the newer project index',async t=>{
   assert.deepEqual(messages.map(msg=>msg.scanned),[3]);
 });
 
+test('object navigation resolves exact use handles against the current project revision',async t=>{
+  const {flow,docs,messages,opened}=host_fixture();t.after(()=>flow.dispose());
+  docs[0].text='static int counter;\nint main(void) { return counter; }';
+  await flow.refresh();
+  const {trackedObjects,revision}=messages.at(-1),object=trackedObjects.find(o=>o.name==='counter');
+  const use=object.uses.findIndex(row=>row.role==='read');
+  const request={revision,key:object.key,use,uri:docs[2].uri.toString(),line:98};
+  await flow.object_location(request);
+  assert.deepEqual(opened,[['/work/app/main.c',2,24]]);
+  await flow.object_location({...request,use:-1});
+  flow.schedule(docs[0].uri);await flow.object_location(request);
+  assert.equal(opened.length,1);
+});
+
+test('unindexed application source participates in rename checks and can be explicitly focused',async t=>{
+  const {flow,api,docs}=host_fixture();t.after(()=>flow.dispose());
+  const inactive=new uri('/work/app/alternate/driver.c'),assembly=new uri('/work/app/vectors.S');
+  const outside=new uri('/other/project/file.c');
+  api.workspace.findFiles=async()=>[docs[0].uri,inactive,assembly,outside];
+  const other=await flow.unindexed_sources({files:docs.map(doc=>({uri:doc.uri}))});
+  assert.deepEqual(other,[inactive,assembly]);
+  await flow.include_source(inactive);assert.deepEqual([...flow.extra.values()],[inactive]);
+});
+
+test('rename checks include target macros from command strings and tokenized compiler arguments',()=>{
+  const {build_defines}=require('../extension/sourceHeaderDiscovery'),directory=new uri('/work/build');
+  assert.deepEqual(build_defines({arguments:['cc','-D','CONFIG_TEST=1','/DTRACE(x)=x','-Iinclude']},directory),['CONFIG_TEST','TRACE']);
+  assert.deepEqual(build_defines({command:'cc -DFEATURE "-DNAME=with spaces" app.c'},directory),['FEATURE','NAME']);
+});
+
 test('control flow is derived from the selected definition and opens the exact statement in live source',async t=>{
   const {flow,docs,messages,opened}=host_fixture();t.after(()=>flow.dispose());
   docs[0].text=['int main(void) {','  int n = 0;','  while (n < 4) {','    if (n == 2) return n;','    ++n;','  }','  return 0;','}'].join('\n');

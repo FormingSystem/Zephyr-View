@@ -12,7 +12,7 @@ function irq_number(text) {
 }
 
 /** Use the selected build image's generated devicetree and final Kconfig. */
-async function interrupt_config(api,build) {
+async function interrupt_config(api,build,macro_names) {
   if (!build) return {};
   const read=async name=>Buffer.from(await api.workspace.fs.readFile(resolve_uri(build,name))).toString('utf8');
   const [header,config]=await Promise.all([
@@ -20,6 +20,12 @@ async function interrupt_config(api,build) {
     read('zephyr/.config').catch(()=>'')
   ]);
   const defines=new Map(),devices=[];
+  if (macro_names) {
+    for (const match of header.matchAll(/^\s*#\s*define\s+([A-Za-z_]\w*)/gm)) macro_names.add(match[1]);
+    for (const match of config.matchAll(/^(CONFIG_\w+)=/gm)) macro_names.add(match[1]);
+    const auto=await read('zephyr/include/generated/zephyr/autoconf.h').catch(()=>read('zephyr/include/generated/autoconf.h')).catch(()=>'');
+    for (const match of auto.matchAll(/^\s*#\s*define\s+([A-Za-z_]\w*)/gm)) macro_names.add(match[1]);
+  }
   for (const row of header.split('\n')) {
     const match=/^#define\s+(DT_N\w*)\s+(\w+)\s*$/.exec(row);
     if (match && /_IRQ(?:_LEVEL|_IDX_\d+_(?:VAL_irq|CONTROLLER))$|_STATUS_okay$|^DT_N_(?:NODELABEL|ALIAS)_/.test(match[1])) defines.set(match[1],match[2]);

@@ -3,15 +3,19 @@
 const {cacheEntries}=require('./cmake_cache');
 const {createHash}=require('node:crypto');
 const {inspect_buffer}=require('./liveSourceGraph');
-const {contains_uri,source_pattern,supports_source}=require('./sourceDocument');
+const {contains_uri,source_pattern,source_suffixes,supports_source}=require('./sourceDocument');
 const {studio_index_cache}=require('./studio_index_cache');
 const {interrupt_config,bind_interrupts}=require('./studio_interrupts');
 const {function_flow}=require('./source_control_flow');
-const {database_entries,resolve_uri,uri_key,object_output,direct_includes,include_roots,search_candidates}=require('./sourceHeaderDiscovery');
+const {index_object_file,link_project_objects}=require('./source_object_index');
+const {studio_object_rename}=require('./studio_object_rename');
+const {database_entries,resolve_uri,uri_key,object_output,direct_includes,include_roots,search_candidates,build_defines}=require('./sourceHeaderDiscovery');
 
 const translation_unit=/\.(c|cc|cpp|cxx)$/i;
 const header_glob='**/*.{h,hh,hpp,hxx,ipp,inl,tcc,H,HH,HPP,HXX,IPP,INL,TCC}';
 const exclude='**/{.git,.west,.cache,.venv,node_modules,build,build-*,cmake-build-*,CMakeFiles}/**';
+const rename_suffixes=[...source_suffixes,'s','asm','ld','lds','inc'];
+const rename_pattern='**/*.{'+rename_suffixes.flatMap(s=>[s,s.toUpperCase()]).join(',')+'}';
 const fingerprint=text=>createHash('sha256').update(text).digest('hex');
 
 /** 只采用归属于当前应用的编译数据库，过滤生成文件和工程授权边界之外的路径。 */
@@ -38,12 +42,13 @@ async function compiled_sources(api,application,build,catalog,current,allow_doma
   const entries=await database_entries(api,resolve_uri(build,'compile_commands.json'),()=>!current(),true);
   if (!entries.length) return;
   const files=new Map(),dependencies=new Map(),scope=catalog.scope(),contexts=new Map(),root_sets=new Map();
-  const app_objects=resolve_uri(build,'CMakeFiles/app.dir');
+  const app_objects=resolve_uri(build,'CMakeFiles/app.dir'),defines=new Set();
   for (const entry of entries) {
     if (typeof entry?.directory!=='string' || typeof entry.file!=='string' || !translation_unit.test(entry.file)) continue;
     const directory=resolve_uri(build,entry.directory),uri=resolve_uri(directory,entry.file);
     if (!uri || contains_uri(build,uri) || !catalog.root_for(uri,scope)) continue;
     const key=uri_key(uri);
+    for (const name of build_defines(entry,directory)) defines.add(name);
     const roots=include_roots(entry,directory) || {ambiguous:true,skipCurrent:true};
     const signature=JSON.stringify([roots.skipCurrent,...[roots.quote,roots.normal,roots.system].map(list=>list?.map(uri_key))]);
     if (!root_sets.has(signature)) root_sets.set(signature,roots);
@@ -56,7 +61,7 @@ async function compiled_sources(api,application,build,catalog,current,allow_doma
     } else dependencies.set(key,uri);
   }
   const sorted=map=>[...map.values()].sort((a,b)=>a.path.localeCompare(b.path));
-  return {application:sorted(files),dependencies:sorted(dependencies),build,contexts};
+  return {application:sorted(files),dependencies:sorted(dependencies),build,contexts,defines};
 }
 
 /** 将同一批文件的词法证据连接起来。导航句柄仅在当前索引版本内有效。 */
@@ -119,7 +124,13 @@ function build_project_flow(files,irq_config) {
   const documents=new Map(files.map(file=>[uri_key(file.uri),location(file,{kind:'file',line:1})]));
   const documents_view=[...documents].map(([key,row])=>({...row,includes:[...(included.get(key) || [])]
     .map(id=>documents.get(id)?.uri).filter(Boolean)}));
-  return {files:documents_view,functions,entries,objects,locations,omitted,queues,
+  const trackedObjects=link_project_objects(files,functions);
+  const kernel=new Map(objects.filter(o=>!o.external).map(o=>[JSON.stringify([o.uri,o.line,o.name]),o]));
+  for (const obj of trackedObjects) {
+    const decl=kernel.get(JSON.stringify([obj.uri,obj.line,obj.name]));
+    if (decl) {obj.kernelId=decl.id;decl.trackedKey=obj.key;}
+  }
+  return {files:documents_view,functions,entries,objects,locations,omitted,queues,trackedObjects,
     interrupts:bind_interrupts(bindings,irq_config)};
 }
 
@@ -189,6 +200,23 @@ class studio_project_flow {
     this.serial=0;this.cache=new Map();this.listeners=[];
     this.disk=new studio_index_cache(folder.uri,()=>api.workspace.isTrusted);
     this.dirty=new Set();this.extra=new Map();this.include_dependencies=true;
+    this.rename=new studio_object_rename(api,{context:()=>!this.disposed && this.serial===this.revision && api.workspace.isTrusted?this.object_context:undefined,
+      readable:uri=>this.sources.catalog.authorized(uri,'project'),
+      unindexed:ctx=>this.unindexed_sources(ctx),
+      authorized:uri=>(contains_uri(this.folder.uri,uri) || contains_uri(this.application,uri)) && this.sources.catalog.authorized(uri)});
+  }
+
+  async unindexed_sources(ctx) {
+    const {workspace,RelativePattern}=this.api;
+    const found=await workspace.findFiles(new RelativePattern(this.application,rename_pattern),exclude,Number.MAX_SAFE_INTEGER);
+    const indexed=new Set(ctx.files.map(file=>uri_key(file.uri))),remaining=new Map();
+    for (const uri of [...found,...workspace.textDocuments.map(doc=>doc.uri)]) {
+      if (!contains_uri(this.application,uri) || contains_uri(this.catalog?.build,uri) ||
+          !rename_suffixes.includes(uri.path.split('.').pop().toLowerCase()) || indexed.has(uri_key(uri))) continue;
+      if (this.sources.catalog.root_for && !this.sources.catalog.root_for(uri,this.sources.catalog.scope(),'project')) continue;
+      remaining.set(uri_key(uri),uri);
+    }
+    return [...remaining.values()];
   }
 
   listen() {
@@ -218,7 +246,7 @@ class studio_project_flow {
   }
 
   async include_source(uri) {
-    if (!uri || !supports_source({uri}) || !this.api.workspace.isTrusted || this.disposed || contains_uri(this.application,uri)) return;
+    if (!uri || !supports_source({uri}) || !this.api.workspace.isTrusted || this.disposed) return;
     const key=uri_key(uri);
     if (this.extra.has(key) || this.catalog?.keys.has(key) || !await this.sources.catalog.authorized(uri) || this.disposed) return;
     this.extra.set(key,uri);this.schedule();
@@ -230,7 +258,7 @@ class studio_project_flow {
     this.build_watcher?.dispose();
     this.build_key=key;
     if (!build) return;
-    const watcher=this.api.workspace.createFileSystemWatcher(new this.api.RelativePattern(build,'**/{compile_commands.json,CMakeCache.txt,domains.yaml,devicetree_generated.h,.config}'));
+    const watcher=this.api.workspace.createFileSystemWatcher(new this.api.RelativePattern(build,'**/{compile_commands.json,CMakeCache.txt,domains.yaml,devicetree_generated.h,autoconf.h,.config}'));
     for (const listen of [watcher.onDidChange,watcher.onDidCreate,watcher.onDidDelete]) listen(()=>this.schedule());
     this.build_watcher=watcher;
   }
@@ -244,7 +272,7 @@ class studio_project_flow {
     const ordered=compiled?[...compiled.application,...found,...(this.include_dependencies?compiled.dependencies:[])]:found;
     const unique=new Map([...ordered,...this.extra.values()].filter(uri=>!contains_uri(build,uri)).map(uri=>[uri_key(uri),uri]));
     return {uris:[...unique.values()],keys:new Set(unique.keys()),mode:compiled?'database':'application',
-      irq_config:await interrupt_config(this.api,compiled?.build),contexts:compiled?.contexts,build,probes:new Map(),
+      irq_config:await interrupt_config(this.api,compiled?.build,compiled?.defines),contexts:compiled?.contexts,defines:compiled?.defines,build,probes:new Map(),
       dependency_count:compiled?.dependencies.length || 0};
   }
 
@@ -266,6 +294,9 @@ class studio_project_flow {
       const {locations,...view}=build_project_flow(files,catalog.irq_config);
       this.previous={revision:this.revision,locations:this.locations};
       this.locations=locations;this.revision=revision;
+      this.object_context={revision,items:view.trackedObjects,files,defines:catalog.defines,complete:!counts.skipped && !counts.stale && (!catalog.dependency_count || this.include_dependencies)};
+      this.by_object=new Map(view.trackedObjects.map(obj=>[obj.key,obj]));
+      this.file_by_uri=new Map(files.map(file=>[file.uri.toString(),file]));
       this.send({type:'projectFlow',status:'ready',revision,mode:catalog.mode,scanned:files.length,
         dependency_count:catalog.dependency_count,include_dependencies:this.include_dependencies,...counts,...view});
     } catch {
@@ -286,8 +317,9 @@ class studio_project_flow {
       if (!graph) return previous && {...previous,stale:true};
       graph.includes=direct_includes(text);
     }
+    if (!graph.object_index) {graph.object_index=index_object_file(text,graph,uri.path);stored=false;}
     if (saved && !stored) stored=await this.disk.write(uri,digest,graph);
-    return {uri,path:this.api.workspace.asRelativePath(uri,false),digest,graph,stored};
+    return {uri,path:this.api.workspace.asRelativePath(uri,false),digest,graph,stored,object_index:graph.object_index};
   }
 
   async scan(catalog,current,dirty) {
@@ -332,6 +364,29 @@ class studio_project_flow {
     }
     if (current()) {this.cache=cache;catalog.keys=new Set(cache.keys());}
     return {files:[...cache.values()],...counts};
+  }
+
+  async object_location({revision,key,use}) {
+    if (this.disposed || !this.api.workspace.isTrusted || revision!==this.revision || revision!==this.serial) return;
+    const object=this.by_object?.get(key);
+    const location=use===undefined?object:Number.isSafeInteger(use)?object?.uses[use]:undefined;
+    if (!location) return;
+    const latest=this.navigation=Symbol(),source_request=this.sources.request;
+    const file=this.file_by_uri?.get(location.uri);
+    if (!file || !await this.sources.catalog.authorized(file.uri)) return;
+    const doc=await this.api.workspace.openTextDocument(file.uri);
+    if (this.disposed || revision!==this.serial || latest!==this.navigation || source_request!==this.sources.request) return;
+    if (fingerprint(doc.getText())!==file.digest) {this.schedule(file.uri);return;}
+    return this.sources.reveal_document(doc,location.line,false,location.column);
+  }
+
+  async rename_object({op,revision,key,name,request,token}) {
+    const result=op==='renamePreview'?await this.rename.preview({revision,key,name}):await this.rename.apply({revision,key,ticket:token});
+    if (this.disposed) return;
+    await this.send({type:'projectObjectRename',op,revision,key,request,name:result.name,
+      phase:!result.ok?'error':op==='renameApply'?'applied':'preview',
+      token:result.ticket,edits:result.edits,message:result.message});
+    if (result.ok && op==='renameApply') await this.refresh(this.include_dependencies);
   }
 
   async control_flow({revision,id,request,step,op}) {
@@ -389,6 +444,7 @@ class studio_project_flow {
 
   dispose() {
     this.disposed=true;++this.serial;clearTimeout(this.timer);
+    this.rename.cancel();this.object_context=undefined;this.by_object?.clear();this.file_by_uri?.clear();
     this.build_watcher?.dispose();
     this.listeners.splice(0).forEach(item=>item.dispose());this.cache.clear();this.locations?.clear();
   }

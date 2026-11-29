@@ -111,6 +111,19 @@ function include_roots(entry,directory) {
   return roots;
 }
 
+/** Macro names reserved by compiler flags in this translation unit. */
+function build_defines(entry,directory) {
+  const args=Array.isArray(entry.arguments)?entry.arguments:command_args(entry.command,windows_uri(directory));
+  const names=[];
+  for (let i=0;i<args.length;i++) {
+    if (typeof args[i]!=='string' || !/^(-D|\/D)/.test(args[i])) continue;
+    const definition=args[i].slice(2) || args[++i];
+    const name=typeof definition==='string' && /^[a-zA-Z_]\w*(?=[=(]|$)/.exec(definition);
+    if (name) names.push(name[0]);
+  }
+  return names;
+}
+
 async function database_entries(vscode,uri,cancelled,unlimited=false) {
   const fs=vscode.workspace.fs, open=vscode.workspace.textDocuments.find(d=>d.isDirty && uri_key(d.uri)===uri_key(uri));
   const stat=open ? undefined:await fs.stat(uri);
@@ -273,4 +286,4 @@ function object_output(entry,directory) {
   if (index>=0 && typeof args[index+1]==='string') return args[index+1];
 }
 
-module.exports={discover_source_headers,direct_includes,database_entries,resolve_uri,uri_key,object_output,include_roots,search_candidates};
+module.exports={discover_source_headers,direct_includes,database_entries,resolve_uri,uri_key,object_output,include_roots,search_candidates,build_defines};
