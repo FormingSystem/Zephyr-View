@@ -1,13 +1,16 @@
 'use strict';
 
 const flashPanel = (() => {
-  let model, selection={}, probes=[];
+  let model, selection={}, probes=[], busy=false;
   const label=(cn,en)=>tr(cn,en);
   const option=(value,name,selected)=>'<option value="'+esc(value)+'"'+(value===selected?' selected':'')+'>'+esc(name)+'</option>';
   const status={
     runner:['当前镜像没有共同可用的烧写方式','No applicable flash runner for these images'],
     mixed:['请选单个镜像，为其指定目标设备','Select an individual image to choose its device'],
     device:['请选择探针或输入完整设备 ID','Select a probe or enter its complete device ID'],
+    cmsisProbe:['选择连接当前 HC32 开发板的 CMSIS-DAP 探针。','Choose the CMSIS-DAP probe connected to this HC32 board.'],
+    cmsisRunner:['当前 pyOCD runner 无法指定设备 ID。','The current pyOCD runner cannot select a device ID.'],
+    cmsisSetting:['请核对当前工程的 CMSIS-DAP 绑定。','Check the CMSIS-DAP binding in this workspace.'],
     perImageTool:['多个镜像使用不同运行器，请逐个选择镜像以使用指定的探针工具','These images use different runners. Select each image to apply its chosen probe tool.'],
     probeTool:['所选探针工具已失效，请在“探针与驱动”重新选择或恢复自动识别','The selected probe tool is unavailable. Select it again or restore automatic detection in Probes and drivers.'],
     pinned:['设备 ID 与当前板配置不同','Device ID differs from the board configuration'],
@@ -24,7 +27,9 @@ const flashPanel = (() => {
     const runner=choose(label('烧写方式','Flash runner'),'runner',[['',label('工程默认','Project default')+
       (defaults.length?' · '+defaults.join(' / '):'')],...result.runners.map(name=>[name,name])],selection.runner);
     const list=probes.map(p=>option(p.id,p.label,'')).join('');
-    const device=result.device ? '<label>'+label('设备 ID','Device ID')+
+    const device=result.cmsis && result.device ? '<label>CMSIS-DAP <input data-flash="device" readonly value="'+
+      esc(result.probe || selection.device || '')+'" placeholder="'+label('尚未选择','Select a probe')+'"></label>'+
+      b(label('选择板载探针…','Select onboard probe…'),'flash:scan','plain','',busy || ['mixed','pinned','cmsisSetting'].includes(result.issue)) : result.device ? '<label>'+label('设备 ID','Device ID')+
       ' <input data-flash="device" list="flash-probes" maxlength="512" placeholder="'+
       label('留空使用运行器默认设备','Leave empty for runner default')+'" value="'+esc(selection.device)+'"></label><datalist id="flash-probes">'+list+'</datalist>'+
       (result.names.every(name=>name==='pyocd')?b(label('扫描探针','Scan probes'),'flash:scan','plain','',busy):'') : '';
@@ -34,7 +39,7 @@ const flashPanel = (() => {
         img.files.map(entry=>esc(ZephyrPathDisplay.path(entry.file))).join(' · ')+
         (args.length?'<br>'+label('板级参数','Board arguments')+' · '+esc(args.join(' ')):'')+'</small></li>';
     }).join('');
-    const hint=result.issue ? label(...status[result.issue]) : '';
+    const hint=result.issue==='cmsisSetting' ? model.hc32ProbeError : result.issue ? label(...status[result.issue]) : '';
     return '<div class="flash-panel"><div class="flash-choices">'+domain+runner+device+'</div>'+
       (images?'<details><summary>'+label('镜像顺序与可用产物','Image order and available files')+'</summary><ol>'+images+'</ol></details>':'')+
       '<code class="flash-preview">'+esc(result.args ? ZephyrFlashPlan.command(model.west,result.args) : hint)+'</code>'+
@@ -44,7 +49,7 @@ const flashPanel = (() => {
   }
   function render(state) {
     if (model?.id!==state.flash?.id) {selection={domain:'',runner:'',device:''}; probes=[];}
-    model=state.flash;
+    model=state.flash;busy=state.busy;
     return '<details data-build-section="flash"><summary>'+label('固件烧写','Firmware flashing')+'</summary>'+
       (model ? body(state.busy) : '<p>'+(!state.flashLoaded && state.environmentCacheStatus==='current' && state.trusted ?
         label('正在读取运行器和固件…','Reading runners and firmware…') :
@@ -76,6 +81,11 @@ const flashPanel = (() => {
   }
   function receive(data) {
     if (data?.flashProbes!==model?.id || !Array.isArray(data?.probes)) return;
+    if (data.cmsis) {
+      if ((selection.domain || '')!==data.domain || (selection.runner || '')!==data.runner) return;
+      selection.device=data.probes[0]?.id || '';
+      redraw(document,busy);return;
+    }
     probes=data.probes;
     const list=document.querySelector('#flash-probes');
     if(list)list.innerHTML=probes.map(p=>option(p.id,p.label,'')).join('');

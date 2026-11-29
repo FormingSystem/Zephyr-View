@@ -304,3 +304,14 @@ test('sidebar runner reports only evidence from the selected app, board and succ
   await fs.unlink(path.join(build,'build.ninja'));
   assert.equal((await runner()).description,'Configure this target first');
 });
+
+test('HC32 auto attach honors board probe IDs in separate and legacy runner arguments',()=>{
+  const {runner_settings}=require('../extension/hc32_debug_connection');
+  const settings=(...args)=>runner_settings({runnerData:{args:{pyocd:args}}});
+  for (const args of [['--dev-id','cmsisdap:A1'],['--board-id=A1'],['-i','A1']]) {
+    assert.match(settings(...args).uid,/A1$/);
+    assert.equal(settings(...args).invalidPin,false);
+  }
+  assert.equal(settings('--dev-id','A1','--board-id=B2').invalidPin,true);
+  assert.equal(settings('--dev-id').invalidPin,true);
+});

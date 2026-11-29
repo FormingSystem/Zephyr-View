@@ -8,13 +8,15 @@ const run = require('node:util').promisify(execFile);
 const {Uri} = require('vscode');
 const {readTarget,hasCurrentBuild} = require('./target');
 
-function deviceIds(args) {
+function deviceIds(args,runner) {
   if (!Array.isArray(args)) return [];
   const ids = [];
   for (let i = 0; i < args.length; ++i) {
     const arg = args[i];
-    if (arg === '--dev-id' || arg === '-i') ids.push(args[++i]);
+    if (arg === '--dev-id' || arg === '-i' || (runner==='pyocd' && arg==='--board-id')) ids.push(args[++i]);
     else if (typeof arg === 'string' && arg.startsWith('--dev-id=')) ids.push(arg.slice(9));
+    else if (runner==='pyocd' && typeof arg==='string' && arg.startsWith('--board-id=')) ids.push(arg.slice(11));
+    else if (runner==='pyocd' && typeof arg==='string' && arg.startsWith('-i')) ids.push(arg.slice(2).replace(/^=/,''));
   }
   return ids;
 }
@@ -44,7 +46,7 @@ async function imageInfo(target, name, caps) {
   return {name, dir:target.buildDir.fsPath, board:target.board, runners, defaultRunner:data['flash-runner'],
     files:valid && target.runnersFile ? await firmwareFiles(target) : [],
     args:Object.fromEntries(runners.map(id=>[id,data.args?.[id] || []])),
-    deviceIds:Object.fromEntries(runners.map(id=>[id,deviceIds(data.args?.[id])]))};
+    deviceIds:Object.fromEntries(runners.map(id=>[id,deviceIds(data.args?.[id],id)]))};
 }
 
 async function domainImage(target,domain,folder,root,caps) {

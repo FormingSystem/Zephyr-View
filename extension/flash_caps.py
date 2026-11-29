@@ -21,6 +21,11 @@ def flash_capabilities(base):
             cls.add_parser(parser)
             if tools[name] in parser.format_help():
                 entry["toolOption"] = tools[name]
+            if name == "pyocd":
+                flags = parser._option_string_actions
+                device_flag = next((flag for flag in ("--dev-id", "--board-id") if flag in flags), None)
+                if device_flag:
+                    entry["deviceOption"] = device_flag
         result[name] = entry
     return result
 

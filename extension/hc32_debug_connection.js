@@ -5,6 +5,7 @@ const {execFile} = require('node:child_process');
 const {promisify} = require('node:util');
 const {findProgram} = require('./hostExecutables');
 const {listProbeTools} = require('./probeInventory');
+const {deviceIds} = require('./flashMetadata');
 const execute = promisify(execFile);
 
 async function run_json(file,args,timeout) {
@@ -15,7 +16,9 @@ async function run_json(file,args,timeout) {
 function runner_settings(target) {
   const args = target.runnerData?.args?.pyocd || [];
   const value = prefix=>args.find(arg=>typeof arg === 'string' && arg.startsWith(prefix))?.slice(prefix.length);
-  return {target:value('--target='),frequency:value('--frequency='),uid:value('--dev-id='),
+  const pins=[...new Set(deviceIds(args,'pyocd'))];
+  return {target:value('--target='),frequency:value('--frequency='),uid:pins[0],
+    invalidPin:pins.length>1 || pins.some(id=>typeof id!=='string' || !id.trim()),
     project:value('--tool-opt=--project='),config:value('--tool-opt=--config=')};
 }
 
@@ -61,6 +64,8 @@ async function project_probe(vscode,context,snapshot,python,runner_uid,tr) {
 async function hc32_debug_connection(vscode, context, snapshot, executable, tr) {
   const {target} = snapshot;
   const settings = runner_settings(target);
+  if (settings.invalidPin) throw Error(tr('The board runner has conflicting or incomplete probe IDs.',
+    '开发板 runner 声明了冲突或不完整的探针序列号，请核对构建配置。'));
   if (settings.target !== 'hc32f4a0xi' || !/^\d+$/.test(settings.frequency || '') ||
       !path.isAbsolute(settings.project || '') || !path.isAbsolute(settings.config || '')) {
     throw Error(tr('Reconfigure the HC32 board to generate its pyOCD target, frequency, project and configuration paths.',

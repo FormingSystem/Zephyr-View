@@ -73,3 +73,21 @@ test('success, failure and an unreported exit code follow only the chosen execut
     assert.equal(await executeAndWait(task),code);
   }
 });
+
+test('a disconnected HC32 project probe stops the confirmed firmware task',async()=>{
+  const tasks=new FlashTasks(workspace_state(),new Set());
+  const uid='cmsisdap:TEST1234';
+  const flash={id:'current',root:'out',west:'west',order:['app'],caps:{pyocd:{device:true}},
+    images:[{name:'app',board:'uyup_rpi_a/hc32f4a0pitb',runners:['pyocd'],defaultRunner:'pyocd',
+      files:[{file:'zephyr.elf'}],deviceIds:{}}],hc32Probe:uid};
+  const snapshot={build:uri('build'),flash};
+  let checked,executed=false;
+  tasks.confirm=()=>({name:'fake'});
+  tasks.describe=()=>flash;
+  tasks.hc32_probe=async(_,expected)=>{checked=expected;return undefined;};
+  vscode.tasks.executeTask=()=>{executed=true;};
+  await tasks.run(snapshot,{id:'current'},false,()=>true,()=>{});
+  assert.equal(checked,uid);
+  assert.equal(executed,false);
+  assert.equal(tasks.running.size,0);
+});

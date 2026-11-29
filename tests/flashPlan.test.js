@@ -70,3 +70,18 @@ test('domains.yaml must declare its flash order explicitly and can omit build-on
   assert.equal(parse(['missing']),undefined);
   assert.equal(parse(['remote','remote']),undefined);
 });
+
+test('HC32 firmware uses the project CMSIS-DAP ID and refuses another probe before execution',()=>{
+  const app={...image('app','pyocd'),board:'uyup_rpi_a/hc32f4a0pitb',runners:['pyocd']};
+  const hc32={...model,system:false,order:['app'],images:[app],caps:{pyocd:{device:true,deviceOption:'--dev-id'}}};
+  assert.equal(plan(hc32,{}).issue,'cmsisProbe');
+  const bound={...hc32,hc32Probe:'cmsisdap:ABCD1234'};
+  assert.deepEqual(plan(bound,{}).args.slice(-2),['--dev-id','cmsisdap:ABCD1234']);
+  assert.equal(plan(bound,{device:'cmsisdap:OTHER'}).issue,'pinned');
+  assert.equal(plan(bound,{device:'jlink:OTHER'}).args,undefined);
+  for (const args of [['--tool-opt=--uid=jlink:OTHER'],['--flash-opt','-u','OTHER']]) {
+    assert.equal(plan({...bound,images:[{...app,args:{pyocd:args}}]},{}).issue,'pinned');
+  }
+  const legacy={...bound,caps:{pyocd:{deviceOption:'--board-id'}}};
+  assert.deepEqual(plan(legacy,{}).args.slice(-2),['--board-id','cmsisdap:ABCD1234']);
+});
