@@ -23,6 +23,20 @@ Select a thread on the diagram to change its stack size and priority. Select the
 3. Open **Source analysis → Analyze application**, select `consumer_entry`, and inspect the arguments of `k_msgq_get(&samples, &value, K_FOREVER)`. Click the filename and line to open the source. Select the producer to find the write to the same `samples` queue.
 4. Check whether the view lists translation units from the compilation database or candidates found under the application directory. For conditional candidates, check this target's Kconfig, compilation flags and preprocessed output. Analyze again after moving or modifying a source file.
 
+## Check queues and locks on HC32F4A0
+
+Open `tests/fixtures/concurrency-probe` in the Zephyr View repository. Under **Build**, select this application, the Zephyr tree that provides the UYUP board, and `uyup_rpi_a/hc32f4a0pitb`. Use a separate build directory. After configuration, open `src/main.c` in **Project source**. Follow `produce` to the queue write and `check_queue` to the queue read. Each producer sends samples numbered 0 through 31 through a two-slot queue.
+
+Open the serial port connected to USART1 at 115200 baud and reset the board. The first line checks the number and checksum of the 64 samples and their order within each producer’s stream. The second checks that an immediate lock attempt fails while another thread owns the mutex, succeeds after release, and that a timed wait expires on the empty semaphore.
+
+```text
+queue received=64 checksum=10592 sequence_errors=0
+mutex busy=1 reacquired=1 semaphore timeout=1
+ZV concurrency PASS
+```
+
+To inspect the same results in the debugger, set a breakpoint on the output in `main` and expand `probe_result`. Its fields correspond to the serial output once `finished` is 1.
+
 ## Check the received value in the debugger
 
 Set a breakpoint on the consumer's successful `printk` after the receive. Start a VS Code debug configuration for this firmware, for example with Cortex-Debug. When the target stops, open **Paused stack → Read threads**. Choose the execution context, frame and local scope. Look for `consumer_entry` and `value = 42`. Optimization can remove some variables from the debugger's view.

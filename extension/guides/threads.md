@@ -23,6 +23,20 @@
 3. 打开 **工程分析 → 分析当前应用**，选择 `consumer_entry`，对照 `k_msgq_get(&samples, &value, K_FOREVER)` 的三个实参。点击文件名和行号跳回源文件。换到生产者即可找到对同一个 `samples` 的写入。
 4. 页面会标明文件来自编译数据库还是应用目录扫描。看到“条件编译候选”时，结合该目标的 Kconfig、编译参数和预处理结果再判断。修改或移动源文件后重新扫描。
 
+## 用 HC32F4A0 核对队列和锁
+
+在 Zephyr View 仓库打开 `tests/fixtures/concurrency-probe`。在**构建**页选择这个应用、提供 UYUP 板的 Zephyr 源码树和 `uyup_rpi_a/hc32f4a0pitb`，使用单独的构建目录。配置后在**工程源码**打开 `src/main.c`，从 `produce` 可以找到写队列的位置，从 `check_queue` 可以找到读队列的位置。两路生产者分别发送 0 到 31 号样本，容量为 2 的队列会让生产者和消费者反复交接。
+
+固件运行后，打开板上 USART1 对应的串口，设为 115200，复位后核对三行输出。第一行检查 64 个样本的数量、校验和及各生产者的顺序。第二行检查另一个线程持锁时立即获取失败、释放后再次获取成功，以及空信号量按时返回。
+
+```text
+queue received=64 checksum=10592 sequence_errors=0
+mutex busy=1 reacquired=1 semaphore timeout=1
+ZV concurrency PASS
+```
+
+调试时可在 `main` 打印结果的行设断点，展开 `probe_result`。当 `finished` 为 1 时，这些字段与串口输出对应。
+
 ## 用调试器核实收到的数值
 
 在消费者成功取数后的 `printk` 行设断点。启动与本次固件匹配的 VS Code 调试配置，可以使用 Cortex-Debug。目标暂停后打开 **暂停栈 → 读取线程**，依次选执行上下文、栈帧和局部变量。消息队列练习中这里应能看到 `consumer_entry` 和 `value = 42`。优化可能导致部分变量不可见。

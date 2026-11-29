@@ -64,4 +64,20 @@ node tests/integration/build-file-selection.cjs mps2/an386
 
 For `mps2/an386`, successive builds in the same directory produced stack sizes of 1536 (default), 3072 (`first.conf;last.conf`), 2048 (order reversed) and 1536 (default restored). After selecting a replacement base devicetree and an overlay, the hardware model became `selected-overlay`. Restoring automatic selection selected `mps2_an386.dts` again and restored the original model. A separate application with only `application.conf` automatically built with a stack size of 2304. All seven runs checked the actual input order in `build_info.yml`, final `.config`, ELF and source file contents. Change the board target at the end of the command to repeat with other installed toolchains. [Validation script](../../tests/integration/build-file-selection.cjs)
 
+### Concurrency checks in 0.5.45 (2026-11-29)
+
+The host ran Windows 11 x64, VS Code 1.148.0 and Zephyr SDK 1.0.1. The physical target was `uyup_rpi_a/hc32f4a0pitb` on the Zephyr 4.4.99 checkout that provides this board (`ce7103498f56`). The installed extension read the compilation database, found `src/main.c`, `src/sample.cpp`, both producer registrations and the lock owner, and identified the ELF, HEX, BIN and pyOCD runner from the build. [Test application](../../tests/fixtures/concurrency-probe/src/main.c) · [Reproduction steps](../../extension/guides/threads.en.md)
+
+| Check | Observation |
+| --- | --- |
+| Hardware queue and synchronization | Two producers sent 64 records through a two-slot queue. Reading `probe_result` over SWD gave checksum 10592, zero sequence errors and a value of 1 for mutex contention, reacquisition and semaphore timeout. |
+| Hardware C/C++ call | A GDB hardware breakpoint stopped at `sample_value(0, 0)`, called by `produce` at line 40 of the C file, with `z_thread_entry` below it. |
+| Studio-generated dynamic threads | The installed extension’s `west flash` command programmed the HEX using the board’s pyOCD runner and probe serial number. Readback matched the image. A hardware breakpoint on line 35 of the generated consumer showed local `value = 42` and the same argument in the register passed to `printk`. |
+| USART1 | COM6 and the onboard probe had the same USB serial number. USART1 was configured at 115200 baud. The capture received zero bytes. The state values above were read over SWD. |
+| QEMU comparison | The same concurrency application built and printed `ZV concurrency PASS` on `qemu_cortex_m3` with Zephyr v3.7.0 (`36940db938a8`) and 4.5.0-rc1 (`25c8f4a23988`). A separate cross-file fixture printed 26 on both versions. The 4.x debugger stopped at `driver_transform(value=13)`. |
+
+The generated consumer received 42 after each of three resets. After testing, all 2 MiB of main flash matched the original backup byte for byte. The board was reset and resumed.
+
+One open issue in the current-file analysis is a spurious call named `int` for the function-pointer declaration `int (*transform)(int) = driver_transform;`. The project index or a breakpoint can help verify the target.
+
 [简体中文](multi-board-build.md) | **English**

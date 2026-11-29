@@ -64,4 +64,20 @@ node tests/integration/build-file-selection.cjs mps2/an386
 
 实测 `mps2/an386` 在同一构建目录依次得到 1536（默认）、3072（`first.conf;last.conf`）、2048（颠倒顺序）、1536（恢复默认）。随后指定替代主设备树和覆盖文件，最终硬件型号变成 `selected-overlay`。恢复自动选择后，设备树输入重新指向 `mps2_an386.dts`，型号恢复原值。另一个只有 `application.conf` 的应用自动编译出 2304 的栈。七次均检查了 `build_info.yml` 中的实际输入顺序、最终 `.config`、ELF 和源文件内容。更换命令末尾的板目标，可用本机已安装的其他工具链重复验证。[验证脚本](../../tests/integration/build-file-selection.cjs)
 
+### 0.5.45 并发实测（2026-11-29）
+
+Windows 11 x64、VS Code 1.148.0、Zephyr SDK 1.0.1。在 `uyup_rpi_a/hc32f4a0pitb` 上使用提供该板的 Zephyr 4.4.99（`ce7103498f56`）。安装版扩展读取真实编译数据库，找到 `src/main.c` 和 `src/sample.cpp`、两个生产者及持锁线程，也从构建产物识别了 ELF、HEX、BIN 和板级 pyOCD runner。[并发测试程序](../../tests/fixtures/concurrency-probe/src/main.c) · [复验步骤](../../extension/guides/threads.md)
+
+| 核对项 | 实际观察 |
+| --- | --- |
+| 实板队列与同步 | 两个生产者通过容量为 2 的消息队列发送 64 条记录。通过 SWD 读取 `probe_result` 得到校验和 10592、顺序错误 0，互斥锁竞争、重获及信号量超时三项均为 1。 |
+| 实板 C/C++ 调用 | GDB 硬件断点停在 `sample_value(0, 0)`，上一帧是 C 文件的 `produce` 第 40 行，再往上是 `z_thread_entry`。 |
+| 工作室生成的动态线程 | 执行安装版给出的 `west flash` 命令，以板级 pyOCD 和探针序列号烧写 HEX 并回读核对。生成的消费者在第 35 行进入输出语句，硬件断点读到局部变量 `value = 42`，传给 `printk` 的寄存器参数也是 42。 |
+| USART1 | 板载探针与 COM6 的 USB 序列号匹配。USART1 配置为 115200，监听窗口收到 0 字节。上面的状态值来自 SWD。 |
+| QEMU 对照 | 同一并发程序在 `qemu_cortex_m3` 上分别用 Zephyr v3.7.0（`36940db938a8`）和 4.5.0-rc1（`25c8f4a23988`）构建运行，串口均输出 `ZV concurrency PASS`。独立跨文件案例均输出 26，4.x 的 GDB 暂停在 `driver_transform(value=13)`。 |
+
+动态消费者经三次复位，三次均读到 42。测试结束后恢复了原固件，逐字节核对全部 2 MiB 主 Flash 与测试前备份相同，随后复位并恢复运行。
+
+另一个已复现的静态分析缺口是函数指针声明。当前文件模式会把 `int (*transform)(int) = driver_transform;` 中的 `int` 列为调用。定位实际目标仍可用工程索引或断点核对。
+
 **简体中文** | [English](multi-board-build.en.md)
