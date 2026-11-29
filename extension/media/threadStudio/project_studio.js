@@ -73,6 +73,7 @@
 
   const title=el('h1'), debug=new ZephyrStudioToolbar.DebugControls(t,send);
   const studio_action=op=>send('projectStudio',{op});
+  const navigation=ZephyrProjectDiagram.history(window,direction=>studio_action(direction<0?'back':'forward'));
   const more=ZephyrStudioToolbar.menu(t('更多','More'),[
     button(t('UML 建模…','UML modeling…'),()=>studio_action('umlModeling')),
     button(t('新建程序设计…','New program design…'),()=>studio_action('newDesign')),
@@ -80,12 +81,22 @@
   const header=el('header','project-bar',title,debug.root,more);header.id='commands';
   const notice=el('p','project-feedback');notice.setAttribute('role','status');
   const send_flow=(op,fields)=>send('projectFlow',{op,...fields});
-  const overview=ZephyrProjectFlow.mount({t,send:send_flow,onChoose:fn=>panorama.focus_file(fn.uri,fn.line,fn.column,true)});
-  const panorama=ZephyrProjectPanorama.mount({t,reveal:row=>overview.reveal(row),details:fn=>{
-    select('function');overview.choose(fn.id,true);
+  const overview=ZephyrProjectFlow.mount({t,send:send_flow,history:navigation,activate:()=>select('function'),
+    onChoose:fn=>panorama.focus_file(fn.uri,fn.line,fn.column,true,scope==='project')});
+  function show_function(fn,mode) {
+    navigation.withoutVisit(()=>{
+      select('function');overview.choose(fn.id,false);
+      overview.set_mode(mode==='flow'?'flow':'calls');
+      if (mode==='in' || mode==='out') overview.graph.change_direction(mode);
+    });
+    overview.bookmark();
+  }
+  const panorama=ZephyrProjectPanorama.mount({t,history:navigation,activate:()=>select('project'),
+    reveal:row=>overview.reveal(row),lookup:row=>send_flow('definition',{id:row.id,revision:overview.model.revision}),details:(fn,mode)=>{
+    panorama.select(fn.id);show_function(fn,mode);
   }});
   overview.root.append(panorama.root);
-  const concurrency=ZephyrProjectConcurrency.mount({t,send:send_flow,onReport:()=>studio_action('analysis')});
+  const concurrency=ZephyrProjectConcurrency.mount({t,send:send_flow,history:navigation,activate:()=>select('concurrency'),onReport:()=>studio_action('analysis')});
   const panorama_tab=button(t('工程全景','Project panorama'),()=>select('project'));
   const graph_tab=button(t('函数调用图','Call graph'),()=>select('function'));
   const concurrency_tab=button(t('并发分析','Concurrency'),()=>select('concurrency'));
@@ -103,6 +114,15 @@
   const file_pane=el('section','project-file-pane',outline,nav,data);
   const picker=new file_picker();
   const relations=ZephyrSourceRelations.mount({nav,container:data,t,onLine:reveal,
+    onFlow:(symbol,doc)=>{
+      const fn=overview.model?.functions.find(f=>f.uri===doc.uri && f.name===symbol.name && f.line===symbol.line && f.column===symbol.column);
+      if (!fn) {notice.textContent=t('工程索引尚未定位此函数，请等待刷新。','Waiting for the project index to locate this function.');overview.refresh();return;}
+      navigation.visit(JSON.stringify(['file',doc.uri,fn.line,fn.column]),()=>{
+        if (file?.uri!==doc.uri) return false;
+        select('file');
+      });
+      show_function(fn,'flow');
+    },
     onDefinition:(line,name,column)=>source('definition',{...root_fields(),line,name,column}),
     onHierarchy:(op,fields)=>source(op,op==='hierarchyReveal'?{...root_fields(),...fields,navigationId:++serial}:{...root_fields(),...fields}),
     onExportClassDiagram:()=>source('exportClassDiagram',root_fields())});
@@ -117,7 +137,7 @@
     for (const [id,tab,pane] of [['project',panorama_tab,panorama.root],['function',graph_tab,overview.graph.root],['concurrency',concurrency_tab,concurrency.root],['file',file_tab,file_pane]]) {
       tab.setAttribute('aria-pressed',String(scope===id));pane.hidden=scope!==id;
     }
-    if (scope==='project' && panorama.uri && panorama.needsCenter) panorama.focus_file(panorama.uri,panorama.line,0,true);
+    if (scope==='project' && panorama.needsCenter && panorama.selected!==undefined) panorama.center(panorama.selected);
     host.setState({...host.getState(),scope});
   }
   function root_fields() {return file && {uri:file.uri,version:file.current,graphRevision:file.graphRevision};}
@@ -202,8 +222,10 @@
       break;
     case 'debugState': debug.update(message);break;
     case 'projectFlow':
+      notice.textContent='';
       overview.update(message);concurrency.update(message);panorama.update(message);
       break;
+    case 'projectControlFlow': overview.receive_control(message);break;
     case 'projectChoices': picker.page(message);break;
     case 'projectPathResult': picker.result(message);break;
     case 'projectSource': set_file(message);break;

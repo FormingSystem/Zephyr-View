@@ -33,8 +33,8 @@ function panel_html(api,web,root) {
   const nonce=randomBytes(20).toString('hex');
   const asset=name=>web.asWebviewUri(api.Uri.joinPath(root,'threadStudio',name));
   const scripts=['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList',
-    'studioToolbar','project_function_graph','project_flow','project_panorama_model','project_panorama','project_concurrency','project_studio'];
-  const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_studio'];
+    'studioToolbar','project_diagram','project_panorama_model','project_panorama_layout','project_panorama','project_function_graph','project_flow','project_concurrency','project_studio'];
+  const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_studio','project_diagram'];
   const lang=api.env.language.startsWith('zh')?'zh-CN':'en';
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -89,9 +89,11 @@ class studio_application_panel {
       return;
     }
     if (action==='projectFlow' && op==='refresh') return this.flow.refresh(message.includeDependencies);
+    if (action==='projectFlow' && ['controlFlow','flowLocation'].includes(op)) return this.flow.control_flow(message);
     if (action==='projectFlow' && (op==='reveal' || op==='definition')) return this.flow.reveal(message);
     if (action==='debug' && this.api.workspace.isTrusted) return this.debug?.handle(message);
     if (action!=='projectStudio') return;
+    if (op==='back' || op==='forward') return this.api.commands.executeCommand(op==='back'?'workbench.action.navigateBack':'workbench.action.navigateForward');
     if (op==='newDesign') return this.new_design();
     if (op==='analysis' || op==='umlModeling') {
       if (this.target.folder()?.uri.toString()!==this.folder.uri.toString()) {

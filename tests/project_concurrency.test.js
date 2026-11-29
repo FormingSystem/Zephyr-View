@@ -23,7 +23,9 @@ const extra=file('src/extra.c',[
   'K_SEM_DEFINE(unused,0,1);',
   'void irq(void) { k_msgq_get(&samples,&n,K_FOREVER); }',
   'IRQ_CONNECT(2,1,irq,0,0);',
-  'void unknown(void) { k_sem_give(&p->wake); k_sem_take(&p->wake,K_NO_WAIT); }'
+  'void unknown(void) { k_sem_give(&p->wake); k_sem_take(&p->wake,K_NO_WAIT); }',
+  'void peer(void) {}',
+  'IRQ_CONNECT(2,2,peer,0,0);'
 ].join('\n'));
 
 test('project concurrency retains actual object declarations and original diagnostic locations',()=>{
@@ -40,9 +42,10 @@ test('project concurrency retains actual object declarations and original diagno
 
 function exercise({model,hello}) {
   const sent=[],check=(ok,detail)=>{if(!ok)throw Error(detail);};
-  const panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,send:(op,fields)=>sent.push({op,...fields}),onReport:()=>sent.push({op:'report'})});
+  const history=ZephyrProjectDiagram.history(window);
+  const panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,send:(op,fields)=>sent.push({op,...fields}),history,onReport:()=>sent.push({op:'report'})});
   const root=panel.root,q=selector=>root.querySelector(selector);
-  document.body.append(root);panel.update(model);
+  document.body.append(root);if(innerWidth<700)root.style.width='260px';panel.update(model);
   const picker=q('.concurrency-select select');
   function choose(prefix) {
     const option=[...picker.options].find(row=>row.text.startsWith(prefix));
@@ -54,11 +57,38 @@ function exercise({model,hello}) {
   check(lanes()[0].textContent.includes('producer_a, producer_b'),'producer registrations');
   check(lanes()[1].textContent.includes('check_queue') && lanes()[1].textContent.includes('Entry · main'),'cross-function owner');
   check(!q('.concurrency-lanes').textContent.includes('irq'),'same name in a second file is a different queue');
-  q('.concurrency-object-name').click();
+  const source=()=>q('.concurrency-inspector button').click();
+  q('.concurrency-object').click();
+  check(sent.length===0 && q('.concurrency-inspector').textContent.includes('samples'),'pin object details in place');
+  source();
   check(sent.at(-1).id===model.objects.find(obj=>obj.name==='samples' && obj.path==='src/main.c').id,'object declaration');
   lanes()[1].querySelector('button').click();
+  check(q('.concurrency-inspector').textContent.includes('k_msgq_get'),'receiver details');
+  source();
   const receiver=model.functions.find(fn=>fn.name==='check_queue').calls.find(call=>call.name==='k_msgq_get');
   check(sent.at(-1).revision===7 && sent.at(-1).id===receiver.id,'navigate to the actual receive call');
+  const edge=q('.diagram-edge'),hit=edge.querySelector('.diagram-hit');
+  check(+getComputedStyle(hit).strokeWidth.slice(0,-2)>=16 && !!edge.querySelector('[marker-end]'),'directional edge with broad hit area');
+  hit.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,clientX:50,clientY:80}));
+  check(!q('[role=tooltip]').hidden && q('[role=tooltip]').textContent.includes('k_msgq_put'),'relationship hover');
+  const path=edge.querySelector('.diagram-ink'),mid=path.getPointAtLength(path.getTotalLength()/2).matrixTransform(path.getScreenCTM());
+  const target=document.elementFromPoint(mid.x,mid.y);
+  check(target===hit,'edge midpoint is available for mouse selection');
+  target.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,clientX:mid.x,clientY:mid.y}));
+  check(edge.getAttribute('aria-pressed')==='true' && getComputedStyle(edge.querySelector('.diagram-pulse')).display!=='none','edge selection and flow');
+  check(q('.concurrency-inspector').textContent.includes('produce → samples'),'selected transfer endpoints');
+  hit.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:mid.x,clientY:mid.y}));
+  const dest=[...document.querySelectorAll('[role=menuitem]')].find(item=>item.textContent==='Go to destination node');
+  check(dest,'right-click destination navigation');dest.click();
+  check(q('.concurrency-object').getAttribute('aria-pressed')==='true','destination pinned');
+  window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true,cancelable:true}));
+  check(q('.diagram-edge[aria-pressed=true]'),'Alt+Left restores the transfer');
+  window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',altKey:true,cancelable:true}));
+  check(q('.concurrency-object').getAttribute('aria-pressed')==='true','Alt+Right restores the object');
+  const wheel=options=>q('.diagram-canvas').dispatchEvent(new WheelEvent('wheel',{deltaY:25,cancelable:true,...options}));
+  const x=panel.camera.x,y=panel.camera.y,scale=panel.camera.scale;
+  wheel({});wheel({shiftKey:true});check(panel.camera.x<x && panel.camera.y<y,'wheel and Shift+wheel pan both axes');
+  wheel({ctrlKey:true});check(panel.camera.scale<scale,'Ctrl+wheel zoom');
   choose('shared_lock ·');
   check(lanes()[0].textContent.includes('k_mutex_unlock') && lanes()[1].textContent.includes('k_mutex_lock'),'release and acquire');
   choose('unused ·');
@@ -69,8 +99,14 @@ function exercise({model,hello}) {
   check(q('.concurrency-current') && q('.concurrency-diagram').textContent.includes('irq'),'follow the source caret');
   q('.concurrency-diagnostic button').click();
   check(sent.at(-1).id===irq.id && q('.concurrency-diagnostics').textContent.includes('interrupt'),'existing diagnostic');
-  if(innerWidth<700)root.style.width='260px';
-  check(root.scrollWidth<=root.clientWidth+1,'concurrency diagram overflows');
+  choose('IRQ 2 · irq');
+  check(q('.diagram-edge[data-kind=irq]') && q('.diagram-edge[data-kind=overlap]'),'interrupt registration and conflict are drawn as distinct edges');
+  const relation=q('.concurrency-lanes .concurrency-site');
+  check(relation.textContent.includes('samples'),'actual ISR queue access');
+  relation.click();
+  [...q('.concurrency-inspector').querySelectorAll('button')].find(n=>n.textContent==='Trace this object').click();
+  check(q('.concurrency-object').textContent.includes('samples') && q('.concurrency-lanes').textContent.includes('irq'),'continue from ISR to matching queue and users');
+  check(root.scrollWidth<=root.clientWidth+1,'concurrency diagram overflows: '+[...root.children].map(n=>n.className+' '+n.clientWidth+'/'+n.scrollWidth));
   q('.concurrency-report').click();check(sent.at(-1).op==='report','open full report');
   panel.update(hello);
   check(!q('.concurrency-select') && root.textContent.includes('No additional thread registration'),'hello world empty state');
@@ -80,6 +116,6 @@ function exercise({model,hello}) {
 }
 
 test('real concurrency-probe and a main-only app render source links, object lanes and honest empty states',browser_required,async t=>{
-  await exercise_webview(t,{scripts:['ui','project_concurrency'],styles:['project_concurrency'],exercise,input:{
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],exercise,input:{
     model:view([probe,extra]),hello:view([file('src/main.c','int main(void) { printk("Hello World!"); return 0; }')])}});
 });

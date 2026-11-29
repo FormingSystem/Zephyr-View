@@ -4,7 +4,7 @@ globalThis.ZephyrSourceRelations = (() => {
   const {el,button} = ThreadStudioUI;
 
   /** Render the current document's lexical index and locate selected lines in the owning editor. */
-  function mount({nav,container,t,onLine,onExportClassDiagram,onDefinition,onHierarchy}) {
+  function mount({nav,container,t,onLine,onExportClassDiagram,onDefinition,onHierarchy,onFlow}) {
     nav.classList.add('zv-source-tabs');
     container.classList.add('zv-source-relations');
     const tabs = {signals:t('信号流','Signals'),paths:t('调用路径','Call paths'),calls:t('调用点','Call sites'),entries:t('线程入口','Entries'),symbols:t('声明','Declarations'),class_diagram:t('UML 类图','UML classes')};
@@ -195,7 +195,7 @@ globalThis.ZephyrSourceRelations = (() => {
         }
         uml.update(graph.class_diagram || {nodes:[],edges:[]},Boolean(state.issue) || state.current!==state.version,state.uri,state.graphRevision ?? state.version);
       } else if(mode==='paths') {
-        paths??=new source_call_paths(t,source_link,definition_link,()=>{selected=undefined;},onHierarchy);
+        paths??=new source_call_paths(t,source_link,definition_link,()=>{selected=undefined;},onHierarchy,onFlow);
         container.replaceChildren(paths.mount(graph,state));
         if (paths.root) report_coverage(graph,paths.coverage);
       } else {

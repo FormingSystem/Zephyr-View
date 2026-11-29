@@ -1,0 +1,56 @@
+/* Shared surfaces and relationship states for all project diagrams. */
+:root {
+  --diagram-paper:var(--vscode-editor-background,Canvas);
+  --diagram-text:var(--vscode-editor-foreground,CanvasText);
+  --diagram-muted:var(--vscode-descriptionForeground,#707880);
+  --diagram-border:var(--vscode-panel-border,var(--vscode-widget-border,#a7adb4));
+  --diagram-accent:var(--vscode-focusBorder,#0679b9);
+  --diagram-io:var(--vscode-charts-green,#248558);
+  --diagram-irq:var(--vscode-charts-orange,#ae6518);
+}
+.diagram-canvas {position:relative;overflow:hidden;min-width:0;box-sizing:border-box;isolation:isolate;touch-action:none;overscroll-behavior:contain;cursor:grab;border:1px solid var(--diagram-border);border-radius:5px;background:var(--diagram-paper);color:var(--diagram-text);}
+.diagram-canvas.panning,.diagram-canvas.panning * {cursor:grabbing!important;}
+.diagram-scene {transform-origin:0 0;}
+.diagram-detail-viewport {height:clamp(195px,37vh,450px);}
+.diagram-detail-viewport>.diagram-scene {position:relative;box-sizing:border-box;width:100%;min-height:1em;padding:12px;}
+.diagram-camera-tools {display:inline-flex;align-items:center;gap:.25em;margin-inline-start:auto;}
+.diagram-camera-tools output {min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums;}
+.diagram-wires {position:absolute;top:0;left:0;overflow:visible;pointer-events:none;}
+.diagram-edge {--stroke:var(--diagram-muted);outline:none;}
+.diagram-edge[data-kind=call] {--stroke:var(--vscode-symbolIcon-functionForeground,var(--diagram-accent));}
+.diagram-edge[data-kind=irq] {--stroke:var(--diagram-irq);}
+.diagram-edge:is([data-kind=io],[data-kind=entry],[data-kind=handle]) {--stroke:var(--diagram-io);}
+.diagram-edge[data-kind=overlap] {--stroke:var(--vscode-errorForeground,#ac3434);}
+.diagram-wires .diagram-ink {stroke:var(--stroke);stroke-width:1.65;fill:none;}
+.diagram-wires.has-selection .diagram-edge:not(.related):not([aria-pressed=true]):not(:hover) .diagram-ink {opacity:.56;}
+.diagram-edge:is(.related,.current-edge) .diagram-ink {stroke-width:2.35;}
+.diagram-edge:is([data-kind=ref],[data-kind=overlap],.terminal-edge) .diagram-ink {stroke-dasharray:4 3;}
+.diagram-edge:is(:hover,:focus-visible) .diagram-ink {stroke:var(--diagram-accent);stroke-width:3;}
+.diagram-wires .diagram-edge[aria-pressed=true] .diagram-ink {stroke:var(--diagram-accent);stroke-width:4.5;stroke-dasharray:none;opacity:1;}
+.diagram-hit {fill:none;stroke:transparent;stroke-width:var(--diagram-hit,18px);pointer-events:stroke;cursor:pointer;}
+.diagram-pulse {display:none;fill:none;stroke:var(--diagram-paper);stroke-width:2.2;stroke-dasharray:6 17;stroke-linecap:round;pointer-events:none;}
+.diagram-edge[aria-pressed=true] .diagram-pulse {display:block;animation:diagram-flow .9s linear infinite;}
+@keyframes diagram-flow {to {stroke-dashoffset:-23;}}
+@media(prefers-reduced-motion:reduce) {.diagram-edge[aria-pressed=true] .diagram-pulse {animation:none;}}
+.diagram-branch-label {font:600 12px var(--vscode-font-family,sans-serif);fill:var(--diagram-text);stroke:var(--diagram-paper);stroke-width:4;paint-order:stroke fill;pointer-events:none;}
+.diagram-canvas .diagram-node,.diagram-canvas .function-node,.diagram-canvas .concurrency-object,.diagram-canvas .concurrency-site {
+  box-sizing:border-box;background:var(--diagram-paper);color:var(--diagram-text);border:1px solid var(--diagram-border);border-radius:5px;
+}
+.diagram-canvas .diagram-node:is(:hover,.endpoint),.diagram-canvas .function-node:hover,.diagram-canvas .concurrency-site:hover {border-color:var(--diagram-accent);}
+.diagram-canvas .diagram-node[aria-pressed=true],.diagram-canvas .function-owner,.diagram-canvas .concurrency-site:has([aria-pressed=true]),.diagram-canvas .concurrency-object:has([aria-pressed=true]) {outline:2px solid var(--diagram-accent);outline-offset:-2px;background:var(--vscode-editor-inactiveSelectionBackground,var(--diagram-paper));}
+.diagram-tooltip,.diagram-menu {z-index:20;padding:.48em .68em;max-width:min(32rem,90%);color:var(--vscode-editorHoverWidget-foreground,var(--diagram-text));background:var(--vscode-editorHoverWidget-background,var(--diagram-paper));border:1px solid var(--vscode-editorHoverWidget-border,var(--diagram-border));border-radius:4px;box-shadow:0 2px 8px var(--vscode-widget-shadow,#0002);}
+.diagram-tooltip {position:absolute;white-space:pre-line;overflow-wrap:anywhere;pointer-events:none;font:inherit;line-height:1.38;}
+.diagram-menu {position:fixed;z-index:1000;display:grid;padding:3px;max-height:60vh;overflow:auto;}
+.diagram-menu button {font:inherit;text-align:start;padding:.36em .85em;background:transparent;color:inherit;border:0;cursor:pointer;}
+.diagram-menu button:is(:hover,:focus-visible) {outline:none;background:var(--vscode-menu-selectionBackground,Highlight);color:var(--vscode-menu-selectionForeground,HighlightText);}
+.diagram-canvas .pan-node:is(.start,.end) {border-radius:40px;justify-content:center;}
+.diagram-canvas .pan-node.decision {
+  --diamond:polygon(50% 0,100% 50%,50% 100%,0 50%);
+  clip-path:var(--diamond);border:0;border-radius:0;background:var(--diagram-border);justify-content:center;padding:0 20%;
+}
+.diagram-canvas .pan-node.decision::before {content:"";position:absolute;inset:2px 4px;background:var(--diagram-paper);clip-path:var(--diamond);z-index:-1;}
+.diagram-canvas .pan-node.decision:is([aria-pressed=true],:hover,:focus-visible,.endpoint) {background:var(--diagram-accent);}
+.diagram-canvas .pan-node.decision .pan-tag {display:none;}
+.diagram-canvas .pan-node.decision .pan-text {min-width:0;max-width:100%;}
+.pan-node.file-focus .pan-tag,.pan-node.neighbor .pan-tag {color:var(--diagram-accent);}
+.pan-text small {color:var(--diagram-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}

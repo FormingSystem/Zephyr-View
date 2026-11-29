@@ -28,6 +28,10 @@ function exercise(graph) {
   tab('Current file').click();
   q('[data-mode=paths]').click();q('.call-site[data-source-line="2"]').click();
   check(last().op==='edit' && last().uri===uri && last().version===4 && last().line===2,'route call evidence to native editor');
+  q('.file-function-flow').click();
+  check(tab('Call graph').getAttribute('aria-pressed')==='true' && last().testMode==='flow','open a current-file function directly as a flowchart');
+  window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true,cancelable:true}));
+  check(tab('Current file').getAttribute('aria-pressed')==='true','back from flowchart to current-file call paths');
   const count=messages.length;
   receive({type:'projectLocation',uri,line:2,column:3});
   check(messages.length===count && q('.call-site[data-source-line="2"]').getAttribute('aria-pressed')==='true','native selection synchronizes without opening again');
@@ -71,9 +75,11 @@ function exercise(graph) {
 }
 
 test('the project flow and current file share a native editor and a scoped file picker',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_panorama_model','project_panorama','project_concurrency','project_studio'],
+  exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_diagram','project_panorama_model','project_panorama_layout','project_panorama','project_concurrency','project_studio'],
     styles:['project_studio','sourceRelations'],body:`<main id="project-studio"></main><script>
     const messages=[];let state={};
     function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>state,setState:s=>state=s};}
-    globalThis.ZephyrProjectFlow={mount:({send})=>({root:document.createElement('section'),graph:{root:document.createElement('section')},update(){},focus_file(){},refresh(){send('refresh');}})};
+    globalThis.ZephyrProjectFlow={mount:({send,history})=>({root:document.createElement('section'),graph:{root:document.createElement('section')},
+      model:{functions:[{uri:'file:///project/src/main.c',line:1,column:4,id:1,name:'main'}]},choose(){},set_mode(mode){messages.push({testMode:mode});},
+      bookmark(){history.visit('function',()=>{});},update(){},focus_file(){},refresh(){send('refresh');}})};
     </script>`,exercise,input:inspect_buffer('main.c','int main(void) {\n  return poll();\n}').graph}));

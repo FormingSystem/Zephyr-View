@@ -3,23 +3,35 @@
 globalThis.ZephyrProjectFlow=(()=>{
   const {el,button,toolIcon}=ThreadStudioUI;
   const picker_page=100;
+  const contains=(range,site)=>(site.line>range.line || site.line===range.line && site.column>=range.column) &&
+    (site.line<range.endLine || site.line===range.endLine && site.column<range.endColumn);
 
   /** 工程函数与当前原生源码共享焦点。只使用宿主签发的定义和调用点句柄导航。 */
   class project_flow_view {
-    constructor({t,send,onChoose}) {
-      this.t=t;this.send=send;this.history=[];this.by_id=new Map();this.picker_start=0;
+    constructor({t,send,onChoose,history,activate}) {
+      this.t=t;this.send=send;this.navigation=history || ZephyrProjectDiagram.history(window);this.activate=activate;
+      this.by_id=new Map();this.charts=new Map();this.picker_start=0;this.mode='calls';this.request=0;
       this.root=el('section','project-flow');this.status=el('p','flow-status');
       this.search=el('input');this.functions=el('select');
-      this.back=button(toolIcon('chevron-left'),()=>this.go_back());
-      this.back.title=t('返回上个函数','Previous function');this.back.setAttribute('aria-label',this.back.title);
-      this.back.disabled=true;
+      this.back=button(toolIcon('chevron-left'),()=>this.navigation.go(-1));
+      this.back.title=t('后退 (Alt+←)','Back (Alt+←)');this.back.setAttribute('aria-label',this.back.title);
       this.onChoose=onChoose;
       this.search.type='search';this.search.placeholder=t('搜索函数名','Search function names');
       this.search.setAttribute('aria-label',this.search.placeholder);
       this.functions.setAttribute('aria-label',t('工程函数','Project functions'));
       this.status.setAttribute('role','status');this.status.textContent=t('正在读取工程源码…','Reading project sources…');
-      this.graph=ZephyrProjectFunctionGraph.mount({t,choose:id=>this.choose(id,true),reveal:item=>this.reveal(item),
+      this.graph=ZephyrProjectFunctionGraph.mount({t,choose:(id,direction)=>this.open_function(id,direction),reveal:item=>this.reveal(item),
+        remember:()=>this.bookmark(),
         find_definition:site=>send('definition',{revision:this.model.revision,id:site.id})});
+      this.control=ZephyrProjectPanorama.mount({t,flow:true,
+        history:{visit:(key,restore)=>this.bookmark_step(key,restore)},
+        stepActions:row=>this.step_actions(row),
+        reveal:row=>send('flowLocation',{...this.control_request,step:row.step})});
+      this.calls=el('div','function-calls',...this.graph.root.children);
+      this.callsTab=button(t('调用关系','Call relationships'),()=>this.set_mode('calls'));
+      this.flowTab=button(t('函数流程','Control flow'),()=>this.set_mode('flow'));
+      this.graph.root.replaceChildren(el('nav','function-modes',this.callsTab,this.flowTab),this.calls,this.control.root);
+      this.show_mode();
       this.root.append(el('div','flow-tools',this.search,this.functions,this.back,button(t('刷新','Refresh'),()=>this.refresh())),
         this.status,this.graph.root);
       this.search.addEventListener('input',()=>{this.picker_start=0;if (this.model) this.draw_picker();});
@@ -37,17 +49,102 @@ globalThis.ZephyrProjectFlow=(()=>{
     label(fn) {return fn.name+' · '+fn.path+' L'+fn.line;}
     reveal(item) {this.send('reveal',{revision:this.model.revision,id:item.id});}
 
+    step_actions(row) {
+      const fn=this.by_id.get(this.selected);
+      if (fn?.id!==row.id || !Number.isInteger(row.endColumn)) return [];
+      const sites=fn.calls.filter(s=>contains(row,s) && !row.excludedCallRanges?.some(range=>contains(range,s)));
+      return sites.map(site=>{
+        const suffix=' · '+site.name+' · L'+site.line+':'+(site.column+1);
+        const target=site.direction==='call' && site.targets?.length===1 && this.by_id.get(site.targets[0]);
+        if (target) return [this.t('进入被调函数','Enter callee')+suffix,()=>{
+          this.control.select(row.step);this.focus=undefined;this.choose(target.id);
+          if (this.control.data) this.control.select(this.control.main,true,false);
+          this.bookmark();
+        }];
+        if (site.direction==='call') return [this.t('查找定义','Find definition')+suffix,()=>{
+          this.control.select(row.step);this.send('definition',{revision:this.model.revision,id:site.id});
+        }];
+        return [this.t('打开调用点','Open call site')+suffix,()=>{
+          this.control.select(row.step);this.reveal(site);
+        }];
+      });
+    }
+    open_function(id,direction) {
+      this.bookmark();this.choose(id);
+      this.set_mode(direction==='flow'?'flow':'calls');
+      if (direction==='in' || direction==='out') this.graph.change_direction(direction);
+      this.bookmark();
+    }
+    bookmark_step(key,restore) {
+      const fn=this.by_id.get(this.selected);
+      if (!fn || this.restoringStep) return;
+      const owner=this.key(fn);
+      this.navigation.visit(key,()=>{
+        const target=this.by_key.get(owner);
+        if (!target) return false;
+        this.activate?.();this.choose(target.id);this.set_mode('flow');
+        if (this.control.data) return restore();
+        this.pendingStep={request:this.control_request,restore};
+      });
+    }
+    show_mode() {
+      this.calls.hidden=this.mode!=='calls';this.control.root.hidden=this.mode!=='flow';
+      this.callsTab.setAttribute('aria-pressed',String(!this.calls.hidden));
+      this.flowTab.setAttribute('aria-pressed',String(!this.control.root.hidden));
+    }
+    set_mode(mode) {
+      if (!['calls','flow'].includes(mode) || this.mode===mode) return;
+      this.bookmark();this.mode=mode;this.pendingStep=undefined;this.show_mode();
+      if (mode==='flow') this.request_control();else this.graph.draw_wires();
+      this.bookmark();
+    }
+    request_control() {
+      if (this.mode!=='flow') return;
+      if (!this.by_id.has(this.selected)) {
+        this.control_request=undefined;this.control.clear(this.t('未识别到函数。','No indexed functions.'));return;
+      }
+      const {revision}=this.model,id=this.selected;
+      if (this.control_request?.revision===revision && this.control_request.id===id) return;
+      this.pendingStep=undefined;this.control_request={revision,id,request:++this.request};
+      if (this.charts.has(id)) {
+        this.control.control(this.charts.get(id),this.by_id.get(id));return;
+      }
+      this.control.clear(this.t('正在解析函数流程…','Reading control flow…'));
+      this.send('controlFlow',this.control_request);
+    }
+    receive_control(message) {
+      const current=this.control_request;
+      if (!current || ['revision','id','request'].some(k=>current[k]!==message[k])) return;
+      const fn=this.by_id.get(message.id);
+      if (!fn) return;
+      this.charts.set(fn.id,message.graph);
+      this.control.control(message.graph,fn);
+      if (this.pendingStep?.request===current && this.control.data) {
+        this.restoringStep=true;
+        try {this.pendingStep.restore();} finally {this.restoringStep=false;this.pendingStep=undefined;}
+      } else this.follow_statement();
+    }
+    bookmark() {
+      const fn=this.by_id.get(this.selected);
+      if (!fn || this.graph.root.hidden || this.root.hidden) return;
+      if (this.mode==='flow' && this.control.data) {this.control.bookmark();return;}
+      const key=this.key(fn),mode=this.mode,direction=this.graph.direction,selection=this.graph.selection;
+      this.navigation.visit(JSON.stringify(['function',key,mode,direction,selection]),()=>{
+        const target=this.by_key.get(key);
+        if (!target) return false;
+        this.activate?.();this.choose(target.id);this.set_mode(mode);
+        this.graph.change_direction(direction);this.graph.restore_selection(selection);
+        if (mode==='flow' && this.control.data) this.control.select(this.control.main,true,false);
+      });
+    }
     choose(id,navigate=false) {
       const fn=this.by_id.get(id);
       if (!fn) return;
-      if (navigate && this.selected && id!==this.selected) this.history.push(this.selected);
+      if (navigate) this.bookmark();
       this.selected=id;
       if (navigate) {this.focus=undefined;this.search.value='';this.onChoose?.(fn);this.reveal(fn);}
-      this.graph.follow(undefined);this.draw_picker(true);this.graph.set_owner(fn);
-    }
-    go_back() {
-      const previous=this.by_id.get(this.history.pop());
-      if (previous) {this.choose(previous.id);this.reveal(previous);}
+      this.graph.follow(undefined);this.draw_picker(true);this.graph.set_owner(fn);this.request_control();
+      if (navigate) this.bookmark();
     }
     draw_picker(follow=false) {
       const query=this.search.value.trim().toLowerCase(),matches=this.model.functions.filter(fn=>fn.name.toLowerCase().includes(query));
@@ -61,12 +158,17 @@ globalThis.ZephyrProjectFlow=(()=>{
       if (end<matches.length) page.push(option('next',this.t('下一页函数','Next functions')));
       this.functions.replaceChildren(...page);
       this.functions.value=String(this.selected);
-      this.functions.disabled=!matches.length;this.back.disabled=!this.history.length;
+      this.functions.disabled=!matches.length;
     }
 
     focus_file(uri,line,column) {
       this.focus={uri,line,column};
       if (!this.model) return;
+      if (this.mode==='flow' && !this.graph.root.hidden && !this.root.hidden) {
+        const match=this.model.functions.find(fn=>fn.uri===uri && fn.line<=line && line<=fn.end);
+        if (match && match.id!==this.selected) this.choose(match.id);
+        this.follow_statement();return;
+      }
       const visible=this.graph.site_at(uri,line,column);
       if (visible) {this.graph.follow(visible);return;}
       const matches=this.model.functions.filter(fn=>fn.uri===uri && fn.line<=line && line<=fn.end);
@@ -77,6 +179,14 @@ globalThis.ZephyrProjectFlow=(()=>{
         if (site) {this.graph.change_direction('out');this.graph.follow(site);return;}
       }
       this.graph.follow(undefined);
+    }
+    follow_statement() {
+      if (!this.control.data || !this.focus || this.mode!=='flow') return;
+      const {uri,line,column}=this.focus;
+      const candidates=[...this.control.data.nodes.values()].filter(n=>n.row.uri===uri && n.row.line===line);
+      const nearest=candidates.filter(n=>n.row.column<=column).sort((a,b)=>b.row.column-a.row.column)[0];
+      const node=nearest || (candidates.length===1 && candidates[0]);
+      if (node && this.control.selected!==node.key) this.control.select(node.key,true,false);
     }
     report_status(model) {
       const t=this.t;
@@ -99,16 +209,20 @@ globalThis.ZephyrProjectFlow=(()=>{
         const messages={restricted:this.t('请信任工作区后读取工程源码。','Trust the workspace to index project sources.'),
           error:this.t('无法读取工程源码，请刷新。','Could not read the project sources. Refresh to retry.'),
           stale:this.t('源码已变化，此位置需要重新索引。','Source changed. Refresh the index before navigating.')};
-        this.status.textContent=messages[message.status] || '';return;
+        this.status.textContent=messages[message.status] || '';
+        this.charts.clear();this.control_request=undefined;this.control.clear(this.status.textContent);return;
       }
-      const old=this.by_id.get(this.selected),history=this.history.map(id=>this.by_id.get(id)).filter(Boolean);
+      const old=this.by_id.get(this.selected),selection=this.graph.selection;
+      if (message.revision!==this.model?.revision) this.charts.clear();
       this.model=message;this.by_id=new Map(message.functions.map(fn=>[fn.id,fn]));
-      const by_key=new Map(message.functions.map(fn=>[this.key(fn),fn]));
-      this.history=history.map(fn=>by_key.get(this.key(fn))?.id).filter(id=>id!==undefined);
-      this.selected=(old && by_key.get(this.key(old)) || message.functions.find(fn=>fn.name==='main') || message.functions[0])?.id;
+      this.by_key=new Map(message.functions.map(fn=>[this.key(fn),fn]));
+      const previous=old && this.by_key.get(this.key(old));
+      this.selected=(previous || message.functions.find(fn=>fn.name==='main') || message.functions[0])?.id;
       this.report_status(message);this.draw_picker();this.graph.set_model(message.functions);
       this.graph.active_site=undefined;this.graph.set_owner(this.by_id.get(this.selected));
+      if (previous && selection) this.graph.restore_selection(selection);
       if (this.focus) this.focus_file(this.focus.uri,this.focus.line,this.focus.column);
+      this.request_control();
     }
   }
   return {mount:options=>new project_flow_view(options)};

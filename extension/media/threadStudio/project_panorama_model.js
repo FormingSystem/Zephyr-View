@@ -105,23 +105,5 @@ globalThis.ZephyrPanoramaModel=({files=[],functions=[],entries=[],objects=[],int
     }
     return [...new Map(routes.map(route=>[JSON.stringify(route),route])).values()];
   }
-  // Lay adjacent translation units out together, starting with the application entry.
-  const adjacent=new Map();
-  for (const link of edges) {
-    const from=nodes.get(link.from).file,to=nodes.get(link.to).file;
-    if (from===to) continue;
-    if (!adjacent.has(from)) adjacent.set(from,new Set());
-    adjacent.get(from).add(to);
-  }
-  const ordered=[],seen=new Set();
-  const main=functions.find(fn=>fn.name==='main');
-  for (const root of [groups.get(main?.uri),...groups.values()]) {
-    if (!root || seen.has(root)) continue;
-    const next=[root];seen.add(root);
-    for (let i=0;i<next.length;i++) {
-      const file=next[i];ordered.push(file);
-      for (const peer of adjacent.get(file) || []) if (!seen.has(peer)) {seen.add(peer);next.push(peer);}
-    }
-  }
-  return {groups,nodes,edges,handoffs,ordered};
+  return {groups,nodes,edges,handoffs};
 };

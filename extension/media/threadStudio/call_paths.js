@@ -60,12 +60,13 @@ class source_call_index {
 
 /** A branch is one path through the file. Expand only the branch explicitly requested. */
 class source_call_paths {
-  constructor(t,source_link,definition_link,clear_selection,on_hierarchy) {
+  constructor(t,source_link,definition_link,clear_selection,on_hierarchy,on_flow) {
     this.t=t;
     this.source_link=source_link;
     this.definition_link=definition_link;
     this.clear_selection=clear_selection;
     this.on_hierarchy=on_hierarchy;
+    this.on_flow=on_flow;
     this.scope='file';
     this.direction='outgoing';
     this.expanded=new Set();
@@ -115,6 +116,8 @@ class source_call_paths {
       ['outgoing',t('被调函数 →','Callees →')],['incoming',t('← 调用者','← Callers')]
     ],this.direction,id=>this.select_root(this.root,id));
     const tools=el('div','call-tools',el('label','',t('起点','Root'),this.picker),this.direction_picker);
+    if (this.on_flow) tools.append(ThreadStudioUI.button(t('函数流程','Control flow'),
+      ()=>this.on_flow(this.index.functions.get(this.root),this.source),'file-function-flow'));
     if (this.on_hierarchy) tools.prepend(this.scope_controls());
     this.canvas=el('div','call-tree');
     this.coverage=el('small','call-coverage',t('当前文件的静态直接调用。间接调用和未解析的 C++ 成员调用可能缺失。',

@@ -3,12 +3,7 @@
 /** 以焦点函数的直接关系构图。节点使用工程索引的声明 ID，箭线使用调用点 ID。 */
 globalThis.ZephyrProjectFunctionGraph=(()=>{
   const {el,button}=ThreadStudioUI;
-  const svg_ns='http://www.w3.org/2000/svg', page_size=5, sites_per_group=4;
-  function svg(name,attrs) {
-    const node=document.createElementNS(svg_ns,name);
-    for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,String(value));
-    return node;
-  }
+  const D=ZephyrProjectDiagram,page_size=5, sites_per_group=4;
 
   /** 不同调用点分别保留位置；只有索引确认是同一声明时才共用函数节点。 */
   function add_relation(groups,key,fn,site) {
@@ -17,18 +12,21 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
   }
 
   class function_graph {
-    constructor({t,choose,reveal,find_definition}) {
-      Object.assign(this,{t,choose,reveal,find_definition});this.direction='out';this.page=0;
+    constructor({t,choose,reveal,find_definition,remember}) {
+      Object.assign(this,{t,choose,reveal,find_definition,remember});this.direction='out';this.page=0;
       this.root=el('section','function-graph');this.toolbar=el('nav','function-graph-tools');
       this.grid=el('div','function-graph-grid');this.footer=el('div','function-graph-pages');
-      this.root.append(this.toolbar,this.grid,this.footer);
+      this.viewport=el('div','diagram-detail-viewport',this.grid);
+      this.camera=D.camera(this.viewport,this.grid,t,()=>({w:this.grid.offsetWidth,h:this.grid.offsetHeight}));
+      D.hover(this.viewport);this.info=el('section','pan-inspector function-inspector');
+      this.info.setAttribute('aria-label',t('选中项详情','Selection details'));
+      this.root.append(el('div','function-controls',this.toolbar,this.camera.controls),this.viewport,this.footer,this.info);
       this.root.setAttribute('aria-label',t('函数调用图','Function call graph'));
       this.out=button(t('被调函数','Callees'),()=>this.change_direction('out'));
       this.inc=button(t('调用方','Callers'),()=>this.change_direction('in'));
       this.toolbar.setAttribute('aria-label',t('调用方向','Call direction'));
       this.toolbar.append(this.inc,this.out);
       this.resize=new ResizeObserver(()=>this.draw_wires());this.resize.observe(this.grid);
-      this.marker='function-arrow-'+Math.random().toString(36).slice(2);
     }
 
     /** 每次刷新按当前索引重建反向邻接表，同名多候选不会被当成已确认的调用方。 */
@@ -38,7 +36,8 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
         const groups=new Map();this.outgoing.set(caller.id,groups);
         for (const site of caller.calls) {
           const target=site.targets?.length===1?this.by_id.get(site.targets[0]):undefined;
-          add_relation(groups,target?'fn:'+target.id:'site:'+site.id,target,site);
+          const key=target?'fn:'+target.id:site.direction==='call' && !site.targets?.length?'external:'+site.name:'site:'+site.id;
+          add_relation(groups,key,target,site);
           if (!target) continue;
           if (!this.incoming.has(target.id)) this.incoming.set(target.id,new Map());
           add_relation(this.incoming.get(target.id),caller.id,caller,site);
@@ -48,10 +47,10 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
 
     change_direction(direction) {
       if (this.direction===direction) return;
-      this.direction=direction;this.page=0;this.draw();
+      this.remember();this.direction=direction;this.page=0;this.clear_selection();this.draw();this.remember();
     }
     set_owner(fn) {
-      if (this.fn?.id!==fn?.id) this.page=0;
+      if (this.fn!==fn) {this.page=0;this.clear_selection();}
       this.fn=fn;this.draw();
     }
     groups() {
@@ -59,15 +58,66 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
       return [...(index?.get(this.fn?.id)?.values() || [])];
     }
     label(fn) {return fn.path+' · L'+fn.line;}
+    identity(row) {return JSON.stringify([row.uri,row.name,row.line,row.column]);}
+    clear_selection() {this.selection=undefined;this.info.replaceChildren();}
+    pin(kind,row) {
+      this.remember();this.selection=[kind,this.identity(row)];this.show_selection();this.highlight();this.remember();
+    }
+    restore_selection(selection) {
+      this.selection=selection;
+      if (selection) {
+        const match=this.groups().findIndex(g=>[g.fn,...g.sites].some(r=>r && this.identity(r)===selection[1]));
+        if (match!==-1 && this.page!==Math.floor(match/page_size)) {
+          this.page=Math.floor(match/page_size);this.draw();
+        }
+      }
+      this.show_selection();this.highlight();
+    }
+    node_actions(fn) {
+      const t=this.t;
+      return [[t('打开定义','Open definition'),()=>this.reveal(fn)],
+        [t('查看被调函数','Show callees'),()=>this.choose(fn.id,'out')],
+        [t('查看调用方','Show callers'),()=>this.choose(fn.id,'in')],
+        [t('查看函数流程','Show control flow'),()=>this.choose(fn.id,'flow')]];
+    }
+    endpoints(group) {
+      const peer=group.fn?.name || group.sites[0].name;
+      return (this.direction==='in'?[peer,this.fn.name]:[this.fn.name,peer]).join(' → ');
+    }
+    group_actions(group) {
+      const actions=group.sites.map(site=>[this.t('打开调用点','Open call site')+' · '+this.label(site)+':'+(site.column+1),()=>this.reveal(site)]);
+      if (group.fn) actions.push(...this.node_actions(group.fn));
+      else if (!group.sites[0].targets?.length && group.sites[0].direction==='call')
+        actions.push([this.t('查找定义','Find definition'),()=>this.find_definition(group.sites[0])]);
+      return actions;
+    }
+    show_selection() {
+      this.info.replaceChildren();if (!this.selection) return;
+      const [kind,key]=this.selection;
+      if (kind==='definition') {
+        const fn=[...this.by_id.values()].find(row=>this.identity(row)===key);
+        if (fn) this.info.append(el('div','pan-selection',el('strong','',fn.name),el('small','',this.label(fn)),
+          ...this.node_actions(fn).map(([label,action])=>button(label,action))));
+      } else {
+        const group=this.groups().find(g=>this.identity(g.sites[0])===key);
+        if (!group) return;
+        this.info.append(el('div','pan-selection',el('strong','',this.endpoints(group))));
+        for (const site of group.sites) this.info.append(el('div','pan-link',el('code','',site.name+'('+site.args+')'),
+          button(this.label(site)+':'+(site.column+1),()=>this.reveal(site))));
+      }
+    }
     definition(fn,owner=false) {
-      const node=button(el('strong','',fn.name),()=>owner?this.reveal(fn):this.choose(fn.id),'function-node');
-      node.append(el('small','',this.label(fn)));
-      node.title=this.t('打开定义','Open definition')+' · '+fn.name+' · '+this.label(fn);node.dataset.definition=String(fn.id);
+      const node=button(el('strong','',fn.name),()=>this.pin('definition',fn),'diagram-node function-node');
+      const role=owner?this.t('当前函数','Current function'):this.direction==='out'?this.t('被调函数','Callee'):this.t('调用方','Caller');
+      node.append(el('small','',role));node.dataset.tip=role+' · '+fn.name+'\n'+this.label(fn);
+      node.setAttribute('aria-label',node.dataset.tip);node.dataset.definition=String(fn.id);
+      node.ondblclick=()=>this.reveal(fn);D.actions(node,()=>this.node_actions(fn));
       if (owner) {node.classList.add('function-owner');node.setAttribute('aria-current','true');}
       return node;
     }
 
-    terminal(site) {
+    terminal(group) {
+      const site=group.sites[0];
       const directions={in:this.t('接收自','Receive from'),out:this.t('发送至','Send to'),access:this.t('访问','Access')};
       let kind=this.t('当前索引中未找到实现','No implementation in this index');
       if (site.object) kind=directions[site.direction]+' '+site.object;
@@ -75,8 +125,13 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
       if (site.direction==='indirect') kind=this.t('间接调用 · 目标待核对','Indirect call · check target');
       const candidates=site.targets?.length>1;
       if (candidates) kind=this.t('存在多个候选定义','Multiple candidate definitions');
-      const card=el('div','function-node function-terminal',el('strong','',site.name+'('+site.args+')'),el('small','',kind));
-      card.title=site.name+'('+site.args+')';
+      const card=el('div','diagram-node function-node function-terminal',el('strong','',site.name),el('small','',kind));
+      card.dataset.tip=kind+'\n'+site.name+'('+site.args+')\n'+this.label(site);card.tabIndex=0;
+      card.setAttribute('aria-label',card.dataset.tip);
+      card.onclick=e=>{if (!e.target.closest('button,summary')) this.pin('terminal',site);};
+      card.onkeydown=e=>{if (e.target===card && ['Enter',' '].includes(e.key)) {e.preventDefault();this.pin('terminal',site);}};
+      card.ondblclick=e=>{if (!e.target.closest('button,summary')) this.reveal(site);};
+      D.actions(card,()=>this.group_actions(group));
       if (candidates) {
         const options=el('details','function-candidates',el('summary','',this.t('候选定义','Candidates')+' ('+site.targets.length+')'));
         card.append(options);options.addEventListener('toggle',()=>{
@@ -120,7 +175,7 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
         });
         more.title=this.t('显示其余调用点','Show remaining call sites');list.append(more);
       }
-      const peer=group.fn?this.definition(group.fn):this.terminal(group.sites[0]);
+      const peer=group.fn?this.definition(group.fn):this.terminal(group);
       if (group.fn?.id===this.fn.id) peer.append(el('small','',this.t('递归','Recursive')));
       if (group.sites.every(site=>site.conditional)) peer.append(el('small','',this.t('条件编译','Conditional')));
       list.style.gridRow=peer.style.gridRow=String(index+1);list.style.gridColumn='2';
@@ -157,37 +212,31 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
     }
 
     prepare_wires() {
-      const marker=svg('marker',{id:this.marker,viewBox:'0 0 10 10',refX:9,refY:5,markerUnits:'userSpaceOnUse',markerWidth:11,markerHeight:11,orient:'auto'});
-      marker.append(svg('path',{d:'M 1 1 L 9 5 L 1 9',class:'function-arrowhead'}));
-      const defs=svg('defs',{});defs.append(marker);
-      this.layer=svg('svg',{class:'function-wires','aria-hidden':'true'});this.layer.append(defs);
-      this.grid.prepend(this.layer);this.draw_wires();
+      this.layer=D.layer('function-wires');this.grid.prepend(this.layer.root);this.draw_wires();
     }
 
     /** 路径端点由实际卡片边界决定，窄栏、字体缩放及折叠候选都使用同一几何。 */
     draw_wires() {
       if (!this.layer) return;
-      this.layer.querySelectorAll('g').forEach(g=>g.remove());
+      this.layer.root.querySelectorAll('g').forEach(g=>g.remove());
       const box=this.grid.getBoundingClientRect();if (!box.width || !box.height) return;
+      const scale=this.camera.scale;
       for (const {peer,list,group} of this.links) {
         const outgoing=this.direction==='out',from=(outgoing?this.owner:peer).getBoundingClientRect();
         const to=(outgoing?peer:this.owner).getBoundingClientRect();
-        const x=from.right-box.left,y=from.top+from.height/2-box.top,end=to.left-box.left,b=to.top+to.height/2-box.top;
-        const labels=list.getBoundingClientRect(),cx=labels.left+labels.width/2-box.left,cy=labels.top+labels.height/2-box.top;
+        const x=(from.right-box.left)/scale,y=(from.top+from.height/2-box.top)/scale,end=(to.left-box.left)/scale,b=(to.top+to.height/2-box.top)/scale;
+        const labels=list.getBoundingClientRect(),cx=(labels.left+labels.width/2-box.left)/scale,cy=(labels.top+labels.height/2-box.top)/scale;
         const mid_from=(x+cx)/2,mid_to=(cx+end)/2;
         const d='M '+x+' '+y+' C '+mid_from+' '+y+', '+mid_from+' '+cy+', '+cx+' '+cy+
           ' C '+mid_to+' '+cy+', '+mid_to+' '+b+', '+end+' '+b;
-        const line=svg('g',{class:'function-edge','data-edge':group.sites[0].id});
+        const site=group.sites[0],details=group.sites.slice(0,sites_per_group).map(s=>this.label(s)).join('\n');
+        const line=D.wire(this.layer,{d,classes:'function-edge',kind:group.fn?'call':'ref',key:site.id,
+          label:this.endpoints(group)+'\n'+details,pick:()=>this.pin('edge',site)});
         line.classList.toggle('terminal-edge',!group.fn || group.sites.every(site=>site.conditional));
-        line.classList.toggle('current-edge',group.sites.some(site=>site.id===this.active_site));
-        const ink=svg('path',{d,class:'function-edge-ink','marker-end':'url(#'+this.marker+')'});
-        const hit=svg('path',{d,class:'function-edge-hit'});
-        const title=svg('title',{});title.textContent=group.sites.slice(0,sites_per_group).map(s=>s.name+'(…) · L'+s.line).join('\n')+
-          (group.sites.length>sites_per_group?' (+'+(group.sites.length-sites_per_group)+')':'');
-        line.append(title,ink,hit);hit.addEventListener('click',()=>{
-          this.reveal(group.sites.find(site=>site.id===this.active_site) || group.sites[0]);
-        });this.layer.append(line);
+        D.actions(line,()=>this.group_actions(group));
+        line.ondblclick=()=>this.reveal(group.sites.find(s=>s.id===this.active_site) || site);
       }
+      this.highlight();
     }
 
     /** 源码选区不触发往返导航；同一行多个调用按 UTF-16 列就近匹配。 */
@@ -210,8 +259,20 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
       for (const link of this.grid.querySelectorAll('[data-site]')) {
         link.setAttribute('aria-current',Number(link.dataset.site)===this.active_site?'location':'false');
       }
-      for (const {group} of this.links) this.layer?.querySelector('[data-edge="'+group.sites[0].id+'"]')
-        ?.classList.toggle('current-edge',group.sites.some(site=>site.id===this.active_site));
+      const [kind,key]=this.selection || [];
+      for (const card of this.grid.querySelectorAll('[data-definition]')) {
+        const row=this.by_id.get(Number(card.dataset.definition));
+        card.setAttribute('aria-pressed',String(kind==='definition' && this.identity(row)===key));
+      }
+      for (const {peer,group} of this.links || []) {
+        const site=group.sites[0],same=this.identity(site)===key;
+        const edge=this.layer?.root.querySelector('[data-edge="'+site.id+'"]');
+        edge?.classList.toggle('current-edge',group.sites.some(s=>s.id===this.active_site));
+        edge?.setAttribute('aria-pressed',String(kind==='edge' && same));
+        peer.classList.toggle('endpoint',kind==='edge' && same);
+        if (!group.fn) peer.setAttribute('aria-pressed',String(kind==='terminal' && same));
+      }
+      this.owner?.classList.toggle('endpoint',kind==='edge');
     }
   }
   return {mount:options=>new function_graph(options)};

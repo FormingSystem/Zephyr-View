@@ -80,6 +80,30 @@ test('a slow older read cannot replace the newer project index',async t=>{
   assert.deepEqual(messages.map(msg=>msg.scanned),[3]);
 });
 
+test('control flow is derived from the selected definition and opens the exact statement in live source',async t=>{
+  const {flow,docs,messages,opened}=host_fixture();t.after(()=>flow.dispose());
+  docs[0].text=['int main(void) {','  int n = 0;','  while (n < 4) {','    if (n == 2) return n;','    ++n;','  }','  return 0;','}'].join('\n');
+  await flow.refresh();
+  const model=messages.at(-1),fn=model.functions.find(f=>f.name==='main');
+  const request={id:fn.id,revision:model.revision,request:1};
+  await flow.control_flow(request);
+  const result=messages.at(-1);assert.equal(result.type,'projectControlFlow');
+  const {nodes,edges,entry}=result.graph;
+  const row=label=>nodes.find(n=>n.name===label);
+  const test=row('n < 4'),decision=row('n == 2'),end=nodes.find(n=>n.kind==='end');
+  assert.equal(nodes[entry].kind,'start');assert.equal(test.kind,'decision');
+  const goes=(from,to,label)=>edges.some(e=>e.from===from.id && e.to===to.id && (label===undefined || e.label===label));
+  assert.ok(goes(test,decision,'yes'));assert.ok(goes(test,row('return 0;'),'no'));
+  assert.ok(goes(decision,row('return n;'),'yes'));assert.ok(goes(row('return n;'),end));
+  assert.ok(goes(decision,row('++n;'),'no'));assert.ok(goes(row('++n;'),test));
+  await flow.control_flow({...request,op:'flowLocation',step:decision.id});
+  assert.deepEqual(opened,[['/work/app/main.c',4,4]]);
+  docs[0].text='\n'+docs[0].text;
+  await flow.control_flow({...request,op:'flowLocation',step:decision.id});
+  assert.equal(opened.length,1);
+  await flow.control_flow(request);assert.equal(messages.at(-1).graph.issue,'stale');
+});
+
 test('a native edit updates only its file, including a header used by another translation unit',async t=>{
   const {flow,docs,messages,api,sources}=host_fixture();t.after(()=>flow.dispose());
   const header=new uri('/work/app/driver.h');
@@ -198,7 +222,10 @@ function exercise(view) {
   check(all('.function-edge').length===2 && all('.function-site').length===3,'group the two calls to a single known destination');
   const [first,second,external]=main.calls;
   q(edge_sel(first)+' .function-edge-hit').dispatchEvent(new MouseEvent('click',{bubbles:true}));
-  check(message(first.id),'click on the edge to reveal its source location');
+  check(!sent.length && q('.function-inspector').textContent.includes('main → start_driver') &&
+    q(edge_sel(first)).getAttribute('aria-pressed')==='true' &&
+    getComputedStyle(q(edge_sel(first)+' .diagram-pulse')).display!=='none','click pins the edge and both source sites');
+  q('.function-inspector .pan-link button').click();check(message(first.id),'open first call site from selected edge');
   q(site_sel(second)).click();check(message(second.id),'the second call has its own source location');
   const prior=sent.length;flow.focus_file(main.uri,second.line,second.column);
   check(sent.length===prior && q(site_sel(second)).getAttribute('aria-current')==='location' &&
@@ -206,11 +233,21 @@ function exercise(view) {
   check(q(edge_sel(external)).classList.contains('terminal-edge') && q('.function-terminal').textContent.includes('No implementation in this index'),'external unresolved terminal');
   q('.function-lookup').click();check(sent.at(-1)[0]==='definition' && sent.at(-1)[1].id===external.id && sent.at(-1)[1].revision===42,'language service fallback for missing direct definition');
   check(q('.flow-status').textContent.includes('Parsed 1') && q('.flow-status').textContent.includes('Reused 3') && !q('.flow-status').title.includes('80'),'incremental index status');
-  q('[data-definition="'+driver.id+'"]').click();check(owner()===driver.id && message(driver.id),'cross-file definition and graph exploration');
+  const card=q('[data-definition="'+driver.id+'"]'),beforePin=sent.length;
+  card.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
+  check(q('.function-calls [role=tooltip]').textContent.includes('device.c'),'hover exposes definition location');
+  card.click();check(owner()===main.id && sent.length===beforePin && q('.function-inspector').textContent.includes('start_driver'),'pin a cross-file symbol');
+  card.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+  const context=[...document.querySelectorAll('[role=menuitem]')];
+  context.find(b=>b.textContent==='Show callees').click();
+  check(owner()===driver.id && sent.length===beforePin,'expand the graph across files without moving the source cursor');
   q('.function-graph-tools button:first-child').click();check(q('[data-definition="'+main.id+'"]'),'caller from another file');
   q(site_sel(second)).click();flow.focus_file(main.uri,second.line,second.column);
   check(owner()===driver.id && q(site_sel(second)).getAttribute('aria-current')==='location','incoming call click stays on the selected graph root');
-  q('.flow-tools button').click();check(owner()===main.id && message(main.id),'history returns across files');
+  const alt=key=>window.dispatchEvent(new KeyboardEvent('keydown',{key,altKey:true,bubbles:true}));
+  alt('ArrowLeft');check(q('.function-graph-tools button:last-child').getAttribute('aria-pressed')==='true','back restores call direction');
+  q('.flow-tools button').click();check(owner()===main.id && q('.function-inspector').textContent.includes('start_driver'),'history returns across files and restores selection');
+  alt('ArrowRight');check(owner()===driver.id,'forward restores graph root');
   choose(by_name('review'));q('.function-graph-tools button:last-child').click();
   const terms=all('.function-terminal');check(terms.some(n=>n.textContent.includes('Indirect call')) &&
     terms.some(n=>n.textContent.includes('Unexpanded macro')),'indirect and macro sites stay terminal');
@@ -229,6 +266,18 @@ function exercise(view) {
   check(picker.options.length<=102 && picker.querySelector('[value=next]'),'large indexes page the visible picker');
   find.value='fn_2200';find.dispatchEvent(new Event('input'));check(picker.options.length===1,'search the whole index');
   choose(library.at(-1));check(owner()===5200,'definition past two thousand remains reachable');
+  const count=sent.filter(([op])=>op==='controlFlow').length;
+  q('.function-modes button:last-child').click();
+  const [op,req]=sent.at(-1);check(op==='controlFlow' && req.id===5200 &&
+    sent.filter(([op])=>op==='controlFlow').length===count+1,'flow is requested lazily for the focused symbol');
+  const chart={nodes:[{id:0,name:'fn_2200',kind:'start',line:1,column:5},{id:1,name:'ready',kind:'decision',line:2,column:2},
+    {id:2,name:'',kind:'end',line:3,column:0}],entry:0,edges:[{from:0,to:1,label:''},{from:1,to:2,label:'yes'},{from:1,to:1,label:'no'}]};
+  flow.receive_control({...req,request:req.request-1,graph:chart});check(!q('.pan-node.decision'),'obsolete control graph ignored');
+  flow.receive_control({...req,graph:chart});
+  const condition=q('.pan-node.decision');check(condition && q('.diagram-branch-label') && q('.function-calls').hidden,'control flow drawn in its own mode');
+  condition.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+  check(sent.at(-1)[0]==='flowLocation' && sent.at(-1)[1].step===1 && sent.at(-1)[1].id===5200,'control flow jumps carry the selected owner and statement');
+  q('.function-modes button:first-child').click();check(!q('.function-calls').hidden,'return to the same cross-function graph');
   flow.update({...view,functions:[],entries:[],scanned:0});check(q('.function-empty').textContent.includes('No indexed functions'),'index emptied after refresh');
 }
 
@@ -241,8 +290,52 @@ test('function nodes, directed call edges and native source locations in compact
     file('plugins/other.c',['void overload(void) {}'])
   ];
   const {locations,...data}=build_project_flow(files);
-  await exercise_webview(t,{scripts:['ui','project_function_graph','project_flow'],styles:['project_flow'],exercise,
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_panorama','project_function_graph','project_flow'],
+    styles:['project_flow','project_panorama','project_diagram'],exercise,
     input:{...data,status:'ready',revision:42,mode:'application',scanned:files.length,parsed:1,reused:3}});
+});
+
+test('a statement drills down across files and one Alt+Left restores that exact statement',browser_required,async t=>{
+  const {function_flow}=require('../extension/source_control_flow');
+  const files=[
+    file('main.c',['int main(int (*fp)(int)) {','  int value = work(1) +',
+      '    work(2) + sizeof(work(8)); work(4);','  fp(value);','  overload();','  return missing();','}']),
+    file('a.c',['int work(int n) { return n; }','void overload(void) {}']),
+    file('b.c',['void overload(void) {}'])
+  ];
+  const {locations,...model}=build_project_flow(files);
+  const graphs=Object.fromEntries(model.functions.map(fn=>{
+    const {file,row}=locations.get(fn.id);return [fn.id,function_flow(file.text,row)];
+  }));
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_panorama','project_function_graph','project_flow'],
+    styles:['project_flow','project_panorama','project_diagram'],input:{model:{...model,status:'ready',revision:1},graphs},
+    exercise:({model,graphs})=>{
+      const sent=[],flow=ZephyrProjectFlow.mount({t:(_,en)=>en,send:(op,request)=>sent.push([op,request])});
+      const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const clickFlow=()=>flow.flowTab.click();
+      const receive=()=>{const [op,req]=sent.at(-1);check(op==='controlFlow','flow requested');flow.receive_control({...req,graph:graphs[req.id]});};
+      const find=label=>[...flow.control.scene.querySelectorAll('.pan-node')].find(n=>n.innerText.includes(label));
+      const actions=()=>[...flow.control.info.querySelectorAll('.pan-selection button')];
+      const alt=key=>window.dispatchEvent(new KeyboardEvent('keydown',{key,altKey:true,bubbles:true}));
+      document.body.append(flow.root);flow.update(model);clickFlow();receive();
+      const main=model.functions.find(f=>f.name==='main'),work=model.functions.find(f=>f.name==='work');
+      find('int value = work').click();
+      const entry=actions().filter(b=>b.textContent.startsWith('Enter callee'));
+      check(entry.length===2 && entry[0].textContent.endsWith('L2:15') && entry[1].textContent.endsWith('L3:5'),
+        'two distinct calls in a multiline expression, excluding sizeof and the next statement');
+      const step=flow.control.selected;
+      entry[1].click();receive();
+      check(flow.selected===work.id && flow.control.selected===graphs[work.id].entry,'enter the resolved callee at its entry');
+      alt('ArrowLeft');check(flow.selected===main.id && flow.control.selected===step,'one back restores the calling statement');
+      alt('ArrowRight');check(flow.selected===work.id && flow.control.selected===graphs[work.id].entry,'one forward restores the callee');
+      alt('ArrowLeft');
+      for (const [symbol,call,op] of [['fp(value)','fp','reveal'],['overload();','overload','definition'],['return missing','missing','definition']]) {
+        const node=find(symbol);node.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+        const menu=[...document.querySelectorAll('[role=menuitem]')],item=menu.find(b=>b.textContent.includes(' · '+call+' · L'));
+        check(item && !item.textContent.startsWith('Enter callee'),'unknown and ambiguous calls offer navigation without a guessed edge');
+        item.click();check(sent.at(-1)[0]===op && sent.at(-1)[1].id===main.calls.find(s=>s.name===call).id,'exact source location for '+call);
+      }
+    }});
 });
 
 test('complete signatures and long calls with the same prefix navigate to distinct relocated lines',async t=>{

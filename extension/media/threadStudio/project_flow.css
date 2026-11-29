@@ -23,23 +23,24 @@
 .project-flow button:focus-visible,.function-candidates summary:focus-visible {outline:2px solid var(--flow-accent);}
 .project-flow button:disabled {color:var(--vscode-disabledForeground);cursor:default;background:transparent;}
 .function-graph {min-width:0;}
-.function-graph-tools {padding:.35em 0 .55em;border-top:1px solid var(--flow-border);}
-.function-graph-tools button[aria-pressed=true] {border-bottom:2px solid var(--flow-accent);border-radius:0;}
+.function-modes,.function-controls {display:flex;align-items:center;flex-wrap:wrap;gap:.4em;padding:.32em 0;}
+.function-modes {border-bottom:1px solid var(--flow-border);}
+.function-modes button[aria-pressed=true] {border-bottom:2px solid var(--flow-accent);border-radius:0;font-weight:600;}
+.function-graph-tools button[aria-pressed=true] {color:var(--flow-link);background:var(--vscode-list-inactiveSelectionBackground);border-color:var(--flow-border);}
+.function-graph [hidden] {display:none!important;}
 .function-graph-grid {
-  display:grid;position:relative;isolation:isolate;grid-template-columns:minmax(0,1fr) minmax(4.6em,.61fr) minmax(0,1fr);
+  display:grid;position:relative;isolation:isolate;grid-template-columns:minmax(0,16rem) minmax(4.6em,10rem) minmax(0,16rem);
+  justify-content:center;align-content:center;
   gap:.9em .5em;align-items:center;min-width:0;padding:.7em .4em;
 }
+.function-calls .diagram-detail-viewport>.diagram-scene {min-height:100%;}
 .function-wires {position:absolute;inset:0;width:100%;height:100%;overflow:visible;}
-.function-edge-ink,.function-arrowhead {fill:none;stroke:var(--flow-muted);stroke-width:1.65;}
-.function-edge-hit {fill:none;stroke:transparent;stroke-width:14;pointer-events:stroke;cursor:pointer;}
-.function-edge.terminal-edge .function-edge-ink {stroke-dasharray:4 3;}
-.function-edge:is(.current-edge,:hover) .function-edge-ink {stroke:var(--flow-accent);stroke-width:2.7;}
 .function-graph-grid .function-node {
   z-index:1;display:grid;gap:.2em;width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--flow-border);border-radius:5px;
   padding:.58em .65em;text-align:start;line-height:1.35;background:var(--flow-paper);overflow-wrap:anywhere;
 }
 .function-graph-grid button.function-node:hover {border-color:var(--flow-accent);background:var(--vscode-list-hoverBackground,var(--flow-paper));}
-.function-graph-grid .function-owner {border:2px solid var(--flow-accent);background:var(--vscode-list-inactiveSelectionBackground,var(--flow-paper));}
+.function-calls .diagram-canvas .function-owner:not([aria-pressed=true]) {outline:none;border-inline-start:3px solid var(--flow-link);background:var(--flow-paper);}
 .function-node strong {font:600 1em var(--flow-mono);color:var(--flow-link);}
 .function-owner strong {color:inherit;}
 .function-node small,.function-empty,.function-graph-pages span {color:var(--flow-muted);}

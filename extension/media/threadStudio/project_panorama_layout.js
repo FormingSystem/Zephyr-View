@@ -1,0 +1,151 @@
+'use strict';
+
+/** Lay out execution symbols and control-flow steps. File identities remain navigation metadata. */
+globalThis.ZephyrPanoramaLayout=(()=>{
+  function topology(data,overlay) {
+    const visible=[...data.nodes.values()].filter(n=>overlay || n.kind==='fn' || n.kind==='ref');
+    const adjacent=new Map(visible.map(node=>[node.key,[]])),pairs=new Map();
+    for (const link of data.edges) {
+      if (!adjacent.has(link.from) || !adjacent.has(link.to) || !overlay && !['call','ref'].includes(link.kind)) continue;
+      const identity=[link.from,link.to,link.kind];
+      if (link.kind==='flow') identity.push(link.label || '');
+      const key=JSON.stringify(identity);
+      if (!pairs.has(key)) {
+        pairs.set(key,{key,links:[],from:link.from,to:link.to,kind:link.kind});
+        adjacent.get(link.from).push([link.to,1]);adjacent.get(link.to).push([link.from,-1]);
+      }
+      pairs.get(key).links.push(link);
+    }
+    return {visible,pairs,adjacent};
+  }
+
+  function relation_positions(visible,adjacent,main) {
+    const w=158,h=46,dx=238,dy=78;
+    const seen=new Set(),components=[];
+    const roots=[main,...visible.filter(n=>n.kind==='irq' || n.kind==='task').map(n=>n.key),...adjacent.keys()];
+    for (const root of roots) {
+      if (!adjacent.has(root) || seen.has(root)) continue;
+      const levels=new Map([[0,[root]]]),todo=[[root,0]];seen.add(root);
+      for (let i=0;i<todo.length;i++) {
+        const [key,level]=todo[i];
+        for (const [peer,dir] of adjacent.get(key)) {
+          if (seen.has(peer)) continue;
+          const next=level+dir;
+          if (!levels.has(next)) levels.set(next,[]);
+          levels.get(next).push(peer);seen.add(peer);todo.push([peer,next]);
+        }
+      }
+      const bands=[...levels].sort((a,b)=>a[0]-b[0]).map(([,keys])=>keys);
+      const rows=Math.ceil(Math.sqrt(todo.length*2));
+      const cols=bands.reduce((n,band)=>n+Math.ceil(band.length/rows),0);
+      const tallest=bands.reduce((n,band)=>Math.max(n,Math.min(rows,band.length)),0);
+      components.push({root,bands,rows,w:(cols-1)*dx+w+90,h:(tallest-1)*dy+h+72});
+    }
+    const span=Math.max(560,Math.sqrt(components.reduce((s,c)=>s+c.w*c.h,0)*1.7));
+    const positions=new Map();let left=32,top=28,shelf=0;
+    for (const comp of components) {
+      if (left>32 && left+comp.w>span) {left=32;top+=shelf;shelf=0;}
+      let x=left;
+      for (const band of comp.bands) {
+        band.forEach((key,i)=>positions.set(key,{x:x+Math.floor(i/comp.rows)*dx,y:top+i%comp.rows*dy,w,h}));
+        x+=Math.ceil(band.length/comp.rows)*dx;
+      }
+      if (comp.root===main) {
+        // Keep independent libraries away from the initial view of the application entry.
+        top+=comp.h+300;left=32;shelf=0;
+      } else {
+        left+=comp.w;shelf=Math.max(shelf,comp.h);
+      }
+    }
+    return positions;
+  }
+
+  // Reverse postorder keeps every forward path pointing down. Back edges return beside the levels.
+  function flow_positions(adjacent,main) {
+    const visited=new Set(),finished=[];
+    for (const root of [main,...adjacent.keys()]) {
+      if (!adjacent.has(root) || visited.has(root)) continue;
+      visited.add(root);
+      const pending=[{key:root,index:0}];
+      while (pending.length) {
+        const frame=pending.at(-1),neighbors=adjacent.get(frame.key);
+        if (frame.index===neighbors.length) {finished.push(frame.key);pending.pop();continue;}
+        const [peer,dir]=neighbors[frame.index++];
+        if (dir<0 || visited.has(peer)) continue;
+        visited.add(peer);pending.push({key:peer,index:0});
+      }
+    }
+    const rank=new Map(),processed=new Set();
+    for (const key of finished.reverse()) {
+      processed.add(key);
+      const level=rank.get(key) || 0;
+      for (const [peer,dir] of adjacent.get(key)) {
+        if (dir>0 && !processed.has(peer)) rank.set(peer,Math.max(rank.get(peer) || 0,level+1));
+      }
+    }
+    const bands=[];let widest=0;
+    for (const key of adjacent.keys()) {
+      const band=bands[rank.get(key) || 0] ||= [];band.push(key);widest=Math.max(widest,band.length);
+    }
+    const positions=new Map();
+    bands.forEach((band,row)=>band.forEach((key,i)=>{
+      positions.set(key,{x:80+((widest-band.length)/2+i)*252,y:24+row*94,w:184,h:48});
+    }));
+    return positions;
+  }
+
+  function relation_wire(a,b,offset) {
+    const same=a.x===b.x,forward=a.x<=b.x;
+    const x=a.x+(forward?a.w:0),end=b.x+(same || !forward?b.w:0);
+    const y=a.y+a.h*.58+offset,ey=b.y+b.h*.42+offset;
+    const bend=(same?54:Math.min(95,Math.abs(end-x)*.48))*(forward?1:-1);
+    const c1=x+bend,c2=end+(same?bend:-bend);
+    return {d:'M '+x+' '+y+' C '+c1+' '+y+' '+c2+' '+ey+' '+end+' '+ey,
+      box:bounds([x,c1,c2,end],[y,ey])};
+  }
+
+  function bounds(xs,ys) {
+    const x=Math.min(...xs)-8,y=Math.min(...ys)-8;
+    return {x,y,w:Math.max(...xs)-x+8,h:Math.max(...ys)-y+8};
+  }
+
+  function flow_wire(a,b,offset,frame,lane) {
+    const down=b.y>a.y;
+    if (down && b.y-a.y<=94) {
+      const x=a.x+a.w/2+offset,end=b.x+b.w/2+offset,y=a.y+a.h,ey=b.y,mid=(y+ey)/2;
+      return {d:'M '+x+' '+y+' C '+x+' '+mid+' '+end+' '+mid+' '+end+' '+ey,box:bounds([x,end],[y,ey])};
+    }
+    // Route loopbacks and edges spanning several ranks through the side gutter.
+    const left=down && a.x+b.x+a.w<frame.left+frame.right;
+    const side=left?frame.left-32-lane:frame.right+32+lane;
+    const x=a.x+a.w/2+offset,bx=b.x+b.w/2+offset;
+    const y=a.y+a.h,ey=b.y,first=y+14,last=ey-14;
+    const d='M '+x+' '+y+' V '+first+' H '+side+' V '+last+' H '+bx+' V '+ey;
+    return {d,box:bounds([x,bx,side],[y,ey,first,last])};
+  }
+
+  return (data,overlay,main,vertical=false)=>{
+    const {visible,adjacent,pairs}=topology(data,overlay || vertical);
+    const positions=vertical?flow_positions(adjacent,main):relation_positions(visible,adjacent,main);
+    let w=0,h=0,left=Infinity;
+    for (const box of positions.values()) {
+      left=Math.min(left,box.x);w=Math.max(w,box.x+box.w);h=Math.max(h,box.y+box.h);
+    }
+    const frame={left,right:w},parallel=new Map();
+    for (const pair of pairs.values()) {
+      const key=JSON.stringify([pair.from,pair.to]);
+      if (!parallel.has(key)) parallel.set(key,[]);
+      parallel.get(key).push(pair);
+    }
+    let track=0;
+    for (const siblings of parallel.values()) siblings.forEach((pair,index)=>{
+      const a=positions.get(pair.from),b=positions.get(pair.to);
+      const spacing=Math.min(vertical?22:9,(vertical?a.w-20:a.h*.65)/Math.max(1,siblings.length-1));
+      const offset=(index-(siblings.length-1)/2)*spacing;
+      const lane=vertical && (a.y>=b.y || b.y-a.y>94)?(track++%6)*5:0;
+      Object.assign(pair,vertical?flow_wire(a,b,offset,frame,lane):relation_wire(a,b,offset));
+      w=Math.max(w,pair.box.x+pair.box.w);h=Math.max(h,pair.box.y+pair.box.h);
+    });
+    return {positions,pairs,adjacent,w:w+24,h:h+24};
+  };
+})();
