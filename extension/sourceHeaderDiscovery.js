@@ -124,7 +124,7 @@ function build_defines(entry,directory) {
   return names;
 }
 
-async function database_entries(vscode,uri,cancelled,unlimited=false) {
+async function database_entries(vscode,uri,cancelled,unlimited=false,fresh=false) {
   const fs=vscode.workspace.fs, open=vscode.workspace.textDocuments.find(d=>d.isDirty && uri_key(d.uri)===uri_key(uri));
   const stat=open ? undefined:await fs.stat(uri);
   if (cancelled?.() || (!unlimited && stat && stat.size>limits.database)) return [];
@@ -133,7 +133,7 @@ async function database_entries(vscode,uri,cancelled,unlimited=false) {
   if (!caches) {caches={project:new Map(),preview:new Map()};database_cache.set(fs,caches);}
   const key=uri_key(uri),cache=unlimited?caches.project:caches.preview;
   const cached=[caches.project.get(key),caches.preview.get(key)].find(item=>item?.stamp===stamp && item.open===open);
-  if (cached) {
+  if (cached && !fresh) {
     if (!unlimited && cached.length>limits.database) return [];
     if (unlimited) caches.project.set(key,cached);
     return cached.entries;

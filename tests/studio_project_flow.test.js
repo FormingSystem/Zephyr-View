@@ -38,6 +38,22 @@ test('project flow connects cross-file source candidates and queue endpoints by 
     [['queue.cpp','q',['sample'],['process']]]);
 });
 
+test('browsing an excluded translation unit leaves configured IRQ peers and object bindings intact',()=>{
+  const live=file('irq.c',['K_SEM_DEFINE(ready, 0, 1);','void isr(void) { k_sem_give(&ready); }',
+    'void configure(void) { IRQ_CONNECT(18, 1, isr, 0, 0); }']);
+  const excluded=file('alternate.c',['K_SEM_DEFINE(ready, 0, 1);','void isr(void) { k_sem_give(&ready); }',
+    'void configure(void) { IRQ_CONNECT(18, 1, isr, 0, 0); }']);
+  live.inBuild=true;excluded.inBuild=false;
+  const flow=build_project_flow([live,excluded]);
+  assert.equal(flow.interrupts.bindings.length,2);
+  for (const irq of flow.interrupts.bindings) {
+    assert.deepEqual(irq.peers,[]);
+    const fn=flow.functions.find(f=>f.uri===irq.uri && f.name==='isr');
+    assert.deepEqual(irq.targets,[fn.id]);
+    assert.equal(fn.calls[0].object_id,flow.objects.find(obj=>obj.uri===fn.uri).id);
+  }
+});
+
 function host_fixture() {
   const files=project(),docs=files.map(f=>({uri:f.uri,text:f.text,version:1,isDirty:true,getText(){return this.text;},
     get lineCount(){return this.text.split('\n').length;},lineAt(){return {range:{end:{}}};},offsetAt(){return this.text.length;}}));
@@ -193,6 +209,65 @@ test('follow a target include directory and nested quoted headers outside the ap
   await flow.refresh();
   const model=messages.at(-1),adc=model.functions.find(fn=>fn.name==='read_adc');
   assert.equal(model.scanned,3);assert.deepEqual(model.functions.find(fn=>fn.name==='main').calls[0].targets,[adc.id]);
+});
+
+test('application membership follows the compiled image, private includes and external app objects',async t=>{
+  const {flow,api,sources,docs,messages}=host_fixture();t.after(()=>flow.dispose());
+  const build=new uri('/work/build'),main=docs[0];
+  const make=(path,text)=>({...main,uri:new uri(path),text});
+  main.text='#include "active.h"\nint main(void) { return helper() + other(); }';
+  const helper=make('/work/app/active.h','#include "nested.h"\nstatic inline int helper(void) { return nested(); }');
+  const nested=make('/work/app/nested.h','static inline int nested(void) { return 3; }');
+  const unused=make('/work/app/unused.h','int unused(void) { return 0; }');
+  const alt=make('/work/app/optional.c','int other(void) { return 0; }');
+  const dep=make('/work/drivers/radio.c','int external(void) { return 1; }');
+  const appObject=make('/work/shared/hw.c','void setup(void) { external(); }');
+  docs.splice(1,docs.length-1,helper,nested,unused,alt,dep,appObject);
+  const unit=(doc,output)=>({directory:build.path,file:doc.uri.path,output});
+  const db=[unit(main,'CMakeFiles/app.dir/main.o'),unit(dep,'zephyr/CMakeFiles/drivers.dir/radio.o'),unit(appObject,'CMakeFiles/app.dir/hw.o')];
+  let reads=0;
+  api.workspace.fs={stat:async()=>({type:1,size:100,mtime:1}),readFile:async u=>{
+    if (u.path.endsWith('/compile_commands.json')) {reads++;return Buffer.from(JSON.stringify(db));}
+    if (u.path.endsWith('/CMakeCache.txt')) return Buffer.from('APPLICATION_SOURCE_DIR:PATH=/work/app\n');
+    throw Error('missing fixture file');
+  }};
+  flow.target.buildDir=()=>build;sources.catalog.root_for=()=>true;
+  await flow.include_source(alt.uri);await flow.refresh();
+  const first=messages.at(-1);
+  const membership=model=>Object.fromEntries(model.files.map(row=>[row.uri,[row.inBuild,row.applicationRoot]]));
+  assert.deepEqual(membership(first),Object.fromEntries(
+    [[main,true,true],[helper,true,true],[nested,true,true],[appObject,true,true],[dep,true,false],[alt,false,false]]
+      .map(([doc,member,root])=>[doc.uri.toString(),[member,root]])));
+  assert.deepEqual(first.functions.find(fn=>fn.name==='main').calls.find(call=>call.name==='other').targets,[]);
+  assert.equal(first.applicationFiles,4);
+  assert.equal(reads,1);
+  // Change database membership without changing the metadata stamp. An explicit parse rereads it.
+  db.push(unit(alt,'CMakeFiles/app.dir/optional.o'));await flow.analyze_application();
+  assert.equal(reads,2);
+  const [started,second,done]=messages.slice(-3);
+  assert.deepEqual([started.type,started.status,done.type,done.status],['projectAnalysisState','running','projectAnalysisState','ready']);
+  assert.deepEqual([done.parsed,done.reused,done.applicationFiles],[6,0,5]);
+  assert.deepEqual(membership(second)[alt.uri.toString()],[true,true]);
+  assert.deepEqual(second.functions.find(fn=>fn.name==='main').calls.find(call=>call.name==='other').targets,[second.functions.find(fn=>fn.name==='other').id]);
+  assert.ok(!second.files.some(f=>f.uri===unused.uri.toString()));
+  await flow.refresh();assert.equal(messages.at(-1).parsed,0);assert.equal(messages.at(-1).reused,6);
+});
+
+test('a manual parse interrupted by edits finishes the latest revision and reports trust and errors',async t=>{
+  const {flow,api,docs,messages}=host_fixture();t.after(()=>flow.dispose());
+  const list=api.workspace.findFiles;
+  let unblock,started;
+  const dispatched=new Promise(resolve=>{started=resolve;});
+  api.workspace.findFiles=()=>{started();return new Promise(resolve=>{unblock=resolve;});};
+  const first=flow.analyze_application();await dispatched;
+  await flow.analyze_application();flow.schedule(docs[0].uri);
+  api.workspace.findFiles=list;await flow.refresh(undefined,true);unblock([]);await first;
+  assert.deepEqual(messages.map(m=>m.status),['running','ready','ready']);
+  assert.equal(messages.at(-1).parsed,3);assert.equal(messages.at(-1).applicationFiles,3);
+  api.workspace.findFiles=async()=>{throw Error('Unavailable');};await flow.analyze_application();
+  assert.equal(messages.at(-1).type,'projectAnalysisState');assert.equal(messages.at(-1).status,'error');
+  api.workspace.isTrusted=false;await flow.analyze_application();
+  assert.equal(messages.at(-1).type,'projectAnalysisState');assert.equal(messages.at(-1).status,'restricted');
 });
 
 test('index and navigation include files and locations beyond the former limits',async t=>{

@@ -96,6 +96,7 @@ class studio_application_panel {
       return;
     }
     if (action==='projectFlow' && op==='refresh') return this.flow.refresh(message.includeDependencies);
+    if (action==='projectFlow' && op==='analyzeApplication') return this.flow.analyze_application();
     if (action==='projectFlow' && op==='objectLocation') return this.flow.object_location(message);
     if (action==='projectFlow' && ['renamePreview','renameApply'].includes(op)) return this.flow.rename_object(message);
     if (action==='projectFlow' && ['controlFlow','flowLocation'].includes(op)) return this.flow.control_flow(message);
