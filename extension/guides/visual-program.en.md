@@ -74,6 +74,16 @@ Trusted local workspaces store analysis of saved files under `.cache/zephyr-view
 ![Two printf call sites with distinct arguments and source lines](media/studio-native-calls.png)
 
 
+## Trace an object to an interrupt and a task
+
+Right-click an object name in the native C/C++ editor and choose **Zephyr View: Track Object at Cursor**. You can also open **Programming Studio → Object trace** and search by name. The definition path distinguishes file-static objects that share a name.
+
+In the example below, IRQ 18 enters `adc_isr`, where `sample_count++` reads and writes the counter. The `consumer` task runs `worker`, which calls `read_samples` to read the same counter. Select a source location under **Definition and uses** to open that occurrence, or select a function name to see its control flow. **Project panorama** and **Concurrency** follow the selected object into those views. For a semaphore, follow the same steps to locate its `k_sem_give` and `k_sem_take` calls. When several paths connect one entry point to an access, the canvas shows one shortest path of direct calls. Explore alternative callers in the call graph and check runtime ordering in the debugger.
+
+![IRQ 18 and the consumer task access the same counter, with the increment open in the native editor](media/studio-object-trace.png)
+
+Choose **Rename…** beside the object name, enter a new name and select **Preview rename**. Review the definition, declarations and use sites, then choose **Apply rename**. Save the edited documents in VS Code or undo the multi-file edit in one step. Source changes require a new preview. If the index is incomplete, the new name conflicts or macro expansion leaves a binding unresolved, the form explains why the edit cannot proceed.
+
 ## Edit source and declare types beside the design
 
 Open `src/main.c` under **Generated source**. Click a declaration or instruction with an underlined line number to center its object or step on the diagram. You can also focus the preview, use the up and down arrow keys to choose a mapped line, and press Enter. Double-click a line or select **Edit source** to edit beside the diagram. In an exported application, **Save** or Ctrl+S (⌘S on macOS) writes the actual project file. If the file was edited elsewhere and its line numbers can no longer be verified, the editor opens at the top and displays a notice. For a new design, choose **Save to design**, then save the design document. Export writes the saved text for that file. A hand-edited `src/main.c` retains overwrite protection.
