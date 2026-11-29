@@ -187,7 +187,7 @@ globalThis.ZephyrProjectFlow=(()=>{
       if (matches.length===1) {
         if (matches[0].id!==this.selected) this.choose(matches[0].id);
         // 在调用方视图中选择函数自己的调用行时，切到能显示该证据的方向。
-        const site=this.graph.site_at(uri,line,column,[...(this.graph.outgoing.get(this.selected)?.values() || [])]);
+        const site=this.graph.site_at(uri,line,column,this.graph.outgoing.get(this.selected) || []);
         if (site) {this.graph.change_direction('out');this.graph.follow(site);return;}
       }
       this.graph.follow(undefined);

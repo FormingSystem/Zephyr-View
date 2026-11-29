@@ -244,39 +244,63 @@ function exercise(view) {
   const check=(ok,message)=>{if (!ok) throw Error(message);};
   const main=by_name('main'),driver=by_name('start_driver'),many=by_name('fanout');
   const site_sel=site=>'[data-site="'+site.id+'"]',edge_sel=site=>'[data-edge="'+site.id+'"]';
+  const peer=site=>q('[data-call-site="'+site.id+'"]');
+  function check_sites(calls) {
+    const nodes=all('.function-graph-grid [data-call-site]');
+    check(nodes.length===calls.length && all('.function-edge').length===calls.length &&
+      all('.function-site').length===calls.length,'one visible card, arrow and source link per call');
+    calls.forEach((site,index)=>{
+      check(Number(nodes[index].dataset.callSite)===site.id,'order follows source line and column');
+      check(nodes[index].querySelector('.function-expression').textContent===site.name+'('+site.args+')','card shows that call expression');
+      check(q(edge_sel(site)) && q(site_sel(site)),'same site identifies its line and arrow');
+      if (index) check(nodes[index].getBoundingClientRect().top>=nodes[index-1].getBoundingClientRect().bottom,'separate rows');
+    });
+    check(new Set(all('.function-edge-ink').map(path=>path.getAttribute('d'))).size===calls.length,'arrows have distinct geometry');
+  }
   const message=id=>sent.at(-1)?.[0]==='reveal' && sent.at(-1)[1].id===id && sent.at(-1)[1].revision===42;
   const owner=()=>Number(q('.function-owner').dataset.definition);
   const choose=fn=>{const pick=q('.flow-tools select');pick.value=String(fn.id);pick.dispatchEvent(new Event('change'));};
   check(owner()===main.id,'open the application entry');
   check(q('.function-wires marker') && all('.function-edge-ink').every(path=>path.getAttribute('marker-end') && path.getTotalLength()>8),'real nonempty arrow paths');
-  check(all('.function-edge').length===2 && all('.function-site').length===3,'group the two calls to a single known destination');
-  const [first,second,external]=main.calls;
+  check_sites(main.calls);
+  const [first,second,external,last]=main.calls;
+  check(first.line===second.line && q(site_sel(first)).textContent!==q(site_sel(second)).textContent,'same-line call locations distinguish columns');
   q(edge_sel(first)+' .function-edge-hit').dispatchEvent(new MouseEvent('click',{bubbles:true}));
   check(!sent.length && q('.function-inspector').textContent.includes('main → start_driver') &&
     q(edge_sel(first)).getAttribute('aria-pressed')==='true' &&
-    getComputedStyle(q(edge_sel(first)+' .diagram-pulse')).display!=='none','click pins the edge and both source sites');
+    q(edge_sel(second)).getAttribute('aria-pressed')==='false' && all('.function-inspector .pan-link').length===1 &&
+    getComputedStyle(q(edge_sel(first)+' .diagram-pulse')).display!=='none','pin only the selected occurrence');
   q('.function-inspector .pan-link button').click();check(message(first.id),'open first call site from selected edge');
   q(site_sel(second)).click();check(message(second.id),'the second call has its own source location');
   const prior=sent.length;flow.focus_file(main.uri,second.line,second.column);
   check(sent.length===prior && q(site_sel(second)).getAttribute('aria-current')==='location' &&
-    q(edge_sel(first)).classList.contains('current-edge'),'native column selects only its own call and directed edge');
+    q(edge_sel(second)).classList.contains('current-edge') && !q(edge_sel(first)).classList.contains('current-edge'),
+    'native column selects only its own call and directed edge');
   check(q(edge_sel(external)).classList.contains('terminal-edge') && q('.function-terminal').textContent.includes('No implementation in this index'),'external unresolved terminal');
-  q('.function-lookup').click();check(sent.at(-1)[0]==='definition' && sent.at(-1)[1].id===external.id && sent.at(-1)[1].revision===42,'language service fallback for missing direct definition');
+  check(external.name==='printf' && last.name==='printf' && external.line===12 && last.line===14,'two unresolved printf calls match the source example');
+  peer(last).querySelector('.function-lookup').click();
+  check(sent.at(-1)[0]==='definition' && sent.at(-1)[1].id===last.id && sent.at(-1)[1].revision===42,'language service receives the second unresolved occurrence');
   check(q('.flow-status').textContent.includes('Parsed 1') && q('.flow-status').textContent.includes('Reused 3') && !q('.flow-status').title.includes('80'),'incremental index status');
-  const card=q('[data-definition="'+driver.id+'"]'),beforePin=sent.length;
+  const card=peer(second),beforePin=sent.length;
   card.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
   check(q('.function-calls [role=tooltip]').textContent.includes('device.c'),'hover exposes definition location');
-  card.click();check(owner()===main.id && sent.length===beforePin && q('.function-inspector').textContent.includes('start_driver'),'pin a cross-file symbol');
+  card.click();check(owner()===main.id && sent.length===beforePin && q('.function-inspector').textContent.includes('start_driver(7)') &&
+    !q('.function-inspector').textContent.includes('start_driver(42)'),'pin just the second call without moving the editor');
+  card.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+  check(message(second.id),'double click opens the occurrence, including its column');
+  const beforeExpand=sent.length;
   card.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
   const context=[...document.querySelectorAll('[role=menuitem]')];
   context.find(b=>b.textContent==='Show callees').click();
-  check(owner()===driver.id && sent.length===beforePin,'expand the graph across files without moving the source cursor');
+  check(owner()===driver.id && sent.length===beforeExpand,'expand the graph across files without moving the source cursor');
   q('.function-graph-tools button:first-child').click();check(q('[data-definition="'+main.id+'"]'),'caller from another file');
+  check_sites([by_name('probe').calls[0],first,second]);
+  peer(first).dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));check(message(first.id),'reverse view opens exact call in caller');
   q(site_sel(second)).click();flow.focus_file(main.uri,second.line,second.column);
   check(owner()===driver.id && q(site_sel(second)).getAttribute('aria-current')==='location','incoming call click stays on the selected graph root');
   const alt=key=>window.dispatchEvent(new KeyboardEvent('keydown',{key,altKey:true,bubbles:true}));
   alt('ArrowLeft');check(q('.function-graph-tools button:last-child').getAttribute('aria-pressed')==='true','back restores call direction');
-  q('.flow-tools button').click();check(owner()===main.id && q('.function-inspector').textContent.includes('start_driver'),'history returns across files and restores selection');
+  q('.flow-tools button').click();check(owner()===main.id && q('.function-inspector').textContent.includes('start_driver(7)'),'history restores the second occurrence across files');
   alt('ArrowRight');check(owner()===driver.id,'forward restores graph root');
   choose(by_name('review'));q('.function-graph-tools button:last-child').click();
   const terms=all('.function-terminal');check(terms.some(n=>n.textContent.includes('Indirect call')) &&
@@ -285,9 +309,15 @@ function exercise(view) {
   check(candidates.querySelectorAll('[data-definition]').length===2,'ambiguous targets remain candidates');
   check(!all('.function-graph-grid > [data-definition]').some(node=>node.textContent.includes('overload')),'no inferred definition edge for ambiguity');
   choose(by_name('rec'));check(all('.function-graph-grid > .function-node').length===2 && q('.function-graph-grid').textContent.includes('Recursive'),'recursion stays bounded');
-  choose(many);check(all('.function-edge').length===5 && q('.function-graph-pages').textContent.includes('1 / 3'),'bounded initial fan-out');
+  choose(many);check_sites(many.calls);
+  const [left,right]=many.calls;
+  check(left.name===right.name && left.args===right.args && left.line===right.line && left.column<right.column,
+    'identical calls on the same line have separate source coordinates');
+  peer(right).dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));check(message(right.id),'open second of two identical expressions');
   flow.focus_file(many.uri,many.calls.at(-1).line,many.calls.at(-1).column);
-  check(q('.function-graph-pages').textContent.includes('3 / 3') && q(site_sel(many.calls.at(-1))).getAttribute('aria-current')==='location','native selection opens its graph page');
+  check(q(site_sel(many.calls.at(-1))).getAttribute('aria-current')==='location','last call can be followed without paging or expanding');
+  const lastBox=peer(many.calls.at(-1)).getBoundingClientRect(),viewport=flow.graph.viewport.getBoundingClientRect();
+  check(lastBox.top>=viewport.top && lastBox.bottom<=viewport.bottom,'following native source pans the last occurrence into view');
   const body=flow.root.getBoundingClientRect(),cards=all('.function-graph-grid > .function-node').map(n=>n.getBoundingClientRect());
   check(cards.every(box=>box.width>0 && box.left>=body.left && box.right<=body.right+.1),'graph fits within its actual panel width');
   const library=Array.from({length:2201},(_,i)=>({...main,id:3000+i,name:'fn_'+i,line:1,end:2,calls:[]}));
@@ -313,11 +343,14 @@ function exercise(view) {
 
 test('function nodes, directed call edges and native source locations in compact and wide browsers',browser_required,async t=>{
   const files=[
-    file('main.c',['int main(void) {','  start_driver(42); start_driver(7);','  unavailable();','}']),
+    file('main.c',['int main(void) {','  start_driver(42); start_driver(7);',...Array(9).fill(''),
+      '  printf("hello");','', '  printf("value = %d", 7);','}']),
     file('drivers/device.c',['int start_driver(int n) { return n; }','void overload(void) {}']),
     file('src/review.c',['void review(int (*fn)(int)) {','  fn(9);','  HOOK(3);','  overload();','}',
-      'void rec(void) { rec(); }','void fanout(void) {',...Array.from({length:12},(_,i)=>'  missing_'+i+'();'),'}']),
-    file('plugins/other.c',['void overload(void) {}'])
+      'void rec(void) { rec(); }','void fanout(void) {','  missing_0(0); missing_0(0);',
+      ...Array.from({length:10},(_,i)=>'  missing_'+(i%6)+'('+i+');'),'}']),
+    file('plugins/other.c',['void overload(void) {}']),
+    file('app/probe.c',['void probe(void) { start_driver(10); }'])
   ];
   const {locations,...data}=build_project_flow(files);
   await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_panorama','project_function_graph','project_flow'],
