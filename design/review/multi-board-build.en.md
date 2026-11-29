@@ -78,6 +78,12 @@ The host ran Windows 11 x64, VS Code 1.148.0 and Zephyr SDK 1.0.1. The physical 
 
 The generated consumer received 42 after each of three resets. After testing, all 2 MiB of main flash matched the original backup byte for byte. The board was reset and resumed.
 
-One open issue in the current-file analysis is a spurious call named `int` for the function-pointer declaration `int (*transform)(int) = driver_transform;`. The project index or a breakpoint can help verify the target.
+### Follow-up checks in 0.5.46 (2026-11-29)
+
+The HC32F4A0 datasheet, Rev 1.60, places LQFP100 pins PA9 and PA10 in group FG2. Table 2-2 assigns functions 32 and 33 in that group to USART4_TX and USART4_RX. Both RAM diagnostics used the same board, probe and COM6. With the original USART1 configuration, host markers caused transitions on PA10, but the USART1 receive count stayed at zero and COM6 received no target bytes.
+
+The test application selected USART4 for the console, driver instance and clock gate, keeping the pins and baud rate. COM6 received the target's markers. With DTR and RTS asserted, both transmissions of `host-11-S3!` arrived intact in target RAM and echoed back to the host. On each of three starts from RAM, the same concurrency program reported 64 samples, checksum 10592, zero sequence errors and `ZV concurrency PASS` over COM6. The original firmware was restarted and the SHA-256 of all 2 MiB of main flash matched its pretest value. These serial results used the board correction in the test application. The original BSP commit still selects USART1.
+
+Version 0.5.46 fixes the spurious call named `int` previously shown for a function-pointer declaration in Current file. The tree identifies calls through the pointer for runtime verification. The QEMU callback exercise produced 14, 26 and 14 in sequence. [Functions and call sites](../../extension/guides/visual-program.en.md)
 
 [简体中文](multi-board-build.md) | **English**

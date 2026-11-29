@@ -2,7 +2,7 @@
 
 [简体中文](threads.md) | **English**
 
-Open **Zephyr View → Programming Studio → Tools → Analyze project concurrency → Program draft**. Start with **Message queue** to see who receives a sample produced by another thread. Try the design offline, then build the generated application with west or CMake.
+Open **Zephyr View → Programming Studio → More → Analyze project concurrency → Program draft**. Start with **Message queue** to see who receives a sample produced by another thread. Try the design offline, then build the generated application with west or CMake.
 
 ![Follow the pointer in VS Code to choose a component, find the receive call and inspect its local variables at a breakpoint](media/thread-studio.gif)
 
@@ -27,7 +27,9 @@ Select a thread on the diagram to change its stack size and priority. Select the
 
 Open `tests/fixtures/concurrency-probe` in the Zephyr View repository. Under **Build**, select this application, the Zephyr tree that provides the UYUP board, and `uyup_rpi_a/hc32f4a0pitb`. Use a separate build directory. After configuration, open `src/main.c` in **Project source**. Follow `produce` to the queue write and `check_queue` to the queue read. Each producer sends samples numbered 0 through 31 through a two-slot queue.
 
-Open the serial port connected to USART1 at 115200 baud and reset the board. The first line checks the number and checksum of the 64 samples and their order within each producer’s stream. The second checks that an immediate lock attempt fails while another thread owns the mutex, succeeds after release, and that a timed wait expires on the empty semaphore.
+The onboard debug probe on UYUP-RPI-A-2.5 connects to PA9 and PA10. These FG2 pins route functions 32 and 33 to **USART4 TX and RX**. Check that `zephyr,console` points to `serial@4001d800` in the generated `zephyr.dts` and that the driver enables the USART4 clock. Board revision `ce7103498f56` selects USART1. Use the SWD breakpoint below to read results with that revision. With the corrected board configuration, open the serial port whose USB serial number matches the onboard probe (COM6 in this run), select 115200 baud, 8N1 and no flow control, then start the firmware.
+
+The following lines were captured on the physical board while the concurrency program ran from RAM with the corrected configuration. The first checks the number and checksum of the 64 samples and their order within each producer’s stream. The second checks that an immediate lock attempt fails while another thread owns the mutex, succeeds after release, and that a timed wait expires on the empty semaphore.
 
 ```text
 queue received=64 checksum=10592 sequence_errors=0
