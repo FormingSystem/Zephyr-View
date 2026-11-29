@@ -48,7 +48,13 @@ Choose **Play firmware example** and switch to **Pipeline**. Follow `sensor → 
 
 ## Follow an existing application in the native editor
 
-Programming Studio opens on **Project panorama**. Large projects open with a **Module dependency matrix**. Find the source module on the left and follow its row to the target module. Each number counts static relationship sites in that direction. Diagonal cells count relationships within the same module. Click a number to inspect the symbols at each end and their source locations. Double-click a module name to explore it and use the symbol selector to switch between its functions, objects and entry points. Choose **Module overview** to return to the matrix.
+Programming Studio opens on **Project panorama → Application design**. Choose **Analyze application** in the top toolbar to read the current target's compilation database, sources and includes again. The call graph, object trace and concurrency views update from the same analysis. Further source edits update the index incrementally. When there is no matching compilation database, the status explains that the scope is inferred from the application directory.
+
+For `hello_world`, follow `main` to two distinct `printf` call sites. One prints the board name and the other prints a variable. Select either node to inspect its arguments, source location and, when the final linker map supplies evidence, the library used in the last build. In applications with threads, interrupt handlers and queues, follow their relationships across source files.
+
+![Two printf calls in the application design, with the second selected beside line 14 in the editor](media/studio-application-design.png)
+
+Choose **Full build** to see the build's module dependency matrix. Find the source module on the left and follow its row to the target module. Numbers count static relationship sites in that direction. Diagonal cells count sites within the same module. Click a number to inspect the symbols and source locations, or double-click the module name to explore it.
 
 In the pictured `mps2/an386` build, the **Kernel services → Device drivers** cell contains four sites. Click **4**, then open the first source location. The editor shows `z_early_rand_get` calling `entropy_get_default_device()` on line 497 of `kernel/init.c`.
 
