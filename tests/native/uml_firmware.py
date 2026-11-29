@@ -4,9 +4,8 @@ import asyncio
 import os
 from pathlib import Path
 import subprocess
-from tempfile import TemporaryDirectory
 
-from thread_firmware import ROOT, configure_project, firmware_options, read_serial_until
+from thread_firmware import ROOT, configure_project, firmware_options, firmware_workspace, read_serial_until
 
 
 APP = ROOT / 'tests/fixtures/uml-firmware'
@@ -41,8 +40,7 @@ def save_capture(directory, lines, calls):
 
 def main():
     options = firmware_options(__doc__)
-    with TemporaryDirectory(prefix='zephyr-uml-') as temporary:
-        build = Path(temporary)
+    with firmware_workspace('zephyr-uml-') as build:
         elf = configure_project(APP, build, options, '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON')
         subprocess.run(['cmake', '--build', build], check=True)
         subprocess.run(

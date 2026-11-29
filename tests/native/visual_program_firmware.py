@@ -3,10 +3,8 @@
 import asyncio
 import json
 import subprocess
-import tempfile
-from pathlib import Path
 
-from thread_firmware import ROOT, configure_project, firmware_options, read_serial_until
+from thread_firmware import ROOT, configure_project, firmware_options, firmware_workspace, read_serial_until
 
 
 GENERATE = """
@@ -107,9 +105,9 @@ def run_case(directory, creation, trace, options):
 def main():
     options = firmware_options(__doc__)
     results = []
-    with tempfile.TemporaryDirectory(prefix='zephyr-visual-program-') as temp:
+    with firmware_workspace('zephyr-visual-program-') as work:
         for creation, trace in [('static', True), ('dynamic', True), ('static', False)]:
-            results.extend(run_case(Path(temp), creation, trace, options))
+            results.extend(run_case(work, creation, trace, options))
     for name, evidence in results:
         print(f'{name}: {evidence}')
 

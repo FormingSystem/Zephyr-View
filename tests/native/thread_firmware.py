@@ -2,7 +2,9 @@
 
 import argparse
 import asyncio
+from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -22,6 +24,28 @@ for (const kind of model.kinds) {
 }
 process.stdout.write(JSON.stringify(projects));
 """
+
+
+@contextmanager
+def firmware_workspace(prefix):
+    """Keep generated projects and child tools' temporary files in this checkout."""
+    cache = ROOT / '.cache'
+    cache.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache, prefix=prefix) as directory:
+        workspace = Path(directory)
+        temporary = workspace / 'tmp'
+        temporary.mkdir()
+        previous = {name: os.environ.get(name) for name in ('TMPDIR', 'TEMP', 'TMP')}
+        try:
+            for name in previous:
+                os.environ[name] = str(temporary)
+            yield workspace
+        finally:
+            for name, value in previous.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
 
 
 def expected_serial(kind, lines):
@@ -112,9 +136,9 @@ def firmware_options(description):
 
 def main():
     options = firmware_options(__doc__)
-    generated = subprocess.check_output(['node', '-e', GENERATOR], cwd=ROOT)
-    with tempfile.TemporaryDirectory(prefix='zephyr-thread-studio-') as work:
-        results = {name: check_project(Path(work), name, files, options)
+    with firmware_workspace('zephyr-thread-studio-') as work:
+        generated = subprocess.check_output(['node', '-e', GENERATOR], cwd=ROOT)
+        results = {name: check_project(work, name, files, options)
                    for name, files in json.loads(generated).items()}
     for name, serial in results.items():
         print(f'{name}: {serial}')

@@ -75,7 +75,8 @@ test('real west can reopen, repair and resolve a custom local manifest and clone
   };
   async function init(plan) {
     await fs.mkdir(plan.root,{recursive:true});
-    command(west,plan.args,plan.root,{WEST_CONFIG_LOCAL:path.join(plan.root,'.west','config')});
+    const cwd = process.env.ZEPHYR_TEST_WEST_INIT_CWD || plan.root;
+    command(west,plan.args,cwd,{WEST_CONFIG_LOCAL:path.join(plan.root,'.west','config')});
     check(plan.root);
   }
   await init(localInitPlan(repo,file));
