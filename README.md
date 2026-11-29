@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md)
 
-点击 VS Code 活动栏的 **Zephyr View** 直接配置当前应用。打开顶栏的**编程工作室**，左侧查看应用入口、线程和消息队列，右侧在 VS Code 原生编辑器里修改源码。点调用可定位到源行；切换文件时保留工程执行流和未保存修改。要编写新的可视化程序，选择**更多 → 新建程序设计…**，再在设计文档中编辑架构、执行流程和信号管道。
+点击 VS Code 活动栏的 **Zephyr View** 配置应用，再点顶栏的**编程工作室**。在**函数调用图**查看调用方与被调函数，在**并发分析**选择队列、信号量或互斥锁。点击调用点的行号可在右侧原生编辑器查看源码。要编写新的可视化程序，选择**更多 → 新建程序设计…**。
 
 调试暂停时，打开工具栏的**调用栈**，选择线程和栈帧，查看这次执行停在哪一行。**UML 类图**可查看按值成员、指针关联、继承和头文件声明，也可导出 PlantUML。**UML 建模…**提供 14 种模板，并可选择 UMLet 画布拖放图元。 [工作室操作指南与 1080p 演示](extension/guides/visual-program.md)
 
@@ -29,7 +29,7 @@
 - [组件安装、固件烧写和工作台全量评审](design/review/installation-and-flashing.md)
 - [逐模块评审和验收条件](design/review/module-refinement.md)
 
-在「编程工作室 → 更多 → 分析工程并发」可以生成消息队列、信号量或互斥量的双线程工程，分析当前应用的调用关系，也可以在断点处核对栈帧与变量。示例工程可用 west 或 CMake 构建。[线程入门](extension/guides/threads.md) · [详细设计与验证](design/review/thread-studio.md) · [离线交互稿](design/review/thread-studio-preview.html)
+在「编程工作室 → 并发分析 → 打开完整并发报告」可以生成消息队列、信号量或互斥量的双线程工程，分析当前应用的调用关系，也可以在断点处核对栈帧与变量。示例工程可用 west 或 CMake 构建。[线程入门](extension/guides/threads.md) · [详细设计与验证](design/review/thread-studio.md) · [离线交互稿](design/review/thread-studio-preview.html)
 
 ## 商业使用与许可
 

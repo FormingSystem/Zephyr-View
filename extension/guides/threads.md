@@ -2,7 +2,9 @@
 
 **简体中文** | [English](threads.en.md)
 
-打开 Zephyr View 的 **编程工作室 → 更多 → 分析工程并发 → 编程草稿**。如果你想知道采样线程产生的一个数最终交给了谁，可以从「消息队列」开始。设计草稿可以先离线试，生成的工程再用工作台现有的 west 或 CMake 构建。
+打开 Zephyr View 的 **编程工作室 → 并发分析 → 打开完整并发报告 → 编程草稿**。如果你想知道采样线程产生的一个数最终交给了谁，可以从「消息队列」开始。设计草稿可以先离线试，生成的工程再用工作台现有的 west 或 CMake 构建。
+
+![采样和处理线程对同一消息队列的访问](media/studio-native-concurrency.png)
 
 ![在 VS Code 选择并发组件，查看接收函数并检查断点处的局部变量，带鼠标指引](media/thread-studio.gif)
 
@@ -20,12 +22,12 @@
 
 1. 点击 **导出示例工程**，在系统对话框里选择父目录。扩展会新建一个子目录，例如 `zephyr-threads-msgq`。选 **在新窗口打开**，已有同名工程时可换一个父目录。
 2. 打开 **构建**，选择导出的应用、可用的板和构建方式。使用带 QEMU 的 SDK 时可以选 `mps2/an386`。配置并构建后，模拟器目标可在该工程的构建目录运行 `cmake --build . --target run`。在 west 工作区也可运行 `west build -d <构建目录> -t run`。
-3. 打开 **工程分析 → 分析当前应用**，选择 `consumer_entry`，对照 `k_msgq_get(&samples, &value, K_FOREVER)` 的三个实参。点击文件名和行号跳回源文件。换到生产者即可找到对同一个 `samples` 的写入。
-4. 页面会标明文件来自编译数据库还是应用目录扫描。看到“条件编译候选”时，结合该目标的 Kconfig、编译参数和预处理结果再判断。修改或移动源文件后重新扫描。
+3. 在**编程工作室 → 并发分析**选择 `samples`。在「发出」一侧点 `k_msgq_put`，在「读取或等待」一侧点 `k_msgq_get`，核对接收端传入的 `&value` 与超时参数。点中央的 `samples` 可回到队列声明。选择信号量或互斥锁会分别显示给出与获取许可、释放与获取锁的位置。
+4. 入口按钮定位到 `K_THREAD_DEFINE`、`k_thread_create` 或 `main`。只有 `main` 且没有并发对象的 `hello_world` 会显示空状态。遇到条件编译或函数指针时，结合目标配置与实测确认执行路径。要检查已保存源码中的中断等待或工作队列无限等待，点**打开完整并发报告 → 工程分析 → 分析当前应用**，点诊断的文件与行号复核调用。
 
 ## 用 HC32F4A0 核对队列和锁
 
-在 Zephyr View 仓库打开 `tests/fixtures/concurrency-probe`。在**构建**页选择这个应用、提供 UYUP 板的 Zephyr 源码树和 `uyup_rpi_a/hc32f4a0pitb`，使用单独的构建目录。配置后在**工程源码**打开 `src/main.c`，从 `produce` 可以找到写队列的位置，从 `check_queue` 可以找到读队列的位置。两路生产者分别发送 0 到 31 号样本，容量为 2 的队列会让生产者和消费者反复交接。
+在 Zephyr View 仓库打开 `tests/fixtures/concurrency-probe`。在**构建**页选择这个应用、提供 UYUP 板的 Zephyr 源码树和 `uyup_rpi_a/hc32f4a0pitb`，使用单独的构建目录。配置后打开**编程工作室 → 并发分析**，选择 `samples`。左边的 `produce` 经 `producer_a` 和 `producer_b` 两个注册入口写队列；右边的 `check_queue` 从 `main` 可达，负责取数。选择 `shared_lock` 可分别打开 `hold_lock` 和 `check_lock` 的加锁或解锁调用。两路生产者分别发送 0 到 31 号样本，容量为 2 的队列会让生产者和消费者反复交接。
 
 UYUP-RPI-A-2.5 的板载调试器串口接 PA9 和 PA10。这两个引脚属于 FG2，功能 32 和 33 分别连接 **USART4 TX 和 RX**。构建后在 `zephyr.dts` 中核对 `zephyr,console` 指向 `serial@4001d800`，驱动须开启 USART4 的时钟。原板级源码 `ce7103498f56` 选择 USART1，在该版本上可通过下文的 SWD 断点读取结果。使用已修正的板级配置时，打开与板载探针 USB 序列号匹配的串口（本次为 COM6），设置 115200、8N1、无流控，再启动固件。
 

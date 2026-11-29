@@ -40,7 +40,11 @@ Both targets also ran the bit-flag example. Six events cover setting and masking
 
 ## Separate studio layout and acceptance
 
-Open the selected application from the workbench or a source editor title. A project flow panel and the native source editor share the window. Application entries, threads and identifiable queue endpoints stay available on the left. Selecting a function or call site locates it in the VS Code document. An incomplete edit retains the last valid diagram. Stale locations require a fresh index. Open a design file or select New program design for source generation and playback. Use the separate window action to move it to another screen.
+Open the selected application from the workbench or a source editor title. **Call graph**, **Concurrency** and **Current file** share the left panel, with the native source editor on the right. Function nodes use definition identities. Every call site keeps its file, line and column. Select `L…` to inspect the expression, select a function node to visit its definition, or move the editor caret to highlight the corresponding site. Multiple candidates, indirect calls and unexpanded macros retain their source evidence. Open a design file or select New program design for source generation and playback.
+
+The project index starts with application translation units and application headers. **Include build dependencies** adds dependencies from the compilation database. A trusted local project reuses saved lexical graphs under `.cache/zephyr-view/`, keyed by parser version, source URI and content digest. Concurrent writers replace files atomically. Checksum failures trigger reparsing. Dirty documents stay in memory. Source navigation rechecks a location when the index changes.
+
+Concurrency distinguishes same-named objects by source file and declaration and traces candidate entries through unique direct calls. Queues show sends and reads. Semaphores show gives and takes. Mutexes show releases and acquisitions. The full report retains the program draft and static diagnostics. A main-only application exercises the empty state. The `concurrency-probe` fixture covers both producers, the receiver reachable from `main`, lock operations and navigation to source.
 
 | Review question | Acceptance evidence |
 | --- | --- |

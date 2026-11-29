@@ -2,7 +2,9 @@
 
 [简体中文](threads.md) | **English**
 
-Open **Zephyr View → Programming Studio → More → Analyze project concurrency → Program draft**. Start with **Message queue** to see who receives a sample produced by another thread. Try the design offline, then build the generated application with west or CMake.
+Open **Zephyr View → Programming Studio → Concurrency → Open full concurrency report → Program draft**. Start with **Message queue** to see who receives a sample produced by another thread. Try the design offline, then build the generated application with west or CMake.
+
+![Sampling and processing threads using the same message queue](media/studio-native-concurrency.png)
 
 ![Follow the pointer in VS Code to choose a component, find the receive call and inspect its local variables at a breakpoint](media/thread-studio.gif)
 
@@ -20,12 +22,12 @@ Select a thread on the diagram to change its stack size and priority. Select the
 
 1. Select **Export sample project** and choose a parent folder in the system dialog. The extension creates a new child such as `zephyr-threads-msgq`. Select **Open in New Window**. If a project with the same name exists, choose another parent.
 2. In **Build**, choose the exported application, a board and a build method. If your SDK includes QEMU, try `mps2/an386`. Configure and build. For an emulated target, run `cmake --build . --target run` in the build directory. In a west workspace, you can also run `west build -d <build-directory> -t run`.
-3. Open **Source analysis → Analyze application**, select `consumer_entry`, and inspect the arguments of `k_msgq_get(&samples, &value, K_FOREVER)`. Click the filename and line to open the source. Select the producer to find the write to the same `samples` queue.
-4. Check whether the view lists translation units from the compilation database or candidates found under the application directory. For conditional candidates, check this target's Kconfig, compilation flags and preprocessed output. Analyze again after moving or modifying a source file.
+3. In **Programming Studio → Concurrency**, choose `samples`. Select `k_msgq_put` under **Send** and `k_msgq_get` under **Read or wait**. Check the receiver’s `&value` and timeout argument. Select `samples` in the center to open its declaration. For a semaphore the sides show give and take operations. For a mutex they show release and acquire operations.
+4. Entry buttons open `K_THREAD_DEFINE`, `k_thread_create` or `main`. A `hello_world` application with only `main` and no concurrency object shows an empty state. Check conditional or indirect calls against the target configuration and a running image. To examine blocking operations in interrupts or indefinite waits in work handlers, choose **Open full concurrency report → Source analysis → Analyze application**. Select the diagnostic’s file and line to review the saved source.
 
 ## Check queues and locks on HC32F4A0
 
-Open `tests/fixtures/concurrency-probe` in the Zephyr View repository. Under **Build**, select this application, the Zephyr tree that provides the UYUP board, and `uyup_rpi_a/hc32f4a0pitb`. Use a separate build directory. After configuration, open `src/main.c` in **Project source**. Follow `produce` to the queue write and `check_queue` to the queue read. Each producer sends samples numbered 0 through 31 through a two-slot queue.
+Open `tests/fixtures/concurrency-probe` in the Zephyr View repository. Under **Build**, select this application, the Zephyr tree that provides the UYUP board, and `uyup_rpi_a/hc32f4a0pitb`. Use a separate build directory. After configuration, open **Programming Studio → Concurrency** and choose `samples`. On the left, `produce` writes the queue from the `producer_a` and `producer_b` registrations. On the right, `check_queue` reads it and is reachable from `main`. Select `shared_lock` to open the lock or unlock sites in `hold_lock` and `check_lock`. Each producer sends samples numbered 0 through 31 through a two-slot queue.
 
 The onboard debug probe on UYUP-RPI-A-2.5 connects to PA9 and PA10. These FG2 pins route functions 32 and 33 to **USART4 TX and RX**. Check that `zephyr,console` points to `serial@4001d800` in the generated `zephyr.dts` and that the driver enables the USART4 clock. Board revision `ce7103498f56` selects USART1. Use the SWD breakpoint below to read results with that revision. With the corrected board configuration, open the serial port whose USB serial number matches the onboard probe (COM6 in this run), select 115200 baud, 8N1 and no flow control, then start the firmware.
 

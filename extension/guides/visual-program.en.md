@@ -48,12 +48,18 @@ Choose **Play firmware example** and switch to **Pipeline**. Follow `sensor → 
 
 ## Follow an existing application in the native editor
 
-1. Open **Programming Studio** for the selected application. **Project flow** lists `main`, thread entries and function calls on the left. The original project file opens on the right. Select another thread to follow its calls within the same application. Source locations come from static analysis. The debugger supplies actual stopped locations.
-2. Type a filename, part of a path or a few letters in sequence in the search box. Select a result by path, or enter an application-relative, workspace-relative or absolute path and press Enter. If two files match the exact path, pick the intended result. Open `prj.conf`, devicetree files and build scripts here as well. Project flow remains available.
-3. Select a call site to locate its source. **Current file** shows calls, signals, entries and class relationships for the selected C/C++ file. Type, indent with Tab, paste or undo in the native editor. Unsaved changes update the diagram. An incomplete edit retains the last valid analysis. The studio icon in a C/C++ editor title opens the studio for that source.
-4. Set a breakpoint in the native editor gutter and select **Start debugging** to use a workspace debug configuration. When stopped, inspect the thread, frames and variables. Without a matching compilation database, the project flow indexes C/C++ sources in the selected application directory. The studio shows which scope it used. For text files such as JSON, **Current file** can list declarations returned by the installed language service. Select one to locate it in the editor.
+1. Open **Programming Studio → Call graph** for the selected application and choose `main`. **Callees** shows the calls made by `main`. **Callers** shows who calls the selected function. Select a function node to open its definition and explore from there. Select `L…` beside an edge to open that particular call site. Repeated calls retain separate line numbers.
+2. Type a filename, part of a path or a few letters in sequence in the search box. Select a result by path, or enter an application-relative, workspace-relative or absolute path and press Enter. If two files match the exact path, pick the intended result. Open `prj.conf`, devicetree files and build scripts here as well. The call graph remains available.
+3. Select **Current file → Call sites** to group calls in the open C/C++ file by caller and target. Each occurrence keeps its own arguments and source location. Click an expression to open it in the native editor. Move the caret back to that expression to highlight its call site. **Find definition** or **Go to definition** queries the workspace language service when needed. Unsaved edits update the diagram. An incomplete edit retains the last valid result.
+4. Switch to **Concurrency** and choose a queue, semaphore or mutex. Select the object to open its declaration. Select an operation such as `k_msgq_put` or `k_sem_take` to inspect its use. The displayed entries follow static direct calls. To see which thread actually ran, set a breakpoint in the native editor gutter and inspect the paused threads and stack frames. For other text files such as JSON, **Current file** shows symbols from the language service.
 
-![Application threads and a call site beside the original file in the native editor](media/studio-native-project.png)
+The graph starts with the current application. A matching compilation database selects the application translation units. The index also reads the application’s headers. Select **Include build dependencies** to explore kernel or driver code. Without a matching database, the index reads C/C++ source and header files under the application directory. The graph reports parsed, reused and skipped files.
+
+Trusted local workspaces store analysis of saved files under `.cache/zephyr-view/` in the project root. Reopening the project checks file contents before reusing the index. Unsaved edits are analyzed in window memory. Removing this directory causes the index to be rebuilt on the next open.
+
+![Application call graph beside its source in the native editor](media/studio-native-project.png)
+
+![Two printf call sites with distinct arguments and source lines](media/studio-native-calls.png)
 
 
 ## Edit source and declare types beside the design
@@ -92,7 +98,7 @@ In the processing thread, `int (*transform)(int) = driver_transform;` stores a f
 
 ## Inspect a thread’s call stack at a breakpoint
 
-1. In the native source editor, click the gutter beside an executable line to set a breakpoint. In a trusted workspace, use **Start debugging** in the toolbar. A single project debug configuration starts immediately. If the project has several, select one from **Debug configuration** in the same toolbar first. A project configured for Cortex-Debug can use its existing adapter and probe.
+1. In the native source editor, click the gutter beside an executable line to set a breakpoint. In a trusted workspace, use **Start debugging** in the toolbar. A single project debug configuration starts immediately. If the project has several, select one from **Debug configuration** in the same toolbar first. Without a launch configuration, supported targets use the ELF, GDB and board settings from the current build.
 2. Once stopped at a breakpoint, open **Call stack** in the toolbar. If several sessions are active, pick the **Debug session** first. Use **Stopped thread** to switch between paused threads when more than one is available. Frame `#0` is where the selected thread stopped, followed by its callers. These frames come from the debug adapter for this stop through the Debug Adapter Protocol (DAP).
 3. Select a frame with a source location to inspect its file and line. The studio requests up to 32 frames at a time. Choose **More frames** to inspect a deeper stack. Optimization and debug symbols affect the frames and source locations available. Use **Stepping** to step into, over or out of a call, then compare the new stop.
 

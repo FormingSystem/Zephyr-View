@@ -43,8 +43,10 @@ VS Code 建议活动栏入口承载侧栏视图，并明确建议避免用它直
 | DBG-01 定位调试目标 | Zephyr 侧栏展示应用、板与 CPU、构建目录、调试 runner 和会话。工程侧栏和「运行与调试」复用同一数据源，变量、监视、断点和调用栈交给 VS Code。 | 两个树视图注册同一个提供器。工作区、活动文件、调试会话或指定文件变化时刷新。尚需验证多根工作区从非 Zephyr 会话切回时的目标归属。[树与监听](../../extension/extension.js) |
 | DBG-02 使用快捷按钮 | 选择构建目录、启动、刷新的入口与目标显示在一起。高频动作即使鼠标离开仍能找到，已有的全局显示偏好由用户掌控。 | 三项命令贡献在原生树标题栏，是否持续可见受 VS Code 标题栏控制。构建目录、调试会话两行本身可点击。刷新没有同等的常驻行内入口。可向用户说明宿主设置 `workbench.view.alwaysShowHeaderActions`，并对默认设置下的常驻入口另行验收。[命令声明](../../extension/package.json) |
 | DBG-03 核对实际构建 | 列出 CMake 缓存确定的板和应用，runner 标明取自本次生成文件。区分“尚待配置”“上次已构建”“本次草稿”，使用户知道即将调试哪个产物。 | 读取 `CMakeCache.txt` 和 `zephyr/runners.yaml` 中的 `debug-runner`，缺失时显示占位，YAML 无法解析时提示。已构建 A、中央改选 B 但尚未配置时，须证明目标信息没有混淆。sysbuild 顶层构建还需识别每个域。[目标解析](../../extension/target.js) |
-| DBG-04 选择和启动调试 | 通过工作区的 VS Code 启动配置选择调试适配器；Zephyr runner 和 VS Code 启动配置分别表述。没有启动配置时提供宿主创建入口。 | 已接入原生选择器与 `vscode.debug.startDebugging`。当前候选按 `name/type/request` 筛选，未核对适配器或 ELF 是否对应当前板，未以真机验证断点、单步、继续、停止。检查一个含两个板目标的工作区是必要验收项。[启动逻辑](../../extension/extension.js) |
+| DBG-04 选择和启动调试 | 构建页、侧栏与工作室共享当前工程的调试选择。已有启动配置按选定项执行；自动调试从当前板和构建目录生成临时配置。 | 检查应用、板、ELF、GDB 和适配器。MPS2 可走 QEMU，HC32 实板按 pyOCD 的 SWD 探针与固件校验选择附加。缺项时显示对应原因。[启动逻辑](../../extension/automatic_debug.js) |
 | DBG-05 核对不同调试能力 | 按当前 Zephyr 构建、板和 runner 实际支持显示烧录、调试、attach 等动作。CMake 用户也可以使用现有调试适配器与已生成的 ELF。 | 当前可查看元数据并选择启动配置，无法据此证明支持所有 runner 命令或多镜像会话。要核对命令、runner 查询结果、域名及生成文件，并分别记录无硬件与真机测试。[Zephyr 构建、烧录与调试](https://docs.zephyrproject.org/latest/develop/west/build-flash-debug.html) |
+
+Windows 11 的 VS Code 已使用 Cortex-Debug 1.12.1 自动启动 `mps2/an386` 的 QEMU 镜像。并发测试工程在没有 `launch.json` 的情况下停在 `main` 第 106 行。单步到第 107 行，再继续到第 113 行的断点后，调试器读到 64 条消息、校验和 10592、顺序错误数 0。
 
 调试回归建议采用同一个可运行的测试应用，先配置并生成 ELF，再从侧栏选择启动配置，在入口函数断点处检查源文件、目标 ELF、变量、调用栈，最后终止会话并确认侧栏回到空闲状态。Windows 与 Linux 均应各记录一次，使用的板、运行器或模拟器应写清楚。目前材料没有覆盖这条完整链路。[VS Code 原生调试界面与操作](https://code.visualstudio.com/docs/debugtest/debugging)
 

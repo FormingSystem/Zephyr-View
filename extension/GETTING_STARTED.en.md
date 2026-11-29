@@ -21,7 +21,7 @@ Press `F1` in VS Code and run **Zephyr View: Copy Tutorial Examples…**. Choose
 | What you want to do | Where to go | How to check the result |
 | --- | --- | --- |
 | Design a program and trace its messages | Programming Studio → More → New program design…, then File → Play firmware example in the design | Step through sends, receives and function returns. Try **New design → Enums and bit flags** for custom types, or open **Live C source diagram** in a hand-written C file. [Walkthrough and animation](guides/visual-program.en.md) |
-| Build two threads and follow a value | Programming Studio → More → Analyze project concurrency → Program draft, then Source analysis and Paused stack | Follow the queue receive call to `value = 42` in the debugger. [Thread tutorial](guides/threads.en.md) |
+| Build two threads and follow a value | Programming Studio → Concurrency → Open full concurrency report → Program draft, then Source analysis and Paused stack | Follow the queue receive call to `value = 42` in the debugger. [Thread tutorial](guides/threads.en.md) |
 | Initialize, open or repair a west workspace | Workspace → west workspace | The expected workspace root and manifest file appear. [Workspace walkthrough and animation](guides/west-workspace.en.md) |
 | Build with existing sources and an SDK, or choose another compiler | Review tools in Workspace, then select a build method and target compiler on Build | `CMakeCache.txt` shows the actual `CMAKE_C_COMPILER`. [Compiler example and animation](guides/cmake-integration.en.md) |
 | Add a local library and decide whether its sources compile | Modules → Select directory, then edit Kconfig under Project configuration | When enabled, `greeting.c` appears in the compile commands and the output changes in the emulator. [Local module and build options exercise](guides/cmake-integration.en.md) |
@@ -51,7 +51,9 @@ Choose **Apply** to save the build inputs for this target. The next configure re
 
 If your project has multiple debug setups, choose one under **Launch configuration** beside **Debug** on the build page. The **Current target** sidebar uses the same selection. Start with **Debug** on the build page, or use the sidebar when you have a source file open. If the project has one configuration, select **Debug** to start it.
 
-If the button reads **Set up debugging…**, select it to open VS Code’s debug configuration interface. Choose an installed debugger for the project, follow its prompts to create a launch configuration, then save it and return to Build.
+With no launch configuration, select **Auto debug**. For a built `mps2/an386` application, Zephyr View reads the ELF and ARM GDB from that build, starts QEMU through Cortex-Debug and runs to `main`. For the HC32F4A0 board, it uses the board runner and SWD probe to check the firmware before attaching. Use the serial port to read firmware output. If an artifact or tool is missing, the message identifies what to fix.
+
+The UYUP-RPI-A uses its onboard CMSIS-DAP probe. With multiple boards connected, set `zephyrWorkbench.debugSerialPort` in the current project to its onboard serial port, such as `COM6`, or set `zephyrWorkbench.debugProbe` to `cmsisdap:<USB serial number>`. The extension checks the probe identity on reconnection.
 
 ## Change an option and check the firmware
 

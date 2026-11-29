@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-Select **Zephyr View** in the Activity Bar to configure the current application. Open **Programming Studio** in the top bar to inspect entries, threads and message queues on the left and edit source in the native VS Code editor on the right. Select a call to locate its source. Switching files preserves the project flow and unsaved edits. To author a visual program, select **More → New program design…** and edit its architecture, control flow and signal pipelines in the design document.
+Select **Zephyr View** in the VS Code Activity Bar to configure the application, then open **Programming Studio**. Use **Call graph** to inspect callers and callees. Use **Concurrency** to select a queue, semaphore or mutex. Select a call site’s line number to open the source in the native editor on the right. To create a visual program, choose **More → New program design…**.
 
 When the debugger pauses, open **Call stack** in the toolbar. Select a thread and a frame to locate its source line for this run. **UML classes** shows value members, pointer associations, inheritance and declarations in headers, and exports to PlantUML. **UML modeling…** offers 14 templates and a UMLet canvas for drag-and-drop editing. [Studio guide and 1080p walkthrough](extension/guides/visual-program.en.md)
 
@@ -29,7 +29,7 @@ After selecting a board and CPU on **Build**, use the recommended SDK compiler o
 - [Component installation, firmware flashing and workbench review](design/review/installation-and-flashing.en.md)
 - [Review and acceptance criteria by module](design/review/module-refinement.en.md)
 
-In **Programming Studio → More → Analyze project concurrency**, generate a two-thread application using a message queue, semaphore or mutex. Explore calls in your own application and inspect frames and variables at a breakpoint. The generated applications build with west or CMake. [Thread tutorial](extension/guides/threads.en.md) · [Detailed design and verification](design/review/thread-studio.en.md) · [Offline interactive prototype](design/review/thread-studio-preview.html?lang=en)
+In **Programming Studio → Concurrency → Open full concurrency report**, generate a two-thread application using a message queue, semaphore or mutex. Explore calls in your own application and inspect frames and variables at a breakpoint. The generated applications build with west or CMake. [Thread tutorial](extension/guides/threads.en.md) · [Detailed design and verification](design/review/thread-studio.en.md) · [Offline interactive prototype](design/review/thread-studio-preview.html?lang=en)
 
 ## Commercial use and licensing
 
