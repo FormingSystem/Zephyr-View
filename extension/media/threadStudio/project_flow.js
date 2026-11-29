@@ -6,14 +6,15 @@ globalThis.ZephyrProjectFlow=(()=>{
 
   /** 工程函数与当前原生源码共享焦点。只使用宿主签发的定义和调用点句柄导航。 */
   class project_flow_view {
-    constructor({t,send}) {
+    constructor({t,send,onChoose}) {
       this.t=t;this.send=send;this.history=[];this.by_id=new Map();this.picker_start=0;
       this.root=el('section','project-flow');this.status=el('p','flow-status');
       this.search=el('input');this.functions=el('select');
       this.back=button(toolIcon('chevron-left'),()=>this.go_back());
       this.back.title=t('返回上个函数','Previous function');this.back.setAttribute('aria-label',this.back.title);
       this.back.disabled=true;
-      this.search.type='search';this.search.placeholder=t('搜索函数或文件','Find a function or file');
+      this.onChoose=onChoose;
+      this.search.type='search';this.search.placeholder=t('搜索函数名','Search function names');
       this.search.setAttribute('aria-label',this.search.placeholder);
       this.functions.setAttribute('aria-label',t('工程函数','Project functions'));
       this.status.setAttribute('role','status');this.status.textContent=t('正在读取工程源码…','Reading project sources…');
@@ -41,7 +42,7 @@ globalThis.ZephyrProjectFlow=(()=>{
       if (!fn) return;
       if (navigate && this.selected && id!==this.selected) this.history.push(this.selected);
       this.selected=id;
-      if (navigate) {this.focus=undefined;this.search.value='';this.reveal(fn);}
+      if (navigate) {this.focus=undefined;this.search.value='';this.onChoose?.(fn);this.reveal(fn);}
       this.graph.follow(undefined);this.draw_picker(true);this.graph.set_owner(fn);
     }
     go_back() {
@@ -49,7 +50,7 @@ globalThis.ZephyrProjectFlow=(()=>{
       if (previous) {this.choose(previous.id);this.reveal(previous);}
     }
     draw_picker(follow=false) {
-      const query=this.search.value.trim().toLowerCase(),matches=this.model.functions.filter(fn=>this.label(fn).toLowerCase().includes(query));
+      const query=this.search.value.trim().toLowerCase(),matches=this.model.functions.filter(fn=>fn.name.toLowerCase().includes(query));
       const position=follow?matches.findIndex(fn=>fn.id===this.selected):-1;
       if (position>=0) this.picker_start=Math.floor(position/picker_page)*picker_page;
       if (this.picker_start>=matches.length) this.picker_start=0;

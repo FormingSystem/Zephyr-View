@@ -63,7 +63,10 @@
     result(message) {
       if (message.request!==this.path_request) return;
       this.path_request=undefined;
-      if (message.ok) this.close();
+      if (message.ok) {
+        this.close();this.files.search.value='';this.go.disabled=true;
+        if (scope==='project' && file) panorama.focus_file(file.uri,cursor?.uri===file.uri?cursor.line:1,0,true);
+      }
       else if (!message.cancelled) this.error.textContent=message.message || t('无法打开此路径。','Could not open this path.');
     }
   }
@@ -77,17 +80,17 @@
   const header=el('header','project-bar',title,debug.root,more);header.id='commands';
   const notice=el('p','project-feedback');notice.setAttribute('role','status');
   const send_flow=(op,fields)=>send('projectFlow',{op,...fields});
-  const overview=ZephyrProjectFlow.mount({t,send:send_flow});
+  const overview=ZephyrProjectFlow.mount({t,send:send_flow,onChoose:fn=>panorama.focus_file(fn.uri,fn.line,fn.column,true)});
+  const panorama=ZephyrProjectPanorama.mount({t,reveal:row=>overview.reveal(row),details:fn=>{
+    select('function');overview.choose(fn.id,true);
+  }});
+  overview.root.append(panorama.root);
   const concurrency=ZephyrProjectConcurrency.mount({t,send:send_flow,onReport:()=>studio_action('analysis')});
-  const graph_tab=button(t('函数调用图','Call graph'),()=>select('project'));
+  const panorama_tab=button(t('工程全景','Project panorama'),()=>select('project'));
+  const graph_tab=button(t('函数调用图','Call graph'),()=>select('function'));
   const concurrency_tab=button(t('并发分析','Concurrency'),()=>select('concurrency'));
   const file_tab=button(t('当前文件','Current file'),()=>select('file'));
-  const tabs=el('nav','project-views',graph_tab,concurrency_tab,file_tab);tabs.setAttribute('aria-label',t('源码分析','Source analysis'));
-  const deps=el('input');deps.type='checkbox';
-  const dependency_scope=el('label','project-dependencies',deps,t('包含构建依赖','Include build dependencies'));
-  dependency_scope.hidden=true;
-  deps.addEventListener('change',()=>send_flow('refresh',{includeDependencies:deps.checked}));
-  tabs.append(dependency_scope);
+  const tabs=el('nav','project-views',panorama_tab,graph_tab,concurrency_tab,file_tab);tabs.setAttribute('aria-label',t('源码分析','Source analysis'));
   const file_title=el('strong'),file_status=el('small','project-status');
   const open_file=icon('link-external',t('在原生编辑器中打开当前文件','Open current file in native editor'),()=>reveal(cursor?.uri===file?.uri?cursor.line:1));
   const back=button(t('返回调用点','Back to call site'),()=>source('backDefinition'));
@@ -109,11 +112,12 @@
   select(host.getState()?.scope || 'project');set_file({});
 
   function select(next) {
-    scope=next==='concurrency'||next==='file'?next:'project';
-    for (const [id,tab,pane] of [['project',graph_tab,overview.root],['concurrency',concurrency_tab,concurrency.root],['file',file_tab,file_pane]]) {
+    scope=['concurrency','file','function'].includes(next)?next:'project';
+    overview.root.hidden=scope!=='project' && scope!=='function';
+    for (const [id,tab,pane] of [['project',panorama_tab,panorama.root],['function',graph_tab,overview.graph.root],['concurrency',concurrency_tab,concurrency.root],['file',file_tab,file_pane]]) {
       tab.setAttribute('aria-pressed',String(scope===id));pane.hidden=scope!==id;
     }
-    dependency_scope.hidden=scope==='file' || !dependency_scope.dataset.count;
+    if (scope==='project' && panorama.uri && panorama.needsCenter) panorama.focus_file(panorama.uri,panorama.line,0,true);
     host.setState({...host.getState(),scope});
   }
   function root_fields() {return file && {uri:file.uri,version:file.current,graphRevision:file.graphRevision};}
@@ -171,6 +175,7 @@
   function set_file(message) {
     const next=message.source;
     if (file?.uri!==next?.uri || file?.current!==next?.current) definitions.replaceChildren();
+    if (next && file?.uri!==next.uri) panorama.focus_file(next.uri,1);
     file=next;
     if (typeof message.trusted==='boolean') debug.trust(message.trusted);
     open_file.disabled=!file;back.hidden=!message.canReturn;
@@ -197,13 +202,7 @@
       break;
     case 'debugState': debug.update(message);break;
     case 'projectFlow':
-      overview.update(message);concurrency.update(message);
-      if (message.status==='ready') {
-        dependency_scope.dataset.count=message.dependency_count?String(message.dependency_count):'';
-        dependency_scope.hidden=scope==='file' || !message.dependency_count;
-        deps.checked=message.include_dependencies===true;
-        dependency_scope.title=t('编译数据库中的依赖文件','Dependency files in the compilation database')+' · '+(message.dependency_count || 0);
-      }
+      overview.update(message);concurrency.update(message);panorama.update(message);
       break;
     case 'projectChoices': picker.page(message);break;
     case 'projectPathResult': picker.result(message);break;
@@ -211,7 +210,7 @@
     case 'projectHierarchy': relations.receive_hierarchy(message);break;
     case 'projectDefinitions': show_definitions(message);break;
     case 'projectLocation':
-      cursor=message;overview.focus_file(message.uri,message.line,message.column);
+      cursor=message;overview.focus_file(message.uri,message.line,message.column);panorama.focus_file(message.uri,message.line,message.column);
       concurrency.focus_file?.(message.uri,message.line,message.column);follow_outline();
       if (file && scope==='file') relations.follow_line(message.line,message.uri,file.uri,message.column);
       break;

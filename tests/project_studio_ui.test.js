@@ -71,9 +71,9 @@ function exercise(graph) {
 }
 
 test('the project flow and current file share a native editor and a scoped file picker',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_concurrency','project_studio'],
+  exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_panorama_model','project_panorama','project_concurrency','project_studio'],
     styles:['project_studio','sourceRelations'],body:`<main id="project-studio"></main><script>
     const messages=[];let state={};
     function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>state,setState:s=>state=s};}
-    globalThis.ZephyrProjectFlow={mount:({send})=>({root:document.createElement('section'),update(){},focus_file(){},refresh(){send('refresh');}})};
+    globalThis.ZephyrProjectFlow={mount:({send})=>({root:document.createElement('section'),graph:{root:document.createElement('section')},update(){},focus_file(){},refresh(){send('refresh');}})};
     </script>`,exercise,input:inspect_buffer('main.c','int main(void) {\n  return poll();\n}').graph}));

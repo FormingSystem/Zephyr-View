@@ -38,7 +38,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
   }
 
   function collect(model) {
-    const objects=new Map(),diagnostics=[],lines=new Map();
+    const objects=new Map(),diagnostics=[],lines=new Map(),object_keys=new Map();
     const owners=entry_paths(model.entries,new Map(model.functions.map(fn=>[fn.id,fn])));
     function record_line(row,key) {
       const line=JSON.stringify([row.uri,row.line]);
@@ -48,6 +48,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     for (const decl of model.objects || []) {
       const key=declaration_key(decl.uri,decl.line,decl.name);
       objects.set(key,{key,name:decl.name,kind:decl.kind,decl,sites:[]});
+      object_keys.set(decl.id,key);
       record_line(decl,key);
     }
     for (const fn of model.functions) for (const call of fn.calls) {
@@ -55,7 +56,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (!call.object) continue;
       const decl=call.concurrency?.declaration;
       // Unknown expressions and same-named objects in separate files have independent use sites.
-      const key=decl?declaration_key(call.uri,decl.line,call.object):JSON.stringify([call.uri,call.line,call.column,call.object,'use']);
+      const key=object_keys.get(call.object_id) || (decl?declaration_key(call.uri,decl.line,call.object):JSON.stringify([call.uri,call.line,call.column,call.object,'use']));
       if (!objects.has(key)) objects.set(key,{key,name:call.object,kind:decl?.kind,sites:[],conditional:decl?.conditional});
       const direction=call.name==='k_mutex_unlock'?'out':call.name==='k_mutex_lock'?'in':call.direction;
       objects.get(key).sites.push({call,fn,direction});
@@ -73,7 +74,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.entries=el('div','concurrency-entries');this.objects=el('section','concurrency-objects');
       this.diagram=el('div','concurrency-diagram');this.diagnostics=el('section','concurrency-diagnostics');
       this.report=onReport && button(t('打开完整并发报告','Open full concurrency report'),onReport,'concurrency-report');
-      this.root.append(this.status,this.entries,this.objects,this.diagnostics);
+      this.interrupts=el('section','concurrency-irqs');
+      this.root.append(this.status,this.interrupts,this.entries,this.objects,this.diagnostics);
       if (this.report) this.root.append(this.report);
       this.source_nodes=new Map();
     }
@@ -87,7 +89,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     update(model) {
       this.source_nodes.clear();this.model=model;
-      this.entries.replaceChildren();this.objects.replaceChildren();this.diagnostics.replaceChildren();
+      this.entries.replaceChildren();this.objects.replaceChildren();this.diagnostics.replaceChildren();this.interrupts.replaceChildren();
       if (model.status!=='ready') {
         const {t}=this;
         const info={restricted:t('信任工作区后可分析应用源码。','Trust the workspace to analyze application sources.'),
@@ -100,7 +102,30 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const previous=this.selected;
       this.data=collect(model);
       this.selected=this.data.objects.has(previous)?previous:this.data.objects.keys().next().value;
-      this.draw_status();this.draw_entries();this.draw_objects();this.draw_diagnostics();this.highlight();
+      this.draw_status();this.draw_interrupts();this.draw_entries();this.draw_objects();this.draw_diagnostics();this.highlight();
+    }
+
+    draw_interrupts() {
+      const {t}=this,{bindings=[],devices=[],shared}=this.model.interrupts || {};
+      if (!bindings.length && !devices.length) return;
+      const by_id=new Map(this.model.functions.map(fn=>[fn.id,fn]));
+      this.interrupts.append(el('h3','',t('中断绑定','Interrupt bindings')));
+      for (const irq of bindings) {
+        const endpoint=irq.targets.length===1?by_id.get(irq.targets[0]):undefined;
+        const row=el('div','irq-binding',this.source(irq,'IRQ '+(irq.vector ?? irq.number),'concurrency-location'),
+          el('span','','→'),endpoint?this.source(endpoint,endpoint.name,'concurrency-location'):el('code','',irq.expression),
+          el('small','',irq.api+' · '+t('优先级 ','Priority ')+irq.priority));
+        if (irq.conditional) row.append(el('small','',t('条件编译','Conditional')));
+        if (irq.peers.length) row.append(el('small','irq-overlap',shared?t('同号注册 · 已启用共享中断','Repeated IRQ · sharing enabled'):t('同号注册 · 核对冲突','Repeated IRQ · check for a conflict')));
+        this.interrupts.append(row);
+      }
+      if (devices.length) {
+        const tree=el('details','irq-dt',el('summary','',t('设备树中已启用的中断','Enabled devicetree interrupts')+' · '+devices.length));
+        if (devices.some(dev=>dev.peers?.length)) tree.open=true;
+        for (const dev of devices) tree.append(el('div',dev.peers?.length?'irq-overlap':'',(dev.label || dev.node)+' ['+dev.index+'] → '+(dev.domain || dev.controller || '?')+' · '+dev.line+
+          (dev.peers?.length?' · '+t('同线设备 ','Shared line with ')+dev.peers.join(', '):'')));
+        this.interrupts.append(tree);
+      }
     }
 
     draw_status() {
@@ -141,8 +166,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       });
       this.picker=select(label,options,this.selected,key=>{this.selected=key;this.draw_diagram();this.highlight();});
       this.objects.append(el('label','concurrency-select',el('strong','',label),this.picker),this.diagram,
-        el('p','concurrency-note',t('对象按同文件的同名声明匹配，入口沿唯一的直接调用追踪。调度顺序、指针别名和实际运行线程需在调试时核对。',
-          'Objects match declarations by name within a file. Entry paths follow unique direct calls. Check pointer aliases, scheduling and running threads in the debugger.')));
+        el('p','concurrency-note',t('跨文件对象通过可见声明和唯一定义连接。入口沿直接调用追踪，实际调度顺序可在调试时核对。',
+          'Cross-file objects link through visible declarations and unique definitions. Entry paths follow direct calls. Verify scheduling in the debugger.')));
       this.draw_diagram();
     }
 

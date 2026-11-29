@@ -33,8 +33,8 @@ function panel_html(api,web,root) {
   const nonce=randomBytes(20).toString('hex');
   const asset=name=>web.asWebviewUri(api.Uri.joinPath(root,'threadStudio',name));
   const scripts=['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList',
-    'studioToolbar','project_function_graph','project_flow','project_concurrency','project_studio'];
-  const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_studio'];
+    'studioToolbar','project_function_graph','project_flow','project_panorama_model','project_panorama','project_concurrency','project_studio'];
+  const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_studio'];
   const lang=api.env.language.startsWith('zh')?'zh-CN':'en';
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -83,7 +83,11 @@ class studio_application_panel {
         uri:this.application.toString(),trusted:this.api.workspace.isTrusted});
       this.debug?.refresh();return;
     }
-    if (action==='projectSource') return this.sources.handle(message);
+    if (action==='projectSource') {
+      await this.sources.handle(message);
+      if (['enter','pick','browse','openPath'].includes(op)) await this.flow.include_source(this.sources.document?.uri);
+      return;
+    }
     if (action==='projectFlow' && op==='refresh') return this.flow.refresh(message.includeDependencies);
     if (action==='projectFlow' && (op==='reveal' || op==='definition')) return this.flow.reveal(message);
     if (action==='debug' && this.api.workspace.isTrusted) return this.debug?.handle(message);
