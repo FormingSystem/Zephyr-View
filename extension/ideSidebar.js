@@ -16,7 +16,6 @@ function button(action, label, class_name = '') {
 function target_fields(t) {
   return `<div class="section-heading">
     <h2>${t('当前目标', 'Current target')}</h2>
-    ${button('goBuild', t('构建设置', 'Build settings'), 'link')}
   </div>
   <dl class="facts">
     <dt>${t('应用', 'Application')}</dt><dd id="ide-app"></dd>
@@ -74,11 +73,12 @@ function sidebar_html(webview, vscode, extension_uri) {
     <title>${t('工程面板', 'Project panel')}</title>
     <link rel="stylesheet" href="${asset('ideSidebar.css')}"></head>
     <body><main data-unset="${t('未设置', 'Not set')}">
-      ${button('goHome', t('工作台首页', 'Workbench home'), 'link home')}
+      ${button('goBuild', t('打开配置工作台', 'Open configuration workbench'), 'link')}
       <p id="ide-loading" role="status">${t('正在读取工程…', 'Reading project…')}</p>
       <section id="ide-empty" hidden><h2>${t('尚未打开工作区', 'No workspace open')}</h2>
         <p>${t('打开应用或 Zephyr 工作区目录即可选择构建目标。', 'Open an application or a Zephyr workspace folder to choose a target.')}</p>
         ${button('openFolder', t('打开文件夹…', 'Open folder…'), 'primary')}
+        ${button('guide', t('使用手册', 'User guide'), 'link')}
       </section>
       <div id="ide-project" hidden>
         <div class="section-heading"><label for="ide-folder">${t('工程', 'Project')}</label>
@@ -94,10 +94,10 @@ function sidebar_html(webview, vscode, extension_uri) {
 
 function permitted(message, snapshot) {
   if (!snapshot || message.folder !== snapshot.folder) return false;
-  if (message.action === 'goHome') return true;
+  if (message.action === 'goBuild') return true;
   if (message.action === 'openFolder') return !snapshot.folder;
   if (message.action === 'selectFolder') return snapshot.folders.some(folder => folder.id === message.id);
-  if (!snapshot.folder) return false;
+  if (!snapshot.folder) return message.action === 'guide';
   if (message.action === 'selectLaunch') return snapshot.launches?.some(item => item.id === message.id);
   if (message.action === 'openRow') {
     return typeof message.id === 'string' && snapshot.rows?.some(row => row.action && row.id === message.id);

@@ -30,10 +30,9 @@ const {debugRunner, hasCurrentBuild, lastBuildFailure, taskScope} = require('./t
 const {create_ide_sidebar} = require('./ideSidebar');
 const {create_ide_context} = require('./ideContext');
 const {create_ide_commands} = require('./ideCommands');
-const {create_ide_sources} = require('./ideSources');
 const {Uri, l10n} = vscode;
 const running = new Set();
-const sections = {home:'Project home',build:'Build',workspace:'Workspace',configuration:'Project configuration',modules:'Modules',threads:'Concurrency analysis'};
+const sections = {build:'Build',workspace:'Workspace',configuration:'Project configuration',modules:'Modules',threads:'Concurrency analysis'};
 function documentHtml(view, base, title) {
   const nonce = randomBytes(20).toString('hex');
   const asset = name => view.asWebviewUri(Uri.joinPath(base, name));
@@ -41,7 +40,7 @@ function documentHtml(view, base, title) {
   const template=fs.readFileSync(Uri.joinPath(base,shared,'index.html').fsPath,'utf8');
   const policy=`default-src 'none'; img-src ${view.cspSource}; style-src ${view.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src https://api.github.com https://gitee.com`;
   const scripts=['fuzzy.js','pathDisplay.js','vendor/js-yaml/js-yaml.min.js','appearance.js','build-context.js','configuration-inputs.js','build-panel.js','toolchain-controls.js','configuration-tree.js','configuration-workspace.js','module-identification.js','module-pagination.js','module-lists.js','module-sources.js','probe-list.js']
-    .map(name=>shared+name).concat(['nativeModules.js','kconfigFields.js','fragmentFields.js','deviceTreeDraft.js','studioMap.js','configuration_draft.js','studioView.js','discoveryDiagnostics.js','probeControls.js','setupViews.js','targetPicker.js','buildControls.js','flashPlan.js','flashPanel.js','buildLaunch.js','build_page.js','ideHome.js','threadStudio/model.js','threadStudio/ui.js','threadStudio/draftView.js','threadStudio/evidenceView.js','threadStudio/studio.js','workbench.js']);
+    .map(name=>shared+name).concat(['nativeModules.js','kconfigFields.js','fragmentFields.js','deviceTreeDraft.js','studioMap.js','configuration_draft.js','studioView.js','discoveryDiagnostics.js','probeControls.js','setupViews.js','targetPicker.js','buildControls.js','flashPlan.js','flashPanel.js','buildLaunch.js','build_page.js','threadStudio/model.js','threadStudio/ui.js','threadStudio/draftView.js','threadStudio/evidenceView.js','threadStudio/studio.js','workbench.js']);
   return template.replace('lang="zh-CN"', `lang="${vscode.env.language.startsWith('zh')?'zh-CN':'en'}" data-path-platform="${process.platform}"`).replace('<title>',`<meta http-equiv="Content-Security-Policy" content="${policy}"><title>`)
     .replace('href="marketplace-icon.png"',`href="${asset('marketplace-icon.png')}"`)
     .replace('href="appearance.css"',`href="${asset(shared+'appearance.css')}"`)
@@ -106,7 +105,7 @@ function result_view(context) {
 
 // Each editor owns its page, webview, generation and draft checkpoint.
 function create_workbench_editor(context, provider, services, viewType = 'zephyrWorkbench.home') {
-  const {ide, sources, storedMethod, build_method, openBuildReference, threadHost, openPage} = services;
+  const {ide, storedMethod, build_method, openBuildReference, threadHost, openPage} = services;
   let configurationTitle = false;
   const flash = new FlashTasks(context,running);
   let flashScope;
@@ -134,7 +133,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if(!studioFiles.has(scope))studioFiles.set(scope,new Map());
     return studioFiles.get(scope);
   }
-  let panel, ready = false, page = 'home', snapshot, generation = 0;
+  let panel, ready = false, page = 'build', snapshot, generation = 0;
   let requestedInspector, returnColumn;
   let requestedProbes;
   const configurationWindow = new ConfigurationWindow();
@@ -170,16 +169,6 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if (!panel || !ready) return;
     const version = ++generation;
     const current = () => version === generation && Boolean(panel);
-    if (page === 'home') {
-      snapshot = undefined;
-      services.threadState(editor);
-      const folder = provider.folder()?.uri.toString() || '';
-      const [model, files] = await Promise.all([ide.read(), sources.list(folder)]);
-      if (current() && model.folder === folder) {
-        await panel.webview.postMessage({page,version,home:model,sources:files,method:model.method});
-      }
-      return;
-    }
     const s = await prepare_target(['build','configuration'].includes(page),current);
     if (!s) return;
     s.files = page==='build' ? await buildFiles(s) : [];
@@ -367,10 +356,6 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if (m?.action === 'page' && Object.hasOwn(sections,m.id)) {
       requestedInspector = requestedProbes = requestedReadiness = undefined;
       return openPage(m.id);
-    }
-    if (m?.action === 'home') {
-      if (page === 'home' && m.version === generation) return services.dispatch(m.id,m.file,m.folder);
-      return;
     }
     if (m?.action === 'refresh') {resetDiscovery(provider.folder());return refresh();}
     const s = snapshot;
@@ -618,11 +603,10 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if (['configure','build','menuconfig','guiconfig','list'].includes(m.action)) return runTask(m.action,s);
   }
 
-  function open(id = 'home', {inspector, probes:probe, readiness, column} = {}) {
+  function open(id = 'build', {inspector, probes:probe, readiness, column} = {}) {
     requestedInspector = inspector;
     requestedProbes = probe;
     requestedReadiness = readiness;
-    if (id === 'home') sources.invalidate();
     ide.enter();
     if (Object.hasOwn(sections,id)) page=id;
     if (panel) {
@@ -696,8 +680,6 @@ function registerWorkbench(context, provider) {
   const build_method = (folder, has_west) => context.workspaceState.get(storedMethod(folder), has_west ? 'west' : 'CMake');
   const open = (page,options) => editors.open(page,options);
   const execute = (...args) => vscode.commands.executeCommand(...args);
-  const sources = create_ide_sources(vscode,provider);
-  context.subscriptions.push(provider.onDidChangeTreeData(() => sources.invalidate()));
   const ide = create_ide_context(vscode, context, provider, {
     method:build_method, busy:build => running.has(build?.toString()), openBuild:() => open('build')
   });
@@ -715,7 +697,7 @@ function registerWorkbench(context, provider) {
     }
   }
   const services = {
-    ide, sources, storedMethod, build_method, openBuildReference:result_view(context), threadHost, threadState, openPage:open,
+    ide, storedMethod, build_method, openBuildReference:result_view(context), threadHost, threadState, openPage:open,
     discovery:require('./workspaceLocations').createDiscovery(), manifests:createManifestResolver(),
     refreshEditors:() => safeRefresh(),
     queueModule(run) {
@@ -736,7 +718,7 @@ function registerWorkbench(context, provider) {
   const report = error => { void vscode.window.showErrorMessage(context.extension.packageJSON.displayName+' · '+error.message); };
   const commands = create_ide_commands({
     folder:() => provider.folder()?.uri.toString() || '', selectFolder:id => provider.selectWorkspace(id),
-    open, run:action => (editors.main || editors.configuration).run(action), execute, openSource:id => sources.browse(id), openSourceFile:(id,folder) => sources.open(id,folder),
+    open, run:action => (editors.main || editors.configuration).run(action), execute,
     debug:(id,folder) => provider.launchWorkspace(id,folder),
     async selectLaunch(id,folder) {
       const selected = await provider.select_launch(id,folder);
@@ -745,11 +727,8 @@ function registerWorkbench(context, provider) {
     },
     openRow:(id,folder) => ide.open_row(id,folder)
   });
-  const sidebar = create_ide_sidebar(vscode,context,{read:ide.read,dispatch:commands,onVisible:() => open('home')});
-  context.subscriptions.push(ide,sidebar,ide.onDidChange(() => {
-    sidebar.refresh();
-    editors.each(editor => { if (editor.page === 'home') editor.refresh(); });
-  }),
+  const sidebar = create_ide_sidebar(vscode,context,{read:ide.read,dispatch:commands,onVisible:() => open('build')});
+  context.subscriptions.push(ide,sidebar,ide.onDidChange(() => sidebar.refresh()),
     vscode.commands.registerCommand('zephyrWorkbench.show',open),
     vscode.commands.registerCommand('zephyrWorkbench.build',() => Promise.resolve(commands('build','',provider.folder()?.uri.toString() || '')).catch(report)),
     vscode.commands.registerCommand('zephyrWorkbench.threads', () => open('threads')),

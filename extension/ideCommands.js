@@ -1,7 +1,7 @@
 'use strict';
 
 const pages = new Map([
-  ['goHome','home'], ['goBuild','build'], ['goWorkspace','workspace'],
+  ['goBuild','build'], ['goWorkspace','workspace'],
   ['goConfiguration','configuration'], ['goModules','modules']
 ]);
 const tools = new Map([
@@ -25,8 +25,6 @@ function create_ide_commands(host) {
     if (action === 'guide') return host.execute('zephyrWorkbench.gettingStarted');
     if (action === 'configure' || action === 'build') return start(action,displayed_folder);
     if (!displayed_folder) return;
-    if (action === 'openSourceFile') return host.openSourceFile(id,displayed_folder);
-    if (action === 'openSource') return host.openSource(displayed_folder);
     if (action === 'debug') return host.debug(id,displayed_folder);
     if (action === 'selectLaunch') return host.selectLaunch(id,displayed_folder);
     if (action === 'selectFolder') return host.selectFolder(id);

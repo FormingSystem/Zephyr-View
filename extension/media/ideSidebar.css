@@ -55,7 +55,6 @@ button:disabled { opacity: .58; cursor: default; }
   color: var(--vscode-textLink-foreground, LinkText);
 }
 .link { padding: .1em .15em; }
-.home { margin-bottom: .55em; }
 .link:hover { background: transparent; text-decoration: underline; color: var(--vscode-textLink-activeForeground, LinkText); }
 
 select {

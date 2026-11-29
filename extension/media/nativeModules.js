@@ -83,7 +83,9 @@ function displayModuleState(data){
   model={method:data.method,env:{offline:stored().offline!==false},activeWs:root,localModules:{[appKey()]:mods}};
   render();
   if(!data.folder){
-    $('#main').innerHTML=heading(document.title,'模块','打开工程后即可读取该工程的模块。','')+panel('工程',wrap(b('打开文件夹…','nativefolder')));
+    const description=tr('打开工程后即可读取该工程的模块。','Open a project folder to see its modules.');
+    const open=b(tr('打开文件夹…','Open folder…'),'nativefolder');
+    $('#main').innerHTML=heading(document.title,tr('模块','Modules'),description,'')+panel(tr('工程','Project'),wrap(open));
   }
 }
 async function moduleAction(action){

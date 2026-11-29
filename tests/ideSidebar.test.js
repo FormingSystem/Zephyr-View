@@ -80,12 +80,12 @@ test('sidebar dispatch resolves actions, folders and file rows only against the 
   await send('openRow', 'unknown');
   await send('externalCommand');
   assert.deepEqual(actions, []);
-  await send('goHome');
+  await send('goBuild');
   await send('goWorkspace');
   await send('selectFolder', 'file:///second');
   await send('openRow', 'cache');
   assert.deepEqual(actions.map(([action, id]) => [action, id]), [
-    ['goHome', ''], ['goWorkspace', ''], ['selectFolder', 'file:///second'], ['openRow', 'cache']
+    ['goBuild', ''], ['goWorkspace', ''], ['selectFolder', 'file:///second'], ['openRow', 'cache']
   ]);
   assert.ok(actions.every(([, , folder]) => folder === state.folder));
   state = { ...project('file:///second'), busy: true };

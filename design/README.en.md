@@ -5,7 +5,7 @@
 
 [Current design and acceptance reviews](review/README.en.md) · [Module review and implementation order after the Build page](review/module-refinement.en.md) · [Local file selection and initial discovery](review/local-selection.en.md) · [Open the interactive prototype](index.html#workspace) · [Installed extension guide](../extension/README.en.md) · [Interaction details](interaction.en.md)
 
-The browser prototype’s top bar contains Build, Workspace, Project Configuration and Modules, in that order. The first visit opens Workspace. Host tools and environment variables come first, followed by the optional west workspace. The browser uses a sample project. The installed extension opens the project home from the Activity Bar and reads the current project and local tools. The acceptance reviews track integration of installation plans, initialization and flashing.
+The browser prototype’s top bar contains Build, Workspace, Project Configuration and Modules, in that order. The first visit opens Workspace. Host tools and environment variables come first, followed by the optional west workspace. The browser uses a sample project. The installed extension opens the Build form from the Activity Bar and reads the current project and local tools. The acceptance reviews track integration of installation plans, initialization and flashing.
 
 ## Try project configuration on a large screen
 

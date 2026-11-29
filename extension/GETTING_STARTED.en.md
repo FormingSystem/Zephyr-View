@@ -2,9 +2,11 @@
 
 [简体中文](GETTING_STARTED.md) | **English**
 
-Start with a supported board and build one working image. Then add a module, change a configuration option or bring in your own hardware. The examples and animations ship with the extension. In an open project, expand **Project tools → User guide** in the sidebar to return to this page. An empty workbench home also offers **Getting started**.
+Start with a supported board and build one working image. Then add a module, change a configuration option or bring in your own hardware. Examples and animations ship with the extension. In an open project, choose **Project tools → User guide** in the sidebar to return here.
 
-Select **Zephyr View** in the VS Code Activity Bar to open the workbench home. It shows the current project, application, board and build method. The home lists up to four C/C++ files from the application’s `src/` directory, or from the application root when it has no `src/`. Select a filename to edit it. Use **Browse…** to open another file with the system file picker. You can configure, build and debug the current target from the sidebar while reading code. Select the target in the status bar to return to Build.
+Select **Zephyr View** in the Activity Bar to open the **Build** form. Choose the application, board, build method and toolchain there. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. These pages share one editor tab. In an empty window, select **Open folder…** in the sidebar.
+
+![Build form opened directly from the Activity Bar](guides/media/workbench-native-build-zh.png)
 
 ## Make a writable copy
 
@@ -18,8 +20,8 @@ Press `F1` in VS Code and run **Zephyr View: Copy Tutorial Examples…**. Choose
 
 | What you want to do | Where to go | How to check the result |
 | --- | --- | --- |
-| Design a program and trace its messages | Programming Studio → File → Play firmware example | Step through sends, receives and function returns. Try **New design → Enums and bit flags** for custom types, or open **Live C source diagram** in a hand-written C file. [Walkthrough and animation](guides/visual-program.en.md) |
-| Build two threads and follow a value | Programming Studio → Tools → Analyze project concurrency → Program draft, then Source analysis and Paused stack | Follow the queue receive call to `value = 42` in the debugger. [Thread tutorial](guides/threads.en.md) |
+| Design a program and trace its messages | Programming Studio → More → New program design…, then File → Play firmware example in the design | Step through sends, receives and function returns. Try **New design → Enums and bit flags** for custom types, or open **Live C source diagram** in a hand-written C file. [Walkthrough and animation](guides/visual-program.en.md) |
+| Build two threads and follow a value | Programming Studio → More → Analyze project concurrency → Program draft, then Source analysis and Paused stack | Follow the queue receive call to `value = 42` in the debugger. [Thread tutorial](guides/threads.en.md) |
 | Initialize, open or repair a west workspace | Workspace → west workspace | The expected workspace root and manifest file appear. [Workspace walkthrough and animation](guides/west-workspace.en.md) |
 | Build with existing sources and an SDK, or choose another compiler | Review tools in Workspace, then select a build method and target compiler on Build | `CMakeCache.txt` shows the actual `CMAKE_C_COMPILER`. [Compiler example and animation](guides/cmake-integration.en.md) |
 | Add a local library and decide whether its sources compile | Modules → Select directory, then edit Kconfig under Project configuration | When enabled, `greeting.c` appears in the compile commands and the output changes in the emulator. [Local module and build options exercise](guides/cmake-integration.en.md) |
@@ -28,7 +30,7 @@ Press `F1` in VS Code and run **Zephyr View: Copy Tutorial Examples…**. Choose
 ## Build your first image
 
 1. Open **Zephyr View → Workspace setup**. Check the detected Zephyr sources, SDK and Python. You can point to existing local tools or install missing components under **Environment setup**. Check that the tools and build settings belong to your project.
-2. Open **Build target** from the workbench home. Choose **west** for an existing west workspace, or **CMake** for a standalone setup with local sources and modules. In the **Application** row, choose **Browse…** to select `onboarding/app`, or **Search…** to pick a discovered application. The directory distinguishes applications with the same name.
+2. Select **west** or **CMake** on the **Build** form. In the **Application** row, choose **Browse…** to select `onboarding/app`, or **Search…** to pick a discovered application. Use the directory to distinguish applications with the same name.
 3. Under **Board and CPU → Select target**, type `mps2/an386` and select the matching result. **Current** marks the active target. To find a target on a multicore board, enter separate terms such as `nrf5340dk cpunet`, then check the revision and qualifiers in the result. You can also navigate with the arrow keys and press Enter to select. If your project uses an unlisted board alias, enter the full name and choose **Use this BOARD**.
 4. Choose a fresh **Build directory**, such as `build/first`. Expand **Target compiler** to check the compiler name and executable. For the local modules needed with standalone CMake, see the [offline example](guides/cmake-integration.en.md).
 5. Choose **Configure**, then **Build** after configuration succeeds. If a prerequisite is missing, follow the prompt on the page and retry. After a successful build, expand **Build outputs** to inspect the board and architecture in `zephyr/.config` and the hardware in `zephyr/zephyr.dts`. The firmware is `zephyr/zephyr.elf`. To see serial output, run the example with QEMU as shown in the compiler guide.

@@ -7,15 +7,15 @@
 
 [Native pickers, manual paths and workspace discovery](review/local-selection.en.md)
 
-## IDE home and project sidebar
+## Configuration workbench and project sidebar
 
-Entering Zephyr View from the Activity Bar reveals the same workbench home. The page takes its name from the current project and shows the application, board and build method. From here, open source, a build target, the configuration map, Programming Studio, workspace setup or modules. The home lists up to four actual C/C++ files from the selected application’s `src/` directory, falling back to its root when `src/` is absent. Select a filename to open it in the VS Code editor. Browse opens the system file picker for other files. An empty window offers a project folder picker and the getting started guide.
+Select **Zephyr View** in the Activity Bar to open the **Build** form. Choose the application, board, build method and toolchain there. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. These pages share one editor tab. Use **Open configuration workbench** in the sidebar to return from a source file.
 
 The sidebar presents the project selector, target summary and Configure, Build and Debug in that order. When several launch configurations exist, choose one above the action buttons. The choice belongs to its project. Expand Target details to change the build directory or inspect the runner, session and configuration files. Expand Project tools to open Kconfig, UML or the user guide. Refreshing the sidebar preserves the active editor, keyboard focus and expanded sections. The current target in the status bar opens its Build page. Stack frames, variables and breakpoints stay in VS Code’s Run and Debug view.
 
-With the configuration map in a separate window, the main window can still show Home, edit source or build. Each window keeps its own page. Unsaved configuration drafts belong to the map. The project console uses the VS Code sidebar API. Task output and debugging use the native terminal and debugger, whose sizes the user controls. [VS Code workbench extension API](https://code.visualstudio.com/api/extension-capabilities/overview#workbench-extensions)
+When the configuration map is in a separate window, the main window can edit source, configure and build. Each window keeps its own page. Drafts belong to the configuration map. Task output and debugging use the native terminal and debugger. [VS Code workbench extension API](https://code.visualstudio.com/api/extension-capabilities/overview#workbench-extensions)
 
-To check the layout with a C/C++ project, enter from the Activity Bar, click a real source file and start a build from the sidebar. Returning through the Activity Bar should reveal the same Home tab. Check control visibility in both light and dark themes. [Chinese Home screenshot](review/installed/ide-layout-0.5.36.png) · [Source and build terminal screenshot](review/installed/ide-layout-source-0.5.36.png) · [English dark UML screenshot](review/installed/ide-layout-uml-dark-0.5.36.png)
+Enter from the Activity Bar and check the application and board in the Build form. Visit Workspace, Project configuration and Modules, then return to Build. Switching away and returning through the Activity Bar should reveal the same workbench tab.
 
 ### Build page workflow
 

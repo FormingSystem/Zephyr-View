@@ -7,7 +7,7 @@ class WorkbenchEditors {
     this.configuration = create_editor();
   }
 
-  open(page = 'home', options = {}) {
+  open(page = 'build', options = {}) {
     if (page === 'configuration') {
       const opened = this.configuration.open(page, options);
       this.rejoined();

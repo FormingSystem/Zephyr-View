@@ -28,16 +28,16 @@ function fixture() {
 
 test('detached graph keeps its panel, scope and draft while the main window navigates and returns', async () => {
   const {editors, diagram, draft, move} = fixture();
-  editors.open('home');
+  editors.open();
   editors.open('configuration');
   await diagram.placement.move({...move, detach:true});
   diagram.placement.ready(diagram.panel);
   const before = diagram.placement.forTarget(diagram.panel, move.scope);
-  editors.open('home'); // Activity Bar.
+  editors.open(); // Activity Bar.
   const main = editors.main;
   editors.open('workspace');
   editors.open('build', {readiness: 'build'}); // Status bar or an unavailable build.
-  assert.deepEqual(main.visits.map(([page]) => page), ['home','workspace','build']);
+  assert.deepEqual(main.visits.map(([page]) => page), ['build','workspace','build']);
   assert.ok(main.visits.every(([, options]) => options.column === 2));
   assert.equal(main.visits[2][1].readiness, 'build');
   assert.equal(diagram.page, 'configuration');
@@ -69,7 +69,7 @@ test('closing a detached configuration keeps the main editor and restores the la
   const {editors, diagram, draft, move} = fixture();
   editors.open('configuration');
   await diagram.placement.move({...move, detach:true});
-  editors.open('home');
+  editors.open();
   const main = editors.main;
   diagram.placement.remember(diagram.panel, move.scope, draft);
   assert.ok(diagram.placement.close());
