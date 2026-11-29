@@ -9,6 +9,7 @@ function exercise(graph) {
   const check=(ok,message)=>{if (!ok) throw Error(message);};
   const receive=data=>window.dispatchEvent(new MessageEvent('message',{data}));
   const enter=input=>input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+  const tab=name=>[...document.querySelectorAll('.project-views button')].find(button=>button.textContent===name);
   check(last().action==='ready','subscribe before asking for a project');
   receive({type:'openProjectStudio',application:'logger',trusted:true});
   receive({type:'openProjectStudio',application:'logger',trusted:true});
@@ -24,7 +25,7 @@ function exercise(graph) {
   q('.project-file-results li button').click();const pick=last();check(pick.op==='pick' && pick.uri===uri,'pick authorized result');
   receive({type:'projectPathResult',request:pick.request,ok:true});
   check(!q('.project-file-pane').checkVisibility() && !q('.project-file-results').checkVisibility(),'keep the project graph when opening a file');
-  q('.project-views button:last-child').click();
+  tab('Current file').click();
   q('[data-mode=paths]').click();q('.call-site[data-source-line="2"]').click();
   check(last().op==='edit' && last().uri===uri && last().version===4 && last().line===2,'route call evidence to native editor');
   const count=messages.length;
@@ -48,12 +49,21 @@ function exercise(graph) {
   check(q('.project-file-heading strong').textContent==='app/prj.conf' && q('.project-status').textContent.includes('No file symbols'),'native-only file without symbols');
   const config='file:///project/app/config.json';
   receive({type:'projectSource',source:{uri:config,issue:'unsupported',current:2,outline:[{name:'queue',detail:'number',line:9,column:4,depth:1}]}});
-  q('.project-views button:last-child').click();
+  tab('Current file').click();
   check(!q('.zv-source-tabs').checkVisibility() && q('.project-outline button').textContent.includes('queue'),'language-service outline for the file');
   q('.project-outline button').click();check(last().uri===config && last().line===9 && last().column===4,'native symbol location');
   receive({type:'projectLocation',uri:config,line:9,column:4});check(q('.project-outline button').getAttribute('aria-current')==='location','native location updates selected symbol');
+  const outline=Array.from({length:256},(_,i)=>({name:'field_'+i,detail:'',line:i+1,column:2,depth:0}));
+  receive({type:'projectSource',source:{uri:config,issue:'unsupported',current:3,outline}});
+  check(q('.project-outline ul').children.length===50,'show one page of a large outline');
+  q('.outline-pages button:last-child').click();check(q('.project-outline li span').textContent==='field_50','next outline page');
+  receive({type:'projectLocation',uri:config,line:256,column:2});const late=q('.project-outline [aria-current=location]');
+  check(late.textContent.includes('field_255') && q('.outline-pages').textContent.includes('6 / 6'),'follow native location beyond the old provider limit');
+  late.click();check(last().line===256 && last().column===2,'navigate to a late symbol');
   const more=q('.project-bar>.studio-menu');
-  for (const [index,op] of ['analysis','umlModeling','newDesign','separate'].entries()) {
+  tab('Concurrency').click();q('.concurrency-report').click();
+  check(last().op==='analysis' && tab('Concurrency').getAttribute('aria-pressed')==='true','inline concurrency tab and full report');
+  for (const [index,op] of ['umlModeling','newDesign','separate'].entries()) {
     more.querySelector('summary').click();more.querySelectorAll('button')[index].click();check(last().op===op,'project action '+op);
   }
   q('.studio-debug-start').click();check(last().action==='debug' && last().op==='start','native project debug action');
@@ -61,7 +71,7 @@ function exercise(graph) {
 }
 
 test('the project flow and current file share a native editor and a scoped file picker',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_studio'],
+  exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_concurrency','project_studio'],
     styles:['project_studio','sourceRelations'],body:`<main id="project-studio"></main><script>
     const messages=[];let state={};
     function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>state,setState:s=>state=s};}

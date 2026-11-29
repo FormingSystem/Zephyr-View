@@ -1,0 +1,59 @@
+.project-concurrency {
+  --concurrency-border:var(--vscode-panel-border,var(--vscode-widget-border,GrayText));
+  --concurrency-muted:var(--vscode-descriptionForeground,GrayText);
+  --concurrency-link:var(--vscode-textLink-foreground,LinkText);
+  display:grid; gap:.9rem; min-width:0; margin:.7rem; container-type:inline-size;
+}
+.project-concurrency[hidden] {display:none;}
+.project-concurrency h3,.project-concurrency h4,.project-concurrency p {margin:0;}
+.project-concurrency h3 {font-size:1em;}
+.project-concurrency h4 {font-size:.9em;color:var(--concurrency-muted);}
+.project-concurrency button {
+  max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:start;
+  color:var(--concurrency-link);background:transparent;border:1px solid transparent;border-radius:3px;cursor:pointer;
+}
+.project-concurrency button:hover {text-decoration:underline;background:var(--vscode-list-hoverBackground);}
+.project-concurrency button:focus-visible,.project-concurrency select:focus-visible {
+  outline:1px solid var(--vscode-focusBorder,Highlight);outline-offset:1px;
+}
+.project-concurrency .concurrency-current {border-color:var(--vscode-focusBorder,Highlight);}
+.concurrency-status,.concurrency-note,.concurrency-none,.concurrency-path,.concurrency-site small {color:var(--concurrency-muted);}
+.concurrency-note,.concurrency-status {font-size:.9em;line-height:1.55;}
+.concurrency-entries,.concurrency-objects,.concurrency-diagnostics {display:grid;gap:.42rem;min-width:0;}
+.concurrency-objects:empty,.concurrency-diagnostics:empty {display:none;}
+.concurrency-entry-list {display:flex;flex-wrap:wrap;gap:.28rem;}
+.project-concurrency .concurrency-entry {
+  border-color:var(--concurrency-border);padding:.22em .4em;font-family:var(--vscode-editor-font-family,monospace);
+}
+.concurrency-entry span {display:inline-flex;gap:.3em;align-items:center;}
+.concurrency-entry svg {width:1.1em;height:1.1em;fill:none;stroke:currentColor;stroke-width:1.4;}
+.concurrency-entry small {margin-inline-start:.4em;}
+.concurrency-select {display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .65rem;}
+.project-concurrency select {max-width:100%;min-width:0;padding:.3em .45em;border:1px solid var(--concurrency-border);
+  color:var(--vscode-dropdown-foreground,CanvasText);background:var(--vscode-dropdown-background,Canvas);border-radius:3px;}
+.concurrency-diagram {display:grid;gap:.45rem;padding:.55rem;border:1px solid var(--concurrency-border);border-radius:4px;}
+.concurrency-lanes {display:grid;grid-template-columns:minmax(0,1fr) minmax(5em,.85fr) minmax(0,1fr);align-items:start;gap:1.1rem;}
+.concurrency-side,.concurrency-site,.concurrency-access {display:grid;min-width:0;gap:.14rem;}
+.concurrency-site {border-inline-start:2px solid var(--vscode-tree-indentGuidesStroke,var(--concurrency-border));padding:.16rem .35rem;}
+.concurrency-site+.concurrency-site {margin-top:.2rem;}
+.concurrency-owner,.concurrency-object-name {font-family:var(--vscode-editor-font-family,monospace);overflow-wrap:anywhere;}
+.concurrency-operation {justify-self:start;padding:.15rem 0;}
+.concurrency-operation small {margin-inline-start:.4em;font-variant-numeric:tabular-nums;}
+.concurrency-object {position:relative;align-self:center;display:grid;justify-items:center;gap:.2rem;min-width:0;
+  padding:.45rem .22rem;border:1px solid var(--concurrency-border);border-radius:4px;overflow-wrap:anywhere;text-align:center;}
+.concurrency-lanes .concurrency-object::before,.concurrency-lanes .concurrency-object::after {
+  content:'→';position:absolute;top:50%;transform:translateY(-50%);color:var(--concurrency-muted);
+}
+.concurrency-lanes .concurrency-object::before {inset-inline-end:calc(100% + 2px);}
+.concurrency-lanes .concurrency-object::after {inset-inline-start:calc(100% + 2px);}
+.concurrency-diagnostic {padding:.28rem .45rem;border-inline-start:2px solid var(--vscode-editorWarning-foreground,DarkOrange);}
+.concurrency-location {margin-inline-end:.45em;}
+.concurrency-report {justify-self:start;}
+@container (max-width:360px) {
+  .concurrency-lanes {grid-template-columns:minmax(0,1fr);gap:1.1rem;}
+  .concurrency-lanes .concurrency-object::before,.concurrency-lanes .concurrency-object::after {
+    content:'↓';inset-inline:auto;left:50%;transform:translateX(-50%);
+  }
+  .concurrency-lanes .concurrency-object::before {top:auto;bottom:100%;}
+  .concurrency-lanes .concurrency-object::after {top:100%;}
+}

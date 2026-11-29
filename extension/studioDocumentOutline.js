@@ -1,24 +1,25 @@
 'use strict';
 
-/** Keep the provider's nesting and native UTF-16 positions for a single project document. */
-async function document_outline(api,doc,limit=200) {
+/** 展开语言服务的当前文件符号，保留原顺序、层级和 UTF-16 位置，重复引用只访问一次。 */
+async function document_outline(api,doc) {
   let items;
   try {items=await api.commands.executeCommand('vscode.executeDocumentSymbolProvider',doc.uri);}
   catch {return [];}
   if (!Array.isArray(items)) return [];
-  const rows=[];
-  function visit(symbols,depth) {
-    for (const symbol of symbols) {
-      if (rows.length===limit) return;
-      if (!symbol || (symbol.location && symbol.location.uri?.toString()!==doc.uri.toString())) continue;
-      const start=(symbol.selectionRange || symbol.location?.range || symbol.range)?.start;
-      if (typeof symbol.name!=='string' || !Number.isInteger(start?.line) || start.line<0 ||
-          start.line>=doc.lineCount || !Number.isInteger(start.character) || start.character<0) continue;
-      rows.push({name:symbol.name,detail:symbol.detail || '',line:start.line+1,column:start.character,depth});
-      if (depth<24 && Array.isArray(symbol.children)) visit(symbol.children,depth+1);
-    }
+  const rows=[],seen=new WeakSet(),stack=[{items,index:0,depth:0}],uri=doc.uri.toString();
+  while (stack.length) {
+    const frame=stack.at(-1);
+    if (frame.index===frame.items.length) {stack.pop();continue;}
+    const symbol=frame.items[frame.index++];
+    if (!symbol || typeof symbol!=='object' || seen.has(symbol)) continue;
+    seen.add(symbol);
+    if (symbol.location && symbol.location.uri?.toString()!==uri) continue;
+    const start=(symbol.selectionRange || symbol.location?.range || symbol.range)?.start;
+    if (typeof symbol.name!=='string' || !Number.isInteger(start?.line) || start.line<0 ||
+        start.line>=doc.lineCount || !Number.isInteger(start.character) || start.character<0) continue;
+    rows.push({name:symbol.name,detail:symbol.detail || '',line:start.line+1,column:start.character,depth:frame.depth});
+    if (Array.isArray(symbol.children) && symbol.children.length) stack.push({items:symbol.children,index:0,depth:frame.depth+1});
   }
-  visit(items,0);
   return rows;
 }
 

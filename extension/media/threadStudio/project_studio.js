@@ -71,16 +71,23 @@
   const title=el('h1'), debug=new ZephyrStudioToolbar.DebugControls(t,send);
   const studio_action=op=>send('projectStudio',{op});
   const more=ZephyrStudioToolbar.menu(t('更多','More'),[
-    button(t('分析工程并发','Analyze project concurrency'),()=>studio_action('analysis')),
     button(t('UML 建模…','UML modeling…'),()=>studio_action('umlModeling')),
     button(t('新建程序设计…','New program design…'),()=>studio_action('newDesign')),
     button(t('在独立窗口打开','Open in separate window'),()=>studio_action('separate'))],'tools');
   const header=el('header','project-bar',title,debug.root,more);header.id='commands';
   const notice=el('p','project-feedback');notice.setAttribute('role','status');
-  const overview=ZephyrProjectFlow.mount({t,send:(op,fields)=>send('projectFlow',{op,...fields})});
-  const graph_tab=button(t('工程执行流','Project flow'),()=>select('project'));
+  const send_flow=(op,fields)=>send('projectFlow',{op,...fields});
+  const overview=ZephyrProjectFlow.mount({t,send:send_flow});
+  const concurrency=ZephyrProjectConcurrency.mount({t,send:send_flow,onReport:()=>studio_action('analysis')});
+  const graph_tab=button(t('函数调用图','Call graph'),()=>select('project'));
+  const concurrency_tab=button(t('并发分析','Concurrency'),()=>select('concurrency'));
   const file_tab=button(t('当前文件','Current file'),()=>select('file'));
-  const tabs=el('nav','project-views',graph_tab,file_tab);tabs.setAttribute('aria-label',t('执行流范围','Flow scope'));
+  const tabs=el('nav','project-views',graph_tab,concurrency_tab,file_tab);tabs.setAttribute('aria-label',t('源码分析','Source analysis'));
+  const deps=el('input');deps.type='checkbox';
+  const dependency_scope=el('label','project-dependencies',deps,t('包含构建依赖','Include build dependencies'));
+  dependency_scope.hidden=true;
+  deps.addEventListener('change',()=>send_flow('refresh',{includeDependencies:deps.checked}));
+  tabs.append(dependency_scope);
   const file_title=el('strong'),file_status=el('small','project-status');
   const open_file=icon('link-external',t('在原生编辑器中打开当前文件','Open current file in native editor'),()=>reveal(cursor?.uri===file?.uri?cursor.line:1));
   const back=button(t('返回调用点','Back to call site'),()=>source('backDefinition'));
@@ -88,7 +95,9 @@
   const nav=el('nav'),data=el('div'),definitions=el('div','project-definitions');
   const current_file=el('header','project-file-heading',file_title,open_file,back,file_status);
   const outline=el('section','project-outline');
-  const file_pane=el('section','project-file-pane',definitions,outline,nav,data);
+  const outline_page_size=50,outline_lines=new Map();
+  let outline_uri,outline_page=0,outline_selected;
+  const file_pane=el('section','project-file-pane',outline,nav,data);
   const picker=new file_picker();
   const relations=ZephyrSourceRelations.mount({nav,container:data,t,onLine:reveal,
     onDefinition:(line,name,column)=>source('definition',{...root_fields(),line,name,column}),
@@ -96,13 +105,15 @@
     onExportClassDiagram:()=>source('exportClassDiagram',root_fields())});
   let file,cursor,serial=0,started=false,scope;
   const root=document.getElementById('project-studio');
-  root.replaceChildren(header,picker.root,current_file,tabs,notice,overview.root,file_pane);
-  select(host.getState()?.scope==='file'?'file':'project');set_file({});
+  root.replaceChildren(header,picker.root,current_file,tabs,notice,definitions,overview.root,concurrency.root,file_pane);
+  select(host.getState()?.scope || 'project');set_file({});
 
   function select(next) {
-    scope=next;
-    graph_tab.setAttribute('aria-pressed',String(next==='project'));file_tab.setAttribute('aria-pressed',String(next==='file'));
-    overview.root.hidden=next!=='project';file_pane.hidden=next!=='file';
+    scope=next==='concurrency'||next==='file'?next:'project';
+    for (const [id,tab,pane] of [['project',graph_tab,overview.root],['concurrency',concurrency_tab,concurrency.root],['file',file_tab,file_pane]]) {
+      tab.setAttribute('aria-pressed',String(scope===id));pane.hidden=scope!==id;
+    }
+    dependency_scope.hidden=scope==='file' || !dependency_scope.dataset.count;
     host.setState({...host.getState(),scope});
   }
   function root_fields() {return file && {uri:file.uri,version:file.current,graphRevision:file.graphRevision};}
@@ -112,20 +123,43 @@
     else source('edit',{...root_fields(),line,column:column ?? (cursor?.uri===file.uri && cursor.line===line?cursor.column:undefined)});
   }
   function show_outline(doc) {
+    if (outline_uri!==doc?.uri) outline_page=0;
+    outline_uri=doc?.uri;outline_selected=undefined;outline_lines.clear();
     outline.replaceChildren();outline.hidden=!doc?.outline?.length;
     if (outline.hidden) return;
+    doc.outline.forEach((symbol,index)=>{
+      if (!outline_lines.has(symbol.line)) outline_lines.set(symbol.line,[]);
+      outline_lines.get(symbol.line).push(index);
+    });
+    outline_page=Math.min(outline_page,Math.floor((doc.outline.length-1)/outline_page_size));
+    draw_outline();follow_outline();
+  }
+  function draw_outline() {
+    const doc=file,start=outline_page*outline_page_size;
     const list=el('ul');
-    for (const symbol of doc.outline) {
+    for (const [i,symbol] of doc.outline.slice(start,start+outline_page_size).entries()) {
       const row=button(el('span','',symbol.name),()=>reveal(symbol.line,doc.uri,symbol.column));
       row.append(el('small','',symbol.detail),el('small','outline-line','L'+symbol.line));
-      row.style.paddingInlineStart=(.4+Math.min(6,symbol.depth)*.9)+'em';row.dataset.line=String(symbol.line);
+      row.style.paddingInlineStart=(.4+Math.min(6,symbol.depth)*.9)+'em';row.dataset.index=String(start+i);
+      row.setAttribute('aria-current',start+i===outline_selected?'location':'false');
       list.append(el('li','',row));
     }
-    outline.append(el('h2','',t('文件声明','File symbols')),list);follow_outline();
+    outline.replaceChildren(el('h2','',t('文件声明','File symbols')),list);
+    const pages=Math.ceil(doc.outline.length/outline_page_size);
+    if (pages<2) return;
+    const turn=step=>{outline_page+=step;draw_outline();outline.querySelector('li button')?.focus();};
+    const prev=button(t('上一页','Previous'),()=>turn(-1)),next=button(t('下一页','Next'),()=>turn(1));
+    prev.disabled=outline_page===0;next.disabled=outline_page===pages-1;
+    outline.append(el('nav','outline-pages',prev,el('span','',(outline_page+1)+' / '+pages),next));
   }
   function follow_outline() {
     if (outline.hidden || file?.uri!==cursor?.uri) return;
-    for (const row of outline.querySelectorAll('button')) row.setAttribute('aria-current',Number(row.dataset.line)===cursor.line?'location':'false');
+    const matches=outline_lines.get(cursor.line) || [];
+    outline_selected=matches.filter(i=>file.outline[i].column<=cursor.column)
+      .reduce((best,i)=>best===undefined || file.outline[i].column>file.outline[best].column?i:best,undefined) ?? matches[0];
+    const page=outline_selected===undefined?outline_page:Math.floor(outline_selected/outline_page_size);
+    if (page!==outline_page) {outline_page=page;draw_outline();return;}
+    for (const row of outline.querySelectorAll('[data-index]')) row.setAttribute('aria-current',Number(row.dataset.index)===outline_selected?'location':'false');
   }
   function file_message(doc) {
     if (!doc) return t('选择工程文件查看其执行流。','Choose a project file to inspect its flow.');
@@ -143,7 +177,7 @@
     file_title.textContent=file?.displayPath || file?.name || '';
     file_title.title=file_title.textContent;file_status.textContent=file_message(file);
     show_outline(file);relations.update(file || {current:0});
-    if (cursor && file) relations.follow_line(cursor.line,cursor.uri,file.uri);
+    if (cursor && file && scope==='file') relations.follow_line(cursor.line,cursor.uri,file.uri,cursor.column);
   }
   function show_definitions(message) {
     const list=new ZephyrResultList(t,t('筛选定义','Filter definitions'),entry=>{
@@ -153,7 +187,6 @@
     definitions.replaceChildren(el('strong','',message.name),message.files.length?list.root:
       el('small','',t('语言服务尚未返回定义，请核对索引和编译配置。','No definition returned. Check the index and build configuration.')),
       button(t('关闭','Close'),()=>definitions.replaceChildren()));
-    select('file');
   }
   function receive({data:message}) {
     switch(message?.type) {
@@ -163,15 +196,24 @@
       if (!started) {started=true;source('enter');overview.refresh();}
       break;
     case 'debugState': debug.update(message);break;
-    case 'projectFlow': overview.update(message);break;
+    case 'projectFlow':
+      overview.update(message);concurrency.update(message);
+      if (message.status==='ready') {
+        dependency_scope.dataset.count=message.dependency_count?String(message.dependency_count):'';
+        dependency_scope.hidden=scope==='file' || !message.dependency_count;
+        deps.checked=message.include_dependencies===true;
+        dependency_scope.title=t('编译数据库中的依赖文件','Dependency files in the compilation database')+' · '+(message.dependency_count || 0);
+      }
+      break;
     case 'projectChoices': picker.page(message);break;
     case 'projectPathResult': picker.result(message);break;
     case 'projectSource': set_file(message);break;
     case 'projectHierarchy': relations.receive_hierarchy(message);break;
     case 'projectDefinitions': show_definitions(message);break;
     case 'projectLocation':
-      cursor=message;overview.focus_file(message.uri,message.line);follow_outline();
-      if (file && scope==='file') relations.follow_line(message.line,message.uri,file.uri);
+      cursor=message;overview.focus_file(message.uri,message.line,message.column);
+      concurrency.focus_file?.(message.uri,message.line,message.column);follow_outline();
+      if (file && scope==='file') relations.follow_line(message.line,message.uri,file.uri,message.column);
       break;
     default: if (message?.notice) notice.textContent=message.notice;
     }

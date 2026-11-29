@@ -32,13 +32,15 @@
 .project-feedback:empty,.project-status:empty {display:none;}
 .project-feedback {overflow-wrap:anywhere;}
 .project-picker .project-feedback {margin:.2rem 0;color:var(--vscode-errorForeground);}
-.project-views {padding:.2rem .7rem;border-bottom:1px solid var(--vscode-panel-border);}
+.project-views {padding:.2rem .7rem;border-bottom:1px solid var(--vscode-panel-border);flex-wrap:wrap;}
+.project-dependencies {display:inline-flex;align-items:center;gap:.3em;margin-inline-start:auto;color:var(--vscode-descriptionForeground);cursor:pointer;font-size:.92em;}
+#project-studio [hidden] {display:none!important;}
 #project-studio .project-views [aria-pressed=true] {
   color:var(--vscode-tab-activeForeground);border-radius:0;border-bottom:2px solid var(--vscode-focusBorder);
 }
 .project-file-heading {flex-wrap:wrap;min-width:0;margin:.15rem .7rem .4rem;}
 .project-file-heading strong {min-width:0;overflow-wrap:anywhere;}
-.project-definitions:not(:empty) {display:grid;gap:.45em;justify-items:start;margin-bottom:.6rem;}
+.project-definitions:not(:empty) {display:grid;gap:.45em;justify-items:start;margin:.4rem .7rem .6rem;}
 .project-definitions .zv-symbol-list {width:100%;}
 .project-file-pane .zv-source-relations {min-width:0;}
 .project-outline h2 {font-size:1em;margin:.5rem 0;}
@@ -51,3 +53,5 @@
 .project-outline button[aria-current=location] {background:var(--vscode-list-inactiveSelectionBackground);}
 .project-outline small {color:var(--vscode-descriptionForeground);}
 .project-outline .outline-line {margin-inline-start:auto;white-space:nowrap;}
+.project-outline .outline-pages {display:flex;align-items:center;justify-content:center;gap:.75em;margin-top:.5em;}
+.project-outline .outline-pages button {width:auto;color:var(--vscode-textLink-foreground);}

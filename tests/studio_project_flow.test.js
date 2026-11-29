@@ -80,21 +80,151 @@ test('a slow older read cannot replace the newer project index',async t=>{
   assert.deepEqual(messages.map(msg=>msg.scanned),[3]);
 });
 
+test('a native edit updates only its file, including a header used by another translation unit',async t=>{
+  const {flow,docs,messages,api,sources}=host_fixture();t.after(()=>flow.dispose());
+  const header=new uri('/work/app/driver.h');
+  docs.push({...docs[0],uri:header,text:'static inline int adc(void) { return 1; }'});
+  docs[0].text='#include "driver.h"\nint main(void) { return adc(); }';
+  await flow.refresh();
+  const adc=messages.at(-1).functions.find(fn=>fn.name==='adc');
+  assert.deepEqual(messages.at(-1).functions.find(fn=>fn.name==='main').calls[0].targets,[adc.id]);
+  const reads=[];
+  sources.catalog.authorized=async uri=>{reads.push(uri.path);return true;};
+  let listings=0;
+  api.workspace.findFiles=async()=>{listings++;return docs.map(doc=>doc.uri);};
+  docs.at(-1).text='static inline int renamed_adc(void) { return 2; }';
+  flow.schedule(header);await flow.refresh(undefined,true);
+  assert.equal(listings,0);assert.deepEqual(reads,[header.path]);
+  assert.equal(messages.at(-1).parsed,1);assert.equal(messages.at(-1).reused,3);
+  assert.deepEqual(messages.at(-1).functions.find(fn=>fn.name==='main').calls[0].targets,[]);
+  docs.pop();flow.schedule();await flow.refresh(undefined,true);
+  assert.equal(listings,1);assert.equal(messages.at(-1).scanned,3);
+  assert.ok(!messages.at(-1).functions.some(fn=>fn.name==='renamed_adc'));
+});
+
+test('database ownership separates the app from the kernel fallback and includes external app objects',async t=>{
+  const {api,docs,sources,flow,messages}=host_fixture();t.after(()=>flow.dispose());
+  const build=new uri('/work/build');
+  const external={...docs[0],uri:new uri('/work/shared/driver.c'),text:'int board_driver(void) {}'};
+  const weak={...docs[0],uri:new uri('/work/kernel/main_weak.c'),text:'int main(void) { return 0; }'};
+  docs.push(external,weak);
+  const db=docs.map(doc=>({directory:build.path,file:doc.uri.path,output:'zephyr/CMakeFiles/kernel.dir/unit.o'}));
+  delete db[3].output;db[3].arguments=['cc','-o','CMakeFiles/app.dir/driver.o','-c',external.uri.path];
+  api.workspace.fs={readFile:async u=>Buffer.from(u.path.endsWith('.json')?JSON.stringify(db):'APPLICATION_SOURCE_DIR:PATH=/work/app\n'),
+    stat:async()=>({type:1,size:100,mtime:1})};
+  api.workspace.findFiles=async()=>[];
+  sources.catalog.root_for=()=>true;flow.target.buildDir=()=>build;
+  await flow.refresh();
+  assert.equal(messages.at(-1).mode,'database');assert.equal(messages.at(-1).dependency_count,1);
+  assert.equal(messages.at(-1).entries.filter(entry=>entry.name==='main').length,1);
+  assert.ok(messages.at(-1).functions.some(fn=>fn.name==='board_driver'));
+  await flow.refresh(true);
+  assert.equal(messages.at(-1).entries.filter(entry=>entry.name==='main').length,2);
+});
+
+test('index and navigation include files and locations beyond the former limits',async t=>{
+  const {flow,docs,messages,opened}=host_fixture();t.after(()=>flow.dispose());
+  const text=Array.from({length:28},(_,i)=>'void fn_'+i+'() { external(); }').join('\n');
+  for (let i=0;i<90;i++) docs.push({...docs[0],uri:new uri('/work/app/part'+i+'.c'),text});
+  await flow.refresh();
+  const model=messages.at(-1);
+  assert.equal(model.scanned,93);assert.equal(model.omitted,0);assert.ok(model.functions.length>2500);
+  const site=model.functions.find(fn=>fn.uri===docs.at(-1).uri.toString() && fn.name==='fn_27').calls[0];
+  await flow.reveal({revision:model.revision,id:site.id});
+  assert.equal(opened.at(-1)[1],28);
+});
+
+test('sysbuild chooses the compilation database owned by the selected app across image domains',async t=>{
+  const os_path=require('node:path'),{pathToFileURL,fileURLToPath}=require('node:url');
+  class local_uri {
+    constructor(name) {
+      this.fsPath=os_path.resolve(name);this.url=pathToFileURL(this.fsPath);
+      this.scheme='file';this.authority='';this.path=decodeURIComponent(this.url.pathname);
+    }
+    toString() {return this.url.href;}
+    with({path}) {const next=new URL(this.url);next.pathname=path;return new local_uri(fileURLToPath(next));}
+  }
+  const {flow,api,docs,sources,messages}=host_fixture();t.after(()=>flow.dispose());
+  const root=new local_uri(os_path.join(process.cwd(),'.cache','virtual-sysbuild'));
+  const child=name=>new local_uri(os_path.join(root.fsPath,name));
+  const app=child('app'),build=child('build'),image=child('build/image'),boot=child('build/boot');
+  flow.application=app;flow.folder={uri:root};
+  const entry=child('app/main.c');docs.splice(0,docs.length,{...docs[0],uri:entry});
+  const content=new Map();
+  const add=(dir,name,text)=>content.set(os_path.join(dir.fsPath,name).toLowerCase(),Buffer.from(text));
+  add(build,'CMakeCache.txt','CMAKE_PROJECT_NAME:STATIC=sysbuild_toplevel');
+  add(build,'domains.yaml',JSON.stringify({default:'boot',build_dir:build.fsPath,domains:[
+    {name:'boot',build_dir:boot.fsPath},{name:'image',build_dir:image.fsPath}]}));
+  add(boot,'CMakeCache.txt','APPLICATION_SOURCE_DIR:PATH='+child('bootapp').fsPath);
+  add(image,'CMakeCache.txt','APPLICATION_SOURCE_DIR:PATH='+app.fsPath);
+  add(image,'compile_commands.json',JSON.stringify([{directory:image.fsPath,file:entry.fsPath}]));
+  api.workspace.fs={readFile:async uri=>content.get(uri.fsPath.toLowerCase()),stat:async()=>({type:1,mtime:1,size:20})};
+  api.workspace.findFiles=async()=>[];flow.target.buildDir=()=>build;
+  sources.catalog.root_for=()=>true;
+  await flow.refresh();
+  assert.equal(messages.at(-1).mode,'database');
+  assert.equal(messages.at(-1).scanned,1);assert.equal(messages.at(-1).functions[0].uri,entry.toString());
+});
+
 function exercise(view) {
   const sent=[],t=(_,en)=>en,flow=ZephyrProjectFlow.mount({t,send:(op,m)=>sent.push([op,m])});
   document.body.append(flow.root);flow.update(view);
-  const q=s=>flow.root.querySelector(s);
-  if (q('.flow-entries').textContent.includes('main → main')) throw Error('duplicate entry');
-  if (!q('.flow-channels').textContent.includes('sample→q→process')) throw Error('queue endpoints');
-  const button=q('.flow-channel button');button.focus();button.click();
-  if (sent.at(-1)[0]!=='reveal' || !q('.flow-owner').textContent.includes('sample')) throw Error('queue navigation');
-  flow.focus_file(view.functions[0].uri,2);
-  if (!q('.flow-owner').textContent.includes('main') || !q('.flow-entries').textContent.includes('sampler')) throw Error('global scope');
-  q('.flow-edge button:last-child').click();
-  if (!q('.flow-owner').textContent.includes('start_driver')) throw Error('cross-file navigation');
+  const q=s=>flow.root.querySelector(s),all=s=>[...flow.root.querySelectorAll(s)];
+  const by_name=name=>view.functions.find(fn=>fn.name===name);
+  const check=(ok,message)=>{if (!ok) throw Error(message);};
+  const main=by_name('main'),driver=by_name('start_driver'),many=by_name('fanout');
+  const site_sel=site=>'[data-site="'+site.id+'"]',edge_sel=site=>'[data-edge="'+site.id+'"]';
+  const message=id=>sent.at(-1)?.[0]==='reveal' && sent.at(-1)[1].id===id && sent.at(-1)[1].revision===42;
+  const owner=()=>Number(q('.function-owner').dataset.definition);
+  const choose=fn=>{const pick=q('.flow-tools select');pick.value=String(fn.id);pick.dispatchEvent(new Event('change'));};
+  check(owner()===main.id,'open the application entry');
+  check(q('.function-wires marker') && all('.function-edge-ink').every(path=>path.getAttribute('marker-end') && path.getTotalLength()>8),'real nonempty arrow paths');
+  check(all('.function-edge').length===2 && all('.function-site').length===3,'group the two calls to a single known destination');
+  const [first,second,external]=main.calls;
+  q(edge_sel(first)+' .function-edge-hit').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+  check(message(first.id),'click on the edge to reveal its source location');
+  q(site_sel(second)).click();check(message(second.id),'the second call has its own source location');
+  const prior=sent.length;flow.focus_file(main.uri,second.line,second.column);
+  check(sent.length===prior && q(site_sel(second)).getAttribute('aria-current')==='location' &&
+    q(edge_sel(first)).classList.contains('current-edge'),'native column selects only its own call and directed edge');
+  check(q(edge_sel(external)).classList.contains('terminal-edge') && q('.function-terminal').textContent.includes('No implementation in this index'),'external unresolved terminal');
+  q('.function-lookup').click();check(sent.at(-1)[0]==='definition' && sent.at(-1)[1].id===external.id && sent.at(-1)[1].revision===42,'language service fallback for missing direct definition');
+  check(q('.flow-status').textContent.includes('Parsed 1') && q('.flow-status').textContent.includes('Reused 3') && !q('.flow-status').title.includes('80'),'incremental index status');
+  q('[data-definition="'+driver.id+'"]').click();check(owner()===driver.id && message(driver.id),'cross-file definition and graph exploration');
+  q('.function-graph-tools button:first-child').click();check(q('[data-definition="'+main.id+'"]'),'caller from another file');
+  q(site_sel(second)).click();flow.focus_file(main.uri,second.line,second.column);
+  check(owner()===driver.id && q(site_sel(second)).getAttribute('aria-current')==='location','incoming call click stays on the selected graph root');
+  q('.flow-tools button').click();check(owner()===main.id && message(main.id),'history returns across files');
+  choose(by_name('review'));q('.function-graph-tools button:last-child').click();
+  const terms=all('.function-terminal');check(terms.some(n=>n.textContent.includes('Indirect call')) &&
+    terms.some(n=>n.textContent.includes('Unexpanded macro')),'indirect and macro sites stay terminal');
+  const candidates=q('.function-candidates');candidates.open=true;candidates.dispatchEvent(new Event('toggle'));
+  check(candidates.querySelectorAll('[data-definition]').length===2,'ambiguous targets remain candidates');
+  check(!all('.function-graph-grid > [data-definition]').some(node=>node.textContent.includes('overload')),'no inferred definition edge for ambiguity');
+  choose(by_name('rec'));check(all('.function-graph-grid > .function-node').length===2 && q('.function-graph-grid').textContent.includes('Recursive'),'recursion stays bounded');
+  choose(many);check(all('.function-edge').length===5 && q('.function-graph-pages').textContent.includes('1 / 3'),'bounded initial fan-out');
+  flow.focus_file(many.uri,many.calls.at(-1).line,many.calls.at(-1).column);
+  check(q('.function-graph-pages').textContent.includes('3 / 3') && q(site_sel(many.calls.at(-1))).getAttribute('aria-current')==='location','native selection opens its graph page');
+  const body=flow.root.getBoundingClientRect(),cards=all('.function-graph-grid > .function-node').map(n=>n.getBoundingClientRect());
+  check(cards.every(box=>box.width>0 && box.left>=body.left && box.right<=body.right+.1),'graph fits within its actual panel width');
+  const library=Array.from({length:2201},(_,i)=>({...main,id:3000+i,name:'fn_'+i,line:1,end:2,calls:[]}));
+  flow.update({...view,functions:library,entries:[]});
+  const picker=q('.flow-tools select'),find=q('.flow-tools input');
+  check(picker.options.length<=102 && picker.querySelector('[value=next]'),'large indexes page the visible picker');
+  find.value='fn_2200';find.dispatchEvent(new Event('input'));check(picker.options.length===1,'search the whole index');
+  choose(library.at(-1));check(owner()===5200,'definition past two thousand remains reachable');
+  flow.update({...view,functions:[],entries:[],scanned:0});check(q('.function-empty').textContent.includes('No indexed functions'),'index emptied after refresh');
 }
-test('project flow exposes reachable source and queue endpoints in wide and narrow browsers',browser_required,async t=>{
-  const {locations,...data}=build_project_flow(project());
-  await exercise_webview(t,{scripts:['ui','project_flow'],styles:['project_flow'],exercise,
-    input:{...data,status:'ready',revision:42,mode:'application',scanned:3,file_limit:80}});
+
+test('function nodes, directed call edges and native source locations in compact and wide browsers',browser_required,async t=>{
+  const files=[
+    file('main.c',['int main(void) {','  start_driver(42); start_driver(7);','  unavailable();','}']),
+    file('drivers/device.c',['int start_driver(int n) { return n; }','void overload(void) {}']),
+    file('src/review.c',['void review(int (*fn)(int)) {','  fn(9);','  HOOK(3);','  overload();','}',
+      'void rec(void) { rec(); }','void fanout(void) {',...Array.from({length:12},(_,i)=>'  missing_'+i+'();'),'}']),
+    file('plugins/other.c',['void overload(void) {}'])
+  ];
+  const {locations,...data}=build_project_flow(files);
+  await exercise_webview(t,{scripts:['ui','project_function_graph','project_flow'],styles:['project_flow'],exercise,
+    input:{...data,status:'ready',revision:42,mode:'application',scanned:files.length,parsed:1,reused:3}});
 });

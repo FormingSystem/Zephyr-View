@@ -535,3 +535,15 @@ test('a delayed language-provider result cannot replace a newer source location'
     });
   }
 });
+
+test('document-symbol provider traversal includes late and deeply nested symbols with no repeated reference loop',async()=>{
+  const {document_outline}=require('../extension/studioDocumentOutline');
+  const uri=new Uri('/workspace/tree.json'),doc={uri,lineCount:300};
+  const leaf=i=>({name:'field'+i,range:{start:{line:i,character:3}}});
+  const root=leaf(220);let tail=root;
+  for (let i=221;i<260;i++) {const child=leaf(i);tail.children=[child];tail=child;}
+  tail.children=[root];
+  const source=[...Array.from({length:220},(_,i)=>leaf(i)),root,root];
+  const rows=await document_outline({commands:{executeCommand:async()=>source}},doc);
+  assert.equal(rows.length,260);assert.deepEqual(rows.at(-1),{name:'field259',detail:'',line:260,column:3,depth:39});
+});
