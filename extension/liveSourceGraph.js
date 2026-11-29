@@ -54,8 +54,8 @@ function diagram(records,types) {
     const actor = fn ? function_node(fn) : node(call.owner,'reference',call.line);
     const objectName=call.object || call.member;
     if (!objectName) {
-      relation(calls,actor,call.memberUse ? node(call.name,'reference',call.line) : target(call.name,call.line),
-        call.name,call,'call');
+      const callee=call.indirect || call.memberUse ? node(call.name,'reference',call.line) : target(call.name,call.line);
+      relation(calls,actor,callee,call.name,call,call.indirect?'indirect':'call');
       continue;
     }
     const object = objects.get(objectName);
@@ -64,7 +64,7 @@ function diagram(records,types) {
     relation(signals, receives ? endpoint : actor, receives ? actor : endpoint, call.name,call,
       receives ? 'in' : outbound.has(call.name) ? 'out' : 'access');
   }
-  const symbols = [...types,...records.functions.map(r=>({...function_node(r),column:r.column,endLine:r.endLine,signature:r.signature})),
+  const symbols = [...types,...records.functions.map(r=>({...function_node(r),column:r.column,endLine:r.endLine,signature:r.signature,file_local:r.fileLocal})),
     ...records.objects.map(r=>node(r.name,r.api,r.line,r.conditional))].sort((a,b)=>a.line-b.line);
   return {entries,calls,signals,macroSites,symbols:symbols.slice(0,max_relations),
     omitted:total-entries.length-calls.length-signals.length-macroSites.length+Math.max(0,symbols.length-max_relations)};

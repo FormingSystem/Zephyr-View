@@ -109,6 +109,10 @@ globalThis.ThreadEvidenceView = (() => {
     }
     const rows = list(t('调用点','Call sites'),calls,call=>{
       const r = row(ctx,call.name,call,(call.args || []).join(', '));
+      if (call.indirect) {
+        r.append(el('small','ts-note',t('间接调用 · 目标待核对','Indirect call · check target')));
+        return r;
+      }
       const local = a.functions.filter(f=>f.name===call.name && f.file===call.file);
       const matches = local.length ? local : a.functions.filter(f=>f.name===call.name && !f.fileLocal);
       if (matches.length===1 && !path.some(f=>f.id===matches[0].id)) r.append(button(t('展开调用','Explore calls'),()=>{state.callPath.push(matches[0]);ctx.draw();},'ts-link'));

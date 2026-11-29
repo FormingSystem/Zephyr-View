@@ -3,6 +3,7 @@
 const {source_types,skip_decorations} = require('./liveSourceTypes');
 const {source_class_diagram} = require('./sourceClassDiagram');
 const {SourcePreprocessor,header_guard} = require('./sourcePreprocessor');
+const {function_pointers}=require('./source_function_pointers');
 
 const identifier = /^[A-Za-z_]\w*$/;
 const definitions = new Set(['K_SEM_DEFINE','K_MUTEX_DEFINE','K_MSGQ_DEFINE','K_FIFO_DEFINE','K_LIFO_DEFINE',
@@ -137,7 +138,7 @@ function readRegistration(result,at,name,args,owner) {
 
 // Recognize a direct lock → wait → unlock sequence only. Intervening branches, calls or aliases
 // invalidate this rule; no whole-program locking or deadlock conclusion follows from the pattern.
-function heldMutex(call, index, right, tokens, pairs) {
+function heldMutex(call, index, right, tokens, pairs, pointers) {
   if (call.conditional || call.name === 'k_mutex_lock' || !timeoutArg.has(call.name)) return;
   if (timeoutSymbol(call.args[timeoutArg.get(call.name)]) !== 'K_FOREVER') return;
   if (tokens[index-1]?.value !== ';' || tokens[index-2]?.value !== ')') return;
@@ -152,6 +153,7 @@ function heldMutex(call, index, right, tokens, pairs) {
   if (release !== '; k_mutex_unlock ( & ' + lock + ' ) ;') return;
   const pieces = tokens.slice(left-1,right+8);
   if (pieces.some(t=>t.conditional || t.macro)) return;
+  if (pointers.lookup(tokens[left-1]) || pointers.lookup(tokens[right+2])) return;
   return lock;
 }
 
@@ -203,16 +205,32 @@ function record_unexpanded(result,coverage,owner,tokens,pairs,index,right,source
     args:argumentsAt(tokens,pairs,index+1,right,source)});
 }
 
+// A preceding call expression owns its argument list in factory(*pointer)(args).
+function explicit_dereference(tokens,pairs,i) {
+  if (tokens[i-1]?.value!=='*' || tokens[i-2]?.value!=='(' || pairs.get(i-2)!==i+1 ||
+      tokens[i+2]?.value!=='(') return false;
+  const previous=tokens[i-3]?.value;
+  if (previous===')') return ['if','while','for','switch'].includes(tokens[pairs.get(i-3)-1]?.value);
+  return previous!==']' && (!identifier.test(previous || '') || ['return','co_return','else','do'].includes(previous));
+}
+
+function after_parameters(tokens,pairs,i,right) {
+  // int (*factory(void))(int) defines factory, followed by its result type's parameters.
+  if (tokens[i-1]?.value==='*' && tokens[i-2]?.value==='(' && pairs.get(i-2)===right+1 &&
+      tokens[right+2]?.value==='(' && pairs.has(right+2)) return pairs.get(right+2)+1;
+  return right+1;
+}
+
 /** A per-translation-unit lexical index. Unknown preprocessor alternatives are source candidates. */
 function extract(file, source, english, sourceId, tokens, pairs, coverage) {
   const result = {threads:[], functions:[], objects:[], calls:[], diagnostics:[]};
   if (coverage) result.macroSites=[];
   const bindings = new Map();
   const linkageEnds = new Set(), uppercase_functions=defined_uppercase_functions(tokens,pairs), local_types=new Set();
-  let owner, ownerEnd = -1, depth = 0;
+  let owner,pointers,ownerEnd = -1, depth = 0;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i], name = token.value;
-    if (i >= ownerEnd) owner = undefined;
+    if (i >= ownerEnd) {owner=undefined;pointers=undefined;}
     if (['class','struct'].includes(name) && identifier.test(tokens[i+1]?.value || '')) local_types.add(tokens[i+1].value);
     if (!depth && name==='struct' && kernel_structs.has(tokens[i+1]?.value) &&
         identifier.test(tokens[i+2]?.value || '') && [';','='].includes(tokens[i+3]?.value) &&
@@ -222,27 +240,39 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage) {
     }
     if (name === '{') {
       if (tokens[i-2]?.value==='extern' && tokens[i-1].value.startsWith('@')) linkageEnds.add(pairs.get(i));
-      else depth++;
+      else {depth++;pointers?.scopes.push(new Map());}
       continue;
     }
-    if (name === '}') { if (!linkageEnds.has(i)) depth--; continue; }
-    if (!identifier.test(name) || tokens[i+1]?.value !== '(') continue;
+    if (name === '}') { if (!linkageEnds.has(i)) {depth--;pointers?.scopes.pop();} continue; }
+    if (!identifier.test(name)) continue;
+    const declaration_end=pointers?.local(tokens,pairs,i,local_types);
+    if (declaration_end!==undefined) {i=declaration_end;continue;}
+    if (!['(',')'].includes(tokens[i+1]?.value)) continue;
     const previous=tokens[i-1]?.value;
     const member_use=previous==='.' || previous==='->';
-    const right = pairs.get(i+1);
+    const pointer=!member_use && previous!=='::' && pointers?.lookup(token);
+    const dereferenced=pointer && explicit_dereference(tokens,pairs,i);
+    const left=dereferenced?i+2:i+1;
+    if (tokens[left]?.value!=='(') continue;
+    const right = pairs.get(left);
     if (right === undefined) continue;
     if (keywords.has(name)) {
       if (['sizeof','typeof','__typeof__','__attribute__','alignof','_Alignof','_Static_assert','static_assert'].includes(name)) i=right;
       continue;
     }
-    if (token.macro || (!declared_macro_apis.has(name) && !uppercase_functions.has(name) && /^[A-Z][A-Z0-9_]+$/.test(name))) {
+    if (token.macro || (!pointer && !declared_macro_apis.has(name) && !uppercase_functions.has(name) && /^[A-Z][A-Z0-9_]+$/.test(name))) {
       record_unexpanded(result,coverage,owner,tokens,pairs,i,right,source);
       i=right;continue;
     }
-    const args = argumentsAt(tokens,pairs,i+1,right,source);
+    const args = argumentsAt(tokens,pairs,left,right,source);
     const at = {file,line:token.line,id:sourceId+'#'+i,conditional:token.conditional || !!owner?.conditional};
+    if (pointer) {
+      result.calls.push({...at,conditional:at.conditional || pointer.conditional,owner:owner.name,ownerId:owner.id,
+        name:dereferenced?'(*'+name+')':name,column:token.column,args,indirect:true});
+      continue;
+    }
     const spelling=previous==='::' || previous==='~' ? scoped_name(tokens,i) : name;
-    const body=!depth && !member_use ? definition_body(tokens,pairs,right+1) : -1;
+    const body=!depth && !member_use ? definition_body(tokens,pairs,after_parameters(tokens,pairs,i,right)) : -1;
     if (tokens[body]?.value === '{' && pairs.has(body)) {
       const direct = spelling === 'ISR_DIRECT_DECLARE' && directObject(args[0]);
       const identifier_token=direct ? tokens[i+2] : token;
@@ -251,6 +281,7 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage) {
         fileLocal:storage_class(tokens,i,'static'),endLine:tokens[ownerEnd].line,
         signature:(spelling+'('+args.join(', ')+')').replace(/\s+/g,' ').slice(0,200)};
       result.functions.push(owner);
+      pointers=new function_pointers(tokens,pairs,i+1);
       if (direct && !at.conditional) bindings.set(owner.name,'interrupt');
       if (spelling === 'main') result.threads.push({...at,name,entry:name,api:name});
       i = body-1; continue;
@@ -274,7 +305,7 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage) {
         object:objectCall.test(name) ? directObject(args[0]) : undefined};
       if (!call.object && objectCall.test(name)) call.member=member_access(args[0]);
       result.calls.push(call);
-      const lock = heldMutex(call,i,right,tokens,pairs);
+      const lock = heldMutex(call,i,right,tokens,pairs,pointers);
       if (lock)
         result.diagnostics.push({...call,rule:'held-mutex-wait',message:english ?
           'A K_FOREVER wait appears between locking and unlocking '+lock+'. Check whether another task needs this mutex to satisfy the wait.' :
@@ -283,7 +314,7 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage) {
   }
   for (const call of result.calls) {
     const context = bindings.get(call.owner);
-    if (!context) continue;
+    if (!context || call.indirect) continue;
     const warning = diagnose(call,context,english);
     if (warning) result.diagnostics.push(warning);
   }

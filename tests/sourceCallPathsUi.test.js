@@ -31,6 +31,10 @@ const source=[
   '#define DRIVER_WRAP(value) (value)',
   'void wrapped() {',
   ...Array.from({length:25},(_,i)=>'  DRIVER_WRAP(leaf() + '+i+');'),
+  '}',
+  'void from_callback(void (*leaf)(int)) {',
+  '  leaf(42);',
+  '  (*leaf)(43);',
   '}'
 ].join('\n');
 const graph=inspect_buffer('example.cpp',source).graph;
@@ -106,6 +110,7 @@ function exercise(graph,edited) {
   get('[aria-label="Expand worker"]').click();
   check(visible('.call-function').includes('main · L13'),'inverse path to main');
   check(!visible('.call-function').some(name=>name.startsWith('wrapped ·')),'the unevaluated leaf spelling does not add a caller');
+  check(!visible('.call-function').some(name=>name.startsWith('from_callback ·')),'a callback parameter does not call the same-name function');
   check(view.follow_line(14,origin,origin),'incoming call line');
   view.update({...state,version:8,current:8,graph:edited});
   check(root().selectedOptions[0].textContent.startsWith('leaf ·') && direction().value==='incoming','edits above the selected function preserve the root and direction');
@@ -124,8 +129,19 @@ function exercise(graph,edited) {
   last_site.click();
   check(jumps.at(-1)===last_line,'open the macro spelling in the source');
   check(view.follow_line(last_line,origin,origin) && get('.call-site[aria-pressed="true"]').dataset.sourceLine===String(last_line),'source selects the same macro');
+  root().value=[...root().options].find(option=>option.textContent.startsWith('from_callback ·')).value;
+  root().dispatchEvent(new Event('change'));
+  const indirect_rows=all('.call-step');
+  check(indirect_rows.length===2 && indirect_rows.every(row=>row.textContent.includes('Indirect call · check target') &&
+    !row.querySelector('.call-expand,.call-function,.call-definition')),'callback sites remain unresolved and navigable');
+  check(indirect_rows[1].querySelector('code').textContent==='(*leaf)(43)','explicit dereference retains its spelling and arguments');
+  const callback_line=graph.calls.at(-1).line;
+  indirect_rows[1].querySelector('.call-site').click();
+  check(jumps.at(-1)===callback_line,'explicit callback opens its use site');
   get('[data-mode="calls"]').click();
   const search=get('.source-filter input');
+  search.value='from_callback indirect';search.dispatchEvent(new Event('input'));
+  check(all('.relation[data-direction="indirect"]').length===2 && !get('.relation .call-definition'),'flat call list distinguishes indirect calls');
   search.value='helper47 external';search.dispatchEvent(new Event('input'));
   check(all('.relation').length===1 && get('.relation').textContent.includes('helper47'),'find call after first 40');
   get('.relation .via').click();

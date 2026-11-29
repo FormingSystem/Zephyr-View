@@ -9,6 +9,22 @@ const {readSource} = require('../extension/threadSource');
 const {analyzeApplication, fingerprint} = require('../extension/threadAnalysis');
 const model = require('../extension/media/threadStudio/model');
 
+test('pointer calls named for Zephyr APIs do not generate kernel effects or diagnostics',()=>{
+  const code=[
+    'void irq(int (*k_mutex_lock)(int *, int)) {',
+    '  k_mutex_lock(&lock,K_FOREVER);',
+    '  k_msgq_get(&q,&value,K_FOREVER);',
+    '  k_mutex_unlock(&lock);',
+    '}',
+    'IRQ_CONNECT(0,0,irq,0,0);'
+  ].join('\n');
+  const result=readSource('src/main.c',code);
+  assert.deepEqual(result.calls.map(call=>[call.name,!!call.indirect,call.object]),[
+    ['k_mutex_lock',true,undefined],['k_msgq_get',false,'q'],['k_mutex_unlock',false,'lock']
+  ]);
+  assert.deepEqual(result.diagnostics.map(issue=>[issue.rule,issue.line]),[['isr-timeout',3],['isr-mutex',4]]);
+});
+
 test('inactive branches, directive indentation, comments, literals and macro bodies leave no false thread entries', () => {
   const text = [
     '  #if 0 /* known false */', 'K_SEM_DEFINE(dead, 0, 1);','  #elif 1',

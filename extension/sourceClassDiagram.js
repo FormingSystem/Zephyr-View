@@ -2,6 +2,7 @@
 
 const {register_header_evidence,link_header_diagram}=require('./sourceHeaderDiagram');
 const {DeclarationReader,skip_decorations} = require('./liveSourceTypes');
+const {compatible_branches}=require('./sourcePreprocessor');
 const aggregate_kinds = new Set(['class','struct','union','enum']);
 const cv = new Set(['const','volatile','restrict','__restrict','__restrict__']);
 const access = new Set(['public','private','protected']);
@@ -11,18 +12,6 @@ const qualify = (scope,name) => scope ? scope+'::'+name : name;
 const tag_key = name => name.replace(/([^:]+)$/, '#$1');
 const limits = {nodes:160,members:48,edges:400,depth:24};
 
-// Two tokens cannot coexist if they occupy distinct arms of the same #if.
-function compatible_branches(left,right) {
-  while (left && right && left!==right) {
-    if (left.group>right.group) left=left.parent;
-    else if (right.group>left.group) right=right.parent;
-    else {
-      if (left.arm!==right.arm) return false;
-      left=left.parent;right=right.parent;
-    }
-  }
-  return true;
-}
 
 // Resolve only declared names. An unresolved name in an inner scope shadows all outer scopes.
 class type_index {

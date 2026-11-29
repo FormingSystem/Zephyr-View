@@ -49,8 +49,13 @@ function exerciseStudio() {
     check(q('#ts-tab-analysis').getAttribute('aria-selected')==='true','arrow navigation');
     studio.update({application:'test-app',analysis:{threads:[{id:'entry',entry:'consume',name:'consumer',file:'src/main.c',line:1,api:'K_THREAD_DEFINE'},{id:'producer',entry:'send',name:'sender',file:'src/main.c',line:7,api:'K_THREAD_DEFINE'}],
       functions:[{name:'consume',id:'fn',file:'src/main.c'},{name:'send',id:'sendfn',file:'src/main.c'}],objects:[{name:'q',id:'oa',file:'src/main.c',line:4,api:'K_MSGQ_DEFINE'}],
-      calls:[{id:'ca',owner:'consume',ownerId:'fn',name:'k_msgq_get',file:'src/main.c',line:4,object:'q',args:['&q','&packet','K_FOREVER']},{id:'cb',owner:'send',ownerId:'sendfn',name:'k_msgq_put',file:'src/main.c',line:8,object:'q',args:['&q','&value','K_NO_WAIT']}],
+      calls:[{id:'ca',owner:'consume',ownerId:'fn',name:'k_msgq_get',file:'src/main.c',line:4,object:'q',args:['&q','&packet','K_FOREVER']},{id:'cb',owner:'send',ownerId:'sendfn',name:'k_msgq_put',file:'src/main.c',line:8,object:'q',args:['&q','&value','K_NO_WAIT']},
+        {id:'cc',owner:'consume',ownerId:'fn',name:'send',file:'src/main.c',line:5,indirect:true,args:['packet']}],
       diagnostics:[],coverage:{mode:'source',scanned:1}}});
+    const callback=[...root.querySelectorAll('.ts-record')].find(row=>row.textContent.includes(en?'Indirect call':'间接调用'));
+    check(callback && !callback.querySelector('.ts-link'),'same-name actual target cannot be expanded from an indirect call');
+    callback.querySelector('.ts-source').click();
+    check(posted.at(-1).id==='cc','source evidence opens the callback site');
     click('.ts-relation .ts-link');
     check(posted.at(-1).action==='source' && posted.at(-1).id==='ca','call site uses source token');
     click('.ts-relation .ts-item');

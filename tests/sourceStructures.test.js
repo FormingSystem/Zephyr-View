@@ -98,6 +98,53 @@ test('member and array accesses remain directional signal endpoints at the sourc
   assert.equal(graph.signals[0].source.kind,'reference');
 });
 
+test('named callbacks shadow direct functions only in their declaring parameter or block scope',()=>{
+  const graph=inspect([
+    'int convert(int raw) { return raw; }',
+    'int (*choose(int channel))(int) { audit(channel); return convert; }',
+    'int param(int (* const convert)(int), int raw) {',
+    '  return (*convert)(convert(raw));',
+    '}',
+    'int local(int raw) {',
+    '  convert(raw);',
+    '  { int (*convert)(int) = choose(sensor_id());',
+    '    convert(raw);',
+    '    select_driver(*convert)(raw);',
+    '  }',
+    '  return convert(raw);',
+    '}',
+    'int nested(int (*outer)(int (*convert)(int))) { return convert(1); }',
+  ]);
+  assert.deepEqual(graph.calls.map(call=>[call.line,call.operation,call.direction,call.destination.kind]),[
+    [2,'audit','call','reference'],[4,'(*convert)','indirect','reference'],[4,'convert','indirect','reference'],
+    [7,'convert','call','function'],[8,'choose','call','function'],[8,'sensor_id','call','reference'],
+    [9,'convert','indirect','reference'],[10,'select_driver','call','reference'],[12,'convert','call','function'],
+    [14,'convert','call','function']
+  ]);
+  const explicit=graph.calls.find(call=>call.operation==='(*convert)');
+  assert.equal(explicit.arguments,'convert(raw)');
+  assert.equal(explicit.column,11);
+  assert.equal(graph.calls.find(call=>call.operation==='choose').destination.line,2);
+});
+
+test('uncertain pointer declarations respect mutually exclusive preprocessor arms',()=>{
+  const graph=inspect([
+    'int measure(int raw) {return raw;}',
+    'int run(int raw) {',
+    '#if CONFIG_SAMPLE',
+    '  int (*measure)(int) = sensor;',
+    '  measure(1);',
+    '#else',
+    '  measure(2);',
+    '#endif',
+    '  return measure(3);',
+    '}'
+  ]);
+  assert.deepEqual(graph.calls.map(site=>[site.arguments,site.direction,site.conditional]),[
+    ['1','indirect',true],['2','call',true],['3','indirect',true]
+  ]);
+});
+
 test('a native semaphore declaration in an extern C header resolves the same object for both endpoints',()=>{
   const graph=inspect(['#ifdef __cplusplus','extern "C" {','#endif','static struct k_sem ready;',
     'void wake(void) { k_sem_give(&ready); }','#ifdef __cplusplus','}','#endif']);

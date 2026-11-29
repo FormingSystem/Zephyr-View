@@ -191,8 +191,9 @@ class source_call_paths {
     const via=this.source_link(caption+site.line,site.line,'call-site','path:'+path+':site');
     const spelling=site.operation+'('+(site.arguments || '')+')';
     via.title=spelling+' · L'+site.line;
-    if (opaque) {
-      const line=el('div','call-step',el('code','',spelling),via,el('small','',t('未展开 · 目标待核对','Unexpanded · check target')));
+    if (opaque || site.direction==='indirect') {
+      const note=opaque?t('未展开 · 目标待核对','Unexpanded · check target'):t('间接调用 · 目标待核对','Indirect call · check target');
+      const line=el('div','call-step',el('code','',spelling),via,el('small','',note));
       if (site.conditional) line.append(el('small','',t('条件编译','Conditional')));
       return el('li','',line);
     }

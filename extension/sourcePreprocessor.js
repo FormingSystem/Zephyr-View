@@ -1,5 +1,18 @@
 'use strict';
 
+// Tokens in different arms of the same conditional cannot coexist.
+function compatible_branches(left,right) {
+  while (left && right && left!==right) {
+    if (left.group>right.group) left=left.parent;
+    else if (right.group>left.group) right=right.parent;
+    else {
+      if (left.arm!==right.arm) return false;
+      left=left.parent;right=right.parent;
+    }
+  }
+  return true;
+}
+
 const unknown = undefined;
 const identifier = /^[A-Za-z_]\w*$/;
 function integer(value) {
@@ -115,4 +128,4 @@ function header_guard(masked) {
   }
 }
 
-module.exports={SourcePreprocessor,header_guard};
+module.exports={SourcePreprocessor,header_guard,compatible_branches};

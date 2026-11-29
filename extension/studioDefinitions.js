@@ -19,7 +19,8 @@ class studio_definitions {
     this.query=undefined;
     if (!api.workspace.isTrusted || !doc || doc.version!==version || doc.uri.toString()!==uri ||
         !graph || host.snapshot.issue || host.snapshot.version!==version || !Number.isInteger(column) ||
-        !graph.calls.some(site=>site.line===line && (site.lookupName || site.operation)===name && site.column===column)) return;
+        !graph.calls.some(site=>site.direction!=='indirect' && site.line===line &&
+          (site.lookupName || site.operation)===name && site.column===column)) return;
     const query=this.query={doc,version,line,ticket:host.request,id:++this.serial};
     let results;
     try {

@@ -9,7 +9,8 @@ globalThis.ZephyrSourceRelations = (() => {
     container.classList.add('zv-source-relations');
     const tabs = {signals:t('信号流','Signals'),paths:t('调用路径','Call paths'),calls:t('调用点','Call sites'),entries:t('线程入口','Entries'),symbols:t('声明','Declarations'),class_diagram:t('UML 类图','UML classes')};
     const kinds = {function:t('函数','Function'),thread:t('线程','Thread'),object:t('内核对象','Kernel object'),reference:t('使用位置','Use site')};
-    const directions = {in:t('接收','Receive'),out:t('发送','Send'),access:t('访问','Access'),call:t('调用','Call'),entry:t('入口','Entry')};
+    const directions = {in:t('接收','Receive'),out:t('发送','Send'),access:t('访问','Access'),call:t('调用','Call'),
+      indirect:t('间接调用 · 目标待核对','Indirect call · check target'),entry:t('入口','Entry')};
     const expanded = new Set();
     let state,mode,uml,paths,selected,limit=40;
     const query=el('input','');
