@@ -333,6 +333,32 @@ function layout(graph) {
   return globalThis.ZephyrPanoramaLayout({nodes,edges},true,graph.entry,true);
 }
 
+test('function bodies follow source order in one column with one indent per control level',()=>{
+  const graph=indexed('void f(int x) { begin(); if(x) { a(); if (x>1) b(); else c(); d(); } else e(); join(); }','f');
+  const arranged=layout(graph),node=name=>graph.nodes.find(n=>n.name===name);
+  const box=name=>arranged.positions.get(node(name).id);
+  const expected=['begin();','x','a();','x>1','b();','c();','d();','e();','join();'];
+  const origin=box('begin();').x;
+  assert.deepEqual(expected.map(name=>box(name).x-origin),[0,0,20,20,40,40,20,20,0]);
+  for (let i=1;i<expected.length;i++) assert.ok(box(expected[i]).y>box(expected[i-1]).y);
+  assert.ok(!graph.edges.some(e=>e.from===node('b();').id && e.to===node('c();').id));
+  assert.ok(!graph.edges.some(e=>e.from===node('d();').id && e.to===node('e();').id));
+  assert.ok(arranged.w<500,'reading a branch must not require another card-width of horizontal space');
+});
+
+test('overlapping backward gotos use distinct side tracks and their hit bounds fit inside the canvas',()=>{
+  const statements=Array.from({length:9},(_,i)=>'if (n=='+i+') goto retry;');
+  const graph=indexed(['void f(int n) {','retry: prepare();',...statements,'finish();','}'].join('\n'),'f');
+  const {pairs,positions,w,h}=layout(graph);
+  const jumps=[...pairs.values()].filter(p=>p.links[0].role==='goto');
+  assert.equal(jumps.length,9);
+  const tracks=jumps.map(p=>Number(/ H (-?[.\d]+)/.exec(p.d)[1]));
+  assert.equal(new Set(tracks).size,jumps.length);
+  const firstCard=Math.min(...[...positions.values()].map(b=>b.x));
+  assert.ok(tracks.every(x=>x>=0 && x<firstCard));
+  for (const p of pairs.values()) assert.ok(p.box.x>=0 && p.box.y>=0 && p.box.x+p.box.w<=w && p.box.y+p.box.h<=h);
+});
+
 test('top-down layout preserves directed joins, distinct case paths, loopbacks and accurate fit bounds',()=>{
   const graph=indexed('int f(int n) { while(n) { switch(n) { case 1: case 2: g(); break; } --n; } return n; }','f');
   const arranged=layout(graph),[first,second]=[...arranged.pairs.values()].filter(e=>['1','2'].includes(e.links[0].label));

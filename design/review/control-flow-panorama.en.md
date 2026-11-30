@@ -24,6 +24,12 @@ flowchart TD
 
 Each of the four calls has its own source location and navigation. The decision names the source condition. Following either arm leads to its common successor. Line numbers refer to the reported example. The static diagram preserves source-level branches. Recognizing a literal constant loop suffices for this example without propagating preceding assignments.
 
+## Reading a function body vertically
+
+Version 0.5.62 centered nodes by graph level. Unequal branch lengths could push consecutive statements in the same branch into different columns. Function flow, the expanded function in the application panorama, and the UML activity canvas now use one row per step in parser-defined reading order. Each nesting level indents by 20 pixels. Both branch bodies share an indent and the common successor aligns with the decision. Unbraced and single-line source follow the same rule.
+
+Review two easily misread paths. Mutually exclusive arms on adjacent rows each connect to their own successor. A loop update appears below its body and links back to the original update expression in the source. Long transfers use side tracks with independent lanes for overlapping vertical intervals. A long function opens at the focused node. The toolbar can fit the entire diagram.
+
 ## Visual grammar and navigation
 
 | Source construct | Reading the diagram |

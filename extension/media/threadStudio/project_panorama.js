@@ -7,7 +7,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
     'guard-runtime':['运行时条件','Runtime condition'],'guard-preprocessor':['编译条件','Compile-time condition']};
   const operation={call:['调用','Calls'],ref:['引用','References'],io:['传递','Transfer'],irq:['中断绑定','IRQ binding'],entry:['任务入口','Task entry'],handle:['处理','Handles'],overlap:['同号注册','Repeated IRQ'],
     callback:['回调绑定','Callback binding'],definition:['实现','Implementation'],'function-body':['函数体入口','Function entry'],guard:['判断条件','Condition'],access:['对象访问','Object access'],read:['读取','Read'],write:['写入','Write'],readwrite:['读写','Read/write'],address:['取址','Address taken'],api:['接口访问','API access']};
-  const signature=n=>n && [n.file.uri,n.kind,n.name,n.row.line,n.row.column];
+  // A shared loop header has an entry decision and a recheck at the same source token.
+  const signature=n=>n && [n.file.uri,n.kind,n.name,n.row.line,n.row.column,...(n.layoutPhase?[n.layoutPhase]:[])];
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const siteNode=n=>n.kind==='ref' || n.kind==='library' || n.kind==='site';
   const sourcePosition=row=>'L'+row.line+(Number.isInteger(row.column)?':'+(row.column+1):'');
@@ -108,22 +109,27 @@ globalThis.ZephyrProjectPanorama=(()=>{
     show_projection(data,centerKey,context,title) {
       const changed=this.context!==context;
       const previous=this.data;
-      const resolve=key=>{
-        const ref=signature(previous?.nodes.get(key));
-        return ref && data.groups.get(ref[0])?.nodes.find(n=>same(signature(n),ref))?.key;
-      };
+      const saved=!changed && this.flowSelection;
+      this.flowSelection=undefined;
+      const resolve=ref=>ref && data.groups.get(ref[0])?.nodes.find(n=>same(signature(n),ref))?.key;
       const pair=this.layout?.pairs.get(this.edge);
-      this.selected=changed?undefined:resolve(this.selected);
-      const identity=pair && [resolve(pair.from),resolve(pair.to),pair.kind];
-      if (pair?.kind==='flow') identity.push(pair.links[0].label || '');
+      const ref=key=>signature(previous?.nodes.get(key));
+      this.selected=changed?undefined:resolve(saved?.node || ref(this.selected));
+      const kind=saved?.kind || pair?.kind;
+      const identity=kind && [resolve(saved?.from || ref(pair?.from)),resolve(saved?.to || ref(pair?.to)),kind];
+      if (kind==='flow') identity.push(saved?.label || pair?.links[0].label || '');
       this.edge=!changed && identity?JSON.stringify(identity):undefined;
       this.context=context;this.data=data;this.main=centerKey;
       this.caption.textContent=title;
       this.arrange();
-      if (changed || (this.selected===undefined && !this.edge)) this.select(centerKey,true,false);
+      if (changed || (this.selected===undefined && !this.edge)) {
+        if (this.flow) {this.camera.scale=1;this.camera.fitted=false;}
+        this.select(centerKey,true,false);
+      }
     }
     kind(n){return this.t(...(flowKinds[n.control] || kindNames[n.kind] || kindNames.step));}
-    description(n){return [this.kind(n)+' · '+n.name,siteNode(n)?expression(n.row):'',D.guard_text(n.row,this.t),n.detail,n.row.path+' · '+sourcePosition(n.row)].filter(Boolean).join('\n');}
+    branchLabel(n){return n.layoutPhase==='recheck'?this.t('循环回判','Loop recheck'):n.branchTag;}
+    description(n){return [this.kind(n)+' · '+n.name,this.branchLabel(n),siteNode(n)?expression(n.row):'',D.guard_text(n.row,this.t),n.detail,n.row.path+' · '+sourcePosition(n.row)].filter(Boolean).join('\n');}
     source(n){this.reveal(n.row);}
     nodeActions(n) {
       const actions=[[this.t('查看详情','Show details'),()=>this.select(n.key)],
@@ -292,7 +298,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         const loop=nodes.get(item.enclosingLoop);
         if (loop) detail.unshift(this.t('循环体','Loop body')+' · '+loop.name+' · '+sourcePosition(loop.row));
         if (item.unreachable) detail.unshift(this.t('从函数入口不可达','Unreachable from function entry'));
-        const n={key:item.id,kind:item.kind,control:item.control,hasElse:item.hasElse,enclosingLoop:item.enclosingLoop,unreachable:item.unreachable===true,
+        const n={...item,key:item.id,
           name:item.kind==='end'?this.t('出口','Exit'):item.header || item.name,row,file:group,detail:detail.join('\n')};
         group.nodes.push(n);nodes.set(n.key,n);
       }
@@ -318,15 +324,12 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (reset) {this.selected=graph.entry;this.edge=undefined;}
       this.caption.textContent=fn.name;this.arrange(true);
       if (reset) {
-        const body=this.layout.controlBounds;
-        if (body && this.viewport.clientWidth && this.viewport.clientHeight) {
-          this.camera.scale=Math.min(1,(this.viewport.clientWidth-12)/body.w,(this.viewport.clientHeight-12)/body.h);
-          if (this.camera.scale>=.68) this.camera.center(body);
-        } else this.camera.fit();
-        if (this.camera.scale<.68) {
+        const body=this.layout.controlBounds || {x:0,y:0,w:this.layout.w,h:this.layout.h};
+        this.camera.scale=1;this.camera.fitted=false;
+        if (body.w+12<=this.viewport.clientWidth && body.h+12<=this.viewport.clientHeight) this.camera.center(body);
+        else {
           const decision=applicationPath && graph.nodes.find(n=>n.kind==='decision' && !n.unreachable);
-          if (decision) this.select(decision.id,false,false);
-          this.camera.center(this.layout.positions.get(decision?decision.id:graph.entry));
+          this.select(decision?decision.id:graph.entry,true,false);
         }
       }
       return Boolean(saved && !reset);
@@ -426,6 +429,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const layout=this.layout,c=this.camera;
       if (this.modules?.mode==='overview') {this.modules.adapt();return;}
       if (!layout || !c || !this.viewport.clientWidth) return;
+      if (this.needsCenter && this.selected!==undefined) {this.needsCenter=false;this.center(this.selected);return;}
       const w=this.viewport.clientWidth/c.scale,h=this.viewport.clientHeight/c.scale,x=-c.x/c.scale,y=-c.y/c.scale;
       const old=this.drawn;
       if (old && x>=old.x && y>=old.y && x+w<=old.x+old.w && y+h<=old.y+old.h) return;
@@ -451,14 +455,19 @@ globalThis.ZephyrProjectPanorama=(()=>{
         card.classList.add('flow-step');
         if (n.control) card.dataset.control=n.control;
         if (n.enclosingLoop!==undefined) card.classList.add('loop-body');
-        card.classList.toggle('unreachable',n.unreachable);
+        card.classList.toggle('unreachable',n.unreachable===true);
         const caption=[];
         if (n.unreachable) caption.push(this.t('不可达','Unreachable'));
         if (n.control) caption.push(this.kind(n));
         else if (n.enclosingLoop!==undefined) caption.push(this.t('循环体','Loop body'));
         caption.push(sourcePosition(n.row));
         if (n.row.macros?.length) caption.push(n.row.macros.map(m=>'#'+m).join(' '));
-        name.append(el('small','',caption.join(' · ')));
+        const meta=el('small','',caption.join(' · ')),branch=this.branchLabel(n);
+        if (branch) {
+          meta.classList.add('flow-branch-meta');
+          meta.prepend(el('span','flow-branch-tag',branch));
+        }
+        name.append(meta);
       }
       card.prepend(el('span','pan-tag',tag));card.style.left=box.x+'px';card.style.top=box.y+'px';
       card.style.width=box.w+'px';card.style.height=box.h+'px';card.dataset.tip=this.description(n);
@@ -533,6 +542,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const heading=el('div','pan-selection',el('strong','',siteNode(n)?expression(n.row):n.name),el('span','',this.kind(n)),el('small','',n.row.path+' · '+sourcePosition(n.row)),
         button(siteNode(n)?this.t('打开调用点','Open call site'):this.t('打开源码','Open source'),()=>this.source(n)));
       this.info.append(heading);if (n.detail && !n.kind.startsWith('guard-')) this.info.append(el('small','pan-detail',n.detail));
+      if (this.branchLabel(n)) heading.firstChild.after(el('span','flow-branch-tag',this.branchLabel(n)));
       if (this.locateInProject) heading.append(button(this.t('在工程全景中定位','Locate in project panorama'),()=>this.locateInProject(n)));
       const uml=this.umlAction?.(n);if (uml) heading.append(button(...uml));
       const badges=D.guard_badges(n.row,this.t);if (badges) this.info.append(badges);

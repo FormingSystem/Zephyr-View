@@ -732,6 +732,78 @@ test('the application panorama opens and navigates the indexed function path in 
     }});
 });
 
+test('project panorama, function flow and UML share a readable branch column and preserve the selected loop recheck',browser_required,async t=>{
+  const app=file('main.c',['int main(int n) {',' if (n) { a(); b(); c(); }',
+    ' else if (other) d(); else { e(); f(); }',' tail();','#ifdef CONFIG_A',
+    ' while (n) {','#else',' while (other) {','#endif',' tick();',' }',' return 0;',' dead();','}']);
+  app.applicationRoot=true;
+  const {locations,...flow}=build_project_flow([app]);
+  const fn=flow.functions.find(f=>f.name==='main');
+  const graph=require('../extension/source_control_flow').function_flow(app.text,locations.get(fn.id).row);
+  const model={...flow,type:'projectFlow',status:'ready',revision:1,scanned:1,applicationUri:'file:///app'};
+  await exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_panorama_modules','project_panorama',
+    'project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
+    styles:['project_studio','project_flow','project_panorama','project_diagram'],
+    body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
+    input:{model,graph},exercise:({model,graph})=>{
+      const check=(ok,label)=>{if (!ok) throw Error(label);};
+      const q=s=>document.querySelector(s);
+      const button=(root,text)=>[...root.querySelectorAll('button')].find(b=>b.textContent===text);
+      const receive=data=>window.dispatchEvent(new MessageEvent('message',{data}));
+      const deliver=graph=>receive({...messages.filter(m=>m.op==='controlFlow').at(-1),type:'projectControlFlow',graph});
+      const scene=root=>root.querySelector('.pan-scene');
+      const fit=root=>button(root,'Fit graph').click();
+      function assertRows(root) {
+        check(root.checkVisibility(),'the selected diagram must be visible');
+        fit(root);
+        const cards=[...scene(root).querySelectorAll('.flow-step')];
+        const card=title=>cards.find(c=>c.querySelector('strong')?.textContent===title);
+        const pos=(c,k)=>parseFloat(c.style[k]);
+        const sequence=['if (n)','a();','b();','c();','if (other)','d();','e();','f();','tail();'];
+        const rows=sequence.map(card);
+        check(rows.every(Boolean),'every branch statement is on this canvas');
+        check(rows.every((c,i)=>!i || pos(c,'top')>pos(rows[i-1],'top')),'source order within and between mutually exclusive arms');
+        const baseline=pos(rows[0],'left');
+        check(rows.every(c=>!c.classList.contains('unreachable')),'reachable branch cards retain normal contrast and borders');
+        check(card('dead();').classList.contains('unreachable'),'the statement below return is marked unreachable');
+        check(rows.every((c,i)=>pos(c,'left')===baseline+([0,4,8].includes(i)?0:20)),'both arms stay in one indented column, else-if and join return to the parent');
+        for (const [name,tag] of [['if (other)','else'],['e();','else'],['while (other)','#else']]) {
+          const node=card(name),badge=node.querySelector('.flow-branch-tag');
+          check(badge?.textContent===tag && badge.getBoundingClientRect().width>0,'visible source branch marker on '+name);
+          check(badge.getBoundingClientRect().top>=node.querySelector('strong').getBoundingClientRect().bottom-.5,'branch label leaves statement text on its own line');
+        }
+        check(!card('f();').querySelector('.flow-branch-tag') && !card('tail();').querySelector('.flow-branch-tag'),'only the start of a branch gets its marker');
+        return cards.find(n=>n.querySelector('.flow-branch-tag')?.textContent==='Loop recheck');
+      }
+      receive(model);deliver(graph);
+      const project=q('.pan-path .project-panorama');
+      check(project.querySelector('.diagram-camera-tools output').textContent==='100%','initial project focus uses a readable scale');
+      button(q('.project-views'),'Call graph').click();
+      button(q('.function-graph .function-modes'),'Control flow').click();
+      const firstFunction=q('.function-graph .project-panorama');
+      check(firstFunction.checkVisibility() && firstFunction.querySelector('.diagram-camera-tools output').textContent==='100%',
+        'first standalone function flow opens at a readable scale');
+      button(q('.project-views'),'Project panorama').click();
+      const recheck=assertRows(project);
+      check(parseInt(project.querySelector('.diagram-camera-tools output').textContent)<70,'manual fit can still show the entire long function');
+      recheck.click();
+      button(project.querySelector('.pan-selection'),'Open UML activity diagram').click();
+      const uml=q('.uml-activity');
+      check(uml.querySelector('.diagram-camera-tools output').textContent==='100%' &&
+        uml.querySelector('.pan-node[aria-pressed=true] .flow-branch-tag')?.textContent==='Loop recheck','UML opens readably on the recheck, not the identical source predicate at loop entry');
+      assertRows(uml);
+      const shifted={...graph,entry:graph.entry+100,nodes:graph.nodes.map(n=>({...n,id:n.id+100})),edges:graph.edges.map(e=>({...e,from:e.from+100,to:e.to+100}))};
+      receive({...model,revision:2});deliver(shifted);
+      check(uml.querySelector('.pan-inspector .flow-branch-tag')?.textContent==='Loop recheck','the precise source phase survives an asynchronous reindex');
+      button(uml.querySelector('.pan-selection'),'Open source').click();
+      check(messages.at(-1).step===shifted.nodes.find(n=>n.layoutPhase==='recheck').id,'reveal uses the new handle for this exact recheck');
+      button(q('.project-views'),'Call graph').click();
+      button(q('.function-graph .function-modes'),'Control flow').click();
+      assertRows(q('.function-graph .project-panorama'));
+    }});
+});
+
 test('complete signatures and long calls with the same prefix navigate to distinct relocated lines',async t=>{
   const {flow,docs,messages,opened}=host_fixture();t.after(()=>flow.dispose());
   const long='"'+'a'.repeat(320)+'"';

@@ -116,7 +116,8 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
   }
 
   const nodes=[],edges=[],labels=new Map(),gotos=[];
-  let enclosingLoop;
+  let enclosingLoop,layoutDepth=0,layoutOrder=0;
+  const activeSwitches=new Set();
   const value=i=>tokens[i]?.value;
   const spelling=(first,last)=>text.slice(tokens[first].start,tokens[last].end).trim();
   const tail=id=>[[id,'']];
@@ -154,9 +155,28 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     }
     return ranges;
   }
-  function add(kind,name,i,pending=[],last,control) {
+  // Layout follows the structured statement walk. Node IDs and control edges
+  // retain their original identities, including jumps into earlier scopes.
+  function scoped(indent,read,tag) {
+    const first=nodes.length;
+    layoutDepth+=indent;
+    try {
+      const result=read(),node=nodes[first];
+      if (tag && node) node.branchTag=node.branchTag?tag+' / '+node.branchTag:tag;
+      return result;
+    } finally {layoutDepth-=indent;}
+  }
+  function add(kind,name,i,pending=[],last,control,defer=false) {
     const {line,column}=tokens[i],id=nodes.length;
-    const node={id,kind,name,line,column};
+    const node={id,kind,name,line,column,layoutDepth};
+    if (!defer && kind!=='end') node.layoutOrder=layoutOrder++;
+    const cases=[];
+    for (const [from,label,role] of pending) {
+      if (activeSwitches.has(from) && (role==='case' || role==='default')) {
+        cases.push(role==='case'?'case '+label:role);
+      }
+    }
+    if (cases.length) node.branchTag=cases.join(' / ');
     if (enclosingLoop!==undefined) node.enclosingLoop=enclosingLoop;
     if (control) node.control=control;
     if (last!==undefined) {
@@ -196,7 +216,7 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
   function loop_body(owner,pending,ctx) {
     const outer=enclosingLoop;
     enclosingLoop=owner;
-    try {return statement(pending,ctx);}
+    try {return scoped(1,()=>statement(pending,ctx,true));}
     finally {enclosingLoop=outer;}
   }
   function tested_body(i,test,ctx,label,truth) {
@@ -224,7 +244,7 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     const has_test=s2>s+1,test=add('decision',has_test?spelling(s+1,s2-1):'true',has_test?s+1:i,pending,has_test?s2-1:undefined,'for');
     nodes[test].header=spelling(i,value(next)===';'?next:b);
     const truth=has_test?loop_truth(tokens,pairs,s+1,s2-1):true;
-    const update=s2+1<b?add('step',spelling(s2+1,b-1),s2+1,[],b-1):test;
+    const update=s2+1<b?add('step',spelling(s2+1,b-1),s2+1,[],b-1,undefined,true):test;
     return {test,update,truth,label:spelling(i,b)};
   }
   function for_loop(i,pending,ctx) {
@@ -232,7 +252,10 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     const breaks=[],first=next;
     connect(loop_body(test,truth===false?[]:[[test,'yes']],{...ctx,breaks,again:update}),update,
       update===test?'loop':'',update===test?'back':undefined);
-    if (update!==test) link(update,test,'loop','back');
+    if (update!==test) {
+      nodes[update].layoutDepth=layoutDepth+1;nodes[update].layoutOrder=layoutOrder++;
+      link(update,test,'loop','back');
+    }
     if (on_range) control_range(i,label,'body',first,next);
     return truth===true?breaks:[[test,'no'],...breaks];
   }
@@ -256,7 +279,8 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
         const first=next-1;
         while (next<end && tokens[next].start<offset) next++;
         if (tokens[next]?.start!==offset) throw Error('conditional');
-        ends.push([add('step',spelling(first,next-1),first,[[choice,arm]],next-1),'']);
+        const prefix=scoped(1,()=>add('step',spelling(first,next-1),first,[[choice,arm]],next-1),arm==='no'?'#else':undefined);
+        ends.push([prefix,'']);
         if (arm==='yes') next++;
       }
       const open=next,close=pairs.get(open);
@@ -266,9 +290,9 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
       // their actual range; the second arm's brace does not belong to both.
       return close===open+1?ends:tail(add('step',spelling(open+1,close-1),open+1,ends,close-1));
     }
-    const a=loop_header(i,[[choice,'yes']]);
+    const a=scoped(1,()=>loop_header(i,[[choice,'yes']]));
     if (tokens[next]?.start!==header.second) throw Error('conditional');
-    const b=loop_header(next++,[[choice,'no']]);
+    const b=scoped(1,()=>loop_header(next++,[[choice,'no']]),'#else');
     if (tokens[next]?.start!==header.body || value(next)!=='{') throw Error('conditional');
     const first=next,breaks=[],continues=[];
     const arms=[a,b],enter=arms.filter(h=>h.truth!==false).map(h=>[h.test,'yes']);
@@ -277,10 +301,13 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
       // Both outcomes use the same build-time predicate on every visit. There is
       // one physical body; a for's increment also runs after a continue.
       const again=build_choice(i,header,[]);
+      nodes[again].layoutPhase='recheck';
       connect(fall,again,'loop','back');connect(continues,again,'loop','continue');
       link(again,a.update,'yes');link(again,b.update,'no');
     }
-    for (const h of arms) if (h.update!==h.test) link(h.update,h.test,'loop','back');
+    for (const h of arms) if (h.update!==h.test) {
+      nodes[h.update].layoutOrder=layoutOrder++;link(h.update,h.test,'loop','back');
+    }
     control_range(i,header.condition.raw+' → '+a.label+' / #else → '+b.label,'body',first,next);
     return [...breaks,...arms.filter(h=>h.truth!==true).map(h=>[h.test,'no'])];
   }
@@ -304,11 +331,11 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     nodes[test].header=spelling(i,name==='while' && value(next)===';'?next:b);
     const label=on_range && spelling(i,b);
     if (name==='if') {
-      const yes=statement([[test,'yes']],ctx),no=[[test,'no']];
+      const yes=scoped(1,()=>statement([[test,'yes']],ctx,true)),no=[[test,'no']];
       control_range(i,label,'true',first,next);
       if (value(next)!=='else') return yes.concat(no);
       nodes[test].hasElse=true;
-      const fallback=++next,ends=statement(no,ctx);
+      const fallback=++next,ends=scoped(value(next)==='if'?0:1,()=>statement(no,ctx,true),'else');
       control_range(i,label,'false',fallback,next);
       return yes.concat(ends);
     }
@@ -317,7 +344,9 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     }
     const breaks=[];
     const branch={test,has_default:false,arms:[]};
-    const fall=statement([],{...ctx,breaks,branch});
+    activeSwitches.add(test);
+    const fall=scoped(1,()=>statement([],{...ctx,breaks,branch},true));
+    activeSwitches.delete(test);
     branch.arms.forEach((arm,index)=>control_range(i,label,arm.label,arm.first,branch.arms[index+1]?.at ?? next));
     return branch.has_default?[...fall,...breaks]:[...fall,...breaks,[test,'default','unmatched']];
   }
@@ -414,19 +443,21 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
         arm=[[test,'yes']];pending=[[test,'no']];
       }
       const branch={...ctx,alternative:fallback?condition+' / #else':token.raw};
-      while (next<end && !['#elif','#else','#endif'].includes(value(next))) arm=statement(arm,branch);
+      scoped(1,()=>{
+        while (next<end && !['#elif','#else','#endif'].includes(value(next))) arm=statement(arm,branch);
+      },fallback?'#else':undefined);
       ends.push(...arm);
       if (value(next)==='#endif') {next++;return fallback?ends:ends.concat(pending);}
       if (next>=end || fallback) throw Error('conditional');
       i=next++;
     }
   }
-  function statement(pending,ctx) {
+  function statement(pending,ctx,bodyBlock=false) {
     const i=next++,name=value(i);
     if (tokens[i].sharedHeader) return shared_statement(i,pending,ctx);
     if (name==='#if') return alternatives(i,pending,ctx);
     if (tokens[i]?.key) throw Error('conditional');
-    if (name==='{') return block(pairs.get(i),pending,ctx);
+    if (name==='{') return scoped(bodyBlock?0:1,()=>block(pairs.get(i),pending,ctx));
     if (name===';') return pending;
     if (name==='if' || name==='while' || name==='switch') return conditional(i,pending,ctx);
     if (name==='for') return for_loop(i,pending,ctx);
@@ -452,6 +483,7 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     if (error.diagnostic) return {issue:'conditional',diagnostic:error.diagnostic};
     return {issue:error.message==='conditional'?'conditional':'unsupported'};
   }
+  nodes[exit].layoutOrder=layoutOrder++;
   mark_unreachable(nodes,edges,entry);
   return {nodes,edges,entry};
 }

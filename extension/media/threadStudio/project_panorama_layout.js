@@ -62,54 +62,52 @@ globalThis.ZephyrPanoramaLayout=(()=>{
     return positions;
   }
 
-  // Reverse postorder keeps every forward path pointing down. Back edges return beside the levels.
-  function flow_positions(adjacent,main,nodes) {
-    const visited=new Set(),components=[];
-    const sourceOrder=[...adjacent.keys()].sort((a,b)=>{
-      const first=nodes.get(a),next=nodes.get(b);
-      return (first.line ?? first.row?.line ?? 0)-(next.line ?? next.row?.line ?? 0) ||
-        (first.column ?? first.row?.column ?? 0)-(next.column ?? next.row?.column ?? 0);
-    });
-    for (const root of [main,...sourceOrder]) {
-      if (!adjacent.has(root) || visited.has(root)) continue;
-      const finished=[];
-      visited.add(root);
-      const pending=[{key:root,index:0}];
-      while (pending.length) {
-        const frame=pending.at(-1),neighbors=adjacent.get(frame.key);
-        if (frame.index===neighbors.length) {finished.push(frame.key);pending.pop();continue;}
-        const [peer,dir]=neighbors[frame.index++];
-        if (dir<0 || visited.has(peer)) continue;
-        visited.add(peer);pending.push({key:peer,index:0});
-      }
-      components.push(finished.reverse());
-    }
-    // Place disconnected source after the reachable path. A dead return can still
-    // point at a shared exit, but must never move that exit up to the entry row.
-    const rank=new Map(),processed=new Set();let bottom=-1;
-    for (const component of components) {
-      const firstRow=bottom+1;
-      for (const key of component) {
-        processed.add(key);
-        const level=rank.get(key) ?? firstRow;
-        rank.set(key,level);bottom=Math.max(bottom,level);
-        for (const [peer,dir] of adjacent.get(key)) {
-          if (dir>0 && !processed.has(peer)) rank.set(peer,Math.max(rank.get(peer) ?? firstRow,level+1));
-        }
-      }
-    }
-    const bands=[];let widest=0,width=192;
-    for (const key of adjacent.keys()) {
-      const band=bands[rank.get(key) || 0] ||= [];band.push(key);widest=Math.max(widest,band.length);
-      const node=nodes.get(key),text=node.name || '';
+  const rowPitch=96,indent=20,trackPitch=14;
+  // All arms share a reading column. Depth and order come from the C statement
+  // parser, so even unbraced bodies and several statements on one line align.
+  function flow_positions(visible) {
+    const order=node=>node.layoutOrder ?? (node.kind==='start'?-Infinity:node.kind==='end'?Infinity:
+      node.line ?? node.row?.line ?? 0);
+    const rows=[...visible].sort((a,b)=>order(a)-order(b) ||
+      (a.column ?? a.row?.column ?? 0)-(b.column ?? b.row?.column ?? 0));
+    let width=192;
+    for (const node of rows) {
+      const length=(node.name || '').length;
       const diamond=['if','switch'].includes(node.control);
-      width=Math.max(width,Math.min(diamond?340:310,diamond?(16+text.length*8)/.64:60+text.length*7));
+      width=Math.max(width,Math.min(diamond?340:310,diamond?(16+length*8)/.64:60+length*7));
     }
     const positions=new Map();
-    bands.forEach((band,row)=>band.forEach((key,i)=>{
-      positions.set(key,{x:80+((widest-band.length)/2+i)*(width+48),y:24+row*94,w:width,h:58});
+    rows.forEach((node,index)=>positions.set(node.key,{
+      x:44+(node.layoutDepth ?? 0)*indent,y:24+index*rowPitch,w:width,h:58
     }));
     return positions;
+  }
+
+  // Interval colouring lets disjoint jumps reuse a gutter while overlapping
+  // transfers remain individually selectable, even in a dense switch.
+  function flow_tracks(pairs,positions) {
+    const sides={left:[],right:[]},tracks=new Map();
+    for (const pair of pairs.values()) {
+      const a=positions.get(pair.from),b=positions.get(pair.to),role=pair.links[0].role;
+      if (a===b || (b.y-a.y===rowPitch && !['goto','break','continue','back'].includes(role))) continue;
+      const side=b.y<a.y?'left':'right';
+      sides[side].push({key:pair.key,start:Math.min(a.y,b.y),end:Math.max(a.y,b.y)});
+    }
+    for (const [side,routes] of Object.entries(sides)) {
+      routes.sort((a,b)=>a.start-b.start || a.end-b.end);
+      const ends=[];
+      for (const route of routes) {
+        let lane=ends.findIndex(end=>end<route.start);
+        if (lane<0) lane=ends.length;
+        ends[lane]=route.end;
+        tracks.set(route.key,{side,lane});
+      }
+      if (side==='left' && ends.length>1) {
+        const margin=(ends.length-1)*trackPitch;
+        for (const box of positions.values()) box.x+=margin;
+      }
+    }
+    return tracks;
   }
 
   function relation_wire(a,b,offset) {
@@ -127,34 +125,34 @@ globalThis.ZephyrPanoramaLayout=(()=>{
     return {x,y,w:Math.max(...xs)-x+8,h:Math.max(...ys)-y+8};
   }
 
-  function flow_wire(a,b,offset,frame,lane) {
-    const down=b.y>a.y;
-    if (down && b.y-a.y<=94) {
-      const x=a.x+a.w/2+offset,end=b.x+b.w/2+offset,y=a.y+a.h,ey=b.y,mid=(y+ey)/2;
-      return {d:'M '+x+' '+y+' C '+x+' '+mid+' '+end+' '+mid+' '+end+' '+ey,
-        captionPoint:{x:(x+end)/2,y:mid},box:bounds([x,end],[y,ey])};
-    }
-    // Route loopbacks and edges spanning several ranks through the side gutter.
-    const left=a.x+b.x+a.w<frame.left+frame.right;
-    const side=left?frame.left-32-lane:frame.right+32+lane;
+  function flow_wire(pair,a,b,offset,frame,track) {
     const x=a.x+a.w/2+offset,bx=b.x+b.w/2+offset;
-    const y=a.y+a.h,ey=b.y,first=y+20,last=ey-14;
-    // A self loop uses the side of its own decision, so the returning arrow
-    // cannot cover the incoming edge at the top of the diamond.
+    const y=a.y+a.h,ey=b.y,first=y+17,last=ey-12;
     if (a===b) {
-      const tip=a.x+a.w,cy=a.y+a.h/2,turn=tip+28+lane;
+      const tip=a.x+a.w,cy=a.y+a.h/2,turn=tip+26+offset*.15;
       return {d:'M '+x+' '+y+' V '+first+' H '+turn+' V '+cy+' H '+tip,
         captionPoint:{x:(x+turn)/2,y:first},box:bounds([x,turn,tip],[y,first,cy])};
     }
+    if (!track) {
+      const mid=(y+ey)/2;
+      return {d:'M '+x+' '+y+' C '+x+' '+mid+' '+bx+' '+mid+' '+bx+' '+ey,
+        captionPoint:{x:(x+bx)/2,y:mid},box:bounds([x,bx],[y,ey])};
+    }
+    const sign=track.side==='left'?-1:1;
+    const side=frame[track.side]+sign*(30+track.lane*trackPitch);
     const d='M '+x+' '+y+' V '+first+' H '+side+' V '+last+' H '+bx+' V '+ey;
-    // A long transfer can span several screen widths. Keep its caption next to its source.
-    const labelX=x+Math.sign(side-x)*Math.min(Math.abs(side-x)/2,90);
-    return {d,captionPoint:{x:labelX,y:first},box:bounds([x,bx,side],[y,ey,first,last])};
+    // Switch destinations occupy distinct rows. Put each case caption beside
+    // its own arm instead of stacking all of them under the switch header.
+    const nearTarget=['case','default'].includes(pair.links[0].role);
+    const anchor=nearTarget?bx:x;
+    return {d,captionPoint:{x:anchor+sign*Math.min(Math.abs(side-anchor)/2,88),y:nearTarget?last:first},
+      box:bounds([x,bx,side],[y,ey,first,last])};
   }
 
   return (data,overlay,main,vertical=false)=>{
     const {visible,adjacent,pairs}=topology(data,overlay || vertical);
-    const positions=vertical?flow_positions(adjacent,main,data.nodes):relation_positions(visible,adjacent,main);
+    const positions=vertical?flow_positions(visible):relation_positions(visible,adjacent,main);
+    const tracks=vertical?flow_tracks(pairs,positions):undefined;
     let w=0,h=0,left=Infinity;
     for (const box of positions.values()) {
       left=Math.min(left,box.x);w=Math.max(w,box.x+box.w);h=Math.max(h,box.y+box.h);
@@ -165,13 +163,11 @@ globalThis.ZephyrPanoramaLayout=(()=>{
       if (!parallel.has(key)) parallel.set(key,[]);
       parallel.get(key).push(pair);
     }
-    let track=0;
     for (const siblings of parallel.values()) siblings.forEach((pair,index)=>{
       const a=positions.get(pair.from),b=positions.get(pair.to);
       const spacing=Math.min(vertical?68:9,(vertical?a.w*.72:a.h*.65)/Math.max(1,siblings.length-1));
       const offset=(index-(siblings.length-1)/2)*spacing;
-      const lane=vertical && (a.y>=b.y || b.y-a.y>94)?(track++%6)*5:0;
-      Object.assign(pair,vertical?flow_wire(a,b,offset,frame,lane):relation_wire(a,b,offset));
+      Object.assign(pair,vertical?flow_wire(pair,a,b,offset,frame,tracks.get(pair.key)):relation_wire(a,b,offset));
       w=Math.max(w,pair.box.x+pair.box.w);h=Math.max(h,pair.box.y+pair.box.h);
     });
     return {positions,pairs,adjacent,w:w+24,h:h+24};

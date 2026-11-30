@@ -58,6 +58,9 @@
 .diagram-canvas .pan-node.decision .pan-tag {display:none;}
 .diagram-canvas .pan-node.decision .pan-text {min-width:0;max-width:64%;}
 .diagram-canvas .flow-step .pan-text {line-height:1.2;gap:2px;}
+.flow-step .pan-text .flow-branch-meta {display:flex;align-items:baseline;gap:.4em;}
+.flow-branch-tag {font-weight:600;color:var(--vscode-symbolIcon-keywordForeground,var(--diagram-text));}
+.flow-step .flow-branch-tag {max-width:58%;overflow:hidden;text-overflow:ellipsis;flex-shrink:0;}
 .diagram-canvas .flow-step:not(.decision) .pan-text strong {white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;}
 .diagram-canvas .flow-step.decision {text-align:center;padding:0;--decision-stroke:var(--vscode-charts-blue,var(--diagram-accent));background:var(--decision-stroke);}
 .diagram-canvas .flow-step.decision:is([data-control=while],[data-control=for]) {
