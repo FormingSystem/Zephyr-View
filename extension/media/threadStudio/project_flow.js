@@ -6,6 +6,83 @@ globalThis.ZephyrProjectFlow=(()=>{
   const contains=(range,site)=>(site.line>range.line || site.line===range.line && site.column>=range.column) &&
     (site.line<range.endLine || site.line===range.endLine && site.column<range.endColumn);
 
+  /** Expanded instances belong to one root and revision. A callee's parse can serve several call sites. */
+  class inline_calls {
+    constructor(view) {this.view=view;this.bookmarks=new WeakMap();this.reset();}
+    get functions() {return this.view.by_id;}
+    reset() {this.instances=new Map();this.pending=new Map();this.cache=new Map();}
+    get(path) {return this.instances.get(JSON.stringify(path));}
+    entries() {return [...this.instances.values()];}
+
+    snapshot() {
+      const {selected,model,inline}=this.view;
+      if (!model || !this.functions.has(selected)) return;
+      const bookmark={};
+      this.bookmarks.set(bookmark,{selected,revision:model.revision,inline:!!inline,
+        entries:this.entries().filter(entry=>entry.status==='ready').map(({path,fn,graph})=>({path:[...path],id:fn.id,graph}))});
+      return bookmark;
+    }
+    restore(bookmark) {
+      const saved=this.bookmarks.get(bookmark),{selected,model,inline}=this.view;
+      if (!saved || saved.selected!==selected || saved.revision!==model?.revision || saved.inline!==!!inline) return false;
+      const restored=new Map();
+      for (const {path,id,graph} of saved.entries) {
+        const parentPath=path.slice(0,-1),fn=this.functions.get(id);
+        const parent=parentPath.length?restored.get(JSON.stringify(parentPath))?.fn:this.functions.get(selected);
+        const site=parent?.calls.find(call=>call.id===path.at(-1));
+        if (!fn || site?.targets?.length!==1 || site.targets[0]!==id) return false;
+        restored.set(JSON.stringify(path),{path:[...path],parentPath,fn,site,targetId:id,status:'ready',graph});
+      }
+      this.reset();this.instances=restored;
+      for (const entry of restored.values()) this.cache.set(entry.fn.id,entry.graph);
+      this.view.control.inlineChanged?.();return true;
+    }
+
+    toggle(parentPath,site) {
+      const view=this.view,root=this.functions.get(view.selected);
+      if (!root || !view.model || !Array.isArray(parentPath) || !site) return false;
+      const parent=parentPath.length?this.get(parentPath):undefined;
+      const owner=parentPath.length?(parent?.status==='ready' && parent.fn):root;
+      if (!owner?.calls?.includes(site) || site.direction!=='call' || site.targets?.length!==1) return false;
+      const path=[...parentPath,site.id],key=JSON.stringify(path);
+      if (this.instances.has(key) && this.instances.get(key).status!=='error') {
+        for (const [childKey,child] of this.instances)
+          if (path.every((id,i)=>child.path[i]===id)) this.instances.delete(childKey);
+        const active=new Set(this.entries().map(child=>child.fn.id));
+        for (const id of this.pending.keys()) if (!active.has(id)) this.pending.delete(id);
+      } else {
+        const fn=this.functions.get(site.targets[0]);
+        if (!fn || fn.id===root.id || parentPath.some((_,i)=>this.get(parentPath.slice(0,i+1))?.fn.id===fn.id)) return false;
+        const graph=this.cache.get(fn.id);
+        this.instances.set(key,{path,parentPath:[...parentPath],site,fn,targetId:fn.id,status:graph?'ready':'loading',graph});
+        if (!graph && !this.pending.has(fn.id)) {
+          for (const entry of this.instances.values()) if (entry.fn.id===fn.id) entry.status='loading';
+          const req={id:fn.id,revision:view.model.revision,request:++view.request};
+          this.pending.set(fn.id,req);view.send('controlFlow',req);
+        }
+      }
+      view.control.inlineChanged?.();return true;
+    }
+
+    receive(message) {
+      const req=this.pending.get(message.id);
+      if (!req || req.request!==message.request || req.revision!==message.revision ||
+          req.revision!==this.view.model?.revision) return false;
+      this.pending.delete(req.id);
+      const graph=message.graph,ready=Array.isArray(graph?.nodes);
+      if (ready) this.cache.set(req.id,graph);
+      const reasons={stale:['源码已变化，等待索引更新。','Source changed. Waiting for the index.'],
+        unavailable:['当前无法读取此函数的源码。','The source for this function is unavailable.'],
+        conditional:['此函数含有尚未解析的条件编译分支。','This function contains an unresolved build condition.']};
+      const error=ready?undefined:this.view.t(...(reasons[graph?.issue] ||
+        ['此函数的执行流程尚无法解析。','Control flow is unavailable for this function.']));
+      for (const entry of this.instances.values()) if (entry.fn.id===req.id) {
+        entry.graph=graph;entry.status=ready?'ready':'error';entry.error=error;
+      }
+      this.view.control.inlineChanged?.();return true;
+    }
+  }
+
   /** 工程函数与当前原生源码共享焦点。只使用宿主签发的定义和调用点句柄导航。 */
   class project_flow_view {
     constructor({t,send,onChoose,history,activate,onTrack}) {
@@ -35,14 +112,16 @@ globalThis.ZephyrProjectFlow=(()=>{
         lookup:site=>send('definition',{revision:this.model.revision,id:site.id}),
         details:(fn,mode)=>{
           if (mode==='flow' && this.inline) {
-            this.bookmark();this.choose(fn.id);
-            if (this.control.data) this.control.select(this.control.main,true,false);
+            this.bookmark();this.focus=undefined;
+            this.pendingRelation={id:fn.id,revision:this.model.revision};
+            this.choose(fn.id);this.restore_relation();
             this.bookmark();
           } else {
             this.activate?.();this.open_function(fn.id,mode);
           }
         },
-        reveal:row=>Number.isInteger(row.step)?send('flowLocation',{...this.control_request,step:row.step}):this.reveal(row)});
+        reveal:row=>Number.isInteger(row.step)?this.reveal_step(row):this.reveal(row)});
+      this.control.inlineCalls=new inline_calls(this);
       this.calls=el('div','function-calls',...this.graph.root.children);
       this.callsTab=button(t('调用关系','Call relationships'),()=>this.set_mode('calls'));
       this.flowTab=button(t('函数流程','Control flow'),()=>this.set_mode('flow'));
@@ -70,23 +149,54 @@ globalThis.ZephyrProjectFlow=(()=>{
       else this.send('reveal',{revision:this.model.revision,id:item.id});
     }
 
+    step_node(row) {
+      const nodes=this.control.data?.nodes;
+      if (!nodes) return;
+      if (nodes.get(row.step)?.row===row) return nodes.get(row.step);
+      for (const node of nodes.values()) if (node.row===row) return node;
+      const path=JSON.stringify(row.inlinePath || []);
+      for (const node of nodes.values()) if (node.row.id===row.id && node.row.step===row.step &&
+        JSON.stringify(node.row.inlinePath || [])===path) return node;
+    }
+    reveal_step(row) {
+      const node=this.step_node(row);
+      if (!this.model || !this.by_id.has(row.id)) return;
+      // A folded edge retains the row of its hidden source step. A detached row from
+      // an older render cannot navigate using a numeric handle reused by a new index.
+      if (node?.row!==row && !this.control.data?.edges?.some(edge=>edge.row===row)) return;
+      if (node && this.control.selected!==node.key) this.control.select(node.key,false,false);
+      this.send('flowLocation',{revision:this.model.revision,id:row.id,step:row.step});
+    }
+    restore_relation() {
+      const pending=this.pendingRelation;
+      if (!pending || pending.id!==this.selected || pending.revision!==this.model?.revision || !this.control.data) return;
+      this.pendingRelation=undefined;
+      const key=ZephyrProjectExecutionMap.keyForRelation(pending.id);
+      if (this.control.data.nodes.has(key)) this.control.select(key,false,false);
+    }
     step_actions(row) {
-      const fn=this.by_id.get(this.selected);
-      if (fn?.id!==row.id || !Number.isInteger(row.endColumn)) return [];
+      const fn=this.by_id.get(row.id);
+      if (!fn || !Number.isInteger(row.endColumn)) return [];
+      const select_step=()=>{
+        const n=this.step_node(row);
+        if (!n || n.row!==row) return false;
+        this.control.select(n.key);return true;
+      };
       const sites=row.sites || [];
       const actions=sites.map(site=>{
         const suffix=' · '+site.name+' · L'+site.line+':'+(site.column+1);
         const target=site.direction==='call' && site.targets?.length===1 && this.by_id.get(site.targets[0]);
         if (target) return [this.t('进入被调函数','Enter callee')+suffix,()=>{
-          this.control.select(row.step);this.focus=undefined;this.choose(target.id);
+          if (!select_step()) return;
+          this.focus=undefined;this.choose(target.id);
           if (this.control.data) this.control.select(this.control.main,true,false);
           this.bookmark();
         }];
         if (site.direction==='call') return [this.t('查找定义','Find definition')+suffix,()=>{
-          this.control.select(row.step);this.send('definition',{revision:this.model.revision,id:site.id});
+          if (select_step()) this.send('definition',{revision:this.model.revision,id:site.id});
         }];
         return [this.t('打开调用点','Open call site')+suffix,()=>{
-          this.control.select(row.step);this.reveal(site);
+          if (select_step()) this.reveal(site);
         }];
       });
       if (this.onTrack) {
@@ -94,7 +204,7 @@ globalThis.ZephyrProjectFlow=(()=>{
         for (const [use,item] of this.object_uses.get(fn.id) || [])
           if (contains(row,use)) touched.set(item.key,item);
         for (const item of touched.values()) actions.push([this.t('跟踪对象','Track object')+' · '+item.name,()=>{
-          this.control.select(row.step);this.onTrack(item.key);
+          if (select_step()) this.onTrack(item.key);
         }]);
       }
       return actions;
@@ -131,6 +241,7 @@ globalThis.ZephyrProjectFlow=(()=>{
     present_path(host) {
       const relations=host?this.applicationGraph?.():undefined;
       const redraw=this.inline!==!!host || this.control.relations!==relations;
+      if (!!this.inline!==!!host) {this.control.inlineCalls.reset();this.pendingRelation=undefined;}
       this.inline=!!host;
       this.control.relations=relations;
       const parent=host || this.graph.root;
@@ -162,20 +273,23 @@ globalThis.ZephyrProjectFlow=(()=>{
     }
     draw_control(graph,fn) {
       const restored=this.control.control(graph,fn,this.inline);
+      this.restore_relation();
       if (!graph?.nodes) this.control.info.append(button(this.t('打开函数源码','Open function source'),()=>this.reveal(fn)));
       return restored;
     }
     receive_control(message) {
+      if (this.control.inlineCalls.receive(message)) return false;
       const current=this.control_request;
-      if (!current || ['revision','id','request'].some(k=>current[k]!==message[k])) return;
+      if (!current || ['revision','id','request'].some(k=>current[k]!==message[k])) return false;
       const fn=this.by_id.get(message.id);
-      if (!fn) return;
+      if (!fn || this.selected!==fn.id || this.model?.revision!==message.revision) return false;
       this.charts.set(fn.id,message.graph);
       const restored=this.draw_control(message.graph,fn);
       if (this.pendingStep?.request===current && this.control.data) {
         this.restoringStep=true;
         try {this.pendingStep.restore();} finally {this.restoringStep=false;this.pendingStep=undefined;}
       } else if (!restored || this.focus!==this.focusAtRequest) this.follow_statement();
+      return true;
     }
     bookmark() {
       const fn=this.by_id.get(this.selected);
@@ -202,6 +316,8 @@ globalThis.ZephyrProjectFlow=(()=>{
       const fn=this.by_id.get(id);
       if (!fn) return;
       if (navigate) this.bookmark();
+      if (id!==this.selected) this.control.inlineCalls.reset();
+      if (this.pendingRelation?.id!==id) this.pendingRelation=undefined;
       this.selected=id;
       if (navigate) {this.focus=undefined;this.search.value='';this.onChoose?.(fn);this.reveal(fn);}
       this.graph.follow(undefined);this.draw_picker(true);this.graph.set_owner(fn);this.request_control();
@@ -239,7 +355,8 @@ globalThis.ZephyrProjectFlow=(()=>{
       if (!this.model) return;
       if (this.inline || this.mode==='flow' && !this.graph.root.hidden && !this.root.hidden) {
         const match=this.model.functions.find(fn=>fn.uri===uri && fn.line<=line && line<=fn.end);
-        if (match && match.id!==this.selected) this.choose(match.id);
+        const expanded=match && this.control.inlineCalls.entries().some(entry=>entry.fn.id===match.id && entry.status==='ready');
+        if (match && match.id!==this.selected && !expanded) this.choose(match.id);
         if (moved) this.follow_statement();
         return;
       }
@@ -258,7 +375,10 @@ globalThis.ZephyrProjectFlow=(()=>{
       if (!this.control.data || !this.focus || (!this.inline && this.mode!=='flow')) return;
       const {uri,line,column}=this.focus;
       const candidates=[...this.control.data.nodes.values()].filter(n=>Number.isInteger(n.row.step) && n.row.uri===uri && n.row.line===line);
-      const nearest=candidates.filter(n=>n.row.column<=column).sort((a,b)=>b.row.column-a.row.column)[0];
+      const selected=this.control.data.nodes.get(this.control.selected);
+      const path=JSON.stringify(selected?.row.inlinePath);
+      const nearest=candidates.filter(n=>n.row.column<=column).sort((a,b)=>b.row.column-a.row.column ||
+        Number(JSON.stringify(b.row.inlinePath)===path)-Number(JSON.stringify(a.row.inlinePath)===path))[0];
       const node=nearest || (candidates.length===1 && candidates[0]);
       if (node && this.control.selected!==node.key) this.control.select(node.key,true,false);
     }
@@ -281,6 +401,9 @@ globalThis.ZephyrProjectFlow=(()=>{
 
     update(message) {
       const old=this.by_id.get(this.selected);
+      if (message.status!=='ready' || message.revision!==this.model?.revision) {
+        this.control.inlineCalls.reset();this.pendingRelation=undefined;
+      }
       if (message.status!=='ready') {
         const messages={restricted:this.t('请信任工作区后读取工程源码。','Trust the workspace to index project sources.'),
           error:this.t('无法读取工程源码，请点击“静态统一解析”重试。','Could not read the project sources. Choose Analyze application to retry.'),

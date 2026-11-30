@@ -101,7 +101,7 @@ function build_project_flow(files,irq_config,is_application=()=>false) {
     }
     const owners=new Map();
     for (const symbol of file.graph.symbols.filter(row=>row.kind==='function')) {
-      const fn={...location(file,symbol),name:symbol.name,end:symbol.endLine,
+      const fn={...location(file,symbol),name:symbol.name,signature:symbol.signature,end:symbol.endLine,
         file_local:symbol.file_local,conditional:!!symbol.conditional,calls:[]};
       owners.set(symbol.id,fn);functions.push(fn);
       if (!by_name.has(fn.name)) by_name.set(fn.name,[]);
@@ -491,7 +491,7 @@ class studio_project_flow {
     let doc,graph;
     try {
       ({doc,graph}=await this.read_control_flow(loc));
-      if (!doc) return;
+      if (!doc) graph={issue:'unavailable'};
     } catch {graph={issue:'unavailable'};}
     if (this.disposed || revision!==this.revision) return;
     if (op==='flowLocation') {
