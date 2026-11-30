@@ -79,6 +79,23 @@ test('opening either checkout or a nested sample selects its own source, manifes
   }
 });
 
+test('a built standalone application retains its SDK checkout when opening Studio again inside an enclosing west workspace',async t=>{
+  const {root,a,b,open,prefs} = await fixture(t);
+  const app = path.join(root,'product');
+  await write(root,'.west/config','[manifest]\npath = alpha\n');
+  await write(app,'CMakeLists.txt','find_package(Zephyr REQUIRED)');
+  await write(app,'build/build.ninja');
+  await write(app,'build/CMakeCache.txt',['CMAKE_GENERATOR:STRING=Ninja','BOARD:STRING=mps2/an386',
+    'APPLICATION_SOURCE_DIR:PATH='+app,'ZEPHYR_BASE:PATH='+b.source].join('\n'));
+  for (let i=0; i<2; i++) {
+    const state=await open(app);
+    assert.equal(state.environment.ZEPHYR_BASE,b.source);
+    assert.equal(state.manifest.uri.fsPath,path.join(b.source,'west.yml'));
+  }
+  prefs.set(app,{locations:{ZEPHYR_BASE:a.source}});
+  assert.equal((await open(app)).environment.ZEPHYR_BASE,a.source);
+});
+
 test('west uses its manifest checkout, while a sibling source keeps its own tools and manifest',async t=>{
   const {root,a,b,open} = await fixture(t);
   await write(root,'.west/config','[manifest]\npath = alpha\n');

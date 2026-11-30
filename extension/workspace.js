@@ -7,7 +7,7 @@ const {overrides, programs} = require('./environment');
 const {searchDirectories} = require('./toolDirectories');
 const yaml = require('js-yaml');
 const {importsProjects, manifestInputs} = require('./effectiveManifest');
-const {containingCheckout, manifestCheckout, sameCheckout} = require('./checkout');
+const {containingCheckout, isZephyrSource, manifestCheckout, sameCheckout} = require('./checkout');
 const {hasCurrentBuild, hasFile, readText, readTarget, resolvePath} = require('./target');
 
 const {westTopdir, inspectConfig} = require('./westWorkspace');
@@ -109,8 +109,15 @@ async function inspectWorkspace(provider,context,discovery) {
   const checkout = folder?.uri.scheme === 'file' && await containingCheckout(folder.uri.fsPath);
   const explicit = folder && (explicitSource(folder,context) || discovery?.chosenSource(folder));
   const method = folder && context?.workspaceState.get('workbench.method:'+folder.uri.toString());
-  const [target, manifest] = folder ? await Promise.all([readTarget(folder, build), workspaceManifest(folder,checkout,explicit,method)]) : [undefined, {projects:[]}];
-  const source = checkout || manifest.checkout;
+  const target = folder && await readTarget(folder, build);
+  // A standalone application's generated build can belong to a different SDK checkout
+  // than an incidental west workspace above its project folder.
+  const builtSource = !explicit && !checkout && target?.generated && target.zephyrBase &&
+    (target.cache.has('APPLICATION_SOURCE_DIR') || target.cache.has('CMAKE_HOME_DIRECTORY')) &&
+    !path.relative(folder.uri.fsPath,target.app.fsPath) && path.isAbsolute(target.zephyrBase) &&
+    await isZephyrSource(target.zephyrBase) ? target.zephyrBase : undefined;
+  const manifest = folder ? await workspaceManifest(folder,checkout,explicit || builtSource,method) : {projects:[]};
+  const source = checkout || builtSource || manifest.checkout;
   const windows = process.platform === 'win32';
   const toolDirectories = searchDirectories(context,folder);
   const toolSource = explicit || source;
