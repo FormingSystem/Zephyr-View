@@ -2,7 +2,7 @@
 
 [简体中文](control-flow-panorama.md) | **English**
 
-The application panorama expands the selected function alongside project functions, tasks and objects. Its entry also represents its project definition. **Locate project function** selects this row. Read the body down the page. Branch bodies indent one level, and loop backs and jumps run along the side. Each call site remains individually selectable. Cross-file calls and concurrency relationships connect the corresponding statement to its implementation or object. The relationship overview remains independently accessible.
+The application panorama expands the selected function's execution flow on the same canvas as project functions, tasks and objects. Both single-function and multi-entry applications initially focus on the application function at the source cursor or the application entry. A function-entry link connects the project symbol to its body. Branches, loop backs and jumps show possible transfers inside that function. The relationship overview remains independently accessible.
 
 ## First-screen acceptance for hello_world
 
@@ -23,12 +23,6 @@ flowchart TD
 ```
 
 Each of the four calls has its own source location and navigation. The decision names the source condition. Following either arm leads to its common successor. Line numbers refer to the reported example. The static diagram preserves source-level branches. Recognizing a literal constant loop suffices for this example without propagating preceding assignments.
-
-## Reading a function body vertically
-
-Version 0.5.62 centered nodes by graph level. Unequal branch lengths could push consecutive statements in the same branch into different columns. Function flow, the expanded function in the application panorama, and the UML activity canvas now use one row per step in parser-defined reading order. Each nesting level indents by 20 pixels. Both branch bodies share an indent and the common successor aligns with the decision. Unbraced and single-line source follow the same rule.
-
-Review two easily misread paths. Mutually exclusive arms on adjacent rows each connect to their own successor. A loop update appears below its body and links back to the original update expression in the source. Long transfers use side tracks with independent lanes for overlapping vertical intervals. A long function opens at the focused node. The toolbar can fit the entire diagram.
 
 ## Visual grammar and navigation
 

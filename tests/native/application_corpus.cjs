@@ -10,8 +10,7 @@ const {parseArgs}=require('node:util');
 
 const {values}=parseArgs({options:{
   zephyr:{type:'string'},output:{type:'string'},ref:{type:'string',default:'HEAD'},
-  extension:{type:'string',default:path.resolve(__dirname,'../../extension')},baseline:{type:'string'},uml:{type:'boolean'},
-  layout:{type:'boolean'}
+  extension:{type:'string',default:path.resolve(__dirname,'../../extension')},baseline:{type:'string'},uml:{type:'boolean'}
 }});
 assert.ok(values.zephyr && values.output,'Pass --zephyr <checkout> and --output <report.json>');
 const product=name=>require(path.resolve(values.extension,name));
@@ -23,7 +22,7 @@ const {build_project_flow}=product('studio_project_flow');
 const {source_suffixes}=product('sourceDocument');
 product('media/threadStudio/project_panorama_model');
 product('media/threadStudio/project_panorama_layout');
-const uml=(values.uml || values.layout) && product('media/threadStudio/source_uml_model');
+const uml=values.uml && product('media/threadStudio/source_uml_model');
 
 const strata=['basic','kernel','drivers','sensor','synchronization','philosophers','data_structures',
   'cpp','bluetooth','subsys/smf','subsys/zbus','subsys/rtio','subsys/pm','subsys/task_wdt'];
@@ -209,24 +208,6 @@ const checks=new Map([
   }]
 ]);
 
-function check_reading_layout(activity) {
-  const layout=ZephyrPanoramaLayout(activity,true,activity.entry,true);
-  const ordered=[...activity.nodes.values()].sort((a,b)=>a.layoutOrder-b.layoutOrder);
-  const first=layout.positions.get(activity.entry);
-  let bottom=-1;
-  for (const [i,node] of ordered.entries()) {
-    const box=layout.positions.get(node.key);
-    assert.equal(node.layoutOrder,i);
-    assert.ok(box.y>bottom && box.x>=0 && box.x+box.w<=layout.w && box.y+box.h<=layout.h);
-    assert.equal(box.x-first.x,node.layoutDepth*20);
-    bottom=box.y+box.h;
-  }
-  for (const edge of layout.pairs.values()) {
-    const {x,y,w,h}=edge.box;
-    assert.ok(!/NaN|Infinity/.test(edge.d) && x>=0 && y>=0 && x+w<=layout.w && y+h<=layout.h);
-  }
-}
-
 function analyze(name,rows,sources,stats) {
   const files=[];
   for (const row of rows) {
@@ -270,7 +251,6 @@ function analyze(name,rows,sources,stats) {
     const graph=inspectFlow(fn,row,file.text,stats);
     if (uml && graph) {
       const activity=uml.activity(fn,graph,translate);
-      if (values.layout) {check_reading_layout(activity);stats.readingLayouts=(stats.readingLayouts || 0)+1;}
       assert.equal(activity.nodes.size,graph.nodes.length);
       assert.deepEqual(activity.edges.map(e=>[e.from,e.to,e.label,e.role]),graph.edges.map(e=>[e.from,e.to,e.label,e.role]));
       assert.match(uml.plantuml(activity),/^@startuml\n[\s\S]*\n@enduml\n$/);
@@ -314,7 +294,6 @@ report.summary={applications:samples.size,withFunctions:report.applications.filt
   files:sum('files'),distinctFiles:new Set(report.applications.flatMap(a=>a.sources)).size,indexed:sum('indexed'),functions:sum('functions'),flows:sum('flows'),sourceChecks:report.applications.filter(s=>s.sourceCheck).length,
   panoramaNodes:sum('panoramaNodes'),panoramaEdges:sum('panoramaEdges'),unresolved:sum('unresolved'),failures:report.failures.length};
 if (uml) Object.assign(report.summary,{umlActivities:sum('umlActivities'),umlCommunication:sum('umlCommunication')});
-if (values.layout) report.summary.readingLayouts=sum('readingLayouts');
 fs.mkdirSync(path.dirname(values.output),{recursive:true});
 fs.writeFileSync(values.output,JSON.stringify(report,null,2)+'\n');
 console.log(report.version,revision,report.summary);
