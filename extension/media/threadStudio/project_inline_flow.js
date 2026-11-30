@@ -87,7 +87,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
             add({key,kind:'inline-fold',name:arm,file:source.file,row:{...ownerNode.row,id:fn.id,step:owner,inlinePath:path},
               stepId:owner,ownerId:fn.id,instance:JSON.stringify(path),inlineDepth:depth+hidden+1,
               inlineCalls:[],inlineFold:{key:blockKey(path,owner),arm,count},detail:'',unreachable:source.unreachable===true});
-          }
+          } else if (!source.unreachable) nodes.get(key).unreachable=false;
           continue;
         }
         const key=stepKey(path,source.key),node={...source,key,row,stepId:source.key,ownerId:fn.id,instance:JSON.stringify(path),

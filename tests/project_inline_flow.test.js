@@ -98,6 +98,23 @@ test('folded conditions preserve the original edges as evidence, including goto 
   assert.deepEqual([...f.render().data.nodes.keys()],[...full.data.nodes.keys()]);
 });
 
+test('a goto into a folded loop keeps the body reachable and case summaries retain real dispatch, fallthrough and break',()=>{
+  const f=fixture({'main.c':['int main(int n) {',' goto inside;',' while (0) {','  dead();',
+    '  inside: live();','  break;',' }',' switch(n) {',' case 1: a();',' case 2: b(); break;',
+    ' default: fallback();',' }',' return 0;','}']});
+  const full=f.render(),nodes=[...full.data.nodes.values()],loop=nodes.find(n=>n.control==='while'),sw=nodes.find(n=>n.control==='switch');
+  assert.equal(nodes.find(n=>n.name==='dead();').unreachable,true);
+  const folded=f.render({collapsedBlocks:new Set([loop.inlineBlock.key,sw.inlineBlock.key])}),folds=[...folded.data.nodes.values()].filter(n=>n.inlineFold);
+  const body=folds.find(n=>n.inlineFold.arm==='body');
+  assert.equal(body.unreachable,false);
+  assert.deepEqual(folds.filter(n=>n.inlineFold.key===sw.inlineBlock.key).map(n=>n.inlineFold.arm),['case 1','case 2','default']);
+  const links=folded.data.edges.filter(e=>e.kind==='folded-flow');
+  assert.ok(links.some(e=>e.to===body.key && e.role==='goto' && full.data.nodes.get(e.originalTo).control==='label'));
+  assert.ok(links.some(e=>e.role==='break' && e.from===body.key && e.to===sw.key));
+  assert.ok(links.some(e=>e.role==='fallthrough' && folded.data.nodes.get(e.from).inlineFold.arm==='case 1' && folded.data.nodes.get(e.to).inlineFold.arm==='case 2'));
+  assert.deepEqual(links.filter(e=>e.from===sw.key).map(e=>[e.label,folded.data.nodes.get(e.to).inlineFold.arm]),[['1','case 1'],['2','case 2'],['default','default']]);
+});
+
 test('controller states distinguish missing, in-flight and failed definitions, and source-ordered controls fit their cards',()=>{
   const f=fixture(),local=new Map([[f.root.id,f.graphs.get(f.root.id)]]),calls=allCalls(f.render().data),[first,second,third]=calls;
   const records=new Map([[first.key,{status:'ready',graph:f.raw.get(first.targetId)}],[second.key,{status:'loading'}],
