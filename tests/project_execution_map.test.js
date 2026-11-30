@@ -7,7 +7,7 @@ const {function_flow}=require('../extension/source_control_flow');
 require('../extension/media/threadStudio/project_panorama_layout');
 require('../extension/media/threadStudio/project_panorama_model');
 require('../extension/media/threadStudio/project_execution_map');
-const {compose,keyForRelation}=ZephyrProjectExecutionMap;
+const {compose,keyForRelation,relationships}=ZephyrProjectExecutionMap;
 const t=(_,en)=>en;
 
 function project_fixture() {
@@ -37,16 +37,15 @@ function control_fixture() {
 }
 
 test('one canvas retains if/else, loop and goto edges alongside separate repeated cross-file calls',()=>{
-  const project=project_fixture(),control=control_fixture();
-  const relations=ZephyrPanoramaLayout(project,true,0),cfg=ZephyrPanoramaLayout(control,true,control.entry,true);
+  const project=relationships(project_fixture()),control=control_fixture();
+  const relations=ZephyrPanoramaLayout(project,true,0,false,true),cfg=ZephyrPanoramaLayout(control,true,control.entry,true);
   const entryNeighbors=[...cfg.adjacent.get(control.entry)];
-  const {data,layout}=compose(project,relations,control,cfg,0,control.entry);
+  const {data,layout}=compose(project,relations,control,cfg);
   const main=keyForRelation(0),worker=keyForRelation(1);
   assert.equal(data.nodes.size,control.nodes.size+project.nodes.size);
-  assert.equal(layout.pairs.size,cfg.pairs.size+relations.pairs.size+1);
-  const connectors=data.edges.filter(e=>e.kind==='function-body');
-  assert.deepEqual(connectors,[{from:main,to:control.entry,kind:'function-body',row:project.nodes.get(0).row,detail:''}]);
-  assert.ok(layout.adjacent.get(main).some(([to,dir])=>to===control.entry && dir===1));
+  assert.equal(layout.pairs.size,cfg.pairs.size+relations.pairs.size);
+  const inProject=key=>data.nodes.get(key).relationKey!==undefined;
+  assert.ok(data.edges.every(edge=>inProject(edge.from)===inProject(edge.to)));
   const step=kind=>[...control.nodes.values()].find(node=>node.control===kind).key;
   const from=key=>data.edges.filter(e=>e.from===key && e.kind==='flow');
   assert.deepEqual(from(step('if')).map(e=>e.label).sort(),['no','yes']);
@@ -59,14 +58,14 @@ test('one canvas retains if/else, loop and goto edges alongside separate repeate
   assert.ok(group.nodes.includes(data.nodes.get(main)) && group.nodes.includes(data.nodes.get(control.entry)));
   assert.equal(data.nodes.get(main).relationKey,0);
   const sites=[...data.nodes.values()].filter(n=>n.kind==='site');
-  assert.deepEqual(sites.map(n=>[n.row.line,n.target]),[[3,worker],[4,worker]]);
-  assert.equal(data.edges.filter(e=>e.from===worker && e.to===main && e.kind==='call').length,1);
+  assert.deepEqual(sites.map(n=>[n.row.path,n.row.line,n.target]),[['main.c',3,worker],['main.c',4,worker],['task.c',3,main]]);
+  assert.equal(data.edges.filter(e=>e.from===worker && e.to===sites[2].key && e.kind==='call').length,1);
   // Project cards and hit boxes move together. The local SVG math for curves and text still agrees.
   const dx=layout.relationBounds.x;
   assert.ok(layout.positions.get(main).x>=layout.controlBounds.w);
   for (const p of relations.pairs.values()) {
     const k=JSON.stringify([keyForRelation(p.from),keyForRelation(p.to),p.kind]),mapped=layout.pairs.get(k);
-    assert.equal(mapped.d,p.d);
+    assert.equal(mapped.d,p.d);assert.doesNotMatch(mapped.d,/[CQ]/);
     assert.deepEqual(mapped.translate,{x:dx,y:0});
     assert.deepEqual(mapped.box,{...p.box,x:p.box.x+dx});
     assert.deepEqual(mapped.links.map(e=>e.row),p.links.map(e=>e.row));
@@ -97,21 +96,38 @@ test('missing owner, empty relationships or empty CFG produce only evidenced edg
   }
 });
 
-test('project relationship outline keeps both call sites below their condition and cross-file definitions separate',()=>{
+test('call list preserves guarded source occurrences in order while the full panorama keeps its condition',()=>{
   const branch=(id,arm,line)=>({id,name:'worker',direction:'call',targets:[1],uri:'file:///main.c',path:'main.c',line,column:4,
     guards:[{id:7,label:'if (ready)',kind:'runtime',line:2,column:2,branch:arm}]});
   const functions=[
     {id:0,name:'main',uri:'file:///main.c',path:'main.c',line:1,column:4,calls:[branch(12,'false',6),branch(10,'true',3)]},
     {id:1,name:'worker',uri:'file:///worker.c',path:'worker.c',line:1,column:4,calls:[]}
   ];
-  const data=ZephyrPanoramaModel.conditional_paths(ZephyrPanoramaModel({functions},t),t);
-  const layout=ZephyrPanoramaLayout(data,true,0,false,true);
-  const at=key=>layout.positions.get(key),condition=at('guard:0:7'),yes=at('site:10'),no=at('site:12');
-  assert.ok(condition.y>=at(0).y+at(0).h);
-  assert.ok(yes.y>=condition.y+condition.h && no.y>=yes.y+yes.h);
-  assert.equal(yes.x-condition.x,20);
-  assert.deepEqual([yes.x,yes.branch,no.branch],[no.x,'true','false']);
+  const original=ZephyrPanoramaModel.conditional_paths(ZephyrPanoramaModel({functions},t),t);
+  const data=relationships(original),layout=ZephyrPanoramaLayout(data,true,0,false,true);
+  const at=key=>layout.positions.get(key),yes=at('site:10'),no=at('site:12');
+  assert.ok(original.nodes.has('guard:0:7'));
+  assert.equal(data.nodes.has('guard:0:7'),false);
+  assert.ok(yes.y>=at(0).y+at(0).h && no.y>=yes.y+yes.h);
+  assert.equal(yes.x-at(0).x,20);assert.equal(yes.x,no.x);
+  assert.deepEqual([10,12].map(id=>data.nodes.get('site:'+id).row.guards[0].branch),['true','false']);
+  assert.equal(data.groups.get('file:///main.c').nodes.length,3);
+  assert.equal(original.semantic.groups.get('file:///main.c').nodes.length,1);
   assert.ok(at(1).x>no.x+no.w);
   assert.deepEqual([...layout.pairs.values()].filter(p=>p.to===1).map(p=>p.links[0].row.line).sort(),[3,6]);
   assert.equal(layout.positions.size,data.nodes.size);
+});
+
+test('right outline toggles thread and transfer relations without losing unresolved source occurrences',()=>{
+  const owner={id:0,name:'run',path:'main.c',uri:'file:///main.c',line:2,column:4};
+  const ref={...owner,id:5,name:'printf',line:3,column:4,linkedArchive:'libc.a',direction:'call',targets:[]};
+  const put={...owner,id:7,name:'k_msgq_put',line:4,column:4,object:'q',object_id:3,direction:'out'};
+  const full=ZephyrPanoramaModel({functions:[{...owner,calls:[ref,put]}],
+    objects:[{...owner,id:3,name:'q',kind:'queue'}],entries:[{...owner,id:4,api:'K_THREAD_DEFINE',name:'sender',targets:[0]}]},t);
+  const outline=relationships(ZephyrPanoramaModel.conditional_paths(full,t));
+  const enabled=ZephyrPanoramaLayout(outline,true,0,false,true),disabled=ZephyrPanoramaLayout(outline,false,0,false,true);
+  assert.deepEqual([...disabled.positions.keys()],[0,'call:5']);
+  assert.equal(outline.nodes.get('call:5').row,ref);
+  assert.deepEqual([...enabled.pairs.values()].map(p=>p.kind).sort(),['call','entry','io']);
+  assert.deepEqual([...disabled.pairs.values()].map(p=>p.kind),['call']);
 });

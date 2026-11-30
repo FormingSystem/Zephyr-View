@@ -5,6 +5,23 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
   // Project symbol handles, synthetic call-site keys and numeric CFG handles are independent domains.
   const keyForRelation=id=>'relation:'+JSON.stringify(id);
 
+  // The right-hand outline reads indexed calls before lexical guards are drawn.
+  // Each occurrence points to one definition, including a lone call or self-call.
+  function relationships(project) {
+    const source=project.semantic || project,groups=new Map(source.groups),nodes=new Map(source.nodes),edges=[];
+    for (const link of source.edges) {
+      const target=source.nodes.get(link.to);
+      if (link.kind!=='call' || target?.kind!=='fn') {edges.push(link);continue;}
+      const row=link.row,key='site:'+row.id;
+      let file=groups.get(row.uri);
+      if (file===source.groups.get(row.uri)) {file={...file,nodes:[...file.nodes]};groups.set(row.uri,file);}
+      const site={key,kind:'site',name:row.name,row,file,owner:link.from,target:target.key,detail:''};
+      nodes.set(key,site);file.nodes.push(site);
+      edges.push({...link,to:key},{from:key,to:target.key,kind:'definition',row,detail:target.name});
+    }
+    return {...source,nodes,groups,edges};
+  }
+
   function project_node(node,file) {
     const copy={...node,key:keyForRelation(node.key),relationKey:node.key,file};
     if (node.target!==undefined) copy.target=keyForRelation(node.target);
@@ -36,7 +53,7 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
   // Their culling rectangles and cards use canvas coordinates; caption points stay local to the group.
   function joined_layout(project,control,links) {
     const hasControl=control.positions.size>0,hasProject=project.positions.size>0;
-    const offset=hasControl && hasProject?control.w+80:0;
+    const offset=hasControl && hasProject?control.w+32:0;
     const translate={x:offset,y:0},positions=new Map(control.positions),pairs=new Map(control.pairs);
     const adjacent=new Map(control.adjacent);
     for (const [id,box] of project.positions) {
@@ -56,26 +73,7 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
       relationBounds:{x:offset,y:0,w:project.w,h:project.h}};
   }
 
-  function connect_function(data,layout,functionId,entryId) {
-    const from=keyForRelation(functionId),to=entryId,owner=layout.positions.get(from),entry=layout.positions.get(to);
-    if (!owner || !entry || data.nodes.get(from).kind!=='fn') return;
-    // Use the gap to the left of the project function and a lane above both graphs.
-    const x=owner.x,y=owner.y+owner.h/2,laneX=x-20,tipX=entry.x+entry.w/2,tipY=entry.y;
-    const top=Math.min(owner.y,tipY)-6;
-    const edge={from,to,kind:'function-body',row:data.nodes.get(from).row,detail:''};
-    const key=JSON.stringify([from,to,edge.kind]);
-    const left=Math.min(laneX,tipX)-8,bottom=Math.max(y,tipY)+8;
-    layout.pairs.set(key,{key,from,to,kind:edge.kind,links:[edge],
-      d:'M '+x+' '+y+' H '+laneX+' V '+top+' H '+tipX+' V '+tipY,
-      box:{x:left,y:0,w:Math.max(x,tipX)+8-left,h:bottom},
-      captionPoint:{x:(laneX+tipX)/2,y:top}});
-    // Never append a bridge to the shared CFG layout's own adjacency list.
-    layout.adjacent.set(from,[...layout.adjacent.get(from),[to,1]]);
-    layout.adjacent.set(to,[...layout.adjacent.get(to),[from,-1]]);
-    data.edges.push(edge);
-  }
-
-  function compose(project,projectLayout,control,controlLayout,functionId,entryId) {
+  function compose(project,projectLayout,control,controlLayout) {
     const data=joined_nodes(project,control);
     const links=new Map(project.edges.map(edge=>[edge,project_link(edge)]));
     data.edges=[...control.edges,...links.values()];
@@ -85,9 +83,7 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
       return project.handoffs(id).filter(route=>route.every(peer=>project.nodes.has(peer)))
         .map(route=>route.map(keyForRelation));
     };
-    const layout=joined_layout(projectLayout,controlLayout,links);
-    connect_function(data,layout,functionId,entryId);
-    return {data,layout};
+    return {data,layout:joined_layout(projectLayout,controlLayout,links)};
   }
-  return {compose,keyForRelation};
+  return {compose,keyForRelation,relationships};
 })();
