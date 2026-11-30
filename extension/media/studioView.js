@@ -21,7 +21,7 @@ const studioView=(()=>{
     moveWindow:direction=>send(direction,persistDrafts()),
     contextChanged:() => {schedulePersist(); update_review();}
   });
-  const tree=createStudioMap({state:()=>state,preferred,draft:file=>drafts.get(file),stage:stageText,inspect:selectNode,chooseFile,changed:checkpointEdit});
+  const tree=createStudioMap({state:()=>state,preferred,draft:file=>drafts.get(file),stage:stageText,inspect:selectNode,chooseFile,review:reviewDraft,changed:checkpointEdit});
   function stored_drafts(){
     return [...draftsByTarget].filter(([,files])=>files.size).map(([key,files])=>[key,[...files]]);
   }
@@ -64,6 +64,14 @@ const studioView=(()=>{
     $('#studio-inspector').innerHTML=inspector();
     $('#studio-changes').innerHTML=changes();
   }
+  function reviewDraft(file){
+    if(!file || !drafts.has(file.file))return;
+    reviewFile=file.file;
+    tree.closeEditor();
+    workspace.openPane('drafts');
+    update_review();
+    $('#studio-review').focus();
+  }
   function inspector(){
     const disabled=!state.folder||!state.trusted||state.busy;
     if(node==='device'){
@@ -97,7 +105,9 @@ const studioView=(()=>{
   function fields(){
     const f=active();
     const file=f||{kind:'kconfig',file:'',text:''};
-    return fragmentFields.render(file,drafts.get(file.file)?.text??file.text,state.symbols,Boolean(f));
+    const draft=drafts.get(file.file);
+    return fragmentFields.render(file,draft?.text??file.text,state.symbols,Boolean(f))+
+      (draft?b(tr('核对并保存草稿…','Review and save draft…'),'studio:review','plain'):'');
   }
   function fragmentEditor(disabled){
     const fileActions='<div class="actions">'+b(tr('打开文件…','Open file…'),'studio:openFile','','folder',disabled)+
@@ -158,7 +168,8 @@ const studioView=(()=>{
       (d?b(tr('放弃修改','Discard'),'studio:discard','plain','',waiting):'')+include+'</div>';
     const diff = d && workspace.pane === 'drafts' ?
       preview.render(f.file, stale && !missing ? f.text : d.original, d.text, stale && !missing) : '';
-    const notice = file_status?.text ? '<p class="draft-notice" role="status">'+esc(file_status.text)+'</p>' : '';
+    const next = file_status?.saved && !d ? b(tr('打开构建页','Open Build'),'page:build','plain') : '';
+    const notice = file_status?.text ? '<div class="draft-notice"><span role="status">'+esc(file_status.text)+'</span> '+next+'</div>' : '';
     return panel(tr('配置草稿','Configuration drafts'),wrap(controls+notice+diff),'<small role="status">'+status+'</small>');
   }
   function render(route){
@@ -228,6 +239,7 @@ const studioView=(()=>{
     if(route)requestAnimationFrame(()=>tree.route(route));
   }
   function action(kind){
+    if(kind==='review')return reviewDraft(active());
     if(kind==='openFile'||kind==='newFile')return send(kind==='newFile'?'studioNew':'studioOpen',node);
     const routes={menuconfig:'menuconfig',guiconfig:'guiconfig'};
     if(routes[kind])return send(routes[kind]);
@@ -269,6 +281,9 @@ const studioView=(()=>{
   }
   document.addEventListener('click',e=>{
     const item=e.target.closest('[data-act^="field:"]');if(!item)return;
+    if(item.dataset.act==='field:clear'){
+      fragmentFields.search('');updateFields();$('#field-search').focus();return;
+    }
     const f=active(),source=$('#studio-text');
     try{
       source.value=fragmentFields.apply(f,source.value,$('#field-name').value,$('#field-value').value,item.dataset.act==='field:remove',state.symbols);
@@ -322,7 +337,7 @@ const studioView=(()=>{
         const file = state?.inputs.find(item => item.file === request.file);
         if (file && file.base === request.base) Object.assign(file,{base:result.base,text:request.text,creating:false});
       }
-      feedback.set(key,{text:tr('已保存到工程','Saved to project')+' · '+baseName(request.file)});
+      feedback.set(key,{saved:true,text:tr('已保存到工程','Saved to project')+' · '+baseName(request.file)});
       if (visible && scope === target) persistDrafts();
       else persist({studioDraftsV1:stored_drafts()});
     } else if (result.error) feedback.set(key,{text:result.error});

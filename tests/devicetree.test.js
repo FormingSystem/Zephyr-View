@@ -232,6 +232,64 @@ test('a native Save As exports the draft after an external edit and never replac
   assert.equal(await fs.readFile(copy, 'utf8'), '\uFEFF' + edit.text);
 });
 
+test('a mixed-EOL draft saves through the editor and its returned base matches the bytes on disk', async t => {
+  const f = await fixture(t), s = await f.snapshot(), file = path.join(f.app,'prj.conf');
+  const original = 'CONFIG_PRINTK=y\n# keep\nCONFIG_MAIN_STACK_SIZE=1024\r\n';
+  await fs.writeFile(file,'\uFEFF' + original);
+  s.inputs = await studio.inputs(s);
+  const source = s.inputs.find(item => item.file === file);
+  let buffer = original.replaceAll('\r\n','\n');
+  const doc = {getText:() => buffer, positionAt:offset => offset, isDirty:false, async save() {
+    await fs.writeFile(file,'\uFEFF' + buffer);
+    this.isDirty = false;
+    return true;
+  }};
+  vscode.workspace.openTextDocument = async () => doc;
+  vscode.Range = class {constructor(start,end) {Object.assign(this,{start,end});}};
+  vscode.WorkspaceEdit = class {replace(uri,range,text) {Object.assign(this,{uri,range,text});}};
+  vscode.workspace.applyEdit = async edit => {
+    assert.equal(edit.uri.fsPath,file);
+    assert.deepEqual([edit.range.start,edit.range.end],[0,buffer.length]);
+    buffer = edit.text.replaceAll('\r\n','\n');
+    doc.isDirty = true;
+    return true;
+  };
+  t.after(() => {
+    delete vscode.workspace.openTextDocument;
+    delete vscode.workspace.applyEdit;
+    delete vscode.Range;
+    delete vscode.WorkspaceEdit;
+  });
+  const changed = original.replace('1024','1536');
+  const base = await studio.save(s,{...source,text:changed});
+  assert.equal(await fs.readFile(file,'utf8'),'\uFEFF' + changed.replaceAll('\r\n','\n'));
+  s.inputs = await studio.inputs(s);
+  assert.equal(s.inputs.find(item => item.file === file).base,base);
+  await studio.save(s,{file,base,text:changed.replace('1536','2048')});
+  assert.match(await fs.readFile(file,'utf8'),/CONFIG_MAIN_STACK_SIZE=2048\n$/);
+});
+
+test('normalized editor text never authorizes replacing a dirty buffer, stale disk bytes or different editor text', async t => {
+  const f = await fixture(t), s = await f.snapshot(), file = path.join(f.app,'prj.conf');
+  const original = 'CONFIG_PRINTK=y\r\n# keep\n';
+  await fs.writeFile(file,original);
+  s.inputs = await studio.inputs(s);
+  const source = s.inputs.find(item => item.file === file);
+  const doc = {isDirty:true,getText:() => original.replaceAll('\r\n','\n')};
+  vscode.workspace.openTextDocument = async () => doc;
+  t.after(() => { delete vscode.workspace.openTextDocument; });
+  const save = () => studio.save(s,{...source,text:'CONFIG_PRINTK=n\n'});
+  await assert.rejects(save(),/file has changed/);
+  doc.isDirty = false;
+  await fs.writeFile(file,doc.getText());
+  await assert.rejects(save(),/file has changed/);
+  assert.equal(await fs.readFile(file,'utf8'),doc.getText());
+  await fs.writeFile(file,original);
+  doc.getText = () => 'CONFIG_PRINTK=n\n# keep\n';
+  await assert.rejects(save(),/file has changed/);
+  assert.equal(await fs.readFile(file,'utf8'),original);
+});
+
 test('concurrent editors serialize writes to the same project fragment', async t => {
   const f = await fixture(t), s = await f.snapshot();
   s.inputs = await studio.inputs(s);

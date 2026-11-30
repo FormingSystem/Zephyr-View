@@ -145,6 +145,11 @@ async function save(s, draft, still_current = () => true) {
   }
 }
 
+// VS Code represents a text document with a single line ending, even for mixed-EOL input.
+function same_editor_text(left, right) {
+  return left === right || left.replace(/\r\n?/g,'\n') === right.replace(/\r\n?/g,'\n');
+}
+
 async function write_fragment(actual,file,draft,still_current) {
   if (!still_current()) throw conflict();
   if (file.creating) {
@@ -154,13 +159,17 @@ async function write_fragment(actual,file,draft,still_current) {
 
   const uri = vscode.Uri.file(file.file);
   const doc = await vscode.workspace.openTextDocument(uri);
-  const original = await readText(uri);
-  if (!still_current() || doc.isDirty || fingerprint(original) !== file.base || doc.getText() !== file.text) throw conflict();
+  const original = await fs.readFile(actual,'utf8');
+  if (!still_current() || doc.isDirty || fingerprint(original) !== file.base || !same_editor_text(doc.getText(),file.text)) throw conflict();
   const edit = new vscode.WorkspaceEdit();
   edit.replace(uri, new vscode.Range(doc.positionAt(0),doc.positionAt(doc.getText().length)), draft.text);
-  if (!await vscode.workspace.applyEdit(edit) || !await doc.save())
+  if (!await vscode.workspace.applyEdit(edit))
     throw Error(vscode.l10n.t('Could not save the configuration input.'));
-  return fingerprint((file.bom ? '\uFEFF' : '') + draft.text);
+  if (!same_editor_text(doc.getText(),draft.text)) throw conflict();
+  if (!await doc.save()) throw Error(vscode.l10n.t('Could not save the configuration input.'));
+  const saved = await fs.readFile(actual,'utf8');
+  if (!same_editor_text(saved.replace(/^\uFEFF/,''),draft.text)) throw conflict();
+  return fingerprint(saved);
 }
 
 /** A removed fragment can still supply the name for a copy. Its content comes only from the draft. */

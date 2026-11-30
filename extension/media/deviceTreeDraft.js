@@ -11,6 +11,48 @@ const deviceTreeDraft = (() => {
   const quoted = /"(?:[^"\\\r\n]|\\["\\nt])*"/;
   const assignment = new RegExp('\\s*([\\w,.+?#-]+)\\s*=\\s*(' + quoted.source + '|<[0-9]+>)\\s*;', 'y');
 
+  // Inspect literal status assignments in the overlay as written. CMake resolves macros on configure.
+  function statusFields(text) {
+    const comment = /\/\*[\s\S]*?(?:\*\/|(?![\s\S]))|\/\/[^\r\n]*/;
+    const directive = /^[ \t]*#[ \t]*(?:define|undef|include|if|ifdef|ifndef|elif|else|endif|pragma|error|warning)\b(?:\\\r?\n|[^\n])*/;
+    const literal = /"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)/;
+    const identifier = /&\{\/[^}\r\n]*\}|&?[\w,.+@#?-]+/;
+    const tokens = new RegExp('('+comment.source+'|'+directive.source+')|'+literal.source+'|'+identifier.source+'|\\S','gm');
+    const owners = [], result = [];
+    let statement = [], line = 1, lineStart = 0, nextLine = text.indexOf('\n');
+    for (const match of text.matchAll(tokens)) {
+      const token = match[0];
+      if (match[1]) continue;
+      while (nextLine >= 0 && nextLine < match.index) {
+        line++;
+        lineStart = nextLine + 1;
+        nextLine = text.indexOf('\n', lineStart);
+      }
+      if (token === '{') {
+        const name = statement.at(-1)?.text || '';
+        const parent = owners.at(-1);
+        owners.push(name.startsWith('&') || !parent ? name : parent.replace(/\/$/, '')+'/'+name);
+        statement = [];
+      } else if (token === '}') {
+        owners.pop();
+        statement = [];
+      } else if (token === ';') {
+        // Optional labels precede the property. A literal followed by more cells is not a scalar status.
+        const [name, equals, value] = statement.slice(-3);
+        if (owners.length && name?.text === 'status' && equals?.text === '=' &&
+            (statement.length === 3 || statement.at(-4)?.text === ':') &&
+            /^"(?:okay|disabled|reserved|fail(?:-[^"\\\r\n]+)?)"$/.test(value?.text)) {
+          result.push({key:owners.at(-1)+' · status · L'+name.line+':'+name.column,
+            value:value.text.slice(1, -1), at:value.offset+1});
+        }
+        statement = [];
+      } else {
+        statement.push({text:token, offset:match.index, line, column:match.index-lineStart+1});
+      }
+    }
+    return result;
+  }
+
   function editableProperty(prop) {
     if (!prop || !property_name.test(prop.name) || prop.name.startsWith('#') || structural.has(prop.name)) return;
     if (prop.type === 'string' && typeof prop.scalar === 'string') return 'string';
@@ -96,6 +138,6 @@ const deviceTreeDraft = (() => {
     return field.startsWith('<') ? Number(field.slice(1, -1)) : JSON.parse(field);
   }
   const stagedStatus = (text, record) => stagedProperty(text, record, 'status');
-  return {status, stagedStatus, property, stagedProperty, editableProperty, isReferenceNode};
+  return {status, statusFields, stagedStatus, property, stagedProperty, editableProperty, isReferenceNode};
 })();
 if (typeof module !== 'undefined') module.exports = deviceTreeDraft;

@@ -58,6 +58,45 @@ function edit_fragment() {
     check($('[data-pending-drafts]').textContent==='1','copy leaves draft');
     studioView.open({...target,board:'another board'});
     check($('#canvas-drafts').hidden&&!$('[data-pending-drafts]').textContent,'isolated target');
+    const overlay='/project/boards/kit.overlay';
+    const overlayText=[
+      '/*','  status = "disabled";','*/',
+      '#define EXAMPLE status = "disabled";',
+      '&i2c0 { sensor@40 { status = "disabled"; }; };',
+      '&uart0 { status = "disabled"; }; &uart1 { status /* board */ = "okay"; };',
+      '/ { soc { test { status = "okay"; }; }; };'
+    ].join('\r\n');
+    const kit={...target,board:'kit',devicetree:{},inputs:[input,{file:overlay,kind:'device',base:'old',text:overlayText,applied:true}]};
+    studioView.open(kit);
+    $('[data-fragment-kind="device"]').click();
+    $('#field-search').value='absent-node';
+    $('#field-search').dispatchEvent(new Event('input',{bubbles:true}));
+    $('[data-act="field:clear"]').click();
+    check(document.activeElement===$('#field-search') && !$('#field-search').value,'empty search must recover in place');
+    const settings=[...$('#field-name').options];
+    check(settings.length===4 && settings[0].text.includes('&i2c0/sensor@40') &&
+      settings[3].text.includes('/soc/test'),'overlay settings need their owning node and must ignore comments and macros');
+    const uart=settings.find(entry=>entry.text.includes('&uart1'));
+    $('#field-name').value=uart.value;
+    $('#field-name').dispatchEvent(new Event('change',{bubbles:true}));
+    $('#field-value').value='reserved';$('[data-act="field:stage"]').click();
+    $('#studio-inspector [data-act="studio:review"]').click();
+    check(document.activeElement===$('#studio-review') && $('#studio-review').value===overlay,'review must focus the edited fragment');
+    action('save').click();
+    const edited=requests.at(-1).id;
+    check(edited.file===overlay && edited.text===overlayText.replace('/* board */ = "okay"','/* board */ = "reserved"'),
+      'only the selected status literal can change');
+    reply({draft_reply:edited.request,base:'current'});
+    check(!!$('#studio-changes [data-act="page:build"]') && !action('discard'),'saved overlay links to the build page');
+    const symbol={name:'CONFIG_TEST',type:'bool',allowed:['n','y'],value:'n',prompt:'test'};
+    studioView.open({...kit,symbols:{source:'menu',items:[symbol]}});
+    const search=$('[data-map-search]');
+    search.value=symbol.name;search.dispatchEvent(new Event('input'));
+    $('[data-map-result]').click();
+    $('[data-map-value]').value='y';$('[data-map-stage]').click();
+    $('[data-map-review]').click();
+    check($('.map-node-editor').hidden && document.activeElement===$('#studio-review') && $('#studio-review').value===file &&
+      $('.draft-line.add').textContent.includes('CONFIG_TEST=y'),'graph review must show the staged Kconfig assignment');
     document.body.dataset.verdict='passed';
   } catch (error) {document.body.dataset.verdict=error.stack;}
 }
@@ -69,7 +108,7 @@ test('configuration webview retains pending edits across writes, external change
     t.after(()=>fs.rm(temp,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
     const media=path.resolve(__dirname,'../extension/media');
     const scripts=['design/fuzzy','design/pathDisplay','design/build-context','design/configuration-tree','design/configuration-workspace',
-      'kconfigFields','fragmentFields','studioMap','configuration_draft','studioView'];
+      'kconfigFields','deviceTreeDraft','fragmentFields','studioMap','configuration_draft','studioView'];
     const tags=scripts.map(name=>'<script src="'+pathToFileURL(path.join(media,name+'.js')).href+'"></script>').join('');
     const file=path.join(temp,'view.html');
     await fs.writeFile(file,'<!doctype html><html lang="en"><body><main id="main"></main><script>'+

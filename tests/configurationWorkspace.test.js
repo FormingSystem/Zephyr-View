@@ -96,7 +96,7 @@ test('a property opens its own value and stages only editable hardware into the 
   const state={folder:'project',trusted:true,inputs:[file]};
   const field={value:'9600',addEventListener(){}},stage={},feedback={};
   let open,markup,draft;
-  const elements={'[data-map-value]':field,'[data-map-stage]':stage,'[data-map-feedback]':feedback};
+  const elements={'[data-map-value]':field,'[data-map-stage]':stage,'[data-map-feedback]':feedback,'[data-map-review]':{}};
   const context={
     stored:()=>({}),tr:(_,english)=>english,esc:String,deviceTreeDraft,
     ZephyrPathDisplay:{path:String,relative:String},

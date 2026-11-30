@@ -4,12 +4,7 @@ const fragmentFields=(()=>{
   let filter='',chosen='',context='';
   function scan(text,kind){
     if(kind==='kconfig')return kconfigFields.assignments(text);
-    const property=/^([ \t]*)status\s*=\s*"(okay|disabled|reserved|fail(?:-[^"]+)?)"\s*;[ \t]*(?:\/\/[^\r\n]*)?\r?$/gm;
-    return Array.from(text.matchAll(property),match=>{
-      const line=match[0].replace(/\r$/,'');
-      return {key:'status · L'+text.slice(0,match.index).split('\n').length,value:match[2],
-        start:match.index,end:match.index+line.length,at:match.index+line.indexOf('"')+1};
-    });
+    return deviceTreeDraft.statusFields(text);
   }
   function render(file,text,catalog,editable=true){
     if(file.file!==context){context=file.file;chosen='';filter='';}
@@ -25,7 +20,13 @@ const fragmentFields=(()=>{
     const select='<input type="search" class="input" id="field-search" aria-label="'+label+'" placeholder="'+label+'" value="'+esc(filter)+'">'+
       '<select id="field-name" aria-label="'+tr('配置项','Setting')+'">'+terms.map(n=>'<option value="'+esc(n)+'"'+(name===n?' selected':'')+'>'+
       esc([n,byName.get(n)?.prompt].filter(Boolean).join(' · '))+'</option>').join('')+'</select>';
-    if(!name)return '<div class="fragment-fields">'+select+'<small>'+tr('没有匹配项','No matches')+'</small></div>';
+    if(!name){
+      const message=query ? tr('没有匹配项','No matches') : k ?
+        tr('此片段没有显式赋值。配置目标后可浏览可用符号。','This fragment has no explicit assignments. Configure the target to browse available symbols.') :
+        tr('此覆盖没有可编辑的 status 字面值。可在文件草稿中编辑源码。','No literal status assignments in this overlay. Edit its source in File draft.');
+      return '<div class="fragment-fields">'+select+'<small role="status">'+message+'</small>'+
+        (query?b(tr('清除筛选','Clear filter'),'field:clear','plain'):'')+'</div>';
+    }
     const value=current?.value??'';
     const field=k?kconfigFields.control(item,current,values,byName):'<select id="field-value">'+[...new Set(['okay','disabled','reserved','fail',value])].map(v=>'<option '+(value===v?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select>';
     const meta=item?'<small>'+esc([item.menu,item.type,item.range?.join(' … '),tr('构建值','Configured value')+' = '+item.value].filter(Boolean).join(' · '))+'</small>':'';

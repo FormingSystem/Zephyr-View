@@ -14,6 +14,24 @@ const port = {
   ]
 };
 
+test('source overlay settings identify each literal owner and do not edit directives, strings or macro values', () => {
+  const source = [
+    '#define DECLARE_PORT \\', '  &fake { status = "disabled"; };',
+    '&{/soc/uart@10} {',
+    '  /* status = "fail"; */ label = "text \\"; { status = \\"okay\\"; }";',
+    '  #address-cells = <1>; child { status = CONFIG_STATUS; };',
+    '  labelled: status /* selection */ =', '    "fail-test";',
+    '  child { status = "okay"; }; child { status="disabled"; };',
+    '  /* disabled while testing', '  status = "fail";', '  */', '};'
+  ].join('\r\n');
+  const fields=draft.statusFields(source);
+  assert.deepEqual(fields.map(item=>item.value),['fail-test','okay','disabled']);
+  assert.ok(fields.every(item=>source.slice(item.at,item.at+item.value.length)===item.value));
+  assert.match(fields[0].key,/uart@10.*L6:/);
+  assert.match(fields[1].key,/\/child.*L8:/);
+  assert.notEqual(fields[1].key,fields[2].key);
+});
+
 test('alias and chosen names never become editable hardware properties',()=>{
   for(const path of ['/chosen','/aliases']){
     const reference={path,properties:[{name:'serial',type:'string',scalar:'/bus/uart'}]};

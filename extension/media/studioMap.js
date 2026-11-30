@@ -62,7 +62,10 @@ function createStudioMap(adapter){
       return;
     }
     if(a.kind==='modules')return tree.editor(button,row(tr('工作区清单','Workspace manifest'),ZephyrPathDisplay.path(state.manifest)||'—')+b(tr('管理模块','Manage modules'),'page:modules'));
-    if(a.kind==='build')return tree.editor(button,buildMethodRow(state.method,disabled)+targetFields(targetField('build','−B',state.build,state.build,disabled)));
+    if(a.kind==='build'){
+      const label=tr('构建目录','Build directory')+(state.method==='west'?' · -d':' · -B');
+      return tree.editor(button,buildMethodRow(state.method,disabled)+targetFields(targetField('build',label,state.build,state.build,disabled)));
+    }
     if(a.kind==='kconfig'||a.kind==='device')adapter.inspect(a.kind);
   }
   function fragment(entry,button,disabled,chosenFile,property='status'){
@@ -77,7 +80,8 @@ function createStudioMap(adapter){
     const controls=isSymbol?symbolControls(entry.action.item,text):hardwareControls(entry.action.record,text,property,entry.action.kind==='property');
     const remove=isSymbol&&kconfigFields.assignments(text).some(v=>v.key===entry.action.item.name);
     const buttons='<div class="actions">'+action(tr('加入草稿','Stage change'),'data-map-stage',disabled||!target||controls.locked)+
-      (remove?action(tr('移除显式赋值','Remove assignment'),'data-map-remove',disabled):'')+'</div>';
+      (remove?action(tr('移除显式赋值','Remove assignment'),'data-map-remove',disabled):'')+
+      action(tr('核对并保存草稿…','Review and save draft…'),'data-map-review'+(target&&adapter.draft(target.file)?'':' hidden'))+'</div>';
     const box=tree.editor(button,controls.html+file+buttons+'<small role="status" data-map-feedback></small>');
     const valueField=box.querySelector('[data-map-value]');
     if(restoring&&restoring.file===target?.file&&restoring.property===box.querySelector('[data-map-property]')?.value){
@@ -94,6 +98,8 @@ function createStudioMap(adapter){
     box.querySelector('[data-map-property]')?.addEventListener('change',e=>{
       fragment(entry,button,disabled,target?.file,e.target.value);adapter.changed();
     });
+    const review=box.querySelector('[data-map-review]');
+    review.onclick=()=>adapter.review(target);
     function stage(removeValue){
       const feedback=box.querySelector('[data-map-feedback]');
       try{
@@ -102,6 +108,7 @@ function createStudioMap(adapter){
         const output=isSymbol?kconfigFields.apply(current,entry.action.item.name,value,removeValue,adapter.state().symbols):
           property==='status'?deviceTreeDraft.status(current,entry.action.record,value):deviceTreeDraft.property(current,entry.action.record,property,value);
         adapter.stage(target,output);
+        review.hidden=!adapter.draft(target.file);
         feedback.textContent=tr('已加入草稿 · ','Staged · ')+name(target.file);
       }catch(error){feedback.textContent=error.message;}
     }
