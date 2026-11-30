@@ -56,7 +56,7 @@ test('two calls to one cross-file function expand independently under their own 
     assert.equal(child.row.step,child.stepId);
     assert.deepEqual(child.row.inlinePath,[view.inlineCalls.find(c=>c.entryKey===child.key).site.id]);
     const box=result.layout.positions.get(child.key),parent=result.layout.positions.get(row.key);
-    assert.equal(box.x-parent.x,18);assert.ok(box.y>=parent.y+parent.h);
+    assert.equal(center(box),center(parent));assert.ok(box.y>=parent.y+parent.h);
   }
   const flow=result.data.edges.filter(e=>e.kind==='flow');
   assert.ok(flow.every(e=>result.data.nodes.get(e.from).instance===result.data.nodes.get(e.to).instance));
@@ -123,11 +123,10 @@ test('controller states distinguish missing, in-flight and failed definitions, a
   const states=allCalls(rendered.data).filter(c=>c.parentPath.length===0);
   assert.deepEqual(states.map(c=>c.state),['expanded','loading','error','collapsed']);
   assert.deepEqual(rendered.requests,[first.targetId]);assert.equal(states[2].error,'Unavailable');
-  let bottom=0;
   for (const n of rendered.data.nodes.values()) {
     const box=rendered.layout.positions.get(n.key);
-    assert.ok(box.y>=bottom);bottom=box.y+box.h;
-    assert.ok(box.h>=52+22*(n.inlineCalls.length+(n.inlineBlock?1:0)));
+    const actions=n.inlineCalls.filter(c=>c.state!=='unresolved').length+Number(!!n.inlineBlock);
+    assert.ok(box.h>=40+22*Math.max(0,actions-1));
   }
   for (const p of rendered.layout.pairs.values()) {
     assert.ok(p.d.startsWith('M ') && p.box.x>=0 && p.box.x+p.box.w<=rendered.layout.w && p.box.y+p.box.h<=rendered.layout.h);
@@ -135,5 +134,70 @@ test('controller states distinguish missing, in-flight and failed definitions, a
   const relation=ZephyrPanoramaModel(f.model,t),relLayout=ZephyrPanoramaLayout(relation,true,f.root.id);
   const whole=ZephyrProjectExecutionMap.compose(relation,relLayout,rendered.data,rendered.layout,f.root.id,rendered.entry);
   for (const [key,box] of rendered.layout.positions) assert.deepEqual(whole.layout.positions.get(key),box);
-  assert.ok(whole.data.edges.some(e=>e.kind==='function-body' && e.to===rendered.entry));
+  assert.ok(whole.layout.positions.has(ZephyrProjectExecutionMap.keyForRelation(f.root.id)));
+  assert.ok(whole.data.edges.every(e=>e.kind!=='function-body'));
+});
+
+function center(box) {return box.x+box.w/2;}
+
+// Check the rendered SVG orthogonal segments, not just the semantic link endpoints.
+function verify_wires(view) {
+  const {positions,pairs,w,h}=view.layout;
+  for (const [key,pair] of pairs) {
+    const {box,d}=pair;
+    assert.ok(box.x>=0 && box.y>=0 && box.x+box.w<=w && box.y+box.h<=h,key);
+    const tokens=d.split(' ');
+    assert.equal(tokens.shift(),'M',key);
+    let x=Number(tokens.shift()),y=Number(tokens.shift());
+    while (tokens.length) {
+      const op=tokens.shift(),v=Number(tokens.shift());
+      assert.ok((op==='H' || op==='V') && Number.isFinite(v),key);
+      const tx=op==='H'?v:x,ty=op==='V'?v:y;
+      for (const [id,b] of positions) {
+        if (id===pair.from || id===pair.to) continue;
+        const crosses=Math.min(x,tx)<b.x+b.w && Math.max(x,tx)>b.x &&
+          Math.min(y,ty)<b.y+b.h && Math.max(y,ty)>b.y;
+        assert.ok(!crosses,key+' crosses '+view.data.nodes.get(id).name);
+      }
+      x=tx;y=ty;
+    }
+  }
+}
+
+test('hello_world has one vertical spine, opposite decision exits, an actual join, and no path out of while (1)',()=>{
+  const f=fixture({'main.c':['int main(void) {',' int value = 0;',' printf("hello");',' value = 10;',
+    ' printf("%d",value);',' if (value) { printf("true"); } else { printf("false"); }',' while (1);',' return 0;','}']});
+  const view=f.render(),all=[...view.data.nodes.values()],get=name=>all.find(n=>n.name.includes(name)),
+    pos=n=>view.layout.positions.get(n.key),loop=get('while'),test=get('if ('),dead=get('return 0'),yes=get('"true"'),no=get('"false"');
+  const mainX=center(pos(test));
+  for (const n of [all[0],get('int value'),get('hello'),get('value = 10'),get('"%d"'),loop,dead]) assert.equal(center(pos(n)),mainX);
+  assert.ok(center(pos(yes))<mainX && center(pos(no))>mainX);
+  assert.equal(pos(yes).y,pos(no).y);assert.ok(pos(loop).y>pos(no).y+pos(no).h);
+  const pairs=[...view.layout.pairs.values()],edges=from=>pairs.filter(p=>p.from===from.key);
+  assert.deepEqual(edges(test).map(p=>p.to),[yes.key,no.key]);
+  for (const [dest,port] of [[yes,pos(test).x],[no,pos(test).x+pos(test).w]]) {
+    const p=edges(test).find(e=>e.to===dest.key);
+    assert.ok(p.d.startsWith('M '+port+' '+(pos(test).y+pos(test).h/2)+' H '));
+    assert.ok((p.captionPoint.x-port)*(center(pos(dest))-port)>0);
+  }
+  assert.deepEqual(edges(yes).map(p=>p.to),[loop.key]);assert.deepEqual(edges(no).map(p=>p.to),[loop.key]);
+  assert.deepEqual(edges(yes)[0].mergePoint,edges(no)[0].mergePoint);
+  assert.equal(edges(yes)[0].mergePoint.x,mainX);
+  assert.deepEqual(edges(loop).map(p=>[p.to,p.links[0].role]),[[loop.key,'back']]);
+  assert.ok(dead.unreachable && pos(dead).startsUnreachable);
+  const folded=f.render({collapsedBlocks:new Set([test.inlineBlock.key])});
+  const summaries=[...folded.data.nodes.values()].filter(n=>n.inlineFold);
+  assert.equal(folded.layout.positions.get(summaries[0].key).y,folded.layout.positions.get(summaries[1].key).y);
+  verify_wires(view);verify_wires(folded);
+});
+
+test('nested decision lanes, early return, goto and in-place callees keep source-level transfers clear of other shapes',()=>{
+  const f=fixture({'main.c':['int main(int x) {',' if (x) {','  if (x>1) x = work(x);',
+    '  else { ++x; if (x>4) goto finish; }',' } else {','  x = -x;','  if (x>8) return 1;',
+    ' }',' while (x>0) { if (x==5) break; --x; }','finish: return x;','}'],
+    'worker.c':['int work(int x) {',' if (x<10) return 0; else return 1;','}']});
+  const call=allCalls(f.render().data)[0],view=f.render({expanded:new Set([call.key])});
+  verify_wires(view);
+  const n=[...view.data.nodes.values()].find(n=>n.name==='return 1;' && n.row.path==='main.c');
+  assert.deepEqual(view.data.edges.filter(e=>e.from===n.key).map(e=>view.data.nodes.get(e.to).kind),['end']);
 });

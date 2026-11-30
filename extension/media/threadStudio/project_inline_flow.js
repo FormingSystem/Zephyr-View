@@ -86,7 +86,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
             folds.add(key);
             add({key,kind:'inline-fold',name:arm,file:source.file,row:{...ownerNode.row,id:fn.id,step:owner,inlinePath:path},
               stepId:owner,ownerId:fn.id,instance:JSON.stringify(path),inlineDepth:depth+hidden+1,
-              inlineCalls:[],inlineFold:{key:blockKey(path,owner),arm,count},detail:'',unreachable:source.unreachable===true});
+              inlineScopes:trail.slice(0,hidden+1),inlineCalls:[],inlineFold:{key:blockKey(path,owner),arm,count},detail:'',unreachable:source.unreachable===true});
           } else if (!source.unreachable) nodes.get(key).unreachable=false;
           continue;
         }
@@ -142,66 +142,194 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     return {pairs,adjacent};
   }
 
-  function shape(pair,positions,track,left,right) {
-    const a=positions.get(pair.from),b=positions.get(pair.to);
-    const x=a.x+a.w/2,y=a.y+a.h,bx=b.x+b.w/2,by=b.y;
-    const caption=pair.links[0].detail || '';
-    const bottomJoin=y+10,topJoin=by-9;
-    let d,px,py,xs=[x,bx],ys=[y,by];
-    if (!track) {
-      const mid=(y+by)/2;
-      d='M '+x+' '+y+' C '+x+' '+mid+' '+bx+' '+mid+' '+bx+' '+by;
-      px=(x+bx)/2;py=mid;
-    } else {
-      const sign=track.side==='left'?-1:1,side=(sign<0?left:right)+sign*(18+track.lane*12);
-      const sx=sign<0?a.x:a.x+a.w,ex=sign<0?b.x:b.x+b.w;
-      const sy=a.y+a.h*.66,ey=b.y+b.h*.32;
-      d='M '+sx+' '+sy+' H '+side+' V '+ey+' H '+ex;
-      px=(sx+side)/2;py=sy;xs=[sx,side,ex];ys=[sy,ey];
-      if (pair.from===pair.to) {
-        d='M '+x+' '+y+' V '+bottomJoin+' H '+side+' V '+ey+' H '+ex;xs.push(x);ys.push(bottomJoin);
-        px=(x+side)/2;py=bottomJoin;
-      } else if (by>y && pair.kind==='flow') {
-        d='M '+x+' '+y+' V '+bottomJoin+' H '+side+' V '+topJoin+' H '+bx+' V '+by;
-        px=(side+bx)/2;py=topJoin;xs.push(x,bx);ys.push(y,bottomJoin,topJoin,by);
+  function dimensions(node) {
+    const actions=node.inlineCalls.filter(c=>c.state!=='unresolved').length+Number(!!node.inlineBlock);
+    const terminal=node.kind==='start' || node.kind==='end',decision=node.kind==='decision';
+    const text=terminal?node.row.signature || node.name:node.name;
+    const width=terminal?Math.min(292,Math.max(172,56+text.length*7)):
+      decision?Math.min(360,Math.max(228,110+text.length*9)):Math.min(328,Math.max(204,54+text.length*7));
+    const height=node.inlineFold?40:decision?80:terminal?42:54;
+    return {w:width,h:height+Math.max(0,actions-1)*22};
+  }
+
+  // Build lexical columns independently from the CFG. Gotos and fallthrough keep
+  // their real destinations even if they jump into a sibling's lexical scope.
+  function lexical_tree(data) {
+    const items=new Map(),callers=new Map(),root=[];
+    for (const node of data.nodes.values()) {
+      const item={node,...dimensions(node),arms:new Map(),calls:[]};
+      items.set(node.key,item);
+      for (const call of node.inlineCalls) if (call.state==='expanded') callers.set(call.key,item);
+    }
+    for (const item of items.values()) {
+      const node=item.node,scope=node.inlineScopes?.at(-1);
+      const owner=scope && items.get(stepKey(node.row.inlinePath,scope.owner));
+      if (owner) {
+        if (!owner.arms.has(scope.arm)) owner.arms.set(scope.arm,[]);
+        owner.arms.get(scope.arm).push(item);
+      } else (callers.get(node.instance)?.calls || root).push(item);
+    }
+    return root;
+  }
+
+  // A sequence has a common centre line. Only the arms of the same decision
+  // occupy parallel columns; later statements resume on the parent centre.
+  function measure(sequence) {
+    let left=0,right=0;
+    for (const item of sequence) {
+      const call=measure(item.calls),columns=[];
+      let span=0;
+      for (const arm of item.arms.values()) {
+        const extent=measure(arm);
+        columns.push({sequence:arm,x:span+extent.left});
+        span+=extent.left+extent.right+72;
+      }
+      if (columns.length) span-=72;
+      if (columns.length===2) {
+        // A long predicate can be wider than either arm. Leave room at both
+        // lateral vertices for the outgoing line and its Yes/No label.
+        const extra=Math.max(0,item.w+60-(columns[1].x-columns[0].x));
+        columns[1].x+=extra;span+=extra;
+      }
+      // Balance the arm entry ports about the diamond even when a nested arm
+      // has an asymmetric subtree. With one populated arm, use the centre.
+      const center=columns.length?(columns[0].x+columns.at(-1).x)/2:0;
+      for (const column of columns) column.x-=center;
+      item.columns=columns;
+      left=Math.max(left,item.w/2,call.left,center);
+      right=Math.max(right,item.w/2,call.right,span-center);
+    }
+    return {left,right};
+  }
+
+  function rank_nodes(sequence,x,rank,rows,positions) {
+    for (const item of sequence) {
+      const {node,w,h}=item,box={x:x-w/2,rank,w,h};
+      const row=rows[rank] ||= {height:0,boxes:[]};
+      row.height=Math.max(row.height,h);row.boxes.push(box);positions.set(node.key,box);
+      // Read open callees immediately below the call site. Separate instances in
+      // a compound expression have no executable edge between them.
+      rank=rank_nodes(item.calls,x,rank+1,rows,positions);
+      let next=rank;
+      for (const column of item.columns) {
+        next=Math.max(next,rank_nodes(column.sequence,x+column.x,rank,rows,positions));
+      }
+      rank=next;
+    }
+    return rank;
+  }
+
+  function position_nodes(data) {
+    const root=lexical_tree(data),extent=measure(root),positions=new Map(),rows=[];
+    rank_nodes(root,extent.left,0,rows,positions);
+    let y=50;
+    for (const node of data.nodes.values()) {
+      const box=positions.get(node.key);
+      if (node.unreachable) rows[box.rank].dead=(rows[box.rank].dead || 0)+1;
+    }
+    for (const [i,row] of rows.entries()) {
+      const dead=row.dead===row.boxes.length,previous=rows[i-1];
+      row.startsUnreachable=dead && previous && previous.dead!==previous.boxes.length;
+      if (row.startsUnreachable) y+=40;
+      for (const box of row.boxes) box.y=y;
+      if (row.startsUnreachable) row.boxes[0].startsUnreachable=true;
+      row.bottom=y+row.height;y=row.bottom+32;
+    }
+    return {positions,rows,width:extent.left+extent.right};
+  }
+
+  function path_geometry({points,caption,join},dx) {
+    // Simplify only coincident points. Collinear bends are harmless and preserve
+    // the explicit branch/merge ports for labels and pointer hit-testing.
+    for (const point of points) point[0]+=dx;
+    caption.x+=dx;
+    if (join) join.x+=dx;
+    const start=points[0];
+    let d='M '+start[0]+' '+start[1],x=start[0],y=start[1];
+    let left=caption.x-22,right=caption.x+22,top=caption.y-17,bottom=caption.y+5;
+    for (const [px,py] of points) {
+      if (px!==x) d+=' H '+px;
+      if (py!==y) d+=' V '+py;
+      left=Math.min(left,px);right=Math.max(right,px);top=Math.min(top,py);bottom=Math.max(bottom,py);
+      x=px;y=py;
+    }
+    const result={d,captionPoint:caption,box:{x:left-4,y:top-4,w:right-left+8,h:bottom-top+8}};
+    if (join) result.mergePoint=join;
+    return result;
+  }
+
+  function route(pair,data,grid,side_lane) {
+    const {positions,rows}=grid,a=positions.get(pair.from),b=positions.get(pair.to);
+    const start=data.nodes.get(pair.from),link=pair.links[0],out=rows[a.rank].bottom+14,above=b.y-14;
+    const x=a.x+a.w/2,y=a.y+a.h,tx=b.x+b.w/2,sideY=a.y+a.h/2;
+    const split=start.kind==='decision' && (['yes','no','default'].includes(link.label) || link.role==='case');
+    const path=(points,caption,join)=>({points,caption,join});
+    const clear=(px)=> {
+      for (let rank=a.rank+1;rank<b.rank;rank++) {
+        if (rows[rank].boxes.some(n=>px>n.x-8 && px<n.x+n.w+8)) return false;
+      }
+      return true;
+    };
+    if (a===b) {
+      const turn=a.x+a.w+26;
+      return path([[x,y],[x,out],[turn,out],[turn,sideY],[a.x+a.w,sideY]],{x:turn+14,y:sideY-7});
+    }
+    const sign=tx<x?-1:1;
+    if (b.rank>a.rank && split && tx!==x && clear(tx)) {
+      const port=x+sign*a.w/2;
+      // Leave a side vertex only if the horizontal segment is inside this
+      // decision's own lane (an outer goto/case can target another column).
+      if (sign*(tx-port)>12 && !rows[a.rank].boxes.some(n=>n!==a && n.x<Math.max(port,tx) && n.x+n.w>Math.min(port,tx))) {
+        return path([[port,sideY],[tx,sideY],[tx,b.y]],{x:port+sign*16,y:sideY-2});
       }
     }
-    const labelHalf=caption.length?Math.min(100,caption.length*4):0;
-    px=Math.max(px,labelHalf+8);
-    const minX=Math.min(...xs,px-labelHalf)-6,maxX=Math.max(...xs,px+labelHalf)+6;
-    const minY=Math.min(...ys,py-16)-5,maxY=Math.max(...ys,py)+5;
-    Object.assign(pair,{d,captionPoint:{x:px,y:py},box:{x:minX,y:minY,w:maxX-minX,h:maxY-minY}});
+    const direction=link.label==='no'?1:-1;
+    const bypass=split && b.rank>a.rank && tx===x &&
+      (link.label==='no' || link.label==='default' || link.role==='unmatched');
+    if (bypass) {
+      const port=x+direction*a.w/2;
+      const side=port+direction*36;
+      if (clear(side)) return path([[port,sideY],[side,sideY],[side,above],[tx,above],[tx,b.y]],
+        {x:port+direction*17,y:sideY-2});
+    }
+    if (b.rank>a.rank && clear(x) && !bypass && link.role!=='goto' && pair.kind!=='inline-reference') {
+      const merge=tx!==x && !split && pair.kind!=='inline-call'?{x:tx,y:above}:undefined;
+      return path([[x,y],[x,above],[tx,above],[tx,b.y]],{x:x+(split?18:0),y:y+17},merge);
+    }
+    const side=side_lane(a,b,link,pair.kind);
+    // Travel across the empty bands above and below ranks, then outside the
+    // columns for the vertical part. This also handles backward/same-rank goto.
+    const local=x+Math.sign(side-x)*Math.min(54,Math.abs(side-x)/2);
+    const caption=link.role==='back' || link.role==='continue'?{x:side,y:(out+above)/2}:{x:local,y:out};
+    return path([[x,y],[x,out],[side,out],[side,above],[tx,above],[tx,b.y]],caption);
   }
 
   function layout(data) {
-    const {pairs,adjacent}=connections(data),positions=new Map(),rows=new Map(),tracks=new Map();
+    const {pairs,adjacent}=connections(data),grid=position_nodes(data),{positions,rows}=grid;
     const lanes={left:[],right:[]};
-    let y=16,width=0;
-    for (const n of data.nodes.values()) {
-      const controls=n.inlineCalls.length+(n.inlineBlock?1:0);
-      const w=Math.max(230,Math.min(310,76+n.name.length*6)),h=n.inlineFold?38:52+22*controls;
-      const box={x:n.inlineDepth*18,y,w,h};rows.set(n.key,rows.size);positions.set(n.key,box);
-      y+=h+27;width=Math.max(width,box.x+w);
+    function side_lane(a,b,link,kind) {
+      const left=kind.startsWith('inline-') || b.rank<=a.rank || link.role==='continue';
+      const tracks=lanes[left?'left':'right'],lo=Math.min(a.rank,b.rank),hi=Math.max(a.rank,b.rank);
+      let lane=tracks.findIndex(occupied=>occupied.every(([begin,end])=>end<lo || hi<begin));
+      if (lane<0) {lane=tracks.length;tracks.push([]);}
+      tracks[lane].push([lo,hi]);
+      return left?-24-lane*14:grid.width+24+lane*14;
     }
-    const occupied=new Set(),intervals=[];
-    for (const p of pairs.values()) {
-      const a=rows.get(p.from),b=rows.get(p.to);
-      if (p.kind==='flow' && b===a+1 && !occupied.has(a)) {occupied.add(a);continue;}
-      const side=p.kind.startsWith('inline-') || b<=a?'left':'right';
-      intervals.push({key:p.key,side,first:Math.min(a,b),last:Math.max(a,b)});
-    }
-    intervals.sort((a,b)=>a.first-b.first || a.last-b.last);
-    for (const {key,side,first,last} of intervals) {
-      let lane=lanes[side].findIndex(end=>end<first);
-      if (lane<0) lane=lanes[side].length;
-      lanes[side][lane]=last;tracks.set(key,{side,lane});
-    }
-    const left=32+lanes.left.length*12,right=left+width;
-    for (const box of positions.values()) box.x+=left;
-    let w=right+12,h=y;
+    // Compute outer lane reservations before writing SVG coordinates, so that
+    // all paths, nodes, culling bounds and pointer coordinates share one origin.
+    const routed=new Map(),incoming=new Map();
     for (const pair of pairs.values()) {
-      shape(pair,positions,tracks.get(pair.key),left,right);
-      w=Math.max(w,pair.box.x+pair.box.w+8);h=Math.max(h,pair.box.y+pair.box.h+8);
+      routed.set(pair.key,route(pair,data,grid,side_lane));
+      if (pair.kind==='flow' || pair.kind==='folded-flow') incoming.set(pair.to,1+(incoming.get(pair.to) || 0));
+    }
+    const dx=36+14*lanes.left.length;
+    for (const box of positions.values()) box.x+=dx;
+    let w=grid.width+dx+38,h=(rows.at(-1)?.bottom || 0)+28;
+    for (const pair of pairs.values()) {
+      const path=routed.get(pair.key);
+      if (incoming.get(pair.to)<2) path.join=undefined;
+      Object.assign(pair,path_geometry(path,dx));
+      w=Math.max(w,pair.box.x+pair.box.w+12);h=Math.max(h,pair.box.y+pair.box.h+12);
     }
     return {positions,pairs,adjacent,w,h,controlBounds:{x:0,y:0,w,h}};
   }
