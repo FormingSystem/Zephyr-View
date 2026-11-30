@@ -374,8 +374,9 @@ class studio_project_flow {
       this.by_object=new Map(view.trackedObjects.map(obj=>[obj.key,obj]));
       this.file_by_uri=new Map(files.map(file=>[file.uri.toString(),file]));
       const summary={...counts,mode:catalog.mode,scanned:files.length,applicationFiles:files.filter(f=>f.applicationRoot).length};
-      this.send({type:'projectFlow',status:'ready',revision,applicationUri:this.application.toString(),
-        dependency_count:catalog.dependency_count,include_dependencies:this.include_dependencies,...summary,...view});
+      this.indexed_model={type:'projectFlow',status:'ready',revision,applicationUri:this.application.toString(),
+        dependency_count:catalog.dependency_count,include_dependencies:this.include_dependencies,...summary,...view};
+      this.send(this.indexed_model);
       this.finish_analysis('ready',summary);
     } catch {
       if (current()) {this.send({type:'projectFlow',status:'error'});this.finish_analysis('error');}
@@ -473,6 +474,14 @@ class studio_project_flow {
     if (result.ok && op==='renameApply') await this.refresh(this.include_dependencies);
   }
 
+  async read_control_flow(loc) {
+    if (!await this.sources.catalog.authorized(loc.file.uri)) return {};
+    const doc=await this.api.workspace.openTextDocument(loc.file.uri);
+    const text=doc.getText();
+    const graph=fingerprint(text)===loc.file.digest?function_flow(text,loc.row):{issue:'stale'};
+    return {doc,graph};
+  }
+
   async control_flow({revision,id,request,step,op}) {
     if (!this.api.workspace.isTrusted || this.disposed || revision!==this.revision || !Number.isSafeInteger(id)) return;
     const loc=this.locations?.get(id);
@@ -481,10 +490,8 @@ class studio_project_flow {
     const source_request=this.sources.request;
     let doc,graph;
     try {
-      if (!await this.sources.catalog.authorized(loc.file.uri)) return;
-      doc=await this.api.workspace.openTextDocument(loc.file.uri);
-      const text=doc.getText();
-      graph=fingerprint(text)===loc.file.digest?function_flow(text,loc.row):{issue:'stale'};
+      ({doc,graph}=await this.read_control_flow(loc));
+      if (!doc) return;
     } catch {graph={issue:'unavailable'};}
     if (this.disposed || revision!==this.revision) return;
     if (op==='flowLocation') {
@@ -527,7 +534,7 @@ class studio_project_flow {
   }
 
   dispose() {
-    this.disposed=true;++this.serial;clearTimeout(this.timer);
+    this.disposed=true;this.indexed_model=undefined;++this.serial;clearTimeout(this.timer);
     this.rename.cancel();this.object_context=undefined;this.by_object?.clear();this.file_by_uri?.clear();
     this.build_watcher?.dispose();
     this.listeners.splice(0).forEach(item=>item.dispose());this.cache.clear();this.locations?.clear();

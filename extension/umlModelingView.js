@@ -76,6 +76,13 @@ function modeling_html(webview,vscode,extension_uri,t) {
   <link rel="stylesheet" href="${asset('umlModelingForm.css')}"></head><body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>${symbols()}</defs></svg>
   <main><div class="page-heading"><h1>${title}</h1><button type="button" id="open-model" disabled>${icon('folder')}${t('打开已有图…','Open diagram…')}</button></div>
+  <section class="card source-models" aria-labelledby="source-model-title">
+    <div><h2 id="source-model-title">${t('从应用源码生成','Generate from application source')}</h2>
+      <p>${t('查看函数执行路径，以及任务、回调和同步对象之间的通信。','Explore function paths and communication between tasks, callbacks and synchronization objects.')}</p></div>
+    <div class="options">
+      <button type="button" id="source-activity" disabled>${icon('activity')}${t('函数活动图','Function activity diagram')}</button>
+      <button type="button" id="source-communication" disabled>${icon('communication')}${t('应用通信图','Application communication diagram')}</button>
+    </div></section>
   ${catalog(t)}${destination(t)}</main>
   <script nonce="${nonce}" src="${asset('umlModelingForm.js')}"></script></body></html>`;
 }

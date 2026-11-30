@@ -48,6 +48,10 @@ Choose **Play firmware example** and switch to **Pipeline**. Follow `sensor → 
 
 ## Follow an existing application in the native editor
 
+Open **Programming Studio → UML design diagrams** and choose **Function activity** or **Application communication**. Both views also open directly from **UML modeling → Generate from application source**. The activity diagram follows the selected function through decisions, loops, early returns and jumps. The communication diagram covers the application and its connected dependencies. Follow a task entry, callback or queue operation to its source. Messages represent static relationships. Observe actual scheduling in the debugger.
+
+Choose **Save as PlantUML…** to create an editable design. The studio follows subsequent source edits while the saved file retains your manual changes. Open that file in the current workspace and use **Return to function activity** or **Return to application communication** above the first line to revisit the latest analysis. A saved activity identifies its original function by source file, name and signature.
+
 Programming Studio opens on **Project panorama → Application design**. Choose **Analyze application** in the top toolbar to read the current target's compilation database, sources and includes again. The call graph, object trace and concurrency views update from the same analysis. Further source edits update the index incrementally. When there is no matching compilation database, the status explains that the scope is inferred from the application directory.
 
 Open **Project panorama → Application design**. The default canvas, **Control flow and relationships**, focuses on the current function or the application entry. Follow the true and false arms of `if (value)` to their statements and common successor. Loops show their bodies and return paths, including an empty `while (1);`. A dashed `goto` edge leads to the named label in the same function. Statements unreachable from the entry are marked on the canvas.

@@ -8,6 +8,7 @@ const {resolveDirectory}=require('./fileDialogs');
 const {supports_source}=require('./sourceDocument');
 const {isApplication}=require('./applicationCatalog');
 const {uri_key}=require('./sourceHeaderDiscovery');
+const {export_source_uml,origin_function}=require('./studioSourceUml');
 
 function configured_application(api,folder,target,context) {
   const key=folder.uri.toString(),selection=target.selection;
@@ -33,7 +34,7 @@ function panel_html(api,web,root) {
   const nonce=randomBytes(20).toString('hex');
   const asset=name=>web.asWebviewUri(api.Uri.joinPath(root,'threadStudio',name));
   const scripts=['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList',
-    'studioToolbar','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_panorama_modules','project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','project_studio'];
+    'studioToolbar','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_panorama_modules','project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'];
   const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram'];
   const lang=api.env.language.startsWith('zh')?'zh-CN':'en';
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
@@ -53,6 +54,8 @@ class studio_application_panel {
     const send=async data=>{
       if (this.disposed) return;
       await panel.webview.postMessage(data);
+      if (data.type==='projectFlow' && data.status==='ready' && this.ready && this.requested_uml && data.revision===this.flow.serial)
+        await this.open_source_uml(this.requested_uml.kind,this.requested_uml.origin);
       if (data.type==='projectFlow' && data.status==='ready' && this.ready && this.track_prepared && data.revision===this.flow.serial)
         await this.send_track();
     };
@@ -87,6 +90,7 @@ class studio_application_panel {
       await this.panel.webview.postMessage({type:'openProjectStudio',application:this.panel.title,
         uri:this.application.toString(),trusted:this.api.workspace.isTrusted});
       this.ready=true;
+      if (this.requested_uml) await this.open_source_uml(this.requested_uml.kind,this.requested_uml.origin);
       if (this.track_location) await this.track(this.track_location);
       this.debug?.refresh();return;
     }
@@ -103,6 +107,18 @@ class studio_application_panel {
     if (action==='projectFlow' && (op==='reveal' || op==='definition')) return this.flow.reveal(message);
     if (action==='debug' && this.api.workspace.isTrusted) return this.debug?.handle(message);
     if (action!=='projectStudio') return;
+    if (op==='exportSourceUml') {
+      if (this.exporting_uml) return;
+      this.exporting_uml=true;
+      let result;
+      try {
+        const file=await export_source_uml(this.api,this.application,this.flow,message);
+        result={ok:true,message:file?this.api.workspace.asRelativePath(file,false):''};
+      } catch (error) {result={ok:false,message:error.message};}
+      finally {this.exporting_uml=false;}
+      if (!this.disposed) await this.panel.webview.postMessage({type:'sourceUmlExportResult',kind:message.kind,...result});
+      return;
+    }
     if (op==='back' || op==='forward') return this.api.commands.executeCommand(op==='back'?'workbench.action.navigateBack':'workbench.action.navigateForward');
     if (op==='newDesign') return this.new_design();
     if (op==='analysis' || op==='umlModeling') {
@@ -117,6 +133,24 @@ class studio_application_panel {
       await this.api.commands.executeCommand('workbench.action.moveEditorToNewWindow');
       if (this.sources.document) await this.sources.reveal_document(this.sources.document);
     }
+  }
+
+  async open_source_uml(kind,origin) {
+    if (!this.ready) {this.requested_uml={kind,origin};return;}
+    const message={type:'openSourceUml',kind};
+    if (origin?.kind==='activity') {
+      if (!this.flow.indexed_model || this.flow.serial!==this.flow.revision) {
+        this.requested_uml={kind,origin};return;
+      }
+      message.id=origin_function(this.flow,origin);message.revision=this.flow.revision;
+      if (message.id===undefined) {
+        this.requested_uml=undefined;
+        await this.panel.webview.postMessage({notice:this.api.env.language.startsWith('zh')?'当前源码中无法唯一定位原函数。':'The original function could not be uniquely identified in the current source.'});
+        return;
+      }
+    }
+    this.requested_uml=undefined;
+    await this.panel.webview.postMessage(message);
   }
 
   async track(location) {

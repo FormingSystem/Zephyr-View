@@ -4,7 +4,7 @@
 
 Select **Zephyr View** in the VS Code Activity Bar to configure the application, then open **Programming Studio**. Use **Call graph** to inspect callers and callees. Use **Concurrency** to select a queue, semaphore or mutex. Select a call site’s line number to open the source in the native editor on the right. To create a visual program, choose **New program design…**.
 
-When the debugger pauses, open **Call stack** in the toolbar. Select a thread and a frame to locate its source line for this run. **UML classes** shows value members, pointer associations, inheritance and declarations in headers, and exports to PlantUML. **UML modeling…** offers 14 templates and a UMLet canvas for drag-and-drop editing. [Studio guide and 1080p walkthrough](guides/visual-program.en.md)
+When the debugger pauses, open **Call stack** in the toolbar. Select a thread and a frame to locate its source line for this run. **UML design diagrams** generates function activity and application communication diagrams with source navigation and PlantUML export. **UML classes** shows value members, pointer associations, inheritance and header declarations. **UML modeling…** also offers 14 templates and a UMLet canvas. [Studio guide and 1080p walkthrough](guides/visual-program.en.md)
 
 For your first build, open [Getting started](GETTING_STARTED.en.md). The same guide is available offline under **User guide** in the Zephyr View sidebar, with animations and a Command Palette action to copy the examples.
 

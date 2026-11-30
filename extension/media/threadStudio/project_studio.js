@@ -181,8 +181,15 @@
   const graph_tab=button(t('函数调用图','Call graph'),()=>select('function'));
   const object_tab=button(t('对象跟踪','Object trace'),()=>select('object'));
   const concurrency_tab=button(t('并发分析','Concurrency'),()=>select('concurrency'));
+  const uml_tab=button(t('UML 设计图','UML design diagrams'),()=>select('uml'));
+  const uml=ZephyrSourceUmlView.mount({t,overview,history:navigation,locate:locate_uml,
+    activate:kind=>{uml.set_kind(kind);select('uml');},onKind:()=>select('uml'),
+    save:fields=>send('projectStudio',{op:'exportSourceUml',...fields})});
+  overview.root.append(uml.root);
+  overview.needsControl=()=>scope==='uml' && uml.kind==='activity';
+  overview.functions?.addEventListener('change',()=>{if (scope==='uml') uml.sync();});
   const file_tab=button(t('当前文件','Current file'),()=>select('file'));
-  const tabs=el('nav','project-views',panorama_tab,graph_tab,object_tab,concurrency_tab,file_tab);tabs.setAttribute('aria-label',t('源码分析','Source analysis'));
+  const tabs=el('nav','project-views',panorama_tab,graph_tab,object_tab,concurrency_tab,uml_tab,file_tab);tabs.setAttribute('aria-label',t('源码分析','Source analysis'));
   const file_title=el('strong'),file_status=el('small','project-status');
   const open_file=icon('link-external',t('在原生编辑器中打开当前文件','Open current file in native editor'),()=>reveal(cursor?.uri===file?.uri?cursor.line:1));
   const back=button(t('返回调用点','Back to call site'),()=>source('backDefinition'));
@@ -246,15 +253,47 @@
     preferredLevel='relations';showPath=false;select('project');
     if (remember && panorama.data) panorama.bookmark();
   }
+  function locate_uml(kind,item) {
+    if (!overview.model) return;
+    uml.canvas().bookmark();
+    panorama.set_scope('application',false);
+    if (kind==='activity') {
+      const fn=overview.by_id.get(item.row.id);
+      if (!fn) return;
+      open_path(fn,false);
+      if (!overview.inline) show_function(fn,'flow');
+      const control=overview.control;
+      if (!control.data) return;
+      control.select(item.row.step,true);
+      if (item.from!==undefined) {
+        const pair=control.layout.pairs.get(JSON.stringify([item.from,item.to,'flow',item.label || '']));
+        if (pair) control.selectEdge(pair);
+      }
+      return;
+    }
+    open_relations(false);
+    if (item.key!==undefined) {panorama.select(item.key,true);return;}
+    panorama.select(item.from,true,false);
+    // Conditional paths may insert guards or per-call nodes between the original endpoints.
+    // Match the exact evidence site and relation kind after this local graph is expanded.
+    for (const pair of panorama.layout.pairs.values()) {
+      if (pair.kind!==item.kind) continue;
+      const matches=pair.links.some(link=>item.row.id!==undefined?link.row.id===item.row.id:
+        link.row.trackKey===item.row.trackKey && link.row.useIndex===item.row.useIndex && link.to===item.to);
+      if (matches) {panorama.center(pair.to);panorama.selectEdge(pair);return;}
+    }
+  }
   function select(next) {
-    scope=['concurrency','file','function','object'].includes(next)?next:'project';
-    overview.root.hidden=scope!=='project' && scope!=='function';
-    for (const [id,tab,pane] of [['project',panorama_tab,design],['function',graph_tab,overview.graph.root],['object',object_tab,trace.root],['concurrency',concurrency_tab,concurrency.root],['file',file_tab,file_pane]]) {
+    scope=['concurrency','file','function','object','uml'].includes(next)?next:'project';
+    overview.root.hidden=!['project','function','uml'].includes(scope);
+    overview.root.classList.toggle('uml-whole-app',scope==='uml' && uml.kind==='communication');
+    for (const [id,tab,pane] of [['project',panorama_tab,design],['function',graph_tab,overview.graph.root],['object',object_tab,trace.root],['concurrency',concurrency_tab,concurrency.root],['file',file_tab,file_pane],['uml',uml_tab,uml.root]]) {
       tab.setAttribute('aria-pressed',String(scope===id));pane.hidden=scope!==id;
     }
     render_level();
     if (scope==='project' && !overview.inline && panorama.needsCenter && panorama.selected!==undefined) panorama.center(panorama.selected);
     if (scope==='object') trace.show();
+    if (scope==='uml') uml.sync();
     host.setState({...host.getState(),scope});
   }
   function root_fields() {return file && {uri:file.uri,version:file.current,graphRevision:file.graphRevision};}
@@ -338,6 +377,15 @@
       if (!started) {started=true;source('enter');overview.refresh();}
       break;
     case 'debugState': debug.update(message);break;
+    case 'openSourceUml':
+      if (message.id!==undefined) {
+        if (message.revision!==overview.model?.revision || !overview.by_id.has(message.id)) {
+          notice.textContent=t('工程索引已更新，请重新打开此函数的 UML 图。','The project index changed. Reopen the UML diagram for this function.');break;
+        }
+        overview.choose(message.id);
+      }
+      uml.set_kind(message.kind);select('uml');break;
+    case 'sourceUmlExportResult': uml.result(message);break;
     case 'projectAnalysisState': analysis_state(message);break;
     case 'projectFlow':
       notice.textContent='';
@@ -346,10 +394,11 @@
         overview.status.hidden=false;
       }
       overview.update(message);concurrency.update(message);panorama.update(message);update_levels();trace.update(message);
+      uml.sync();
       break;
     case 'trackAtLocation': select('object');trace.at_location(message);break;
     case 'projectObjectRename': trace.result(message);break;
-    case 'projectControlFlow': overview.receive_control(message);break;
+    case 'projectControlFlow': overview.receive_control(message);uml.sync();break;
     case 'projectChoices': picker.page(message);break;
     case 'projectPathResult': picker.result(message);break;
     case 'projectSource': set_file(message);break;
@@ -357,6 +406,7 @@
     case 'projectDefinitions': show_definitions(message);break;
     case 'projectLocation':
       cursor=message;overview.focus_file(message.uri,message.line,message.column);
+      if (scope==='uml' && uml.kind==='activity') uml.sync();
       if (!overview.inline) panorama.focus_file(message.uri,message.line,message.column);
       concurrency.focus_file?.(message.uri,message.line,message.column);follow_outline();
       if (file && scope==='file') relations.follow_line(message.line,message.uri,file.uri,message.column);

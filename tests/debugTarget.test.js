@@ -28,6 +28,7 @@ const vscode = {
   Uri:{file:uri, parse:uri, joinPath:(base,...parts)=>uri(path.join(base.fsPath,...parts))},
   FileType:{File:1,Directory:2}, l10n:{t:(text,...args)=>text.replace(/\{(\d+)\}/g,(_,index)=>args[index])},
   commands:{registerCommand:(id,run)=>commands.set(id,run),executeCommand:async()=>{}},
+  languages:{registerCodeLensProvider:ignore},
   window:{onDidChangeActiveTextEditor:editorChanged.event,registerTreeDataProvider:ignore,registerCustomEditorProvider:ignore},
   debug:{onDidChangeActiveDebugSession:sessionChanged.event,onDidStartDebugSession:sessionStarted.event,onDidTerminateDebugSession:ignore,
     startDebugging:(folder,name)=>launches.push([folder.name,name])},

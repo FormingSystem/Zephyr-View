@@ -86,7 +86,7 @@
   function set_busy(value) {
     busy=value;
     form.setAttribute('aria-busy',String(value));
-    for (const button of [by_id('open-model'),by_id('browse-folder')]) button.disabled=value || !selected;
+    for (const button of [by_id('open-model'),by_id('browse-folder'),by_id('source-activity'),by_id('source-communication')]) button.disabled=value || !selected;
     update_create();
   }
 
@@ -114,6 +114,8 @@
   });
   by_id('browse-folder').onclick=()=>request({action:'browseFolder',folder:folder.value});
   by_id('open-model').onclick=()=>request({action:'open',folder:folder.value});
+  for (const kind of ['activity','communication'])
+    by_id('source-'+kind).onclick=()=>request({action:'analyzeSource',kind});
   catalog.addEventListener('change',event=>{
     const item=templates.find(entry=>entry.id===event.target.value);
     if (item) {show_selected(item,selected);save_draft();}

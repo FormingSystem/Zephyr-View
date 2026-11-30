@@ -91,7 +91,7 @@ function exercise(graph) {
 }
 
 test('the project flow and current file share a native editor and a scoped file picker',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama','project_concurrency','project_object_trace','project_studio'],
+  exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['project_studio','sourceRelations','project_panorama','project_diagram','project_object_trace'],body:`<main id="project-studio"></main><script>
     const messages=[];let state={};
     function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>state,setState:s=>state=s};}

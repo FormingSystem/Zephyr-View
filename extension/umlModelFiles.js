@@ -122,4 +122,4 @@ async function create_diagram(vscode,base,form,t) {
   return uri;
 }
 
-module.exports={browse_folder,open_existing,create_diagram,folder_text};
+module.exports={browse_folder,open_existing,create_diagram,folder_text,write_new,open_diagram};

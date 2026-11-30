@@ -50,6 +50,15 @@
 .project-definitions:not(:empty) {display:grid;gap:.45em;justify-items:start;margin:.4rem .7rem .6rem;}
 .project-definitions .zv-symbol-list {width:100%;}
 .project-file-pane .zv-source-relations {min-width:0;}
+.uml-whole-app :is(.flow-tools,.flow-search-state) {display:none;}
+.source-uml {min-width:0;}
+.source-uml .source-uml-tools {margin-bottom:.5em;}
+.source-uml-tools button:last-child {margin-inline-start:auto;color:var(--vscode-textLink-foreground,LinkText);}
+.source-uml .uml-error {color:var(--vscode-errorForeground);}
+.uml-activity .pan-node:is(.start,.end) .pan-tag {font-size:0;width:12px;height:12px;border-radius:100%;background:currentColor;color:var(--diagram-text);}
+.uml-activity .pan-node.end .pan-tag {outline:1px solid currentColor;outline-offset:2px;}
+.uml-activity .pan-node.step {border-radius:10px;}
+.uml-communication .has-selection .diagram-edge:not(.related):not([aria-pressed=true]):not(:hover):not(:focus) .diagram-branch-label {visibility:hidden;}
 .project-outline h2 {font-size:1em;margin:.5rem 0;}
 .project-outline ul {list-style:none;margin:0;padding:0;}
 .project-outline button {

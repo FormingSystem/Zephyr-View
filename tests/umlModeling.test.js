@@ -61,6 +61,20 @@ test('both UML entry routes reveal the same form with unfiltered clickable templ
   panel.dispose();h.show();assert.equal(h.panels.length,3);
 });
 
+test('UML source actions use the form workspace and refuse unavailable or invalid analysis',async()=>{
+  const h=fixture();h.show(h.folder);
+  const panel=h.panels[0];
+  await panel.receive({action:'analyzeSource',kind:'activity'});
+  await panel.receive({action:'analyzeSource',kind:'communication'});
+  assert.deepEqual(h.calls,['activity','communication'].map(sourceUml=>['zephyrWorkbench.openProgrammingStudio',h.folder,{sourceUml}]));
+  await panel.receive({action:'analyzeSource',kind:'invented'});
+  assert.equal(panel.messages.at(-1).ok,false);
+  h.workspace.isTrusted=false;
+  await panel.receive({action:'analyzeSource',kind:'activity'});
+  assert.match(panel.messages.at(-1).message,/Trust/);
+  assert.equal(h.calls.length,2);
+});
+
 test('canceling the native open dialog leaves the form available for another action',async()=>{
   const h=fixture();h.show();
   let dialogs=0;

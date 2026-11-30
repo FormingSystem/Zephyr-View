@@ -54,7 +54,7 @@ class modeling_panels {
         await view.postMessage(form_context(folder,t));
         return deliver();
       }
-      if (busy || !['browseFolder','open','create'].includes(message?.action)) return;
+      if (busy || !['browseFolder','open','create','analyzeSource'].includes(message?.action)) return;
       busy=true;
       try {
         pending=await this.perform(folder,message);
@@ -69,6 +69,13 @@ class modeling_panels {
 
   async perform(folder,message) {
     const {vscode,t}=this;
+    if (message.action==='analyzeSource') {
+      if (!folder) throw Error(t('请先打开 Zephyr 应用工作区。','Open a Zephyr application workspace first.'));
+      if (!vscode.workspace.isTrusted) throw Error(t('请信任工作区后分析源码。','Trust the workspace to analyze source.'));
+      if (!['activity','communication'].includes(message.kind)) throw Error(t('请选择活动图或通信图。','Choose an activity or communication diagram.'));
+      await vscode.commands.executeCommand('zephyrWorkbench.openProgrammingStudio',folder,{sourceUml:message.kind});
+      return {type:'result',ok:true,message:''};
+    }
     if (message.action==='browseFolder') {
       const chosen=await browse_folder(vscode,folder,message.folder,t);
       if (chosen) return {type:'folder',value:folder_text(chosen)};

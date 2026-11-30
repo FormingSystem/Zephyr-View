@@ -17,7 +17,7 @@ function exercise(context) {
   const last=()=>window.messages.at(-1);
   try {
     check(last().action==='ready','ready handshake');
-    for (const action of ['open-model','browse-folder','create-model']) {
+    for (const action of ['open-model','browse-folder','create-model','source-activity','source-communication']) {
       check(id(action).disabled,'action disabled before context: '+action);
       id(action).click();
     }
@@ -27,6 +27,12 @@ function exercise(context) {
       check(!id(action).disabled,'action available after context: '+action);
     check(document.querySelectorAll('.choice:not([hidden])').length===15,'fourteen templates and the canvas are visible');
     check(id('uml-name').value==='saved.puml' && id('uml-folder').value==='saved diagrams','restore saved fields');
+    for (const kind of ['activity','communication']) {
+      id('source-'+kind).click();
+      check(last().action==='analyzeSource' && last().kind===kind,'open selected source UML from the form');
+      deliver({type:'result',ok:true,message:''});
+      check(id('uml-name').value==='saved.puml' && id('uml-folder').value==='saved diagrams','preserve manual design draft');
+    }
     check(document.querySelector('.choice:not([hidden]) svg use').getBoundingClientRect().width>0,'notation icons visible');
     check(document.documentElement.scrollWidth<=innerWidth,'no horizontal page overflow');
     input('uml-search','timing');

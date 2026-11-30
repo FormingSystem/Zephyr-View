@@ -10,7 +10,7 @@ const {parseArgs}=require('node:util');
 
 const {values}=parseArgs({options:{
   zephyr:{type:'string'},output:{type:'string'},ref:{type:'string',default:'HEAD'},
-  extension:{type:'string',default:path.resolve(__dirname,'../../extension')}
+  extension:{type:'string',default:path.resolve(__dirname,'../../extension')},baseline:{type:'string'},uml:{type:'boolean'}
 }});
 assert.ok(values.zephyr && values.output,'Pass --zephyr <checkout> and --output <report.json>');
 const product=name=>require(path.resolve(values.extension,name));
@@ -22,6 +22,7 @@ const {build_project_flow}=product('studio_project_flow');
 const {source_suffixes}=product('sourceDocument');
 product('media/threadStudio/project_panorama_model');
 product('media/threadStudio/project_panorama_layout');
+const uml=values.uml && product('media/threadStudio/source_uml_model');
 
 const strata=['basic','kernel','drivers','sensor','synchronization','philosophers','data_structures',
   'cpp','bluetooth','subsys/smf','subsys/zbus','subsys/rtio','subsys/pm','subsys/task_wdt'];
@@ -46,18 +47,46 @@ function corpus(revision) {
     const dir=posix.dirname(file);
     if (/\/(?:sample|tests|testcase)\.yaml$/.test(file) && blobs.has(dir+'/CMakeLists.txt')) samples.set(dir,[]);
   }
-  const used=new Set();
+  const used=new Set(),sourcePaths=new Map();
   for (const [file,id] of blobs) {
     if (!source_suffixes.includes(posix.extname(file).slice(1).toLowerCase())) continue;
+    sourcePaths.set(file,id);
     let dir=posix.dirname(file);
     while (!samples.has(dir) && dir!=='.') dir=posix.dirname(dir);
     if (dir==='.') continue;
     samples.get(dir).push({path:file,id});used.add(id);
   }
-  const input=[...used].join('\n')+'\n',data=git(['cat-file','--batch'],input);
+  // Some board variants keep all their source in a sibling directory. Read their explicit
+  // target_sources lists, including FILE(GLOB var ../sibling/*.c) in sensor variants.
+  const external=[...samples].filter(([,files])=>!files.length).map(([name])=>name);
+  const manifests=readBlobs(new Set(external.map(name=>blobs.get(name+'/CMakeLists.txt'))));
+  for (const name of external) {
+    const cmake=manifests.get(blobs.get(name+'/CMakeLists.txt')).replace(/#[^\n]*/g,'');
+    const declared=new Set();
+    for (const target of cmake.matchAll(/\btarget_sources\s*\(\s*app\s+PRIVATE\s+([^)]*)\)/gi)) {
+      for (const arg of target[1].trim().split(/\s+/)) {
+        const literal=posix.normalize(posix.join(name,arg));
+        if (sourcePaths.has(literal)) declared.add(literal);
+        for (const glob of cmake.matchAll(/\bfile\s*\(\s*GLOB\s+(\w+)\s+([^\s()]+)\/\*\.c\s*\)/gi)) {
+          if (arg!=='${'+glob[1]+'}') continue;
+          const dir=posix.normalize(posix.join(name,glob[2]));
+          for (const file of sourcePaths.keys()) if (posix.dirname(file)===dir && file.endsWith('.c')) declared.add(file);
+        }
+      }
+    }
+    for (const file of declared) {
+      const id=sourcePaths.get(file);samples.get(name).push({path:file,id});used.add(id);
+    }
+  }
+  return {samples,sources:readBlobs(used)};
+}
+
+function readBlobs(ids) {
+  if (!ids.size) return new Map();
+  const input=[...ids].join('\n')+'\n',data=git(['cat-file','--batch'],input);
   let offset=0;
   const sources=new Map();
-  for (const id of used) {
+  for (const id of ids) {
     const eol=data.indexOf(10,offset);
     const [actual,type,size]=data.toString('ascii',offset,eol).split(' ');
     assert.equal(actual,id);
@@ -67,7 +96,7 @@ function corpus(revision) {
     sources.set(id,data.toString('utf8',start,end));
     offset=end+1;
   }
-  return {samples,sources};
+  return sources;
 }
 
 class SourceUri {
@@ -109,6 +138,7 @@ function inspectFlow(fn,definition,text,stats) {
     }
   }
   stats.flows++;
+  stats.available.push([fn.path,fn.line,fn.column,fn.name]);
   return graph;
 }
 
@@ -175,6 +205,17 @@ function analyze(name,rows,sources,stats) {
   const model=build_project_flow(files,undefined,()=>true);
   const full=ZephyrPanoramaModel(model,translate,new Set(model.trackedObjects.map(o=>o.key)));
   const app=ZephyrPanoramaModel.application(full,()=>true);
+  if (uml) {
+    const communication=uml.communication(model,translate);
+    // Repeated call sites in the panorama may add a second edge to the definition.
+    // Each original interaction must still produce its own UML message.
+    assert.equal(communication.edges.length,app.edges.filter(e=>e.kind!=='definition').length);
+    for (const edge of communication.edges) assert.ok(communication.nodes.has(edge.from) && communication.nodes.has(edge.to));
+    if (communication.nodes.size) {
+      assert.match(uml.plantuml(communication),/^@startuml\n[\s\S]*\n@enduml\n$/);
+      stats.umlCommunication=1;
+    }
+  }
   const data=ZephyrPanoramaModel.conditional_paths(app,translate);
   for (const e of data.edges) assert.ok(data.nodes.has(e.from) && data.nodes.has(e.to),'Dangling panorama edge');
   const main=model.functions.find(f=>f.name==='main') || model.functions[0];
@@ -189,6 +230,13 @@ function analyze(name,rows,sources,stats) {
   for (const fn of model.functions) {
     const {row,file}=model.locations.get(fn.id);
     const graph=inspectFlow(fn,row,file.text,stats);
+    if (uml && graph) {
+      const activity=uml.activity(fn,graph,translate);
+      assert.equal(activity.nodes.size,graph.nodes.length);
+      assert.deepEqual(activity.edges.map(e=>[e.from,e.to,e.label,e.role]),graph.edges.map(e=>[e.from,e.to,e.label,e.role]));
+      assert.match(uml.plantuml(activity),/^@startuml\n[\s\S]*\n@enduml\n$/);
+      stats.umlActivities=(stats.umlActivities || 0)+1;
+    }
     if (checks.has(name) && graph) graphs.set(fn.name,graph);
   }
   if (checks.has(name)) {
@@ -202,7 +250,7 @@ const {samples,sources}=corpus(revision);
 const report={revision,version:product('package.json').version,strata,applications:[],failures:[]};
 for (const name of [...samples.keys()].sort()) {
   const rows=samples.get(name);
-  const stats={name,files:rows.length,indexed:0,functions:0,flows:0,controls:{},unavailable:[],fileIssues:[]};
+  const stats={name,sources:rows.map(r=>r.path),files:rows.length,indexed:0,functions:0,flows:0,controls:{},available:[],unavailable:[],fileIssues:[]};
   const start=performance.now();
   try {analyze(name,rows,sources,stats);}
   catch (e) {report.failures.push({name,reason:e.stack});}
@@ -210,10 +258,23 @@ for (const name of [...samples.keys()].sort()) {
   report.applications.push(stats);
 }
 for (const name of checks.keys()) if (!samples.has(name)) report.failures.push({name,reason:'Required source check missing'});
+if (values.baseline) {
+  const previous=JSON.parse(fs.readFileSync(values.baseline,'utf8'));
+  assert.equal(previous.revision,revision,'Baseline must use the same Zephyr revision');
+  assert.deepEqual(previous.applications.map(a=>[a.name,a.sources]),report.applications.map(a=>[a.name,a.sources]),'Corpus inputs changed');
+  for (const [i,app] of report.applications.entries()) {
+    const known=new Set(app.available.map(row=>JSON.stringify(row)));
+    for (const key of previous.applications[i].available) {
+      if (!known.has(JSON.stringify(key))) report.failures.push({name:app.name,reason:'Lost previously available function '+key.join(' ')});
+    }
+    if (app.indexed<previous.applications[i].indexed) report.failures.push({name:app.name,reason:'Fewer source files indexed'});
+  }
+}
 const sum=key=>report.applications.reduce((n,s)=>n+(s[key] || 0),0);
 report.summary={applications:samples.size,withFunctions:report.applications.filter(a=>a.functions>0).length,
-  files:sum('files'),indexed:sum('indexed'),functions:sum('functions'),flows:sum('flows'),sourceChecks:report.applications.filter(s=>s.sourceCheck).length,
+  files:sum('files'),distinctFiles:new Set(report.applications.flatMap(a=>a.sources)).size,indexed:sum('indexed'),functions:sum('functions'),flows:sum('flows'),sourceChecks:report.applications.filter(s=>s.sourceCheck).length,
   panoramaNodes:sum('panoramaNodes'),panoramaEdges:sum('panoramaEdges'),unresolved:sum('unresolved'),failures:report.failures.length};
+if (uml) Object.assign(report.summary,{umlActivities:sum('umlActivities'),umlCommunication:sum('umlCommunication')});
 fs.mkdirSync(path.dirname(values.output),{recursive:true});
 fs.writeFileSync(values.output,JSON.stringify(report,null,2)+'\n');
 console.log(report.version,revision,report.summary);

@@ -146,7 +146,7 @@ globalThis.ZephyrProjectFlow=(()=>{
       this.bookmark();
     }
     request_control() {
-      if (!this.inline && this.mode!=='flow') return;
+      if (!this.inline && this.mode!=='flow' && !this.needsControl?.()) return;
       if (!this.by_id.has(this.selected)) {
         this.control_request=undefined;this.control.clear(this.t('未识别到函数。','No indexed functions.'));return;
       }

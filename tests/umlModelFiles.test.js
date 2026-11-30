@@ -4,6 +4,10 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const path=require('node:path').posix;
 const {create_diagram,open_existing,browse_folder,folder_text}=require('../extension/umlModelFiles');
+const {application_origin,export_source_uml,origin_at,origin_function}=require('../extension/studioSourceUml');
+const {inspect_buffer}=require('../extension/liveSourceGraph');
+const {build_project_flow}=require('../extension/studio_project_flow');
+const {function_flow}=require('../extension/source_control_flow');
 const en=(_zh,text)=>text;
 
 class Uri {
@@ -52,6 +56,73 @@ function fixture() {
   const create=(overrides={},folder=base)=>create_diagram(vscode,folder,{template:'sequence',folder:'',name:'thread map',...overrides},en);
   return {base,files,calls,mkdir,vscode,create};
 }
+
+function source_fixture() {
+  const h=fixture(),{vscode,base}=h,app=Uri.joinPath(base,'apps','pump');
+  const uri=Uri.joinPath(app,'worker.c'),text='void worker(int run) { if (run) { pump(); } }';
+  const graph=inspect_buffer(uri.path,text,{unlimited:true}).graph;
+  const index=build_project_flow([{uri,path:'apps/pump/worker.c',graph,applicationRoot:true}],undefined,()=>true);
+  const flow={folder:{uri:base},application:app,indexed_model:{...index,revision:2},locations:index.locations,serial:2,
+    read_control_flow:async loc=>({graph:function_flow(text,loc.row)})};
+  const dest=Uri.joinPath(app,'design.puml');
+  vscode.env={language:'en'};vscode.workspace.textDocuments=[];
+  vscode.window.showSaveDialog=async()=>dest;
+  const request={kind:'activity',revision:2,id:index.functions[0].id};
+  const save=(overrides={})=>export_source_uml(vscode,app,flow,{...request,...overrides});
+  return {...h,app,dest,flow,save};
+}
+
+test('exported application identity survives different Windows path casing and relocation',()=>{
+  for (const [folder,same,nested] of [
+    ['F:/Projects/queue','f:/projects/queue','f:/projects/queue/samples/msg_queue'],
+    ['G:/New/queue','g:/new/queue','G:/NEW/queue/samples/msg_queue'],
+    ['//server/share/queue','//SERVER/SHARE/queue','//server/SHARE/queue/samples/msg_queue']
+  ]) {
+    assert.deepEqual(application_origin(Uri.file(folder),Uri.file(same)),{workspace:'queue',application:'.'});
+    assert.deepEqual(application_origin(Uri.file(folder),Uri.file(nested)),{workspace:'queue',application:'samples/msg_queue'});
+  }
+});
+
+test('editable UML snapshot records a relative source identity and ignores caller-supplied diagram text',async()=>{
+  for (const kind of ['activity','communication']) {
+    const h=source_fixture();
+    const uri=await h.save({kind,text:'Injected contents'});
+    const text=h.files.get(uri.toString());
+    assert.match(text,/^@startuml/);
+    assert.match(text,/worker/);
+    assert.doesNotMatch(text,/Injected contents/);
+    const doc={uri,lineCount:2,lineAt:i=>({text:text.split('\n')[i]})};
+    const origin=origin_at(doc);
+    assert.deepEqual([origin.kind,origin.workspace,origin.application],[kind,'project','apps/pump']);
+    if (kind==='activity') {
+      assert.deepEqual([origin.file,origin.name],['worker.c','worker']);
+      const fn=h.flow.indexed_model.functions[0],other={...fn,id:99999};
+      assert.equal(origin_function(h.flow,origin),fn.id);
+      h.flow.indexed_model.functions.push(other);
+      h.flow.locations.set(other.id,h.flow.locations.get(fn.id));
+      assert.equal(origin_function(h.flow,origin),undefined,'ambiguous origin must not navigate');
+    }
+    assert.equal(h.vscode.window.activeTextEditor.document.uri,uri);
+    h.files.set(uri.toString(),'hand-edited model');
+    await assert.rejects(h.save({kind}),/already exists/);
+    assert.equal(h.files.get(uri.toString()),'hand-edited model');
+  }
+});
+
+test('UML snapshot export rejects stale revisions, cancellation and dirty destinations without creating a file',async()=>{
+  const h=source_fixture();
+  h.vscode.window.showSaveDialog=async()=>{h.flow.serial++;return h.dest;};
+  await assert.rejects(h.save(),/source index changed/i);
+  h.flow.serial=2;h.vscode.window.showSaveDialog=async()=>undefined;
+  assert.equal(await h.save(),undefined);
+  h.vscode.window.showSaveDialog=async()=>h.dest;
+  h.vscode.workspace.textDocuments.push({isDirty:true,uri:h.dest.with({scheme:'untitled'})});
+  await assert.rejects(h.save(),/unsaved/);
+  h.vscode.workspace.textDocuments=[];
+  h.flow.read_control_flow=async()=>({graph:{issue:'stale'}});
+  await assert.rejects(h.save(),/No diagram/);
+  assert.equal(h.files.size,0);
+});
 
 test('creating from the form writes a fresh template and opens the same file in local preview',async()=>{
   const h=fixture(),uri=await h.create({preview:true});

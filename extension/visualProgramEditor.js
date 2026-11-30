@@ -5,6 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const {ProgramStudioWindow} = require('./programStudioWindow');
 const {selected_application,studio_application_panel}=require('./studio_application_panel');
+const {application_origin,origin_at}=require('./studioSourceUml');
 const {contains_uri}=require('./sourceDocument');
 const {ProgramDebugControls, launchBesideStudio} = require('./programDebugControls');
 const {studio_project_sources} = require('./studioProjectSourceHost');
@@ -131,10 +132,17 @@ class VisualProgramEditor {
 
   show(uri) { return this.studioWindow.show(uri); }
 
-  async openStudio(uri,track) {
+  async openStudio(uri,track,sourceUml,origin) {
     const editor=uri ? window.visibleTextEditors.find(item=>item.document.uri.toString()===uri.toString()) : window.activeTextEditor;
-    const folder=(uri && workspace.getWorkspaceFolder(uri)) || this.target.folder();
+    const uriFolder=uri && workspace.getWorkspaceFolder(uri);
+    if (sourceUml && (!uriFolder || !workspace.isTrusted)) throw Error(say('请先打开并信任此应用的工作区。','Open and trust the workspace for this application first.'));
+    const folder=uriFolder || this.target.folder();
     const application=await selected_application(vscode,folder,this.target,this.context);
+    if (origin) {
+      const selected=application && application_origin(folder.uri,application);
+      if (!selected || selected.workspace!==origin.workspace || selected.application!==origin.application)
+        throw Error(say('请先选择生成此图的 Zephyr 应用。','Select the Zephyr application that generated this diagram.'));
+    }
     if (application) {
       const key=JSON.stringify([folder.uri.toString(),application.toString()]);
       const previous=this.application_panels.get(key);
@@ -142,6 +150,7 @@ class VisualProgramEditor {
       if (previous) {
         await previous.show(focus);
         if (track) await previous.track(track);
+        if (sourceUml) await previous.open_source_uml(sourceUml,origin);
         return;
       }
       const panel=new studio_application_panel(vscode,{folder,application,target:this.target,root:this.root,
@@ -149,12 +158,28 @@ class VisualProgramEditor {
         closed:()=>this.application_panels.delete(key)});
       this.application_panels.set(key,panel);
       if (track) await panel.track(track);
+      if (sourceUml) await panel.open_source_uml(sourceUml,origin);
       return;
     }
+    if (sourceUml) throw Error(say('请先在构建页选择 Zephyr 应用，然后重试。','Select a Zephyr application on the Build page, then retry.'));
     const build=say('选择应用','Select application'),create=say('新建设计','New design');
     const choice=await window.showInformationMessage(say('请先在构建页选择 Zephyr 应用。','Select a Zephyr application in Build.'),build,create);
     if (choice===build) return commands.executeCommand('zephyrWorkbench.show');
     if (choice===create) return this.new_design();
+  }
+
+  async open_uml_origin(uri) {
+    if (!uri?.scheme || !workspace.isTrusted) return;
+    const origin=origin_at(await workspace.openTextDocument(uri));
+    if (!origin) return;
+    const folders=(workspace.workspaceFolders || []).filter(f=>path.posix.basename(f.uri.path)===origin.workspace);
+    const candidates=[];
+    for (const folder of folders) {
+      const app=await selected_application(vscode,folder,this.target,this.context);
+      if (app && application_origin(folder.uri,app).application===origin.application) candidates.push(folder);
+    }
+    if (candidates.length!==1) return window.showWarningMessage(say('请打开并选中生成此图的 Zephyr 应用。','Open and select the Zephyr application that generated this diagram.'));
+    return this.openStudio(candidates[0].uri,undefined,origin.kind,origin);
   }
 
   edit_text_beside(document, graphColumn) {
@@ -408,7 +433,17 @@ function registerVisualProgram(context, target, runtime) {
   context.subscriptions.push(workspace.onDidCloseTextDocument(document=>editor.studioWindow.forget(document.uri)),
     window.registerCustomEditorProvider(viewType,editor,{webviewOptions:{retainContextWhenHidden:true}}),
     commands.registerCommand('zephyrWorkbench.visualProgram',()=>editor.open()),
-    commands.registerCommand('zephyrWorkbench.openProgrammingStudio',uri=>editor.openStudio(uri)),
+    commands.registerCommand('zephyrWorkbench.openProgrammingStudio',(uri,view)=>editor.openStudio(uri,undefined,
+      ['activity','communication'].includes(view?.sourceUml)?view.sourceUml:undefined)),
+    commands.registerCommand('zephyrWorkbench.openSourceUmlOrigin',uri=>editor.open_uml_origin(uri)),
+    vscode.languages.registerCodeLensProvider({pattern:'**/*.{puml,plantuml,PUML,PLANTUML}'},{
+      provideCodeLenses(doc) {
+        const origin=origin_at(doc);
+        if (!origin || !workspace.isTrusted) return [];
+        const title=origin.kind==='activity'?say('返回函数活动图','Return to function activity'):say('返回应用通信图','Return to application communication');
+        return [new vscode.CodeLens(doc.lineAt(0).range,{title,command:'zephyrWorkbench.openSourceUmlOrigin',arguments:[doc.uri]})];
+      }
+    }),
     commands.registerCommand('zephyrWorkbench.trackObject',()=>{
       const current=window.activeTextEditor;
       if (!current || !['c','cpp'].includes(current.document.languageId)) return;

@@ -30,11 +30,11 @@
   "design/review/visual-development-audit.md": "fc7d6c29f2c50a716933f75625305627e2d8b5e1326773c121fa30a586001df7",
   "design/review/workbench-debug.md": "ba82c8588ff2053d32a6fac10bbc35b0e987c74043eec26cb6c70543cd6228e0",
   "extension/GETTING_STARTED.md": "9a8fd3ad3f317a0a375bc9e3b1b7f3f5c7ae55f14db001ad18f199cace953368",
-  "extension/README.md": "760b873be203182bced27b748a9ae12e837a6d10bf33b3379d46bfd907680668",
+  "extension/README.md": "4a4a66ac8c81b1d9a15cad65d584c8ff180da70313f3e379fa08dd8c0a534e5b",
   "extension/guides/cmake-integration.md": "e758b91a3a1c1502606aa471e36b40cbeb65ccd2dcb18c4339679e6988a29cfc",
   "extension/guides/gdb-debugger.md": "073e04f76717c12d7916c6236d868e74f9e59b907c4fb8b921ce8db8834883dc",
   "extension/guides/hardware-port.md": "a5e238306429cdcdf6738848d223d37ff5ae079033054ed1bad83a1d4b120494",
   "extension/guides/threads.md": "f7f17173522fba4bf6c6fa958654691f045135e6f0148402acac28d9dd3ad6f6",
-  "extension/guides/visual-program.md": "33aca71d78335e28777d29b3f34bb96fa5e17ee7a6b1f07ec546723b45206a70",
+  "extension/guides/visual-program.md": "d5730f84fb91cf706bbbf027ed71426ada57f26d6d79d698ebab68e930e6c661",
   "extension/guides/west-workspace.md": "43d50b819eb8f096801cf8a039bbe0bf1055872aa796b43fb3fcb208421572b4"
 }

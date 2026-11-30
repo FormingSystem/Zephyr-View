@@ -568,7 +568,7 @@ test('the application panorama opens and navigates the indexed function path in 
   const model={...flow,type:'projectFlow',status:'ready',mode:'database',revision:1,scanned:2,applicationUri:'vscode-remote://workspace/work/app'};
   await exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations',
     'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_panorama_modules','project_panorama','project_function_graph',
-    'project_flow','project_concurrency','project_object_trace','project_studio'],
+    'project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['project_studio','project_flow','project_panorama','project_diagram'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
     input:{model,graphs},exercise:({model,graphs})=>{
@@ -636,6 +636,51 @@ test('the application panorama opens and navigates the indexed function path in 
       button(q('.pan-path'),'Open function source').click();
       check(messages.at(-1).op==='reveal' && messages.at(-1).id===pending.id,'source remains available for a function without a reliable CFG');
       level('Relationships').click();check(relation.checkVisibility(),'relation evidence remains available after a failed CFG');
+      const umlTab=button(q('.project-views'),'UML design diagrams'),uml=q('.source-uml');
+      umlTab.click();
+      const save=button(uml,'Save as PlantUML…');
+      check(save.disabled && uml.textContent.includes('unresolved preprocessor'),'unavailable CFG has a visible explanation and cannot export');
+      receive({...model,revision:4});deliver(latest());
+      const activity=uml.querySelector('.uml-activity');
+      const branch=activity.querySelector('.diagram-edge[data-arm=no]');
+      check(activity.checkVisibility() && branch && !save.disabled,'UML activity renders actual branching');
+      branch.dispatchEvent(new Event('diagram-pick'));
+      button(activity.querySelector('.pan-inspector'),'Open source').click();
+      const umlJump=messages.at(-1);
+      check(umlJump.op==='flowLocation' && umlJump.id===main.id && umlJump.revision===4 &&
+        graphs[main.id].nodes[umlJump.step].control==='if','UML decision evidence goes to this source condition');
+      button(activity.querySelector('.pan-inspector'),'Locate in project panorama').click();
+      check(canvas().checkVisibility() && falseEdge().getAttribute('aria-pressed')==='true',
+        'UML false-branch navigation selects the corresponding control edge on the project canvas');
+      umlTab.click();
+      save.click();save.click();
+      check(save.disabled && messages.filter(m=>m.op==='exportSourceUml').length===1 &&
+        messages.at(-1).kind==='activity' && messages.at(-1).id===main.id,'export selected function once');
+      receive({type:'sourceUmlExportResult',ok:false,kind:'activity',message:'Save failed'});
+      check(!save.disabled && uml.querySelector('[role=status]').textContent==='Save failed','save failure stays in place and allows retry');
+      button(uml,'Application communication').click();
+      const communication=uml.querySelector('.uml-communication');
+      check(!activity.checkVisibility() && communication.checkVisibility() && !q('.flow-tools').checkVisibility(),
+        'application communication uses the whole application scope');
+      const call=communication.querySelector('.diagram-edge[data-kind=call]');
+      check(call?.querySelector('text')?.textContent==='Calls × 2','communication labels the resolved main-to-emit messages');
+      call.dispatchEvent(new Event('diagram-pick'));
+      const evidence=[...communication.querySelectorAll('.pan-inspector .pan-link')];
+      check(evidence.length===2 && evidence[1].textContent.includes('emit(2)') && evidence[1].textContent.includes('L5:'),
+        'both calls retain independently navigable arguments, lines and columns');
+      button(evidence[1],'Open source').click();check(messages.at(-1).op==='reveal' && messages.at(-1).id===main.calls[1].id,'second message opens its actual call site');
+      button(evidence[1],'Locate in project panorama').click();
+      check(relation.checkVisibility() && relation.querySelector('.pan-edge[aria-pressed=true]') &&
+        relation.querySelector('.pan-inspector .pan-link').textContent.includes('L5:'),'second message locates its own edge in the project panorama');
+      umlTab.click();
+      save.click();check(messages.at(-1).kind==='communication' && !('id' in messages.at(-1)),'communication export has application scope');
+      receive({type:'sourceUmlExportResult',ok:true,kind:'communication',message:''});
+      receive({type:'openSourceUml',kind:'activity',id:emit.id,revision:3});
+      check(communication.checkVisibility(),'stale diagram handles cannot silently select another function');
+      receive({type:'openSourceUml',kind:'activity',id:emit.id,revision:4});deliver(latest());
+      check(activity.checkVisibility() && q('.flow-tools select').value===String(emit.id),'saved UML can return to the matching function');
+      receive({type:'projectFlow',status:'loading'});
+      check(save.disabled && !activity.querySelector('.pan-node'),'old diagram and export clear on index invalidation');
     }});
 });
 

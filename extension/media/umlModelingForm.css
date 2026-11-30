@@ -34,6 +34,8 @@ button:disabled { opacity: .55; cursor: default; }
 .icon { width: 1.12em; height: 1.12em; flex: 0 0 auto; }
 .symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
 .card { border: 1px solid var(--rule); border-radius: 8px; margin-block: .75rem; }
+.source-models { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem 1rem; padding: .8rem 1rem; }
+.source-models p { color: var(--muted); margin-block-start: .22rem; }
 .card > header { padding: .6rem 1rem; border-block-end: 1px solid var(--rule); }
 .search { display: flex; align-items: center; position: relative; min-width: 0; width: min(19rem, 100%); }
 .catalog-search { display: flex; align-items: center; gap: .35rem; max-width: 100%; min-width: 0; }
