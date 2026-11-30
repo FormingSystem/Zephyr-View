@@ -96,3 +96,22 @@ test('missing owner, empty relationships or empty CFG produce only evidenced edg
     if (!body.nodes.size) assert.deepEqual(result.layout.positions.get(keyForRelation(0)),relations.positions.get(0));
   }
 });
+
+test('project relationship outline keeps both call sites below their condition and cross-file definitions separate',()=>{
+  const branch=(id,arm,line)=>({id,name:'worker',direction:'call',targets:[1],uri:'file:///main.c',path:'main.c',line,column:4,
+    guards:[{id:7,label:'if (ready)',kind:'runtime',line:2,column:2,branch:arm}]});
+  const functions=[
+    {id:0,name:'main',uri:'file:///main.c',path:'main.c',line:1,column:4,calls:[branch(12,'false',6),branch(10,'true',3)]},
+    {id:1,name:'worker',uri:'file:///worker.c',path:'worker.c',line:1,column:4,calls:[]}
+  ];
+  const data=ZephyrPanoramaModel.conditional_paths(ZephyrPanoramaModel({functions},t),t);
+  const layout=ZephyrPanoramaLayout(data,true,0,false,true);
+  const at=key=>layout.positions.get(key),condition=at('guard:0:7'),yes=at('site:10'),no=at('site:12');
+  assert.ok(condition.y>=at(0).y+at(0).h);
+  assert.ok(yes.y>=condition.y+condition.h && no.y>=yes.y+yes.h);
+  assert.equal(yes.x-condition.x,20);
+  assert.deepEqual([yes.x,yes.branch,no.branch],[no.x,'true','false']);
+  assert.ok(at(1).x>no.x+no.w);
+  assert.deepEqual([...layout.pairs.values()].filter(p=>p.to===1).map(p=>p.links[0].row.line).sort(),[3,6]);
+  assert.equal(layout.positions.size,data.nodes.size);
+});

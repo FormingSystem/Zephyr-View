@@ -122,6 +122,59 @@ globalThis.ZephyrPanoramaLayout=(()=>{
       box:bounds([x,c1,c2,end],[y,ey])};
   }
 
+  // Keep the project topology between symbols, but put lexical conditions and
+  // individual call sites immediately below their owner in source order.
+  function outline_positions(visible,pairs,main) {
+    const nodes=new Map(visible.map(n=>[n.key,n])),parent=new Map(),children=new Map();
+    for (const pair of pairs.values()) {
+      const node=nodes.get(pair.to);
+      if (!['guard','call','ref'].includes(pair.kind) ||
+          !['guard-runtime','guard-preprocessor','site','library','ref'].includes(node.kind)) continue;
+      parent.set(node.key,pair.from);
+      if (!children.has(pair.from)) children.set(pair.from,[]);
+      children.get(pair.from).push({node,branch:pair.links[0].branch});
+    }
+    const roots=visible.filter(n=>!parent.has(n.key)),owners=new Map(),blocks=new Map();
+    for (const root of roots) {
+      const rows=[],pending=[{node:root,depth:0}];let y=0,width=0;
+      while (pending.length) {
+        const {node,depth,branch}=pending.pop(),hasSites=children.has(node.key);
+        if (owners.has(node.key)) continue;
+        owners.set(node.key,root.key);
+        const x=depth*20,w=depth || hasSites?258:172,h=depth?(node.row.macros?.length?86:66):46;
+        rows.push({key:node.key,x,y,w,h,branch});y+=h+12;width=Math.max(width,x+w);
+        const members=children.get(node.key) || [];
+        members.sort((a,b)=>b.node.row.line-a.node.row.line || b.node.row.column-a.node.row.column);
+        for (const child of members) pending.push({...child,depth:depth+1});
+      }
+      blocks.set(root.key,{rows,w:width,h:y});
+    }
+    const neighbors=new Map(roots.map(n=>[n.key,[]]));
+    for (const {from,to} of pairs.values()) {
+      const a=owners.get(from),b=owners.get(to);
+      if (a!==b) {neighbors.get(a).push([b,1]);neighbors.get(b).push([a,-1]);}
+    }
+    const anchors=relation_positions(roots,neighbors,main);
+    // Expand original ranks to the measured width/height of each block.
+    function offsets(axis,dim,gap,start) {
+      const sizes=new Map(),result=new Map();
+      for (const [key,box] of anchors) sizes.set(box[axis],Math.max(sizes.get(box[axis]) || 0,blocks.get(key)[dim]));
+      let value=start;
+      for (const [rank,size] of [...sizes].sort(([a],[b])=>a-b)) {result.set(rank,value);value+=size+gap;}
+      return result;
+    }
+    const xs=offsets('x','w',76,32),ys=offsets('y','h',35,28),positions=new Map();
+    for (const [key,anchor] of anchors) for (const row of blocks.get(key).rows) {
+      positions.set(row.key,{x:xs.get(anchor.x)+row.x,y:ys.get(anchor.y)+row.y,w:row.w,h:row.h,branch:row.branch,owner:key});
+    }
+    return positions;
+  }
+
+  function outline_wire(a,b) {
+    const x=a.x+9,y=a.y+a.h,tip=b.x,cy=b.y+b.h/2;
+    return {d:'M '+x+' '+y+' V '+cy+' H '+tip,box:bounds([x,tip],[y,cy]),outline:true};
+  }
+
   function bounds(xs,ys) {
     const x=Math.min(...xs)-8,y=Math.min(...ys)-8;
     return {x,y,w:Math.max(...xs)-x+8,h:Math.max(...ys)-y+8};
@@ -152,9 +205,10 @@ globalThis.ZephyrPanoramaLayout=(()=>{
     return {d,captionPoint:{x:labelX,y:first},box:bounds([x,bx,side],[y,ey,first,last])};
   }
 
-  return (data,overlay,main,vertical=false)=>{
+  return (data,overlay,main,vertical=false,outline=false)=>{
     const {visible,adjacent,pairs}=topology(data,overlay || vertical);
-    const positions=vertical?flow_positions(adjacent,main,data.nodes):relation_positions(visible,adjacent,main);
+    const positions=vertical?flow_positions(adjacent,main,data.nodes):
+      outline?outline_positions(visible,pairs,main):relation_positions(visible,adjacent,main);
     let w=0,h=0,left=Infinity;
     for (const box of positions.values()) {
       left=Math.min(left,box.x);w=Math.max(w,box.x+box.w);h=Math.max(h,box.y+box.h);
@@ -171,7 +225,8 @@ globalThis.ZephyrPanoramaLayout=(()=>{
       const spacing=Math.min(vertical?68:9,(vertical?a.w*.72:a.h*.65)/Math.max(1,siblings.length-1));
       const offset=(index-(siblings.length-1)/2)*spacing;
       const lane=vertical && (a.y>=b.y || b.y-a.y>94)?(track++%6)*5:0;
-      Object.assign(pair,vertical?flow_wire(a,b,offset,frame,lane):relation_wire(a,b,offset));
+      const withinOutline=outline && a.owner===b.owner && a.x<b.x && b.y>=a.y+a.h;
+      Object.assign(pair,vertical?flow_wire(a,b,offset,frame,lane):withinOutline?outline_wire(a,b):relation_wire(a,b,offset));
       w=Math.max(w,pair.box.x+pair.box.w);h=Math.max(h,pair.box.y+pair.box.h);
     });
     return {positions,pairs,adjacent,w:w+24,h:h+24};
