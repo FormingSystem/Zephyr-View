@@ -54,19 +54,24 @@ globalThis.ZephyrProjectDiagram=(()=>{
   }
 
   // Use a canvas-local tooltip so hovering does not take focus or move the source editor.
-  function hover(canvas) {
+  function hover(canvas,delay=0) {
     const tip=document.createElement('div');tip.className='diagram-tooltip';tip.hidden=true;tip.setAttribute('role','tooltip');
     canvas.append(tip);
-    let last;
-    function close(){tip.hidden=true;last=undefined;}
+    let last,timer;
+    function close(){clearTimeout(timer);tip.hidden=true;last=undefined;}
     canvas.addEventListener('pointerover',event=>{
       const node=event.target.closest('[data-tip]');
       if (!node || !canvas.contains(node)) {close();return;}
       if (last===node) return;
-      last=node;tip.textContent=node.dataset.tip;tip.hidden=false;
-      const rect=canvas.getBoundingClientRect(),px=event.clientX-rect.left,py=event.clientY-rect.top;
-      tip.style.left=Math.max(4,Math.min(px+12,canvas.clientWidth-tip.offsetWidth-4))+'px';
-      tip.style.top=(py+tip.offsetHeight+18<=canvas.clientHeight?py+14:Math.max(4,py-tip.offsetHeight-10))+'px';
+      close();last=node;
+      const show=()=>{
+        if (!node.isConnected) return;
+        tip.textContent=node.dataset.tip;tip.hidden=false;
+        const rect=canvas.getBoundingClientRect(),px=event.clientX-rect.left,py=event.clientY-rect.top;
+        tip.style.left=Math.max(4,Math.min(px+12,canvas.clientWidth-tip.offsetWidth-4))+'px';
+        tip.style.top=(py+tip.offsetHeight+18<=canvas.clientHeight?py+14:Math.max(4,py-tip.offsetHeight-10))+'px';
+      };
+      if (delay) timer=setTimeout(show,delay);else show();
     });
     for (const event of ['pointerleave','pointerdown','wheel']) canvas.addEventListener(event,close);
     return close;

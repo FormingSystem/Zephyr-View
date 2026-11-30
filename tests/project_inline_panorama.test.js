@@ -11,7 +11,8 @@ function application() {
     'main.c':['int main(int x) {','  if (x) {','    x = helper(1);','  } else {','    x = helper(2);','  }','  return x;','}'],
     'helper.c':['int helper(int n) {','  return leaf(n);','}'],
     'leaf.c':['int leaf(int n) {','  if (n) return helper(n-1);','  int result = 0;',
-      '  if (result < 0) {} else {}','  switch(n) { case 0: return result; }','  return 0;','}']
+      '  if (result < 0) {} else {}','  switch(n) { case 0: return result; }',
+      '  result = transform(result) + transform(n);','  return result;','}','int transform(int x) { return x + 1; }']
   };
   const uri=path=>({scheme:'file',path,toString:()=>'file://'+path,with:({path})=>uri(path)});
   const files=Object.entries(sources).map(([path,lines])=>{
@@ -45,7 +46,6 @@ function exercise({model,graphs}) {
   const at=(fn,line)=>graphs[fn.id].nodes.find(n=>n.line===line && n.kind!=='start' && n.kind!=='end').id;
   const title=row=>row?.querySelector('strong')?.textContent;
   const relationship=name=>within(canvas,'.pan-node.fn').find(n=>title(n)===name);
-  const associated=(name,op)=>within(canvas,'.pan-disclosure').filter(b=>b.textContent.includes(op+' '+name) && !b.textContent.includes('block'));
   const callTool=path=>within(canvas,'.pan-disclosure').find(b=>b.dataset.key===JSON.stringify(path));
   const calls=main.calls.filter(c=>c.name==='helper'),sub=helper.calls.find(c=>c.name==='leaf'),recur=leaf.calls.find(c=>c.name==='helper');
   const first=[calls[0].id],second=[calls[1].id],deep=[...second,sub.id];
@@ -63,29 +63,43 @@ function exercise({model,graphs}) {
   check(parseInt(page.querySelector('.diagram-camera-tools output').textContent)>=76,'starts at a readable scale');
   fit();
   const yes=rows(main,at(main,3))[0],no=rows(main,at(main,5))[0],condition=rows(main,at(main,2))[0],after=rows(main,at(main,7))[0];
-  const left=row=>parseFloat(row.style.left),top=row=>parseFloat(row.style.top);
-  check(yes.querySelector('.pan-arm')?.textContent==='True' && no.querySelector('.pan-arm')?.textContent==='False' &&
-    left(yes)===left(no) && left(yes)-left(condition)===18 && left(after)===left(condition) &&
-    top(condition)<top(yes) && top(yes)<top(no) && top(no)<top(after),'both arms line up inside their decision and return to the parent indent');
+  const center=row=>parseFloat(row.style.left)+parseFloat(row.style.width)/2,top=row=>parseFloat(row.style.top);
+  const armEdge=arm=>canvas.querySelector('.diagram-edge[data-arm="'+arm+'"]');
+  const edgeLabel=arm=>armEdge(arm)?.querySelector('text')?.textContent;
+  check(edgeLabel('yes')==='Yes' && edgeLabel('no')==='No','the outgoing decision arrows explicitly name both outcomes');
+  check(condition.dataset.symbol==='decision' && center(yes)<center(condition) && center(condition)<center(no) &&
+    top(yes)===top(no) && top(condition)<top(yes) && top(no)<top(after) && center(after)===center(condition),
+    'the decision forks into parallel branches and the continuation returns to its centerline');
+  const hasSections=()=>within(canvas,'.pan-section-heading').map(h=>h.textContent).join('|')==='Function flow|Function call relationships';
+  check(hasSections() && !canvas.querySelector('[data-kind="function-body"]'),'control flow and the call tree have independent headings and connections');
   check(callTool(first).title.includes('L3:9') && callTool(second).title.includes('L5:9'),'two source positions offered independently');
+  const disclose=callTool(first);
+  check(disclose.scrollWidth<=disclose.clientWidth && parseFloat(getComputedStyle(disclose).paddingLeft)===0,
+    'the expand triangle fits its actual button with the workbench styles loaded');
   const count=()=>requests().length;
   const entry=fn=>rows(fn,graphs[fn.id].entry);
   click(callTool(first),'first helper');reply(helper);fit();
   check(entry(helper).length===1 && callTool(first).getAttribute('aria-expanded')==='true' && callTool(second).getAttribute('aria-expanded')==='false','expand just the first instance');
   const before=count();click(callTool(second),'second helper');fit();
-  check(count()===before && entry(helper).length===2 && associated('leaf','Expand').length===2,'two independent instances share the parsed helper');
+  check(count()===before && entry(helper).length===2 && [first,second].every(path=>
+    callTool([...path,sub.id])?.getAttribute('aria-label')==='Expand leaf'),'two independent instances share the parsed helper');
   click(callTool(deep),'leaf from the second instance');reply(leaf);fit();
   check(entry(leaf).length===1 && callTool([...first,sub.id]).getAttribute('aria-expanded')==='false','grandchild expanded only beneath the chosen caller');
   check(title(entry(leaf)[0])==='leaf(int n)' && entry(leaf)[0].textContent.includes('leaf.c'),'child boundary shows its own parameters and file');
+  const multi=rows(leaf,at(leaf,6))[0],multiCalls=leaf.calls.filter(site=>site.name==='transform');
+  const multiTools=multiCalls.map(site=>callTool([...deep,site.id]));
+  check(multiTools.length===2 && multiTools.every(tool=>tool?.getAttribute('aria-label')==='Expand transform') &&
+    multi.querySelector('.pan-text').getBoundingClientRect().bottom<=multiTools[0].getBoundingClientRect().top &&
+    multiTools[0].getBoundingClientRect().bottom<=multiTools[1].getBoundingClientRect().top+0.01,
+    'two independently expandable calls in one statement have room below the code');
   const implicit=rows(leaf,at(leaf,2))[0],empty=rows(leaf,at(leaf,4))[0],dispatch=rows(leaf,at(leaf,5))[0];
   check(implicit.textContent.includes('No explicit else') && !condition.textContent.includes('No explicit else') &&
     empty.textContent.includes('Empty true arm') && empty.textContent.includes('Empty else') && dispatch.textContent.includes('No default'),
     'source-level hints distinguish absent, empty, and populated arms without inferring runtime coverage');
   const semanticKey=callTool([...deep,recur.id]).dataset.key;
-  const which=entry(helper).sort((a,b)=>top(a)-top(b));
-  const expected=top(which[1]);
+  const secondHelperX=center(rows(main,at(main,5))[0]);
   const old=count();click(control(semanticKey),'recursive reference');
-  check(count()===old && rows(helper,graphs[helper.id].entry).some(n=>n.getAttribute('aria-pressed')==='true' && top(n)===expected),
+  check(count()===old && entry(helper).some(n=>n.getAttribute('aria-pressed')==='true' && center(n)===secondHelperX),
     'recursion selects the exact existing ancestor without another native request');
   fit();const realRow=rows(leaf,at(leaf,3))[0];
   click(realRow,'leaf return');button('Open source').click();
@@ -101,17 +115,25 @@ function exercise({model,graphs}) {
   check(!canvas.querySelector('.pan-node.fn,.diagram-edge[data-kind="function-body"]') && entry(leaf).length===1,'hide the relationship canvas while keeping the nested body');
   button('Show call relationships').click();fit();
   check(relationship('main') && relationship('helper') && relationship('leaf') && entry(leaf).length===1,'restore related project symbols without closing the inline path');
-  const block=within(canvas,'.pan-disclosure').find(b=>b.textContent.includes('Collapse block') && b.dataset.key.startsWith('block:[[],'));
+  const block=within(canvas,'.pan-disclosure').find(b=>b.getAttribute('aria-expanded')==='true' && b.dataset.key.startsWith('block:[[],'));
   click(block,'root branch fold');fit();
   const folded=within(canvas,'.inline-fold');
-  check(folded.length===2 && folded.map(n=>n.querySelector('.pan-arm')?.textContent).join(',')==='True,False' &&
+  check(folded.length===2 && top(folded[0])===top(folded[1]) && center(folded[0])<center(folded[1]) &&
+    edgeLabel('yes')==='Yes' && edgeLabel('no')==='No' &&
     !callTool(first) && !callTool(second) && rows(main,at(main,7)).length===1,'fold the two arms while keeping the next source statement');
   click(folded[1],'reopen folded else');fit();
   check(callTool(second).getAttribute('aria-expanded')==='true' && entry(leaf).length===1,'reopening the block restores its chosen nested expansion');
   click(relationship('helper'),'project-side helper');reply(helper);fit();
   check(page.querySelector('.pan-caption').textContent==='helper' && entry(main).length===0 && entry(helper).length===1 &&
-    relationship('main') && relationship('leaf') && canvas.querySelector('.diagram-edge[data-kind="function-body"]'),
+    relationship('main') && relationship('leaf') && hasSections() && !canvas.querySelector('.diagram-edge[data-kind="function-body"]'),
     'single click on the project function opens its body with the caller and callee in the same panorama');
+  const leafSite=within(canvas,'.pan-node.site').find(n=>title(n)==='leaf');
+  click(leafSite,'right-side leaf call site');reply(leaf);fit();
+  check(page.querySelector('.pan-caption').textContent==='leaf' && entry(leaf).length===1 && relationship('helper'),
+    'clicking a resolved call occurrence opens its cross-file implementation while the caller remains visible');
+  button('Reading size').click();
+  check(page.querySelector('.diagram-camera-tools output').textContent==='100%' && entry(leaf).length===1,
+    'reading size restores full-scale text and shows the selected function entry');
   check(document.documentElement.scrollWidth<=innerWidth,'project shell contains the canvas on this screen width');
 }
 

@@ -624,7 +624,9 @@ test('the application panorama opens and navigates the indexed function path in 
       deliver(first);check(!canvas().querySelector('.pan-node'),'late prior-revision response cannot replace current path');
       deliver(fresh);
       check(nodes().some(n=>n.dataset.control==='if') && nodes().some(n=>n.dataset.control==='while') &&
-        canvas().querySelector('.diagram-edge[data-kind="function-body"]'),'the multi-file panorama contains the paths and the actual function boundary');
+        nodes().some(n=>n.classList.contains('fn') && n.textContent.includes('main')) &&
+        canvas().querySelector('.diagram-edge[data-kind="call"]') && !canvas().querySelector('.diagram-edge[data-kind="function-body"]'),
+        'the multi-file panorama shows source control flow alongside actual calls; the relationship tree creates no execution edge');
       button(q('.pan-path'),'Locate project function').click();
       button(q('.pan-path'),'Fit graph').click();
       check(canvas().querySelector('.pan-node.fn[aria-pressed="true"]')?.textContent.includes('main') &&

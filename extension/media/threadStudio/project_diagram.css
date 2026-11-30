@@ -60,22 +60,48 @@
 .diagram-canvas .flow-step .pan-text {line-height:1.2;gap:2px;}
 .diagram-canvas .flow-step:not(.decision) .pan-text strong {white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;}
 .diagram-canvas .flow-step.decision {text-align:center;padding:0;--decision-stroke:var(--vscode-charts-blue,var(--diagram-accent));background:var(--decision-stroke);}
-.diagram-canvas .flow-step.decision:is([data-control=while],[data-control=for]) {
+.diagram-canvas .flow-step.decision:not(.standard-node):is([data-control=while],[data-control=for]) {
   --diamond:polygon(0 50%,15px 0,calc(100% - 15px) 0,100% 50%,calc(100% - 15px) 100%,15px 100%);
   --decision-stroke:var(--vscode-symbolIcon-operatorForeground,var(--diagram-accent));padding:0 19px;
 }
-.diagram-canvas .flow-step.decision:is([data-control=preprocessor],[data-control=constexpr]) {
+.diagram-canvas .flow-step.decision:not(.standard-node):is([data-control=preprocessor],[data-control=constexpr]) {
   --diamond:polygon(12px 0,100% 0,calc(100% - 12px) 100%,0 100%);
   --decision-stroke:var(--diagram-irq);padding:0 16px;
 }
-.diagram-canvas .flow-step.decision:is([data-control=while],[data-control=for],[data-control=preprocessor],[data-control=constexpr]) .pan-text {max-width:100%;}
+.diagram-canvas .flow-step.decision:not(.standard-node):is([data-control=while],[data-control=for],[data-control=preprocessor],[data-control=constexpr]) .pan-text {max-width:100%;}
 .diagram-canvas .flow-step.decision:is([aria-pressed=true],:hover,:focus-visible) {background:var(--diagram-accent);}
 .diagram-canvas .flow-step.decision[aria-pressed=true]::before {background:var(--vscode-editor-inactiveSelectionBackground,var(--diagram-paper));}
 .diagram-canvas .flow-step[data-control=label] {border-inline-start:4px double var(--diagram-accent);}
 .diagram-canvas .flow-step[data-control=goto] {border-inline-end:3px dashed var(--vscode-symbolIcon-referenceForeground,var(--diagram-accent));}
-.diagram-canvas .flow-step.loop-body:is(.step,.opaque) {border-inline-start:3px solid var(--vscode-charts-blue,var(--diagram-accent));}
+.diagram-canvas .flow-step.loop-body:not(.standard-node):is(.step,.opaque) {border-inline-start:3px solid var(--vscode-charts-blue,var(--diagram-accent));}
 .diagram-canvas .flow-step:is([data-control=goto],[data-control=label],[data-control=do],[data-control=continue]) .pan-tag {font-size:1.2em;color:var(--diagram-text);}
 .diagram-canvas .flow-step.unreachable {border-style:dashed;color:var(--diagram-muted);}
+.standard-flowchart .pan-node.standard-node {
+  --symbol-line:var(--diagram-muted);
+  --symbol-fill:var(--diagram-paper);
+  display:flex;justify-content:center;text-align:center;color:var(--diagram-text);
+  padding:4px 12px;border:1.5px solid var(--symbol-line);border-radius:0;background:var(--symbol-fill);
+}
+.standard-flowchart .standard-node:is(:hover,:focus-visible,[aria-pressed=true]) {--symbol-line:var(--diagram-accent);--symbol-fill:var(--vscode-editor-inactiveSelectionBackground,var(--diagram-paper));}
+.standard-flowchart .standard-node.one-tool:not(.decision) {padding-inline:29px;}
+.standard-flowchart .standard-node[data-symbol=terminal] {border-radius:999px;}
+.standard-flowchart .standard-node[data-symbol=subroutine] {background:linear-gradient(to right,transparent 7px,var(--symbol-line) 7px 8px,transparent 8px calc(100% - 8px),var(--symbol-line) calc(100% - 8px) calc(100% - 7px),transparent calc(100% - 7px)),var(--symbol-fill);}
+.standard-flowchart .standard-node:is([data-symbol=decision],[data-symbol=io]) {
+  --symbol-shape:polygon(50% 0,100% 50%,50% 100%,0 50%);
+  clip-path:var(--symbol-shape);isolation:isolate;border:0;background:var(--symbol-line);padding:0;outline:0;
+}
+.standard-flowchart .standard-node[data-symbol=io] {--symbol-shape:polygon(16px 0,100% 0,calc(100% - 16px) 100%,0 100%);}
+.standard-flowchart .standard-node:is([data-symbol=decision],[data-symbol=io])::before {
+  content:"";position:absolute;inset:1.6px 4px;clip-path:var(--symbol-shape);background:var(--symbol-fill);z-index:-1;
+}
+.standard-flowchart .standard-node[data-symbol=io]::before {inset:1.5px 2px;}
+.standard-flowchart .standard-node[data-symbol=decision] .pan-text {max-width:64%;}
+.standard-flowchart .standard-node[data-symbol=io] .pan-text {max-width:calc(100% - 42px);}
+.standard-flowchart .standard-node .pan-text strong {font-weight:500;}
+.standard-flowchart .standard-node[data-symbol=decision] strong {white-space:normal;overflow-wrap:anywhere;}
+.standard-flowchart .standard-node:is([data-symbol=terminal],[data-symbol=decision]) strong {font-weight:650;}
+.standard-flowchart .standard-node.unreachable {border-style:dashed;color:var(--diagram-muted);}
+.standard-flowchart .diagram-branch-label {font-size:13px;}
 .diagram-edge[data-kind=flow][data-role=goto] .diagram-ink {stroke-dasharray:7 3;}
 .diagram-edge[data-kind=flow][data-arm=yes] {--stroke:var(--diagram-io);}
 .diagram-edge[data-kind=flow][data-arm=no] {--stroke:var(--diagram-irq);}
