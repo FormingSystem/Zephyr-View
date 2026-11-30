@@ -142,7 +142,26 @@ function inspectFlow(fn,definition,text,stats) {
   return graph;
 }
 
+function check_tree_or_heap_iteration(macro) {
+  return ({graphs,model})=>{
+    const graph=graphs.get('main');
+    const loops=graph.nodes.filter(n=>n.control==='for' && n.header?.startsWith(macro+'('));
+    assert.equal(loops.length,2);
+    assert.notEqual(loops[0].line,loops[1].line);
+    const main=model.functions.find(fn=>fn.name==='main');
+    for (const loop of loops) {
+      const body=graph.nodes.find(n=>n.enclosingLoop===loop.id && n.name.startsWith('printk('));
+      assert.ok(body && graph.edges.some(e=>e.from===body.id && e.to===loop.id && e.role==='back'));
+      assert.ok(graph.edges.some(e=>e.from===loop.id && e.label==='no' && graph.nodes[e.to].line>body.line));
+      assert.ok(main.calls.some(c=>c.name==='printk' && c.line===body.line &&
+        c.guards?.some(g=>g.line===loop.line && g.label===loop.header && g.branch==='body')));
+    }
+  };
+}
+
 const checks=new Map([
+  ['samples/data_structures/rbtree',check_tree_or_heap_iteration('RB_FOR_EACH')],
+  ['samples/data_structures/min-heap',check_tree_or_heap_iteration('MIN_HEAP_FOREACH')],
   ['samples/drivers/gpio/button_interrupt',({model,app})=>{
     const main=model.functions.find(fn=>fn.name==='main');
     const handler=model.functions.find(fn=>fn.name==='button_pressed');

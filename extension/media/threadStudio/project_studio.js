@@ -181,11 +181,17 @@
   const graph_tab=button(t('函数调用图','Call graph'),()=>select('function'));
   const object_tab=button(t('对象跟踪','Object trace'),()=>select('object'));
   const concurrency_tab=button(t('并发分析','Concurrency'),()=>select('concurrency'));
-  const uml_tab=button(t('UML 设计图','UML design diagrams'),()=>select('uml'));
+  const uml_tab=button(t('UML 设计图','UML design diagrams'),()=>{
+    const canvas=overview.inline?overview.control:panorama;
+    const node=scope==='project' && canvas.data?.nodes.get(canvas.selected);
+    const action=node && canvas.umlAction(node);
+    if (action) action[1]();else select('uml');
+  });
   const uml=ZephyrSourceUmlView.mount({t,overview,history:navigation,locate:locate_uml,
     activate:kind=>{uml.set_kind(kind);select('uml');},onKind:()=>select('uml'),
     save:fields=>send('projectStudio',{op:'exportSourceUml',...fields})});
   overview.root.append(uml.root);
+  for (const canvas of [overview.control,panorama]) canvas.umlAction=node=>panorama_uml_action(canvas,node);
   overview.needsControl=()=>scope==='uml' && uml.kind==='activity';
   overview.functions?.addEventListener('change',()=>{if (scope==='uml') uml.sync();});
   const file_tab=button(t('当前文件','Current file'),()=>select('file'));
@@ -252,6 +258,33 @@
     if (remember && overview.inline) overview.bookmark();
     preferredLevel='relations';showPath=false;select('project');
     if (remember && panorama.data) panorama.bookmark();
+  }
+  function panorama_uml_action(canvas,node) {
+    if (scope!=='project' || !overview.model || canvas.modules?.mode==='overview') return;
+    const {row}=node;
+    let target;
+    if (node.kind==='fn' || Number.isInteger(row.step)) {
+      if (overview.by_id.has(row.id)) target={kind:'activity',id:row.id,key:row.step};
+    } else if (['site','ref','library'].includes(node.kind)) {
+      const owner=overview.model.functions.find(fn=>fn.uri===row.uri && fn.line<=row.line && row.line<=fn.end &&
+        fn.calls.some(site=>site.id===row.id));
+      if (owner) target={kind:'activity',id:owner.id,site:row};
+    } else {
+      const key=node.relationKey ?? node.key;
+      if (panorama.appGraph?.nodes.has(key) && ['irq','object','global','task'].includes(node.kind))
+        target={kind:'communication',key};
+    }
+    if (!target) return;
+    const label=target.kind==='activity'?t('打开 UML 活动图','Open UML activity diagram'):t('打开 UML 通信图','Open UML communication diagram');
+    return [label,()=>{
+      canvas.select(node.key,false);
+      const goBack=navigation.returnPoint();
+      const {x,y,scale,fitted}=canvas.camera;
+      uml.open_from_panorama(target,()=>{
+        if (!goBack?.()) return false;
+        Object.assign(canvas.camera,{x,y,scale,fitted});canvas.camera.apply();return true;
+      });
+    }];
   }
   function locate_uml(kind,item) {
     if (!overview.model) return;
@@ -384,7 +417,7 @@
         }
         overview.choose(message.id);
       }
-      uml.set_kind(message.kind);select('uml');break;
+      uml.forget_origin();uml.set_kind(message.kind);select('uml');break;
     case 'sourceUmlExportResult': uml.result(message);break;
     case 'projectAnalysisState': analysis_state(message);break;
     case 'projectFlow':

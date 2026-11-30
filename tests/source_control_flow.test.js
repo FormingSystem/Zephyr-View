@@ -104,7 +104,8 @@ test('Zephyr array and list traversal retain distinct zero-entry, continue and b
 test('iterator-only definitions annotate call guards and preserve the possible empty collection',()=>{
   for (const header of ['ARRAY_FOR_EACH(table, i)','SYS_DLIST_FOR_EACH_NODE_SAFE(&pending, item, tmp)',
     'SYS_SFLIST_ITERATE_FROM_NODE(&queue, item)','STRUCT_SECTION_FOREACH_REVERSE(device, item)',
-    'TYPE_SECTION_FOREACH(struct device, devices, item)']) {
+    'TYPE_SECTION_FOREACH(struct device, devices, item)','RB_FOR_EACH(&tree, node)',
+    'RB_FOR_EACH_CONTAINER(&tree, obj, node)','MIN_HEAP_FOREACH(&heap, elem)']) {
     const source='void run(void) { '+header+' consume(); finish(); }';
     const calls=inspect_buffer('main.c',source).graph.calls;
     const body=calls.find(c=>c.operation==='consume'),finish=calls.find(c=>c.operation==='finish');
@@ -114,6 +115,47 @@ test('iterator-only definitions annotate call guards and preserve the possible e
     has_edge(edges,header,'consume();','yes');has_edge(edges,header,'finish();','no');
     has_edge(edges,'consume();',header,'loop');
   }
+});
+
+test('configuration-selected initializer data stays in one action with the original source range',()=>{
+  const text=['void setup(void) {','  struct cfg options = {','#ifdef CONFIG_FAST',
+    '    .length = ARRAY_SIZE(items),','#else','    .length = 1,','#endif','  };',
+    '  flags = BASE','#ifdef CONFIG_IRQ','    | ENABLE_IRQ','#endif','    ;','  start();','}'].join('\n');
+  const graph=indexed(text,'setup'),[init,flags,start]=graph.nodes.filter(n=>n.kind==='step');
+  assert.match(init.name,/#ifdef CONFIG_FAST[\s\S]*#else/);
+  assert.match(flags.name,/#ifdef CONFIG_IRQ/);
+  assert.deepEqual([init.line,init.endLine,flags.line,flags.endLine,start.name],[2,8,9,13,'start();']);
+  assert.ok(graph.edges.some(e=>e.from===init.id && e.to===flags.id));
+  assert.ok(graph.edges.some(e=>e.from===flags.id && e.to===start.id));
+  for (const entry of ['query_device()','({ jump(); 1; })']) {
+    assert.deepEqual(indexed(text.replace('ARRAY_SIZE(items)',entry),'setup'),{issue:'conditional'});
+  }
+});
+
+test('an unresolved build-selected switch label identifies its exact source position',()=>{
+  const text=['int mode(int v) {',' switch (v) {','#ifdef CONFIG_A','  case 1: return 1;',
+    '#endif','  default: return 0;',' }','}'].join('\n');
+  assert.deepEqual(indexed(text,'mode'),{issue:'conditional',diagnostic:{
+    line:4,column:2,label:'case',directive:'#ifdef CONFIG_A'
+  }});
+});
+
+test('diagnostic navigation verifies the switch label against the indexed file revision',async()=>{
+  let text=['void route(int n) {',' switch (n) {','#if FEATURE',' case 9: return;',
+    '#endif',' default: return;',' }','}'].join('\n');
+  const uri={path:'/app/route.c',scheme:'file',toString:()=>'file:///app/route.c',
+    with:({path})=>({scheme:'file',path})};
+  const digest=createHash('sha256').update(text).digest('hex');
+  const model=build_project_flow([{uri,path:'route.c',digest,graph:inspect_buffer(uri.path,text).graph}]);
+  const opened=[];
+  const host=Object.assign(Object.create(studio_project_flow.prototype),{locations:model.locations,revision:3,
+    api:{workspace:{isTrusted:true,openTextDocument:async()=>({getText:()=>text})}},
+    sources:{catalog:{authorized:async()=>true},reveal_document:(_doc,line,_edit,column)=>opened.push([line,column])}});
+  const req={op:'flowLocation',id:model.functions[0].id,revision:3,step:'diagnostic'};
+  await host.control_flow({...req,line:999,column:999});
+  text='\n'+text;
+  await host.control_flow(req);
+  assert.deepEqual(opened,[[4,1]]);
 });
 
 test('compile-time repetition, local macro overrides and unrelated call syntax do not imply iteration',()=>{

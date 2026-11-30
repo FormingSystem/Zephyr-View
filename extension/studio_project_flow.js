@@ -495,8 +495,8 @@ class studio_project_flow {
     } catch {graph={issue:'unavailable'};}
     if (this.disposed || revision!==this.revision) return;
     if (op==='flowLocation') {
-      const row=graph?.nodes?.[step];
-      if (row && Number.isSafeInteger(step) && this.navigation===latest && this.sources.request===source_request)
+      const row=step==='diagnostic'?graph?.diagnostic:Number.isSafeInteger(step) && graph?.nodes?.[step];
+      if (row && this.navigation===latest && this.sources.request===source_request)
         return this.sources.reveal_document(doc,row.line,false,row.column);
       return;
     }

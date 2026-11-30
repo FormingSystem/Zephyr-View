@@ -558,7 +558,8 @@ test('a statement drills down across files and one Alt+Left restores that exact 
 
 test('the application panorama opens and navigates the indexed function path in place',browser_required,async t=>{
   const {function_flow}=require('../extension/source_control_flow');
-  const app=file('main.c',['int main(int value) {','  if (value) {','    emit(1);','  } else {','    emit(2);','  }','  while (1);','}']);
+  const app=file('main.c',['int main(int value) {','  if (value) {','    emit(1);','  } else {','    emit(2);','  }','  while (1);','}',
+    'K_SEM_DEFINE(ready, 0, 1);']);
   const lib=file('library.c',['void emit(int n) { return; }']);
   app.applicationRoot=true;lib.applicationRoot=false;
   const {locations,...flow}=build_project_flow([app,lib]);
@@ -630,6 +631,51 @@ test('the application panorama opens and navigates the indexed function path in 
         nodes().some(n=>n.classList.contains('fn') && n.textContent.includes('emit')),'locating the project side keeps the callee on the same canvas');
       button(q('.pan-path .pan-selection'),'Open source').click();
       check(messages.at(-1).op==='reveal' && messages.at(-1).id===main.id,'project symbol opens its definition using the project handle');
+      const umlPage=q('.source-uml'),activeUml=()=>umlPage.querySelector('.uml-activity .pan-node[aria-pressed=true]');
+      const returnToOrigin=()=>button(umlPage,'Return to panorama selection');
+      const graphPosition=()=>canvas().querySelector('.pan-scene').style.transform;
+      const callee=nodes().find(n=>n.classList.contains('fn') && n.textContent.includes('emit'));
+      callee.click();const calleePosition=graphPosition(),calleeLabel=callee.getAttribute('aria-label');
+      button(q('.pan-path .pan-selection'),'Open UML activity diagram').click();
+      check(umlPage.checkVisibility() && latest().id===emit.id,'selected callee opens its own activity while the origin CFG belongs to main');
+      deliver(latest());
+      check(umlPage.querySelector('.uml-activity .pan-caption').textContent.includes('emit') && activeUml(),'selected callee activity has its entry selected');
+      alt('ArrowLeft');
+      check(canvas().checkVisibility() && nodes().find(n=>n.getAttribute('aria-pressed')==='true')?.getAttribute('aria-label')===calleeLabel,
+        'Alt+Left returns from UML to the selected callee in the main panorama');
+      alt('ArrowRight');
+      check(umlPage.checkVisibility() && umlPage.querySelector('.uml-activity .pan-caption').textContent.includes('emit'),
+        'Alt+Right opens the same callee activity again');
+      returnToOrigin().click();
+      check(canvas().checkVisibility() && q('.pan-path .pan-caption').textContent==='main' &&
+        nodes().find(n=>n.getAttribute('aria-pressed')==='true')?.getAttribute('aria-label')===calleeLabel &&
+        graphPosition()===calleePosition,'return restores the source function, selected callee and camera');
+      const occurrence=nodes().find(n=>n.classList.contains('step') && n.textContent.includes('emit(2)'));
+      occurrence.click();
+      button(q('.project-views'),'UML design diagrams').click();
+      check(activeUml()?.textContent.includes('emit(2)'),'the visible UML tab follows the exact second call in main');
+      button(activeUml().closest('.project-panorama').querySelector('.pan-selection'),'Open source').click();
+      check(messages.at(-1).op==='flowLocation' && messages.at(-1).id===main.id &&
+        graphs[main.id].nodes[messages.at(-1).step].line===5,'the focused UML step resolves to its actual caller and source line');
+      umlPage.querySelector('.uml-activity .pan-node.decision').click();
+      returnToOrigin().click();
+      check(canvas().checkVisibility() && selected()?.includes('emit(2)'),'return survives inspecting a different UML node');
+      level('Relationships').click();
+      button(relation,'Fit graph').click();
+      const secondSite=[...relation.querySelectorAll('.pan-node.site')].find(n=>n.textContent.includes('emit(2)'));
+      secondSite.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,button:2}));
+      button(q('[role=menu]'),'Open UML activity diagram').click();
+      check(activeUml()?.textContent.includes('emit(2)'),'the call-site context menu opens the owning statement, even without first selecting the site');
+      returnToOrigin().click();
+      check(relation.checkVisibility() && relation.querySelector('.pan-node.site[aria-pressed=true]')?.textContent.includes('emit(2)'),
+        'the relation view restores the second call site');
+      relation.querySelector('.pan-node.object').click();
+      button(relation.querySelector('.pan-selection'),'Open UML communication diagram').click();
+      check(umlPage.querySelector('.uml-communication .pan-node.object[aria-pressed=true]')?.textContent.includes('ready'),
+        'semaphore navigation focuses the corresponding application UML participant');
+      returnToOrigin().click();
+      check(relation.querySelector('.pan-node.object[aria-pressed=true]')?.textContent.includes('ready'),'return restores the semaphore selection');
+      level('Control flow and relationships').click();
       receive({...multi,revision:3});const pending=latest();
       receive({...pending,type:'projectControlFlow',graph:{issue:'conditional'}});
       check(q('.pan-path .pan-caption').textContent.includes('preprocessor'),'unresolved compile conditions are explained');
@@ -637,6 +683,7 @@ test('the application panorama opens and navigates the indexed function path in 
       check(messages.at(-1).op==='reveal' && messages.at(-1).id===pending.id,'source remains available for a function without a reliable CFG');
       level('Relationships').click();check(relation.checkVisibility(),'relation evidence remains available after a failed CFG');
       const umlTab=button(q('.project-views'),'UML design diagrams'),uml=q('.source-uml');
+      [...relation.querySelectorAll('.pan-node.fn')].find(n=>n.textContent.includes('main')).click();
       umlTab.click();
       const save=button(uml,'Save as PlantUML…');
       check(save.disabled && uml.textContent.includes('unresolved preprocessor'),'unavailable CFG has a visible explanation and cannot export');
@@ -678,7 +725,8 @@ test('the application panorama opens and navigates the indexed function path in 
       receive({type:'openSourceUml',kind:'activity',id:emit.id,revision:3});
       check(communication.checkVisibility(),'stale diagram handles cannot silently select another function');
       receive({type:'openSourceUml',kind:'activity',id:emit.id,revision:4});deliver(latest());
-      check(activity.checkVisibility() && q('.flow-tools select').value===String(emit.id),'saved UML can return to the matching function');
+      check(activity.checkVisibility() && q('.flow-tools select').value===String(emit.id) && !returnToOrigin().checkVisibility(),
+        'saved UML can return to the matching function without inheriting an unrelated panorama return point');
       receive({type:'projectFlow',status:'loading'});
       check(save.disabled && !activity.querySelector('.pan-node'),'old diagram and export clear on index invalidation');
     }});

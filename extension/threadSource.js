@@ -4,6 +4,7 @@ const {source_types,skip_decorations} = require('./liveSourceTypes');
 const {source_class_diagram} = require('./sourceClassDiagram');
 const {SourcePreprocessor,header_guard} = require('./sourcePreprocessor');
 const {function_pointers}=require('./source_function_pointers');
+const {shared_braces}=require('./source_shared_brace');
 
 const identifier = /^[A-Za-z_]\w*$/;
 const definitions = new Set(['K_SEM_DEFINE','K_MUTEX_DEFINE','K_MSGQ_DEFINE','K_FIFO_DEFINE','K_LIFO_DEFINE',
@@ -65,7 +66,7 @@ function tokenize_controls(source,firstBranch=false) {
     if (key) directives.push({key,raw:source.slice(start,start+raw.length).trim(),line,column,start,end:start+raw.length,
       active:pp.active!==0,final:pp.stack.at(-1)?.remaining===0});
   });
-  return {...lexical,directives};
+  return {...lexical,tokens:shared_braces(lexical.tokens,directives),directives};
 }
 
 function delimiters(tokens) {
@@ -283,6 +284,9 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage, unlim
     if (tokens[left]?.value!=='(') continue;
     const right = pairs.get(left);
     if (right === undefined) continue;
+    // A Zephyr array declaration can carry an alignment attribute immediately
+    // after its bound. The attribute expression is not a run-time invocation.
+    if (name==='__aligned' && previous===']') {i=right;continue;}
     if (keywords.has(name)) {
       if (['sizeof','typeof','__typeof__','__attribute__','alignof','_Alignof','_Static_assert','static_assert'].includes(name)) i=right;
       continue;

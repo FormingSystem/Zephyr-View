@@ -128,7 +128,16 @@ globalThis.ZephyrProjectDiagram=(()=>{
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !['ArrowLeft','ArrowRight'].includes(e.key)) return;
       e.preventDefault();e.stopPropagation();go(e.key==='ArrowLeft'?-1:1);
     },true);
-    return {visit,go,withoutVisit};
+    // A cross-view return can outlive several selections in the destination diagram.
+    function returnPoint() {
+      const entry=list[index];
+      return entry && (()=>withoutVisit(()=>{
+        if (entry.restore()===false) return false;
+        const at=list.indexOf(entry);if (at>=0) index=at;
+        return true;
+      }));
+    }
+    return {visit,go,withoutVisit,returnPoint};
   }
 
   function camera(port,scene,t,bounds,changed=()=>{}) {

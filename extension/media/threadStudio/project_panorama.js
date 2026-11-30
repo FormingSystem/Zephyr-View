@@ -137,6 +137,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         actions.push([this.t(zh,en),()=>this.details(n.row,mode)]);
       if (Number.isInteger(n.row.step) && this.stepActions) actions.push(...this.stepActions(n.row));
       if (this.locateInProject) actions.push([this.t('在工程全景中定位','Locate in project panorama'),()=>this.locateInProject(n)]);
+      const uml=this.umlAction?.(n);if (uml) actions.push(uml);
       if (this.modules?.mode==='local' && this.modules.index.owner.has(n.key)) actions.push([this.t('展开相邻关系','Explore adjacent relationships'),()=>this.modules.focus(n.key)]);
       if (this.onTrack && (n.row.trackKey || n.row.trackedKey)) actions.push([this.t('跟踪对象','Track object'),()=>this.onTrack(n.row.trackKey || n.row.trackedKey)]);
       return actions;
@@ -533,6 +534,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         button(siteNode(n)?this.t('打开调用点','Open call site'):this.t('打开源码','Open source'),()=>this.source(n)));
       this.info.append(heading);if (n.detail && !n.kind.startsWith('guard-')) this.info.append(el('small','pan-detail',n.detail));
       if (this.locateInProject) heading.append(button(this.t('在工程全景中定位','Locate in project panorama'),()=>this.locateInProject(n)));
+      const uml=this.umlAction?.(n);if (uml) heading.append(button(...uml));
       const badges=D.guard_badges(n.row,this.t);if (badges) this.info.append(badges);
       if (this.modules?.mode==='local' && n.key!==this.modules.anchor && this.modules.index.owner.has(n.key)) heading.append(button(this.t('展开相邻关系','Explore adjacent relationships'),()=>this.modules.focus(n.key)));
       if (this.onTrack && (n.row.trackKey || n.row.trackedKey)) heading.append(button(this.t('跟踪对象','Track object'),()=>this.onTrack(n.row.trackKey || n.row.trackedKey)));

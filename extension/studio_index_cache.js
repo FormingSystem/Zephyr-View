@@ -6,7 +6,7 @@ const path=require('node:path');
 const {createHash,randomUUID}=require('node:crypto');
 
 // Bump when the saved lexical graph or the parser's interpretation of a source file changes.
-const parser_version='7';
+const parser_version='8';
 const sha256=value=>createHash('sha256').update(value).digest('hex');
 const valid_hash=value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
 const local=uri=>uri?.scheme==='file' && !uri.authority && typeof uri.fsPath==='string' && path.isAbsolute(uri.fsPath) &&
