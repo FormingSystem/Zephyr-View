@@ -9,7 +9,7 @@ const {parse_mi, mi_quote, windows_mi_encoding} = require('../extension/debug/mi
 
 // A real pipe peer controls ordering independently of the engine. It deliberately delays
 // the interrupt event; a client treating ^done as proof of halt will disconnect too early.
-function session(mode = '', stopTimeout = 500) {
+function session(mode = '') {
   const seen = [];
   let process_id;
   const peer = `
@@ -48,7 +48,7 @@ function session(mode = '', stopTimeout = 500) {
       reply('^done');
     });
   `;
-  const engine = new GdbSession({stopTimeout, spawnProcess:() => {
+  const engine = new GdbSession({spawnProcess:() => {
     const child = spawn(process.execPath, ['-e',peer,mode], {windowsHide:true, stdio:'pipe'});
     process_id = child.pid;
     return child;
@@ -151,7 +151,8 @@ test('pause in progress and stop share the same target interruption', async t =>
 });
 
 test('an unconfirmed halt reports failure and still reaps the GDB process', async () => {
-  const f = session('never-halt',150);
+  // Use the production deadline for this real child process, including OS termination.
+  const f = session('never-halt');
   await f.engine.start(config);
   const moving = once(f.engine,'running');
   await f.engine.command('-exec-next');
