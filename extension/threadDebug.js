@@ -14,6 +14,8 @@ function emptyRows() {
 const text = value => typeof value === 'string' ? value.slice(0,2048) : '';
 const folderKey = folder => folder?.uri.toString();
 const contains = (rows, id) => rows.some(row => row.id === id);
+const stoppedCommands = new Set(['continue','next','stepIn','stepOut']);
+const isDebugMotion = command => command==='pause' || stoppedCommands.has(command);
 
 class Suspension {
   constructor(session) {
@@ -277,6 +279,29 @@ class ThreadDebug {
     if (error) throw error;
   }
 
+  /** Bind a motion request to the displayed suspension, including while discovering its thread. */
+  async control(folder, command, token, preferredThread) {
+    const record=this.current(folder);
+    const current=()=>record && this.current(folder)===record && record.token===token && !record.stopping;
+    if (!current()) return;
+    if (command==='pause') return this.pause(folder,record.session.id);
+    if (!stoppedCommands.has(command) || record.phase!=='stopped' || record.stepping===token) return;
+    const stopped=id=>Number.isSafeInteger(id) && record.isStopped(id);
+    record.stepping=token;
+    try {
+      const selected=this.debug.activeStackItem;
+      const active=selected?.session?.id===record.session.id ? selected.threadId : undefined;
+      let threadId=[preferredThread,active,record.lastThreadId,...record.stopped].find(stopped);
+      if (threadId===undefined) {
+        const response=await record.session.customRequest('threads',{});
+        if (!current()) return;
+        threadId=response?.threads?.find(thread=>stopped(thread.id))?.id;
+        if (threadId===undefined) throw Error('No stopped thread is available.');
+      }
+      return await record.session.customRequest(command,{threadId});
+    } finally {if (record.stepping===token) record.stepping=undefined;}
+  }
+
   stop(folder,id) {
     const record=this.matching(folder).find(item=>item.session.id===id);
     if (!record || record.stopping) return record?.stopping;
@@ -320,4 +345,4 @@ class ThreadDebug {
   }
 }
 
-module.exports = {ThreadDebug};
+module.exports = {ThreadDebug,isDebugMotion};

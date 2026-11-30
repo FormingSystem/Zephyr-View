@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomBytes } = require('node:crypto');
+const {isDebugMotion}=require('./threadDebug');
 
 const view_id = 'zephyrWorkbench.navigation';
 const project_actions = new Set([
@@ -31,6 +32,13 @@ function target_fields(t) {
     <button type="button" data-action="debug" data-auto="${t('自动调试','Auto debug')}" data-launch="${t('调试','Debug')}"></button>
     <button type="button" data-action="stopDebug" hidden data-stop="${t('停止调试','Stop debugging')}" data-cancel="${t('取消启动','Cancel launch')}"></button>
   </div>
+  <section id="ide-session" hidden aria-labelledby="ide-session-state">
+    <p id="ide-session-state" class="state" role="status" data-running="${t('运行中','Running')}" data-stopped="${t('已暂停','Paused')}" data-stopping="${t('正在停止…','Stopping…')}"></p>
+    <div class="actions" role="group" aria-label="${t('调试控制','Debug controls')}">
+      ${button('pause',t('暂停','Pause'))}${button('continue',t('继续','Continue'))}
+      ${button('next',t('逐过程','Step over'))}${button('stepIn',t('步入','Step into'))}${button('stepOut',t('跳出','Step out'))}
+    </div>
+  </section>
   <p id="ide-state" class="state" role="status"></p>`;
 }
 
@@ -111,6 +119,11 @@ function permitted(message, snapshot) {
   if (message.action === 'debug' && message.id && !snapshot.launches?.some(item => item.id === message.id)) return false;
   if (message.action === 'debug' && snapshot.debugId) return false;
   if (message.action === 'stopDebug') return Boolean(snapshot.debugId && snapshot.debugId===message.id);
+  if (isDebugMotion(message.action)) {
+    const session=snapshot.motion;
+    return Boolean(session && !session.stopping && session.token===message.id &&
+      session.phase===(message.action==='pause' ? 'running' : 'stopped'));
+  }
   return project_actions.has(message.action) && !(snapshot.busy && run_actions.has(message.action));
 }
 

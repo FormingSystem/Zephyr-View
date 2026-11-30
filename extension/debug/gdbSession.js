@@ -179,7 +179,7 @@ class GdbSession extends EventEmitter {
         if (this.motion !== 'stopped') this.qemu_halt();
       }, Math.floor(this.stop_timeout / 2));
     }
-    const confirmed = this.qemu_halt ? halted : Promise.all([request, halted]);
+    const confirmed = this.qemu_halt ? halted : Promise.race([halted, request.then(() => halted)]);
     if (this.qemu_halt) request.catch(error => this.emit('output', 'GDB interrupt: ' + error.message + '\n'));
     this.interrupting = bounded(confirmed, this.stop_timeout, 'Target halt was not confirmed')
       .finally(() => { clearTimeout(fallback); this.off('stopped',on_stop); this.interrupting = undefined; });

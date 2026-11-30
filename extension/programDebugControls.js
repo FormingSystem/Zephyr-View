@@ -1,7 +1,7 @@
 'use strict';
 
 // Control only the adapter associated with the design's workspace and suspension token.
-const stepCommands = new Set(['continue','next','stepIn','stepOut']);
+const {isDebugMotion}=require('./threadDebug');
 const stack_page_size = 32;
 const {StudioDebugInspector}=require('./studio_debug_inspector');
 
@@ -153,11 +153,7 @@ class ProgramDebugControls {
           this.current(token)===record && this.location===location && record.isStopped(thread.id),record.session);
       }
     }
-    if (stepCommands.has(op) && !record.stopping && record.stepping!==token) {
-      record.stepping=token;
-      try {return await record.session.customRequest(op,{threadId:thread.id});}
-      finally {if (record.stepping===token) record.stepping=undefined;}
-    }
+    if (isDebugMotion(op)) return this.runtime.control(this.folder,op,token,thread.id);
   }
 
   dispose() { this.closed=true; this.subscription.dispose(); this.launchSubscription?.dispose(); }

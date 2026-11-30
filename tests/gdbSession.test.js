@@ -33,7 +33,7 @@ function session(mode = '', stopTimeout = 500) {
         return console.log('*running,thread-id="all"');
       }
       if (cmd.startsWith('-exec-interrupt')) {
-        reply('^done');
+        if (mode !== 'halt-without-reply') reply('^done');
         if (mode !== 'never-halt') setTimeout(() => {
           moving = false;
           console.log('*stopped,reason="signal-received",signal-name="SIGINT"');
@@ -160,6 +160,22 @@ test('an unconfirmed halt reports failure and still reaps the GDB process', asyn
   await assert.rejects(f.engine.stop(),/halt was not confirmed/);
   assert.deepEqual(await exited,[1]);
   assert.ok(f.seen.includes('-target-disconnect'));
+  terminated(f);
+});
+
+test('an external target that reports its halt can disconnect even if the interrupt reply is lost', async t => {
+  const f=session('halt-without-reply');
+  t.after(()=>f.engine.stop());
+  await f.engine.start(config);
+  const moving=once(f.engine,'running');
+  await f.engine.command('-exec-next');
+  await moving;
+  const events=[];
+  f.engine.on('stopped',()=>events.push('halted'));
+  f.engine.on('exit',code=>events.push(code));
+  await f.engine.stop();
+  assert.deepEqual(events,['halted',0]);
+  assert.deepEqual(f.seen.slice(-3),['-exec-interrupt --all','-target-disconnect','-gdb-exit']);
   terminated(f);
 });
 

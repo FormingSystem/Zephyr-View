@@ -1,4 +1,5 @@
 'use strict';
+const {isDebugMotion}=require('./threadDebug');
 
 const pages = new Map([
   ['goBuild','build'], ['goWorkspace','workspace'],
@@ -28,6 +29,7 @@ function create_ide_commands(host) {
     if (action === 'chooseBoard') return host.open('build', {pickBoard:true});
     if (action === 'debug') return host.debug(id,displayed_folder);
     if (action === 'stopDebug') return host.stopDebug(id,displayed_folder);
+    if (isDebugMotion(action)) return host.controlDebug(action,id);
     if (action === 'selectLaunch') return host.selectLaunch(id,displayed_folder);
     if (action === 'selectFolder') return host.selectFolder(id);
     if (action === 'openRow') return host.openRow(id,displayed_folder);

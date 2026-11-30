@@ -100,6 +100,26 @@ test('sidebar dispatch resolves actions, folders and file rows only against the 
   host.panel.dispose();
 });
 
+test('motion buttons validate the displayed stop and phase even when a button message is stale', async () => {
+  let motion={token:'session:1',phase:'stopped'};
+  const calls=[];
+  const host=create_host(async()=>({...project(),motion}),(...args)=>calls.push(args));
+  await host.send({action:'ready'});
+  const click=(action,id)=>host.send({action,id,folder:project().folder});
+  await click('next','session:0');
+  await click('pause',motion.token);
+  await click('next',motion.token);
+  motion={token:'session:2',phase:'running'};
+  await host.panel.refresh();
+  await click('stepIn',motion.token);
+  await click('pause',motion.token);
+  motion.stopping=true;
+  await host.panel.refresh();
+  await click('pause',motion.token);
+  assert.deepEqual(calls,[['next','session:1',project().folder],['pause','session:2',project().folder]]);
+  host.panel.dispose();
+});
+
 test('a slow read cannot replace the active folder and a failed read can be retried', async () => {
   let finish_first, calls = 0;
   const host = create_host(async () => {

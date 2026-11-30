@@ -8,7 +8,7 @@ function fixture() {
   let folder = 'workspace-alpha';
   const calls = [];
   const host = {folder:() => folder};
-  for (const op of ['open','openRow','selectFolder','selectLaunch','debug','stopDebug','execute','run']) {
+  for (const op of ['open','openRow','selectFolder','selectLaunch','debug','stopDebug','controlDebug','execute','run']) {
     host[op] = (...args) => calls.push([op,...args]);
   }
   return {host, calls, route:create_ide_commands(host), select:id => {folder = id;}};
@@ -32,7 +32,10 @@ test('changing workspace invalidates buttons from the previous view', () => {
     route(action,'old-id','workspace-alpha');
   }
   route('arbitrary.command','','workspace-beta');
+  route('next','stale:8','workspace-alpha');
   assert.deepEqual(calls,[]);
+  route('next','current:9','workspace-beta');
+  assert.deepEqual(calls,[['controlDebug','next','current:9']]);
 });
 
 test('board selection opens the Build picker and Devicetree opens its own workspace route',()=>{

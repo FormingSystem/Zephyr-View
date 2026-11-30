@@ -61,6 +61,26 @@ test('thread IDs are selectable only after an observed stop in the correct works
   assert.equal(h.state().image,'app.elf');
 });
 
+test('execution controls target the selected stopped thread and discard a lookup after resume',async()=>{
+  const h=createHarness(), a=h.connect(), other=h.connect('other',{uri:'file:///elsewhere'});
+  other.stop({threadId:7});
+  a.stop({allThreadsStopped:true});
+  h.debug.activeStackItem={session:other.session,threadId:7};
+  let release;
+  a.responses.threads=()=>new Promise(resolve=>{release=resolve;});
+  const token=h.state().token;
+  const pending=h.runtime.control(h.folder,'next',token);
+  await h.runtime.control(h.folder,'next',token);
+  a.event('continued',{threadId:3});
+  release({threads:[{id:3}]});
+  await pending;
+  assert.deepEqual(h.requests.map(row=>row[1]),['threads']);
+  a.stop({threadId:4});
+  await h.runtime.control(h.folder,'continue',token);
+  await h.runtime.control(h.folder,'stepIn',h.state().token);
+  assert.deepEqual(h.requests.slice(1),[['sim','stepIn',{threadId:4}]]);
+});
+
 test('explicit scopes and variables reads never trigger lazy children or evaluate expressions',async()=>{
   const h=createHarness(),a=h.connect();
   a.stop({allThreadsStopped:true});

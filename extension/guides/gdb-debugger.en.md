@@ -6,6 +6,8 @@ Select **Start debugging** in Programming Studio. For a supported ARM QEMU targe
 
 ## Stop from a run or step
 
+When reading source, the Zephyr View sidebar shows the current project's debug session. Select **Pause** while the target is running. At a breakpoint, select **Continue**, **Step over**, **Step into** or **Step out** directly in the sidebar. To choose a thread or inspect local variables, open **Call stack** or **Inspect state** in Programming Studio.
+
 Select **Stop Debugging**. The built-in engine interrupts the CPU, waits for GDB to confirm the halt, then disconnects and closes the GDB and emulator processes it started. Stop also works while stepping over a function blocked on a semaphore. You can cancel during startup. Debug output reports an unconfirmed halt. When using an external GDB server, its configuration determines the CPU state after disconnection.
 
 ## Inspect the target

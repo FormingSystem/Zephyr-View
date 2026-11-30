@@ -38,7 +38,20 @@ function exercise() {
     check(button('debug').hidden && !button('stopDebug').hidden && !button('stopDebug').disabled,'stop remains available');
     button('stopDebug').click();
     check(messages.at(-1).action==='stopDebug' && messages.at(-1).id==='session-33','stable debug session ID');
+    const motion={name:'Zephyr ARM',phase:'running',token:'session-33:2'};
+    deliver({...project,debugId:'session-33',motion});
+    check(button('pause').checkVisibility() && !button('next').checkVisibility(),'running target shows pause');
+    button('pause').click();
+    check(messages.at(-1).id===motion.token && messages.at(-1).action==='pause','pause uses the displayed target');
+    deliver({...project,debugId:'session-33',motion:{...motion,phase:'stopped',token:'session-33:3'}});
+    for (const name of ['continue','next','stepIn','stepOut']) {
+      check(button(name).checkVisibility() && !button(name).disabled,'paused target shows '+name);
+      button(name).click();
+      check(messages.at(-1).id==='session-33:3' && messages.at(-1).action===name,'step belongs to current stop');
+    }
+    check(!button('pause').checkVisibility() && element('session-state').textContent.includes('Zephyr ARM'),'session label');
     deliver(project);
+    check(!element('session').checkVisibility(),'session controls disappear after stop');
     check(element('folder').value === project.folder && element('folder').options.length === 2, 'inline workspace list');
     check(element('app').textContent === project.app && element('board').textContent === project.board, 'target and board');
     check(!element('details').open, 'secondary target metadata starts collapsed');

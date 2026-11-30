@@ -85,6 +85,19 @@
     launches_signature = signature;
   }
 
+  function show_session(session) {
+    const section=by_id('session'), label=by_id('session-state');
+    section.hidden=!session;
+    if (!session) return;
+    const phase=session.stopping ? 'stopping' : session.phase;
+    label.textContent=[session.name,label.dataset[phase]].filter(Boolean).join(' · ');
+    for (const button of section.querySelectorAll('button')) {
+      button.hidden=phase!==(button.dataset.action==='pause' ? 'running' : 'stopped');
+      button.disabled=button.hidden;
+      button.dataset.id=session.token;
+    }
+  }
+
   function display(next) {
     snapshot = next;
     by_id('loading').hidden = by_id('error').hidden = true;
@@ -115,6 +128,7 @@
     }
     stop.hidden=!next.debugId;stop.disabled=!next.debugId;stop.dataset.id=next.debugId || '';
     stop.textContent=next.starting ? stop.dataset.cancel : stop.dataset.stop;
+    show_session(next.motion);
     set_rows(next.rows || []);
   }
 
