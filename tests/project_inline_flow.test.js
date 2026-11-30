@@ -82,6 +82,25 @@ test('nested calls point direct and mutual recursion back to the right open inst
   expanded.delete(outer.key);assert.equal(f.render({expanded}).data.nodes.size,f.render().data.nodes.size);
 });
 
+test('one inline action shares a statement row and multiple cross-file calls each get a separate row below the text',()=>{
+  const f=fixture({'main.c':['int main(int x) {',' x = work(1);',' x = work(2) + work(3);',
+    ' x = work(4) + work(5) + work(6);',' return x;','}'],
+    'worker.c':['int work(int x) { return x; }']});
+  const view=f.render(),rows=[...view.data.nodes.values()].filter(n=>n.name.startsWith('x = work'));
+  assert.deepEqual(rows.map(n=>n.inlineCalls.map(c=>c.state)),[['collapsed'],['collapsed','collapsed'],
+    ['collapsed','collapsed','collapsed']]);
+  const base=view.layout.positions.get(rows[0].key).h;
+  assert.equal(base,54);
+  const expanded=f.render({expanded:new Set(rows.flatMap(n=>n.inlineCalls.map(c=>c.key)))});
+  for (const v of [view,expanded]) {
+    for (const n of rows.slice(1)) {
+      const box=v.layout.positions.get(n.key);
+      assert.equal(box.h-n.inlineCalls.length*22,base,'the entire text row must stay above every action');
+    }
+    verify_wires(v);
+  }
+});
+
 test('folded conditions preserve the original edges as evidence, including goto targets, loopbacks and both arms',()=>{
   const f=fixture(),full=f.render(),nodes=[...full.data.nodes.values()];
   const outer=nodes.find(n=>n.control==='if'),loop=nodes.find(n=>n.control==='while');
@@ -126,7 +145,7 @@ test('controller states distinguish missing, in-flight and failed definitions, a
   for (const n of rendered.data.nodes.values()) {
     const box=rendered.layout.positions.get(n.key);
     const actions=n.inlineCalls.filter(c=>c.state!=='unresolved').length+Number(!!n.inlineBlock);
-    assert.ok(box.h>=40+22*Math.max(0,actions-1));
+    assert.ok(box.h>=40+(actions>1?22*actions:0));
   }
   for (const p of rendered.layout.pairs.values()) {
     assert.ok(p.d.startsWith('M ') && p.box.x>=0 && p.box.x+p.box.w<=rendered.layout.w && p.box.y+p.box.h<=rendered.layout.h);

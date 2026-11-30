@@ -149,7 +149,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     const width=terminal?Math.min(292,Math.max(172,56+text.length*7)):
       decision?Math.min(360,Math.max(228,110+text.length*9)):Math.min(328,Math.max(204,54+text.length*7));
     const height=node.inlineFold?40:decision?80:terminal?42:54;
-    return {w:width,h:height+Math.max(0,actions-1)*22};
+    return {w:width,h:height+(actions>1?actions*22:0)};
   }
 
   // Build lexical columns independently from the CFG. Gotos and fallthrough keep
