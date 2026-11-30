@@ -3,6 +3,12 @@
 const studioWindow=new URLSearchParams(location.search).get('view')==='configuration';
 let openingStudioView;
 const demoWorkspace=new ConfigurationWorkspace({
+  selectEditor(kind) {
+    node=kind;
+    demoWorkspace.openPane('inspector');
+    render();
+    $('#canvas-toggle-'+kind)?.focus({preventScroll:true});
+  },
   exitFullscreen(){if(document.fullscreenElement)document.exitFullscreen();},
   toggleWindow() {
     if(document.fullscreenElement)return document.exitFullscreen();
@@ -79,8 +85,8 @@ function deviceEditor(){
     '<label>UART0 · status（开发板示例）<select id="uart-example-status"><option>okay</option><option'+
     (uartValue==='disabled'?' selected':'')+'>disabled</option></select></label>'+b('预览 app.overlay 草稿','fragmentuart'):'';
   return devicetreeSources(model.board,currentExampleDevicetree())+
-    '<details class="overlay-editor"><summary>编辑应用覆盖（可选）</summary>'+fragmentFileActions('device')+
-    demoFilesList('device')+example+'</details>';
+    '<section class="overlay-editor"><h3>应用设备树覆盖</h3>'+fragmentFileActions('device')+
+    demoFilesList('device')+example+'</section>';
 }
 const uartExampleOverlay=value=>'&uart0 {\n\tstatus = "'+value+'";\n};\n';
 function showDevicetreeExample(path){
@@ -109,12 +115,8 @@ function studioPage(){
     b('覆盖工程原配置','save','primary','',!total)+(total?b('放弃修改','discard','plain'):'')+'</div>'+changeList()),
     '<small>'+(total?'有未保存的草稿':'已同步')+'</small>');
   return configurationTreeHeader(model.app,model.board,methodName(),demoWorkspace.controls())+
-    demoWorkspace.layout(diagram,review,panel('配置检查器',wrap('<div class="studio-editor">'+editor+'</div>'),demoWorkspace.fragmentKind(node)));
+    demoWorkspace.layout(diagram,review,wrap('<div class="studio-editor">'+editor+'</div>'),node);
 }
-document.addEventListener('change',event=>{
-  if(event.target.id!=='studio-fragment-kind')return;
-  node=event.target.value;render();$('#studio-fragment-kind')?.focus();
-});
 function stageSymbol(remove){
   const value=remove?'移除显式赋值':$('#newval').value.trim();
   if(!value||(!remove&&symbolTypes[activeSymbol]==='int'&&!/^-?\d+$/.test(value)))return notify('请填写有效的配置值');

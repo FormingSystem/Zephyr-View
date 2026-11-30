@@ -2,7 +2,7 @@
 
 [简体中文](GETTING_STARTED.md) | **English**
 
-Start with a supported board and build one working image. Then add a module, change a configuration option or bring in your own hardware. Examples and animations ship with the extension. In an open project, choose **Project tools → User guide** in the sidebar to return here.
+Start with a supported board and build one working image. Then add a module, change a configuration option or bring in your own hardware. Examples and animations ship with the extension. In an open project, choose **User guide** in the sidebar to return here.
 
 Select **Zephyr View** in the Activity Bar to open the **Build** form. Choose the application, board, build method and toolchain there. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. These pages share one editor tab. In an empty window, select **Open folder…** in the sidebar.
 
@@ -20,7 +20,7 @@ Press `F1` in VS Code and run **Zephyr View: Copy Tutorial Examples…**. Choose
 
 | What you want to do | Where to go | How to check the result |
 | --- | --- | --- |
-| Design a program and trace its messages | Programming Studio → More → New program design…, then File → Play firmware example in the design | Step through sends, receives and function returns. Try **New design → Enums and bit flags** for custom types, or open **Live C source diagram** in a hand-written C file. [Walkthrough and animation](guides/visual-program.en.md) |
+| Design a program and trace its messages | Programming Studio → New program design…, then Play firmware example in the design | Step through sends, receives and function returns. Try **New design → Enums and bit flags** for custom types, or open **Live C source diagram** in a hand-written C file. [Walkthrough and animation](guides/visual-program.en.md) |
 | Build two threads and follow a value | Programming Studio → Concurrency → Open full concurrency report → Program draft, then Source analysis and Paused stack | Follow the queue receive call to `value = 42` in the debugger. [Thread tutorial](guides/threads.en.md) |
 | Initialize, open or repair a west workspace | Workspace → west workspace | The expected workspace root and manifest file appear. [Workspace walkthrough and animation](guides/west-workspace.en.md) |
 | Build with existing sources and an SDK, or choose another compiler | Review tools in Workspace, then select a build method and target compiler on Build | `CMakeCache.txt` shows the actual `CMAKE_C_COMPILER`. [Compiler example and animation](guides/cmake-integration.en.md) |
@@ -61,7 +61,7 @@ Open **Project configuration** and expand **Kconfig**. In a project with the gre
 
 Configure and build again. The generated `zephyr/.config` should contain `CONFIG_ONBOARDING_GREETING=y`. If the symbol is missing, check for the module in `zephyr_modules.txt`, then verify the active application, board and Kconfig dependencies. To explore drivers and peripherals, expand **Devicetree** on the same map, select a node and edit an overlay draft. After saving and configuring, verify it in `zephyr/zephyr.dts`. Zephyr selects the base DTS when you select a board.
 
-Use **Inspector** at the bottom of the canvas to switch between Kconfig and devicetree overlays. **Drafts** shows the changes to the selected file. Drag the upper edge of the panel to resize it, or Tab to the divider and use the Up and Down arrows. Enter restores automatic sizing. Press Esc inside the panel to close it and return to its button. **Configure in new window** lets you move the same map to a second monitor.
+Select **Kconfig** or **Devicetree overlays** at the bottom of the canvas to open the editor. **Drafts** shows the changes to the selected file. Drag the upper edge of the panel to resize it, or Tab to the divider and use the Up and Down arrows. Enter restores automatic sizing. Press Esc inside the panel to close it and return to its button. **Configure in new window** lets you move the same map to a second monitor.
 
 ![Expand a configuration branch, locate a property and edit a draft](media/guide/configuration-map.gif)
 

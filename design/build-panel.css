@@ -113,7 +113,8 @@
 }
 .build-inspection > details > summary:hover {background: var(--sub)}
 .build-inspection > details > summary:focus-visible {outline-offset:-2px}
-.build-inspection > details[data-build-section="flash"] > :is(div,p) {margin-inline:var(--wb-space-inline,1rem)}
+.build-page #build-flash {scroll-margin-block-start:8rem}
+.build-page #build-flash > .body {padding-block:var(--wb-space-block,.65rem)}
 .build-section-body > .target-compiler,.build-section-body > .build-parallel-field:first-child {border-block-start:0}
 .build-section-body > .target-compiler .compiler-caption > strong {display:none}
 .build-section-body > .target-compiler .compiler-caption:not(:has(small)) {display:none}

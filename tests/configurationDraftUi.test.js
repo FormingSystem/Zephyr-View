@@ -21,7 +21,7 @@ function edit_fragment() {
   const reply=data=>window.dispatchEvent(new MessageEvent('message',{data}));
   try {
     studioView.open(target);
-    $('[data-canvas-pane="inspector"]').click();type('CONFIG_ALPHA=n');
+    $('[data-fragment-kind="kconfig"]').click();type('CONFIG_ALPHA=n');
     $('#source-draft').open=true;
     $('#studio-text').focus();$('#studio-text').setSelectionRange(3,7,'backward');
     studioView.open({...target});

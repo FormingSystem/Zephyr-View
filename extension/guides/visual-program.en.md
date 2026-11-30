@@ -2,7 +2,7 @@
 
 [简体中文](visual-program.md) | **English**
 
-Select **Zephyr View** in the Activity Bar, choose an application in **Build**, and open **Programming Studio** in the top bar. The studio opens the project panorama beside the source editor. For the offline exercise below, choose **More → New program design…** and create a blank design, then choose **File → Play firmware example** in that document to load the bundled graph and QEMU recording.
+Select **Zephyr View** in the Activity Bar, choose an application in **Build**, and open **Programming Studio** in the top bar. The studio opens the project panorama beside the source editor. For the offline exercise below, choose **New program design…** and create a blank design, then choose **Play firmware example** in that document to load the bundled graph and QEMU recording.
 
 ![Select program nodes and replay values captured from firmware](media/visual-program.gif)
 
@@ -16,7 +16,7 @@ Select an entry point, thread, function or kernel object in the library on the l
 
 ## Model thread interactions with UML
 
-Open **Tools → UML modeling…** in the studio or expand **Project tools → UML modeling** in the Zephyr View sidebar. In the form, click the sequence template under Interactions, keep its suggested filename, browse for a folder and create the diagram. The folder field also accepts a workspace-relative or absolute path. To narrow the catalog, search for `sequence`. Select preview on creation to show the rendered diagram alongside the file. Rename the participants to match your threads and label the arrows with actual C/C++ calls. Use the form’s open button to resume an existing diagram.
+Open **UML modeling…** in the studio or select **Design and analysis → UML modeling** in the Zephyr View sidebar. In the form, click the sequence template under Interactions, keep its suggested filename, browse for a folder and create the diagram. The folder field also accepts a workspace-relative or absolute path. To narrow the catalog, search for `sequence`. Select preview on creation to show the rendered diagram alongside the file. Rename the participants to match your threads and label the arrows with actual C/C++ calls. Use the form’s open button to resume an existing diagram.
 
 ![Creating and previewing a thread interaction diagram in Programming Studio](media/uml-modeling.gif)
 
@@ -140,7 +140,7 @@ While the target is running or waiting during a step, select **Stop Debugging** 
 
 1. In the native source editor, click the gutter beside an executable line to set a breakpoint. In a trusted workspace, use **Start debugging** in the toolbar. A single project debug configuration starts immediately. If the project has several, select one from **Debug configuration** in the same toolbar first. Without a launch configuration, supported targets use the ELF, GDB and board settings from the current build.
 2. Once stopped at a breakpoint, open **Call stack** in the toolbar. If several sessions are active, pick the **Debug session** first. Use **Stopped thread** to switch between paused threads when more than one is available. Frame `#0` is where the selected thread stopped, followed by its callers. These frames come from the debug adapter for this stop through the Debug Adapter Protocol (DAP).
-3. Select a frame with a source location to inspect its file and line. The studio requests up to 32 frames at a time. Choose **More frames** to inspect a deeper stack. Optimization and debug symbols affect the frames and source locations available. Use **Stepping** to step into, over or out of a call, then compare the new stop.
+3. Select a frame with a source location to inspect its file and line. The studio requests up to 32 frames at a time. Choose **More frames** to inspect a deeper stack. Optimization and debug symbols affect the frames and source locations available. Choose **Step into**, **Step over** or **Step out**, then compare the new stop.
 
 ![The studio shows the stopped thread, numbered stack frames and their source locations](media/studio-call-stack.png)
 

@@ -5,11 +5,15 @@
 #project-studio :is(button,input,select,summary) {font:inherit;}
 #project-studio :focus-visible {outline:2px solid var(--vscode-focusBorder);outline-offset:1px;}
 #project-studio .project-bar {padding:.45rem .7rem;}
-#commands .project-analyze {margin-inline-start:auto;white-space:nowrap;font-weight:600;color:var(--vscode-button-secondaryForeground);background:var(--vscode-button-secondaryBackground);border-color:var(--vscode-button-border,transparent);}
+#commands .project-analyze {white-space:nowrap;font-weight:600;color:var(--vscode-button-secondaryForeground);background:var(--vscode-button-secondaryBackground);border-color:var(--vscode-button-border,transparent);}
 #commands .project-analyze:hover:enabled {background:var(--vscode-button-secondaryHoverBackground);}
-.project-bar .studio-debug {margin-inline-start:0;}
+.project-title-row {display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex:1 0 100%;min-width:0;}
+.project-title-row button {flex:none;}
+@media(min-width:960px) {
+  .project-title-row {flex:1 1 14rem;justify-content:flex-start;max-width:40%;}
+  .project-bar .studio-debug {margin-inline-start:auto;}
+}
 .project-bar h1 {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;font-size:1.05rem;font-weight:600;}
-.project-bar>.studio-menu .studio-menu-list {inset-inline:auto 0;}
 .project-picker,.project-file-pane,#project-studio>.project-feedback {margin:.55rem .7rem;}
 .project-file-tools,.project-file-heading,.project-views {display:flex;align-items:center;gap:.3em;}
 .project-file-tools input,.project-definitions input {

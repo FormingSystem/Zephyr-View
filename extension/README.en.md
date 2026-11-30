@@ -2,11 +2,11 @@
 
 [简体中文](README.md) | **English**
 
-Select **Zephyr View** in the VS Code Activity Bar to configure the application, then open **Programming Studio**. Use **Call graph** to inspect callers and callees. Use **Concurrency** to select a queue, semaphore or mutex. Select a call site’s line number to open the source in the native editor on the right. To create a visual program, choose **More → New program design…**.
+Select **Zephyr View** in the VS Code Activity Bar to configure the application, then open **Programming Studio**. Use **Call graph** to inspect callers and callees. Use **Concurrency** to select a queue, semaphore or mutex. Select a call site’s line number to open the source in the native editor on the right. To create a visual program, choose **New program design…**.
 
 When the debugger pauses, open **Call stack** in the toolbar. Select a thread and a frame to locate its source line for this run. **UML classes** shows value members, pointer associations, inheritance and declarations in headers, and exports to PlantUML. **UML modeling…** offers 14 templates and a UMLet canvas for drag-and-drop editing. [Studio guide and 1080p walkthrough](guides/visual-program.en.md)
 
-For your first build, open [Getting started](GETTING_STARTED.en.md). The same guide is available offline under **Project tools → User guide** in the Zephyr View sidebar, with animations and a Command Palette action to copy the examples.
+For your first build, open [Getting started](GETTING_STARTED.en.md). The same guide is available offline under **User guide** in the Zephyr View sidebar, with animations and a Command Palette action to copy the examples.
 
 Build Zephyr firmware with west or CMake, inspect board targets, manage modules, and edit Kconfig and devicetree in VS Code. You can use local tools, offline SDKs and existing west workspaces.
 
@@ -75,7 +75,7 @@ Use **Choose from list…** to search by filename or path, or **Browse…** to s
 
 **Parallel build jobs.** Auto uses the logical processors available on the build host and respects an existing `CMAKE_BUILD_PARALLEL_LEVEL`. Pick a preset, enter a custom count, or select 1 for a serial build. Run Build again to use the new job count. With 4 jobs the preview shows `--parallel 4` for CMake or `-o=-j4` for west. Select the target chip's CPU separately in **Board and CPU**. [west build parallelism](https://docs.zephyrproject.org/latest/develop/west/build-flash-debug.html#build-parallelism)
 
-**Configure Kconfig**. Open **Project tools → Kconfig** in the sidebar or **Configure Kconfig** on Build. Configure your selected application and board once, then search by symbol or prompt. For example, search for `THREAD_NAME`, choose `CONFIG_THREAD_NAME`, set it to `y` and stage it. Review the diff and destination (such as `prj.conf`), save to the project, and configure again to check the effective value. To explore the native menus and dependencies, open `guiconfig` for a graphical window or `menuconfig` for a terminal. By default those tools save `zephyr/.config` in the build directory. [Zephyr interactive Kconfig interfaces](https://docs.zephyrproject.org/latest/build/kconfig/menuconfig.html)
+**Configure Kconfig**. Open **Project configuration → Kconfig** in the sidebar or **Configure Kconfig** on Build. Configure your selected application and board once, then search by symbol or prompt. For example, search for `THREAD_NAME`, choose `CONFIG_THREAD_NAME`, set it to `y` and stage it. Review the diff and destination (such as `prj.conf`), save to the project, and configure again to check the effective value. To explore the native menus and dependencies, open `guiconfig` for a graphical window or `menuconfig` for a terminal. By default those tools save `zephyr/.config` in the build directory. [Zephyr interactive Kconfig interfaces](https://docs.zephyrproject.org/latest/build/kconfig/menuconfig.html)
 
 **Explore the devicetree.** In **Build**, configure the current application and board. In **Project configuration → Devicetree → Hardware nodes**, expand the root `/`, follow a bus to a peripheral, and expand its properties to see the values in the generated `zephyr.dts`. A node with child devices keeps its own properties in a **Properties** group. Click a branch again to collapse it. Search for `current-speed`, or enter the full node path and property name (`/node/path:property`) to distinguish peripherals that share a name.
 
@@ -91,7 +91,7 @@ Use **Choose from list…** to search by filename or path, or **Browse…** to s
 
 **Find and edit nodes.** Search for a symbol with or without `CONFIG_`, a devicetree path or a property name. Results with the same name show their Kconfig menu or devicetree path. Use the arrow keys to select a result and press Enter to locate its node. After panning, **Locate selected node** brings the selection back to the center. **Fit map to view** shows all expanded branches.
 
-In the main editor, full screen and detached windows, open **Inspector** or **Drafts** along the bottom. Drag the divider to give the active panel more space. **Drafts** shows the changed lines for the selected file. Review them before saving a copy or writing back to that file. Use **Configure in new window** to move the map to a second monitor. The top-right return button brings your drafts back to the original editor group.
+In the main editor, full screen and detached windows, open **Kconfig**, **Devicetree overlays** or **Drafts** along the bottom. Drag the divider to give the active panel more space. **Drafts** shows the changed lines for the selected file. Review them before saving a copy or writing back to that file. Use **Configure in new window** to move the map to a second monitor. The top-right return button brings your drafts back to the original editor group.
 
 [Configuration map walkthrough](media/guide/configuration-map.gif) · [Board selection walkthrough](media/guide/board-picker.gif). Full Kconfig dependency inspection, binding-driven devicetree forms and automatic downloading of all board dependencies remain under review.
 

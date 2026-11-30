@@ -1,5 +1,5 @@
 'use strict';
-const names={build:'构建',workspace:'工作区',graph:'工程配置',modules:'模块'};
+const names={workspace:'工作区',graph:'工程配置',modules:'模块',build:'构建'};
 const initial={app:'hello_world',board:'mps2/an386',method:'west',conf:'y',configured:true,built:false,modules:[
  ['cmsis_6','构建记录 · 示例','1c1840af7a7e757d6e2fec3ddb0e5ce0dfcc93c8','已同步',true],['cmsis','工作区清单','512cc7e895e8491696b61f7ba8066b4a182569b8','未下载',false],['mbedtls','工作区清单','c43f34b93797e81fd0257c30004dcd0ae332ae51','版本不同',false],['lvgl','工作区清单','d1fe35d350a1503db2ec7fd4dfff8e0cc26eea7e','已同步',false]]};
 function route(key){return Object.hasOwn(names,key)?key:'workspace';}
@@ -47,7 +47,7 @@ function render() {
   renderDebugSide();
   document.querySelector('nav').innerHTML=Object.entries(names).map(([key,label])=>
     '<button data-act="page:'+key+'"'+(key===page?' aria-current="page"':'')+'>'+
-    ico(key==='workspace'?'folder':key)+esc(label)+'</button>').join('');
+    ico(({workspace:'folder',graph:'tools'})[key] || key)+esc(label)+'</button>').join('');
   const pages={build:buildPage,graph:studioPage,workspace:workspacePage};
   if (debugSide.source&&!studioWindow) $('#main').innerHTML=debugSource();
   else if (page==='modules') renderModulePage($('#main'));
@@ -99,6 +99,9 @@ function pick(kind,button){
 }
 function go(k){debugSide.source=false;clearTimeout(timer);$('#notice').textContent='';k=route(k);page=k;if(location.hash!=='#'+k)location.hash=k;render();window.scrollTo(0,0)}
 function handle(action,button){const [a,v,x]=action.split(':');
+ if(a==='showFlash'){
+   const panel=$('#build-flash');panel.focus({preventScroll:true});return panel.scrollIntoView({block:'start'});
+ }
  if(a==='flash')return flashPanel.action(v,demoFlashAction);
  if(a==='probe')return demoProbeAction(v,x);
  if(a==='demoFlash')return demoFlashConfirm(v);

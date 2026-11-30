@@ -45,7 +45,7 @@ function demo_build_actions(requirements) {
   const status = counts+' · '+(requirements.build.length ? '构建缺项 ('+requirements.build.length+')' : '可构建');
   const buttons = b('配置','configure',requirements.build.length ? 'primary' : '')+
     b('构建','build',requirements.build.length ? '' : 'primary')+b('配置 Kconfig','node:kconfig','plain')+
-    b('启动调试…','side:start','plain');
+    b('固件烧写','showFlash','plain')+b('启动调试…','side:start','plain');
   return build_action_bar(buttons, status);
 }
 
@@ -68,11 +68,11 @@ function buildPage() {
   const options = build_target_options({...tools,...state,configurationFiles:demo_input_groups()}, demo_compiler.render(tools));
   const workflow = demo_build_actions(requirements)+demo_build_problems(requirements, demo_build_view.target(state).action || 'build');
   const args = demo_argument_drafts.get(exampleAppId()) ?? exampleArguments();
-  const inspections = options+flashPanel.render({flash:demoFlashModel(),flashLoaded:true})+
+  const inspections = options+
     build_argument_form(args, false, demo_argument_drafts.has(exampleAppId()))+
-    exampleBuildVariables(plan)+demo_file_sections()+build_command_preview(demo_invocation(state, plan))+
-    build_disclosure('demo-tools', '工程工具', projectActions());
-  return build_section_layout(model.app, build_target_form(state, routes, workflow), inspections);
+    exampleBuildVariables(plan)+demo_file_sections()+build_command_preview(demo_invocation(state, plan));
+  const operations = flashPanel.render({flash:demoFlashModel(),flashLoaded:true})+projectActions();
+  return build_section_layout(model.app, build_target_form(state, routes, workflow), operations, inspections);
 }
 
 function capture_demo_build() {

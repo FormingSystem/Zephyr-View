@@ -49,6 +49,17 @@ function exerciseBuild() {
     compilerChoices:{scope:'project',options:[],configured:'/sdk/bin/arm-zephyr-eabi-gcc'},
     configurationFiles:{kconfig:{files:['/src/app/prj.conf'], candidates:[], missing:[],source:'automatic'}}};
   try {
+    const destinations=[...document.querySelectorAll('header nav button')];
+    check(destinations.map(b=>b.dataset.page).join(',')==='workspace,configuration,modules,build,threads','workbench destinations');
+    for (const button of destinations) {
+      const r=button.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+      check(r.left>=0 && r.right<=innerWidth && button.contains(hit),'unreachable '+button.textContent);
+      button.click();
+      const expected=button.dataset.page==='threads'?{action:'visualProgram'}:{action:'page',id:button.dataset.page};
+      check(JSON.stringify(commands.at(-1))===JSON.stringify(expected),'routing '+button.textContent);
+    }
+    commands.length=0;
+    target.environmentCacheStatus='current';
     const page = new build_page();
     const refresh = () => {page.capture(); targetPicker?.close(); page.render(get('main'), target);};
     refresh();
@@ -57,7 +68,23 @@ function exerciseBuild() {
     check(!section('compiler').open && section('compiler').querySelector('summary').textContent.includes('arm-zephyr-eabi-gcc'), 'compiler summary');
     check(!section('config-files').open && section('config-files').querySelector('summary').textContent.includes('prj.conf'), 'detected configuration summary');
     check(document.documentElement.scrollWidth <= innerWidth, 'launch choice causes horizontal overflow');
-    build.click();
+    const openFlash=get('[data-act="build-open:flash"]');
+    check(openFlash.checkVisibility() && openFlash.getBoundingClientRect().bottom<innerHeight && !openFlash.closest('details'),'flash workflow is directly visible');
+    check(commands.length===0,'opening the build page accessed hardware or loaded a flash plan');
+    openFlash.click();openFlash.click();
+    check(commands.length===1 && commands[0].action==='flashLoad' && document.activeElement===get('#build-flash'),'opening the flash panel only loads runner metadata once');
+    target.flashLoaded=true;
+    target.flash={id:'current-target',root:'/src/out',order:['app'],west:'west',caps:{pyocd:{device:true}},
+      images:[{name:'app',dir:'/src/out',board:'kit',runners:['pyocd'],defaultRunner:'pyocd',deviceIds:{},files:[{file:'app.elf'}]}]};
+    refresh();
+    const scan=get('[data-act="flash:scan"]'),run=get('[data-act="flash:run"]');
+    check(scan.checkVisibility() && run.checkVisibility() && !run.closest('details') && !run.disabled && commands.length===1,'ready actions are visible and wait for input');
+    scan.click();
+    check(commands.length===2 && commands[1].action==='flashAction' && commands[1].id.op==='scan','explicit probe scan');
+    run.click();
+    check(commands.length===3 && commands[2].id.op==='run' && commands[2].id.id==='current-target','explicit write dispatch targets the selected build');
+    window.scrollTo(0,0);
+    get('[data-act="build-run:build"]').click();
     get('[data-act="build-fix:parallelJobs"]').click();
     const jobs = get('#build-parallel-jobs');
     check(section('options').open && document.activeElement === jobs, 'parallelism remedy stays hidden');
@@ -86,11 +113,14 @@ test('build actions stay visible and remedies reveal the affected control across
     const asset = name => pathToFileURL(path.resolve(__dirname,'../extension/media',name)).href;
     const styles = ['design/workbench.css','design/appearance.css','design/build-panel.css','workbench.css'];
     const scripts = ['design/fuzzy','design/pathDisplay','design/build-context','design/configuration-inputs','design/build-panel',
-      'design/toolchain-controls','flashPanel','buildControls','buildLaunch','build_page'];
+      'design/toolchain-controls','flashPlan','flashPanel','buildControls','buildLaunch','build_page','workbench'];
     const head = styles.map(file => '<link rel="stylesheet" href="'+asset(file)+'">').join('');
     const body = scripts.map(file => '<script src="'+asset(file+'.js')+'"></script>').join('');
+    const template=await fs.readFile(path.resolve(__dirname,'../extension/media/design/index.html'),'utf8');
+    const header=template.match(/<header>[\s\S]*?<\/header>/)[0].replace(/<button id="sidebar-toggle"[\s\S]*?<\/button>/,'');
     await fs.writeFile(path.join(dir,'view.html'),'<!doctype html><html lang="en"><meta charset="utf-8">'+head+
-      '<header><button>Zephyr View</button></header><main id="main" class="native-grid"></main>'+body+
+      header+'<main id="main" class="native-grid"></main>'+
+      '<script>const commands=[],host={postMessage:m=>commands.push(m)},send=(action,id)=>commands.push({action,id});</script>'+body+
       '<script>const studioArgumentDrafts=new Map();let targetPicker;'+exercisePickerRefresh.toString()+';('+exerciseBuild.toString()+')();</script></html>');
     const runner = path.join(dir,'index.html');
     const widths = [360,612,1440];

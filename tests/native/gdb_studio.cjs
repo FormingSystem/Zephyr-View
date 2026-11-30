@@ -44,7 +44,6 @@ async function main() {
     const icon=page.locator('.activitybar [aria-label^="Zephyr" i]').first();
     await icon.waitFor({timeout:60000});await icon.click();
     const sidebar=await findFrame('#ide-tools');
-    if (await sidebar.locator('#ide-tools').getAttribute('open')===null) await sidebar.locator('#ide-tools summary').click();
     await sidebar.locator('[data-action="studio"]').click();
     const studio=await findFrame('#project-studio .studio-debug');
     const start=studio.locator('.studio-debug-start');
@@ -68,13 +67,13 @@ async function main() {
       return {session,frame};
     }
     const first=await startSession();
-    await show();await studio.locator('.studio-debug .studio-menu summary').click();await action('next').click();
+    await show();await action('next').click();
     const step=await waitWire(items=>items.filter(m=>m.session===first.session && m.command==='stackTrace' && m.success)
       .flatMap(m=>m.body.stackFrames).find(f=>f.name==='main' && f.line!==first.frame.line),'Step did not move to a different application source line');
-    await show();await studio.locator('.studio-inspector summary').click();
+    await show();await studio.locator('[data-debug-panel=inspector]').click();
     await waitWire(items=>items.find(m=>m.session===first.session && m.command==='variables' && m.success),'Inspector did not read the live scope');
     if(evidence) {await fs.mkdir(evidence,{recursive:true});await page.screenshot({path:path.join(evidence,'studio-arm-step.png')});}
-    await studio.locator('.studio-inspector summary').click();
+    await studio.locator('[data-debug-panel=inspector]').click();
     const resumeCursor=(await rows()).length;
     await action('continue').click();
     await waitWire(items=>items.slice(resumeCursor).find(m=>m.session===first.session && m.event==='continued'),'Missing continued event');

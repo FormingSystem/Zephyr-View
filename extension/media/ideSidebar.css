@@ -79,7 +79,9 @@ select {
 .state { margin-top: .5em; }
 
 details { border-top: 1px solid var(--rule); }
-details:first-of-type { margin-top: 1em; }
+#ide-tools { margin: .85em 0 .5em; }
+#ide-tools section { border-top: 1px solid var(--rule); padding: .52em 0 .24em; }
+#ide-tools h2 { margin: 0 0 .22em; }
 summary { padding: .5em 0; cursor: pointer; }
 summary:hover { color: var(--vscode-list-hoverForeground, currentColor); background: var(--vscode-list-hoverBackground, transparent); }
 details[open] { padding-bottom: .5em; }
@@ -95,10 +97,10 @@ details[open] { padding-bottom: .5em; }
   white-space: nowrap;
 }
 .file-row .link { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tool { display: block; width: 100%; padding: .22em .4em; color: inherit; }
+.tool { display: flex; align-items: center; gap: .6em; width: 100%; min-height: 2em; padding: .23em .4em; color: inherit; line-height: 1.35; }
+.tool .studio-tool-icon { color: var(--vscode-icon-foreground, currentColor); }
 .tool:hover { color: var(--vscode-list-hoverForeground, inherit); background: var(--vscode-list-hoverBackground, rgba(128,128,128,.15)); }
-nav h3 { margin: .35em 0 .15em; }
-.guide { margin-top: .4em; }
+.guide { margin-top: .5em; }
 #ide-empty p { margin: .35em 0 .75em; }
 #ide-error { margin-top: .5em; overflow-wrap: anywhere; color: var(--vscode-errorForeground, currentColor); }
 

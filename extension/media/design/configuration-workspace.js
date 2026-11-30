@@ -67,11 +67,12 @@ class configuration_divider {
 
 /** Keep graph navigation, the inspector and draft review in one editor viewport. */
 class ConfigurationWorkspace {
-  constructor({toggleWindow, moveWindow, present, exitFullscreen, contextChanged = () => {}}) {
+  constructor({toggleWindow, moveWindow, present, exitFullscreen, selectEditor, contextChanged = () => {}}) {
     this.toggleWindow = toggleWindow;
     this.moveWindow = moveWindow;
     this.present = present;
     this.exitFullscreen = exitFullscreen;
+    this.selectEditor = selectEditor;
     this.contextChanged = contextChanged;
     this.expanded = false;
     this.detached = false;
@@ -105,7 +106,8 @@ class ConfigurationWorkspace {
         'M11 3H3v8m0-8 11 11m0-9h6v15H5v-6');
   }
 
-  layout(map, drafts, inspector) {
+  layout(map, drafts, inspector, kind) {
+    this.kind = kind;
     const toggle = (id, label) => '<button type="button" id="canvas-toggle-'+id+'" data-canvas-pane="'+id+'" aria-controls="canvas-'+id+'" aria-expanded="false">'+
       esc(label)+(id==='drafts'?' <span data-pending-drafts></span>':'')+'</button>';
     const grip = esc(tr('调整下方面板高度','Resize bottom panel'));
@@ -113,17 +115,16 @@ class ConfigurationWorkspace {
     return '<div class="studio-layout"><div class="canvas-diagram">'+map+'</div>'+
       '<div class="canvas-divider" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="'+grip+
       '" title="'+grip+'" aria-valuemin="0" aria-valuemax="65" aria-valuenow="0" hidden></div>'+
-      '<div class="canvas-dock">'+toggle('inspector', tr('配置检查器','Inspector'))+
+      '<div class="canvas-dock">'+this.editorButton('kconfig','Kconfig')+this.editorButton('device',tr('设备树覆盖','Devicetree overlays'))+
       toggle('drafts', tr('配置草稿','Drafts'))+'<button class="canvas-help" type="button" popovertarget="canvas-help" aria-label="'+help+'" title="'+help+'">?</button>'+
       '<div id="canvas-help" popover="auto"></div></div>'+
       '<section id="canvas-drafts" aria-labelledby="canvas-toggle-drafts" hidden>'+drafts+'</section>'+
-      '<section id="canvas-inspector" aria-labelledby="canvas-toggle-inspector" hidden>'+inspector+'</section></div>';
+      '<section id="canvas-inspector" aria-labelledby="canvas-toggle-'+kind+'" hidden>'+inspector+'</section></div>';
   }
 
-  fragmentKind(kind) {
-    const option=(value,label)=>'<option value="'+value+'"'+(value===kind?' selected':'')+'>'+esc(label)+'</option>';
-    return '<select id="studio-fragment-kind" aria-label="'+esc(tr('编辑片段类型','Fragment type'))+'">'+
-      option('kconfig','Kconfig')+option('device',tr('设备树覆盖','Devicetree overlays'))+'</select>';
+  editorButton(kind,label) {
+    return '<button type="button" id="canvas-toggle-'+kind+'" data-canvas-pane="inspector" data-fragment-kind="'+kind+
+      '" aria-controls="canvas-inspector" aria-expanded="false">'+esc(label)+'</button>';
   }
 
   attach(count) {
@@ -170,9 +171,11 @@ class ConfigurationWorkspace {
     for (const button of this.main.querySelectorAll('[data-canvas-action]')) button.hidden = !visible[button.dataset.canvasAction];
     for (const button of this.main.querySelectorAll('[data-canvas-pane]')) {
       const pane = button.dataset.canvasPane;
-      const open = this.pane === pane;
-      button.setAttribute('aria-expanded', String(open));
+      const open = pane === this.pane;
+      button.setAttribute('aria-expanded', String(open && (!button.dataset.fragmentKind || button.dataset.fragmentKind===this.kind)));
       this.main.querySelector('#canvas-'+pane).hidden = !open;
+      if (pane==='inspector' && button.dataset.fragmentKind===this.kind)
+        this.main.querySelector('#canvas-inspector').setAttribute('aria-labelledby', button.id);
     }
     this.divider.show(this.pane);
   }
@@ -180,6 +183,11 @@ class ConfigurationWorkspace {
   handleClick = event => {
     const button = event.target.closest('button');
     if (!button) return;
+    const kind = button.dataset.fragmentKind;
+    if (kind && (this.pane!=='inspector' || kind!==this.kind)) {
+      this.selectEditor(kind);
+      return;
+    }
     if (button.dataset.canvasPane) {
       this.openPane(this.pane === button.dataset.canvasPane ? '' : button.dataset.canvasPane);
       return;
@@ -204,7 +212,8 @@ class ConfigurationWorkspace {
     if (this.pane) {
       const previous = this.pane;
       this.openPane('');
-      this.main.querySelector('[data-canvas-pane="'+previous+'"]').focus({preventScroll:true});
+      const id = previous==='inspector' ? this.kind : previous;
+      this.main.querySelector('#canvas-toggle-'+id).focus({preventScroll:true});
     } else if (this.presentation) {
       this.moveWindow('attach');
     } else if (!this.detached) {

@@ -50,13 +50,15 @@ const flashPanel = (() => {
   function render(state) {
     if (model?.id!==state.flash?.id) {selection={domain:'',runner:'',device:''}; probes=[];}
     model=state.flash;busy=state.busy;
-    return '<details data-build-section="flash"><summary>'+label('固件烧写','Firmware flashing')+'</summary>'+
-      (model ? body(state.busy) : '<p>'+(!state.flashLoaded && state.environmentCacheStatus==='current' && state.trusted ?
-        label('正在读取运行器和固件…','Reading runners and firmware…') :
-        label('配置并构建当前目标后，可在这里选择烧写方式。','Configure and build this target to choose a flash runner.'))+'</p>')+'</details>';
+    const loadable=!state.flashLoaded && state.environmentCacheStatus==='current' && state.trusted;
+    const content=model ? body(state.busy) : loadable ?
+      b(label('读取烧写配置','Load flash configuration'),'flash:load','','',state.busy) :
+      '<p>'+label('配置并构建当前目标后，可在这里选择烧写方式。','Configure and build this target to choose a flash runner.')+'</p>';
+    return '<section class="panel" id="build-flash" tabindex="-1" aria-labelledby="flash-heading">'+
+      '<div class="ph"><h2 id="flash-heading">'+label('固件烧写','Firmware flashing')+'</h2></div><div class="body">'+content+'</div></section>';
   }
   function redraw(root,busy) {
-    const node=root.querySelector('[data-build-section="flash"] .flash-panel');
+    const node=root.querySelector('#build-flash .flash-panel');
     if(node && model) node.outerHTML=body(busy);
   }
   function change(root, field, busy) {

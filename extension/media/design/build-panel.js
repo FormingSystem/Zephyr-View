@@ -219,9 +219,9 @@ function build_command_preview(state) {
   return build_disclosure('commands', tr('命令预览', 'Command preview'), content);
 }
 
-function build_section_layout(app, target, inspections) {
+function build_section_layout(app, target, operations, inspections) {
   return '<div class="build-page" data-build-view><h1>'+esc(app)+'</h1>'+
-    panel(tr('构建目标', 'Build target'), wrap(target))+'<div class="build-inspection">'+inspections+'</div></div>';
+    panel(tr('构建目标', 'Build target'), wrap(target))+operations+'<div class="build-inspection">'+inspections+'</div></div>';
 }
 
 function build_action_bar(buttons, status) {

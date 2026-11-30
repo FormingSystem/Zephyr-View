@@ -83,17 +83,22 @@
   const title=el('h1'), debug=new ZephyrStudioToolbar.DebugControls(t,send);
   const studio_action=op=>send('projectStudio',{op});
   const navigation=ZephyrProjectDiagram.history(window,direction=>studio_action(direction<0?'back':'forward'));
-  const more=ZephyrStudioToolbar.menu(t('更多','More'),[
-    button(t('UML 建模…','UML modeling…'),()=>studio_action('umlModeling')),
-    button(t('新建程序设计…','New program design…'),()=>studio_action('newDesign')),
-    button(t('在独立窗口打开','Open in separate window'),()=>studio_action('separate'))],'tools');
+  function project_action(op,label,symbol) {
+    const control=button(label,()=>studio_action(op));control.prepend(toolIcon(symbol));
+    control.dataset.projectCommand=op;return control;
+  }
+  const designTools=ZephyrStudioToolbar.command_group(t('设计工具','Design tools'),
+    project_action('newDesign',t('新建程序设计…','New program design…'),'add'),
+    project_action('umlModeling',t('UML 建模…','UML modeling…'),'type-hierarchy'));
+  const separate=project_action('separate',t('在独立窗口打开','Open in separate window'),'link-external');
   const analyze=button(t('静态统一解析','Analyze application'),()=>{
     select('project');panorama.set_scope('application',false,true);
     analysis_state({status:'running'});
     send_flow('analyzeApplication');
   },'project-analyze');
   analyze.disabled=true;
-  const header=el('header','project-bar',title,analyze,debug.root,more);header.id='commands';
+  const header=el('header','project-bar',el('div','project-title-row',title,separate),analyze,designTools,debug.root,debug.panels);
+  header.id='commands';
   const analysis_status=el('p','project-feedback analysis-status');analysis_status.setAttribute('role','status');
   let analyzing=false;
   function trust(value) {

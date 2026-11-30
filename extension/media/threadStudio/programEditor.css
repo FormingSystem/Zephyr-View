@@ -7,8 +7,10 @@ body {margin:0;padding:0;display:flex;flex-direction:column;min-height:100dvh;}
 #commands :is(button,summary):hover {background:var(--vscode-toolbar-hoverBackground,#78888822);}
 #commands :focus-visible {outline:2px solid var(--vscode-focusBorder);}
 #commands button:disabled {color:var(--vscode-disabledForeground);cursor:default;}
-.studio-menu{position:relative;}
-.studio-stack-content{position:absolute;inset-block-start:100%;inset-inline-end:.5rem;z-index:6;box-sizing:border-box;width:min(28rem,calc(100% - 1rem));max-height:55dvh;overflow:auto;padding:.65rem;background:var(--vscode-editorWidget-background,var(--vscode-editor-background));border:1px solid var(--vscode-widget-border,var(--vscode-panel-border));border-radius:6px;box-shadow:0 .4rem 1.6rem #0003;}
+.studio-command-group{display:flex;flex-wrap:wrap;align-items:center;max-width:100%;min-width:0;gap:.12rem;padding-inline-end:.42rem;border-inline-end:1px solid var(--vscode-panel-border,#64767955);}
+.studio-command-group button{white-space:nowrap;}
+.studio-debug-panels{flex:1 0 100%;min-width:0;}
+.studio-stack-content{box-sizing:border-box;max-height:min(33dvh,22rem);overflow:auto;padding:.65rem;background:var(--vscode-editorWidget-background,var(--vscode-editor-background));border:1px solid var(--vscode-widget-border,var(--vscode-panel-border));border-radius:4px;}
 .studio-stack-frames{margin:.4rem 0 0;padding:0;list-style:none;}
 .studio-stack-frames li{display:flex;align-items:center;gap:.6em;position:relative;}
 .studio-frame-index{font:inherit;color:var(--vscode-descriptionForeground);width:2.5em;text-align:center;}
@@ -16,13 +18,11 @@ body {margin:0;padding:0;display:flex;flex-direction:column;min-height:100dvh;}
 #commands .studio-stack-frames button{display:grid;min-width:0;flex:1;text-align:start;}
 .studio-stack-frames :is(b,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .studio-stack-frames small{color:var(--vscode-descriptionForeground);}
-.studio-menu>summary,#commands button:has(>.studio-tool-icon){display:inline-flex;align-items:center;gap:.4em;}
-.studio-menu>summary{list-style:none;white-space:nowrap;}
-.studio-menu>summary>[data-icon=chevron-down]{inline-size:.8em;opacity:.8;}
-.studio-menu[open]>summary>[data-icon=chevron-down]{transform:rotate(180deg);}
-.studio-menu-list{position:absolute;z-index:10;inset-block-start:calc(100% + 3px);inset-inline-start:0;min-width:max-content;padding:.35em;border:1px solid var(--vscode-menu-border,var(--vscode-panel-border,#78888855));border-radius:6px;background:var(--vscode-menu-background,var(--vscode-editor-background));box-shadow:0 .4rem 1.6rem #0003;display:grid;}
-#commands .studio-menu-list button{text-align:start;}
-.studio-debug {display:flex;align-items:center;flex-wrap:wrap;gap:.15rem;margin-inline-start:auto;}
+#commands button:has(>.studio-tool-icon){display:inline-flex;align-items:center;gap:.4em;}
+.studio-debug {display:flex;align-items:center;flex-wrap:wrap;max-width:100%;min-width:0;gap:.15rem;margin-inline-start:auto;}
+.studio-debug [aria-expanded=true]{box-shadow:inset 0 -2px var(--vscode-focusBorder,Highlight);}
+.studio-sessions:empty,.studio-debug-state:empty{display:none;}
+.studio-sessions,.studio-sessions select{max-width:100%;min-width:0;}
 #commands .studio-debug-start{background:var(--vscode-button-background);color:var(--vscode-button-foreground);font-weight:600;}
 #commands .studio-debug-start::before{content:"";display:inline-block;border-block:.33em solid transparent;border-inline-start:.5em solid currentColor;margin-inline-end:.5em;}
 #commands .studio-debug-start:hover{background:var(--vscode-button-hoverBackground);}
@@ -37,7 +37,6 @@ body {margin:0;padding:0;display:flex;flex-direction:column;min-height:100dvh;}
 .studio-inspector pre{overflow-x:auto;margin:0;font-family:var(--vscode-editor-font-family,monospace)}
 .studio-debug button[data-debug="stop"]{color:var(--vscode-debugIcon-stopForeground,var(--vscode-errorForeground));font-weight:600}
 .studio-debug button[data-debug="stop"]::before{content:"";display:inline-block;width:.65em;height:.65em;margin-inline-end:.4em;background:currentColor;border-radius:1px}
-#commands button[data-command=window]{border-inline-start:1px solid var(--vscode-panel-border);border-radius:0;margin-inline-start:.35rem;}
 #feedback {color:var(--vscode-descriptionForeground);overflow-wrap:anywhere;padding:.3em .8em;}
 #feedback:empty {display:none;}
 #designer {min-width:0;max-width:none;margin:0;flex:1;padding:0 .65rem .65rem;display:flex;}
@@ -48,7 +47,11 @@ body {margin:0;padding:0;display:flex;flex-direction:column;min-height:100dvh;}
  #designer .vp-body{min-height:0;height:auto;flex:1;}
 }
 @media(max-width:720px) {
- #commands {gap:.12rem;padding:.35rem;}
+ #commands {gap:.18rem .16rem;padding:.32rem .45rem;}
+ #commands :is(button,select){min-block-size:24px;padding:.16em .46em;}
+ /* Let commands fill the remaining row instead of wrapping an entire group. */
+ #commands>.studio-command-group,.studio-debug,.studio-debug .studio-command-group{display:contents;}
+ #commands>.studio-command-group>button:first-child,
+ #commands .studio-debug .studio-command-group>button:first-child{border-inline-start:1px solid var(--vscode-panel-border,#64767955);border-start-start-radius:0;border-end-start-radius:0;}
  #designer {padding:0 .3rem .3rem;}
- .studio-debug .studio-menu-list{inset-inline:auto 0;}
 }

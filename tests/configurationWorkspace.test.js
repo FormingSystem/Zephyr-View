@@ -58,10 +58,10 @@ test('a resizable detached editor opens canvas-first and toggles its own window 
 
 test('the inspector switches between file fragment types and leaves target settings to graph nodes',()=>{
   const {studio}=fixture();
-  const picker=studio.fragmentKind('device');
-  assert.equal((picker.match(/<option /g)||[]).length,2);
-  assert.match(picker,/<option value="device" selected>/);
-  assert.match(picker,/<option value="kconfig">/);
+  const layout=studio.layout('map','drafts','editor','device');
+  const dock=layout.split('<div class="canvas-dock">')[1].split('<section')[0];
+  assert.match(dock,/data-fragment-kind="kconfig" aria-controls="canvas-inspector"/);
+  assert.match(dock,/data-fragment-kind="device" aria-controls="canvas-inspector"/);
 });
 
 test('module leaves edit selection in place and only the parent opens the module manager',async()=>{

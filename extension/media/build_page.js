@@ -25,6 +25,7 @@ function build_workflow(state) {
   const button = (label, action) => b(label, 'build-run:'+action, next === action ? 'primary' : '', '', state.busy);
   const actions = button(tr('配置', 'Configure'), 'configure')+button(tr('构建', 'Build'), 'build')+
     b(tr('配置 Kconfig', 'Configure Kconfig'), 'build-open:kconfig', 'plain', '', !state.folder)+
+    b(tr('固件烧写','Firmware flashing'),'build-open:flash','plain')+
     build_launch_controls(state);
   const status = state.busy ? tr('任务运行中', 'Task running') :
     [build_status(state, 'configure'), build_status(state, 'build')].join(' · ');
@@ -85,8 +86,8 @@ class build_page {
     const workflow = build_workflow(state)+
       '<div class="build-feedback" aria-live="polite">'+readiness+build_last_failure(state)+'</div>';
     const options = build_target_options(state, target_compiler.render(state));
-    parent.innerHTML = build_section_layout(app, build_target_form(state, build_target_routes, workflow),
-      options+flashPanel.render(state)+build_arguments(state)+build_variables(state.buildVariables)+
+    parent.innerHTML = build_section_layout(app, build_target_form(state, build_target_routes, workflow),flashPanel.render(state),
+      options+build_arguments(state)+build_variables(state.buildVariables)+
       build_files(state)+build_command_preview(state));
     this.root = parent.querySelector('[data-build-view]');
     bind_parallel_field(this.root,state,value => send('parallelJobs',value),view.customJobs);
@@ -112,16 +113,20 @@ class build_page {
     const dts = this.root.querySelector('.target-tree-details');
     if (dts) dts.dataset.buildSection = 'devicetree';
     this.view.restore(this.root, state, targetPicker);
-    const flash=this.root.querySelector('[data-build-section="flash"]');
-    if (flash && state.environmentCacheStatus==='current' && state.trusted && !state.flashLoaded) {
-      flash.ontoggle=()=>{if(flash.open) send('flashLoad');};
-    }
   }
 
   click(event) {
     const action = event.target.closest('[data-act]')?.dataset.act;
     if (!action) return;
     const [group, key] = action.split(':');
+    if (action==='build-open:flash' || action==='flash:load') {
+      const panel=this.root.querySelector('#build-flash');
+      panel.focus({preventScroll:true});
+      panel.scrollIntoView({block:'start'});
+      const load=panel.querySelector('[data-act="flash:load"]:enabled');
+      if (load) {load.disabled=true;send('flashLoad');}
+      return;
+    }
     if (group==='flash') return flashPanel.action(key);
     if (group === 'build-run') return this.attempt(key);
     if (group === 'build-fix') return build_recovery(key, this.root);

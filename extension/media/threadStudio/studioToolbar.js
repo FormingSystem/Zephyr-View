@@ -3,33 +3,19 @@
 globalThis.ZephyrStudioToolbar = (() => {
   const {el,button,select,toolIcon}=ThreadStudioUI;
 
-  function menu(label,controls,iconName) {
-    const list=el('div','studio-menu-list',...controls);
-    const summary=el('summary','',iconName && toolIcon(iconName),label,toolIcon('chevron-down'));
-    const details=el('details','studio-menu',summary,list);
-    list.addEventListener('click',event=>{if(event.target.closest('button')) details.open=false;});
-    details.addEventListener('keydown',event=>{
-      if(event.key==='Escape'){details.open=false;summary.focus();event.preventDefault();}
-    });
-    details.addEventListener('focusout',event=>{
-      if(event.relatedTarget && !details.contains(event.relatedTarget)) details.open=false;
-    });
-    return details;
+  function command_group(label,...controls) {
+    const group=el('div','studio-command-group',...controls);
+    group.setAttribute('role','group');group.setAttribute('aria-label',label);
+    return group;
   }
 
   class runtime_stack_view {
-    constructor(t,send) {
-      this.t=t;this.send=send;
-      this.panel=el('div','studio-stack-content');
-      this.root=el('details','studio-stack',el('summary','',t('调用栈','Call stack')),this.panel);
-      this.root.addEventListener('keydown',event=>{
-        if (event.key==='Escape') {this.root.open=false;this.root.firstChild.focus();}
-      });
+    constructor(t,send,close) {
+      this.t=t;this.send=send;this.close=close;
+      this.panel=el('section','studio-stack studio-stack-content');
     }
     update(state,trusted) {
       const {t,panel}=this;
-      this.root.hidden=!state.paused;
-      if (!state.paused) this.root.open=false;
       panel.replaceChildren();
       const threads=state.threads || [];
       if (threads.length>1) panel.append(select(t('已暂停线程','Stopped thread'),threads.map(({id,name})=>[id,name]),
@@ -38,7 +24,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const list=el('ol','studio-stack-frames');
       for (const [index,frame] of (state.frames || []).entries()) {
         const item=button('',()=>{
-          this.root.open=false;this.root.firstChild.focus();this.send('frame',frame.id,state.thread.id);
+          this.close();this.send('frame',frame.id,state.thread.id);
         });
         item.dataset.frame=String(frame.id);
         const file=frame.path?.split(/[\\/]/).pop() || frame.sourceName;
@@ -78,13 +64,10 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.addressRow=el('div','studio-inspector-input',this.address,this.memory,this.assembly);
       this.listing=el('pre');this.message=el('small');this.message.setAttribute('role','status');
       this.inputs=el('fieldset','studio-inspector-controls',this.frameSlot,this.values,this.watchForm,this.watchRows,this.addressRow,this.listing);
-      this.root=el('details','studio-inspector',el('summary','',t('检查状态','Inspect state')),
-        el('div','studio-stack-content',this.inputs,this.message));
-      this.root.addEventListener('toggle',()=>send(this.root.open?'inspect':'inspectClose'));
+      this.panel=el('section','studio-inspector studio-stack-content',this.inputs,this.message);
     }
     update(state,trusted) {
       const {t,send}=this, model=state.inspection, caps=state.capabilities || {};
-      this.root.hidden=!state.paused;
       this.inputs.disabled=!trusted || !model || model.busy || state.stopping;
       this.frameSlot.replaceChildren();this.values.replaceChildren();this.watchRows.replaceChildren();
       this.memory.hidden=!caps.supportsReadMemoryRequest;this.assembly.hidden=!caps.supportsDisassembleRequest;
@@ -93,7 +76,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.message.textContent=model?.error || (model?.busy ? t('正在读取…','Reading…') :
         model?.unreadableBytes ? t('无法读取的字节数','Unreadable bytes')+' · '+model.unreadableBytes : '');
       if (!model) {
-        if (this.root.open && state.frame && this.waiting!==state.token) {
+        if (!this.panel.hidden && state.frame && this.waiting!==state.token) {
           this.waiting=state.token;send('inspect');
         }
         return;
@@ -142,11 +125,40 @@ globalThis.ZephyrStudioToolbar = (() => {
       }
       this.sessionSlot=el('span','studio-sessions');this.label=el('span','studio-debug-state');
       this.label.setAttribute('role','status');
-      this.more=menu(t('单步','Stepping'),[this.buttons.next,this.buttons.stepIn,this.buttons.stepOut,this.buttons.frame]);
-      this.stack=new runtime_stack_view(t,(...args)=>this.dispatch(...args));
+      this.steps=command_group(t('单步','Stepping'),this.buttons.next,this.buttons.stepIn,this.buttons.stepOut,this.buttons.frame);
+      this.stack=new runtime_stack_view(t,(...args)=>this.dispatch(...args),()=>this.close_panel());
       this.inspector=new DebugInspector(t,(...args)=>this.dispatch(...args));
-      this.root=el('div','studio-debug',this.sessionSlot,this.label,this.start,this.buttons.continue,this.buttons.pause,this.more,this.stack.root,this.inspector.root,this.buttons.stop);
+      this.panelButtons={};
+      this.panels=el('div','studio-debug-panels',this.stack.panel,this.inspector.panel);
+      for (const [key,name] of [['stack',t('调用栈','Call stack')],['inspector',t('检查状态','Inspect state')]]) {
+        const panel=this[key].panel;
+        panel.id='studio-debug-'+key;panel.setAttribute('aria-label',name);
+        const toggle=button(name,()=>this.set_panel(this.openPanel===key?undefined:key));
+        toggle.dataset.debugPanel=key;toggle.setAttribute('aria-controls',panel.id);
+        this.panelButtons[key]=toggle;
+      }
+      this.panels.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();this.close_panel();}});
+      this.root=el('div','studio-debug',this.sessionSlot,this.label,this.start,this.buttons.continue,this.buttons.pause,this.buttons.stop,
+        this.steps,...Object.values(this.panelButtons));
       this.update({});
+    }
+    close_panel() {
+      this.panelButtons[this.openPanel]?.focus();this.set_panel(undefined);
+    }
+    set_panel(key) {
+      const previous=this.openPanel;
+      this.openPanel=key;
+      this.render_panels();
+      if (key==='inspector') {this.inspector.waiting=this.state.token;this.dispatch('inspect');}
+      else if (previous==='inspector') this.dispatch('inspectClose');
+    }
+    render_panels() {
+      for (const [key,toggle] of Object.entries(this.panelButtons)) {
+        const open=Boolean(this.state.paused && this.openPanel===key);
+        toggle.hidden=!this.state.paused;toggle.setAttribute('aria-expanded',String(open));
+        this[key].panel.hidden=!open;
+      }
+      this.panels.hidden=!this.openPanel || !this.state.paused;
     }
     dispatch(op,id,threadId) {
       if(this.trusted) this.send('debug',{op,token:this.state.token,sessionId:this.state.sessionId,launchId:this.state.launchId,id,threadId});
@@ -154,6 +166,8 @@ globalThis.ZephyrStudioToolbar = (() => {
     trust(value){if(this.trusted!==value){this.trusted=value;this.update(this.state);}}
     update(state){
       this.state=state;
+      if (!state.active || !state.paused && this.openPanel==='stack') this.openPanel=undefined;
+      this.render_panels();
       this.stack.update(state,this.trusted);
       this.inspector.update(state,this.trusted);
       const active=Boolean(state.active),stopped=Boolean(state.paused || state.phase==='stopped');
@@ -167,7 +181,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         item.hidden=!active || (op==='continue' && !stopped) || (op==='pause' && (stopped || state.phase!=='running'));
         item.disabled=!this.trusted || state.stopping || (!['stop','pause','continue'].includes(op) && !stopped);
       }
-      this.more.hidden=!active || !stopped;
+      this.steps.hidden=!active || !stopped;
       this.buttons.stop.hidden=!active && !starting;
       this.buttons.stop.textContent=starting ? this.t('取消启动','Cancel launch') : this.t('停止','Stop');
       this.buttons.stop.disabled=!this.trusted || Boolean(state.stopping);
@@ -201,9 +215,13 @@ globalThis.ZephyrStudioToolbar = (() => {
       return control;
     };
     const debug=new DebugControls(t,action);
-    toolbar.append(menu(t('文件','File'),['new','open','demo','save','copy','text','export','apply'].map(make)),
-      menu(t('工具','Tools'),['umlModeling','analysis','liveSource'].map(make),'tools'),debug.root,make('window'));
+    const documents=command_group(t('设计文件','Design files'),...['new','open','save','copy','demo'].map(make));
+    const source=command_group(t('源码','Source'),...['text','export','apply'].map(make));
+    const tools=command_group(t('工程工具','Project tools'),...['umlModeling','analysis','liveSource'].map(make));
+    for (const name of ['save','copy']) documents.querySelector('[data-command="'+name+'"]').dataset.designCommands='';
+    source.dataset.designCommands='';
+    toolbar.append(documents,source,tools,make('window'),debug.root,debug.panels);
     return debug;
   }
-  return {mount,DebugControls,menu};
+  return {mount,DebugControls,command_group};
 })();

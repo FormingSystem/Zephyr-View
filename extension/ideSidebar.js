@@ -48,19 +48,21 @@ function target_details(t) {
 }
 
 function tools_section(t) {
-  return `<details id="ide-tools">
-    <summary>${t('工程工具', 'Project tools')}</summary>
-    <nav aria-label="${t('工程工具', 'Project tools')}">
-      <h3>${t('配置', 'Configuration')}</h3>
-      ${button('goConfiguration', t('工程配置图', 'Configuration map'), 'tool')}
-      ${button('kconfig', 'Kconfig', 'tool')}
-      ${button('goModules', t('模块管理', 'Modules'), 'tool')}
-      <h3>${t('设计', 'Design')}</h3>
-      ${button('studio', t('编程工作室', 'Programming Studio'), 'tool')}
-      ${button('uml', t('UML 建模', 'UML modeling'), 'tool')}
-      ${button('guide', t('使用手册', 'User guide'), 'tool guide')}
-    </nav>
-  </details>`;
+  const tool=(action,icon,label)=>button(action,
+    `<span aria-hidden="true" class="studio-tool-icon" data-icon="${icon}"></span><span>${label}</span>`, 'tool');
+  return `<nav id="ide-tools" aria-label="${t('工程工具', 'Project tools')}">
+    <section aria-labelledby="design-heading">
+      <h2 id="design-heading">${t('设计与分析', 'Design and analysis')}</h2>
+      ${tool('studio','graph',t('编程工作室','Programming Studio'))}
+      ${tool('uml','type-hierarchy',t('UML 建模','UML modeling'))}
+    </section>
+    <section aria-labelledby="configuration-heading">
+      <h2 id="configuration-heading">${t('工程配置', 'Project configuration')}</h2>
+      ${tool('goConfiguration','target',t('工程配置图','Configuration map'))}
+      ${tool('kconfig','file-code','Kconfig')}
+      ${tool('goModules','tools',t('模块管理','Modules'))}
+    </section>
+  </nav>`;
 }
 
 function sidebar_html(webview, vscode, extension_uri) {
@@ -69,9 +71,10 @@ function sidebar_html(webview, vscode, extension_uri) {
   const asset = file => webview.asWebviewUri(vscode.Uri.joinPath(extension_uri, 'media', file));
   const nonce = randomBytes(20).toString('hex');
   return `<!doctype html><html lang="${t('zh-CN', 'en')}"><head><meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${t('工程面板', 'Project panel')}</title>
+    <link rel="stylesheet" href="${asset('threadStudio/toolIcons.css')}">
     <link rel="stylesheet" href="${asset('ideSidebar.css')}"></head>
     <body><main data-unset="${t('未设置', 'Not set')}">
       ${button('goBuild', t('打开配置工作台', 'Open configuration workbench'), 'link')}
@@ -86,7 +89,8 @@ function sidebar_html(webview, vscode, extension_uri) {
           ${button('goWorkspace', t('工作区设置', 'Workspace settings'), 'link')}</div>
         <select id="ide-folder"></select>
         <section class="target">${target_fields(t)}</section>
-        ${target_details(t)}${tools_section(t)}
+        ${tools_section(t)}${target_details(t)}
+        ${button('guide', t('使用手册', 'User guide'), 'link guide')}
       </div>
       <div id="ide-error" role="alert" hidden><span id="ide-error-text"></span>
         ${button('retry', t('重新读取', 'Retry'), 'link')}</div>

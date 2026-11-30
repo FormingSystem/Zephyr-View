@@ -18,7 +18,7 @@
 .uml-footer {justify-content:center; padding:.3rem;}
 .uml-footer[hidden] {display:none;}
 .uml-canvas {position:relative; overflow:auto; min-height:0; max-height:75vh; border:1px solid var(--uml-border); border-radius:5px; outline-offset:-2px;
-  background-color:var(--vscode-editor-background); background-image:radial-gradient(color-mix(in srgb,var(--uml-wire) 20%,transparent) .8px,transparent .8px); background-size:16px 16px; cursor:grab;}
+  background-color:var(--vscode-editor-background); cursor:grab;}
 .ps-relations .uml-canvas {flex:1; max-height:none;}
 .uml-canvas.dragging {cursor:grabbing; user-select:none;}
 .uml-layout {box-sizing:border-box; position:relative; isolation:isolate; display:grid; align-content:start;

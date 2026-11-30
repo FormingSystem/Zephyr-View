@@ -73,11 +73,12 @@ function exercise(graph) {
   receive({type:'projectLocation',uri:config,line:256,column:2});const late=q('.project-outline [aria-current=location]');
   check(late.textContent.includes('field_255') && q('.outline-pages').textContent.includes('6 / 6'),'follow native location beyond the old provider limit');
   late.click();check(last().line===256 && last().column===2,'navigate to a late symbol');
-  const more=q('.project-bar>.studio-menu');
   tab('Concurrency').click();q('.concurrency-report').click();
   check(last().op==='analysis' && tab('Concurrency').getAttribute('aria-pressed')==='true','inline concurrency tab and full report');
-  for (const [index,op] of ['umlModeling','newDesign','separate'].entries()) {
-    more.querySelector('summary').click();more.querySelectorAll('button')[index].click();check(last().op===op,'project action '+op);
+  for (const op of ['umlModeling','newDesign','separate']) {
+    const control=q('.project-bar [data-project-command="'+op+'"]');
+    check(control.checkVisibility() && !control.closest('details') && !control.disabled,'visible project action '+op);
+    control.click();check(last().op===op,'project action '+op);
   }
   q('.studio-debug-start').click();check(last().action==='debug' && last().op==='start','native project debug action');
   const object={uri,path:'src/main.c',line:1,column:4,name:'gate',kind:'k_sem',key:'src/main.c:gate'};

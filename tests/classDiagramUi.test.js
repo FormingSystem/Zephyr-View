@@ -18,17 +18,17 @@ async function check_header_navigation(check,t) {
   debugger_ui.trust(true);
   debugger_ui.update({active:true,paused:true,token:'stop5',thread:{id:7,name:'sensor'},threads:[{id:7,name:'sensor'}],
     frames:[{id:3,name:'capture',path:'sensor.cpp',line:14}]});
-  const stack=q('.studio-stack');stack.open=true;
+  const stack=q('.studio-stack');q('[data-debug-panel=stack]').click();
+  check(!stack.hidden && stack.querySelector('[data-frame="3"]').checkVisibility(),'show stack inline');
   q('[data-frame="3"]').click();
-  check(!stack.open && messages.at(-1).op==='frame' && messages.at(-1).threadId===7,'select the actual paused thread and frame');
+  check(stack.hidden && messages.at(-1).op==='frame' && messages.at(-1).threadId===7,'select the actual paused thread and frame');
   debugger_ui.update({active:true,phase:'running'});check(stack.hidden,'hide stack after resume');
   ZephyrStudioProjectSource.bind({postMessage:message=>messages.push(message)},design,toolbar,t);
   function open_modeling() {
-    const item=q('[data-command="umlModeling"]'), menu=item.closest('details');
-    menu.querySelector('summary').click();
-    check(!menu.hidden && menu.open && item.getClientRects().length && item.textContent===t('UML 建模…','UML modeling…'),'UML in Tools menu');
+    const item=q('[data-command="umlModeling"]');
+    check(!item.closest('details') && item.checkVisibility() && item.textContent===t('UML 建模…','UML modeling…'),'direct UML action');
     item.click();
-    check(!menu.open && messages.at(-1).action==='umlModeling','dispatch modeling and close menu');
+    check(messages.at(-1).action==='umlModeling','dispatch modeling');
   }
   open_modeling();
   const uri='file:///project/root.h', file='file:///project/chip.h', version=3, revision=7;

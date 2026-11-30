@@ -41,7 +41,15 @@ function exercise() {
     deliver(project);
     check(element('folder').value === project.folder && element('folder').options.length === 2, 'inline workspace list');
     check(element('app').textContent === project.app && element('board').textContent === project.board, 'target and board');
-    check(!element('tools').open && !element('details').open, 'advanced groups collapsed by default');
+    check(!element('details').open, 'secondary target metadata starts collapsed');
+    const tools=element('tools');
+    for (const name of ['studio','uml','goConfiguration','kconfig','goModules']) {
+      const item=button(name);
+      check(tools.contains(item) && item.checkVisibility() && !item.closest('details') &&
+        item.getBoundingClientRect().height>=24, name+' has a visible, directly clickable module entry');
+      item.click();
+      check(messages.at(-1).action===name && messages.at(-1).folder===project.folder,name+' opens for the selected project');
+    }
     const action = button('build');
     check(action.getBoundingClientRect().height > 0 && action.offsetTop < element('tools').offsetTop, 'persistent build before tool group');
     action.focus();
@@ -82,9 +90,6 @@ function exercise() {
     element('folder').dispatchEvent(new Event('change', { bubbles: true }));
     check(messages.at(-1).action === 'selectFolder' && messages.at(-1).id === 'file:///beta', 'choose project inline');
     check(element('folder').value === project.folder, 'old target remains active until host switches');
-    element('tools').querySelector('summary').click();
-    button('uml').click();
-    check(element('tools').open && messages.at(-1).action === 'uml', 'UML navigation');
     element('details').querySelector('summary').click();
     check(button('openRow').textContent === 'CMakeCache.txt' && button('openRow').title.includes('<img'), 'compact file and full path tooltip');
     check(button('openRow').getAttribute('aria-label').includes('<img') && !element('rows').querySelector('img'), 'file path available to screen readers');
@@ -100,7 +105,7 @@ function exercise() {
     check(document.documentElement.scrollWidth <= innerWidth, 'no horizontal overflow at ' + innerWidth);
     deliver({ ...project, busy: true });
     check(button('build').disabled && button('debug').disabled, 'task state disables conflicting actions');
-    check(element('tools').open && element('details').open, 'preserve expanded context');
+    check(button('studio').checkVisibility() && element('details').open, 'refresh preserves navigation and target details');
     parent.postMessage('pass', '*');
   } catch (error) { parent.postMessage(error.message, '*'); }
 }
@@ -111,7 +116,7 @@ function fixture(language, dark) {
   const webview = { asWebviewUri: file => pathToFileURL(file).href, cspSource: 'file:' };
   const html = sidebar_html(webview, vscode, root);
   const nonce = html.match(/script nonce="([^"]+)"/)[1];
-  const before = `<script nonce="${nonce}">let state = {launchByFolder:{'file:///legacy':'south','file:///unvisited':'south'}};
+  const before = `<script nonce="${nonce}">let state = {tools:false,launchByFolder:{'file:///legacy':'south','file:///unvisited':'south'}};
     window.actions = []; window.acquireVsCodeApi = () => ({
       postMessage: m => actions.push(m), getState: () => state, setState: s => state = s
     });</script>`;

@@ -15,6 +15,7 @@ const studioView=(()=>{
   }
   const active=()=>preferred(node);
   const workspace=new ConfigurationWorkspace({
+    selectEditor:selectNode,
     toggleWindow:()=>send('studioWindowFullscreen'),
     present:()=>send('studioPresentation',persistDrafts()),
     moveWindow:direction=>send(direction,persistDrafts()),
@@ -58,7 +59,8 @@ const studioView=(()=>{
   function chooseFile(file){
     node=file.kind;
     selected[node]=reviewFile=file.file;
-    $('#studio-fragment-kind').value=node;
+    workspace.kind=node;
+    workspace.update();
     $('#studio-inspector').innerHTML=inspector();
     $('#studio-changes').innerHTML=changes();
   }
@@ -66,9 +68,8 @@ const studioView=(()=>{
     const disabled=!state.folder||!state.trusted||state.busy;
     if(node==='device'){
       const sources=devicetreeSources(state.board,state.devicetree);
-      const expanded=selected.device||drafts.has(active()?.file);
-      return wrap(sources+'<details class="overlay-editor"'+(expanded?' open':'')+'><summary>'+
-        tr('编辑应用覆盖（可选）','Edit application overlays (optional)')+'</summary>'+fragmentEditor(disabled)+'</details>');
+      return wrap(sources+'<section class="overlay-editor"><h3>'+
+        tr('应用设备树覆盖','Application overlays')+'</h3>'+fragmentEditor(disabled)+'</section>');
     }
     return wrap(kconfigContext()+fragmentEditor(disabled)+kconfigTools(disabled));
   }
@@ -84,11 +85,11 @@ const studioView=(()=>{
   }
   function kconfigTools(disabled){
     const usable=state.configured&&state.canBuild;
-    return '<details class="kconfig-tools"><summary>'+tr('当前构建 · Zephyr 配置工具','Current build · Zephyr configuration tools')+'</summary>'+
+    return '<section class="kconfig-tools"><h3>'+tr('当前构建 · Zephyr 配置工具','Current build · Zephyr configuration tools')+'</h3>'+
       '<small>'+(usable?tr('直接更改构建目录下的 .config。','These tools edit .config in the build directory.'):
         tr('先配置工程。','Configure the project first.'))+'</small><div class="actions">'+
       b(tr('图形菜单 · guiconfig','Graphical menu · guiconfig'),'studio:guiconfig','plain','',disabled||!usable)+
-      b(tr('终端菜单 · menuconfig','Terminal menu · menuconfig'),'studio:menuconfig','plain','',disabled||!usable)+'</div></details>';
+      b(tr('终端菜单 · menuconfig','Terminal menu · menuconfig'),'studio:menuconfig','plain','',disabled||!usable)+'</div></section>';
   }
   function fields(){
     const f=active();
@@ -165,7 +166,7 @@ const studioView=(()=>{
     $('#main').innerHTML=controls()+workspace.layout(
       panel(tr('工程配置图','Configuration map'),tree.markup(state),hint),
       '<div id="studio-changes">'+changes()+'</div>',
-      panel(tr('配置检查器','Inspector'),'<div id="studio-inspector">'+inspector()+'</div>',workspace.fragmentKind(node)));
+      '<div id="studio-inspector">'+inspector()+'</div>',node);
     workspace.attach(drafts.size);
     tree.attach($('#main'));
     if(!route)tree.restoreEditor(previous);
@@ -175,7 +176,7 @@ const studioView=(()=>{
     if(!inspector)return;
     const focused=document.activeElement;
     const control=inspector.contains(focused) && focused.id ? focused : undefined;
-    const details=['.overlay-editor','#source-draft','#fragment-form details','.kconfig-tools']
+    const details=['#source-draft','#fragment-form details']
       .map(selector=>[selector,inspector.querySelector(selector)?.open]);
     return {file:active()?.file, details, top:$('#canvas-inspector').scrollTop,
       id:control?.id, start:control?.selectionStart, end:control?.selectionEnd, direction:control?.selectionDirection,
@@ -258,9 +259,8 @@ const studioView=(()=>{
   function selectNode(id){
     if(id!=='kconfig'&&id!=='device')return;
     node=id;reviewFile=active()?.file;workspace.openPane('inspector');render(true);
-    requestAnimationFrame(()=>$('#studio-fragment-kind')?.focus());
+    $('#canvas-toggle-'+id)?.focus({preventScroll:true});
   }
-  document.addEventListener('change',e=>{if(e.target.id==='studio-fragment-kind')selectNode(e.target.value);});
   function updateFields(){
     $('#fragment-form').innerHTML=fields();
   }

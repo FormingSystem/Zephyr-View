@@ -74,7 +74,7 @@
  .thread-studio .ts-arrow { forced-color-adjust:none; color:CanvasText; }
 }
 
-.thread-studio .ts-diagram { border:1px solid var(--line); border-radius:6px; margin-bottom:.75em; background-color:var(--surface); background-image:radial-gradient(color-mix(in srgb,var(--line) 62%, transparent) .7px,transparent .75px); background-size:14px 14px; }
+.thread-studio .ts-diagram { border:1px solid var(--line); border-radius:6px; margin-bottom:.75em; background-color:var(--surface); }
 .thread-studio .ts-relations { display:grid; gap:.25em; margin-bottom:.55em; }
 .thread-studio .ts-relation { display:flex; flex-wrap:wrap; align-items:center; gap:.25em .55em; overflow-wrap:anywhere; }
 .thread-studio .ts-relation :is(strong,code) { min-width:0; }

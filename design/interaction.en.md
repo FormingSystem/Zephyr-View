@@ -9,9 +9,9 @@
 
 ## Configuration workbench and project sidebar
 
-Select **Zephyr View** in the Activity Bar to open the **Build** form. Choose the application, board, build method and toolchain there. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. These pages share one editor tab. Use **Open configuration workbench** in the sidebar to return from a source file.
+Select **Zephyr View** in the Activity Bar to open the **Build** form. Choose the application, board, build method and toolchain there. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. The top bar also opens **Programming Studio**. Its navigation buttons wrap when the editor narrows. Use **Open configuration workbench** in the sidebar to return from a source file.
 
-The sidebar presents the project selector, target summary and Configure, Build and Debug in that order. When several launch configurations exist, choose one above the action buttons. The choice belongs to its project. Expand Target details to change the build directory or inspect the runner, session and configuration files. Expand Project tools to open Kconfig, UML or the user guide. Refreshing the sidebar preserves the active editor, keyboard focus and expanded sections. The current target in the status bar opens its Build page. Stack frames, variables and breakpoints stay in VS Code’s Run and Debug view.
+The sidebar presents the project selector, target summary and Configure, Build and Debug in that order. When several launch configurations exist, choose one above the action buttons. The choice belongs to its project. Expand Target details to change the build directory or inspect the runner, session and configuration files. Design and analysis opens Programming Studio or UML modeling. Project configuration opens the configuration map, Kconfig or module management. The user guide has a separate button. Refreshing the sidebar preserves the active editor, keyboard focus and expanded sections. The current target in the status bar opens its Build page. Stack frames, variables and breakpoints stay in VS Code’s Run and Debug view.
 
 When the configuration map is in a separate window, the main window can edit source, configure and build. Each window keeps its own page. Drafts belong to the configuration map. Task output and debugging use the native terminal and debugger. [VS Code workbench extension API](https://code.visualstudio.com/api/extension-capabilities/overview#workbench-extensions)
 
@@ -19,7 +19,7 @@ Enter from the Activity Bar and check the application and board in the Build for
 
 ### Build page workflow
 
-Configure, Build and Debug sit below the build method so they remain within reach when source or the terminal shares the window. The application, board and CPU, and build directory belong to one form. Expand the compiler, configuration files or build options to inspect or change them. Their summaries show the current values. The action beside a missing prerequisite opens the relevant field.
+Configure, Build, Debug and Firmware flashing sit below the build method. Firmware flashing takes you to the image, device and runner settings. The application, board and CPU, and build directory belong to one form. Expand the compiler, configuration files or build options to inspect or change them. Their summaries show the current values. The action beside a missing prerequisite opens the relevant field.
 
 The board and application lists put the current target first and mark it **Current**. Enter with an empty query focuses a candidate. A full name takes priority in a search, and the board and CPU can be entered as separate words. Directory labels distinguish applications with the same name. The Build page and project sidebar share the selected launch configuration for each workspace folder. One configuration offers a single Debug action. With no configuration, **Auto debug** uses the active application, build and board metadata.
 
@@ -158,7 +158,7 @@ Use the editor for source code or project configuration. Run and Debug on the le
 
 ### Space for the configuration map
 
-The main editor keeps the workbench navigation. The detached window gives that space to the map. In both, Inspector and Drafts share one resizable panel at the bottom. The inspector switches between Kconfig and devicetree, and the Drafts count shows how many files have edits for this build target. Closing the panel gives its height back to the map.
+The main editor keeps the workbench navigation. The detached window gives that space to the map. In both windows, Kconfig, Devicetree overlays and Drafts open from the bottom bar into one resizable panel. The Drafts count shows how many files have edits for this build target. Closing the panel gives its height back to the map.
 
 ## Environment page layout
 

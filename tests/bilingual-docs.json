@@ -1,9 +1,9 @@
 {
   "AGENTS.md": "c6cddadcaebd6faf8bd711105793c89e760271b626a4b94665ddc43310f3966c",
-  "README.md": "1e4ed75e67fe604e1f69fdf9a9d228696be69e2764901e25e386ef8ff83c0d4f",
+  "README.md": "a34be94efb4c678cff0e789df074006138a79efe0121d5c4ae04b19d961a6c36",
   "design/README.md": "594d8afb44eba79c9c84e4bc041ec3add972fc1cb34a0c56cf8ed62d37537ef9",
   "design/acceptance-0.2.0.md": "751a07079270856c708ce1709ef38a32d458697ea7dfbb437e0fac33e906b1cb",
-  "design/interaction.md": "adaf53a1c04f9494aee8fa8d38181026856701d04fd534248ac228fcc3178f3a",
+  "design/interaction.md": "d5f5779c70a4daac11b981b52a591d3f825982f26dd7092f55c0b92df0fe2855",
   "design/review-0.5/README.md": "6877ae6871d393f77d3bb8203abd906e58e4267a5a14ceddaabbb1f81c2ab43f",
   "design/review/README.md": "fbcb23eb9869674599941ae043ff3efa5663c7642561d56363b3a9896d8030db",
   "design/review/adaptive-builds.md": "0b4f3278c51ffdecbfc5a1dbd6bf792626d88f88bbd1dbb52f3234fbf42f7c04",
@@ -28,12 +28,12 @@
   "design/review/uml-modeling.md": "18a59d06da3ea88fca16b2a3befdbb9a3526355c0c9243afab2baf71fdcc2136",
   "design/review/visual-development-audit.md": "fc7d6c29f2c50a716933f75625305627e2d8b5e1326773c121fa30a586001df7",
   "design/review/workbench-debug.md": "ba82c8588ff2053d32a6fac10bbc35b0e987c74043eec26cb6c70543cd6228e0",
-  "extension/GETTING_STARTED.md": "7dfa923b03e4c849b89c7e55d8a430c830530eb8af46c3c1f104f5472ca7b5b9",
-  "extension/README.md": "23da5cb3f8f6dbc27f31a974d7324f063048cc2e0ff23ee6ec074a23e8e2eef8",
+  "extension/GETTING_STARTED.md": "9a8fd3ad3f317a0a375bc9e3b1b7f3f5c7ae55f14db001ad18f199cace953368",
+  "extension/README.md": "9452c9e2790dab5de008cb420ecded461743922df5c0d82631ff774cf6defd5b",
   "extension/guides/cmake-integration.md": "e758b91a3a1c1502606aa471e36b40cbeb65ccd2dcb18c4339679e6988a29cfc",
   "extension/guides/gdb-debugger.md": "8718c04d8a301a6cd0c860cdf3850bda4837322a8c5a66fdb08c31930c24b8b3",
   "extension/guides/hardware-port.md": "a5e238306429cdcdf6738848d223d37ff5ae079033054ed1bad83a1d4b120494",
   "extension/guides/threads.md": "f7f17173522fba4bf6c6fa958654691f045135e6f0148402acac28d9dd3ad6f6",
-  "extension/guides/visual-program.md": "1571b3c8c33b27f63a0f0dbb1e88fc36285153b615919f12b4ede1aeb481659b",
+  "extension/guides/visual-program.md": "ac0f391ab1a827a8b8cc0857a65d7ca9434138ac6350588c82fc2504fb3f59d6",
   "extension/guides/west-workspace.md": "43d50b819eb8f096801cf8a039bbe0bf1055872aa796b43fb3fcb208421572b4"
 }

@@ -357,8 +357,7 @@ globalThis.ZephyrStudioProjectSource = (() => {
     }
     function reflect() {
       graph.setAttribute('aria-pressed',String(!open));source.setAttribute('aria-pressed',String(open));
-      const file_menu=toolbar.querySelector('[data-command="new"]')?.closest('details');
-      if (file_menu) file_menu.hidden=open;
+      for (const control of toolbar.querySelectorAll('[data-design-commands]')) control.hidden=open;
     }
     function receive({data:message}) {
       if (message?.type==='projectViewSession') {session=message;return;}

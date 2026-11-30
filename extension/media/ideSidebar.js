@@ -4,7 +4,6 @@
   const vscode = acquireVsCodeApi();
   const by_id = suffix => document.getElementById('ide-' + suffix);
   const unset = document.querySelector('main').dataset.unset;
-  const groups = ['details', 'tools'];
   let snapshot;
   let folders_signature;
   let rows_signature;
@@ -108,13 +107,9 @@
     set_rows(next.rows || []);
   }
 
-  for (const group of groups) {
-    const details = by_id(group);
-    details.open = Boolean(vscode.getState()?.[group]);
-    details.addEventListener('toggle', () => {
-      vscode.setState({ ...vscode.getState(), [group]: details.open });
-    });
-  }
+  const details = by_id('details');
+  details.open = Boolean(vscode.getState()?.details);
+  details.addEventListener('toggle', () => vscode.setState({ ...vscode.getState(), details: details.open }));
 
   document.addEventListener('click', event => {
     const button = event.target.closest('button[data-action]');

@@ -49,8 +49,8 @@ body > header {
   gap: .25rem clamp(.35rem, 1vw, 1rem);
 }
 body > header .identity svg { width: 1.7rem; height: 1.7rem; }
-body > header nav { align-self: stretch; align-items: stretch; }
-body > header nav button { padding-block: .4rem; }
+body > header nav { align-self: stretch; align-items: stretch; min-width:0; }
+body > header nav button { padding:.4rem clamp(.5rem,.9vw,1rem); }
 body > header #theme {
   min-inline-size: 2rem;
   min-block-size: 2rem;
@@ -84,14 +84,17 @@ body > header #theme:hover { background: var(--sub); }
 #appearance-dialog button {border:1px solid var(--line); min-height:2rem;}
 #appearance-dialog button.primary {border-color:var(--accent);}
 
-@media (max-width: 37.5rem) {
-  body > header {padding-block:.2rem;}
-  body > header nav {margin-inline:0; min-width:0;}
-  body > header nav button {min-height:2rem; padding-inline:.35rem;}
+@media (max-width: 64rem) {
+  body > header {flex-wrap:wrap; padding-block:.2rem 0; row-gap:.2rem;}
+  body > header .identity strong {display:inline;}
+  body > header nav {
+    flex:1 0 100%; order:1; flex-wrap:wrap; overflow:visible;
+    justify-content:flex-start; gap:0; border-block-start:1px solid var(--line);
+  }
+  body > header nav button {flex:0 0 auto; min-height:2rem; padding-inline:.55rem;}
 }
-@media (max-width: 25rem) {
-  body > header nav {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); overflow:visible;}
-  body > header nav button {min-width:0; white-space:normal; line-height:1.15;}
+@media (max-width: 28rem) {
+  body > header nav button {white-space:normal; max-inline-size:100%; line-height:1.25;}
 }
 
 @media (prefers-reduced-motion: reduce) {
