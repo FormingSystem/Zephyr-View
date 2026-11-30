@@ -101,6 +101,10 @@
     by_id('state').textContent = next.state || '';
     by_id('state').hidden = !next.state;
     for (const control of document.querySelectorAll('.actions button')) control.disabled = Boolean(next.busy);
+    const stop=document.querySelector('[data-action="stopDebug"]');
+    document.querySelector('[data-action="debug"]').hidden=Boolean(next.debugId);
+    stop.hidden=!next.debugId;stop.disabled=!next.debugId;stop.dataset.id=next.debugId || '';
+    stop.textContent=next.starting ? stop.dataset.cancel : stop.dataset.stop;
     set_rows(next.rows || []);
   }
 

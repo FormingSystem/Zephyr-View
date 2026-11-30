@@ -51,7 +51,7 @@ Choose **Apply** to save the build inputs for this target. The next configure re
 
 If your project has multiple debug setups, choose one under **Launch configuration** beside **Debug** on the build page. The **Current target** sidebar uses the same selection. Start with **Debug** on the build page, or use the sidebar when you have a source file open. If the project has one configuration, select **Debug** to start it.
 
-With no launch configuration, select **Auto debug**. For a built `mps2/an386` application, Zephyr View reads the ELF and ARM GDB from that build, starts QEMU through Cortex-Debug and runs to `main`. For the HC32F4A0 board, it uses the board runner and SWD probe to check the firmware before attaching. Use the serial port to read firmware output. If an artifact or tool is missing, the message identifies what to fix.
+With no launch configuration, select **Auto debug**. For a built `mps2/an386` application, the built-in debugger reads the build's ELF and ARM GDB, starts QEMU and runs to `main`. Select **Stop Debugging** at any point during execution. For the HC32F4A0 board, the extension checks the firmware using the board runner and SWD probe, then attaches through Cortex-Debug. Use the serial port to read firmware output. If an artifact or tool is missing, the message identifies what to fix. [Standalone debugging and terminal commands](guides/gdb-debugger.en.md)
 
 The UYUP-RPI-A uses its onboard CMSIS-DAP probe. With multiple boards connected, set `zephyrWorkbench.debugSerialPort` in the current project to its onboard serial port, such as `COM6`, or set `zephyrWorkbench.debugProbe` to `cmsisdap:<USB serial number>`. The extension checks the probe identity on reconnection.
 

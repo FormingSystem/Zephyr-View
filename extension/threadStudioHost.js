@@ -16,24 +16,32 @@ function exportDraft(parent, draft) {
 }
 
 class ThreadStudioHost {
-  constructor(post, isCurrent) {
+  constructor(post, isCurrent, target) {
     this.post = post;
     this.isCurrent = isCurrent;
+    this.target=target;
     this.sequence = 0;
     this.generation = 0;
-    this.runtime = new ThreadDebug(vscode.debug, () => {
-      if (this.active()) this.post({debug:this.runtime.snapshot(this.state.folder)});
-    });
+    const update=()=>{if (this.active()) this.post({debug:this.debug_state(this.state.folder)});};
+    this.runtime = new ThreadDebug(vscode.debug,update,{reportPauseFailure:(name,error)=>void vscode.window.showWarningMessage(
+      say('结束调试前未收到目标暂停确认','Target halt was not confirmed before ending debugging')+' · '+name+' · '+error.message)});
+    this.launchListener=target?.launchChanged?.event(update);
   }
 
   active() { return Boolean(this.state && this.isCurrent(this.scope)); }
+
+  debug_state(folder) {
+    const state=this.runtime.snapshot(folder),launch=this.target?.pending_launch?.(folder);
+    return launch && !state.sessionId ? {...state,phase:'starting',launchId:launch.id,stopping:launch.cancelled}
+      : {...state,stopping:Boolean(this.runtime.current(folder)?.stopping)};
+  }
 
   enter(state, scope) {
     if (this.scope !== scope) this.leave();
     this.state = state;
     this.scope = scope;
     return {application:state.setup.app, workspace:state.folder?.uri.fsPath, trusted:vscode.workspace.isTrusted,
-      analysis:this.result?.data, debug:this.runtime.snapshot(state.folder)};
+      analysis:this.result?.data, debug:this.debug_state(state.folder)};
   }
 
   leave() {
@@ -46,6 +54,11 @@ class ThreadStudioHost {
     const state = this.state, generation = this.generation;
     const current = () => this.generation === generation && this.active();
     if (m.action === 'launch') return vscode.commands.executeCommand('zephyrWorkbench.launch');
+    if (m.action==='debug' && m.op==='stop') {
+      if (m.launchId) return this.target?.cancel_launch(state.folder,m.launchId);
+      return this.runtime.stop(state.folder,m.sessionId);
+    }
+    if (m.action==='debug' && m.op==='pause') return this.runtime.pause(state.folder,m.sessionId);
     if (m.action === 'debug') return this.runtime.request(state.folder,m.op,m.id,m.token);
     if (m.action === 'export') return this.export(state,m.draft,current);
     if (m.action === 'source') return this.openSource(m.id,current);
@@ -95,7 +108,7 @@ class ThreadStudioHost {
       await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(root), true);
   }
 
-  dispose() {this.leave(); this.runtime.dispose();}
+  dispose() {this.leave(); this.launchListener?.dispose(); this.runtime.dispose();}
 }
 
 module.exports = {ThreadStudioHost,exportDraft};

@@ -134,6 +134,8 @@ In the processing thread, `int (*transform)(int) = driver_transform;` stores a f
 
 ## Inspect a thread’s call stack at a breakpoint
 
+While the target is running or waiting during a step, select **Stop Debugging** to interrupt and end the session. You can also operate the built-in debugger from a terminal. [Standalone GDB debugger](gdb-debugger.en.md)
+
 1. In the native source editor, click the gutter beside an executable line to set a breakpoint. In a trusted workspace, use **Start debugging** in the toolbar. A single project debug configuration starts immediately. If the project has several, select one from **Debug configuration** in the same toolbar first. Without a launch configuration, supported targets use the ELF, GDB and board settings from the current build.
 2. Once stopped at a breakpoint, open **Call stack** in the toolbar. If several sessions are active, pick the **Debug session** first. Use **Stopped thread** to switch between paused threads when more than one is available. Frame `#0` is where the selected thread stopped, followed by its callers. These frames come from the debug adapter for this stop through the Debug Adapter Protocol (DAP).
 3. Select a frame with a source location to inspect its file and line. The studio requests up to 32 frames at a time. Choose **More frames** to inspect a deeper stack. Optimization and debug symbols affect the frames and source locations available. Use **Stepping** to step into, over or out of a call, then compare the new stop.

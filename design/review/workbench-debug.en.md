@@ -4,6 +4,21 @@
 
 A developer should be able to open one workbench from the Z icon, identify the project and build method, complete setup in the relevant section, and see the target and debugger for that build when debugging. The review follows this sequence. The updated design puts environment setup under Workspace and stacks sections vertically. Earlier screenshots with five navigation entries and side-by-side panels document the original issues.
 
+## Debug session review and acceptance checklist (0.5.54)
+
+The studio validated Stop against a suspension token. A step could invalidate the visible button before the new toolbar rendered. Pause also requested threads while the target was running. The previous control tests verified requests to the host, leaving CPU state and shutdown order unobserved.
+
+| Requirement | Design | Acceptance evidence |
+| --- | --- | --- |
+| Cancel startup or stop after stepping | Session identity authorizes cancellation and stopping. Suspension tokens govern frame and variable access. | Cancellation leaves no usable session or child processes. An old button cannot stop a new session. |
+| Stop a running target | Interrupt the target, wait for a GDB stop event, disconnect and reap owned processes. Report a timeout if GDB cannot confirm the halt. | Terminate while the firmware waits indefinitely. Inspect GDB events, QEMU execution records, processes and ports. Repeat while stepping over the blocking call. |
+| Debug outside the editor | The GDB/MI engine owns the target. A DAP adapter exposes the same operations to the studio and terminal. | Resolve a source breakpoint from the ELF. Check line transitions, call stack, variables, registers and memory, then start another session. |
+| Existing projects | Automatic QEMU sessions use the built-in engine. Explicit workspace profiles dispatch to their configured adapter. | Exercise the automatic launch, standalone DAP and explicit profiles separately. A hardware server controls the CPU state after disconnection. |
+
+The unit-test review covered stale session identity, an outstanding step during shutdown, reordered MI replies, missing halt confirmation and duplicate stops. A simulated target checks ordering and error handling. The independent ARM run interrupts an infinite wait and verifies QEMU execution records. It reads memory back after variable writes and compares disassembly with objdump for the same ELF. The VS Code mouse test matches the session ID and its new stack response to each expected source line so a previous session's display cannot pass the check. [Control unit tests](../../tests/programDebugControls.test.js) · [Engine unit tests](../../tests/gdbSession.test.js) · [Adapter unit tests](../../tests/gdbAdapter.test.js) · [ARM acceptance](../../tests/native/gdb_adapter.py)
+
+From the repository root run `node extension/debug/console.js --help` to find the terminal entry point. [User guide](../../extension/guides/gdb-debugger.en.md) · [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/overview) · [GDB/MI](https://sourceware.org/gdb/current/onlinedocs/gdb.html/GDB_002fMI.html)
+
 ## Configuration panel width and build entry points
 
 The three build target rows share column widths for labels, current values and actions. Wide panels allocate 14%, 45% and 41% respectively. At intermediate widths values get 76% and actions move below. In narrow panels each field occupies a full row and long paths can wrap. Layout follows the actual panel width, so opening the debug sidebar, splitting an editor, changing display scaling or detaching the window all work the same way. Workspace information, module status and project configuration wrap within their own panels. Icons, control spacing and graph text retain readable sizes.

@@ -29,6 +29,7 @@ function target_fields(t) {
     ${button('configure', t('配置', 'Configure'))}
     ${button('build', t('构建', 'Build'), 'primary')}
     ${button('debug', t('调试', 'Debug'))}
+    <button type="button" data-action="stopDebug" hidden data-stop="${t('停止调试','Stop debugging')}" data-cancel="${t('取消启动','Cancel launch')}"></button>
   </div>
   <p id="ide-state" class="state" role="status"></p>`;
 }
@@ -103,6 +104,8 @@ function permitted(message, snapshot) {
     return typeof message.id === 'string' && snapshot.rows?.some(row => row.action && row.id === message.id);
   }
   if (message.action === 'debug' && message.id && !snapshot.launches?.some(item => item.id === message.id)) return false;
+  if (message.action === 'debug' && snapshot.debugId) return false;
+  if (message.action === 'stopDebug') return Boolean(snapshot.debugId && snapshot.debugId===message.id);
   return project_actions.has(message.action) && !(snapshot.busy && run_actions.has(message.action));
 }
 

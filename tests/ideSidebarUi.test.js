@@ -34,6 +34,11 @@ function exercise() {
     check(messages.at(-1).action === 'openFolder', 'open workspace action');
     deliver(project);
     check(!element('project').hidden && element('empty').hidden, 'active workspace');
+    deliver({...project,busy:true,debugId:'session-33'});
+    check(button('debug').hidden && !button('stopDebug').hidden && !button('stopDebug').disabled,'stop remains available');
+    button('stopDebug').click();
+    check(messages.at(-1).action==='stopDebug' && messages.at(-1).id==='session-33','stable debug session ID');
+    deliver(project);
     check(element('folder').value === project.folder && element('folder').options.length === 2, 'inline workspace list');
     check(element('app').textContent === project.app && element('board').textContent === project.board, 'target and board');
     check(!element('tools').open && !element('details').open, 'advanced groups collapsed by default');

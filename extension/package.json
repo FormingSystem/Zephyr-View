@@ -27,6 +27,40 @@
     "workspace"
   ],
   "contributes": {
+    "breakpoints": [{"language": "c"}, {"language": "cpp"}, {"language": "asm"}],
+    "debuggers": [{
+      "type": "zephyr-gdb",
+      "label": "Zephyr GDB",
+      "program": "./debug/entry.js",
+      "runtime": "node",
+      "languages": ["c", "cpp", "asm"],
+      "configurationAttributes": {
+        "launch": {
+          "required": ["executable", "serverpath", "machine", "gdbPath"],
+          "properties": {
+            "executable": {"type": "string", "description": "Firmware ELF with debug symbols."},
+            "gdbPath": {"type": "string", "description": "Path to the target GDB executable."},
+            "serverpath": {"type": "string", "description": "Path to qemu-system-arm."},
+            "servertype": {"type": "string", "enum": ["qemu"], "default": "qemu"},
+            "machine": {"type": "string", "description": "QEMU machine name."},
+            "cpu": {"type": "string", "description": "QEMU CPU model."},
+            "serverArgs": {"type": "array", "items": {"type": "string"}},
+            "cwd": {"type": "string"},
+            "runToEntryPoint": {"type": "string", "description": "Run to this function after setting breakpoints."},
+            "stopOnEntry": {"type": "boolean", "description": "Stay at the initial PC when no entry function is specified."}
+          }
+        },
+        "attach": {
+          "required": ["executable", "gdbPath", "gdbTarget"],
+          "properties": {
+            "executable": {"type": "string"},
+            "gdbPath": {"type": "string"},
+            "gdbTarget": {"type": "string", "description": "TCP host:port of the selected, already running GDB server."},
+            "cwd": {"type": "string"}
+          }
+        }
+      }
+    }],
     "customEditors": [{
       "viewType": "zephyrWorkbench.visualProgram",
       "displayName": "%visualProgram%",
@@ -34,6 +68,7 @@
       "priority": "default"
     }],
     "commands": [
+      {"command": "zephyrWorkbench.stopDebugging", "title": "%stopDebugging%", "category": "Zephyr View", "icon": "$(debug-stop)"},
       {"command": "zephyrWorkbench.build", "title": "%buildCurrent%", "category": "Zephyr View", "icon": "$(tools)"},
       {"command": "zephyrWorkbench.openProgrammingStudio", "title": "%programmingStudio%", "category": "Zephyr View", "icon": "$(type-hierarchy)"},
       {"command": "zephyrWorkbench.trackObject", "title": "%trackObject%", "category": "Zephyr View"},
@@ -196,6 +231,7 @@
     }
   },
   "dependencies": {
+    "iconv-lite": "0.6.3",
     "js-yaml": "^4.1.1",
     "jsonc-parser": "3.3.1",
     "vscode-oniguruma": "2.0.1",

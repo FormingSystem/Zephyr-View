@@ -445,6 +445,8 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       if(uri)return vscode.commands.executeCommand('vscode.openFolder',uri);
       return;
     }
+    if (m.action === 'stopDebug' && page==='build' && s.folder && m.id)
+      return services.dispatch('stopDebug',m.id,s.folder.uri.toString());
     if (m.action === 'launch' || m.action === 'selectLaunch') {
       if (page !== 'build' || !s.folder || !vscode.workspace.isTrusted || running.has(s.build?.toString())) return;
       return services.dispatch(m.action === 'launch' ? 'debug' : m.action, m.id, s.folder.uri.toString());
@@ -685,7 +687,7 @@ function registerWorkbench(context, provider) {
   });
   let threadEditor, selectionEditor;
   const threadHost = new ThreadStudioHost(
-    patch => threadEditor?.postThread(patch), scope => threadEditor?.threadCurrent(scope));
+    patch => threadEditor?.postThread(patch), scope => threadEditor?.threadCurrent(scope),provider);
   function threadState(editor, state, scope) {
     if (scope) {
       threadEditor = editor;
@@ -720,6 +722,7 @@ function registerWorkbench(context, provider) {
     folder:() => provider.folder()?.uri.toString() || '', selectFolder:id => provider.selectWorkspace(id),
     open, run:action => (editors.main || editors.configuration).run(action), execute,
     debug:(id,folder) => provider.launchWorkspace(id,folder),
+    stopDebug:(id)=>provider.stop_debug(provider.folder(),id),
     async selectLaunch(id,folder) {
       const selected = await provider.select_launch(id,folder);
       if (!selected) return;
@@ -740,6 +743,9 @@ function registerWorkbench(context, provider) {
       return safeRefresh();
     }),
     threadHost,editors);
+  if (provider.launchChanged) context.subscriptions.push(provider.launchChanged.event(()=>{
+    void Promise.all(editors.each(editor=>editor.page==='build' && editor.refresh())).catch(report);
+  }));
   context.subscriptions.push(vscode.tasks.onDidEndTaskProcess(async event=>{
     const task=event.execution.task.definition;
     if (task.type !== 'zephyrWorkbench' || event.exitCode === undefined) return;

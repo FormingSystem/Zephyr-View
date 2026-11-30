@@ -26,6 +26,7 @@ function create_ide_commands(host) {
     if (action === 'configure' || action === 'build') return start(action,displayed_folder);
     if (!displayed_folder) return;
     if (action === 'debug') return host.debug(id,displayed_folder);
+    if (action === 'stopDebug') return host.stopDebug(id,displayed_folder);
     if (action === 'selectLaunch') return host.selectLaunch(id,displayed_folder);
     if (action === 'selectFolder') return host.selectFolder(id);
     if (action === 'openRow') return host.openRow(id,displayed_folder);

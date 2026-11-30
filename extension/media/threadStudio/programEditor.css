@@ -27,6 +27,16 @@ body {margin:0;padding:0;display:flex;flex-direction:column;min-height:100dvh;}
 #commands .studio-debug-start::before{content:"";display:inline-block;border-block:.33em solid transparent;border-inline-start:.5em solid currentColor;margin-inline-end:.5em;}
 #commands .studio-debug-start:hover{background:var(--vscode-button-hoverBackground);}
 .studio-debug-state{color:var(--vscode-descriptionForeground);max-width:15em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.studio-inspector-controls{margin:0;padding:0;border:0;min-width:0;display:grid;gap:.5rem}
+.studio-inspector-input,.studio-inspector-scopes,.studio-watch-row{display:flex;align-items:center;gap:.45rem}
+.studio-inspector-input input{min-width:0;flex:1}
+.studio-inspector-scopes [aria-pressed="true"]{border-bottom:2px solid var(--vscode-focusBorder)}
+.studio-debug-values{display:grid;grid-template-columns:minmax(5rem,auto) 1fr;margin:.5rem 0}
+.studio-debug-values :is(dd,dt){margin:0;padding:.2rem;border-bottom:1px solid var(--vscode-panel-border);overflow-wrap:anywhere}
+.studio-debug-values dd,.studio-watch-row{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem}
+.studio-inspector pre{overflow-x:auto;margin:0;font-family:var(--vscode-editor-font-family,monospace)}
+.studio-debug button[data-debug="stop"]{color:var(--vscode-debugIcon-stopForeground,var(--vscode-errorForeground));font-weight:600}
+.studio-debug button[data-debug="stop"]::before{content:"";display:inline-block;width:.65em;height:.65em;margin-inline-end:.4em;background:currentColor;border-radius:1px}
 #commands button[data-command=window]{border-inline-start:1px solid var(--vscode-panel-border);border-radius:0;margin-inline-start:.35rem;}
 #feedback {color:var(--vscode-descriptionForeground);overflow-wrap:anywhere;padding:.3em .8em;}
 #feedback:empty {display:none;}

@@ -2,6 +2,10 @@
 
 function build_launch_controls(state) {
   const {choices = [], selected} = state.launch || {};
+  if (state.launch?.debugId) {
+    const label=state.launch.starting ? tr('取消启动','Cancel launch') : tr('停止调试','Stop debugging');
+    return '<button type="button" data-act="build-open:debug" class="plain">'+label+'</button>';
+  }
   const disabled = state.busy || !state.trusted || !state.folder;
   const caption = choices.length ? tr('调试', 'Debug') : tr('自动调试', 'Auto debug');
   const title = choices.length === 1 ? caption + ' · ' + choices[0].label : caption;
@@ -16,6 +20,7 @@ function build_launch_controls(state) {
 }
 
 function start_build_debug(root, state) {
+  if (state.launch?.debugId) return send('stopDebug',state.launch.debugId);
   const id = root.querySelector('#build-launch-choice')?.value || state.launch?.choices[0]?.id || '';
   send('launch', id);
 }

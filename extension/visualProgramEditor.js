@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const {ProgramStudioWindow} = require('./programStudioWindow');
 const {selected_application,studio_application_panel}=require('./studio_application_panel');
 const {contains_uri}=require('./sourceDocument');
-const {ProgramDebugControls} = require('./programDebugControls');
+const {ProgramDebugControls, launchBesideStudio} = require('./programDebugControls');
 const {studio_project_sources} = require('./studioProjectSourceHost');
 const {studio_designer_source} = require('./studioDesignerSource');
 const {studio_program_symbols} = require('./studioProgramSymbols');
@@ -194,8 +194,9 @@ class VisualProgramEditor {
     const designer_source=new studio_designer_source(vscode,panel,document,send,()=>decode(document.getText()));
     const symbols=new studio_program_symbols(vscode,{catalog:project_sources.catalog,panel,
       show:(doc,line)=>designer_source.show(doc,line)});
-    const debug = this.runtime && new ProgramDebugControls({runtime:this.runtime,folder,
-      launch:(scope,id)=>this.target.launch_profile_id(scope,id),profiles:scope=>this.target.launch_profile(scope),
+    const debug = this.runtime && new ProgramDebugControls({runtime:this.runtime,target:this.target,folder,
+      launch:(scope,id)=>launchBesideStudio(vscode,panel,()=>this.target.launch_profile_id(scope,id)),
+      profiles:scope=>this.target.launch_profile(scope),
       showFrame:(frame,scope,current,session)=>open_debug_frame(frame,scope,project_sources,current,session),
       report:notice,isVisible:() => panel.visible,send:data => { if (panel.visible) void send(data); }});
     const visibility = panel.onDidChangeViewState(() => { if (panel.visible) debug?.refresh(); });

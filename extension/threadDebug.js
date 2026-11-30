@@ -25,6 +25,7 @@ class Suspension {
     this.resumed = new Set();
     this.version = 0;
     this.rows = emptyRows();
+    this.capabilities={};
   }
 
   get token() { return this.session.id + ':' + this.version; }
@@ -45,6 +46,7 @@ class Suspension {
       this.resumed.clear();
     }
     if (Number.isInteger(body.threadId)) {
+      this.lastThreadId = body.threadId;
       this.stopped.add(body.threadId);
       this.resumed.delete(body.threadId);
     }
@@ -53,6 +55,7 @@ class Suspension {
   }
 
   resume(thread, partial) {
+    if (Number.isInteger(thread)) this.lastThreadId = thread;
     this.invalidate();
     if (partial && Number.isInteger(thread)) {
       this.stopped.delete(thread);
@@ -125,8 +128,10 @@ class Suspension {
 
 /** Track DAP lifecycle from activation; opening the view never starts or interrupts a target. */
 class ThreadDebug {
-  constructor(debug, changed = () => {}) {
+  constructor(debug, changed = () => {}, {pauseTimeout=1500,reportPauseFailure=()=>{}}={}) {
     this.debug = debug;
+    this.pauseTimeout=pauseTimeout;
+    this.reportPauseFailure=reportPauseFailure;
     this.observers = new Set([changed]);
     this.records = new Map();
     this.choices = new Map();
@@ -165,6 +170,7 @@ class ThreadDebug {
   tracker(session) {
     const record = this.add(session);
     if (!record) return;
+    this.changed();
     let pendingResume;
     return {
       onWillReceiveMessage:message => {
@@ -176,6 +182,12 @@ class ThreadDebug {
         this.changed();
       },
       onDidSendMessage:message => {
+        if ((message.type==='response' && message.command==='initialize' && message.success) ||
+            (message.type==='event' && message.event==='capabilities')) {
+          Object.assign(record.capabilities,message.body?.capabilities || message.body);
+          this.changed();
+          return;
+        }
         if (message.type === 'response' && pendingResume && message.request_seq === pendingResume.seq) {
           const {before,thread} = pendingResume;
           pendingResume = undefined;
@@ -194,9 +206,12 @@ class ThreadDebug {
           case 'continued': pendingResume = undefined; record.resume(body.threadId, body.allThreadsContinued === false); break;
           case 'invalidated': record.invalidate(); break;
           case 'thread':
+            if (body.reason!=='exited') return;
+            if (record.lastThreadId===body.threadId) record.lastThreadId=undefined;
+            if (!record.isStopped(body.threadId)) return;
             pendingResume = undefined;
-            if (record.phase !== 'stopped') return;
             record.resume(body.threadId,true);
+            if (record.lastThreadId===body.threadId) record.lastThreadId=undefined;
             break;
           case 'exited':
           case 'terminated': return this.remove(session);
@@ -225,6 +240,55 @@ class ThreadDebug {
     const sessions = choices.map(({session}) => ({id:session.id, name:session.name, type:session.type}));
     return {phase:current?.phase || 'disconnected', reason:current?.reason || '', sessions,
       sessionId:current?.session.id, image:text(current?.session.configuration?.executable || current?.session.configuration?.program), token:current?.token || '', ...(current?.rows || emptyRows())};
+  }
+
+  pause_before_exit(record) {
+    if (record.pausing) return record.pausing;
+    const active=()=>this.records.get(record.session.id)===record && record.phase==='running';
+    record.pausing=new Promise(resolve=>{
+      let finished=false;
+      const done=error=>{
+        if (finished) return;
+        finished=true;clearTimeout(timer);listener.dispose();resolve(error);
+      };
+      const listener=this.onDidChange(()=>{if (!active()) done();});
+      const timer=setTimeout(()=>done(new Error('Target pause timed out')),this.pauseTimeout);
+      const pause=async()=>{
+        let threadId=record.lastThreadId;
+        if (!Number.isInteger(threadId)) {
+          const {threads=[]}=await record.session.customRequest('threads',{});
+          threadId=threads.find(t=>Number.isInteger(t.id))?.id;
+        }
+        if (finished || !active()) return;
+        if (!Number.isInteger(threadId)) throw Error('No running thread');
+        // Only a DAP stopped event confirms the target actually halted.
+        await record.session.customRequest('pause',{threadId});
+      };
+      pause().catch(done);
+    }).finally(()=>{record.pausing=undefined;});
+    return record.pausing;
+  }
+
+  async pause(folder,id) {
+    const record=this.current(folder);
+    if (record?.session.id!==id || !record || record.phase!=='running' || record.stopping) return;
+    if (record.session.type==='zephyr-gdb') return record.session.customRequest('pause',{threadId:record.lastThreadId ?? 0});
+    const error=await this.pause_before_exit(record);
+    if (error) throw error;
+  }
+
+  stop(folder,id) {
+    const record=this.matching(folder).find(item=>item.session.id===id);
+    if (!record || record.stopping) return record?.stopping;
+    record.stopping=Promise.resolve().then(async()=>{
+      if (record.phase==='running' && record.session.type!=='zephyr-gdb') {
+        const error=await this.pause_before_exit(record);
+        if (error) this.reportPauseFailure(record.session.name,error);
+      }
+      if (this.records.get(id)===record) await this.debug.stopDebugging(record.session);
+    }).finally(()=>{record.stopping=undefined;this.changed();});
+    this.changed();
+    return record.stopping;
   }
 
   async request(folder, action, id, token) {

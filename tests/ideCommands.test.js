@@ -8,7 +8,7 @@ function fixture() {
   let folder = 'workspace-alpha';
   const calls = [];
   const host = {folder:() => folder};
-  for (const op of ['open','openRow','selectFolder','selectLaunch','debug','execute','run']) {
+  for (const op of ['open','openRow','selectFolder','selectLaunch','debug','stopDebug','execute','run']) {
     host[op] = (...args) => calls.push([op,...args]);
   }
   return {host, calls, route:create_ide_commands(host), select:id => {folder = id;}};
@@ -16,18 +16,19 @@ function fixture() {
 
 test('sidebar actions resolve to existing project operations', () => {
   const {route,host,calls} = fixture();
-  for (const [action,id] of [['goBuild'],['goConfiguration'],['selectLaunch','gdb'],['debug','gdb'],['uml']]) {
+  for (const [action,id] of [['goBuild'],['goConfiguration'],['selectLaunch','gdb'],['debug','gdb'],['stopDebug','session-33'],['uml']]) {
     route(action,id,host.folder());
   }
   assert.deepEqual(calls,[
-    ['open','build'], ['open','configuration'], ['selectLaunch','gdb','workspace-alpha'], ['debug','gdb','workspace-alpha'], ['execute','zephyrWorkbench.umlModeling']
+    ['open','build'], ['open','configuration'], ['selectLaunch','gdb','workspace-alpha'], ['debug','gdb','workspace-alpha'],
+    ['stopDebug','session-33','workspace-alpha'],['execute','zephyrWorkbench.umlModeling']
   ]);
 });
 
 test('changing workspace invalidates buttons from the previous view', () => {
   const {route,calls,select} = fixture();
   select('workspace-beta');
-  for (const action of ['build','openSourceFile','selectFolder','selectLaunch','debug','openRow','uml','goWorkspace']) {
+  for (const action of ['build','openSourceFile','selectFolder','selectLaunch','debug','stopDebug','openRow','uml','goWorkspace']) {
     route(action,'old-id','workspace-alpha');
   }
   route('arbitrary.command','','workspace-beta');

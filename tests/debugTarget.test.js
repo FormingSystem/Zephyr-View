@@ -20,7 +20,7 @@ class Emitter {
   fire(value) { this.handlers.forEach(callback => callback(value)); }
 }
 
-const editorChanged = new Emitter(), sessionChanged = new Emitter();
+const editorChanged = new Emitter(), sessionChanged = new Emitter(), sessionStarted=new Emitter();
 const commands = new Map(), launches = [];
 const ignore = () => ({dispose() {}});
 const vscode = {
@@ -29,7 +29,7 @@ const vscode = {
   FileType:{File:1,Directory:2}, l10n:{t:(text,...args)=>text.replace(/\{(\d+)\}/g,(_,index)=>args[index])},
   commands:{registerCommand:(id,run)=>commands.set(id,run),executeCommand:async()=>{}},
   window:{onDidChangeActiveTextEditor:editorChanged.event,registerTreeDataProvider:ignore,registerCustomEditorProvider:ignore},
-  debug:{onDidChangeActiveDebugSession:sessionChanged.event,onDidStartDebugSession:ignore,onDidTerminateDebugSession:ignore,
+  debug:{onDidChangeActiveDebugSession:sessionChanged.event,onDidStartDebugSession:sessionStarted.event,onDidTerminateDebugSession:ignore,
     startDebugging:(folder,name)=>launches.push([folder.name,name])},
   workspace:{
     getWorkspaceFolder(file) {
@@ -61,6 +61,14 @@ try {
   Module._load=function(name,parent,...rest) {
     if(name==='vscode')return vscode;
     if(name==='./workbench' && parent.filename===require.resolve('../extension/extension'))return {registerWorkbench(){}};
+    // A real west workspace may contain the repository's .cache. Isolate the fixture's parent.
+    if(name==='./westWorkspace' && parent.filename===require.resolve('../extension/workspace')) {
+      const west=loader.call(this,name,parent,...rest);
+      return {...west,async westTopdir(folder) {
+        const root=await west.westTopdir(folder);
+        if (root && path.relative(os.tmpdir(),root).split(path.sep)[0].startsWith('zephyr-workspace-roots-')) return root;
+      }};
+    }
     return loader.call(this,name,parent,...rest);
   };
   ({activate}=require('../extension/extension'));
@@ -87,7 +95,7 @@ async function setup(t) {
   vscode.window.activeTextEditor=undefined;
   vscode.debug.activeDebugSession=undefined;
   launches.length=0;
-  editorChanged.handlers.length=sessionChanged.handlers.length=0;
+  editorChanged.handlers.length=sessionChanged.handlers.length=sessionStarted.handlers.length=0;
   const saved=new Map();
   const state={get:(key,fallback)=>saved.has(key)?saved.get(key):fallback,update:(key,value)=>saved.set(key,value)};
   const {target}=activate({subscriptions:[],workspaceState:state,extensionUri:uri(directory)});
@@ -205,7 +213,7 @@ test('automatic debug uses the current ARM ELF, generated QEMU path and a single
   vscode.workspace.getConfiguration=(section,uri)=>section==='launch'?{get:(_key,otherwise)=>otherwise}:originalConfig(section,uri);
   vscode.workspace.isTrusted=true;
   vscode.window.showWarningMessage=message=>warnings.push(message);
-  vscode.extensions={getExtension:id=>id==='marus25.cortex-debug'};
+  vscode.extensions={getExtension:()=>assert.fail('QEMU debug must work without an installed third-party debugger')};
   const directory=path.join(a.uri.fsPath,'build'),binary=path.join(directory,'zephyr','zephyr.elf');
   const header=Buffer.alloc(20);
   Buffer.from([0x7f,69,76,70,1,1]).copy(header);header.writeUInt16LE(40,18);
@@ -216,10 +224,32 @@ test('automatic debug uses the current ARM ELF, generated QEMU path and a single
   await Promise.all([target.launchWorkspace('',a.uri.toString()),commands.get('zephyrWorkbench.launch')()]);
   assert.equal(launches.length,1);
   const config=launches[0][1];
+  assert.equal(config.type,'zephyr-gdb');
   assert.equal(config.machine,'mps2-an386');
   assert.equal(config.runToEntryPoint,'main');
   assert.equal(config.executable,binary);
   assert.equal(config.serverpath,process.execPath);
+  // A studio launch can be cancelled during preparation, and again while VS Code is starting the adapter.
+  const preparing=target.launch_automatic(a), first=target.pending_launch(a);
+  target.cancel_launch(a,first.id);
+  await preparing;
+  assert.equal(launches.length,1);
+  const oldStart=vscode.debug.startDebugging,oldStop=vscode.debug.stopDebugging,stopped=[];
+  t.after(()=>{vscode.debug.startDebugging=oldStart;vscode.debug.stopDebugging=oldStop;});
+  let started,releaseStart;
+  const dispatched=new Promise(resolve=>{started=resolve;});
+  vscode.debug.startDebugging=(_folder,selected)=>{started(selected);return new Promise(resolve=>{releaseStart=resolve;});};
+  vscode.debug.stopDebugging=session=>stopped.push(session.id);
+  const pending=target.launch_automatic(a), owned=await dispatched;
+  target.cancel_launch(a,first.id);
+  assert.equal(target.pending_launch(a).cancelled,false);
+  target.cancel_launch(a,owned.zephyrLaunchId);
+  releaseStart(true);await pending;
+  sessionStarted.fire({id:'other',name:owned.name,workspaceFolder:a,configuration:{...owned,zephyrLaunchId:'different'}});
+  assert.deepEqual(stopped,[]);
+  sessionStarted.fire({id:'owned',name:owned.name,workspaceFolder:a,configuration:owned});
+  assert.deepEqual(stopped,['owned']);
+  target.debug_sessions.clear();
   await fs.writeFile(cache,(await fs.readFile(cache,'utf8')).replace('mps2/an386','other'));
   await target.launchWorkspace('',a.uri.toString());
   assert.match(warnings.pop(),/No automatic debugger/);

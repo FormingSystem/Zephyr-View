@@ -3,11 +3,24 @@
 // Control only the adapter associated with the design's workspace and suspension token.
 const stepCommands = new Set(['continue','next','stepIn','stepOut']);
 const stack_page_size = 32;
+const {StudioDebugInspector}=require('./studio_debug_inspector');
+
+/** Give the debugger a source editor group while keeping the Studio controls visible. */
+async function launchBesideStudio(api, panel, launch) {
+  const groups = api.window.tabGroups;
+  if (groups?.activeTabGroup && panel.viewColumn === groups.activeTabGroup.viewColumn) {
+    const command = groups.all.length === 1 ? 'workbench.action.newGroupRight' : 'workbench.action.focusNextGroup';
+    await api.commands.executeCommand(command);
+  }
+  return launch();
+}
 
 class ProgramDebugControls {
-  constructor({runtime,folder,launch,profiles,showFrame,report,send,isVisible=() => true}) {
-    Object.assign(this,{runtime,folder,launch,profiles,showFrame,report,send,isVisible});
+  constructor({runtime,folder,launch,profiles,target,showFrame,report,send,isVisible=() => true}) {
+    Object.assign(this,{runtime,folder,launch,profiles,target,showFrame,report,send,isVisible});
     this.subscription = runtime.onDidChange(() => this.refresh());
+    this.inspector=new StudioDebugInspector();
+    this.launchSubscription=target?.launchChanged?.event(()=>this.refresh());
   }
 
   current(token) {
@@ -18,8 +31,12 @@ class ProgramDebugControls {
   state() {
     const snapshot = this.runtime.snapshot(this.folder);
     const selected = snapshot.sessions.find(s => s.id === snapshot.sessionId);
+    const starting=!selected && this.target?.pending_launch?.(this.folder);
+    const finishing=!selected && !starting && this.target?.host_session_active?.(this.folder);
     return {type:'debugState',active:Boolean(selected),paused:snapshot.phase==='stopped',
-      phase:snapshot.phase,reason:snapshot.reason,sessionId:snapshot.sessionId,
+      phase:starting ? 'starting' : snapshot.phase,reason:snapshot.reason,sessionId:snapshot.sessionId,
+      stopping:Boolean(this.runtime.current(this.folder)?.stopping || starting?.cancelled || finishing),
+      launchId:starting?.id,capabilities:this.runtime.current(this.folder)?.capabilities,
       profiles:!selected && this.folder ? this.profiles?.(this.folder) : undefined,
       sessions:snapshot.sessions,token:snapshot.token,name:selected?.name || ''};
   }
@@ -30,7 +47,7 @@ class ProgramDebugControls {
     if (state.token !== this.location?.token) this.location = undefined;
     this.send({...state,...this.location?.data});
     const record = this.current(state.token);
-    if (!state.paused || !record || this.location) return;
+    if (!state.paused || !record || record.stopping || this.location) return;
     const lookup = this.location = {token:state.token,data:{}};
     this.read_threads(record,lookup).catch(error => this.failed(lookup,error));
   }
@@ -58,6 +75,7 @@ class ProgramDebugControls {
     const {threads}=lookup.data;
     const thread=threads?.find(item=>item.id===id);
     if (!thread || !record.isStopped(id)) return;
+    record.lastThreadId=id;
     const selected=this.location={token:lookup.token,data:{threads,thread}};
     return this.read_stack(record,selected).catch(error=>this.failed(selected,error));
   }
@@ -75,35 +93,56 @@ class ProgramDebugControls {
       const seen=new Set(previous.map(frame=>frame.id));
       const page=(response?.stackFrames || []).filter(frame=>!seen.has(frame.id)).map(frame=>({
         id:frame.id,name:frame.name,path:frame.source?.path,sourceName:frame.source?.name,
-        sourceReference:frame.source?.sourceReference || 0,line:frame.line
+        sourceReference:frame.source?.sourceReference || 0,line:frame.line,instructionPointerReference:frame.instructionPointerReference
       }));
       data.frames=previous.concat(page);
       data.frame=data.frames[0];
       data.hasMore=page.length>0 && (Number.isSafeInteger(response?.totalFrames)
         ? data.frames.length<response.totalFrames : page.length===stack_page_size);
       this.send({...this.state(),...data});
+      if (this.inspecting && !previous.length && data.frame) await this.inspect_frame(record,lookup,data.frame.id);
     } finally {lookup.loading=false;}
   }
 
-  async handle({op='start',token,id,threadId}) {
+  inspect_frame(record,location,id) {
+    const frame=location.data.frames?.find(f=>f.id===id);
+    if (!frame) return;
+    this.inspecting=true;
+    const current=()=>!this.closed && this.inspecting && this.location===location && this.current(location.token)===record;
+    return this.inspector.open(record.session,frame,current,inspection=>{
+      if (!current()) return;
+      location.data.inspection=inspection;
+      this.send({...this.state(),...location.data});
+    });
+  }
+
+  async handle({op='start',token,id,threadId,sessionId,launchId}) {
     if (this.closed || !this.folder) return;
-    if (op==='start') return this.launch(this.folder,id);
+    if (op==='start') {
+      if (this.starting || this.runtime.current(this.folder) || this.target?.pending_launch?.(this.folder)) return;
+      this.starting=true;
+      try {return await this.launch(this.folder,id);}
+      finally {this.starting=false;}
+    }
+    if (op==='stop' && launchId) return this.target?.cancel_launch(this.folder,launchId);
+    if (op==='stop' || op==='pause') {
+      const live=this.runtime.current(this.folder);
+      if (!live || (sessionId ? live.session.id!==sessionId : live.token!==token)) return;
+      if (op==='stop') return this.runtime.stop(this.folder,live.session.id);
+      return this.runtime.pause(this.folder,live.session.id);
+    }
     const record = this.current(token);
     if (!record) return;
     if (op==='session') return this.runtime.request(this.folder,'session',id,token);
-    if (op==='stop') return this.runtime.debug.stopDebugging(record.session);
-    if (op==='pause' && record.phase!=='stopped') {
-      const {threads=[]} = await record.session.customRequest('threads',{});
-      const thread = threads.find(t => Number.isSafeInteger(t.id));
-      if (!this.closed && this.current(token)===record && thread)
-        return record.session.customRequest('pause',{threadId:thread.id});
-      return;
-    }
     const location = this.location;
-    if (record.phase!=='stopped' || location?.token!==token) return;
+    if (op==='inspectClose') {this.inspecting=false;return;}
+    if (record.phase!=='stopped' || record.stopping || location?.token!==token) return;
     if (op==='thread') return this.select_thread(record,location,id);
     const thread = location.data.thread;
     if (!thread || !record.isStopped(thread.id)) return;
+    if (op==='inspect') return this.inspect_frame(record,location,id ?? location.data.frame?.id);
+    if (this.inspecting && ['scope','expand','parent','watchAdd','watchRemove','setValue','memory','assembly'].includes(op))
+      return this.inspector.act(op,id,record.capabilities);
     if (op==='moreFrames' && threadId===thread.id && location.data.hasMore)
       return this.read_stack(record,location).catch(error=>this.failed(location,error));
     if (op==='frame') {
@@ -114,11 +153,14 @@ class ProgramDebugControls {
           this.current(token)===record && this.location===location && record.isStopped(thread.id),record.session);
       }
     }
-    if (thread && record.isStopped(thread.id) && stepCommands.has(op))
-      return record.session.customRequest(op,{threadId:thread.id});
+    if (stepCommands.has(op) && !record.stopping && record.stepping!==token) {
+      record.stepping=token;
+      try {return await record.session.customRequest(op,{threadId:thread.id});}
+      finally {if (record.stepping===token) record.stepping=undefined;}
+    }
   }
 
-  dispose() { this.closed=true; this.subscription.dispose(); }
+  dispose() { this.closed=true; this.subscription.dispose(); this.launchSubscription?.dispose(); }
 }
 
-module.exports = {ProgramDebugControls};
+module.exports = {ProgramDebugControls, launchBesideStudio};

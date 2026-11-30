@@ -9,6 +9,7 @@ const {openGuide, copyTutorialExamples} = require('./gettingStarted');
 const {pickDirectory} = require('./fileDialogs');
 const {path: displayPath, directory: directoryLabel} = require('./media/pathDisplay');
 const path = require('node:path');
+const {randomUUID}=require('node:crypto');
 const {debugRunner, hasCurrentBuild, hasFile, lastBuildFailure, looksLikeZephyr, readTarget, readText} = require('./target');
 const {imageDomains} = require('./sysbuild');
 const {selectedTarget, applyLastConfigureResult} = require('./buildSetup');
@@ -70,16 +71,29 @@ class DebugTarget {
     this.rescanPending = false;
     this.detectedFolders = new Set();
     this.pending_debug = new Set();
+    this.automatic_launches = new Map();
+    this.cancelled_launches = new Map();
+    this.launchChanged = new vscode.EventEmitter();
     this.debug_sessions = new Map();
     context.subscriptions.push(vscode.debug.onDidStartDebugSession(session=>{
-      if (session.workspaceFolder) this.debug_sessions.set(session.id,session.workspaceFolder.uri.toString());
-    }),vscode.debug.onDidTerminateDebugSession(session=>this.debug_sessions.delete(session.id)));
+      if (!session.workspaceFolder) return;
+      const folder=session.workspaceFolder.uri.toString();
+      this.debug_sessions.set(session.id,folder);
+      const id=session.configuration?.zephyrLaunchId;
+      if (id && this.cancelled_launches.get(id)===folder) {
+        this.cancelled_launches.delete(id);
+        Promise.resolve(vscode.debug.stopDebugging(session)).catch(error=>vscode.window.showErrorMessage(error.message));
+      }
+    }),vscode.debug.onDidTerminateDebugSession(session=>{
+      this.debug_sessions.delete(session.id);
+      this.launchChanged.fire();
+    }));
     this.targetChanged = new vscode.EventEmitter();
     this.onDidRefreshTarget = this.targetChanged.event;
     this.selectedRoot = context.workspaceState.get('debug.workspaceFolder');
     this.followEditor(vscode.window.activeTextEditor);
     this.followFolder(vscode.debug.activeDebugSession?.workspaceFolder);
-    context.subscriptions.push(this.changed, this.targetChanged);
+    context.subscriptions.push(this.changed, this.targetChanged, this.launchChanged);
   }
 
   folder() {
@@ -274,7 +288,8 @@ class DebugTarget {
   launch_profile(folder) {
     const choices = launchOptions(folder);
     const saved = this.context.workspaceState.get('debug.launch:' + folder.uri.toString());
-    return {choices, selected:choices.find(choice => choice.id === saved)?.id};
+    return {choices, selected:choices.find(choice => choice.id === saved)?.id,
+      debugId:this.debug_identity(folder),starting:Boolean(this.pending_launch(folder) && !this.debug_runtime?.current(folder))};
   }
 
   async select_launch(id, displayed_folder) {
@@ -311,10 +326,40 @@ class DebugTarget {
       state.get('build:'+key),state.get('buildSetup.app:'+key),state.get('buildSetup.board:'+key)]);
   }
 
+  pending_launch(folder) {
+    return this.automatic_launches.get(folder?.uri.toString());
+  }
+
+  host_session_active(folder) {
+    return Boolean(folder && (sessionFor(folder) || [...this.debug_sessions.values()].includes(folder.uri.toString())));
+  }
+
+  cancel_launch(folder,id) {
+    const started=this.debug_runtime?.matching(folder).find(({session})=>session.configuration?.zephyrLaunchId===id);
+    if (started) return this.debug_runtime.stop(folder,started.session.id);
+    const attempt=this.pending_launch(folder);
+    if (!attempt || attempt.id!==id || attempt.cancelled) return;
+    attempt.cancelled=true;
+    if (attempt.submitted) this.cancelled_launches.set(id,folder.uri.toString());
+    this.launchChanged.fire();
+  }
+
+  debug_identity(folder) {
+    return this.debug_runtime?.current(folder)?.session.id || this.pending_launch(folder)?.id;
+  }
+
+  stop_debug(folder=this.folder(),id=this.debug_identity(folder)) {
+    if (!folder || !id) return;
+    if (this.debug_runtime?.matching(folder).some(({session})=>session.id===id)) return this.debug_runtime.stop(folder,id);
+    return this.cancel_launch(folder,id);
+  }
+
   async launch_automatic(folder) {
     const key = folder.uri.toString(), selection = this.debug_selection(folder);
-    if (this.pending_debug.has(key) || sessionFor(folder) || [...this.debug_sessions.values()].includes(key)) return;
-    this.pending_debug.add(key);
+    if (this.automatic_launches.has(key) || this.host_session_active(folder)) return;
+    const attempt={id:randomUUID(),cancelled:false,submitted:false};
+    this.automatic_launches.set(key,attempt);
+    this.launchChanged.fire();
     try {
       if (!vscode.workspace.isTrusted) throw Error(debug_text(vscode,'Trust this workspace before debugging.','请先信任当前工作区再启动调试。'));
       const build = await this.buildDir(folder);
@@ -323,14 +368,18 @@ class DebugTarget {
       const failure = await lastBuildFailure(this.context,snapshot);
       if (failure?.action === 'build') throw Error(debug_text(vscode,'The last build failed. Build this application successfully before debugging.',
         '上次构建失败，请先成功构建当前应用后再调试。'));
+      if (attempt.cancelled) return;
       const config = await automatic_configuration(vscode,this.context,snapshot);
-      if (!config || selection !== this.debug_selection(folder) || launchOptions(folder).length || !vscode.workspace.isTrusted ||
-          !vscode.workspace.workspaceFolders?.some(root=>root.uri.toString()===key) || sessionFor(folder) ||
-          [...this.debug_sessions.values()].includes(key)) return;
-      return await vscode.debug.startDebugging(folder,config);
+      if (attempt.cancelled || !config || selection !== this.debug_selection(folder) || launchOptions(folder).length || !vscode.workspace.isTrusted ||
+          !vscode.workspace.workspaceFolders?.some(root=>root.uri.toString()===key) || this.host_session_active(folder)) return;
+      attempt.submitted=true;
+      const started=await vscode.debug.startDebugging(folder,{...config,zephyrLaunchId:attempt.id});
+      if (!started) this.cancelled_launches.delete(attempt.id);
+      return started;
     } catch (error) {
-      await vscode.window.showWarningMessage(error.message);
-    } finally { this.pending_debug.delete(key); }
+      this.cancelled_launches.delete(attempt.id);
+      if (!attempt.cancelled) void vscode.window.showWarningMessage(error.message);
+    } finally { this.automatic_launches.delete(key);this.launchChanged.fire(); }
   }
 
   async launch(studioFolder) {
@@ -354,6 +403,7 @@ class DebugTarget {
 function activate(context) {
   const target = new DebugTarget(context);
   const debug_runtime = registerWorkbench(context, target);
+  target.debug_runtime=debug_runtime;
   registerVisualProgram(context, target, debug_runtime);
   register_live_source(context);
   const register = (name, fn) => context.subscriptions.push(vscode.commands.registerCommand('zephyrWorkbench.' + name, fn));
@@ -365,6 +415,7 @@ function activate(context) {
   register('chooseWorkspaceFolder', () => target.chooseFolder());
   register('chooseBuild', () => target.chooseBuild());
   register('launch', () => target.launch());
+  register('stopDebugging', () => target.stop_debug());
   register('open', async () => {
     target.manual = true;
     await context.workspaceState.update('targetVisible', true);

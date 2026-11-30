@@ -3,7 +3,7 @@
 const {randomBytes}=require('node:crypto');
 const {studio_project_flow}=require('./studio_project_flow');
 const {studio_project_sources}=require('./studioProjectSourceHost');
-const {ProgramDebugControls}=require('./programDebugControls');
+const {ProgramDebugControls, launchBesideStudio}=require('./programDebugControls');
 const {resolveDirectory}=require('./fileDialogs');
 const {supports_source}=require('./sourceDocument');
 const {isApplication}=require('./applicationCatalog');
@@ -58,7 +58,7 @@ class studio_application_panel {
     };
     this.sources=new studio_project_sources(panel,{uri:application},target,undefined,{native:true,folder,application,initial_source,initial_source_explicit});
     this.flow=new studio_project_flow(api,{application,folder,target,sources:this.sources,send});
-    this.debug=runtime && new ProgramDebugControls({runtime,folder,send,isVisible:()=>panel.visible,
+    this.debug=runtime && new ProgramDebugControls({runtime,target,folder,send,isVisible:()=>panel.visible,
       launch:async(scope,id)=>{
         const active=await selected_application(api,scope,target,target.context);
         const current=configured_application(api,scope,target,target.context) || scope.uri;
@@ -68,7 +68,7 @@ class studio_application_panel {
             'Select this application in Build before starting its debugger.'});
           return false;
         }
-        return target.launch_profile_id(scope,id);
+        return launchBesideStudio(api,panel,()=>target.launch_profile_id(scope,id));
       },profiles:scope=>target.launch_profile(scope),
       showFrame:(frame,scope,current,session)=>show_frame(frame,scope,this.sources,current,session),
       report:notice=>send({notice})});

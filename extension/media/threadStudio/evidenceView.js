@@ -124,18 +124,23 @@ globalThis.ThreadEvidenceView = (() => {
   function runtime(ctx) {
     const {state,t} = ctx;
     const d = state.debug || {phase:'disconnected'};
-    const send = (op,id) => ctx.post({action:'debug',op,id,token:d.token});
-    const phases = {disconnected:t('未连接','Disconnected'),unknown:t('等待暂停状态','Awaiting stop state'),running:t('运行中','Running'),stopped:t('已暂停','Stopped')};
-    const caption = ctx.preview ? (d.phase==='stopped' ? t('模拟继续','Simulate resume') : t('模拟暂停','Simulate stop')) : t('启动调试…','Start debugging…');
-    const connect = button(caption,()=>ctx.post({action:'launch'}));
-    connect.disabled=!state.trusted;
+    const send = (op,id) => ctx.post({action:'debug',op,id,token:d.token,sessionId:d.sessionId,launchId:d.launchId});
+    const phases = {starting:t('正在启动…','Starting…'),disconnected:t('未连接','Disconnected'),unknown:t('等待暂停状态','Awaiting stop state'),running:t('运行中','Running'),stopped:t('已暂停','Stopped')};
+    const active=!ctx.preview && (d.sessionId || d.launchId);
+    const caption = ctx.preview ? (d.phase==='stopped' ? t('模拟继续','Simulate resume') : t('模拟暂停','Simulate stop')) :
+      d.launchId ? t('取消启动','Cancel launch') : active ? t('停止调试','Stop debugging') : t('启动调试…','Start debugging…');
+    const connect = button(caption,()=>active ? send('stop') : ctx.post({action:'launch'}));
+    connect.disabled=!state.trusted || Boolean(d.stopping);
     const toolbar = el('div','ts-actions',el('strong','ts-phase',phases[d.phase]),connect);
+    if (active && d.phase==='running') {
+      const pause=button(t('暂停','Pause'),()=>send('pause'));pause.disabled=connect.disabled;toolbar.append(pause);
+    }
     if (d.sessions?.length) toolbar.append(select(t('调试会话','Debug session'),d.sessions.map(s=>[s.id,s.name+' · '+s.type]),d.sessionId,id=>send('session',id)));
     const panel = section(t('调试器报告的调用栈','Debugger call stack'),toolbar);
     if(d.image)panel.append(el('small','ts-file',t('会话镜像','Session image')+' · '+ZephyrPathDisplay.relative(d.image,state.workspace)));
     if(d.error)panel.append(el('p','ts-warning',d.error));
     if(d.phase !== 'stopped') {
-      panel.append(el('p','ts-empty',t('在 VS Code 调试器中暂停后，可读取该次暂停的线程、栈帧与变量。','Pause in the VS Code debugger to read threads, frames and variables for that stop.')));
+      panel.append(el('p','ts-empty',t('暂停后可查看线程、栈帧与变量。','Pause to inspect threads, stack frames and variables.')));
       return panel;
     }
     const read = button(t('读取线程','Read threads'),()=>send('threads'));

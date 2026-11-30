@@ -33,7 +33,7 @@ async function image_file(target) {
   } finally { await handle.close(); }
 }
 
-/** Construct a transient Cortex-Debug configuration from this image's generated build metadata. */
+/** Construct a transient debugger configuration from this image's generated build metadata. */
 async function automatic_configuration(vscode, context, snapshot) {
   const {target,setup} = snapshot;
   const tr = (en,zh)=>debug_text(vscode,en,zh);
@@ -52,7 +52,7 @@ async function automatic_configuration(vscode, context, snapshot) {
   if (!qemu && !hc32) throw Error(tr(
     `No automatic debugger for ${board} (runner ${target.runner || '—'}). Add a matching launch configuration to this workspace.`,
     `开发板 ${board}（runner ${target.runner || '—'}）尚无自动调试配置。请在当前工作区添加匹配的启动配置。`));
-  if (!vscode.extensions.getExtension(cortex_debug)) throw Error(tr(
+  if (hc32 && !vscode.extensions.getExtension(cortex_debug)) throw Error(tr(
     'Install and enable Cortex-Debug (marus25.cortex-debug) in this workspace, then start debugging again.',
     '请在当前工作区安装并启用 Cortex-Debug（marus25.cortex-debug），然后重新启动调试。'));
   const recorded = target.runnerData?.config?.gdb || target.cache.get('CMAKE_GDB');
@@ -70,7 +70,8 @@ async function automatic_configuration(vscode, context, snapshot) {
   const serverpath = await recorded_program(target.cache.get('QEMU')) ||
     await findProgram('qemu-system-arm',{directories:sdk ? [path.join(sdk,'hosttools','qemu'),path.join(sdk,'sysroots','x86_64-pokysdk-linux','usr','bin')] : []});
   if (!serverpath) throw Error(tr('Install qemu-system-arm or the Zephyr SDK QEMU host tools and reconfigure.','请安装 qemu-system-arm 或 Zephyr SDK 的 QEMU 主机工具，然后重新配置。'));
-  return {...config,request:'launch',servertype:'qemu',serverpath,...qemu,runToEntryPoint:'main'};
+  return {type:'zephyr-gdb',request:'launch',name:config.name,cwd:config.cwd,executable,gdbPath,
+    serverpath,...qemu,runToEntryPoint:'main'};
 }
 
 module.exports = {automatic_configuration, debug_text};

@@ -8,7 +8,7 @@ const known_boards = new Map([
   ['mps2/an386',{machine:'mps2-an386',cpu:'cortex-m4'}]
 ]);
 
-// Cortex-Debug owns the debug socket and stdio. Only remove the matching Zephyr defaults.
+// The adapter owns the debug socket and stdio. Only remove the matching Zephyr defaults.
 const managed = new Map([['-pidfile',/^qemu\.pid$/],['-chardev',/^stdio,id=con,mux=on$/],
   ['-serial',/^chardev:con$/],['-mon',/^chardev=con,mode=readline$/],['-gdb',/^tcp::\d+$/]]);
 const preserved = new Map([['-vga',/^none$/],['-net',/^none$/],['-rtc',/^clock=vm$/],

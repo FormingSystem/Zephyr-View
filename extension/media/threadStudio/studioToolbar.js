@@ -54,6 +54,80 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
   }
 
+  class DebugInspector {
+    constructor(t,send) {
+      this.t=t;this.send=send;
+      this.frameSlot=el('div');this.values=el('div','studio-inspector-values');this.watchRows=el('div');
+      this.watch=el('input');this.watch.placeholder=t('监视表达式','Watch expression');this.watch.setAttribute('aria-label',this.watch.placeholder);
+      this.watchForm=el('form','studio-inspector-input',this.watch,el('button','',t('添加监视','Add watch')));
+      this.watchForm.addEventListener('submit',e=>{
+        e.preventDefault();if (this.watch.value.trim()) {send('watchAdd',this.watch.value);this.watch.value='';}
+      });
+      this.address=el('input');this.address.placeholder=t('地址（默认 PC）','Address (defaults to PC)');
+      this.address.setAttribute('aria-label',this.address.placeholder);
+      const at=op=>{
+        if (this.address.value && !/^(?:0x[\da-f]+|\d+)$/i.test(this.address.value.trim())) {
+          this.address.setCustomValidity(t('请输入十进制或十六进制地址','Enter a decimal or hexadecimal address'));
+          this.address.reportValidity();return;
+        }
+        send(op,this.address.value);
+      };
+      this.address.oninput=()=>this.address.setCustomValidity('');
+      this.memory=button(t('读取内存','Read memory'),()=>at('memory'));
+      this.assembly=button(t('反汇编','Disassemble'),()=>at('assembly'));
+      this.addressRow=el('div','studio-inspector-input',this.address,this.memory,this.assembly);
+      this.listing=el('pre');this.message=el('small');this.message.setAttribute('role','status');
+      this.inputs=el('fieldset','studio-inspector-controls',this.frameSlot,this.values,this.watchForm,this.watchRows,this.addressRow,this.listing);
+      this.root=el('details','studio-inspector',el('summary','',t('检查状态','Inspect state')),
+        el('div','studio-stack-content',this.inputs,this.message));
+      this.root.addEventListener('toggle',()=>send(this.root.open?'inspect':'inspectClose'));
+    }
+    update(state,trusted) {
+      const {t,send}=this, model=state.inspection, caps=state.capabilities || {};
+      this.root.hidden=!state.paused;
+      this.inputs.disabled=!trusted || !model || model.busy || state.stopping;
+      this.frameSlot.replaceChildren();this.values.replaceChildren();this.watchRows.replaceChildren();
+      this.memory.hidden=!caps.supportsReadMemoryRequest;this.assembly.hidden=!caps.supportsDisassembleRequest;
+      this.addressRow.hidden=this.memory.hidden && this.assembly.hidden;
+      this.listing.textContent=(model?.listing || []).join('\n');this.listing.hidden=!this.listing.textContent;
+      this.message.textContent=model?.error || (model?.busy ? t('正在读取…','Reading…') :
+        model?.unreadableBytes ? t('无法读取的字节数','Unreadable bytes')+' · '+model.unreadableBytes : '');
+      if (!model) {
+        if (this.root.open && state.frame && this.waiting!==state.token) {
+          this.waiting=state.token;send('inspect');
+        }
+        return;
+      }
+      const frames=(state.frames || []).map((frame,index)=>[frame.id,'#'+index+' '+frame.name]);
+      this.frameSlot.append(select(t('检查栈帧','Inspect frame'),frames,model.frameId,id=>send('inspect',Number(id))));
+      const scopes=el('div','studio-inspector-scopes');
+      for (const item of model.scopes) {
+        const control=button(item.name,()=>send('scope',item.variablesReference));
+        control.setAttribute('aria-pressed',String(model.path[0]?.ref===item.variablesReference));scopes.append(control);
+      }
+      this.values.append(scopes);
+      if (model.path.length>1) this.values.append(button('← '+model.path.map(p=>p.name).join(' / '),()=>send('parent')));
+      const table=el('dl','studio-debug-values');
+      for (const row of model.variables) {
+        const name=row.variablesReference>0 ? button('▸ '+row.name,()=>send('expand',row.variablesReference)) : row.name;
+        const cell=el('dd','',el('code','',row.value));
+        if (caps.supportsSetVariable) {
+          const edit=button(t('编辑','Edit'),()=>{
+            const value=el('input');value.value=row.value;value.setAttribute('aria-label',row.name);
+            const form=el('form','studio-inspector-input',value,el('button','',t('设置','Set')));
+            form.onsubmit=e=>{e.preventDefault();send('setValue',{name:row.name,value:value.value});};
+            cell.replaceChildren(form);value.focus();value.select();
+          });
+          cell.append(edit);
+        }
+        table.append(el('dt','',name),cell);
+      }
+      this.values.append(table);
+      for (const row of model.watches) this.watchRows.append(el('div','studio-watch-row',
+        el('code','',row.expression+' = '+(row.error || row.value)),button(t('移除','Remove'),()=>send('watchRemove',row.expression))));
+    }
+  }
+
   class DebugControls {
     constructor(t,send) {
       this.t=t;this.send=send;this.state={};this.trusted=false;
@@ -70,27 +144,34 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.label.setAttribute('role','status');
       this.more=menu(t('单步','Stepping'),[this.buttons.next,this.buttons.stepIn,this.buttons.stepOut,this.buttons.frame]);
       this.stack=new runtime_stack_view(t,(...args)=>this.dispatch(...args));
-      this.root=el('div','studio-debug',this.sessionSlot,this.label,this.start,this.buttons.continue,this.buttons.pause,this.more,this.stack.root,this.buttons.stop);
+      this.inspector=new DebugInspector(t,(...args)=>this.dispatch(...args));
+      this.root=el('div','studio-debug',this.sessionSlot,this.label,this.start,this.buttons.continue,this.buttons.pause,this.more,this.stack.root,this.inspector.root,this.buttons.stop);
       this.update({});
     }
     dispatch(op,id,threadId) {
-      if(this.trusted) this.send('debug',{op,token:this.state.token,id,threadId});
+      if(this.trusted) this.send('debug',{op,token:this.state.token,sessionId:this.state.sessionId,launchId:this.state.launchId,id,threadId});
     }
     trust(value){if(this.trusted!==value){this.trusted=value;this.update(this.state);}}
     update(state){
       this.state=state;
       this.stack.update(state,this.trusted);
+      this.inspector.update(state,this.trusted);
       const active=Boolean(state.active),stopped=Boolean(state.paused || state.phase==='stopped');
-      this.start.hidden=active;this.start.disabled=!this.trusted;
+      const starting=state.phase==='starting';
+      this.start.hidden=active || starting || Boolean(state.stopping);this.start.disabled=!this.trusted || starting || Boolean(state.stopping);
       this.start.title=this.trusted?this.t('调试当前工程目标','Debug the current project target'):this.t('请先信任工作区','Trust the workspace to debug');
-      this.label.textContent=active ? [state.name,stopped?this.t('已暂停','Paused'):state.phase==='running'?this.t('运行中','Running'):null].filter(Boolean).join(' · ') : '';
+      this.label.textContent=state.stopping ? this.t('正在停止…','Stopping…') : starting ? this.t('正在启动…','Starting…') :
+        active ? [state.name,stopped?this.t('已暂停','Paused'):state.phase==='running'?this.t('运行中','Running'):null].filter(Boolean).join(' · ') : '';
       this.label.title=state.frame?.name || '';
       for(const [op,item] of Object.entries(this.buttons)) {
         item.hidden=!active || (op==='continue' && !stopped) || (op==='pause' && (stopped || state.phase!=='running'));
-        item.disabled=!this.trusted || (!['stop','pause','continue'].includes(op) && !stopped);
+        item.disabled=!this.trusted || state.stopping || (!['stop','pause','continue'].includes(op) && !stopped);
       }
       this.more.hidden=!active || !stopped;
-      this.buttons.frame.disabled=!this.trusted || !state.frame;
+      this.buttons.stop.hidden=!active && !starting;
+      this.buttons.stop.textContent=starting ? this.t('取消启动','Cancel launch') : this.t('停止','Stop');
+      this.buttons.stop.disabled=!this.trusted || Boolean(state.stopping);
+      this.buttons.frame.disabled=!this.trusted || state.stopping || !state.frame;
       this.sessionSlot.replaceChildren();
       if (!active) this.show_profiles(state.profiles);
       if(active && state.sessions?.length>1) this.sessionSlot.append(select(this.t('调试会话','Debug session'),

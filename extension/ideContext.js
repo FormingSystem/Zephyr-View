@@ -72,7 +72,7 @@ function create_ide_context(vscode, context, provider, options) {
     return {...model, app:data.app, board:setup.board || '', buildDir:data.buildDir,
       method, canBuild, canConfigure:evaluated ? setup.canConfigure : undefined,
       state:target_state(vscode,data.snapshot,busy,canBuild), busy, rows:data.rows,
-      launches:launch.choices, selectedLaunch:launch.selected};
+      launches:launch.choices, selectedLaunch:launch.selected,debugId:launch.debugId,starting:launch.starting};
   }
 
   async function open_row(id, folder) {
@@ -116,11 +116,13 @@ function create_ide_context(vscode, context, provider, options) {
   }
 
   const listener = provider.onDidChangeTreeData(() => { entry = undefined; void refresh(); });
+  const launchListener=provider.launchChanged?.event(()=>void refresh());
   const command = vscode.commands.registerCommand(statusCommand,options.openBuild);
   void refresh();
   return {read, open_row, enter, refresh, onDidChange:updates.event, dispose() {
     disposed = true;
     listener.dispose();
+    launchListener?.dispose();
     command.dispose();
     status.dispose();
     updates.dispose();
