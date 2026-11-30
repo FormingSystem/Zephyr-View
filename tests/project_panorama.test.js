@@ -56,6 +56,49 @@ test('IRQ registrations and an extern queue join separate translation units with
   assert.notEqual(ref('adc_isr'),ref('private_use'));assert.equal(ref('unknown'),undefined);assert.equal(ref('local'),undefined);
 });
 
+test('the control canvas visibly separates an explicit else, loop body and exit, goto and its label',browser_required,t=>{
+  const text=['void run(int n) {','  if (n > 0) high(); else low();','  while (n) {',
+    '    if (n == 2) goto done;', '    --n;', '  }','done: finish();','}'].join('\n');
+  const symbol=inspect_buffer('main.c',text).graph.symbols.find(n=>n.name==='run');
+  const graph=require('../extension/source_control_flow').function_flow(text,symbol);
+  return exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_panorama'],
+    styles:['project_panorama','project_diagram'],input:graph,exercise:g=>{
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      const source=[],pan=ZephyrProjectPanorama.mount({t:(_,en)=>en,flow:true,reveal:r=>source.push(r)});
+      document.body.append(pan.root);
+      pan.scene.style.width='2400px';
+      pan.control(g,{id:6,uri:'file:///app/main.c',path:'main.c',name:'run',line:1});
+      const at=name=>g.nodes.find(step=>step.name===name).id;
+      const select=name=>{const id=at(name);pan.select(id,true,false);return pan.cards.get(id);};
+      const connection=(from,to)=>{
+        const p=[...pan.layout.pairs.values()].find(p=>p.from===at(from) && p.to===at(to));
+        return pan.paths.get(p.key);
+      };
+      const label=(from,to)=>connection(from,to).querySelector('text').textContent;
+      const test=select('n > 0'),title=test.querySelector('strong');
+      check(test.checkVisibility() && title.clientWidth>=title.scrollWidth && title.clientWidth>45,
+        'wide world keeps the full decision text readable at both viewport widths');
+      check(getComputedStyle(test).clipPath.startsWith('polygon') && title.textContent==='if (n > 0)','visible diamond contains the expression');
+      check(label('n > 0','high();')==='if · true' && label('n > 0','low();')==='else · false','both mutually exclusive arms identified');
+      select('n == 2');
+      check(label('n == 2','--n;')==='False','the implicit fall-through never acquires a source else');
+      const loop=select('n');
+      check(getComputedStyle(loop).clipPath!==getComputedStyle(test).clipPath && loop.textContent.includes('Loop condition'),'loop shape and text');
+      check(label('n','n == 2')==='Enter body' && label('n','done')==='Exit loop' && label('--n;','n')==='Loop back','loop routes identify body, exit and return');
+      const body=select('--n;');
+      check(body.classList.contains('loop-body') && body.textContent.includes('Loop body') && pan.info.textContent.includes('while (n) · L3'),
+        'the loop statement and inspector identify its lexical body');
+      select('goto done;');
+      const jump=connection('goto done;','done');
+      check(jump.dataset.role==='goto' && jump.querySelector('text').textContent==='goto done','named jump destination');
+      jump.dispatchEvent(new Event('diagram-pick'));
+      check(jump.getAttribute('aria-pressed')==='true' && pan.info.textContent.includes('goto done; → done'),'select jump evidence');
+      const target=select('done');
+      check(target.dataset.control==='label' && target.textContent.includes('Label') && !target.classList.contains('loop-body'),'label outside the loop is identified separately');
+      target.dispatchEvent(new MouseEvent('dblclick'));check(source.at(-1).line===7,'jump target opens exact source label');
+    }});
+});
+
 function module_fixture() {
   const data=model({'demo/main.c':'int main(void) { service(); service(); missing(); return 0; }',
     'kernel/sem.c':'void service(void) { uart_write(); }\n'+Array.from({length:50},(_,i)=>'void worker_'+i+'(void) {}').join('\n'),

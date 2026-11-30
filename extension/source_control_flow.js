@@ -94,6 +94,7 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
   }
 
   const nodes=[],edges=[],labels=new Map(),gotos=[];
+  let enclosingLoop;
   const value=i=>tokens[i]?.value;
   const spelling=(first,last)=>text.slice(tokens[first].start,tokens[last].end).trim();
   const tail=id=>[[id,'']];
@@ -134,6 +135,7 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
   function add(kind,name,i,pending=[],last,control) {
     const {line,column}=tokens[i],id=nodes.length;
     const node={id,kind,name,line,column};
+    if (enclosingLoop!==undefined) node.enclosingLoop=enclosingLoop;
     if (control) node.control=control;
     if (last!==undefined) {
       Object.assign(node,span(i,last));
@@ -168,6 +170,13 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     if (next!==close) throw Error('Unbalanced block');
     next++;return pending;
   }
+  // Keep lexical body membership separate from back edges; a goto can leave a loop.
+  function loop_body(owner,pending,ctx) {
+    const outer=enclosingLoop;
+    enclosingLoop=owner;
+    try {return statement(pending,ctx);}
+    finally {enclosingLoop=outer;}
+  }
   function for_loop(i,pending,ctx) {
     const [a,b]=parentheses(),s=separator(a+1,b,[';']),s2=separator(s+1,b,[';']);
     if (s2===b) throw Error('Unsupported for syntax');
@@ -177,7 +186,7 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     const truth=has_test?loop_truth(tokens,pairs,s+1,s2-1):true;
     const update=s2+1<b?add('step',spelling(s2+1,b-1),s2+1,[],b-1):test;
     const breaks=[],first=next;
-    connect(statement(truth===false?[]:[[test,'yes']],{...ctx,breaks,again:update}),update,
+    connect(loop_body(test,truth===false?[]:[[test,'yes']],{...ctx,breaks,again:update}),update,
       update===test?'loop':'',update===test?'back':undefined);
     if (on_range) control_range(i,spelling(i,b),'body',first,next);
     if (update!==test) link(update,test,'loop','back');
@@ -185,7 +194,7 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
   }
   function do_loop(i,pending,ctx) {
     const first=add('jump','do',i,pending,undefined,'do'),breaks=[],continues=[],body=next;
-    const ends=statement(tail(first),{...ctx,breaks,again:continues}),condition=next++;
+    const ends=loop_body(first,tail(first),{...ctx,breaks,again:continues}),condition=next++;
     if (value(condition)!=='while') throw Error('Expected while');
     const [a,b]=parentheses(),test=add('decision',spelling(a+1,b-1),condition,[...ends,...continues],b,'while');
     nodes[test].header=spelling(condition,b);
@@ -206,6 +215,7 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
       const yes=statement([[test,'yes']],ctx),no=[[test,'no']];
       control_range(i,label,'true',first,next);
       if (value(next)!=='else') return yes.concat(no);
+      nodes[test].hasElse=true;
       const fallback=++next,ends=statement(no,ctx);
       control_range(i,label,'false',fallback,next);
       return yes.concat(ends);
@@ -213,7 +223,7 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     const breaks=[];
     if (name==='while') {
       const truth=loop_truth(tokens,pairs,a+1,b-1);
-      connect(statement(truth===false?[]:[[test,'yes']],{...ctx,breaks,again:test}),test,'loop','back');
+      connect(loop_body(test,truth===false?[]:[[test,'yes']],{...ctx,breaks,again:test}),test,'loop','back');
       control_range(i,label,'body',first,next);
       return truth===true?breaks:[[test,'no'],...breaks];
     }

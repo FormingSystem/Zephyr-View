@@ -2,7 +2,7 @@
 
 [简体中文](control-flow-panorama.md) | **English**
 
-The application overview shows how tasks, objects and functions work together. Focusing on a function should also answer “Where can execution go next?” Both levels share canvas interactions, the project index revision and source navigation. A single-function application opens on its execution path. Applications with several entry points retain the relationship overview and offer control flow for a selected function in the same view.
+The application panorama expands the selected function's execution flow on the same canvas as project functions, tasks and objects. Both single-function and multi-entry applications initially focus on the application function at the source cursor or the application entry. A function-entry link connects the project symbol to its body. Branches, loop backs and jumps show possible transfers inside that function. The relationship overview remains independently accessible.
 
 ## First-screen acceptance for hello_world
 

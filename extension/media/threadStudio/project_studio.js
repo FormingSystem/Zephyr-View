@@ -151,11 +151,11 @@
     else show_function(fn,mode);
   }});
   const relationButton=button(t('关系总览','Relationships'),()=>open_relations());
-  const pathButton=button(t('函数执行路径','Execution path'),()=>{
+  const pathButton=button(t('执行流程与工程关系','Control flow and relationships'),()=>{
     const selected=panorama.data?.nodes.get(panorama.selected);
     open_path(selected?.kind==='fn'?selected.row:overview.by_id.get(overview.selected));
   });
-  const levels=el('nav','function-modes pan-levels',relationButton,pathButton);
+  const levels=el('nav','function-modes pan-levels',pathButton,relationButton);
   levels.setAttribute('aria-label',t('应用视图','Application view'));levels.hidden=true;
   const pathHost=el('div','pan-path'),design=el('section','project-design',panorama.scopes,levels,panorama.root,pathHost);
   overview.root.append(design);
@@ -165,6 +165,7 @@
     update_levels();
   };
   panorama.bookmarkLevel=()=>{if (overview.inline) overview.bookmark();else panorama.bookmark();};
+  overview.applicationGraph=()=>panorama.appGraph;
   overview.activatePath=fn=>{
     if (panorama.model?.status!=='ready') return false;
     panorama.set_scope('application',false);
@@ -224,16 +225,12 @@
     const changed=model?.applicationUri!==application;
     if (changed) {preferredLevel=undefined;application=model?.applicationUri;}
     pathsAvailable=Boolean(panorama.appGraph && panorama.scope==='application' && !panorama.scopes.hidden && panorama.main!==undefined);
-    const roots=pathsAvailable?[...panorama.appGraph.nodes.values()].filter(n=>{
-      const file=n.file.document;
-      const owned=file?.applicationRoot ?? file?.application ?? (application && file?.uri.startsWith(application+'/'));
-      return owned && ['fn','task','irq'].includes(n.kind);
-    }):[];
-    const single=roots.length===1 && roots[0].kind==='fn';
     const opening=changed || !showPath;
-    showPath=pathsAvailable && (preferredLevel==='path' || preferredLevel===undefined && single);
-    if (showPath && opening && !preferredLevel && single) overview.choose(roots[0].key);
-    else if (showPath && !panorama.catalog.nodes.has(overview.selected)) overview.choose(panorama.main);
+    showPath=pathsAvailable && preferredLevel!=='relations';
+    if (showPath && opening && !preferredLevel) {
+      const atCursor=cursor && model.functions.find(fn=>fn.uri===cursor.uri && fn.line<=cursor.line && cursor.line<=fn.end && panorama.appGraph.nodes.has(fn.id));
+      overview.choose(atCursor?.id ?? panorama.main);
+    } else if (showPath && !panorama.catalog.nodes.has(overview.selected)) overview.choose(panorama.main);
     render_level();
   }
   function open_path(fn,remember=true) {

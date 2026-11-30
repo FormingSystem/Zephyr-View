@@ -101,8 +101,9 @@ globalThis.ZephyrPanoramaLayout=(()=>{
     const bands=[];let widest=0,width=192;
     for (const key of adjacent.keys()) {
       const band=bands[rank.get(key) || 0] ||= [];band.push(key);widest=Math.max(widest,band.length);
-      const text=nodes.get(key).name || '';
-      width=Math.max(width,Math.min(310,60+text.length*7));
+      const node=nodes.get(key),text=node.name || '';
+      const diamond=['if','switch'].includes(node.control);
+      width=Math.max(width,Math.min(diamond?340:310,diamond?(16+text.length*8)/.64:60+text.length*7));
     }
     const positions=new Map();
     bands.forEach((band,row)=>band.forEach((key,i)=>{
@@ -134,10 +135,10 @@ globalThis.ZephyrPanoramaLayout=(()=>{
         captionPoint:{x:(x+end)/2,y:mid},box:bounds([x,end],[y,ey])};
     }
     // Route loopbacks and edges spanning several ranks through the side gutter.
-    const left=down && a.x+b.x+a.w<frame.left+frame.right;
+    const left=a.x+b.x+a.w<frame.left+frame.right;
     const side=left?frame.left-32-lane:frame.right+32+lane;
     const x=a.x+a.w/2+offset,bx=b.x+b.w/2+offset;
-    const y=a.y+a.h,ey=b.y,first=y+14,last=ey-14;
+    const y=a.y+a.h,ey=b.y,first=y+20,last=ey-14;
     // A self loop uses the side of its own decision, so the returning arrow
     // cannot cover the incoming edge at the top of the diamond.
     if (a===b) {
@@ -146,7 +147,9 @@ globalThis.ZephyrPanoramaLayout=(()=>{
         captionPoint:{x:(x+turn)/2,y:first},box:bounds([x,turn,tip],[y,first,cy])};
     }
     const d='M '+x+' '+y+' V '+first+' H '+side+' V '+last+' H '+bx+' V '+ey;
-    return {d,captionPoint:{x:(x+side)/2,y:first},box:bounds([x,bx,side],[y,ey,first,last])};
+    // A long transfer can span several screen widths. Keep its caption next to its source.
+    const labelX=x+Math.sign(side-x)*Math.min(Math.abs(side-x)/2,90);
+    return {d,captionPoint:{x:labelX,y:first},box:bounds([x,bx,side],[y,ey,first,last])};
   }
 
   return (data,overlay,main,vertical=false)=>{

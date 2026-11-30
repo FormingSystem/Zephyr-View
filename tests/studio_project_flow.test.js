@@ -546,7 +546,7 @@ test('the application panorama opens and navigates the indexed function path in 
   }));
   const model={...flow,type:'projectFlow',status:'ready',mode:'database',revision:1,scanned:2,applicationUri:'vscode-remote://workspace/work/app'};
   await exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama','project_function_graph',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_panorama_modules','project_panorama','project_function_graph',
     'project_flow','project_concurrency','project_object_trace','project_studio'],
     styles:['project_studio','project_flow','project_panorama','project_diagram'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
@@ -563,12 +563,12 @@ test('the application panorama opens and navigates the indexed function path in 
       const selected=()=>canvas().querySelector('[aria-pressed="true"].pan-node')?.textContent;
       const main=model.functions.find(f=>f.name==='main'),emit=model.functions.find(f=>f.name==='emit');
       receive(model);const first=latest();
-      check(first?.id===main.id && level('Execution path').getAttribute('aria-pressed')==='true','single application function opens its flow, including when it calls library sources');
+      check(first?.id===main.id && level('Control flow and relationships').getAttribute('aria-pressed')==='true','single application function opens its flow, including when it calls library sources');
       deliver(first);check(canvas().checkVisibility() && nodes().some(n=>n.textContent.includes('if (value)')) &&
         nodes().some(n=>n.textContent.includes('while (1)')),'the project tab displays the actual control graph');
       const native=line=>receive({type:'projectLocation',uri:main.uri,line,column:4});
       native(7);
-      const falseEdge=()=>[...canvas().querySelectorAll('.diagram-edge')].find(n=>n.querySelector('text')?.textContent==='No');
+      const falseEdge=()=>canvas().querySelector('.diagram-edge[data-kind=flow][data-arm=no]');
       falseEdge().dispatchEvent(new Event('diagram-pick'));
       receive({...model,revision:11});native(7);deliver(latest());
       check(falseEdge().getAttribute('aria-pressed')==='true' && q('.pan-path .pan-selection').textContent.includes('emit(2)'),
@@ -586,21 +586,29 @@ test('the application panorama opens and navigates the indexed function path in 
       alt('ArrowLeft');check(selected()===callStep,'back restores exact caller statement inside project');
       alt('ArrowRight');check(q('.pan-path .pan-caption').textContent==='emit','forward restores callee in project');
       const scopes=q('.project-design .pan-scope');
-      button(scopes,'Full build').click();check(level('Execution path').parentElement.hidden,'full build keeps its project-wide panorama');
+      button(scopes,'Full build').click();check(level('Control flow and relationships').parentElement.hidden,'full build keeps its project-wide panorama');
       alt('ArrowLeft');check(canvas()?.checkVisibility() && q('.pan-path .pan-caption').textContent==='emit','back from the full build restores the open application path');
       const calls=messages.filter(m=>m.op==='controlFlow').length;
       level('Relationships').click();
       const relation=q('.project-design > .project-panorama'),relationNode=relation.querySelector('.pan-node.fn');
       check(relationNode?.checkVisibility(),'relations available from single-function design');relationNode.click();
-      const previous=relationNode.getAttribute('aria-label');level('Execution path').click();
+      const previous=relationNode.getAttribute('aria-label');level('Control flow and relationships').click();
       check(canvas().checkVisibility() && messages.filter(m=>m.op==='controlFlow').length===calls,'switching back uses shared CFG cache');
       level('Relationships').click();check(relation.querySelector('.pan-node[aria-pressed="true"]')?.getAttribute('aria-label')===previous,'same relation selection');
       const multi={...model,revision:2,applicationUri:model.applicationUri+'/other',files:model.files.map(f=>({...f,applicationRoot:true}))};
-      receive(multi);check(level('Relationships').getAttribute('aria-pressed')==='true' && relation.checkVisibility() &&
-        messages.filter(m=>m.op==='controlFlow').length===calls,'multi-function app stays at relationships until a path is opened');
-      level('Execution path').click();const fresh=latest();check(fresh.revision===2,'new revision invalidates the old path');
+      receive(multi);const fresh=latest();
+      check(level('Control flow and relationships').getAttribute('aria-pressed')==='true' && canvas().checkVisibility() &&
+        fresh.id===main.id && fresh.revision===2,'multi-file application requests its entry flow on the panorama without an extra click');
       deliver(first);check(!canvas().querySelector('.pan-node'),'late prior-revision response cannot replace current path');
-      deliver(fresh);check(nodes().length>1,'the current reply draws the path');
+      deliver(fresh);
+      check(nodes().some(n=>n.dataset.control==='if') && nodes().some(n=>n.dataset.control==='while') &&
+        canvas().querySelector('.diagram-edge[data-kind="function-body"]'),'the multi-file panorama contains the paths and the actual function boundary');
+      button(q('.pan-path'),'Locate project function').click();
+      button(q('.pan-path'),'Fit graph').click();
+      check(canvas().querySelector('.pan-node.fn[aria-pressed="true"]')?.textContent.includes('main') &&
+        nodes().some(n=>n.classList.contains('fn') && n.textContent.includes('emit')),'locating the project side keeps the callee on the same canvas');
+      button(q('.pan-path .pan-selection'),'Open source').click();
+      check(messages.at(-1).op==='reveal' && messages.at(-1).id===main.id,'project symbol opens its definition using the project handle');
       receive({...multi,revision:3});const pending=latest();
       receive({...pending,type:'projectControlFlow',graph:{issue:'conditional'}});
       check(q('.pan-path .pan-caption').textContent.includes('preprocessor'),'unresolved compile conditions are explained');

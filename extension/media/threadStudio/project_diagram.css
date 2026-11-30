@@ -49,15 +49,15 @@
 .diagram-canvas .pan-node:is(.start,.end) {border-radius:40px;justify-content:center;}
 .diagram-canvas .pan-node.decision {
   --diamond:polygon(50% 0,100% 50%,50% 100%,0 50%);
-  clip-path:var(--diamond);border:0;border-radius:0;background:var(--diagram-border);justify-content:center;padding:0 20%;
+  clip-path:var(--diamond);border:0;border-radius:0;background:var(--diagram-border);justify-content:center;padding:0;
 }
 .diagram-canvas .pan-node.decision::before {content:"";position:absolute;inset:2px 4px;background:var(--diagram-paper);clip-path:var(--diamond);z-index:-1;}
 .diagram-canvas .pan-node.decision:is([aria-pressed=true],:hover,:focus-visible,.endpoint) {background:var(--diagram-accent);}
 .diagram-canvas .pan-node.decision .pan-tag {display:none;}
-.diagram-canvas .pan-node.decision .pan-text {min-width:0;max-width:100%;}
+.diagram-canvas .pan-node.decision .pan-text {min-width:0;max-width:64%;}
 .diagram-canvas .flow-step .pan-text {line-height:1.2;gap:2px;}
 .diagram-canvas .flow-step:not(.decision) .pan-text strong {white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;}
-.diagram-canvas .flow-step.decision {text-align:center;padding:0 17%;--decision-stroke:var(--vscode-charts-blue,var(--diagram-accent));background:var(--decision-stroke);}
+.diagram-canvas .flow-step.decision {text-align:center;padding:0;--decision-stroke:var(--vscode-charts-blue,var(--diagram-accent));background:var(--decision-stroke);}
 .diagram-canvas .flow-step.decision:is([data-control=while],[data-control=for]) {
   --diamond:polygon(0 50%,15px 0,calc(100% - 15px) 0,100% 50%,calc(100% - 15px) 100%,15px 100%);
   --decision-stroke:var(--vscode-symbolIcon-operatorForeground,var(--diagram-accent));padding:0 19px;
@@ -66,11 +66,19 @@
   --diamond:polygon(12px 0,100% 0,calc(100% - 12px) 100%,0 100%);
   --decision-stroke:var(--diagram-irq);padding:0 16px;
 }
+.diagram-canvas .flow-step.decision:is([data-control=while],[data-control=for],[data-control=preprocessor],[data-control=constexpr]) .pan-text {max-width:100%;}
 .diagram-canvas .flow-step.decision:is([aria-pressed=true],:hover,:focus-visible) {background:var(--diagram-accent);}
 .diagram-canvas .flow-step.decision[aria-pressed=true]::before {background:var(--vscode-editor-inactiveSelectionBackground,var(--diagram-paper));}
 .diagram-canvas .flow-step[data-control=label] {border-inline-start:4px double var(--diagram-accent);}
+.diagram-canvas .flow-step[data-control=goto] {border-inline-end:3px dashed var(--vscode-symbolIcon-referenceForeground,var(--diagram-accent));}
+.diagram-canvas .flow-step.loop-body:is(.step,.opaque) {border-inline-start:3px solid var(--vscode-charts-blue,var(--diagram-accent));}
+.diagram-canvas .flow-step:is([data-control=goto],[data-control=label],[data-control=do],[data-control=continue]) .pan-tag {font-size:1.2em;color:var(--diagram-text);}
 .diagram-canvas .flow-step.unreachable {border-style:dashed;color:var(--diagram-muted);}
 .diagram-edge[data-kind=flow][data-role=goto] .diagram-ink {stroke-dasharray:7 3;}
+.diagram-edge[data-kind=flow][data-arm=yes] {--stroke:var(--diagram-io);}
+.diagram-edge[data-kind=flow][data-arm=no] {--stroke:var(--diagram-irq);}
+.diagram-edge[data-kind=flow]:is([data-role=back],[data-role=continue]) {--stroke:var(--vscode-charts-blue,var(--diagram-accent));}
+.diagram-edge[data-kind=flow][data-role=goto] {--stroke:var(--vscode-symbolIcon-referenceForeground,var(--diagram-accent));}
 .diagram-edge[data-kind=flow].unreachable:not([aria-pressed=true]) .diagram-ink {stroke-dasharray:2 4;}
 .diagram-edge[data-kind=flow][aria-pressed=true] .diagram-ink {stroke-dasharray:none;}
 .pan-node.file-focus .pan-tag,.pan-node.neighbor .pan-tag {color:var(--diagram-accent);}

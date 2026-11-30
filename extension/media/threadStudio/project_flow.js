@@ -29,10 +29,20 @@ globalThis.ZephyrProjectFlow=(()=>{
       this.graph=ZephyrProjectFunctionGraph.mount({t,choose:(id,direction)=>this.open_function(id,direction),reveal:item=>this.reveal(item),
         remember:()=>this.bookmark(),
         find_definition:site=>send('definition',{revision:this.model.revision,id:site.id})});
-      this.control=ZephyrProjectPanorama.mount({t,flow:true,
+      this.control=ZephyrProjectPanorama.mount({t,flow:true,onTrack,
         history:{visit:(key,restore)=>this.bookmark_step(key,restore)},
         stepActions:row=>this.step_actions(row),
-        reveal:row=>send('flowLocation',{...this.control_request,step:row.step})});
+        lookup:site=>send('definition',{revision:this.model.revision,id:site.id}),
+        details:(fn,mode)=>{
+          if (mode==='flow' && this.inline) {
+            this.bookmark();this.choose(fn.id);
+            if (this.control.data) this.control.select(this.control.main,true,false);
+            this.bookmark();
+          } else {
+            this.activate?.();this.open_function(fn.id,mode);
+          }
+        },
+        reveal:row=>Number.isInteger(row.step)?send('flowLocation',{...this.control_request,step:row.step}):this.reveal(row)});
       this.calls=el('div','function-calls',...this.graph.root.children);
       this.callsTab=button(t('调用关系','Call relationships'),()=>this.set_mode('calls'));
       this.flowTab=button(t('函数流程','Control flow'),()=>this.set_mode('flow'));
@@ -119,11 +129,15 @@ globalThis.ZephyrProjectFlow=(()=>{
     }
     /** The application and function tabs share a single control-flow request, cache and canvas. */
     present_path(host) {
+      const relations=host?this.applicationGraph?.():undefined;
+      const redraw=this.inline!==!!host || this.control.relations!==relations;
       this.inline=!!host;
+      this.control.relations=relations;
       const parent=host || this.graph.root;
       if (this.control.root.parentNode!==parent) parent.append(this.control.root);
       this.show_mode();
-      if (host) this.request_control();
+      if (redraw && this.model && this.charts.has(this.selected)) this.draw_control(this.charts.get(this.selected),this.by_id.get(this.selected));
+      if (host || this.mode==='flow') this.request_control();
     }
     set_mode(mode) {
       if (!['calls','flow'].includes(mode) || this.mode===mode) return;
@@ -243,7 +257,7 @@ globalThis.ZephyrProjectFlow=(()=>{
     follow_statement() {
       if (!this.control.data || !this.focus || (!this.inline && this.mode!=='flow')) return;
       const {uri,line,column}=this.focus;
-      const candidates=[...this.control.data.nodes.values()].filter(n=>n.row.uri===uri && n.row.line===line);
+      const candidates=[...this.control.data.nodes.values()].filter(n=>Number.isInteger(n.row.step) && n.row.uri===uri && n.row.line===line);
       const nearest=candidates.filter(n=>n.row.column<=column).sort((a,b)=>b.row.column-a.row.column)[0];
       const node=nearest || (candidates.length===1 && candidates[0]);
       if (node && this.control.selected!==node.key) this.control.select(node.key,true,false);

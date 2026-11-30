@@ -61,6 +61,18 @@ test('for, while and do loops bind continue and break to the nearest enclosing c
   has_edge(edges,'++i','i<n','loop');has_edge(edges,'i<n','do','no');
   has_edge(edges,'continue;','pending()');has_edge(edges,'work();','pending()');
   has_edge(edges,'pending()','do','yes');has_edge(edges,'pending()','','no');
+  const owner=name=>graph.nodes[graph.nodes.find(n=>n.name===name).enclosingLoop]?.control;
+  assert.equal(owner('break;'),'while');assert.equal(owner('take();'),'for');assert.equal(owner('work();'),'do');
+  assert.equal(owner('pending()'),undefined);
+});
+
+test('an explicit else belongs only to its matching if, including dangling else and else-if chains',()=>{
+  const g=indexed('void f(int a,int b,int c) { if (a) if (b) yes(); else if (c) maybe(); else no(); }','f');
+  assert.deepEqual(g.nodes.filter(n=>n.control==='if').map(n=>[n.name,!!n.hasElse]),
+    [['a',false],['b',true],['c',true]]);
+  const edges=relations(g);
+  has_edge(edges,'a','b','yes');has_edge(edges,'a','','no');
+  has_edge(edges,'b','c','no');has_edge(edges,'c','no();','no');
 });
 
 test('hello_world branches join at the empty infinite loop and never reach the return',()=>{
