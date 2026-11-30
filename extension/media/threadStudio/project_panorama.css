@@ -33,6 +33,15 @@
 .pan-node:is(.guard-runtime,.guard-preprocessor) .pan-text strong {white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;}
 .pan-node .diagram-guard {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;}
 .pan-text {min-width:0;display:grid;}
+.pan-disclosures {position:absolute;display:grid;align-content:start;z-index:1;}
+.pan-disclosure,.pan-terminal {box-sizing:border-box;height:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:start;font:12px/20px var(--vscode-font-family,system-ui);padding:0 7px;}
+.pan-disclosure {cursor:pointer;color:var(--vscode-textLink-foreground,LinkText);background:var(--diagram-paper);border:1px solid var(--diagram-border);border-top:0;}
+.pan-disclosure:hover,.pan-disclosure:focus-visible {color:var(--diagram-accent);outline:1px solid var(--diagram-accent);outline-offset:-1px;}
+.pan-terminal {color:var(--diagram-muted);background:var(--diagram-paper);}
+.pan-arm {font-weight:650;color:var(--vscode-symbolIcon-keywordForeground,var(--diagram-accent));}
+.pan-node.inlined .pan-tag,.diagram-edge[data-kind=inline-call] {--stroke:var(--diagram-accent);color:var(--diagram-accent);}
+.diagram-edge:is([data-kind=inline-call],[data-kind=inline-reference],[data-kind=folded-flow]) .diagram-ink {stroke-dasharray:4 3;}
+.pan-node.inline-fold {border-style:dashed;}
 .pan-text strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 14px var(--vscode-editor-font-family,monospace);}
 .pan-node.ref,.pan-node.opaque {border-style:dashed;}
 .pan-node:is(.start,.end) {border-radius:24px;}

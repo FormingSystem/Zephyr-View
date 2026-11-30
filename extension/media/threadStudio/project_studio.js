@@ -431,7 +431,7 @@
       break;
     case 'trackAtLocation': select('object');trace.at_location(message);break;
     case 'projectObjectRename': trace.result(message);break;
-    case 'projectControlFlow': overview.receive_control(message);uml.sync();break;
+    case 'projectControlFlow': if (overview.receive_control(message)) uml.sync();break;
     case 'projectChoices': picker.page(message);break;
     case 'projectPathResult': picker.result(message);break;
     case 'projectSource': set_file(message);break;

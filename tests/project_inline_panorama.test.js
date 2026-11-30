@@ -1,0 +1,124 @@
+'use strict';
+
+const {test}=require('node:test');
+const {inspect_buffer}=require('../extension/liveSourceGraph');
+const {build_project_flow}=require('../extension/studio_project_flow');
+const {function_flow}=require('../extension/source_control_flow');
+const {exercise_webview,browser_required}=require('./helpers/studioWebview');
+
+function application() {
+  const sources={
+    'main.c':['int main(int x) {','  if (x) {','    x = helper(1);','  } else {','    x = helper(2);','  }','  return x;','}'],
+    'helper.c':['int helper(int n) {','  return leaf(n);','}'],
+    'leaf.c':['int leaf(int n) {','  if (n) return helper(n-1);','  int result = 0;',
+      '  if (result < 0) {} else {}','  switch(n) { case 0: return result; }','  return 0;','}']
+  };
+  const uri=path=>({scheme:'file',path,toString:()=>'file://'+path,with:({path})=>uri(path)});
+  const files=Object.entries(sources).map(([path,lines])=>{
+    const text=lines.join('\n');return {path,text,uri:uri('/app/'+path),graph:inspect_buffer(path,text).graph,applicationRoot:true,inBuild:true};
+  });
+  const {locations,...model}=build_project_flow(files);
+  const graphs=Object.fromEntries(model.functions.map(fn=>{
+    const {file,row}=locations.get(fn.id);return [fn.id,function_flow(file.text,row)];
+  }));
+  return {graphs,model:{...model,type:'projectFlow',status:'ready',mode:'database',revision:9,scanned:files.length,applicationUri:'file:///app'}};
+}
+
+function exercise({model,graphs}) {
+  const check=(value,why)=>{if (!value) throw Error(why);};
+  const receive=data=>window.dispatchEvent(new MessageEvent('message',{data}));
+  const requests=()=>messages.filter(m=>m.action==='projectFlow' && m.op==='controlFlow');
+  function reply(owner) {
+    const req=requests().at(-1);
+    check(req?.id===owner.id && req.revision===model.revision,'expected native CFG request for '+owner.name);
+    receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+  }
+  const q=s=>document.querySelector(s),within=(root,s)=>[...root.querySelectorAll(s)];
+  const byText=(root,text)=>within(root,'button').find(b=>b.textContent===text);
+  const main=model.functions.find(f=>f.name==='main'),helper=model.functions.find(f=>f.name==='helper'),leaf=model.functions.find(f=>f.name==='leaf');
+  receive({type:'openProjectStudio',application:'Inline flow',trusted:true});
+  check(messages.some(m=>m.op==='refresh'),'public studio opened and requested the project index');
+  receive(model);reply(main);
+  const page=q('.pan-path'),canvas=page.querySelector('.pan-viewport');
+  const button=text=>byText(page,text),fit=()=>button('Fit graph').click();
+  const rows=(fn,step)=>within(canvas,'.flow-step[data-owner="'+fn.id+'"]'+(step===undefined?'':'[data-step="'+step+'"]'));
+  const at=(fn,line)=>graphs[fn.id].nodes.find(n=>n.line===line && n.kind!=='start' && n.kind!=='end').id;
+  const title=row=>row?.querySelector('strong')?.textContent;
+  const relationship=name=>within(canvas,'.pan-node.fn').find(n=>title(n)===name);
+  const associated=(name,op)=>within(canvas,'.pan-disclosure').filter(b=>b.textContent.includes(op+' '+name) && !b.textContent.includes('block'));
+  const callTool=path=>within(canvas,'.pan-disclosure').find(b=>b.dataset.key===JSON.stringify(path));
+  const calls=main.calls.filter(c=>c.name==='helper'),sub=helper.calls.find(c=>c.name==='leaf'),recur=leaf.calls.find(c=>c.name==='helper');
+  const first=[calls[0].id],second=[calls[1].id],deep=[...second,sub.id];
+  const control=(key)=>within(canvas,'.pan-disclosure').find(b=>b.dataset.key===key);
+  function click(element,why) {
+    check(element?.checkVisibility(),why+' is visible');
+    canvas.scrollIntoView({block:'center'});
+    const box=element.getBoundingClientRect(),x=box.left+box.width/2,y=box.top+box.height/2;
+    const hit=document.elementFromPoint(x,y);
+    check(hit && element.contains(hit),why+' accepts a pointer at its center ('+x+','+y+')');
+    hit.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,clientX:x,clientY:y}));
+  }
+  check(byText(q('.pan-levels'),'Control flow and relationships').getAttribute('aria-pressed')==='true' &&
+    byText(q('.project-views'),'Project panorama').getAttribute('aria-pressed')==='true','active application panorama, not the standalone flow tab');
+  check(parseInt(page.querySelector('.diagram-camera-tools output').textContent)>=76,'starts at a readable scale');
+  fit();
+  const yes=rows(main,at(main,3))[0],no=rows(main,at(main,5))[0],condition=rows(main,at(main,2))[0],after=rows(main,at(main,7))[0];
+  const left=row=>parseFloat(row.style.left),top=row=>parseFloat(row.style.top);
+  check(yes.querySelector('.pan-arm')?.textContent==='True' && no.querySelector('.pan-arm')?.textContent==='False' &&
+    left(yes)===left(no) && left(yes)-left(condition)===18 && left(after)===left(condition) &&
+    top(condition)<top(yes) && top(yes)<top(no) && top(no)<top(after),'both arms line up inside their decision and return to the parent indent');
+  check(callTool(first).title.includes('L3:9') && callTool(second).title.includes('L5:9'),'two source positions offered independently');
+  const count=()=>requests().length;
+  const entry=fn=>rows(fn,graphs[fn.id].entry);
+  click(callTool(first),'first helper');reply(helper);fit();
+  check(entry(helper).length===1 && callTool(first).getAttribute('aria-expanded')==='true' && callTool(second).getAttribute('aria-expanded')==='false','expand just the first instance');
+  const before=count();click(callTool(second),'second helper');fit();
+  check(count()===before && entry(helper).length===2 && associated('leaf','Expand').length===2,'two independent instances share the parsed helper');
+  click(callTool(deep),'leaf from the second instance');reply(leaf);fit();
+  check(entry(leaf).length===1 && callTool([...first,sub.id]).getAttribute('aria-expanded')==='false','grandchild expanded only beneath the chosen caller');
+  check(title(entry(leaf)[0])==='leaf(int n)' && entry(leaf)[0].textContent.includes('leaf.c'),'child boundary shows its own parameters and file');
+  const implicit=rows(leaf,at(leaf,2))[0],empty=rows(leaf,at(leaf,4))[0],dispatch=rows(leaf,at(leaf,5))[0];
+  check(implicit.textContent.includes('No explicit else') && !condition.textContent.includes('No explicit else') &&
+    empty.textContent.includes('Empty true arm') && empty.textContent.includes('Empty else') && dispatch.textContent.includes('No default'),
+    'source-level hints distinguish absent, empty, and populated arms without inferring runtime coverage');
+  const semanticKey=callTool([...deep,recur.id]).dataset.key;
+  const which=entry(helper).sort((a,b)=>top(a)-top(b));
+  const expected=top(which[1]);
+  const old=count();click(control(semanticKey),'recursive reference');
+  check(count()===old && rows(helper,graphs[helper.id].entry).some(n=>n.getAttribute('aria-pressed')==='true' && top(n)===expected),
+    'recursion selects the exact existing ancestor without another native request');
+  fit();const realRow=rows(leaf,at(leaf,3))[0];
+  click(realRow,'leaf return');button('Open source').click();
+  const jump=messages.at(-1);
+  check(jump.op==='flowLocation' && jump.id===leaf.id && jump.step===at(leaf,3),'native source uses the grandchild function and its local CFG step');
+  receive({type:'projectLocation',uri:leaf.uri,line:3,column:2});fit();
+  check(page.querySelector('.pan-caption').textContent==='main' && entry(helper).length===2 && entry(leaf).length===1,
+    'editor feedback keeps both parent instances in the application path');
+  click(callTool(first),'collapse only the first helper');fit();
+  check(entry(helper).length===1 && entry(leaf).length===1 && callTool(first).getAttribute('aria-expanded')==='false' &&
+    callTool(second).getAttribute('aria-expanded')==='true','collapsing an instance keeps its sibling and grandchild');
+  button('Hide call relationships').click();fit();
+  check(!canvas.querySelector('.pan-node.fn,.diagram-edge[data-kind="function-body"]') && entry(leaf).length===1,'hide the relationship canvas while keeping the nested body');
+  button('Show call relationships').click();fit();
+  check(relationship('main') && relationship('helper') && relationship('leaf') && entry(leaf).length===1,'restore related project symbols without closing the inline path');
+  const block=within(canvas,'.pan-disclosure').find(b=>b.textContent.includes('Collapse block') && b.dataset.key.startsWith('block:[[],'));
+  click(block,'root branch fold');fit();
+  const folded=within(canvas,'.inline-fold');
+  check(folded.length===2 && folded.map(n=>n.querySelector('.pan-arm')?.textContent).join(',')==='True,False' &&
+    !callTool(first) && !callTool(second) && rows(main,at(main,7)).length===1,'fold the two arms while keeping the next source statement');
+  click(folded[1],'reopen folded else');fit();
+  check(callTool(second).getAttribute('aria-expanded')==='true' && entry(leaf).length===1,'reopening the block restores its chosen nested expansion');
+  click(relationship('helper'),'project-side helper');reply(helper);fit();
+  check(page.querySelector('.pan-caption').textContent==='helper' && entry(main).length===0 && entry(helper).length===1 &&
+    relationship('main') && relationship('leaf') && canvas.querySelector('.diagram-edge[data-kind="function-body"]'),
+    'single click on the project function opens its body with the caller and callee in the same panorama');
+  check(document.documentElement.scrollWidth<=innerWidth,'project shell contains the canvas on this screen width');
+}
+
+test('application studio opens nested per-site function bodies, folds branches, and retains project and native navigation',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_inline_flow','project_panorama_modules',
+    'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
+    styles:['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram'],
+    body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
+    input:application(),exercise}));
