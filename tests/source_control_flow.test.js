@@ -230,6 +230,63 @@ test('switch distinguishes stacked dispatch, fallthrough, default and an unmatch
     .map(e=>e.role),['default']);
 });
 
+test('inline scopes identify the lexical owner even when control returns, jumps or enters at a label',()=>{
+  const source=['int route(int active, int skip, int mode) {',
+    ' if (active) goto resume;',
+    ' if (skip) { return -1; never(); } else if (mode) {',
+    '   for (int i=0; i<mode; ++i) {',
+    '     switch (i) {',
+    '       case 1: case 2: take();',
+    '       case 3: if (skip) continue; break;',
+    '       default: resume: record();',
+    '     } flush();',
+    '   }',
+    ' } else recover();',
+    ' finish(); return 0;',
+    '}'].join('\n');
+  const cfg=indexed(source,'route'),node=(name,line)=>cfg.nodes.find(n=>n.name===name && (!line || n.line===line));
+  const arm=(owner,name)=>({owner:owner.id,arm:name});
+  const early=node('active'),skip=node('skip',3),mode=node('mode'),loop=node('i<mode'),dispatch=node('i');
+  const alternative=[arm(skip,'no')],inside=[...alternative,arm(mode,'yes')],body=[...inside,arm(loop,'body')];
+  const fallback=[...body,arm(dispatch,'default')];
+  assert.deepEqual(node('goto resume;').inlineScopes,[arm(early,'yes')]);
+  assert.deepEqual(skip.inlineScopes,[],'normal successor of a one-armed if');
+  assert.deepEqual(node('return -1;').inlineScopes,[arm(skip,'yes')]);
+  assert.deepEqual(node('never();').inlineScopes,[arm(skip,'yes')]);
+  assert.equal(node('never();').unreachable,true);
+  assert.deepEqual(mode.inlineScopes,alternative);
+  assert.deepEqual(loop.inlineScopes,inside);
+  assert.deepEqual(dispatch.inlineScopes,body);
+  assert.deepEqual(node('take();').inlineScopes,[...body,arm(dispatch,'case 1 / case 2')]);
+  assert.deepEqual(node('continue;').inlineScopes,[...body,arm(dispatch,'case 3'),arm(node('skip',7),'yes')]);
+  assert.deepEqual(node('break;').inlineScopes,[...body,arm(dispatch,'case 3')]);
+  assert.deepEqual(node('resume').inlineScopes,fallback);
+  assert.deepEqual(node('record();').inlineScopes,fallback);
+  assert.deepEqual(node('flush();').inlineScopes,body);
+  assert.deepEqual(node('++i').inlineScopes,body);
+  assert.ok(node('flush();').inlineOrder<node('++i').inlineOrder);
+  assert.deepEqual(node('recover();').inlineScopes,[...alternative,arm(mode,'no')]);
+  for (const root of [cfg.nodes[cfg.entry],node('finish();'),node('return 0;'),node('')]) assert.deepEqual(root.inlineScopes,[]);
+  assert.ok(cfg.edges.some(e=>e.role==='goto' && e.from===node('goto resume;').id && e.to===node('resume').id));
+  assert.deepEqual(cfg.nodes.map(n=>n.inlineOrder).sort((a,b)=>a-b),cfg.nodes.map((_,i)=>i));
+});
+
+test('inline scopes represent preprocessor alternatives and loops without inventing an else',()=>{
+  const source=['void run(int state) {','#if A',' first();','#elif B',' do {',
+    '   while (state) { if (ready()) break; poll(); }',' } while (more());',
+    '#else',' last();','#endif',' done();','}'].join('\n');
+  const {nodes}=indexed(source,'run'),get=name=>nodes.find(n=>n.name===name);
+  const scopes=name=>get(name).inlineScopes.map(s=>[nodes[s.owner].name,s.arm]);
+  const second=[['#if A','no'],['#elif B','yes']];
+  assert.deepEqual(scopes('first();'),[['#if A','yes']]);
+  assert.deepEqual(scopes('#elif B'),[['#if A','no']]);
+  assert.deepEqual(scopes('more()'),second);
+  assert.deepEqual(scopes('break;'),[...second,['do','body'],['state','body'],['ready()','yes']]);
+  assert.deepEqual(scopes('poll();'),[...second,['do','body'],['state','body']]);
+  assert.deepEqual(scopes('last();'),[['#if A','no'],['#elif B','no']]);
+  assert.deepEqual(scopes('done();'),[]);
+});
+
 test('flow identifies constructors and direct ISRs using the index body span',()=>{
   const graph=indexed('Unit::Unit() : value{1} { ready(); } void other() { fail(); }','Unit::Unit','unit.cpp');
   assert.deepEqual(graph.nodes.map(n=>n.name),['Unit::Unit','','ready();']);
