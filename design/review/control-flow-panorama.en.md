@@ -2,7 +2,7 @@
 
 [简体中文](control-flow-panorama.md) | **English**
 
-The application panorama expands the selected function's execution flow on the same canvas as project functions, tasks and objects. Both single-function and multi-entry applications initially focus on the application function at the source cursor or the application entry. A function-entry link connects the project symbol to its body. Branches, loop backs and jumps show possible transfers inside that function. The relationship overview remains independently accessible.
+The application panorama shows the selected function's control flow on the left and function calls, tasks and objects on the right. Opening a project focuses on the application function at the source cursor or the application entry. Click a function or a call site with a unique definition on the right to read its control flow on the left. Each area has a heading and arrows for its own relationships. Hide the right side to use the full canvas for the flowchart.
 
 ## First-screen acceptance for hello_world
 
