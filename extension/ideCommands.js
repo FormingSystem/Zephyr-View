@@ -6,7 +6,7 @@ const pages = new Map([
 ]);
 const tools = new Map([
   ['studio','openProgrammingStudio'], ['uml','umlModeling'],
-  ['kconfig','kconfig'], ['chooseBuild','chooseBuild'], ['refresh','refresh']
+  ['kconfig','kconfig'], ['devicetree','inspectDevicetree'], ['chooseBuild','chooseBuild'], ['refresh','refresh']
 ]);
 
 /** Route the IDE controls against the workspace that was displayed when the user clicked. */
@@ -25,6 +25,7 @@ function create_ide_commands(host) {
     if (action === 'guide') return host.execute('zephyrWorkbench.gettingStarted');
     if (action === 'configure' || action === 'build') return start(action,displayed_folder);
     if (!displayed_folder) return;
+    if (action === 'chooseBoard') return host.open('build', {pickBoard:true});
     if (action === 'debug') return host.debug(id,displayed_folder);
     if (action === 'stopDebug') return host.stopDebug(id,displayed_folder);
     if (action === 'selectLaunch') return host.selectLaunch(id,displayed_folder);

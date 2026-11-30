@@ -43,7 +43,14 @@ function exercise() {
     check(element('app').textContent === project.app && element('board').textContent === project.board, 'target and board');
     check(!element('details').open, 'secondary target metadata starts collapsed');
     const tools=element('tools');
-    for (const name of ['studio','uml','goConfiguration','kconfig','goModules']) {
+    deliver({...project, destination:'goModules', board:'',canConfigure:false,canBuild:false});
+    check(button('goModules').getAttribute('aria-current')==='page' && !button('build').classList.contains('primary'),'actual page and blocked target');
+    check(button('chooseBoard').textContent===button('chooseBoard').dataset.choose,'empty board action');
+    button('chooseBoard').click();
+    check(messages.at(-1).action==='chooseBoard','choose the board from the target');
+    deliver({...project,canConfigure:true,canBuild:false});
+    check(!button('goModules').hasAttribute('aria-current') && button('configure').classList.contains('primary'),'editor change clears nav and marks next action');
+    for (const name of ['studio','uml','goConfiguration','kconfig','devicetree','goModules']) {
       const item=button(name);
       check(tools.contains(item) && item.checkVisibility() && !item.closest('details') &&
         item.getBoundingClientRect().height>=24, name+' has a visible, directly clickable module entry');

@@ -30,8 +30,7 @@ function runBuildAction(action){
  const requirements=buildRequirements(exampleBuildInputs());
  if(requirements[action].length){
    demo_build_view.target(demo_build_target()).action=action;render();
-   $('#build-readiness').open=true;
-   const control=$('#build-readiness summary');control?.focus();control?.scrollIntoView({block:'nearest'});
+   $('#build-readiness')?.focus();
    return;
  }
 
@@ -103,6 +102,7 @@ function handle(action,button){const [a,v,x]=action.split(':');
    const panel=$('#build-flash');panel.focus({preventScroll:true});return panel.scrollIntoView({block:'start'});
  }
  if(a==='flash')return flashPanel.action(v,demoFlashAction);
+ if(a==='build-run')return runBuildAction(v);
  if(a==='probe')return demoProbeAction(v,x);
  if(a==='demoFlash')return demoFlashConfirm(v);
  if(a==='setup')return demo_toolchain_action(v,x);

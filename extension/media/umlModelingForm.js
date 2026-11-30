@@ -56,6 +56,7 @@
     }
     for (const group of catalog.children) group.hidden=!group.querySelector('.choice:not([hidden])');
     by_id('uml-empty').hidden=count>0;
+    by_id('clear-search').hidden=!search.value;
     clear_error();update_create();
   }
 

@@ -84,10 +84,13 @@ const studioView=(()=>{
     return '<p class="subtle">'+(hints[source]||tr('先配置工程，即可按名称或提示搜索开发板与应用可用的符号。','Configure the project to search the symbols available for this application and board by name or prompt.'))+'</p>';
   }
   function kconfigTools(disabled){
-    const usable=state.configured&&state.canBuild;
+    const usable=Boolean(state.kconfigFile);
+    const destination=usable ? tr('写入构建配置文件','Writes the build configuration file')+
+      ' <code title="'+esc(state.kconfigFile)+'">'+esc(ZephyrPathDisplay.relative(state.kconfigFile,state.build))+'</code>' :
+      tr('在构建页完成当前目标的配置后可用。','Configure the current target on the Build page to enable these tools.');
     return '<section class="kconfig-tools"><h3>'+tr('当前构建 · Zephyr 配置工具','Current build · Zephyr configuration tools')+'</h3>'+
-      '<small>'+(usable?tr('直接更改构建目录下的 .config。','These tools edit .config in the build directory.'):
-        tr('先配置工程。','Configure the project first.'))+'</small><div class="actions">'+
+      '<small>'+destination+'</small><div class="actions">'+
+      (!usable?b(tr('打开构建页','Open Build'),'page:build','plain'):'')+
       b(tr('图形菜单 · guiconfig','Graphical menu · guiconfig'),'studio:guiconfig','plain','',disabled||!usable)+
       b(tr('终端菜单 · menuconfig','Terminal menu · menuconfig'),'studio:menuconfig','plain','',disabled||!usable)+'</div></section>';
   }

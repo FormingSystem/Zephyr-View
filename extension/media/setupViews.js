@@ -91,9 +91,10 @@ const setupViews=(()=>{
         group===3?'':processVariables(s.environmentRows,s.environmentCacheStatus)));
   }
   function west(s){
+    const missing=['west','git'].filter(name=>!s.tools[name]);
     const open=b(tr('打开已有工作区','Open existing workspace'),'setup:westOpen','','folder')+
       (s.folder?b(tr('输入路径…','Enter path…'),'setup:westOpen:typed','plain'):'')+
-      b(tr('初始化…','Initialize…'),'setup:westInit','','',!s.trusted)+
+      b(tr('初始化…','Initialize…'),'setup:westInit','','',!s.trusted||Boolean(missing.length))+
       (s.root?b(tr('重新读取','Reread workspace'),'setup:refresh','plain','refresh'):'');
     let content;
     if(s.root){
@@ -111,7 +112,9 @@ const setupViews=(()=>{
     }else{
       content=panel(tr('尚未关联 west 工作区','No linked west workspace'),wrap(tr('打开工作区或其子目录，或从本地、远程清单初始化。','Open a workspace or subdirectory, or initialize one from a local or remote manifest.')));
     }
-    return workspaceSection('west-workspace',tr('west 工作区','west workspace'),open,content);
+    const prerequisites=missing.length ? '<div class="actions">'+tr('初始化需要','Initialization requires')+' '+esc(missing.join(' + '))+
+      (s.folder && s.trusted ? missing.map(name=>b(tr('配置 ','Configure ')+name+'…','setup:edit:'+name,'plain','',s.busy)).join(''):'')+'</div>' : '';
+    return workspaceSection('west-workspace',tr('west 工作区','west workspace'),open,prerequisites+content);
   }
   function foundLocation(group,folder){
     const label=group.key==='application'?tr('应用','Application'):group.key.replace(/^module:/,'');
@@ -143,7 +146,11 @@ const setupViews=(()=>{
   function workspace(s){
     if(s.openProbes)group=3;
     const jump=b(tr('定位 west 工作区','Go to west workspace'),'setup:west');
-    return heading(ZephyrPathDisplay.path(s.folder)||document.title,tr('工作区','Workspace'),'',jump)+
+    const access=!s.folder ? b(tr('打开工程文件夹…','Open project folder…'),'setup:folder','primary') :
+      !s.trusted ? b(tr('管理工作区信任','Manage workspace trust'),'setup:manageTrust','primary') : '';
+    const hint=!s.folder ? tr('打开工程文件夹后可保存环境和目标设置。','Open a project folder to save environment and target settings.') :
+      !s.trusted ? tr('工作区处于受限模式。配置工具和运行任务需要工作区信任。','Restricted mode is active. Configuring tools and running tasks require workspace trust.') : '';
+    return heading(ZephyrPathDisplay.path(s.folder)||document.title,tr('工作区','Workspace'),hint,access+jump)+
       discovery_diagnostics(s.discoveryIssues)+discoveryPanel(s.detected,s.folder)+environment(s)+west(s);
   }
   document.addEventListener('click',e=>{

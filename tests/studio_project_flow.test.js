@@ -402,8 +402,16 @@ function exercise(view) {
   flow.update({...view,functions:library,entries:[]});
   const picker=q('.flow-tools select'),find=q('.flow-tools input');
   check(picker.options.length<=102 && picker.querySelector('[value=next]'),'large indexes page the visible picker');
-  find.value='fn_2200';find.dispatchEvent(new Event('input'));check(picker.options.length===1,'search the whole index');
+  find.value='fn_2200';find.dispatchEvent(new Event('input'));
+  check(picker.querySelectorAll('option:not(:disabled)').length===1 && picker.selectedOptions[0].disabled,'search the whole index and prompt for an explicit choice');
   choose(library.at(-1));check(owner()===5200,'definition past two thousand remains reachable');
+  find.value='__missing__';find.dispatchEvent(new Event('input'));
+  const filter=q('.flow-search-state');
+  check(!filter.hidden && filter.textContent.includes('No matching functions') && filter.textContent.includes('fn_2200') &&
+    picker.disabled && owner()===5200,'an empty search identifies the graph that is still displayed');
+  filter.querySelector('button').click();
+  check(filter.hidden && find.value==='' && document.activeElement===find && !picker.disabled && picker.value==='5200',
+    'clear the search and restore the selected function on its original page');
   const count=sent.filter(([op])=>op==='controlFlow').length;
   q('.function-modes button:last-child').click();
   const [op,req]=sent.at(-1);check(op==='controlFlow' && req.id===5200 &&
@@ -416,6 +424,15 @@ function exercise(view) {
   condition.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
   check(sent.at(-1)[0]==='flowLocation' && sent.at(-1)[1].step===1 && sent.at(-1)[1].id===5200,'control flow jumps carry the selected owner and statement');
   q('.function-modes button:first-child').click();check(!q('.function-calls').hidden,'return to the same cross-function graph');
+  for (const [state,hint] of [['stale','Analyze application'],['error','Analyze application'],['restricted','Trust']]) {
+    flow.update({status:state});
+    check(find.disabled && picker.disabled && !q('.function-owner') && !q('.function-inspector button') &&
+      q('.flow-status').textContent.includes(hint),'unavailable indexes withdraw stale source locations: '+state);
+    flow.receive_control({...req,graph:chart});
+    check(!q('.pan-node.decision'),'a delayed control-flow result cannot restore obsolete statements');
+  }
+  flow.update({...view,functions:library,entries:[],revision:43});
+  check(!find.disabled && !picker.disabled && picker.value==='5200' && owner()===5200,'a refreshed index restores the selected function and picker page');
   flow.update({...view,functions:[],entries:[],scanned:0});check(q('.function-empty').textContent.includes('No indexed functions'),'index emptied after refresh');
 }
 

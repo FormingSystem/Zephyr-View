@@ -2,6 +2,8 @@
 
 **简体中文** | [English](README.en.md)
 
+[0.5.57 IDE 模块、布局与 Zephyr 工具适配逐项评审](ide-consistency.md)
+
 从 Zephyr View 左栏打开**编程工作室**，编排线程、函数和信号，在图上编辑行为并回放固件传递的值。[操作指南与 1080p 动图](../../extension/guides/visual-program.md)
 
 [源码 UML 类图的设计与验收](source-class-diagram.md) · [UML 建模与插件选型](uml-modeling.md)

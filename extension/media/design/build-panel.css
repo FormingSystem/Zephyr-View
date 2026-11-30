@@ -98,13 +98,13 @@
 .build-feedback + .target-fields,.build-workflow + .target-fields {border-block-start:1px solid var(--line)}
 .build-workflow [role="status"], .build-section small {color: var(--muted); font-size: .9em}
 .build-feedback:not(:empty) {padding: 0 0 var(--wb-space-block, .65rem)}
-.build-feedback summary {cursor: pointer; color: var(--warn)}
+.build-feedback #build-readiness {font-size:1em; margin:0; color:var(--warn)}
 .build-feedback ul {padding-inline-start: 1.3em; margin: .35em 0 0}
 .build-feedback li {overflow-wrap: anywhere}
 .build-feedback li button {margin-inline-start: .6em}
 .build-inspection {container:build-target / inline-size; border:1px solid var(--line); border-radius:var(--radius); background:var(--surface)}
 .build-inspection > details + details {border-block-start: 1px solid var(--line)}
-.build-page .build-inspection > details,.build-page .build-feedback > details {padding:0}
+.build-page .build-inspection > details {padding:0}
 .build-inspection > details > summary {
   cursor: pointer;
   min-inline-size: 0;

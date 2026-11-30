@@ -5,10 +5,25 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
-const {buildMode,buildLayout} = require('../extension/sysbuild');
+const {buildMode,buildLayout,kconfig_command} = require('../extension/sysbuild');
 const {host,uri,workspace_state,yaml} = require('./integration/adaptive-build-host.cjs');
 
 const cwd = path.resolve('workspace');
+test('interactive Kconfig commands address the catalog image only when the target is ready',()=>{
+  const dir=path.join(cwd,'build dir'), image={name:'application',dir:path.join(dir,'main image')};
+  const s={setup:{cacheStatus:'current',canBuild:true,parallelism:{jobs:3}},build:{fsPath:dir},target:{generated:true}};
+  assert.deepEqual(kconfig_command(s,'CMake','menuconfig').args,['--build',dir,'--parallel','3','--target','menuconfig']);
+  s.target.system={main:image};
+  s.target.buildDir={fsPath:image.dir};
+  for (const name of ['menuconfig','guiconfig']) {
+    assert.deepEqual(kconfig_command(s,'west',name),{args:['build','-d',dir,'-o=-j3','--domain','application','-t',name],file:path.join(image.dir,'zephyr','.config')});
+    assert.deepEqual(kconfig_command(s,'CMake',name).args,['--build',image.dir,'--parallel','3','--target',name]);
+  }
+  s.target.buildDir={fsPath:dir};
+  assert.equal(kconfig_command(s,'west','menuconfig'),undefined);
+  s.target.system=undefined;s.setup.canBuild=false;
+  assert.equal(kconfig_command(s,'CMake','guiconfig'),undefined);
+});
 const app = path.join(cwd,'firmware');
 const base = path.join(cwd,'zephyr');
 const noWestLookup = () => assert.fail('A known build mode does not need west configuration');

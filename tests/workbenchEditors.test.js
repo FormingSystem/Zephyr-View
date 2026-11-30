@@ -26,6 +26,17 @@ function fixture() {
   return {editors, diagram, groups, draft, move};
 }
 
+test('sidebar page indication follows the active tab and clears in the source editor',()=>{
+  const {editors}=fixture();
+  editors.open('modules');
+  assert.equal(editors.sidebarDestination({viewType:'mainThreadWebview-zephyrWorkbench.home'}),'goModules');
+  editors.open('configuration');
+  assert.equal(editors.sidebarDestination({viewType:'zephyrWorkbench.home'}),'goConfiguration');
+  assert.equal(editors.sidebarDestination({viewType:'zephyrWorkbench.umlModeling'}),'uml');
+  assert.equal(editors.sidebarDestination({viewType:'zephyrWorkbench.visualProgram'}),'studio');
+  assert.equal(editors.sidebarDestination({uri:'main.c'}),undefined);
+});
+
 test('detached graph keeps its panel, scope and draft while the main window navigates and returns', async () => {
   const {editors, diagram, draft, move} = fixture();
   editors.open();

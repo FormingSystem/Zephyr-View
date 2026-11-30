@@ -10,9 +10,9 @@ const build_issues = {
   trust: ['工作区处于受限模式。', 'This workspace is in restricted mode.', '管理信任', 'Manage trust'],
   cmake: ['未找到 CMake。', 'CMake was not found.', '定位 CMake…', 'Locate CMake…'],
   west: ['未找到 west。', 'west was not found.', '定位 west…', 'Locate west…'],
-  ninja: ['当前生成器的构建工具不可用。', 'The build tool for this generator is unavailable.', '检查主机工具', 'Check host tools'],
-  workspace: ['还未关联 west 工作区。', 'No west workspace is associated with this project.', '打开工作区…', 'Open workspace…'],
-  manifest: ['west 清单缺失或无效。', 'The west manifest is missing or invalid.', '查看 west 配置', 'View west configuration'],
+  ninja: ['当前 Ninja 生成器的构建工具不可用。', 'The build tool for the Ninja generator is unavailable.', '定位 Ninja…', 'Locate Ninja…'],
+  workspace: ['还未关联 west 工作区。', 'No west workspace is associated with this project.', '打开 west 工作区…', 'Open west workspace…'],
+  manifest: ['west 清单缺失或无效。', 'The west manifest is missing or invalid.', '修复清单位置…', 'Repair manifest location…'],
   application: ['请选择包含 CMakeLists.txt 的应用。', 'Choose an application containing CMakeLists.txt.', '选择应用', 'Choose application'],
   board: ['请选择开发板和 CPU 目标。', 'Choose a board and CPU target.', '选择目标', 'Choose target'],
   directory: ['请选择与当前应用和开发板匹配的构建目录。', 'Choose a build directory for this application and board.', '选择构建目录…', 'Choose build folder…'],
@@ -32,14 +32,26 @@ function build_prerequisites(state, action) {
   return state.trusted ? issues : ['trust', ...issues.filter(key => key !== 'trust')];
 }
 
+function build_needs_configure(key) {
+  return ['configureFirst', 'configureFailed', 'reconfigure'].includes(key);
+}
+
 function build_issue_row(key, state) {
   const description = build_issues[key];
   if (!description) return '<li>'+esc(key)+'</li>';
   const [cn, en, action_cn, action_en] = description;
   const message = key === 'arguments' && state.error || tr(cn, en);
-  const configure = ['configureFirst', 'configureFailed', 'reconfigure'].includes(key);
+  const configure = build_needs_configure(key);
   const available = (!configure || !build_prerequisites(state, 'configure').length) && (state.trusted || ['folder', 'trust'].includes(key));
-  const remedy = available ? b(tr(action_cn, action_en), 'build-fix:'+key, 'plain', '', state.busy) : '';
+  let remedy = available ? b(tr(action_cn, action_en), 'build-fix:'+key, 'plain', '', state.busy) : '';
+  if (available && key === 'ninja') {
+    const tool = state.buildVariables?.rows?.find(row => row.name === 'CMAKE_MAKE_PROGRAM');
+    if (tool?.planned?.source === '-D') remedy=b(tr('编辑 CMAKE_MAKE_PROGRAM', 'Edit CMAKE_MAKE_PROGRAM'), 'build-fix:arguments', 'plain', '', state.busy);
+    else if (tool?.configured?.value && !tool.configured.value.endsWith('-NOTFOUND')) {
+      remedy=b(tr('选择新的构建目录…','Choose a fresh build directory…'), 'build-fix:directory', 'plain', '', state.busy);
+    }
+  }
+  if (available && key === 'manifest' && state.manifest) remedy+=b(tr('打开清单','Open manifest'),'build-fix:manifestFile','plain','',state.busy);
   const missing = key === 'modules' ? (state.missingModules || []).map(path => '<li><code>'+esc(ZephyrPathDisplay.path(path))+'</code></li>').join('') : '';
   return '<li>'+esc(message)+remedy+(missing ? '<ul>'+missing+'</ul>' : '')+'</li>';
 }
@@ -55,9 +67,9 @@ function build_recovery(key, root) {
   const targets = {application:'search:app', board:'search:board', directory:'browse:build',compilerDirectory:'browse:build',sourceCheckout:'browse:build'};
   if (targets[key]) return reveal_build_control(root.querySelector('[data-act="target:'+targets[key]+'"]'))?.click();
   if (key === 'arguments') return reveal_build_control(root.querySelector('#build-arguments'));
-  if (key === 'cmake' || key === 'west') return send('environment', key);
-  if (key === 'ninja' || key === 'modules') return send('page', key === 'ninja' ? 'workspace' : 'modules');
-  const route = {folder:'folder', workspace:'folder', trust:'manageTrust', manifest:'westConfig',
+  if (['cmake','west','ninja'].includes(key)) return send('environment', key);
+  if (key === 'modules') return send('page', 'modules');
+  const route = {folder:'folder', workspace:'westOpen', trust:'manageTrust', manifest:'westRepair', manifestFile:'manifest',
     configureFirst:'configure', configureFailed:'configure', reconfigure:'configure', terminal:'showTerminal'};
   if (route[key]) send(route[key]);
 }

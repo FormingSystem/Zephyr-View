@@ -3,6 +3,7 @@
 const sourceNames = {manifest:'本工作区的 west 模块', official:'在线模块', git:'个人在线模块', local:'本地模块'};
 let sourceCandidates=[], sourceTab='', sourceGeneration=0, onlineInspection=false;
 let moduleScope, onlineResults, pendingModuleFocus, selectedExpanded;
+const moduleEditable=()=>globalThis.zephyrModules?.editable?.()!==false;
 
 function currentModules() {
   if (model.method === 'west') return workspaceState()?.mods || [];
@@ -33,7 +34,7 @@ function moduleRow([name,reason,revision,status,selected,meta,checkout]) {
       ({'已同步':tr('符合工程要求','Matches requirement'),'版本不同':tr('与工程要求不同','Differs from requirement'),'临时版本':checkout?.required?tr('临时版本 · 偏离工程要求','Temporary revision · differs from requirement'):tr('临时版本 · 要求待核对','Temporary revision · requirement unverified')})[status]||status;
     const revTitle=tr('工程要求：','Required: ')+revision+(checkout?.head?tr(' · 本地：',' · Local: ')+checkout.head:'');
     const action = local ? tr('查看','Inspect') : status === '未下载' ? tr('下载','Download') : tr('同步','Sync');
-    return '<div class="cell"><input type="checkbox" data-select="'+esc(name)+'" aria-label="'+tr('选择 ','Select ')+esc(name)+'" '+(selected?'checked':'')+'><div title="'+esc(details)+'"><strong class="mono">'+esc(name)+'</strong><small>'+esc(moduleLabel(source))+(displayPath?' · '+esc(displayPath):'')+'<span class="mobile-version"> · '+esc(moduleLabel(displayRev))+'</span></small></div><small class="mono" title="'+esc(revTitle)+'">'+esc(moduleLabel(displayRev))+(different?'<small>'+tr('本地 ','Local ')+esc(shortCommit(checkout.head))+'</small>':'')+'</small>'+badge(moduleLabel(statusLabel),['版本不同','临时版本'].includes(status)?'warn':['未下载','待本机验证'].includes(status)?'neutral':'')+b(action,(local?'origininfo:':name==='chosen'?'syncsingle:':'sync:')+name,'plain')+'</div>';
+    return '<div class="cell"><input type="checkbox" data-select="'+esc(name)+'" aria-label="'+tr('选择 ','Select ')+esc(name)+'" '+(selected?'checked':'')+(moduleEditable()?'':' disabled')+'><div title="'+esc(details)+'"><strong class="mono">'+esc(name)+'</strong><small>'+esc(moduleLabel(source))+(displayPath?' · '+esc(displayPath):'')+'<span class="mobile-version"> · '+esc(moduleLabel(displayRev))+'</span></small></div><small class="mono" title="'+esc(revTitle)+'">'+esc(moduleLabel(displayRev))+(different?'<small>'+tr('本地 ','Local ')+esc(shortCommit(checkout.head))+'</small>':'')+'</small>'+badge(moduleLabel(statusLabel),['版本不同','临时版本'].includes(status)?'warn':['未下载','待本机验证'].includes(status)?'neutral':'')+b(action,(local?'origininfo:':name==='chosen'?'syncsingle:':'sync:')+name,'plain','',!local&&!moduleEditable())+'</div>';
 
 }
 
@@ -63,12 +64,15 @@ function modulesPage() {
   const modules=currentModules(), chosen=modules.filter(m=>m[4]);
   const west=model.method==='west',available= !west || !!workspaceState();
   const context=west?(workspaceState()?.name||tr('未关联工作区','No linked workspace')):ZephyrPathDisplay.path(appKey());
+  const locked=!moduleEditable();
   const title='<div class="module-context"><h1>'+tr('模块','Modules')+'</h1><span title="'+esc(context)+'">'+esc(context)+'</span>'+
-    b(model.env.offline?tr('默认离线','Offline by default'):tr('默认允许联网','Network enabled'),'policy','plain')+'</div>';
-  if(!available)return title+panel(tr('先关联 west 工作区','Link a west workspace'),wrap(b(tr('打开工作区','Open workspace'),'page:workspace')+b(tr('改用 CMake','Use CMake'),'method:CMake')));
+    b(model.env.offline?tr('默认离线','Offline by default'):tr('默认允许联网','Network enabled'),'policy','plain')+'</div>'+
+    (locked?'<p>'+tr('受限模式下可浏览模块。添加或同步模块需要工作区信任。','Browse modules in restricted mode. Adding or syncing modules requires workspace trust.')+' '+
+      b(tr('管理工作区信任','Manage workspace trust'),'setup:manageTrust','plain')+'</p>':'');
+  if(!available)return title+panel(tr('先关联 west 工作区','Link a west workspace'),wrap(b(tr('打开已有 west 工作区…','Open existing west workspace…'),globalThis.zephyrModules?'setup:westOpen':'wsopen')+b(tr('改用 CMake','Use CMake'),'method:CMake','','',locked)));
   sourceGeneration++;resetRecognition();onlineInspection=false;
   const toolbar='<div class="module-search"><input class="input" id="filter" type="search" aria-label="'+tr('搜索模块或输入地址','Search modules or enter a location')+'" placeholder="'+tr("搜索工作区模块，或粘贴仓库链接、本地路径","Search modules or paste a repository URL or local path")+'" value="'+esc(sourceKind(query)==='local'?ZephyrPathDisplay.path(query):query)+'">'+
-    b(tr('在线搜索','Search online'),'originlookup')+b(tr('选择目录','Select directory'),'originfolder')+(globalThis.zephyrModules?b(tr('输入目录…','Enter folder…'),'modulepath'):'')+'<input hidden id="module-folder" type="file" webkitdirectory multiple></div>';
+    b(tr('在线搜索','Search online'),'originlookup','','',locked)+b(tr('选择目录','Select directory'),'originfolder','','',locked)+(globalThis.zephyrModules?b(tr('输入目录…','Enter folder…'),'modulepath','','',locked):'')+'<input hidden id="module-folder" type="file" webkitdirectory multiple></div>';
   const candidates=panel(tr('待选模块','Available modules'),toolbar+
     '<div id="import-preview"></div><small id="source-message" role="status"></small><div id="candidates">'+localResults()+'</div>'+sourceGuide());
   return title+'<div class="stack module-sections">'+candidates+selectedModulePanel(chosen)+'</div>';
@@ -84,7 +88,7 @@ function selectedModulePanel(chosen) {
     visible+'"><span aria-hidden="true"></span>'+name+'</button>':name;
   const rows=moduleLists.selected.render(chosen.map(row=>({name:row[0],row})),entry=>moduleRow(entry.row),tr('尚未选择模块。','No modules selected.'));
   return panel(heading,'<div id="module-selected-body"'+(visible?'':' hidden')+'>'+rows+'</div>',
-    b(tr('同步所选','Sync selected'),'sync:chosen','primary','refresh',!chosen.some(m=>m[5]?.kind!=='local')));
+    b(tr('同步所选','Sync selected'),'sync:chosen','primary','refresh',!moduleEditable()||!chosen.some(m=>m[5]?.kind!=='local')));
 }
 
 function applyModuleExpansion() {
@@ -115,7 +119,7 @@ function availableModuleRow(entry) {
   const candidate = sourceCandidates[entry.index];
   const origin = candidate.kind === 'manifest' ? 'west · ' : '';
   return '<div class="search-hit"><strong>'+esc(candidate.name)+'</strong><small>'+origin+esc(candidate.revision)+'</small>'+
-    b(tr('选用','Select'),'originpick:'+entry.index)+'</div>';
+    b(tr('选用','Select'),'originpick:'+entry.index,'','',!moduleEditable())+'</div>';
 }
 
 function availableResults(rows, candidates, empty) {
@@ -134,7 +138,10 @@ function localResults(){
   const candidates=model.method==='CMake'&&w?w.mods.filter(m=>(!m[5]||m[5].kind==='workspace')&&!known.has(m[0])&&fuzzy(m[0],term)).map(m=>({
     name:m[0],revision:m[2],url:m[5]?.url||(!m[5]?'https://github.com/zephyrproject-rtos/'+m[0]+'.git':''),path:m[5]?.path||fixturePath(m[0]),status:m[3],kind:'manifest',label:w.repo+'/'+w.manifest
   })):[];
-  return availableResults(items,candidates,tr('工作区没有匹配的模块。','No matching modules in this workspace.'));
+  const empty=term ? tr('没有匹配的模块，请更改搜索词。','No matching modules. Try another search term.') :
+    current.length && current.every(m=>m[4]) ? tr('当前模块已全部选用。','All current modules are selected.') :
+    tr('尚无待选模块。可选择本地模块目录，或粘贴仓库地址。','No modules available yet. Select a local module directory or paste a repository URL.');
+  return availableResults(items,candidates,empty);
 }
 function sourceGuide(){
   if(!document.documentElement.lang.startsWith('zh'))return '<details class="module-guide"><summary>Getting started</summary><ol><li>Select manifest modules here or search the Zephyr organization online. Paste a GitHub or Gitee repository, branch or module file URL to inspect another source.</li><li>For local modules select the repository root. The declared name comes from <code>zephyr/module.yml</code> or <code>zephyr/module.yaml</code>.</li><li>Legacy modules need both <code>zephyr/CMakeLists.txt</code> and <code>zephyr/Kconfig</code>. An existing checkout can be used offline.</li></ol></details>';
@@ -169,6 +176,7 @@ function previewSource(kind,value,entry={},networkAllowed=false){
   if(value)detectSource();
 }
 function processAddress(value,allowNetwork=false){
+  if(!moduleEditable())return false;
   const kind=sourceKind(value);
   if(!kind)return false;
   let official=false;

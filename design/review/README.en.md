@@ -2,6 +2,8 @@
 
 [简体中文](README.md) | **English**
 
+[0.5.57 IDE layout, navigation and Zephyr tool integration checklist](ide-consistency.en.md)
+
 Open **Programming Studio** in Zephyr View to connect threads, functions and signals, edit their behavior, and replay values from firmware. [Walkthrough and 1080p animation](../../extension/guides/visual-program.en.md)
 
 [Source UML class diagram design and acceptance](source-class-diagram.en.md) · [UML modeling and renderer selection](uml-modeling.en.md)

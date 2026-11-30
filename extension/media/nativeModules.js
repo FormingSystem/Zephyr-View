@@ -38,6 +38,7 @@ function render(){
 }
 const zephyrModules=globalThis.zephyrModules={
   scope:()=>JSON.stringify([live?.folder,live?.moduleScope]),
+  editable:()=>live?.trusted!==false,
   inspect:dir=>rpc('inspect',dir),
   resolve:p=>rpc('resolve',{name:p.name,mode:p.mode,branch:p.branch}),
   async folder(typed=false){

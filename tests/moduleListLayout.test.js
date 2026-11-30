@@ -66,6 +66,36 @@ function exerciseModules() {
     toggle(boxes('selected')[0]);
     check(document.getElementById('filter').value === 'module-47', 'unselecting cleared the search');
     check(boxes('selected').length === 1 && document.activeElement === boxes('selected')[0], 'unselect lost the next row');
+    document.documentElement.lang='en';
+    displayModuleState({...target, trusted:false});
+    query('module-46');
+    check(boxes('available')[0].disabled && document.querySelector('[data-act="sync:chosen"]').disabled &&
+      !document.getElementById('filter').disabled,'restricted module search must stay usable with editing disabled');
+    click(document.querySelector('[data-act="setup:manageTrust"]'));
+    check(window.selectionRequests.at(-1).action==='manageTrust','restricted module trust route');
+    displayModuleState({...target,root:undefined,moduleScope:'unlinked'});
+    click(document.querySelector('[data-act="setup:westOpen"]'));
+    check(window.selectionRequests.at(-1).action==='westOpen','missing west must offer verified workspace selection');
+    displayModuleState({...target,method:'CMake',moduleScope:'cmake',moduleRows:[]});
+    check(document.querySelector('#candidates').textContent.includes('Select a local module directory'),'empty module library guidance');
+    query('missing');
+    check(document.querySelector('#candidates').textContent.includes('another search term'),'empty search guidance');
+    click(document.getElementById('build-context'));
+    check(document.querySelector('#dialog-title').textContent==='Build method' &&
+      document.querySelector('[data-act="contextchoose:CMake"]').textContent.includes('Direct build'),'build method picker language and meaning');
+    document.getElementById('dialog').close();
+    const workspace={hostPrograms:['cmake','ninja','git','python','west'],environmentRows:[],overrides:[],variants:[],tools:{},projects:[]};
+    const mount=changes=>{document.getElementById('main').innerHTML=setupViews.workspace({...workspace,...changes});};
+    mount({});click(document.querySelector('[data-act="setup:folder"]'));
+    check(window.selectionRequests.at(-1).action==='folder','empty workspace folder action');
+    mount({folder:'/src',trusted:false});click(document.querySelector('[data-act="setup:manageTrust"]'));
+    check(window.selectionRequests.at(-1).action==='manageTrust','restricted workspace trust action');
+    mount({folder:'/src',trusted:true});
+    check(document.querySelector('[data-act="setup:westInit"]').disabled,'west initialization must report missing tools');
+    click(document.querySelector('#west-workspace [data-act="setup:edit:git"]'));
+    check(window.selectionRequests.at(-1).action==='environment' && window.selectionRequests.at(-1).id==='git','initialization Git remedy');
+    mount({folder:'/src',trusted:true,tools:{git:'git',west:'west'}});
+    check(!document.querySelector('[data-act="setup:westInit"]').disabled,'west init did not recover after installing tools');
     parent.postMessage({height:innerHeight, result:'passed'}, '*');
   } catch (error) { parent.postMessage({height:innerHeight, result:error.message}, '*'); }
 }
@@ -80,7 +110,7 @@ test('module selection keeps the available list above the selection and preserve
     const template = await fs.readFile(path.join(media, 'design/index.html'), 'utf8');
     const scripts = ['design/fuzzy', 'design/pathDisplay', 'design/appearance', 'design/build-context',
       'design/module-identification', 'design/module-pagination', 'design/module-lists', 'design/module-sources',
-      'discoveryDiagnostics', 'nativeModules'];
+      'discoveryDiagnostics', 'nativeModules','setupViews'];
     const host = 'window.selectionRequests=[];window.acquireVsCodeApi=()=>({getState:()=>({}),postMessage:m=>window.selectionRequests.push(m)});';
     const view = template.replace(/href="([^"]+)\.css"/g, (_, name) => 'href="' + asset('design/' + name + '.css') + '"')
       .replace(/<script src=[\s\S]*<\/body>/, '<link rel="stylesheet" href="' + asset('workbench.css') + '"><script>' + host + '</script>' +

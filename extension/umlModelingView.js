@@ -39,12 +39,13 @@ function group(id,name) {
 function catalog(t) {
   return `<section class="card" aria-labelledby="type-title">
     <header><h2 id="type-title">${t('图种','Diagram type')}</h2>
-      <label class="search">${icon('search')}<input id="uml-search" type="search" placeholder="${t('搜索图种或用途','Find a type or purpose')}" aria-label="${t('搜索图种或用途','Find a type or purpose')}"></label></header>
+      <div class="catalog-search"><label class="search">${icon('search')}<input id="uml-search" type="search" placeholder="${t('搜索图种或用途','Find a type or purpose')}" aria-label="${t('搜索图种或用途','Find a type or purpose')}"></label>
+        <button id="clear-search" type="button" class="text-button" hidden>${t('清除搜索','Clear search')}</button></div></header>
     <div id="uml-catalog" role="radiogroup" aria-labelledby="type-title">
       ${group('structure',t('结构','Structure'))}${group('behavior',t('行为','Behavior'))}
       ${group('interaction',t('交互','Interaction'))}${group('canvas',t('自由绘图','Free layout'))}
     </div>
-    <p class="empty" id="uml-empty" hidden>${t('没有匹配的图种。','No matching diagram types.')} <button id="clear-search" type="button" class="text-button">${t('清除搜索','Clear search')}</button></p>
+    <p class="empty" id="uml-empty" role="status" hidden>${t('没有匹配的图种。','No matching diagram types.')}</p>
   </section>`;
 }
 

@@ -7,6 +7,10 @@
   const t = (chinese,english) => zh ? chinese : english;
   const root = document.getElementById('designer');
   const status = document.getElementById('feedback');
+  const repairMessage=ThreadStudioUI.el('span');repairMessage.setAttribute('role','status');
+  const repair=ThreadStudioUI.el('div','design-repair',repairMessage,
+    ThreadStudioUI.button(t('打开设计 JSON 修复','Open design JSON to fix'),()=>action('text')));
+  repair.hidden=true;status.after(repair);
   let editor, playback, graph, version, submitted, pending, queuedAction;
   let trusted = false, attached = false, text_invalid = false;
 
@@ -61,11 +65,14 @@
     version=version_number; submitted=pending=queuedAction=undefined;
     text_invalid=true; root.inert=true; playback?.pause();
     update_actions();
-    status.textContent=(editor ? t('暂时显示上次有效的图。','Showing the last valid diagram. ') : '')+message;
+    status.textContent='';
+    repair.hidden=false;
+    repairMessage.textContent=(editor?t('暂时显示上次有效的图。','Showing the last valid diagram. '):
+      t('无法载入设计。','Could not load the design. '))+message;
   }
 
   function receive(data) {
-    text_invalid=false; root.inert=false;
+    text_invalid=false; root.inert=false;repair.hidden=true;
     version = data.version;
     trusted=data.trusted; attached=data.attached;
     if (submitted && !data.force && JSON.stringify(submitted)===JSON.stringify(data.graph)) {

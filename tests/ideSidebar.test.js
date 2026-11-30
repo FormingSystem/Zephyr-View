@@ -47,7 +47,7 @@ function project(folder = 'file:///first') {
   };
 }
 
-test('opening the view activates the IDE once per reveal and reads only visible, ready views', async () => {
+test('returning to the sidebar refreshes the target without replacing the active editor', async () => {
   let reveals = 0, reads = 0;
   const host = create_host(async () => { reads++; return project(); }, () => {}, () => { reveals++; });
   assert.equal(reveals, 1);
@@ -61,12 +61,12 @@ test('opening the view activates the IDE once per reveal and reads only visible,
   await host.panel.refresh();
   host.view.visible = true;
   await host.visibility.fire();
-  assert.deepEqual([reveals, reads], [2, 3]);
+  assert.deepEqual([reveals, reads], [1, 3]);
   assert.equal(host.messages.at(-1).snapshot.folder, 'file:///first');
   host.panel.dispose();
   await host.visibility.fire();
   await host.panel.refresh();
-  assert.deepEqual([reveals, reads], [2, 3]);
+  assert.deepEqual([reveals, reads], [1, 3]);
 });
 
 test('sidebar dispatch resolves actions, folders and file rows only against the last host snapshot', async () => {

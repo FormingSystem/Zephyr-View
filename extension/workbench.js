@@ -30,6 +30,7 @@ const {debugRunner, hasCurrentBuild, lastBuildFailure, taskScope} = require('./t
 const {create_ide_sidebar} = require('./ideSidebar');
 const {create_ide_context} = require('./ideContext');
 const {create_ide_commands} = require('./ideCommands');
+const {kconfig_command} = require('./sysbuild');
 const {Uri, l10n} = vscode;
 const running = new Set();
 const sections = {build:'Build',workspace:'Workspace',configuration:'Project configuration',modules:'Modules',threads:'Concurrency analysis'};
@@ -164,7 +165,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     return current() ? s : undefined;
   }
 
-  let requestedReadiness;
+  let requestedReadiness, boardPickerFolder;
   async function refresh() {
     if (!panel || !ready) return;
     const version = ++generation;
@@ -202,10 +203,12 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     const threadScope = page === 'threads' ? studio_scope(s) : undefined;
     const threadState = services.threadState(editor, s, threadScope);
     const readinessRequest = page === 'build' ? requestedReadiness : undefined;
-    const delivered = await panel.webview.postMessage({page,readinessRequest,threadScope,threadState,studioDetached:configurationWindow.detached,studioPresentation:configurationWindow.presentation,studioRestore:transfer?.state,inspector:requestedInspector,version,language:vscode.env.language,method:method(s),
+    const pickBoard = page === 'build' && Boolean(boardPickerFolder) && boardPickerFolder === s.folder?.uri.toString();
+    const delivered = await panel.webview.postMessage({page,readinessRequest,pickBoard,threadScope,threadState,studioDetached:configurationWindow.detached,studioPresentation:configurationWindow.presentation,studioRestore:transfer?.state,inspector:requestedInspector,version,language:vscode.env.language,method:method(s),
       folder:s.folder?.uri.fsPath, app:s.setup.app, board:s.setup.board, projectBoard:s.setup.projectBoard, build:s.build?.fsPath,
       system:s.setup.system,defaultImage:currentSystem?.main?.name,images:currentSystem?.domains?.map(image=>image.name),
       plan:previewPlan(s.setup.plan), parallelism:s.setup.parallelism, argsText:s.setup.argsText,error:s.setup.error, conflict:s.setup.conflict, canConfigure:s.setup.canConfigure, canBuild:s.setup.canBuild,
+      kconfigFile:page==='configuration' ? kconfig_command(s,method(s),'menuconfig')?.file : undefined,
       buildVariables:s.buildVariables,devicetree:s.devicetree,configurationFiles:s.configurationFiles,
       launch:page === 'build' && s.folder ? provider.launch_profile(s.folder) : undefined,
       readiness:s.setup.readiness,missingModules:s.setup.missingModules||[],lastFailure:s.lastFailure,
@@ -220,6 +223,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       environmentCacheStatus:s.setup.cacheStatus,overrides:Object.keys(s.saved),inputs:s.inputs||[],symbols,selectedModules,includedInputs:s.setup.includedFragments||[],
       root:s.manifest.root?.fsPath, manifest:s.manifest.uri?.fsPath, invalid:s.manifest.invalid, manifestScope:s.manifest.scope,
       variants,moduleScope:s.folder?modules.scope(s,method(s)):null,moduleRows,projects:graphProjects||s.manifest.projects, files:s.files.map(f=>f.fsPath), trusted:vscode.workspace.isTrusted});
+    if (delivered && version===generation) boardPickerFolder = undefined;
     if (delivered && readinessRequest === requestedReadiness) requestedReadiness = undefined;
     if (delivered && transfer) configurationWindow.delivered(transfer);
     if (delivered && probeRequest === requestedProbes) requestedProbes = undefined;
@@ -235,8 +239,12 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     const executable=listing?s.tools.west:plan.executable;
     if(!executable || (listing&&!s.manifest.root))return;
     if(!listing && !(action==='configure'?s.setup.canConfigure:s.setup.canBuild))return;
-    const args=listing?['list']:[...(action==='configure'?plan.configure:plan.build)];
-    if (action === 'menuconfig' || action === 'guiconfig') args.push(method(s) === 'west' ? '-t' : '--target', action);
+    let args=listing?['list']:(action==='configure'?plan.configure:plan.build);
+    if (action === 'menuconfig' || action === 'guiconfig') {
+      const command=kconfig_command(s,method(s),action);
+      if (!command) return;
+      args=command.args;
+    }
     const env=setup.taskEnvironment(context,s);
     if(s.setup.system && Number.isInteger(s.setup.parallelism?.jobs)) env.CMAKE_BUILD_PARALLEL_LEVEL=String(s.setup.parallelism.jobs);
     const exec=new vscode.ProcessExecution(executable,args,{cwd:(s.manifest.root||s.folder.uri).fsPath,env});
@@ -475,10 +483,11 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       return refresh();
     }
     const same_folder = () => Boolean(s.folder && s.folder.uri.toString() === provider.folder()?.uri.toString());
-    if (['westOpen','westInit','westRepair'].includes(m.action) && page === 'workspace') {
+    const westEntry = page === 'workspace' || (['build','modules'].includes(page) && m.action !== 'westInit');
+    if (['westOpen','westInit','westRepair'].includes(m.action) && westEntry) {
       const actions = require('./westWorkspaceActions');
-      const owner = panel;
-      const current = () => owner === panel && page === 'workspace' &&
+      const owner = panel, origin = page;
+      const current = () => owner === panel && page === origin &&
         provider.folder()?.uri.toString() === s.folder?.uri.toString() &&
         (m.action === 'westOpen' || vscode.workspace.isTrusted);
       if (!current()) return;
@@ -598,6 +607,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       return provider.refresh();
     }
     if (m.action==='method' && ['CMake','west'].includes(m.id)) {
+      if (!same_folder() || !vscode.workspace.isTrusted || running.has(s.build?.toString())) return;
       await context.workspaceState.update(storedMethod(s.folder),m.id);
       ide.refresh();
       return refresh();
@@ -605,7 +615,8 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if (['configure','build','menuconfig','guiconfig','list'].includes(m.action)) return runTask(m.action,s);
   }
 
-  function open(id = 'build', {inspector, probes:probe, readiness, column} = {}) {
+  function open(id = 'build', {inspector, probes:probe, readiness, column, pickBoard} = {}) {
+    boardPickerFolder=pickBoard ? provider.folder()?.uri.toString() : undefined;
     requestedInspector = inspector;
     requestedProbes = probe;
     requestedReadiness = readiness;
@@ -730,7 +741,15 @@ function registerWorkbench(context, provider) {
     },
     openRow:(id,folder) => ide.open_row(id,folder)
   });
-  const sidebar = create_ide_sidebar(vscode,context,{read:ide.read,dispatch:commands,onVisible:() => open('build')});
+  const tabs=vscode.window.tabGroups;
+  const sidebar = create_ide_sidebar(vscode,context,{
+    async read() {
+      const model=await ide.read();
+      return {...model,destination:editors.sidebarDestination(tabs.activeTabGroup?.activeTab?.input)};
+    },
+    dispatch:commands,onVisible:() => provider.folder() && open('build')
+  });
+  context.subscriptions.push(tabs.onDidChangeTabs(()=>sidebar.refresh()),tabs.onDidChangeTabGroups(()=>sidebar.refresh()));
   context.subscriptions.push(ide,sidebar,ide.onDidChange(() => sidebar.refresh()),
     vscode.commands.registerCommand('zephyrWorkbench.show',open),
     vscode.commands.registerCommand('zephyrWorkbench.build',() => Promise.resolve(commands('build','',provider.folder()?.uri.toString() || '')).catch(report)),

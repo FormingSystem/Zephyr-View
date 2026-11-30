@@ -36,12 +36,12 @@ function demo_build_problems(requirements, action) {
     return '<li>'+esc(issue.message)+(can_fix ? b(issue.label, issue.action, 'plain') : '')+'</li>';
   });
   const title = action === 'configure' ? '配置前需要处理' : '构建前需要处理';
-  return '<div class="build-feedback"><details data-build-section="readiness" id="build-readiness"><summary>'+
-    title+' ('+issues.length+')</summary><ul>'+rows.join('')+'</ul></details></div>';
+  return '<div class="build-feedback"><section aria-labelledby="build-readiness"><h3 id="build-readiness" tabindex="-1">'+
+    title+' ('+issues.length+')</h3><ul>'+rows.join('')+'</ul></section></div>';
 }
 
 function demo_build_actions(requirements) {
-  const counts = requirements.configure.length ? '配置缺项 ('+requirements.configure.length+')' : '可配置';
+  const counts = requirements.configure.length ? '配置缺项 ('+requirements.configure.length+')' : configure_ready_label(model);
   const status = counts+' · '+(requirements.build.length ? '构建缺项 ('+requirements.build.length+')' : '可构建');
   const buttons = b('配置','configure',requirements.build.length ? 'primary' : '')+
     b('构建','build',requirements.build.length ? '' : 'primary')+b('配置 Kconfig','node:kconfig','plain')+
@@ -66,12 +66,14 @@ function buildPage() {
   const board_roots=plan.inputs.get('BOARD_ROOT');
   if(board_roots)tools.buildVariables={rows:[{name:'BOARD_ROOT',planned:{source:'-D',value:board_roots.value}}]};
   const options = build_target_options({...tools,...state,configurationFiles:demo_input_groups()}, demo_compiler.render(tools));
-  const workflow = demo_build_actions(requirements)+demo_build_problems(requirements, demo_build_view.target(state).action || 'build');
+  const action=demo_build_view.target(state).action;
+  const workflow = demo_build_actions(requirements)+demo_build_problems(requirements,
+    action && requirements[action].length ? action : requirements.configure.length ? 'configure' : 'build');
   const args = demo_argument_drafts.get(exampleAppId()) ?? exampleArguments();
   const inspections = options+
     build_argument_form(args, false, demo_argument_drafts.has(exampleAppId()))+
     exampleBuildVariables(plan)+demo_file_sections()+build_command_preview(demo_invocation(state, plan));
-  const operations = flashPanel.render({flash:demoFlashModel(),flashLoaded:true})+projectActions();
+  const operations = flashPanel.render({...state,flash:demoFlashModel(),flashLoaded:true})+projectActions();
   return build_section_layout(model.app, build_target_form(state, routes, workflow), operations, inspections);
 }
 

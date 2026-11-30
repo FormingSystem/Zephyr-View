@@ -9,6 +9,8 @@ function target_state(vscode, snapshot, busy, canBuild) {
   if (setup.readiness?.build?.includes('configureFailed')) return t('Last configuration failed');
   if (setup.cacheStatus === 'conflict') return t('Build directory belongs to another target');
   if (canBuild === true) return t('Ready to build');
+  if (!setup.board && !target.generated) return setup.projectBoard ?
+    t('Choose a board or configure to read the project BOARD') : t('Choose the board for this application');
   if (setup.cacheStatus !== 'current' || !target.generated) return t('Configure this target first');
   return canBuild === false ? t('Check build settings') : t('Configuration detected');
 }

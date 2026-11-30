@@ -39,6 +39,40 @@ function exercisePickerRefresh(refresh,check,get) {
   check(document.activeElement===get('header button'), 'refresh stole focus from navigation');
 }
 
+function exerciseReadiness(check,get,base) {
+  const show = changes => new build_page().render(get('main'), {...base,flash:undefined,flashLoaded:false,...changes});
+  const hit = (selector,action,id) => {
+    const control=get(selector), count=commands.length;
+    check(control?.checkVisibility() && !control.disabled, 'unavailable remedy '+selector);
+    control.click();
+    check(commands.length===count+1 && commands.at(-1).action===action && commands.at(-1).id===id, 'wrong route '+selector);
+  };
+  const readiness={configure:['west','ninja','workspace','manifest'],build:['west','ninja','workspace','manifest','configureFirst']};
+  show({method:'west',manifest:'/src/west.yml',readiness});
+  const labels=()=>[...document.querySelectorAll('.target-label')].map(el=>el.textContent);
+  check(labels().includes('Application') && labels().includes('Build directory · -d'),'west uses positional app and -d');
+  check(!get('#build-readiness').closest('details') && get('#build-readiness').textContent.startsWith('Before configuring'),'initial configure issues hidden');
+  hit('[data-act="build-fix:workspace"]','westOpen');
+  hit('[data-act="build-fix:manifest"]','westRepair');
+  hit('[data-act="build-fix:manifestFile"]','manifest');
+  hit('[data-act="build-fix:ninja"]','environment','ninja');
+  show({system:true,readiness,buildVariables:{rows:[{name:'CMAKE_MAKE_PROGRAM',planned:{source:'-D',value:'/bad/ninja'}}]}});
+  check(labels().includes('Application · -DAPP_DIR') && labels().includes('Build directory · -B'),'sysbuild application flag');
+  get('[data-act="build-fix:arguments"]').click();
+  check(document.activeElement.id==='build-arguments','explicit make program remedy must reveal definitions');
+  show({readiness,buildVariables:{rows:[{name:'CMAKE_MAKE_PROGRAM',configured:{value:'/bad/ninja'}}]}});
+  check(get('[data-act="build-fix:directory"]').checkVisibility() && !get('[data-act="build-fix:ninja"]'),'stale CMake cache cannot be repaired by setting PATH');
+  show({readiness:{configure:[],build:['parallelJobs']}});
+  check(labels().includes('Application · -S') && get('[data-act="build-run:build"]').classList.contains('primary'),'build-only issue should not prompt reconfiguration');
+  show({environmentCacheStatus:'absent',readiness:{configure:[],build:['configureFirst']}});
+  hit('#build-flash [data-act="build-run:configure"]','configure');
+  show({flashLoaded:true,readiness:{configure:[],build:[]},lastFailure:{action:'build',method:'CMake',code:1}});
+  hit('#build-flash [data-act="build-fix:terminal"]','showTerminal');
+  hit('#build-flash [data-act="build-run:build"]','build');
+  show({trusted:false});hit('#build-flash [data-act="build-fix:trust"]','manageTrust');
+  show({folder:undefined});hit('#build-flash [data-act="build-fix:folder"]','folder');
+}
+
 function exerciseBuild() {
   const check = (condition, message) => { if (!condition) throw new Error(message); };
   const get = selector => document.querySelector(selector);
@@ -101,6 +135,7 @@ function exerciseBuild() {
     refresh();
     check(section('config-files').open && document.activeElement.dataset.inputKind === 'kconfig', 'refresh lost input focus');
     exercisePickerRefresh(refresh,check,get);
+    exerciseReadiness(check,get,target);
     parent.postMessage({width:innerWidth,ok:true},'*');
   } catch (error) {parent.postMessage({width:innerWidth,error:error.message},'*');}
 }
@@ -121,7 +156,7 @@ test('build actions stay visible and remedies reveal the affected control across
     await fs.writeFile(path.join(dir,'view.html'),'<!doctype html><html lang="en"><meta charset="utf-8">'+head+
       header+'<main id="main" class="native-grid"></main>'+
       '<script>const commands=[],host={postMessage:m=>commands.push(m)},send=(action,id)=>commands.push({action,id});</script>'+body+
-      '<script>const studioArgumentDrafts=new Map();let targetPicker;'+exercisePickerRefresh.toString()+';('+exerciseBuild.toString()+')();</script></html>');
+      '<script>const studioArgumentDrafts=new Map();let targetPicker;'+exercisePickerRefresh.toString()+exerciseReadiness.toString()+';('+exerciseBuild.toString()+')();</script></html>');
     const runner = path.join(dir,'index.html');
     const widths = [360,612,1440];
     await fs.writeFile(runner,'<!doctype html><pre id="reports"></pre><script>const results=[];'+

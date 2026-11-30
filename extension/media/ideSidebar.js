@@ -94,14 +94,25 @@
     set_folders(next);
     set_launches(next);
     value_field('app', next.app);
-    value_field('board', next.board);
+    const board=by_id('board');
+    board.textContent=next.board || board.dataset.choose;
+    board.title=next.board ? board.dataset.choose+' · '+next.board : board.dataset.choose;
     value_field('method', next.method);
     value_field('build-dir', next.buildDir);
     by_id('state').textContent = next.state || '';
     by_id('state').hidden = !next.state;
     for (const control of document.querySelectorAll('.actions button')) control.disabled = Boolean(next.busy);
     const stop=document.querySelector('[data-action="stopDebug"]');
-    document.querySelector('[data-action="debug"]').hidden=Boolean(next.debugId);
+    const debug=document.querySelector('[data-action="debug"]');
+    debug.hidden=Boolean(next.debugId);
+    debug.textContent=next.launches?.length ? debug.dataset.launch : debug.dataset.auto;
+    debug.title=next.launches?.find(item=>item.id===by_id('launch').value)?.label || debug.textContent;
+    document.querySelector('[data-action="build"]').classList.toggle('primary',next.canBuild===true);
+    document.querySelector('[data-action="configure"]').classList.toggle('primary',next.canBuild!==true && next.canConfigure===true);
+    for (const link of by_id('project').querySelectorAll('button[data-action]')) {
+      if (link.dataset.action===next.destination) link.setAttribute('aria-current','page');
+      else link.removeAttribute('aria-current');
+    }
     stop.hidden=!next.debugId;stop.disabled=!next.debugId;stop.dataset.id=next.debugId || '';
     stop.textContent=next.starting ? stop.dataset.cancel : stop.dataset.stop;
     set_rows(next.rows || []);

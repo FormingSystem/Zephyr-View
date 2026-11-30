@@ -5,7 +5,7 @@ const { randomBytes } = require('node:crypto');
 const view_id = 'zephyrWorkbench.navigation';
 const project_actions = new Set([
   'goBuild', 'goWorkspace', 'goConfiguration', 'goModules',
-  'configure', 'build', 'debug', 'studio', 'uml', 'kconfig', 'guide', 'chooseBuild', 'refresh'
+  'configure', 'build', 'debug', 'studio', 'uml', 'kconfig', 'devicetree', 'chooseBoard', 'guide', 'chooseBuild', 'refresh'
 ]);
 const run_actions = new Set(['configure', 'build', 'debug']);
 
@@ -19,7 +19,7 @@ function target_fields(t) {
   </div>
   <dl class="facts">
     <dt>${t('应用', 'Application')}</dt><dd id="ide-app"></dd>
-    <dt>${t('开发板 / CPU', 'Board / CPU')}</dt><dd id="ide-board"></dd>
+    <dt>${t('开发板 / CPU', 'Board / CPU')}</dt><dd><button type="button" id="ide-board" data-action="chooseBoard" class="link" data-choose="${t('选择开发板…', 'Choose board…')}"></button></dd>
     <dt>${t('构建方式', 'Build method')}</dt><dd id="ide-method"></dd>
   </dl>
   <div class="launch-field" id="ide-launch-field" hidden>
@@ -27,8 +27,8 @@ function target_fields(t) {
   </div>
   <div class="actions" role="group" aria-label="${t('目标操作', 'Target actions')}">
     ${button('configure', t('配置', 'Configure'))}
-    ${button('build', t('构建', 'Build'), 'primary')}
-    ${button('debug', t('调试', 'Debug'))}
+    ${button('build', t('构建', 'Build'))}
+    <button type="button" data-action="debug" data-auto="${t('自动调试','Auto debug')}" data-launch="${t('调试','Debug')}"></button>
     <button type="button" data-action="stopDebug" hidden data-stop="${t('停止调试','Stop debugging')}" data-cancel="${t('取消启动','Cancel launch')}"></button>
   </div>
   <p id="ide-state" class="state" role="status"></p>`;
@@ -57,10 +57,11 @@ function tools_section(t) {
       ${tool('uml','type-hierarchy',t('UML 建模','UML modeling'))}
     </section>
     <section aria-labelledby="configuration-heading">
-      <h2 id="configuration-heading">${t('工程配置', 'Project configuration')}</h2>
-      ${tool('goConfiguration','target',t('工程配置图','Configuration map'))}
+      <h2 id="configuration-heading">${t('配置与依赖', 'Configuration and dependencies')}</h2>
+      ${tool('goConfiguration','target',t('工程配置','Project configuration'))}
       ${tool('kconfig','file-code','Kconfig')}
-      ${tool('goModules','tools',t('模块管理','Modules'))}
+      ${tool('devicetree','type-hierarchy',t('设备树','Devicetree'))}
+      ${tool('goModules','tools',t('模块','Modules'))}
     </section>
   </nav>`;
 }
@@ -77,7 +78,6 @@ function sidebar_html(webview, vscode, extension_uri) {
     <link rel="stylesheet" href="${asset('threadStudio/toolIcons.css')}">
     <link rel="stylesheet" href="${asset('ideSidebar.css')}"></head>
     <body><main data-unset="${t('未设置', 'Not set')}">
-      ${button('goBuild', t('打开配置工作台', 'Open configuration workbench'), 'link')}
       <p id="ide-loading" role="status">${t('正在读取工程…', 'Reading project…')}</p>
       <section id="ide-empty" hidden><h2>${t('尚未打开工作区', 'No workspace open')}</h2>
         <p>${t('打开应用或 Zephyr 工作区目录即可选择构建目标。', 'Open an application or a Zephyr workspace folder to choose a target.')}</p>
@@ -85,8 +85,9 @@ function sidebar_html(webview, vscode, extension_uri) {
         ${button('guide', t('使用手册', 'User guide'), 'link')}
       </section>
       <div id="ide-project" hidden>
+        ${button('goBuild', t('打开构建页', 'Open Build'), 'link')}
         <div class="section-heading"><label for="ide-folder">${t('工程', 'Project')}</label>
-          ${button('goWorkspace', t('工作区设置', 'Workspace settings'), 'link')}</div>
+          ${button('goWorkspace', t('工作区', 'Workspace'), 'link')}</div>
         <select id="ide-folder"></select>
         <section class="target">${target_fields(t)}</section>
         ${tools_section(t)}${target_details(t)}
@@ -181,13 +182,17 @@ class SidebarSession {
 
 /** Register the single IDE sidebar. The caller owns the returned disposable. */
 function create_ide_sidebar(vscode, context, callbacks) {
-  let session;
+  let session, entered = false;
   const provider = vscode.window.registerWebviewViewProvider(view_id, {
     resolveWebviewView(view) {
       session?.dispose();
       const media_root = vscode.Uri.joinPath(context.extensionUri, 'media');
       view.webview.options = { enableScripts: true, localResourceRoots: [media_root] };
-      session = new SidebarSession(view, callbacks);
+      session = new SidebarSession(view, {...callbacks, onVisible() {
+        if (entered) return;
+        entered = true;
+        return callbacks.onVisible?.();
+      }});
       view.webview.html = sidebar_html(view.webview, vscode, context.extensionUri);
       void session.visibility();
     }

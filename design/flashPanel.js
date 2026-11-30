@@ -44,16 +44,30 @@ const flashPanel = (() => {
       (images?'<details><summary>'+label('镜像顺序与可用产物','Image order and available files')+'</summary><ol>'+images+'</ol></details>':'')+
       '<code class="flash-preview">'+esc(result.args ? ZephyrFlashPlan.command(model.west,result.args) : hint)+'</code>'+
       '<div class="flash-choices">'+b(label('烧写固件…','Flash firmware…'),'flash:run','primary','',busy||!result.args)+
+      (result.images.some(image=>!image.files.length)?b(label('构建固件','Build firmware'),'build-run:build','','',busy):'')+
       b(label('使用工程任务…','Use workspace task…'),'flash:task','','',busy)+
       b(label('探针与驱动…','Probe and driver…'),'flash:support','plain','',busy)+'</div></div>';
+  }
+  function unloaded(state) {
+    if (!state.folder) return '<p>'+label('打开工程文件夹后可选择烧写目标。','Open a project folder to select a flash target.')+'</p>'+
+      b(label('打开工程文件夹…','Open project folder…'),'build-fix:folder');
+    if (!state.trusted) return '<p>'+label('工作区信任后可读取烧写配置。','Workspace trust is required to read the flash configuration.')+'</p>'+
+      b(label('管理工作区信任','Manage workspace trust'),'build-fix:trust');
+    if (!state.lastFailure && !state.flashLoaded && state.environmentCacheStatus==='current') {
+      return b(label('读取烧写配置','Load flash configuration'),'flash:load','','',state.busy);
+    }
+    const configure=state.lastFailure ? state.lastFailure.action==='configure' : state.environmentCacheStatus!=='current';
+    const hint=state.lastFailure ? label('上次任务失败。可查看任务输出，然后重试。','The last task failed. Inspect its output and retry.') :
+      configure ? label('配置当前目标以生成构建文件。','Configure the current target to generate its build files.') :
+      label('当前目标尚无可用的烧写配置，请先构建固件。','No flash configuration is available for the current target. Build the firmware first.');
+    return '<p>'+hint+'</p>'+b(configure?label('配置目标','Configure target'):label('构建固件','Build firmware'),
+      configure?'build-run:configure':'build-run:build','','',state.busy)+
+      (state.lastFailure?b(label('查看任务输出','View task output'),'build-fix:terminal','plain'):'');
   }
   function render(state) {
     if (model?.id!==state.flash?.id) {selection={domain:'',runner:'',device:''}; probes=[];}
     model=state.flash;busy=state.busy;
-    const loadable=!state.flashLoaded && state.environmentCacheStatus==='current' && state.trusted;
-    const content=model ? body(state.busy) : loadable ?
-      b(label('读取烧写配置','Load flash configuration'),'flash:load','','',state.busy) :
-      '<p>'+label('配置并构建当前目标后，可在这里选择烧写方式。','Configure and build this target to choose a flash runner.')+'</p>';
+    const content=model ? body(state.busy) : unloaded(state);
     return '<section class="panel" id="build-flash" tabindex="-1" aria-labelledby="flash-heading">'+
       '<div class="ph"><h2 id="flash-heading">'+label('固件烧写','Firmware flashing')+'</h2></div><div class="body">'+content+'</div></section>';
   }

@@ -33,6 +33,15 @@ class WorkbenchEditors {
     return (this.main ? [this.configuration, this.main] : [this.configuration]).map(callback);
   }
 
+  sidebarDestination(input) {
+    const type = input?.viewType?.replace(/^mainThreadWebview-/, '');
+    const pages = {build:'goBuild', workspace:'goWorkspace', configuration:'goConfiguration', modules:'goModules', threads:'studio'};
+    if (type === 'zephyrWorkbench.home') return pages[this.configuration.page];
+    if (type === 'zephyrWorkbench.main') return pages[this.main?.page];
+    if (type === 'zephyrWorkbench.umlModeling') return 'uml';
+    if (type === 'zephyrWorkbench.projectStudio' || type === 'zephyrWorkbench.visualProgram') return 'studio';
+  }
+
   dispose() {
     this.each(editor => editor.dispose());
   }

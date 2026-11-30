@@ -51,6 +51,8 @@
   "Build directory belongs to another target": "构建目录属于其他目标",
   "Build metadata does not match this target": "构建记录与当前目标不匹配",
   "Configure this target first": "请先配置当前目标",
+  "Choose the board for this application": "请选择此应用使用的开发板",
+  "Choose a board or configure to read the project BOARD": "选择开发板，或运行配置以读取工程 BOARD",
   "No runners.yaml generated": "未生成 runners.yaml",
   "No debug runner specified": "未指定调试运行器",
   "See build metadata": "待构建元数据确认",

@@ -13,7 +13,7 @@ function targetFields(rowsHtml) {
 }
 
 function targetFieldRow(label, value, display, buttonsHtml) {
-  const parts=label.match(/^(.*?)(\s*·\s*-[SB])$/);
+  const parts=label.match(/^(.*?)(\s*·\s*-\w+)$/);
   const caption=parts?esc(parts[1])+' <span class="target-flag">'+esc(parts[2].trim())+'</span>':esc(label);
   return '<div class="target-field"><span class="target-label">'+caption+'</span>'+
     '<code title="'+esc(ZephyrPathDisplay.path(value)||'')+'">'+esc(ZephyrPathDisplay.path(display)||'—')+'</code>'+
@@ -99,8 +99,10 @@ function renderContext() {
   button.setAttribute('aria-label',button.title);
 }
 function modePicker() {
-  show('当前构建入口',row('应用',ZephyrPathDisplay.path(appKey()))+
-    '<div class="choice">'+['west','CMake'].map(m=>b((m===model.method?'✓ ':'')+(m==='west'?'west · 工作区构建':'CMake · 独立工程'),'contextchoose:'+m)).join('')+'</div><small>切换入口会使旧构建结果失效。是否允许联网由来源策略单独控制。</small>');
+  const methods=[['west',tr('west · 工作区构建','west · Workspace build')],['CMake',tr('CMake · 直接构建','CMake · Direct build')]];
+  show(tr('构建方式','Build method'),row(tr('应用','Application'),ZephyrPathDisplay.path(appKey()))+
+    '<div class="choice">'+methods.map(([id,title])=>b((id===model.method?'✓ ':'')+title,'contextchoose:'+id)).join('')+
+    '</div><small>'+tr('west 从关联的工作区运行 west build。直接构建使用 cmake 配置，然后运行 cmake --build。','west runs west build in the linked workspace. A direct build configures with cmake, then runs cmake --build.')+'</small>');
 }
 function contextAction(action,value) {
   if(action==='context')return modePicker();

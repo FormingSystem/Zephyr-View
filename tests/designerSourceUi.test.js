@@ -15,7 +15,19 @@ async function exercise(attached) {
   const input=(box,value)=>{box.value=value;box.dispatchEvent(new Event('input',{bubbles:true}));};
   const graph=ZephyrProgramModel.starter();
   const show=(g,version)=>post({type:'document',graph:g,version,attached,trusted:true});
+  post({type:'invalid',version:0,message:'Invalid JSON near line 3'});
+  const repair=q('.design-repair');
+  check(!repair.hidden && repair.textContent.includes('Invalid JSON near line 3') && q('#designer').inert && q('[data-command=export]').disabled,
+    'an invalid document opens with its source error and a repair action');
+  repair.querySelector('button').click();
+  check(last().action==='text' && last().version===0,'open the actual design JSON using the adjacent repair action');
   show(graph,1);
+  check(repair.hidden && !q('#designer').inert && !q('[data-command=export]').disabled,'a valid document restores its designer and export');
+  post({type:'invalid',version:2,message:'Incomplete document'});
+  post({notice:'Another command finished'});
+  check(!repair.hidden && repair.textContent.includes('Showing the last valid diagram') && repair.textContent.includes('Incomplete document') &&
+    q('#designer').inert,'a separate notification keeps the error and repair action beside the last valid diagram');
+  show(graph,3);
   const openFile=q('[data-action="openProjectFile"]'),locate=q('[data-action="locate"]');
   check((openFile.getAttribute('aria-label') || openFile.textContent)==='Open project file…','match visible file action name');
   check(locate.getAttribute('aria-label')==='Locate selected C code','name the icon-only source locator');

@@ -28,11 +28,18 @@ test('sidebar actions resolve to existing project operations', () => {
 test('changing workspace invalidates buttons from the previous view', () => {
   const {route,calls,select} = fixture();
   select('workspace-beta');
-  for (const action of ['build','openSourceFile','selectFolder','selectLaunch','debug','stopDebug','openRow','uml','goWorkspace']) {
+  for (const action of ['build','chooseBoard','devicetree','openSourceFile','selectFolder','selectLaunch','debug','stopDebug','openRow','uml','goWorkspace']) {
     route(action,'old-id','workspace-alpha');
   }
   route('arbitrary.command','','workspace-beta');
   assert.deepEqual(calls,[]);
+});
+
+test('board selection opens the Build picker and Devicetree opens its own workspace route',()=>{
+  const {route,host,calls}=fixture();
+  route('chooseBoard','',host.folder());
+  route('devicetree','',host.folder());
+  assert.deepEqual(calls,[['open','build',{pickBoard:true}],['execute','zephyrWorkbench.inspectDevicetree']]);
 });
 
 test('repeated clicks share build preparation and a failed attempt can be retried', async () => {

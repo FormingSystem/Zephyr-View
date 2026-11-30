@@ -39,6 +39,10 @@ body {margin:0;padding:0;display:flex;flex-direction:column;min-height:100dvh;}
 .studio-debug button[data-debug="stop"]::before{content:"";display:inline-block;width:.65em;height:.65em;margin-inline-end:.4em;background:currentColor;border-radius:1px}
 #feedback {color:var(--vscode-descriptionForeground);overflow-wrap:anywhere;padding:.3em .8em;}
 #feedback:empty {display:none;}
+.design-repair:not([hidden]) {display:flex;align-items:baseline;flex-wrap:wrap;gap:.25em .7em;padding:.45em .8em;color:var(--vscode-editor-foreground);background:var(--vscode-inputValidation-warningBackground);border-inline-start:3px solid var(--vscode-editorWarning-foreground,GrayText);overflow-wrap:anywhere;}
+body:has(#designer[hidden]) .design-repair {display:none;}
+.design-repair button {font:inherit;color:var(--vscode-textLink-foreground,LinkText);cursor:pointer;background:transparent;border:0;text-decoration:underline;}
+.design-repair button:focus-visible {outline:2px solid var(--vscode-focusBorder,Highlight);}
 #designer {min-width:0;max-width:none;margin:0;flex:1;padding:0 .65rem .65rem;display:flex;}
 #designer>.vp-editor{display:flex;flex-direction:column;flex:1;}
 @media(min-width:740px) and (min-height:460px){

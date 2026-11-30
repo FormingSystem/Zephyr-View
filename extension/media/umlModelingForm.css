@@ -36,6 +36,8 @@ button:disabled { opacity: .55; cursor: default; }
 .card { border: 1px solid var(--rule); border-radius: 8px; margin-block: .75rem; }
 .card > header { padding: .6rem 1rem; border-block-end: 1px solid var(--rule); }
 .search { display: flex; align-items: center; position: relative; min-width: 0; width: min(19rem, 100%); }
+.catalog-search { display: flex; align-items: center; gap: .35rem; max-width: 100%; min-width: 0; }
+.catalog-search button { flex: none; }
 .search .icon { position: absolute; inset-inline-start: .55em; color: var(--muted); pointer-events: none; }
 input[type=search], input[type=text] {
   border: 1px solid var(--vscode-input-border, var(--rule)); border-radius: 4px; width: 100%;

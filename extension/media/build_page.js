@@ -10,13 +10,14 @@ function build_target_routes(kind) {
 }
 
 function build_typical_action(state) {
-  return build_prerequisites(state, 'build').length ? 'configure' : 'build';
+  return build_prerequisites(state, 'configure').length || build_prerequisites(state, 'build').some(build_needs_configure)
+    ? 'configure' : 'build';
 }
 
 function build_status(state, action) {
   const configure = action === 'configure';
   const count = build_prerequisites(state, action).length;
-  if (!count) return configure ? tr('可配置', 'Ready to configure') : tr('可构建', 'Ready to build');
+  if (!count) return configure ? configure_ready_label(state) : tr('可构建', 'Ready to build');
   return (configure ? tr('配置缺项', 'Configure prerequisites') : tr('构建缺项', 'Build prerequisites'))+' ('+count+')';
 }
 
@@ -36,8 +37,8 @@ function build_problem_details(state, action) {
   const keys = build_prerequisites(state, action);
   if (!keys.length) return '';
   const title = action === 'configure' ? tr('配置前需要处理', 'Before configuring') : tr('构建前需要处理', 'Before building');
-  return '<details id="build-readiness" data-build-section="readiness"><summary>'+title+
-    ' ('+keys.length+')</summary><ul>'+keys.map(key => build_issue_row(key, state)).join('')+'</ul></details>';
+  return '<section aria-labelledby="build-readiness"><h3 id="build-readiness" tabindex="-1">'+title+
+    ' ('+keys.length+')</h3><ul>'+keys.map(key => build_issue_row(key, state)).join('')+'</ul></section>';
 }
 
 function build_last_failure(state) {
@@ -81,7 +82,8 @@ class build_page {
     this.state = state;
     const view = this.view.target(state);
     const app = state.app?.split(/[\\/]/).filter(Boolean).pop() || tr('构建', 'Build');
-    const action = view.action && build_prerequisites(state, view.action).length ? view.action : 'build';
+    const action = view.action && build_prerequisites(state, view.action).length ? view.action :
+      build_prerequisites(state, 'configure').length ? 'configure' : 'build';
     const readiness = build_problem_details(state, action);
     const workflow = build_workflow(state)+
       '<div class="build-feedback" aria-live="polite">'+readiness+build_last_failure(state)+'</div>';
@@ -142,9 +144,7 @@ class build_page {
     target.action = action;
     const feedback = this.root.querySelector('.build-feedback');
     feedback.innerHTML = build_problem_details(this.state, action)+build_last_failure(this.state);
-    const details = feedback.querySelector('details');
-    details.open = true;
-    details.querySelector('summary').focus();
+    feedback.querySelector('#build-readiness').focus();
   }
 }
 

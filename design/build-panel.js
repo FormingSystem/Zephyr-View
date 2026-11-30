@@ -100,15 +100,24 @@ function build_disclosure(id, title, content, note = '') {
     '</strong>'+(note ? '<small>'+esc(note)+'</small>' : '')+'</summary><div class="build-section-body">'+content+'</div></details>';
 }
 
+// Applications may set BOARD from CMake. Until configure runs its value can be unknown.
+function configure_ready_label(state) {
+  return state.projectBoard && !state.board ? tr('待确认工程 BOARD', 'Project BOARD unconfirmed') :
+    tr('可配置', 'Ready to configure');
+}
+
 function build_target_form(state, routes, workflow) {
   const disabled = state.busy || !state.folder || !state.trusted;
   const directory = (kind, title, path) => build_target_row(kind, title, path,
     build_path_label(path, state.folder), routes(kind), disabled);
   const board = state.projectBoard ?
-    [tr('工程设置', 'Project settings'), state.board].filter(Boolean).join(' · ') : state.board;
-  const rows = directory('app', tr('应用目录 · -S', 'Application · -S'), state.app)+
+    (state.board ? tr('工程设置', 'Project settings')+' · '+state.board :
+      tr('选择目标，或配置以读取工程 BOARD', 'Select a target or configure to read the project BOARD')) : state.board;
+  const west = state.method === 'west';
+  const app_flag = west ? '' : state.system ? ' · -DAPP_DIR' : ' · -S';
+  const rows = directory('app', tr('应用目录', 'Application')+app_flag, state.app)+
     build_target_row('board', tr('开发板与 CPU', 'Board and CPU'), state.board, board, routes('board'), disabled)+
-    directory('build', tr('构建目录 · -B', 'Build directory · -B'), state.build);
+    directory('build', tr('构建目录', 'Build directory')+(west ? ' · -d' : ' · -B'), state.build);
   return build_method_field(state)+workflow+targetFields(rows);
 }
 

@@ -18,6 +18,12 @@ globalThis.ZephyrProjectFlow=(()=>{
       this.onChoose=onChoose;this.onTrack=onTrack;
       this.search.type='search';this.search.placeholder=t('搜索函数名','Search function names');
       this.search.setAttribute('aria-label',this.search.placeholder);
+      this.search.disabled=true;this.functions.disabled=true;
+      this.filterMessage=el('span');this.filterMessage.setAttribute('role','status');
+      this.filterState=el('div','flow-search-state',this.filterMessage,button(t('清除搜索','Clear search'),()=>{
+        this.search.value='';this.draw_picker(true);this.search.focus();
+      }));
+      this.filterState.hidden=true;
       this.functions.setAttribute('aria-label',t('工程函数','Project functions'));
       this.status.setAttribute('role','status');this.status.textContent=t('正在读取工程源码…','Reading project sources…');
       this.graph=ZephyrProjectFunctionGraph.mount({t,choose:(id,direction)=>this.open_function(id,direction),reveal:item=>this.reveal(item),
@@ -30,10 +36,11 @@ globalThis.ZephyrProjectFlow=(()=>{
       this.calls=el('div','function-calls',...this.graph.root.children);
       this.callsTab=button(t('调用关系','Call relationships'),()=>this.set_mode('calls'));
       this.flowTab=button(t('函数流程','Control flow'),()=>this.set_mode('flow'));
-      this.graph.root.replaceChildren(el('nav','function-modes',this.callsTab,this.flowTab),this.calls,this.control.root);
+      this.modes=el('nav','function-modes',this.callsTab,this.flowTab);
+      this.graph.root.replaceChildren(this.modes,this.calls,this.control.root);
       this.show_mode();
       this.root.append(el('div','flow-tools',this.search,this.functions,this.back),
-        this.status,this.graph.root);
+        this.filterState,this.status,this.graph.root);
       this.search.addEventListener('input',()=>{this.picker_start=0;if (this.model) this.draw_picker();});
       this.functions.addEventListener('change',()=>{
         const value=this.functions.value;
@@ -48,6 +55,7 @@ globalThis.ZephyrProjectFlow=(()=>{
     key(fn) {return JSON.stringify([fn.uri,fn.name,fn.line,fn.column]);}
     label(fn) {return fn.name+' · '+fn.path+' L'+fn.line;}
     reveal(item) {
+      if (!this.model) return;
       if (item.trackKey) this.send('objectLocation',{revision:this.model.revision,key:item.trackKey,use:item.useIndex});
       else this.send('reveal',{revision:this.model.revision,id:item.id});
     }
@@ -104,7 +112,8 @@ globalThis.ZephyrProjectFlow=(()=>{
       });
     }
     show_mode() {
-      this.calls.hidden=this.mode!=='calls';this.control.root.hidden=!this.inline && this.mode!=='flow';
+      this.modes.hidden=!this.model;this.calls.hidden=!this.model || this.mode!=='calls';
+      this.control.root.hidden=!this.model || !this.inline && this.mode!=='flow';
       this.callsTab.setAttribute('aria-pressed',String(!this.calls.hidden));
       this.flowTab.setAttribute('aria-pressed',String(!this.control.root.hidden));
     }
@@ -194,9 +203,20 @@ globalThis.ZephyrProjectFlow=(()=>{
       const page=matches.slice(this.picker_start,end).map(fn=>option(fn.id,this.label(fn)));
       if (this.picker_start) page.unshift(option('previous',this.t('上一页函数','Previous functions')));
       if (end<matches.length) page.push(option('next',this.t('下一页函数','Next functions')));
+      const visible=page.some(item=>item.value===String(this.selected));
+      if (!visible && matches.length) {
+        const prompt=option('',this.t('选择匹配的函数…','Choose a matching function…'));prompt.disabled=true;page.unshift(prompt);
+      }
       this.functions.replaceChildren(...page);
-      this.functions.value=String(this.selected);
+      this.functions.value=visible?String(this.selected):'';
       this.functions.disabled=!matches.length;
+      this.filterState.hidden=!query;
+      if (query) {
+        const summary=matches.length?this.t('匹配函数 '+matches.length+' 个',matches.length+' matching '+(matches.length===1?'function':'functions')):
+          this.t('没有匹配的函数','No matching functions');
+        const fn=this.by_id.get(this.selected);
+        this.filterMessage.textContent=summary+(fn?' · '+this.t('当前函数 ','Current function ')+fn.name:'');
+      }
     }
 
     focus_file(uri,line,column) {
@@ -246,14 +266,20 @@ globalThis.ZephyrProjectFlow=(()=>{
     }
 
     update(message) {
+      const old=this.by_id.get(this.selected);
       if (message.status!=='ready') {
         const messages={restricted:this.t('请信任工作区后读取工程源码。','Trust the workspace to index project sources.'),
           error:this.t('无法读取工程源码，请点击“静态统一解析”重试。','Could not read the project sources. Choose Analyze application to retry.'),
-          stale:this.t('源码已变化，此位置需要重新索引。','Source changed. Refresh the index before navigating.')};
-        this.status.textContent=messages[message.status] || '';
-        this.charts.clear();this.control_request=undefined;this.control.clear(this.status.textContent);return;
+          stale:this.t('源码已变化，请点击“静态统一解析”更新索引。','Source changed. Choose Analyze application to update the index.')};
+        this.status.textContent=messages[message.status] || this.t('正在读取工程源码…','Reading project sources…');
+        this.status.removeAttribute('title');
+        if (old) this.restoreKey=this.key(old);
+        this.model=undefined;this.selected=undefined;this.by_id.clear();this.by_key?.clear();
+        this.graph.set_model([]);this.graph.set_owner(undefined);this.show_mode();
+        this.search.disabled=true;this.functions.disabled=true;this.functions.replaceChildren();this.filterState.hidden=true;
+        this.charts.clear();this.pendingStep=undefined;this.control_request=undefined;this.control.clear(this.status.textContent);return;
       }
-      const old=this.by_id.get(this.selected),selection=this.graph.selection;
+      const selection=this.graph.selection;
       if (message.revision!==this.model?.revision) this.charts.clear();
       this.model=message;this.by_id=new Map(message.functions.map(fn=>[fn.id,fn]));
       this.object_uses=new Map();
@@ -262,9 +288,10 @@ globalThis.ZephyrProjectFlow=(()=>{
         this.object_uses.get(use.owner).push([use,item]);
       }
       this.by_key=new Map(message.functions.map(fn=>[this.key(fn),fn]));
-      const previous=old && this.by_key.get(this.key(old));
+      const previous=this.by_key.get(old?this.key(old):this.restoreKey);
+      this.restoreKey=undefined;this.search.disabled=!message.functions.length;this.show_mode();
       this.selected=(previous || message.functions.find(fn=>fn.name==='main') || message.functions[0])?.id;
-      this.report_status(message);this.draw_picker();this.graph.set_model(message.functions);
+      this.report_status(message);this.draw_picker(Boolean(previous));this.graph.set_model(message.functions);
       this.graph.active_site=undefined;this.graph.set_owner(this.by_id.get(this.selected));
       if (previous && selection) this.graph.restore_selection(selection);
       // Replaying a previously observed cursor on refresh would replace the

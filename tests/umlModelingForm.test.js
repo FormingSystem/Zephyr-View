@@ -32,6 +32,12 @@ function exercise(context) {
     input('uml-search','timing');
     check(document.querySelectorAll('.choice:not([hidden])').length===1,'bilingual inline search');
     check(id('create-model').disabled,'filtered out selection cannot submit');
+    const clear=id('clear-search');
+    check(clear.getBoundingClientRect().width>0 && id('uml-empty').hidden,'clear is reachable for a partial match hiding the current template');
+    clear.click();
+    check(document.activeElement===id('uml-search') && !id('create-model').disabled && id('uml-name').value==='saved.puml' &&
+      id('uml-folder').value==='saved diagrams' && clear.hidden,'clearing restores the selected diagram and retains the draft');
+    input('uml-search','timing');
     select('timing');id('create-model').click();
     check(last().template==='timing' && last().name==='saved.puml','create matching type with custom name');
     deliver({type:'result',ok:true,message:''});

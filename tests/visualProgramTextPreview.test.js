@@ -12,16 +12,20 @@ function text_preview() {
     append(button) { controls.set(button.dataset.command, button); },
     querySelector(selector) { return controls.get(selector.match(/data-command="?(\w+)/)[1]); }
   };
-  const surface = {}, feedback = {}, sent = [], events = {};
+  const surface = {}, feedback = {after(node) { this.repair = node; }}, sent = [], events = {};
   const editor = {diagnostics:[],setGraph(graph) { this.graph = graph; }};
   const window = {addEventListener(event, handler) { events[event] = handler; }};
   const document = {
     documentElement:{lang:'en'},
     getElementById(id) { return {commands:toolbar,designer:surface,feedback}[id]; },
-    createElement() { return {dataset:{},addEventListener() {}}; }
+    createElement() {
+      return {dataset:{},children:[],append(...nodes) { this.children.push(...nodes); },
+        setAttribute(name, value) { this[name] = value; },
+        addEventListener(name, handler) { this['on'+name] = handler; }};
+    }
   };
   const script = fs.readFileSync(require.resolve('../extension/media/threadStudio/programEditor'), 'utf8');
-  vm.runInNewContext(script,{
+  const context = vm.createContext({
     window,document,structuredClone,ZephyrProgramModel:model,
     ZephyrStudioToolbar:{mount(toolbar,t,dispatch) {
       controls.set('umlModeling',{click:()=>dispatch('umlModeling')});
@@ -34,6 +38,8 @@ function text_preview() {
     }},
     ZephyrProgramPlayback:{mount:() => ({pause(){},sync(){}})}
   });
+  vm.runInContext(fs.readFileSync(require.resolve('../extension/media/threadStudio/ui'), 'utf8'), context);
+  vm.runInContext(script, context);
   let version = 0;
   function receive(data) {
     events.message({data:{version:++version,trusted:true,attached:true,...data}});
@@ -60,7 +66,8 @@ test('incomplete design text preserves the last valid diagram, rejects canvas ed
     assert.equal(preview.surface.inert,true);
     assert.equal(preview.editor.graph,original);
     assert.equal(preview.controls.get('apply').disabled,true);
-    assert.match(preview.feedback.textContent,/last valid/);
+    assert.equal(preview.feedback.repair.hidden,false);
+    assert.match(preview.feedback.repair.children[0].textContent,/last valid/);
     preview.editor.change(original);
     assert.deepEqual(preview.sent.map(row=>row.action),['ready']);
   }
@@ -68,6 +75,7 @@ test('incomplete design text preserves the last valid diagram, rejects canvas ed
   next.threads[0].initialValue=77;
   preview.receive({type:'document',graph:next});
   assert.equal(preview.surface.inert,false);
+  assert.equal(preview.feedback.repair.hidden,true);
   assert.equal(preview.controls.get('apply').disabled,false);
   assert.equal(preview.editor.graph.threads[0].initialValue,77);
   assert.equal(preview.feedback.textContent,'');

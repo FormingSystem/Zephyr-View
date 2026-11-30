@@ -36,7 +36,10 @@
       if (button.dataset.page === snapshot.page) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     }
-    document.getElementById('build-context').textContent = tr('构建 · ', 'Build · ')+snapshot.method;
+    const context=document.getElementById('build-context');
+    context.textContent = tr('构建 · ', 'Build · ')+snapshot.method;
+    context.title=tr('选择构建方式','Select build method');
+    context.disabled=!snapshot.folder || !snapshot.trusted || snapshot.busy;
   }
 
   window.addEventListener('message', ({data}) => {
@@ -71,6 +74,10 @@
     if (data.page === 'threads') return openThreads(data);
     if (data.page === 'build') {
       build_screen.render($('#main'), data);
+      if (data.pickBoard) {
+        const trigger=document.querySelector('[data-act="target:search:board"]');
+        if (trigger && !trigger.disabled) targetPicker.show('board',trigger);
+      }
       if (data.readinessRequest && build_prerequisites(data,data.readinessRequest).length) build_screen.attempt(data.readinessRequest);
       return;
     }

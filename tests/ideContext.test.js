@@ -112,6 +112,12 @@ test('no cache or an incomplete configure never promises a ready build',async t=
   data.snapshot.setup.cacheStatus = 'absent';
   state.inspect = async ()=>data;
   assert.equal((await ide.read()).state,'Configure this target first');
+  data.snapshot.setup.board = '';
+  data.snapshot.setup.projectBoard = true;
+  data.snapshot.target.generated = false;
+  changed.fire();
+  assert.equal((await ide.read()).state,'Choose a board or configure to read the project BOARD');
+  data.snapshot.setup.board = 'my_board';
   data.snapshot.setup.cacheStatus = 'current';
   data.snapshot.target.generated = false;
   changed.fire();
