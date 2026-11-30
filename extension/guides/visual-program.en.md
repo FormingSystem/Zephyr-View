@@ -54,6 +54,8 @@ For `hello_world`, follow `main` to two distinct `printf` call sites. One prints
 
 ![Two printf calls in the application design, with the second selected beside line 14 in the editor](media/studio-application-design.png)
 
+When two calls belong to the `if (value)` and `else` arms, the panorama shows one condition with True and False edges leading to the respective call sites. Double-click the condition to open its source line. Directives such as `#if` and `#ifdef` appear as compile-time conditions. Call sites also identify recognized argument macros such as `CONFIG_BOARD_TARGET`.
+
 Choose **Full build** to see the build's module dependency matrix. Find the source module on the left and follow its row to the target module. Numbers count static relationship sites in that direction. Diagonal cells count sites within the same module. Click a number to inspect the symbols and source locations, or double-click the module name to explore it.
 
 In the pictured `mps2/an386` build, the **Kernel services → Device drivers** cell contains four sites. Click **4**, then open the first source location. The editor shows `z_early_rand_get` calling `entropy_get_default_device()` on line 497 of `kernel/init.c`.

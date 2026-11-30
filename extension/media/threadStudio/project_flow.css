@@ -47,6 +47,8 @@
 .function-owner strong {color:inherit;}
 .function-node small,.function-empty {color:var(--flow-muted);}
 .function-node small {font-size:.86em;}
+.function-guard-details {display:grid;justify-items:start;gap:.1em;padding:.25em 0;}
+.function-guard-details :is(span,button) {max-width:100%;overflow-wrap:anywhere;text-align:start;font-family:var(--flow-mono);}
 .function-graph-grid .function-terminal {border-style:dashed;}
 .function-expression {font-family:var(--flow-mono);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;}
 .function-terminal strong {color:inherit;}

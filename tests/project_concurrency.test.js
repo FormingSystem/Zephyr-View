@@ -5,6 +5,8 @@ const path=require('node:path');
 const {test}=require('node:test');
 const {inspect_buffer}=require('../extension/liveSourceGraph');
 const {build_project_flow}=require('../extension/studio_project_flow');
+const {index_object_file}=require('../extension/source_object_index');
+const {direct_includes}=require('../extension/sourceHeaderDiscovery');
 const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
 function uri(path) {
@@ -118,4 +120,36 @@ function exercise({model,hello}) {
 test('real concurrency-probe and a main-only app render source links, object lanes and honest empty states',browser_required,async t=>{
   await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],exercise,input:{
     model:view([probe,extra]),hello:view([file('src/main.c','int main(void) { printk("Hello World!"); return 0; }')])}});
+});
+
+test('a resolved extern focuses the same queue and both task sites across files',browser_required,async t=>{
+  const sources={
+    'queues.h':'extern struct k_msgq samples;\nextern struct k_msgq unbound;',
+    'main.c':'#include "queues.h"\nK_MSGQ_DEFINE(samples,sizeof(int),1,4);',
+    'send.c':'#include "queues.h"\nvoid produce(void) { k_msgq_put(&samples,&n,K_FOREVER); }',
+    'receive.c':'#include "queues.h"\nvoid consume(void) { k_msgq_get(&samples,&n,K_FOREVER); }',
+    'other.c':'static struct k_msgq samples;\nvoid poll(void) { k_msgq_get(&samples,&n,K_NO_WAIT); }'
+  };
+  const files=Object.entries(sources).map(([path,source])=>{
+    const row=file(path,source);
+    row.graph.includes=direct_includes(source);
+    row.object_index=index_object_file(source,row.graph,path);
+    return row;
+  });
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],input:view(files),exercise:model=>{
+    const panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,send:()=>{}});
+    document.body.append(panel.root);panel.update(model);
+    const names=[...panel.picker.options].map(row=>row.text);
+    if (names.length!==3 || !['samples · main.c','samples · other.c','unbound · queues.h'].every(label=>names.some(n=>n.startsWith(label)))) {
+      throw Error('Expected one public queue, one private queue, and the unresolved extern: '+names);
+    }
+    const other=model.objects.find(o=>o.path==='other.c');
+    panel.focus_file(other.uri,other.line,other.column);
+    const header=model.objects.find(o=>o.external && o.name==='samples');
+    panel.focus_file(header.uri,header.line,header.column);
+    const lane=panel.diagram.textContent;
+    if (!panel.picker.selectedOptions[0].text.includes('main.c') || !lane.includes('produce') || !lane.includes('consume') || lane.includes('poll')) {
+      throw Error('Header must focus only the public queue and its operations: '+lane);
+    }
+  }});
 });

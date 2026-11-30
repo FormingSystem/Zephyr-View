@@ -101,6 +101,49 @@ test('application-owned units reach IRQ, task, queue and transitive dependencies
   assert.ok(!names.includes('unused'));
 });
 
+test('panorama shows separate guarded call sites and keeps the module totals tied to source calls',browser_required,async t=>{
+  const input=model({'main.c':[
+    'int main(void) {',
+    '  printf("%s", CONFIG_BOARD_TARGET);',
+    '  printf("always");',
+    '#ifdef CONFIG_TRACE',
+    '  if (value) printf("yes"); else printf("no");',
+    '#else',
+    '  fallback();',
+    '#endif',
+    '}'
+  ].join('\n'),'backend.c':'void fallback(void) {}'});
+  input.applicationUri='file:///app';
+  for (const f of input.files) f.applicationRoot=f.path==='main.c';
+  const fn=input.functions.find(f=>f.name==='main');
+  for (const call of fn.calls.filter(s=>s.name==='printf')) call.linkedArchive='libc.a(printf.o)';
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama'],
+    styles:['project_panorama','project_diagram'],input,exercise:function(model){
+      const check=(truth,msg)=>{if (!truth) throw Error(msg);},opened=[],t=(_,en)=>en;
+      const pan=ZephyrProjectPanorama.mount({t,reveal:row=>opened.push(row)});document.body.append(pan.root);
+      pan.update(model);pan.camera.fit();
+      const nodes=[...pan.data.nodes.values()],runtime=nodes.find(n=>n.kind==='guard-runtime'),pp=nodes.find(n=>n.kind==='guard-preprocessor');
+      check(runtime && pp && nodes.filter(n=>n.kind.startsWith('guard-')).length===2,'one shared decision per source condition');
+      const edges=pan.data.edges,to=(from,branch)=>edges.filter(e=>e.from===from.key && e.branch===branch).map(e=>pan.data.nodes.get(e.to));
+      check(to(pp,'true').includes(runtime) && to(pp,'false').some(n=>n.name==='fallback'),'nested compilation paths');
+      check(to(runtime,'true')[0].row.args==='"yes"' && to(runtime,'false')[0].row.args==='"no"','same-line calls stay on distinct arms');
+      const labels=[...pan.root.querySelectorAll('.diagram-branch-label')].map(n=>n.textContent);
+      check(labels.includes('False') && labels.includes('True'),'visible branch labels');
+      const macro=pan.root.querySelector('.pan-node .diagram-guard.macro');
+      check(macro?.textContent.includes('CONFIG_BOARD_TARGET'),'argument macro on call card');
+      pan.cards.get(runtime.key).dispatchEvent(new MouseEvent('dblclick'));
+      check(opened.pop().id===runtime.row.id,'decision jumps to its source handle');
+      const main=nodes.find(n=>n.name==='main');
+      check(edges.filter(e=>e.from===main.key && pan.data.nodes.get(e.to).kind==='library').length===2,'two unconditional calls stay direct');
+      const total=[...pan.modules.index.cells.values()].reduce((n,cell)=>n+cell.links.length,0);
+      check(total===5,'five actual calls counted once');
+      pan.modules.focus(main.key,false);pan.camera.fit();
+      check(pan.cards.has(runtime.key),'module drill preserves the two nested decisions');
+      pan.overlay.click();
+      check(pan.layout.positions.has(runtime.key),'condition remains visible with the concurrency overlay off');
+    }});
+});
+
 test('application and full build have independent navigation, linked calls and exact locations',browser_required,t=>{
   const input=model({'main.c':'int main(void) { printf("one"); printf("two"); return 0; }',
     'disabled.c':'void inactive(void) { fake(); }','kernel/main_weak.c':'int main(void) { return 0; }'});

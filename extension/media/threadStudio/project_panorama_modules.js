@@ -25,7 +25,7 @@ globalThis.ZephyrPanoramaModules=class {
     this.ready=true;this.refresh();
   }
   refresh() {
-    this.index=ZephyrPanoramaModel.modules(this.full,this.app,this.t,this.panel.overlay.checked);
+    this.index=ZephyrPanoramaModel.modules(this.full.semantic || this.full,this.app,this.t,this.panel.overlay.checked);
   }
   setTools() {
     const {mode,index,panel}=this;
@@ -138,7 +138,7 @@ globalThis.ZephyrPanoramaModules=class {
           const detail=typeof site.args==='string'?(site.name===dst.name?'':site.name)+'('+site.args+')':link.detail;
           const where=site.path+' · L'+site.line+(Number.isInteger(site.column)?':'+(site.column+1):'');
           info.append(el('div','pan-link',button(src.name,()=>focus(src)),el('span','','→'),button(dst.name,()=>focus(dst)),
-            el('code','pan-site-expression',detail),button(where,()=>panel.reveal(site))));
+            el('code','pan-site-expression',detail),ZephyrProjectDiagram.guard_badges(site,t),button(where,()=>panel.reveal(site))));
         }
         offset+=limit;if (offset<cell.links.length) info.append(more);
       }
@@ -191,6 +191,12 @@ globalThis.ZephyrPanoramaModules=class {
   /** Show all incoming and outgoing sites of one symbol; following a peer crosses module boundaries. */
   focus(key,remember=true) {
     const {panel,full}=this;if (!full.nodes.has(key)) return;
+    const owner=full.nodes.get(key).owner;
+    if (!this.index.owner.has(key) && owner!==undefined) {
+      this.focus(owner,false);
+      if (panel.data.nodes.has(key)) panel.select(key,true,remember);
+      return;
+    }
     if (!this.index.owner.has(key)) {panel.overlay.checked=true;this.refresh();}
     const bucket=this.index.buckets.get(this.index.owner.get(key));if (!bucket) return;
     this.mode='local';this.anchor=key;this.choice=bucket.id;
@@ -201,7 +207,8 @@ globalThis.ZephyrPanoramaModules=class {
       for (const e of this.index.incident.get(a) || []) if (e.to===b || e.from===b) edges.add(e);
     }
     for (const link of edges) {nodes.set(link.from,full.nodes.get(link.from));nodes.set(link.to,full.nodes.get(link.to));}
-    panel.data={...full,nodes,edges:[...edges]};panel.selected=key;panel.edge=undefined;
+    panel.data=ZephyrPanoramaModel.conditional_paths({...(full.semantic || full),nodes,edges:[...edges]},this.t);
+    panel.selected=key;panel.edge=undefined;
     this.memberPicker(bucket,key);this.setTools();panel.arrange();panel.center(key);
     if (remember) panel.bookmark();
   }

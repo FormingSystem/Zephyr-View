@@ -25,6 +25,10 @@
 .pan-tag {flex:none;color:var(--diagram-muted);font:600 .87em var(--vscode-editor-font-family,monospace);}
 .pan-node.irq .pan-tag {color:var(--diagram-irq);}
 .pan-node:is(.object,.task) .pan-tag {color:var(--diagram-io);}
+.diagram-canvas .pan-node.guard-runtime {border-inline-start:3px solid var(--vscode-charts-blue,var(--diagram-accent));}
+.diagram-canvas .pan-node.guard-preprocessor {border-inline-start:3px double var(--vscode-symbolIcon-constantForeground,var(--diagram-irq));}
+.pan-node:is(.guard-runtime,.guard-preprocessor) .pan-text strong {white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;}
+.pan-node .diagram-guard {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;}
 .pan-text {min-width:0;display:grid;}
 .pan-text strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 14px var(--vscode-editor-font-family,monospace);}
 .pan-node.ref,.pan-node.opaque {border-style:dashed;}

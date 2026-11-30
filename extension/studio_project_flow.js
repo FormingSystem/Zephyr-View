@@ -77,6 +77,15 @@ function build_project_flow(files,irq_config,is_application=()=>false) {
     return {id,uri:file.uri.toString(),path:file.path,line:row.line,column:row.column || 0};
   }
   for (const file of files) {
+    const predicates=new Map();
+    function context(site) {
+      const guards=site.guards?.map(guard=>{
+        const key=guard.line+':'+guard.column;
+        if (!predicates.has(key)) predicates.set(key,location(file,guard).id);
+        return {...guard,id:predicates.get(key)};
+      });
+      return {guards,macros:site.macros};
+    }
     const directory=resolve_uri(file.uri,'..');
     const direct=(file.graph.includes || []).filter(row=>row.quoted && !row.conditional)
       .map(row=>resolve_uri(directory,row.name)).filter(Boolean);
@@ -90,18 +99,18 @@ function build_project_flow(files,irq_config,is_application=()=>false) {
       by_name.get(fn.name).push(fn);
     }
     for (const entry of file.graph.entries) {
-      entries.push({...location(file,entry),name:entry.source.name,target:entry.destination.name,api:entry.operation,conditional:entry.conditional});
+      entries.push({...location(file,entry),...context(entry),name:entry.source.name,target:entry.destination.name,api:entry.operation,conditional:entry.conditional});
     }
     for (const object of file.graph.symbols.filter(is_kernel_object)) {
       objects.push({...location(file,object),name:object.name,kind:object.kind,conditional:object.conditional,external:object.external,file_local:object.file_local,handler:object.handler});
     }
-    for (const irq of file.graph.interrupts || []) bindings.push({...irq,...location(file,irq)});
+    for (const irq of file.graph.interrupts || []) bindings.push({...irq,...location(file,irq),...context(irq)});
     const sites=[...file.graph.calls,...file.graph.signals,...file.graph.macroSites].sort((a,b)=>a.line-b.line || a.column-b.column);
     for (const site of sites) {
       const incoming=site.direction==='in';
       const owner=owners.get((incoming?site.destination:site.source).id);
       if (!owner) {omitted++;continue;}
-      owner.calls.push({...location(file,site),name:site.operation,args:site.arguments,direction:site.direction,
+      owner.calls.push({...location(file,site),...context(site),name:site.operation,args:site.arguments,direction:site.direction,
         conditional:site.conditional,shadowed:site.shadowed,concurrency:site.concurrency,lookup:site.direction==='call' && !site.lookupName,
         object:['in','out','access'].includes(site.direction)?(incoming?site.source:site.destination).name:undefined});
       record_queue(channels,file,site,owner);
@@ -199,6 +208,15 @@ function record_queue(channels,file,site,owner) {
 }
 
 function matching_sites(graph,row) {
+  if (['runtime','preprocessor','constexpr'].includes(row.kind)) {
+    const matches=new Map();
+    for (const site of [...graph.calls,...graph.macroSites,...graph.signals,...graph.entries,...(graph.interrupts || [])]) {
+      for (const guard of site.guards || []) if (guard.kind===row.kind && guard.label===row.label) {
+        matches.set(guard.line+':'+guard.column,guard);
+      }
+    }
+    return [...matches.values()];
+  }
   if (row.kind==='irq') return (graph.interrupts || []).filter(item=>item.api===row.api && item.number===row.number &&
     item.expression===row.expression && item.priority===row.priority && item.flags===row.flags);
   if (row.kind==='function') return graph.symbols.filter(fn=>fn.kind==='function' && fn.name===row.name && fn.signature===row.signature);

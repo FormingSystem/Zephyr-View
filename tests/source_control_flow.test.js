@@ -102,6 +102,64 @@ test('source preprocessing preserves viable statement alternatives and rejects s
   assert.deepEqual(indexed('int run(void) { goto *ptr; }','run'),{issue:'unsupported'});
 });
 
+test('one call site retains its lexical runtime arm, parameter macros and complete preprocessing path',()=>{
+  const source=['#define SCALE(x) ((x)*2)','enum { LIMIT = 3 };','void run(void) {',
+    '  out(CONFIG_BOARD_TARGET); out("CONFIG_OTHER", LIMIT);',
+    '#if defined(BOARD_A)','  if (first()) out(1); else if (value) out(SCALE(value)); else out(3);',
+    '#elif defined(BOARD_B)','#ifdef FEATURE','  out(4);','#endif','#else','  out(5);','#endif',
+    '  out(6);','}'].join('\r\n');
+  const calls=inspect_buffer('main.c',source).graph.calls;
+  const arms=call=>(call.guards || []).map(g=>[g.label,g.branch]);
+  const outs=calls.filter(c=>c.operation==='out'),board=['#if defined(BOARD_A)','true'];
+  assert.equal(outs.length,8);
+  assert.deepEqual(outs[0].macros,['CONFIG_BOARD_TARGET']);assert.equal(outs[1].macros,undefined);
+  assert.deepEqual(arms(calls.find(c=>c.operation==='first')),[board]);
+  assert.deepEqual(arms(outs[2]),[board,['if (first())','true']]);
+  assert.deepEqual(arms(outs[3]),[board,['if (first())','false'],['if (value)','true']]);
+  assert.deepEqual(outs[3].macros,['SCALE']);
+  assert.deepEqual(arms(outs[4]),[board,['if (first())','false'],['if (value)','false']]);
+  assert.deepEqual(arms(outs[5]),[['#if defined(BOARD_A)','false'],['#elif defined(BOARD_B)','true'],['#ifdef FEATURE','true']]);
+  assert.deepEqual(arms(outs[6]),[['#if defined(BOARD_A)','false'],['#elif defined(BOARD_B)','false']]);
+  assert.deepEqual(arms(outs[7]),[]);
+  assert.equal(outs[4].guards[2].line,6);assert.equal(outs[4].guards[2].column,source.split('\r\n')[5].indexOf('if (value)'));
+});
+
+test('loop bodies, switch fallthrough and file guards retain their individual scope',()=>{
+  const source=['#ifndef DEMO_H','#define DEMO_H','static inline void run(int n) {',
+    ' for (int i=0;i<n;++i) while (ready()) consume();',
+    ' do sample(); while (again());',' switch (n) {case 1: case 2: take(); break; default: skip();}',
+    ' done();','}','#endif'].join('\n');
+  const calls=inspect_buffer('demo.h',source).graph.calls;
+  const guards=name=>(calls.find(c=>c.operation===name).guards || []).map(g=>g.label+' '+g.branch);
+  assert.deepEqual(guards('ready'),['for (int i=0;i<n;++i) body']);
+  assert.deepEqual(guards('consume'),['for (int i=0;i<n;++i) body','while (ready()) body']);
+  assert.deepEqual(guards('sample'),['do … while (again()) body']);
+  assert.deepEqual(guards('take'),['switch (n) case 1 / case 2']);
+  assert.deepEqual(guards('skip'),['switch (n) default']);
+  assert.deepEqual(guards('done'),[]);
+  const cpp=inspect_buffer('demo.cpp','void run() { if constexpr (enabled) start(); }').graph;
+  assert.equal(cpp.calls.find(c=>c.operation==='start').guards[0].kind,'constexpr');
+});
+
+test('guard source handles are shared across arms and relocate only a unique predicate',async()=>{
+  const source='void run(void) {\n  if (ready) log(1); else log(2);\n}';
+  const uri={path:'/app/main.c',scheme:'file',toString:()=>'file:///app/main.c',with:({path})=>({scheme:'file',path})};
+  const graph=inspect_buffer('main.c',source).graph,digest=createHash('sha256').update(source).digest('hex');
+  const model=build_project_flow([{uri,path:'main.c',digest,graph}]);
+  const guards=model.functions[0].calls.map(site=>site.guards[0]);
+  assert.equal(guards[0].id,guards[1].id);assert.deepEqual(guards.map(g=>g.branch),['true','false']);
+  let text=source;
+  const doc={getText:()=>text},messages=[],opened=[];
+  const host=Object.assign(Object.create(studio_project_flow.prototype),{locations:model.locations,revision:1,
+    api:{workspace:{isTrusted:true,openTextDocument:async()=>doc}},send:m=>messages.push(m),
+    sources:{catalog:{authorized:async()=>true},reveal_document:(_doc,line,_edit,col)=>opened.push([line,col])}});
+  const request={id:guards[0].id,revision:1,op:'reveal'};
+  await host.reveal(request);text='\n'+source;await host.reveal(request);
+  assert.deepEqual(opened,[[2,2],[3,2]]);
+  text=text.replace('log(2);','log(2); if (ready) log(3);');await host.reveal(request);
+  assert.equal(opened.length,2);assert.equal(messages.at(-1).status,'stale');
+});
+
 function layout(graph) {
   const nodes=new Map(graph.nodes.map(n=>[n.id,{...n,key:n.id}]));
   const edges=graph.edges.map(e=>({...e,kind:'flow'}));

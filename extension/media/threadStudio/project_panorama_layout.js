@@ -3,10 +3,10 @@
 /** Lay out execution symbols and control-flow steps. File identities remain navigation metadata. */
 globalThis.ZephyrPanoramaLayout=(()=>{
   function topology(data,overlay) {
-    const visible=[...data.nodes.values()].filter(n=>overlay || ['fn','ref','library','site'].includes(n.kind));
+    const visible=[...data.nodes.values()].filter(n=>overlay || ['fn','ref','library','site','guard-runtime','guard-preprocessor'].includes(n.kind));
     const adjacent=new Map(visible.map(node=>[node.key,[]])),pairs=new Map();
     for (const link of data.edges) {
-      if (!adjacent.has(link.from) || !adjacent.has(link.to) || !overlay && !['call','ref','definition'].includes(link.kind)) continue;
+      if (!adjacent.has(link.from) || !adjacent.has(link.to) || !overlay && !['call','ref','definition','guard'].includes(link.kind)) continue;
       const identity=[link.from,link.to,link.kind];
       if (link.kind==='flow') identity.push(link.label || '');
       const key=JSON.stringify(identity);
@@ -20,8 +20,9 @@ globalThis.ZephyrPanoramaLayout=(()=>{
   }
 
   function relation_positions(visible,adjacent,main) {
-    const sites=new Set(visible.filter(n=>['library','site','ref'].includes(n.kind)).map(n=>n.key));
-    const w=sites.size?250:158,h=sites.size?72:46,dx=w+80,dy=h+32;
+    const sites=new Set(visible.filter(n=>['library','site','ref','guard-runtime','guard-preprocessor'].includes(n.kind)).map(n=>n.key));
+    const macroSites=new Set(visible.filter(n=>sites.has(n.key) && n.row.macros?.length).map(n=>n.key));
+    const w=sites.size?250:158,h=macroSites.size?90:sites.size?72:46,dx=w+80,dy=h+32;
     const seen=new Set(),components=[];
     const roots=[main,...visible.filter(n=>n.kind==='irq' || n.kind==='task').map(n=>n.key),...adjacent.keys()];
     for (const root of roots) {
@@ -48,7 +49,7 @@ globalThis.ZephyrPanoramaLayout=(()=>{
       if (left>32 && left+comp.w>span) {left=32;top+=shelf;shelf=0;}
       let x=left;
       for (const band of comp.bands) {
-        band.forEach((key,i)=>positions.set(key,{x:x+Math.floor(i/comp.rows)*dx,y:top+i%comp.rows*dy,w:sites.has(key)?w:158,h:sites.has(key)?h:46}));
+        band.forEach((key,i)=>positions.set(key,{x:x+Math.floor(i/comp.rows)*dx,y:top+i%comp.rows*dy,w:sites.has(key)?w:158,h:macroSites.has(key)?90:sites.has(key)?72:46}));
         x+=Math.ceil(band.length/comp.rows)*dx;
       }
       if (comp.root===main) {

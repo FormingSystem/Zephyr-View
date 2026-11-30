@@ -33,6 +33,9 @@
 @keyframes diagram-flow {to {stroke-dashoffset:-23;}}
 @media(prefers-reduced-motion:reduce) {.diagram-edge[aria-pressed=true] .diagram-pulse {animation:none;}}
 .diagram-branch-label {font:600 12px var(--vscode-font-family,sans-serif);fill:var(--diagram-text);stroke:var(--diagram-paper);stroke-width:4;paint-order:stroke fill;pointer-events:none;}
+.diagram-guards {display:flex;align-items:baseline;gap:3px 6px;flex-wrap:wrap;min-width:0;}
+.diagram-guard {display:inline-block;max-width:100%;box-sizing:border-box;border-inline-start:2px solid var(--vscode-charts-blue,var(--diagram-accent));padding-inline-start:5px;color:var(--diagram-text);font:12px/1.45 var(--vscode-editor-font-family,monospace);overflow-wrap:anywhere;}
+.diagram-guard:is(.preprocessor,.constexpr,.macro) {border-color:var(--vscode-symbolIcon-constantForeground,var(--diagram-irq));}
 .diagram-canvas .diagram-node,.diagram-canvas .function-node,.diagram-canvas .concurrency-object,.diagram-canvas .concurrency-site {
   box-sizing:border-box;background:var(--diagram-paper);color:var(--diagram-text);border:1px solid var(--diagram-border);border-radius:5px;
 }

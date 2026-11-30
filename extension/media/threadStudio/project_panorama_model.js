@@ -209,6 +209,47 @@ ZephyrPanoramaModel.access_lanes=use=>{
   return ['access'];
 };
 
+// Expand lexical guards only after choosing a scope. The module matrix and handoff
+// analysis still use the original call sites and their actual endpoints.
+ZephyrPanoramaModel.conditional_paths=(data,t)=>{
+  const nodes=new Map(data.nodes),groups=new Map(data.groups),edges=[],prefixes=new Set();
+  function add(key,kind,name,row,owner,detail,target) {
+    if (nodes.has(key)) return;
+    let file=groups.get(row.uri);
+    if (file===data.groups.get(row.uri)) {file={...file,nodes:[...file.nodes]};groups.set(row.uri,file);}
+    const node={key,kind,name,row,owner,detail,file,target};
+    nodes.set(key,node);file.nodes.push(node);
+  }
+  for (const link of data.edges) {
+    const site=link.row,guards=site.guards || [];
+    if (!['call','ref'].includes(link.kind) || !(guards.length || site.macros?.length)) {
+      edges.push(link);continue;
+    }
+    let from=link.from,branch;
+    for (const guard of guards) {
+      const key='guard:'+link.from+':'+guard.id,compileTime=guard.kind!=='runtime';
+      const kind=compileTime?'guard-preprocessor':'guard-runtime';
+      const row={...guard,uri:site.uri,path:site.path};
+      const label=compileTime?t('编译条件','Compile-time condition'):t('运行时条件','Runtime condition');
+      add(key,kind,guard.label,row,link.from,label);
+      const prefix=JSON.stringify([from,key,branch]);
+      if (!prefixes.has(prefix)) {
+        edges.push({from,to:key,kind:'guard',branch,row,detail:guard.label});prefixes.add(prefix);
+      }
+      from=key;branch=guard.branch;
+    }
+    let to=link.to;
+    if (nodes.get(to).kind==='fn') {
+      const key='site:'+site.id;
+      add(key,'site',site.name,site,link.from,'',to);
+      edges.push({from:key,to,kind:'definition',row:site,detail:nodes.get(to).name});
+      to=key;
+    }
+    edges.push({...link,from,to,branch});
+  }
+  return {...data,semantic:data,groups,nodes,edges};
+};
+
 /** Group the indexed evidence, including unresolved call sites, without inferring new links. */
 ZephyrPanoramaModel.modules=(data,applicationUri,t,overlay)=>{
   const titles={

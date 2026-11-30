@@ -190,5 +190,34 @@ globalThis.ZephyrProjectDiagram=(()=>{
     new ResizeObserver(()=>{if (cam.fitted) fit();else changed();}).observe(port);
     return Object.assign(cam,{controls,apply,center,fit,zoom});
   }
-  return {layer,wire,hover,actions,camera,history};
+  function branch_label(branch,t) {
+    switch (branch) {
+      case 'true': return t('真','True');
+      case 'false': return t('假','False');
+      case 'body': return t('循环体','Loop body');
+      case 'default': return 'default';
+      default: return branch || '';
+    }
+  }
+
+  function guard_labels(site,t) {
+    const rows=(site.guards || []).map(g=>({
+      kind:g.kind,
+      text:g.label+' · '+branch_label(g.branch,t)
+    }));
+    if (site.macros?.length) rows.push({kind:'macro',text:t('参数宏','Argument macro')+' · '+site.macros.join(', ')});
+    return rows;
+  }
+
+  function guard_text(site,t) {
+    return guard_labels(site,t).map(row=>row.text).join('\n');
+  }
+
+  function guard_badges(site,t) {
+    const rows=guard_labels(site,t);
+    if (!rows.length) return null;
+    const {el}=ThreadStudioUI;
+    return el('span','diagram-guards',...rows.map(row=>el('span','diagram-guard '+row.kind,row.text)));
+  }
+  return {layer,wire,hover,actions,camera,history,branch_label,guard_text,guard_badges};
 })();

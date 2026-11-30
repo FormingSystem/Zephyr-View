@@ -51,9 +51,18 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (!lines.has(line)) lines.set(line,[]);
       lines.get(line).push({key,column:row.column});
     }
+    const externs=new Map();
+    for (const item of model.trackedObjects || []) {
+      if (item.kernelId===undefined) continue;
+      const key=declaration_key(item.uri,item.line,item.name);
+      for (const use of item.uses) if (use.role==='declaration') {
+        externs.set(location_key({...use,name:item.name},'extern'),key);
+      }
+    }
     for (const decl of model.objects || []) {
-      const key=declaration_key(decl.uri,decl.line,decl.name);
-      objects.set(key,{key,name:decl.name,kind:decl.kind,decl,sites:[]});
+      const definition=decl.external && externs.get(location_key(decl,'extern'));
+      const key=definition || declaration_key(decl.uri,decl.line,decl.name);
+      if (!definition) objects.set(key,{key,name:decl.name,kind:decl.kind,decl,sites:[]});
       object_keys.set(decl.id,key);
       record_line(decl,key);
     }

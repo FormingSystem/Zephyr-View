@@ -1,6 +1,7 @@
 'use strict';
 
 const {read_source_buffer} = require('./threadSource');
+const {annotate_relations}=require('./source_relation_context');
 const max_bytes = 256 * 1024;
 const max_relations = 1000;
 
@@ -83,9 +84,12 @@ function diagram(records,types,unlimited) {
 
 function inspect_buffer(file, source, {unlimited=false}={}) {
   if (!unlimited && Buffer.byteLength(source,'utf8') > max_bytes) return {issue:'size'};
-  const {records,types,class_diagram,coverage,issue,line} = read_source_buffer(file,source,false,{unlimited});
+  const lexical=read_source_buffer(file,source,false,{unlimited});
+  const {records,types,class_diagram,coverage,issue,line}=lexical;
   if (issue) return {issue,line};
-  return {graph:{...diagram(records,types,unlimited),class_diagram,coverage}};
+  const graph={...diagram(records,types,unlimited),class_diagram,coverage};
+  annotate_relations(graph,source,lexical);
+  return {graph};
 }
 
 module.exports = {inspect_buffer,max_bytes};

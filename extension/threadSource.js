@@ -54,7 +54,18 @@ function tokenize(source, firstBranch=false, onDirective) {
       conditional:preprocessor.active===undefined,branch:preprocessor.branch_path,macro:preprocessor.opaque(value),
       spelling:preprocessor.macros.get(value)?.spelling});
   }
-  return {tokens,macros:preprocessor.macros,issueLine:issueLine ?? preprocessor.issueLine ?? preprocessor.stack[0]?.line};
+  return {tokens,macros:preprocessor.macros,headerGuard:guard,issueLine:issueLine ?? preprocessor.issueLine ?? preprocessor.stack[0]?.line};
+}
+
+/** Capture source spellings alongside the lexer's existing viable-branch decisions. */
+function tokenize_controls(source,firstBranch=false) {
+  const directives=[];
+  const lexical=tokenize(source,firstBranch,(raw,line,column,start,pp)=>{
+    const key=/^#\s*(if|ifdef|ifndef|elif|else|endif)\b/.exec(raw)?.[1];
+    if (key) directives.push({key,raw:source.slice(start,start+raw.length).trim(),line,column,start,end:start+raw.length,
+      active:pp.active!==0,final:pp.stack.at(-1)?.remaining===0});
+  });
+  return {...lexical,directives};
 }
 
 function delimiters(tokens) {
@@ -352,7 +363,7 @@ function unpaired_token(tokens,pairs) {
 
 /** Inspect one editable buffer and distinguish unfinished syntax from a valid empty index. */
 function read_source_buffer(file, source, english = false, options={}) {
-  let {tokens,macros,issueLine}=tokenize(source);
+  let {tokens,macros,issueLine,directives,headerGuard}=tokenize_controls(source);
   if (issueLine!==undefined) return {issue:'incomplete',line:issueLine};
   let pairs=delimiters(tokens), unpaired=unpaired_token(tokens,pairs);
   const coverage={opaqueMacros:0};
@@ -364,8 +375,8 @@ function read_source_buffer(file, source, english = false, options={}) {
     coverage.branchProjection=true;
   }
   if (unpaired) return {issue:'incomplete',line:unpaired.line};
-  return {records:extract(file,source,english,file,tokens,pairs,coverage,options.unlimited),types:source_types(source,tokens,pairs,options),
+  return {tokens,pairs,directives,headerGuard,records:extract(file,source,english,file,tokens,pairs,coverage,options.unlimited),types:source_types(source,tokens,pairs,options),
     class_diagram:source_class_diagram(source,tokens,pairs,macros,file.endsWith('.c'),options),coverage};
 }
 
-module.exports = {readSource,read_source_buffer,mask,tokenize,delimiters,after_parameters,definition_body};
+module.exports = {readSource,read_source_buffer,mask,tokenize,tokenize_controls,delimiters,after_parameters,definition_body};

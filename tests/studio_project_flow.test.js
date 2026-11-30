@@ -436,6 +436,45 @@ test('function nodes, directed call edges and native source locations in compact
     input:{...data,status:'ready',revision:42,mode:'application',scanned:files.length,parsed:1,reused:3}});
 });
 
+test('call relationships show runtime branches, compile guards and macro arguments in either direction',browser_required,async t=>{
+  const files=[
+    file('main.c',['#define SAMPLE_COUNT 3','void run(int ready) {','  emit(SAMPLE_COUNT);','#ifdef CONFIG_TRACE',
+      '  if (ready) emit(1); else emit(2);','#endif','}']),
+    file('emit.c',['void emit(int sample) {}'])
+  ];
+  const {functions}=build_project_flow(files);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_function_graph'],
+    styles:['project_flow','project_panorama','project_diagram'],input:functions,exercise:functions=>{
+      const opened=[],graph=ZephyrProjectFunctionGraph.mount({t:(_,en)=>en,reveal:row=>opened.push(row.id),remember:()=>{}});
+      document.body.append(graph.root);
+      graph.set_model(functions);
+      const run=functions.find(fn=>fn.name==='run'),emit=functions.find(fn=>fn.name==='emit');
+      const [always,yes,no]=run.calls;
+      const check=(ok,detail)=>{if (!ok) throw Error(detail);};
+      const card=site=>graph.grid.querySelector('[data-call-site="'+site.id+'"]');
+      function check_branches() {
+        check(graph.links.length===3,'preserve three distinct occurrences');
+        check(!/ready|CONFIG_TRACE/.test(card(always).textContent),'unguarded call was marked conditional');
+        check(card(always).querySelector('.diagram-guard.macro')?.textContent.includes('SAMPLE_COUNT'),'distinguish the macro argument from a branch');
+        for (const [site,branch] of [[yes,'true'],[no,'false']]) {
+          const node=card(site),label=node.textContent;
+          check(label.includes('ready') && label.includes('CONFIG_TRACE') && label.toLowerCase().includes(branch),'visible branch and macro: '+label);
+          const edge=graph.grid.querySelector('[data-edge="'+site.id+'"]');
+          const tip=edge.getAttribute('aria-label');
+          check(tip.includes('CONFIG_TRACE') && tip.includes('ready') && tip.toLowerCase().includes(branch),'accessible edge details: '+tip);
+          edge.querySelector('.diagram-hit').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+          const detail=graph.info.querySelector('.function-guard-details');
+          check(detail?.textContent.includes('CONFIG_TRACE') && detail.textContent.toLowerCase().includes(branch),'selection matches the occurrence');
+          const jump=detail.querySelector('button');
+          jump.click();check(site.guards.some(g=>g.id===opened.at(-1)),'navigate to controlling source');
+          graph.info.querySelector('.pan-link button').click();check(opened.at(-1)===site.id,'navigate to the original call');
+        }
+      }
+      graph.set_owner(run);check_branches();
+      graph.set_owner(emit);graph.change_direction('in');check_branches();
+    }});
+});
+
 test('a statement drills down across files and one Alt+Left restores that exact statement',browser_required,async t=>{
   const {function_flow}=require('../extension/source_control_flow');
   const files=[

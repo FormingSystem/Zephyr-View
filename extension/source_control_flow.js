@@ -1,6 +1,6 @@
 'use strict';
 
-const {tokenize,delimiters,after_parameters,definition_body}=require('./threadSource');
+const {tokenize_controls,delimiters,after_parameters,definition_body}=require('./threadSource');
 
 const jumps=new Set(['return','co_return','throw','break','continue','goto']);
 const unsupported=new Set(['try','catch','else','asm','__asm__','__try','__except','__finally','co_yield']);
@@ -46,14 +46,13 @@ function branch_tokens(tokens,start,end,directives) {
 
 /** Build a source-level CFG of the exact definition used by the project index. */
 function function_flow(text,definition) {
-  const directives=[];
-  let {tokens,issueLine}=tokenize(text,false,(raw,line,column,start,preprocessor)=>{
-    const key=/^#\s*(if|ifdef|ifndef|elif|else|endif)\b/.exec(raw)?.[1];
-    if (key) directives.push({key,raw:raw.trim(),line,column,start,end:start+raw.length,
-      active:preprocessor.active!==0,final:preprocessor.stack.at(-1)?.remaining===0});
-  });
+  const {tokens,issueLine,directives}=tokenize_controls(text);
   const at=tokens.findIndex(t=>t.line===definition.line && t.column===definition.column);
   if (at<0 || issueLine && issueLine<=definition.endLine) return;
+  return parse_function(text,definition,tokens,at,directives);
+}
+
+function parse_function(text,definition,tokens,at,directives,on_range) {
   let pairs=delimiters(tokens);
   const start=body_at(tokens,pairs,at);
   let end=pairs.get(start);
@@ -116,6 +115,12 @@ function function_flow(text,definition) {
   }
   const entry=add('start',definition.name,at),exit=add('end','',end);
   let next=start+1;
+  function control_range(i,label,branch,first,after) {
+    if (!on_range || first>=after) return;
+    const {line,column}=tokens[i];
+    const kind=value(i)==='if' && value(i+1)==='constexpr'?'constexpr':'runtime';
+    on_range({from:tokens[first].start,to:tokens[after-1].end,guard:{kind,line,column,label,branch}});
+  }
   function separator(first,last,chars) {
     for (let i=first;i<last;i++) {
       if (chars.includes(value(i))) return i;
@@ -140,35 +145,43 @@ function function_flow(text,definition) {
     if (s>a+1) pending=tail(add('step',spelling(a+1,s-1),a+1,pending,s-1));
     const has_test=s2>s+1,test=add('decision',has_test?spelling(s+1,s2-1):'true',has_test?s+1:i,pending,has_test?s2-1:undefined);
     const update=s2+1<b?add('step',spelling(s2+1,b-1),s2+1,[],b-1):test;
-    const breaks=[];
+    const breaks=[],first=next;
     connect(statement([[test,'yes']],{...ctx,breaks,again:update}),update,update===test?'loop':'');
+    if (on_range) control_range(i,spelling(i,b),'body',first,next);
     if (update!==test) link(update,test,'loop');
     return has_test?[[test,'no'],...breaks]:breaks;
   }
   function do_loop(i,pending,ctx) {
-    const first=add('jump','do',i,pending),breaks=[],continues=[];
+    const first=add('jump','do',i,pending),breaks=[],continues=[],body=next;
     const ends=statement(tail(first),{...ctx,breaks,again:continues}),condition=next++;
     if (value(condition)!=='while') throw Error('Expected while');
     const [a,b]=parentheses(),test=add('decision',spelling(a+1,b-1),condition,[...ends,...continues],b);
+    if (on_range) control_range(i,'do … '+spelling(condition,b),'body',body,condition);
     if (value(next++)!==';') throw Error('Expected semicolon');
     link(test,first,'yes');return [[test,'no'],...breaks];
   }
   function conditional(i,pending,ctx) {
     const name=value(i);
     if (name==='if' && value(next)==='constexpr') next++;
-    const [a,b]=parentheses(),test=add('decision',spelling(a+1,b-1),i,pending,b);
+    const [a,b]=parentheses(),test=add('decision',spelling(a+1,b-1),i,pending,b),first=next;
+    const label=on_range && spelling(i,b);
     if (name==='if') {
       const yes=statement([[test,'yes']],ctx),no=[[test,'no']];
+      control_range(i,label,'true',first,next);
       if (value(next)!=='else') return yes.concat(no);
-      next++;return yes.concat(statement(no,ctx));
+      const fallback=++next,ends=statement(no,ctx);
+      control_range(i,label,'false',fallback,next);
+      return yes.concat(ends);
     }
     const breaks=[];
     if (name==='while') {
       connect(statement([[test,'yes']],{...ctx,breaks,again:test}),test,'loop');
+      control_range(i,label,'body',first,next);
       return [[test,'no'],...breaks];
     }
-    const branch={test,has_default:false};
+    const branch={test,has_default:false,arms:[]};
     const fall=statement([],{...ctx,breaks,branch});
+    branch.arms.forEach((arm,index)=>control_range(i,label,arm.label,arm.first,branch.arms[index+1]?.at ?? next));
     return branch.has_default?[...fall,...breaks]:[...fall,...breaks,[test,'default']];
   }
   function labelled(i,pending,ctx) {
@@ -187,7 +200,12 @@ function function_flow(text,definition) {
       same_arm(i,colon);
       const label=name==='default'?'default':spelling(next,colon-1);
       if (name==='default') ctx.branch.has_default=true;
+      const fallthrough=pending.length && ctx.branch.arms.at(-1);
       pending=[...pending,[ctx.branch.test,label]];next=colon+1;
+      if (on_range) {
+        const arm=name==='default'?name:'case '+label;
+        ctx.branch.arms.push({at:i,first:next,label:fallthrough?fallthrough.label+' / '+arm:arm});
+      }
     } else {
       next++;const id=add('jump',name,i,pending);labels.set(name,id);pending=tail(id);
     }
@@ -252,4 +270,4 @@ function function_flow(text,definition) {
   return {nodes,edges,entry};
 }
 
-module.exports={function_flow};
+module.exports={function_flow,parse_function,body_at};

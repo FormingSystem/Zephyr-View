@@ -86,6 +86,10 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
       const peer=fn?.name || site.name;
       return (this.direction==='in'?[peer,this.fn.name]:[this.fn.name,peer]).join(' → ');
     }
+    site_tip(rel) {
+      const {site}=rel;
+      return [this.endpoints(rel),expression(site),D.guard_text(site,this.t),site.path+' · '+position(site)].filter(Boolean).join('\n');
+    }
     actions({fn,site}) {
       const actions=[[this.t('打开调用点','Open call site')+' · '+position(site),()=>this.reveal(site)]];
       if (fn) actions.push(...this.node_actions(fn));
@@ -107,6 +111,18 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
       this.info.append(el('div','pan-selection',el('strong','',this.endpoints(link.rel)),
         ...this.actions(link.rel).slice(1).map(([label,action])=>button(label,action))),
         el('div','pan-link',el('code','',expression(site)),button(site.path+' · '+position(site),()=>this.reveal(site))));
+      if (site.guards?.length || site.macros?.length) {
+        const details=el('div','function-guard-details');
+        for (const guard of site.guards || []) {
+          const label=D.guard_text({guards:[guard]},this.t);
+          if (guard.id===undefined) {details.append(el('span','',label));continue;}
+          const jump=button(label+' · '+position(guard),()=>this.reveal({...site,...guard}));
+          jump.title=this.t('打开条件','Open condition')+' · '+site.path+' · '+position(guard);
+          details.append(jump);
+        }
+        if (site.macros?.length) details.append(el('span','',D.guard_text({macros:site.macros},this.t)));
+        this.info.append(details);
+      }
     }
     definition(fn,owner=false) {
       const node=button(el('strong','',fn.name),()=>this.pin('definition',fn),'diagram-node function-node');
@@ -133,6 +149,8 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
       const {fn,site}=rel,call=expression(site),incoming=this.direction==='in';
       const card=el('div','diagram-node function-node');
       if (incoming) card.append(el('strong','',fn.name));
+      const badges=D.guard_badges(site,this.t);
+      if (badges) card.append(badges);
       card.append(el(incoming?'code':'strong','function-expression',call));
       const detail=fn?this.label(fn):this.target_status(site);
       if (!fn) {
@@ -148,9 +166,9 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
         }
       } else card.dataset.definition=String(fn.id);
       if (fn?.id===this.fn.id) card.append(el('small','',this.t('递归','Recursive')));
-      if (site.conditional) card.append(el('small','',this.t('条件编译','Conditional')));
+      if (site.conditional && !site.guards?.some(guard=>guard.kind==='preprocessor')) card.append(el('small','',this.t('条件编译','Conditional')));
       card.dataset.callSite=String(site.id);
-      card.dataset.tip=this.endpoints(rel)+'\n'+call+'\n'+site.path+' · '+position(site)+'\n'+detail;
+      card.dataset.tip=this.site_tip(rel)+'\n'+detail;
       card.setAttribute('aria-label',card.dataset.tip);card.setAttribute('role','group');card.tabIndex=0;
       const onCard=e=>!e.target.closest('button,summary');
       card.onclick=e=>{if (onCard(e)) this.pin('site',site);};
@@ -188,7 +206,7 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
       for (const [i,rel] of rows.entries()) {
         const {site}=rel,label=sameLine.has(JSON.stringify([site.uri,site.line]))?position(site):'L'+site.line;
         const point=button(label,()=>this.reveal(site),'function-site'),peer=this.peer(rel);
-        point.dataset.site=String(site.id);point.title=site.path+' · '+position(site)+'\n'+expression(site);
+        point.dataset.site=String(site.id);point.title=this.site_tip(rel);
         point.setAttribute('aria-label',this.t('打开调用点','Open call site')+' · '+point.title);
         point.style.gridColumn='2';peer.style.gridColumn=outgoing?'3':'1';point.style.gridRow=peer.style.gridRow=String(i+1);
         this.grid.append(point,peer);this.links.push({rel,peer,point,identity:identity(site)});
@@ -213,7 +231,7 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
         }
         const {fn,site}=rel;
         const line=D.wire(this.layer,{d,classes:'function-edge',kind:fn || site.linkedArchive?'call':'ref',key:site.id,
-          label:this.endpoints(rel)+'\n'+expression(site)+'\n'+site.path+' · '+position(site),pick:()=>this.pin('edge',site)});
+          label:this.site_tip(rel),pick:()=>this.pin('edge',site)});
         line.classList.toggle('terminal-edge',(!fn && !site.linkedArchive) || !!site.conditional);D.actions(line,()=>this.actions(rel));
         line.ondblclick=()=>this.reveal(site);link.edge=line;
       }
