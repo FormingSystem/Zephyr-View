@@ -2,7 +2,7 @@
 
 [简体中文](control-flow-panorama.md) | **English**
 
-The application panorama expands the selected function's execution flow on the same canvas as project functions, tasks and objects. Both single-function and multi-entry applications initially focus on the application function at the source cursor or the application entry. A function-entry link connects the project symbol to its body. Branches, loop backs and jumps show possible transfers inside that function. The relationship overview remains independently accessible.
+The application panorama expands the selected function alongside project functions, tasks and objects. Its entry also represents its project definition. **Locate project function** selects this row. Read the body down the page. Branch bodies indent one level, and loop backs and jumps run along the side. Each call site remains individually selectable. Cross-file calls and concurrency relationships connect the corresponding statement to its implementation or object. The relationship overview remains independently accessible.
 
 ## First-screen acceptance for hello_world
 

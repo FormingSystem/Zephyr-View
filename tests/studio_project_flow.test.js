@@ -623,12 +623,25 @@ test('the application panorama opens and navigates the indexed function path in 
         fresh.id===main.id && fresh.revision===2,'multi-file application requests its entry flow on the panorama without an extra click');
       deliver(first);check(!canvas().querySelector('.pan-node'),'late prior-revision response cannot replace current path');
       deliver(fresh);
-      check(nodes().some(n=>n.dataset.control==='if') && nodes().some(n=>n.dataset.control==='while') &&
-        canvas().querySelector('.diagram-edge[data-kind="function-body"]'),'the multi-file panorama contains the paths and the actual function boundary');
+      const checkBody=()=>{
+        const decision=nodes().find(n=>n.dataset.control==='if'),loop=nodes().find(n=>n.dataset.control==='while');
+        const branches=nodes().filter(n=>/^emit\([12]\)/.test(n.querySelector('strong').textContent));
+        check(decision && loop && branches.length===2 && branches.every(n=>n.classList.contains('flow-step')),
+          'each call occurs once in the combined canvas, as an executable statement');
+        const [yes,no]=branches.sort((a,b)=>a.offsetTop-b.offsetTop);
+        check(yes.textContent.includes('emit(1)') && no.textContent.includes('emit(2)') &&
+          decision.offsetTop<yes.offsetTop && no.offsetTop<loop.offsetTop &&
+          yes.offsetLeft===decision.offsetLeft+20 && no.offsetLeft===yes.offsetLeft && loop.offsetLeft===decision.offsetLeft,
+          'both bodies follow the condition with one indent and the loop returns to the outer column');
+        check(canvas().querySelectorAll('.diagram-edge[data-kind=call]').length===2,
+          'each application call site retains its own connection to the cross-file implementation');
+      };
+      checkBody();
       button(q('.pan-path'),'Locate project function').click();
       button(q('.pan-path'),'Fit graph').click();
-      check(canvas().querySelector('.pan-node.fn[aria-pressed="true"]')?.textContent.includes('main') &&
-        nodes().some(n=>n.classList.contains('fn') && n.textContent.includes('emit')),'locating the project side keeps the callee on the same canvas');
+      checkBody();
+      check(canvas().querySelector('.pan-node.start[aria-pressed="true"]')?.textContent.includes('main') &&
+        nodes().some(n=>n.classList.contains('fn') && n.textContent.includes('emit')),'locating the project function selects its shared entry and preserves the external callee');
       button(q('.pan-path .pan-selection'),'Open source').click();
       check(messages.at(-1).op==='reveal' && messages.at(-1).id===main.id,'project symbol opens its definition using the project handle');
       const umlPage=q('.source-uml'),activeUml=()=>umlPage.querySelector('.uml-activity .pan-node[aria-pressed=true]');

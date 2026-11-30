@@ -10,7 +10,6 @@
 .pan-tools {padding:.2rem 0 .45rem;}
 .pan-tools label {display:inline-flex;align-items:center;gap:.25rem;}
 .pan-tools [hidden] {display:none;}
-.diagram-edge[data-kind=function-body] .diagram-ink {stroke:var(--diagram-accent);stroke-dasharray:2 4;}
 .pan-legend {display:flex;gap:.85em;flex-wrap:wrap;margin:.35rem 0;color:var(--diagram-muted);font-size:.9em;}
 .pan-legend span {display:inline-flex;align-items:center;gap:.3em;}
 .pan-legend span::before {content:"";width:1.1em;border-top:2px solid var(--vscode-symbolIcon-functionForeground,var(--diagram-accent));}
