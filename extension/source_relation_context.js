@@ -1,6 +1,6 @@
 'use strict';
 
-const {body_at,parse_function}=require('./source_control_flow');
+const {body_at,parse_function,is_zephyr_iterator}=require('./source_control_flow');
 
 const position=(a,b)=>a.line-b.line || a.column-b.column;
 
@@ -43,7 +43,7 @@ function runtime_ranges(source,graph,lexical,indices) {
     if (end===undefined) continue;
     const start=Math.max(0,at-2);
     const body=tokens.slice(start,end+1);
-    if (!body.some(t=>['if','while','for','switch','do'].includes(t.value))) continue;
+    if (!body.some(t=>['if','while','for','switch','do'].includes(t.value) || is_zephyr_iterator(t.value))) continue;
     const collected=[];
     const flow=parse_function(source,fn,body,at-start,lexical.directives,range=>collected.push(range));
     if (flow?.nodes) for (const range of collected) ranges.push(range);

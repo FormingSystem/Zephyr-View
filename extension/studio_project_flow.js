@@ -69,7 +69,7 @@ async function compiled_sources(api,application,build,catalog,current,fresh=fals
 /** 将同一批文件的词法证据连接起来。导航句柄仅在当前索引版本内有效。 */
 function build_project_flow(files,irq_config,is_application=()=>false) {
   const functions=[],entries=[],objects=[],bindings=[],locations=new Map(),by_name=new Map(),channels=new Map();
-  const included=new Map();
+  const included=new Map(),object_sources=new Map();
   let omitted=0;
   function location(file,row) {
     const id=locations.size+1;
@@ -90,6 +90,15 @@ function build_project_flow(files,irq_config,is_application=()=>false) {
     const direct=(file.graph.includes || []).filter(row=>row.quoted && !row.conditional)
       .map(row=>resolve_uri(directory,row.name)).filter(Boolean);
     included.set(uri_key(file.uri),file.links || new Set(direct.map(uri_key)));
+    const object_index=file.object_index || file.graph.object_index;
+    const callbacks=new Map();
+    for (const use of object_index?.uses || []) {
+      if (use.callback) callbacks.set(use.line+':'+use.column,use.callback);
+    }
+    for (const declaration of object_index?.declarations || []) {
+      if (!object_sources.has(declaration.name)) object_sources.set(declaration.name,new Set());
+      object_sources.get(declaration.name).add(uri_key(file.uri));
+    }
     const owners=new Map();
     for (const symbol of file.graph.symbols.filter(row=>row.kind==='function')) {
       const fn={...location(file,symbol),name:symbol.name,end:symbol.endLine,
@@ -112,6 +121,7 @@ function build_project_flow(files,irq_config,is_application=()=>false) {
       if (!owner) {omitted++;continue;}
       owner.calls.push({...location(file,site),...context(site),name:site.operation,args:site.arguments,direction:site.direction,
         conditional:site.conditional,shadowed:site.shadowed,concurrency:site.concurrency,lookup:site.direction==='call' && !site.lookupName,
+        callback:callbacks.get(site.line+':'+site.column),
         object:['in','out','access'].includes(site.direction)?(incoming?site.source:site.destination).name:undefined});
       record_queue(channels,file,site,owner);
     }
@@ -131,7 +141,14 @@ function build_project_flow(files,irq_config,is_application=()=>false) {
   for (const irq of bindings) irq.targets=matches(irq.handler,irq.uri);
   for (const obj of objects) if (obj.handler) obj.targets=matches(obj.handler,obj.uri);
   bind_project_objects(objects,functions,visible_files,locations,build_members);
-  for (const fn of functions) for (const call of fn.calls) if (call.lookup) call.targets=matches(call.name,fn.uri);
+  for (const fn of functions) for (const call of fn.calls) if (call.lookup) {
+    call.targets=matches(call.name,fn.uri);
+    if (call.callback) {
+      const uri=files_by_uri.get(fn.uri),visible=visible_files(uri);
+      const has_object=name=>[...(object_sources.get(name) || [])].some(source=>source===uri || visible.has(source));
+      if (!has_object(call.name) && !has_object(call.callback)) call.callbackTargets=matches(call.callback,fn.uri);
+    }
+  }
   const queues=[...channels.values()].filter(q=>q.senders.size && q.receivers.size)
     .map(q=>({...q,senders:[...q.senders],receivers:[...q.receivers]}));
   const documents=new Map(files.map(file=>[uri_key(file.uri),{
@@ -199,7 +216,7 @@ function is_kernel_object(row) {return /^(?:K_\w+_DEFINE|struct k_\w+)$/.test(ro
 
 /** 只连接同一已识别声明的 get/put。不同翻译单元的同名变量不构成对象身份证据。 */
 function record_queue(channels,file,site,owner) {
-  if (site.conditional || !['k_msgq_put','k_msgq_get'].includes(site.operation)) return;
+  if (site.conditional || !['k_msgq_put','k_msgq_put_front','k_msgq_get'].includes(site.operation)) return;
   const input=site.direction==='in',object=input?site.source:site.destination;
   if (object.kind!=='object' || object.conditional) return;
   const key=JSON.stringify([file.uri.toString(),object.line,object.name]);

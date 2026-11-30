@@ -19,6 +19,64 @@ function model(sources) {
   return {...flow,status:'ready',revision:1};
 }
 
+test('GPIO bindings use the exact registration and visible handler, including distinct file-local handlers',()=>{
+  const input=model({
+    'main.c':'void incoming(void);\nint main(void) { gpio_init_callback(&cb, (&incoming), BIT(pin)); }',
+    'driver.c':'void incoming(void) { k_sem_give(&ready); }',
+    'left.c':'static void pressed(void) {}\nvoid left(void) { gpio_init_callback(&left_cb, pressed, 1); }',
+    'right.c':'static void pressed(void) {}\nvoid right(void) { gpio_init_callback(&right_cb, pressed, 2); }',
+    'unrelated.c':'void setup(void) { gpio_init_callback(&cb, pressed, 3); }'
+  });
+  require('../extension/media/threadStudio/project_panorama_model');
+  const full=ZephyrPanoramaModel(input,(_,en)=>en),edges=full.edges.filter(edge=>edge.kind==='callback');
+  assert.deepEqual(edges.map(e=>[full.nodes.get(e.from).name,full.nodes.get(e.to).name,full.nodes.get(e.to).row.path]),
+    [['main','incoming','driver.c'],['left','pressed','left.c'],['right','pressed','right.c']]);
+  const main=input.functions.find(fn=>fn.name==='main'),site=main.calls[0];
+  assert.equal(edges[0].row.id,site.id);
+  assert.ok(full.edges.some(e=>e.from===main.id && e.kind==='ref' && e.row.id===site.id));
+  const app=ZephyrPanoramaModel.application(full,f=>f.path==='main.c');
+  assert.equal(app.edges.filter(e=>e.kind==='callback').length,1);
+  assert.ok(app.edges.some(e=>e.kind==='io' && e.row.name==='k_sem_give'));
+  assert.equal(input.interrupts.bindings.length,0);
+});
+
+test('GPIO callback names respect parameters, locals, object declarations, macro and indirect expressions',()=>{
+  const input=model({
+    'main.c':[
+      '#include "pointer.h"','typedef void (*handler_t)(void);',
+      'void pressed(void) {}','void parameter(handler_t pressed) { gpio_init_callback(&cb, pressed, 1); }',
+      'void setup(void) {','  { handler_t pressed=pick(); gpio_init_callback(&cb, pressed, 2); }',
+      '  gpio_init_callback(&cb, pressed, 3);','  gpio_init_callback(&cb, table->pressed, 4);',
+      '  gpio_init_callback(&cb, condition ? pressed : other, 5);','  gpio_init_callback(&cb, pointer, 6);',
+      '#define ALIAS pressed','  gpio_init_callback(&cb, ALIAS, 7);','  gpio_init_callback(&cb, NULL, 8);','}'
+    ].join('\n'),
+    'pointer.h':'static void (*pointer)(void);',
+    'elsewhere.c':'void pointer(void) {}\nvoid ALIAS(void) {}'
+  });
+  require('../extension/media/threadStudio/project_panorama_model');
+  const full=ZephyrPanoramaModel(input,(_,en)=>en);
+  assert.deepEqual(full.edges.filter(e=>e.kind==='callback').map(e=>[e.row.line,e.row.args,full.nodes.get(e.to).name]),
+    [[7,'&cb, pressed, 3','pressed']]);
+});
+
+test('selecting a guarded GPIO callback binding shows the registration and opens its source',browser_required,t=>{
+  const input=model({'main.c':'void pressed(void) {}\nint main(void) {\n  if (ready) gpio_init_callback(&cb, pressed, BIT(pin));\n}'});
+  input.files[0].applicationRoot=true;
+  return exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama'],
+    styles:['project_panorama','project_diagram'],input,exercise:function(input){
+      const opened=[],pan=ZephyrProjectPanorama.mount({t:(_,en)=>en,reveal:row=>opened.push(row)});
+      document.body.append(pan.root);pan.update(input);pan.camera.fit();
+      const link=pan.root.querySelector('.diagram-edge[data-kind="callback"]');
+      if (!link?.textContent.includes('True · Callback binding')) throw Error('missing visible guarded binding');
+      link.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+      if (!pan.info.textContent.includes('gpio_init_callback(&cb, pressed, BIT(pin))')) throw Error('missing binding evidence');
+      pan.info.querySelector('button').click();
+      if (opened[0]?.line!==3 || opened[0]?.column!==13) throw Error('incorrect registration jump');
+      pan.overlay.click();
+      if (pan.root.querySelector('.diagram-edge[data-kind="callback"]')) throw Error('callback overlay remains visible');
+    }});
+});
+
 test('re-indexing a focused path keeps the inspected decision or edge when step handles change',browser_required,t=>{
   const text='int main(int x) {\n a(); b(); c();\n if (x) yes(); else no();\n while (1);\n return 0;\n}';
   const symbol=inspect_buffer('main.c',text).graph.symbols.find(n=>n.name==='main');

@@ -38,6 +38,27 @@ test('project flow connects cross-file source candidates and queue endpoints by 
     [['queue.cpp','q',['sample'],['process']]]);
 });
 
+test('urgent-only producer reaches the matching receiver and both panorama lanes agree',()=>{
+  const sample=file('urgent.c',['K_MSGQ_DEFINE(q, sizeof(char), 2, 1);',
+    'void send(char data) { k_msgq_put_front(&q, &data); }',
+    'void receive(char *data) { k_msgq_get(&q, data, K_FOREVER); }']);
+  const other=file('unrelated.c',['static struct k_msgq q;',
+    'void unrelated(char *data) { k_msgq_get(&q, data, K_FOREVER); }']);
+  const model=build_project_flow([sample,other]);
+  const [sender,receiver,unrelated]=model.functions;
+  const queue=model.objects.find(obj=>obj.path==='urgent.c');
+  assert.deepEqual(model.queues.map(q=>[q.senders,q.receivers]),[[[sender.id],[receiver.id]]]);
+  assert.equal(sender.calls[0].direction,'out');
+  assert.equal(sender.calls[0].object_id,queue.id);
+  assert.notEqual(unrelated.calls[0].object_id,queue.id);
+  require('../extension/media/threadStudio/project_panorama_model');
+  const graph=ZephyrPanoramaModel(model,(_zh,en)=>en);
+  assert.ok(graph.edges.some(e=>e.from===sender.id && e.to===queue.id && e.row.name==='k_msgq_put_front'));
+  assert.ok(graph.edges.some(e=>e.from===queue.id && e.to===receiver.id && e.row.name==='k_msgq_get'));
+  assert.deepEqual(ZephyrPanoramaModel.access_lanes({role:'api',operation:'k_msgq_put_front'}),['out']);
+  assert.deepEqual(ZephyrPanoramaModel.access_lanes({role:'address',operation:'k_msgq_put_front'}),['access']);
+});
+
 test('browsing an excluded translation unit leaves configured IRQ peers and object bindings intact',()=>{
   const live=file('irq.c',['K_SEM_DEFINE(ready, 0, 1);','void isr(void) { k_sem_give(&ready); }',
     'void configure(void) { IRQ_CONNECT(18, 1, isr, 0, 0); }']);

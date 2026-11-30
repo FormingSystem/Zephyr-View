@@ -7,6 +7,22 @@ const unsupported=new Set(['try','catch','else','asm','__asm__','__try','__excep
 const type_operators=new Set(['sizeof','alignof','_Alignof','__alignof','__alignof__','typeof','__typeof',
   '__typeof__','typeof_unqual','decltype','noexcept','static_assert','_Static_assert','__builtin_types_compatible_p','__builtin_constant_p']);
 
+// These Zephyr APIs expand to run-time for loops. FOREACH-style preprocessor
+// repetition (for example DT_FOREACH_CHILD) has different control semantics.
+const zephyr_iterators=new Map([
+  ['ARRAY_FOR_EACH',2],['ARRAY_FOR_EACH_PTR',2],
+  ['STRUCT_SECTION_FOREACH',2],['STRUCT_SECTION_FOREACH_REVERSE',2],
+  ['STRUCT_SECTION_FOREACH_ALTERNATE',3],['STRUCT_SECTION_FOREACH_ALTERNATE_REVERSE',3],
+  ['TYPE_SECTION_FOREACH',3],['TYPE_SECTION_FOREACH_REVERSE',3]
+]);
+for (const list of ['SYS_DLIST','SYS_SLIST','SYS_SFLIST']) {
+  for (const [operation,arity] of [['FOR_EACH_NODE',2],['ITERATE_FROM_NODE',2],
+    ['FOR_EACH_NODE_SAFE',3],['FOR_EACH_CONTAINER',3],['FOR_EACH_CONTAINER_SAFE',4]]) {
+    zephyr_iterators.set(list+'_'+operation,arity);
+  }
+}
+const is_zephyr_iterator=name=>zephyr_iterators.has(name);
+
 function body_at(tokens,pairs,at) {
   // The index stores the handler argument as the source location of a direct ISR.
   const name=tokens[at-2]?.value==='ISR_DIRECT_DECLARE'?at-2:at;
@@ -177,6 +193,24 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     try {return statement(pending,ctx);}
     finally {enclosingLoop=outer;}
   }
+  function tested_body(i,test,ctx,label,truth) {
+    const first=next,breaks=[];
+    connect(loop_body(test,truth===false?[]:[[test,'yes']],{...ctx,breaks,again:test}),test,'loop','back');
+    control_range(i,label,'body',first,next);
+    return truth===true?breaks:[[test,'no'],...breaks];
+  }
+  function iterator(i,pending,ctx) {
+    const [open,close]=parentheses(),arity=zephyr_iterators.get(value(i));
+    let first=open+1;
+    for (let arg=0;arg<arity;arg++) {
+      const comma=separator(first,close,[',']);
+      if (comma===first || (comma===close)!==(arg===arity-1)) throw Error('Invalid iterator arguments');
+      first=comma+1;
+    }
+    const header=spelling(i,close),test=add('decision',header,i,pending,close,'for');
+    nodes[test].header=header;
+    return tested_body(i,test,ctx,header);
+  }
   function for_loop(i,pending,ctx) {
     const [a,b]=parentheses(),s=separator(a+1,b,[';']),s2=separator(s+1,b,[';']);
     if (s2===b) throw Error('Unsupported for syntax');
@@ -220,13 +254,10 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
       control_range(i,label,'false',fallback,next);
       return yes.concat(ends);
     }
-    const breaks=[];
     if (name==='while') {
-      const truth=loop_truth(tokens,pairs,a+1,b-1);
-      connect(loop_body(test,truth===false?[]:[[test,'yes']],{...ctx,breaks,again:test}),test,'loop','back');
-      control_range(i,label,'body',first,next);
-      return truth===true?breaks:[[test,'no'],...breaks];
+      return tested_body(i,test,ctx,label,loop_truth(tokens,pairs,a+1,b-1));
     }
+    const breaks=[];
     const branch={test,has_default:false,arms:[]};
     const fall=statement([],{...ctx,breaks,branch});
     branch.arms.forEach((arm,index)=>control_range(i,label,arm.label,arm.first,branch.arms[index+1]?.at ?? next));
@@ -311,6 +342,13 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     if (name===';') return pending;
     if (name==='if' || name==='while' || name==='switch') return conditional(i,pending,ctx);
     if (name==='for') return for_loop(i,pending,ctx);
+    if (is_zephyr_iterator(name) && value(next)==='(') {
+      const body=value(pairs.get(next)+1);
+      if (body==='{' || body && /^[a-z_]\w*$/i.test(body)) {
+        if (tokens[i].macro) throw Error('Locally redefined iterator');
+        return iterator(i,pending,ctx);
+      }
+    }
     if (name==='do') return do_loop(i,pending,ctx);
     if (name==='case' || name==='default' || value(next)===':' && /^[a-z_]\w*$/i.test(name)) return labelled(i,pending,ctx);
     if (unsupported.has(name)) throw Error('Unsupported statement');
@@ -327,4 +365,4 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
   return {nodes,edges,entry};
 }
 
-module.exports={function_flow,parse_function,body_at};
+module.exports={function_flow,parse_function,body_at,is_zephyr_iterator};

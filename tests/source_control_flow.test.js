@@ -75,6 +75,59 @@ test('an explicit else belongs only to its matching if, including dangling else 
   has_edge(edges,'b','c','no');has_edge(edges,'c','no();','no');
 });
 
+test('Zephyr array and list traversal retain distinct zero-entry, continue and break paths',()=>{
+  // Shapes used in sockets/echo_service and zbus/hello_world, nested to distinguish jump owners.
+  const outer='ARRAY_FOR_EACH_PTR(select_table(a,b), slot)';
+  const inner='SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&slot->list, it, next, node)';
+  const source=['void remove_client(void) {','  '+outer+' {','    '+inner+' {',
+    '      if (busy(it)) continue;','      close_client(it); break;','    }',
+    '    release(slot);','  }','  unlock();','}'].join('\n');
+  const graph=indexed(source,'remove_client');
+  const get=name=>graph.nodes.find(n=>n.name===name);
+  const outgoing=name=>graph.edges.filter(e=>e.from===get(name).id)
+    .map(e=>[graph.nodes[e.to].name,e.label,e.role]);
+  assert.deepEqual([get(outer).control,get(outer).line,get(outer).column,get(outer).endColumn],
+    ['for',2,2,2+outer.length]);
+  assert.deepEqual(outgoing(outer),[[inner,'yes',undefined],['unlock();','no',undefined]]);
+  assert.deepEqual(outgoing(inner),[['busy(it)','yes',undefined],['release(slot);','no',undefined]]);
+  assert.deepEqual(outgoing('continue;'),[[inner,'loop','continue']]);
+  assert.deepEqual(outgoing('break;'),[['release(slot);','','break']]);
+  assert.deepEqual(outgoing('release(slot);'),[[outer,'loop','back']]);
+  const calls=inspect_buffer('main.c',source).graph.calls;
+  const guards=name=>(calls.find(c=>c.operation===name).guards || []).map(g=>[g.label,g.branch]);
+  assert.deepEqual(guards('busy'),[[outer,'body'],[inner,'body']]);
+  assert.deepEqual(guards('close_client'),[[outer,'body'],[inner,'body']]);
+  assert.deepEqual(guards('release'),[[outer,'body']]);
+  assert.deepEqual(guards('unlock'),[]);
+});
+
+test('iterator-only definitions annotate call guards and preserve the possible empty collection',()=>{
+  for (const header of ['ARRAY_FOR_EACH(table, i)','SYS_DLIST_FOR_EACH_NODE_SAFE(&pending, item, tmp)',
+    'SYS_SFLIST_ITERATE_FROM_NODE(&queue, item)','STRUCT_SECTION_FOREACH_REVERSE(device, item)',
+    'TYPE_SECTION_FOREACH(struct device, devices, item)']) {
+    const source='void run(void) { '+header+' consume(); finish(); }';
+    const calls=inspect_buffer('main.c',source).graph.calls;
+    const body=calls.find(c=>c.operation==='consume'),finish=calls.find(c=>c.operation==='finish');
+    assert.deepEqual(body.guards.map(g=>[g.label,g.branch,g.kind]),[[header,'body','runtime']]);
+    assert.equal(finish.guards,undefined);
+    const edges=relations(indexed(source,'run'));
+    has_edge(edges,header,'consume();','yes');has_edge(edges,header,'finish();','no');
+    has_edge(edges,'consume();',header,'loop');
+  }
+});
+
+test('compile-time repetition, local macro overrides and unrelated call syntax do not imply iteration',()=>{
+  for (const prefix of ['DT_FOREACH_CHILD(node, expand)','APP_FOR_EACH(table, i)',
+    'ARRAY_FOR_EACH(table)','ARRAY_FOR_EACH(table,)','ARRAY_FOR_EACH(table,i,extra)']) {
+    const source='void run(void) { '+prefix+' { use(); } finish(); }';
+    assert.deepEqual(indexed(source,'run'),{issue:'unsupported'});
+  }
+  const override='#define ARRAY_FOR_EACH(a, i) if (enabled)\nvoid run(void) { ARRAY_FOR_EACH(items,i) { use(); } }';
+  assert.deepEqual(indexed(override,'run'),{issue:'unsupported'});
+  const ordinary=indexed('void run(void) { ARRAY_FOR_EACH(a,i); ARRAY_FOR_EACH(a,i) + count(); finish(); }','run');
+  assert.equal(ordinary.nodes.some(n=>n.control==='for'),false);
+});
+
 test('hello_world branches join at the empty infinite loop and never reach the return',()=>{
   const source=['int main(void) {','  int value=0;','  printf("hello");','  value=10;',
     '  printf("%d", value);','  if (value) { printf("true"); } else { printf("false"); }',

@@ -9,7 +9,7 @@ const max_relations = 1000;
 const inbound = new Set(['k_msgq_get','k_msgq_peek','k_msgq_peek_at','k_fifo_get','k_lifo_get','k_queue_get',
   'k_pipe_get','k_pipe_read','k_sem_take','k_stack_pop','k_mem_slab_alloc','k_event_wait','k_event_wait_all',
   'k_event_wait_safe','k_event_wait_all_safe','k_poll_signal_check']);
-const outbound = new Set(['k_msgq_put','k_fifo_put','k_lifo_put','k_queue_append','k_queue_prepend',
+const outbound = new Set(['k_msgq_put','k_msgq_put_front','k_fifo_put','k_lifo_put','k_queue_append','k_queue_prepend',
   'k_pipe_put','k_pipe_write','k_sem_give','k_stack_push','k_event_post','k_event_set','k_poll_signal_raise']);
 
 function node(name,kind,line,conditional=false) { return conditional ? {name,kind,line,conditional} : {name,kind,line}; }

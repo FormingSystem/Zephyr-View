@@ -256,6 +256,18 @@ class ObjectReader {
     }
     return {role,aggregate};
   }
+  gpio_callback(start,end,ctx) {
+    const comma=this.boundary(start,end,[',']);
+    let i=comma+1,stop=this.boundary(i,end,[',']);
+    if (stop>=end || this.boundary(stop+1,end,[','])!==end) return;
+    while (this.at(i)==='(' && this.pairs.get(i)===stop-1) {i++;stop--;}
+    if (this.at(i)==='&') i++;
+    while (this.at(i)==='(' && this.pairs.get(i)===stop-1) {i++;stop--;}
+    const token=this.tokens[i];
+    if (i+1!==stop || !identifier.test(token?.value || '') || token.macro || token.value==='NULL' ||
+        ctx.locals.has(token.value) || ctx.externs?.has(token.value) || this.known_values.has(token.value)) return;
+    return token.value;
+  }
   expr(start,end,ctx,call) {
     for(let i=start;i<end;i++) {
       const token=this.tokens[i],v=token.value,prev=this.at(i-1),next=this.at(i+1);
@@ -283,8 +295,10 @@ class ObjectReader {
         else {
           // A plain callee can be a function pointer object. The linker can distinguish
           // it from a real function after the file and header declarations are known.
-          this.uses.push({name:v,...position(token),role:call?.unevaluated?'reference':'read',owner:ctx.owner,
-            operation:v,callee:true,block_type:ctx.externs?.get(v)});
+          const use={name:v,...position(token),role:call?.unevaluated?'reference':'read',owner:ctx.owner,
+            operation:v,callee:true,block_type:ctx.externs?.get(v)};
+          if (v==='gpio_init_callback' && !call?.unevaluated) use.callback=this.gpio_callback(i+2,close,ctx);
+          this.uses.push(use);
           const first=i+2+(this.at(i+2)==='&'?1:0);
           this.expr(i+2,close,ctx,{name:v,direct:[',',')'].includes(this.at(first+1))?first:-1,unevaluated:call?.unevaluated});
         }

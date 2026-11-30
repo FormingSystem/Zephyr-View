@@ -44,6 +44,10 @@ globalThis.ZephyrPanoramaModel=({files=[],functions=[],entries=[],objects=[],tra
     for (const peer of irq.peers) if (peer<irq.id) edge(peer,irq.id,'overlap',irq,peers);
   }
   for (const fn of functions) for (const site of fn.calls) {
+    if (site.callbackTargets?.length===1) {
+      const detail=t('GPIO 回调绑定','GPIO callback binding')+' · '+site.name+'('+site.args+')';
+      edge(fn.id,site.callbackTargets[0],'callback',site,detail);
+    }
     const registration=registrations.get(JSON.stringify([site.uri,site.line,site.column]));
     if (registration && site.name===registration.api) {
       edge(fn.id,registration.id,'irq',site,t('注册中断','Register IRQ'));continue;
@@ -145,7 +149,7 @@ ZephyrPanoramaModel.application=(full,isRoot)=>{
     connect(adjacent,edge.from,edge.to);
     // An object can be consumed by the application and produced by a peer. Registered
     // entries can also be identified from their handler. Ordinary calls flow forward.
-    if (['io','access','handle','irq','entry','overlap'].includes(edge.kind)) connect(adjacent,edge.to,edge.from);
+    if (['io','access','handle','irq','entry','overlap','callback'].includes(edge.kind)) connect(adjacent,edge.to,edge.from);
     if (edge.kind==='call') {connect(callsByOwner,edge.from,edge.to);connect(ownersByTarget,edge.to,edge.from);}
     if (edge.kind==='entry' || edge.kind==='irq' && full.nodes.get(edge.from)?.kind==='irq') entries.push(edge.to);
     if (edge.kind==='io' || edge.kind==='access') {
@@ -204,7 +208,7 @@ ZephyrPanoramaModel.access_lanes=use=>{
   if (use.role==='write') return ['out'];
   if (use.role==='api') {
     if (/^k_(?:sem_take|msgq_get|fifo_get|lifo_get|mutex_lock)$/.test(use.operation)) return ['in'];
-    if (/^k_(?:sem_give|msgq_put|fifo_put|lifo_put|mutex_unlock)$/.test(use.operation)) return ['out'];
+    if (/^k_(?:sem_give|msgq_put(?:_front)?|fifo_put|lifo_put|mutex_unlock)$/.test(use.operation)) return ['out'];
   }
   return ['access'];
 };
@@ -222,7 +226,7 @@ ZephyrPanoramaModel.conditional_paths=(data,t)=>{
   }
   for (const link of data.edges) {
     const site=link.row,guards=site.guards || [];
-    if (!['call','ref'].includes(link.kind) || !(guards.length || site.macros?.length)) {
+    if (!['call','ref','callback'].includes(link.kind) || !(guards.length || site.macros?.length)) {
       edges.push(link);continue;
     }
     let from=link.from,branch;
@@ -239,7 +243,7 @@ ZephyrPanoramaModel.conditional_paths=(data,t)=>{
       from=key;branch=guard.branch;
     }
     let to=link.to;
-    if (nodes.get(to).kind==='fn') {
+    if (link.kind!=='callback' && nodes.get(to).kind==='fn') {
       const key='site:'+site.id;
       add(key,'site',site.name,site,link.from,'',to);
       edges.push({from:key,to,kind:'definition',row:site,detail:nodes.get(to).name});

@@ -6,7 +6,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     library:['已链接库函数','Linked library function'],site:['调用点','Call site'],global:['全局变量','Global variable'],start:['入口','Entry'],end:['出口','Exit'],step:['执行','Statement'],decision:['判断','Decision'],jump:['跳转','Jump'],opaque:['待核对','Unresolved'],
     'guard-runtime':['运行时条件','Runtime condition'],'guard-preprocessor':['编译条件','Compile-time condition']};
   const operation={call:['调用','Calls'],ref:['引用','References'],io:['传递','Transfer'],irq:['中断绑定','IRQ binding'],entry:['任务入口','Task entry'],handle:['处理','Handles'],overlap:['同号注册','Repeated IRQ'],
-    definition:['实现','Implementation'],'function-body':['函数体入口','Function entry'],guard:['判断条件','Condition'],access:['对象访问','Object access'],read:['读取','Read'],write:['写入','Write'],readwrite:['读写','Read/write'],address:['取址','Address taken'],api:['接口访问','API access']};
+    callback:['回调绑定','Callback binding'],definition:['实现','Implementation'],'function-body':['函数体入口','Function entry'],guard:['判断条件','Condition'],access:['对象访问','Object access'],read:['读取','Read'],write:['写入','Write'],readwrite:['读写','Read/write'],address:['取址','Address taken'],api:['接口访问','API access']};
   const signature=n=>n && [n.file.uri,n.kind,n.name,n.row.line,n.row.column];
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const siteNode=n=>n.kind==='ref' || n.kind==='library' || n.kind==='site';
@@ -97,7 +97,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         this.scopes.setAttribute('role','group');this.scopes.setAttribute('aria-label',t('全景范围','Panorama scope'));
         tools.before(this.scopes);
         const legend=el('div','pan-legend');
-        for (const [kind,zh,en] of [['call','调用','Call'],['irq','中断','IRQ'],['io','任务与传递','Task / transfer'],['ref','待解析','Unresolved']])
+        for (const [kind,zh,en] of [['call','调用','Call'],['irq','中断','IRQ'],['io','任务与传递','Task / transfer'],['callback','回调绑定','Callback binding'],['ref','待解析','Unresolved']])
           legend.append(el('span',kind,t(zh,en)));
         this.viewport.after(legend);
         if (globalThis.ZephyrPanoramaModules) {
@@ -470,12 +470,13 @@ globalThis.ZephyrProjectPanorama=(()=>{
         g.querySelector('.diagram-ink').setAttribute('marker-start',this.wires.marker);
       }
       D.actions(g,()=>this.edgeActions(pair));this.paths.set(pair.key,g);
-      if (branch || pair.kind==='function-body' || (link.kind==='flow' || (this.projection && link.row.trackedKey!==undefined)) && link.detail) {
+      if (branch || pair.kind==='function-body' || pair.kind==='callback' || (link.kind==='flow' || (this.projection && link.row.trackedKey!==undefined)) && link.detail) {
         const path=g.querySelector('.diagram-ink'),p=pair.captionPoint || path.getPointAtLength(path.getTotalLength()*.46);
         const label=document.createElementNS('http://www.w3.org/2000/svg','text');
         if (this.flow) label.setAttribute('text-anchor','middle');
         label.setAttribute('x',p.x);label.setAttribute('y',p.y-5);label.setAttribute('class','diagram-branch-label');
-        label.textContent=branch || (pair.kind==='function-body'?this.t('函数体入口','Function entry'):link.caption || link.detail);g.append(label);
+        label.textContent=pair.kind==='callback'?[branch,op].filter(Boolean).join(' · '):
+          branch || (pair.kind==='function-body'?this.t('函数体入口','Function entry'):link.caption || link.detail);g.append(label);
       }
     }
     mark() {

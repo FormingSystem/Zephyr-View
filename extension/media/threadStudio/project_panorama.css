@@ -16,6 +16,7 @@
 .pan-legend span::before {content:"";width:1.1em;border-top:2px solid var(--vscode-symbolIcon-functionForeground,var(--diagram-accent));}
 .pan-legend .irq::before {border-color:var(--diagram-irq);}
 .pan-legend .io::before {border-color:var(--diagram-io);}
+.pan-legend .callback::before {border-color:var(--diagram-io);border-top-style:dashed;}
 .pan-legend .ref::before {border-color:var(--diagram-muted);border-top-style:dashed;}
 .pan-caption,.pan-inspector small,.irq-binding small {color:var(--vscode-descriptionForeground,#666);}
 .pan-caption {margin-inline-end:auto;}

@@ -19,6 +19,8 @@
 .diagram-edge {--stroke:var(--diagram-muted);outline:none;}
 .diagram-edge[data-kind=call] {--stroke:var(--vscode-symbolIcon-functionForeground,var(--diagram-accent));}
 .diagram-edge[data-kind=irq] {--stroke:var(--diagram-irq);}
+.diagram-edge[data-kind=callback] {--stroke:var(--diagram-io);}
+.diagram-edge[data-kind=callback] .diagram-ink {stroke-dasharray:7 3;}
 .diagram-edge:is([data-kind=io],[data-kind=entry],[data-kind=handle]) {--stroke:var(--diagram-io);}
 .diagram-edge[data-kind=overlap] {--stroke:var(--vscode-errorForeground,#ac3434);}
 .diagram-wires .diagram-ink {stroke:var(--stroke);stroke-width:1.65;fill:none;}
