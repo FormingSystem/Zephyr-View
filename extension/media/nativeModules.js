@@ -39,10 +39,13 @@ function render(){
 const zephyrModules=globalThis.zephyrModules={
   scope:()=>JSON.stringify([live?.folder,live?.moduleScope]),
   editable:()=>live?.trusted!==false,
+  buildRecord:()=>live?.moduleBuild && {...live.moduleBuild,image:live.defaultImage,board:live.board,build:live.build},
   inspect:dir=>rpc('inspect',dir),
   resolve:p=>rpc('resolve',{name:p.name,mode:p.mode,branch:p.branch}),
   async folder(typed=false){
-    const dir=await rpc('folder',typed);if(!dir)return;
+    const scope=zephyrModules.scope();
+    const dir=await rpc('folder',typed);
+    if(!dir || page!=='modules' || scope!==zephyrModules.scope() || !$('#filter'))return;
     query=dir;$('#filter').value=ZephyrPathDisplay.path(dir);previewSource('local',dir);
   },
   async add(entry){await rpc('add',entry);query='';notify(tr('已加入当前工程。','Added to project.'));},
@@ -92,6 +95,11 @@ function displayModuleState(data){
 async function moduleAction(action){
   const sep=action.indexOf(':'),kind=sep<0?action:action.slice(0,sep),value=sep<0?'':action.slice(sep+1);
   if(kind==='modulepath')return zephyrModules.folder(true);
+  if(kind==='moduleRecord' && live?.moduleBuild?.file){
+    const index=live.files.indexOf(live.moduleBuild.file);
+    if(index>=0)return send('file',index);
+    return;
+  }
   if(kind==='nativefolder')return send('folder');
   if(kind==='context')return modePicker();
   if(kind==='contextchoose'||kind==='method'){$('#dialog').close();return send('method',value);}

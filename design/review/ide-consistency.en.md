@@ -27,6 +27,8 @@ The review started with 0.5.56 and covered first use, an existing project, readi
 
 ## Tool verification
 
+The final package passed 12 mouse-driven scenarios in an isolated VS Code installation, covering an empty window, target selection, navigation, recovery and studio searches. Starting without a board or cache, the reviewer opened the picker, applied `native_sim/native/64` and checked both the sidebar and the build page. All 595 JavaScript tests passed. Of the Python tests, 29 passed and two requiring POSIX directory locking or Linux file permissions were skipped on Windows.
+
 - Configured Zephyr's Sysbuild sample for `nrf5340dk/nrf5340/cpuapp` with west, CMake and the ARM SDK. Read the two images from the generated `domains.yaml`. Ran verbose Ninja dry runs through both front ends for both interactive Kconfig targets, then checked the generated scripts and the main image's configuration path. Interactive Kconfig writes the build configuration by default. Persistent application settings belong in configuration fragments. [Zephyr interactive Kconfig interfaces](https://docs.zephyrproject.org/latest/build/kconfig/menuconfig.html)
 - Checked build directory, image, runner and execution prerequisites separately. Devicetree overlays are inputs and the generated `zephyr.dts` contains the merged tree. This review did not flash a physical device or edit and save configuration through the terminal or Tk interfaces. [Zephyr builds and runners](https://docs.zephyrproject.org/latest/develop/west/build-flash-debug.html) · [Devicetree inputs and outputs](https://docs.zephyrproject.org/latest/build/dts/howtos.html)
 

@@ -27,6 +27,8 @@
 
 ## Zephyr 适配的验证范围
 
+最终安装包在独立 VS Code 中通过了 12 个鼠标操作场景，覆盖空窗口、工程目标、页面导航、修复入口和工作室搜索。选板复测从无板且无缓存开始，直接打开选择器并应用 `native_sim/native/64`，确认侧栏和构建页同时更新。JavaScript 全量回归 595 项通过。Python 29 项通过，要求 POSIX 目录锁或 Linux 文件权限的 2 项在 Windows 跳过。
+
 - 实际使用 west、CMake、ARM SDK 为 `nrf5340dk/nrf5340/cpuapp` 配置了 Zephyr 的 Sysbuild 示例。从生成的 `domains.yaml` 读取两个镜像，再用 west 和 CMake 分别对两个交互式 Kconfig 目标运行 Ninja 命令预演，并核对生成的脚本和主镜像配置路径。原生菜单默认修改构建目录下的配置；应用的持久设置保存在配置片段中。[Zephyr Kconfig 交互工具](https://docs.zephyrproject.org/latest/build/kconfig/menuconfig.html)
 - 构建和烧写分别核对构建目录、镜像、运行器与触发条件。设备树覆盖是输入；配置后的 `zephyr.dts` 是合并结果。本轮没有向物理设备烧写固件，也没有在终端或 Tk 窗口中修改并保存 Kconfig。[Zephyr 构建与运行器](https://docs.zephyrproject.org/latest/develop/west/build-flash-debug.html) · [设备树输入与生成结果](https://docs.zephyrproject.org/latest/build/dts/howtos.html)
 

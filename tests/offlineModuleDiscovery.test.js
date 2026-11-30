@@ -141,13 +141,36 @@ test('generated image metadata exposes application-owned modules even when nobod
   await write(image,'zephyr_modules.txt','"private":"'+external.split(path.sep).join('/')+'":""\n');
   s.target.buildDir=uri(image);s.target.generated=true;s.setup.cacheStatus='current';
   const catalog=host.moduleCatalog;
+  const record=()=>catalog.moduleBuildRecord(s);
+  assert.equal((await record()).file,path.join(image,'zephyr_modules.txt'));
   assert.deepEqual(await catalog.resolvedModules(s),[{name:'private',path:external,evidence:'zephyr_modules.txt'}]);
   const row=(await catalog.rows(state,s,'CMake')).find(r=>r[0]==='private');
   assert.equal(row[4],false);assert.equal(row[6].configured,true);
   await write(image,'Kconfig/Kconfig.modules','# No west and no Zephyr modules\n');
   assert.deepEqual(await catalog.resolvedModules(s),[]);
+  assert.deepEqual(await record(),{status:'recorded',file:path.join(image,'Kconfig','Kconfig.modules'),modules:[]});
   s.setup.cacheStatus='conflict';
   assert.deepEqual(await catalog.resolvedModules(s),[]);
+  assert.deepEqual(await record(),{status:'unconfigured',modules:[]});
+});
+
+test('module evidence follows the configured directory across manifest aliases and same-name checkouts',async t=>{
+  const {root,driver,s,state}=await workspace(t);
+  s.manifest.root=uri(root);
+  s.manifest.projects=[{name:'sdk-hal',path:path.relative(root,driver)},{name:'driver',path:'modules/other-driver'}];
+  s.target.generated=true;s.setup.cacheStatus='current';
+  const catalog=host.moduleCatalog;
+  assert.deepEqual(await catalog.moduleBuildRecord(s),{status:'missing',modules:[]});
+  await write(s.build.fsPath,'zephyr_modules.txt','"driver":"'+driver+'":""\nunsupported record\n');
+  const record=await catalog.moduleBuildRecord(s);
+  assert.equal(record.status,'partial');
+  assert.deepEqual(record.modules.map(m=>[m.name,m.path]),[['driver',driver]]);
+  const rows=await catalog.rows(state,s,'west',record.modules);
+  assert.equal(rows.find(r=>r[0]==='sdk-hal')[6].configuredName,'driver');
+  assert.equal(rows.find(r=>r[0]==='driver')[6].configured,false);
+  assert.equal(rows.some(row=>row[4]),false);
+  await write(s.build.fsPath,'zephyr_modules.txt','');
+  assert.equal((await catalog.moduleBuildRecord(s)).status,'recorded');
 });
 
 test('project file includes preserve a primary list without disabling unrelated offline selections',async t=>{

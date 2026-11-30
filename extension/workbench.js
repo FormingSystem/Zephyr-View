@@ -185,7 +185,9 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       selectedModules = record.selected;
       graphProjects = modules.entries(s,record);
     }
-    const moduleRows = page==='modules' && s.folder ? await modules.rows(context,s,method(s)) : undefined;
+    const moduleBuild = page==='modules' && s.folder ? await modules.moduleBuildRecord(s) : undefined;
+    const moduleRows = moduleBuild ? await modules.rows(context,s,method(s),moduleBuild.modules) : undefined;
+    if (moduleBuild?.file) s.files=[Uri.file(moduleBuild.file)];
     const variants=page==='workspace'?await environmentConfig.variants(s):[];
     if (version !== generation || !panel) return;
     snapshot = s;
@@ -222,7 +224,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       environmentRegistration:registrationScopes().length > 0 && registrationCandidates(variables).length > 0,
       environmentCacheStatus:s.setup.cacheStatus,overrides:Object.keys(s.saved),inputs:s.inputs||[],symbols,selectedModules,includedInputs:s.setup.includedFragments||[],
       root:s.manifest.root?.fsPath, manifest:s.manifest.uri?.fsPath, invalid:s.manifest.invalid, manifestScope:s.manifest.scope,
-      variants,moduleScope:s.folder?modules.scope(s,method(s)):null,moduleRows,projects:graphProjects||s.manifest.projects, files:s.files.map(f=>f.fsPath), trusted:vscode.workspace.isTrusted});
+      variants,moduleScope:s.folder?modules.scope(s,method(s)):null,moduleRows,moduleBuild,projects:graphProjects||s.manifest.projects, files:s.files.map(f=>f.fsPath), trusted:vscode.workspace.isTrusted});
     if (delivered && version===generation) boardPickerFolder = undefined;
     if (delivered && readinessRequest === requestedReadiness) requestedReadiness = undefined;
     if (delivered && transfer) configurationWindow.delivered(transfer);
@@ -438,6 +440,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     }
     if (m.action==='file' && Number.isInteger(m.id) && s.files[m.id]) {
       const file=s.files[m.id];
+      if (page==='modules') return openBuildReference(file);
       if(file.path.endsWith('/zephyr/zephyr.elf'))return vscode.commands.executeCommand('revealInExplorer',file);
       const image=s.target.buildDir || s.build;
       const generated=['.config','zephyr.dts'].some(name=>Uri.joinPath(image,'zephyr',name).toString()===file.toString());
@@ -734,6 +737,7 @@ function registerWorkbench(context, provider) {
     open, run:action => (editors.main || editors.configuration).run(action), execute,
     debug:(id,folder) => provider.launchWorkspace(id,folder),
     stopDebug:(id)=>provider.stop_debug(provider.folder(),id),
+    controlDebug:(action,token)=>threadHost.runtime.control(provider.folder(),action,token),
     async selectLaunch(id,folder) {
       const selected = await provider.select_launch(id,folder);
       if (!selected) return;
@@ -745,11 +749,15 @@ function registerWorkbench(context, provider) {
   const sidebar = create_ide_sidebar(vscode,context,{
     async read() {
       const model=await ide.read();
-      return {...model,destination:editors.sidebarDestination(tabs.activeTabGroup?.activeTab?.input)};
+      const folder=provider.folder();
+      const record=folder?.uri.toString()===model.folder && threadHost.runtime.current(folder);
+      const motion=record ? {name:record.session.name,token:record.token,phase:record.phase,stopping:Boolean(record.stopping)} : undefined;
+      return {...model,motion,destination:editors.sidebarDestination(tabs.activeTabGroup?.activeTab?.input)};
     },
     dispatch:commands,onVisible:() => provider.folder() && open('build')
   });
-  context.subscriptions.push(tabs.onDidChangeTabs(()=>sidebar.refresh()),tabs.onDidChangeTabGroups(()=>sidebar.refresh()));
+  context.subscriptions.push(tabs.onDidChangeTabs(()=>sidebar.refresh()),tabs.onDidChangeTabGroups(()=>sidebar.refresh()),
+    threadHost.runtime.onDidChange(()=>sidebar.refresh()));
   context.subscriptions.push(ide,sidebar,ide.onDidChange(() => sidebar.refresh()),
     vscode.commands.registerCommand('zephyrWorkbench.show',open),
     vscode.commands.registerCommand('zephyrWorkbench.build',() => Promise.resolve(commands('build','',provider.folder()?.uri.toString() || '')).catch(report)),

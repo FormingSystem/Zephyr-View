@@ -2,6 +2,15 @@
 
 [简体中文](README.md) | **English**
 
+## 0.5.58 project modules, configuration and debugging
+
+| Entry point | Finding | How to verify the change |
+|---|---|---|
+| Modules → Current build | Matching manifest projects by name could miss a module with a different declared name or directory | Inspect the current image's module names and paths, search by directory and open the generated record. Switch to an unconfigured project and check that the old record disappears |
+| Project configuration → Kconfig / Devicetree | Staged edits were difficult to locate for saving, and comments containing `status` could appear as editable properties | Open the diff for the edited fragment and confirm its destination before saving. Change a specific node, reconfigure and inspect `.config` or `zephyr.dts` |
+| Project configuration → Overwrite project input | Testing the installed extension exposed a false conflict when VS Code opened a `prj.conf` with mixed line endings | Save and edit the draft again with mixed LF and CRLF input. An external change to disk contents or line endings, or an unsaved editor change, must still preserve the draft and report a conflict |
+| Project console → Debug | The sidebar only offered termination during a session. An external GDB connection could report failure after a confirmed halt if the interrupt reply was lost | Step at a breakpoint, pause or stop a running target, then switch projects and check which controls are available. Verify halt and process termination with ARM QEMU and controlled GDB protocol tests |
+
 [0.5.57 IDE layout, navigation and Zephyr tool integration checklist](ide-consistency.en.md)
 
 Open **Programming Studio** in Zephyr View to connect threads, functions and signals, edit their behavior, and replay values from firmware. [Walkthrough and 1080p animation](../../extension/guides/visual-program.en.md)

@@ -4,6 +4,12 @@
 .module-context h1 {font-size: 1.3em; line-height: 1.3; margin: 0}
 .module-context > span {flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted)}
 .module-context button {flex: none}
+.module-views {margin-block-end: var(--wb-gap)}
+.module-views button[aria-pressed="true"] {color:var(--accent); background:var(--accent2); font-weight:650}
+.module-build-source, .module-built-row {padding:.45em var(--wb-space-inline); overflow-wrap:anywhere}
+.module-build-source {margin:0; color:var(--muted)}
+.module-built-row {display:grid; gap:.2em; border-block-start:1px solid var(--line)}
+.module-built-row code {white-space:normal; color:var(--muted)}
 [data-module-selected-toggle] {font: inherit; color: inherit; border: 0; background: transparent; padding: .1em 0; line-height: 1.35}
 [data-module-selected-toggle] > span {
   inline-size: .42em; block-size: .42em; margin: 0 .25em;

@@ -84,6 +84,24 @@ function exerciseModules() {
     check(document.querySelector('#dialog-title').textContent==='Build method' &&
       document.querySelector('[data-act="contextchoose:CMake"]').textContent.includes('Direct build'),'build method picker language and meaning');
     document.getElementById('dialog').close();
+    const record={status:'recorded',file:'/build/app/zephyr_modules.txt',modules:[{name:'actual_driver',path:'/linked/actual_driver'}]};
+    const built={...target,trusted:false,board:'board_a',defaultImage:'app',moduleBuild:record,files:[record.file],
+      moduleRows:[['west-alias','工作区清单','v1','版本不同',false,{kind:'workspace'},{configured:true,configuredName:'actual_driver'}]]};
+    displayModuleState(built);
+    check(list('available').textContent.includes('In current build · actual_driver') && list('available').textContent.includes('Differs from requirement'),'manifest checkout lost build identity or revision status');
+    click(document.querySelector('[data-module-view="built"]'));
+    check(list('built').textContent.includes('/linked/actual_driver') && !list('built').querySelector('input[type=checkbox]'),'generated membership must use actual path and be read-only');
+    check(document.querySelector('.module-build-source').textContent.includes('board_a · app · /build/app/zephyr_modules.txt'),'record target evidence missing');
+    click(document.querySelector('[data-act="moduleRecord"]'));
+    check(window.selectionRequests.at(-1).action==='file' && window.selectionRequests.at(-1).id===0,'record action targets generated file');
+    const search=document.getElementById('module-build-search');
+    search.focus();search.value='nothing-matches';search.dispatchEvent(new Event('input',{bubbles:true}));
+    displayModuleState(built);
+    check(list('built').textContent.includes('No matching configured modules') && document.activeElement.id==='module-build-search','refresh lost the configured-module search');
+    displayModuleState({...built,board:'board_b',moduleBuild:{status:'unconfigured',modules:[]},files:[]});
+    check(!document.querySelector('[data-act="moduleRecord"]') && !list('built') && document.getElementById('main').textContent.includes('Configure the current target first'),'old image evidence remained after target switch');
+    click(document.querySelector('[data-act="page:build"]'));
+    check(window.selectionRequests.at(-1).action==='page' && window.selectionRequests.at(-1).id==='build','missing output must open Build');
     const workspace={hostPrograms:['cmake','ninja','git','python','west'],environmentRows:[],overrides:[],variants:[],tools:{},projects:[]};
     const mount=changes=>{document.getElementById('main').innerHTML=setupViews.workspace({...workspace,...changes});};
     mount({});click(document.querySelector('[data-act="setup:folder"]'));

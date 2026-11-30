@@ -98,14 +98,15 @@ class ModuleListView {
   }
 }
 
-const moduleLists = {selected:new ModuleListView('selected'), available:new ModuleListView('available')};
+const moduleLists = {selected:new ModuleListView('selected'), available:new ModuleListView('available'), built:new ModuleListView('built')};
 
 /** Refreshes can move a checked module to the other list. Keep keyboard users at the same row in the original list. */
 function moduleControlFocus(container) {
   const control = document.activeElement;
   if (!control || !container?.contains(control)) return;
+  if (control.dataset.moduleView) return {view:control.dataset.moduleView};
   if (control.matches('[data-module-selected-toggle]')) return {toggle:true};
-  if (control.id === 'filter') return {filter:true, start:control.selectionStart, end:control.selectionEnd};
+  if (['filter','module-build-search'].includes(control.id)) return {filter:control.id, start:control.selectionStart, end:control.selectionEnd};
   const list = control.closest('[data-module-list]');
   if (!list) return;
   const inputs = [...list.querySelectorAll('[data-select]')];
@@ -116,9 +117,10 @@ function moduleControlFocus(container) {
 
 function restoreModuleFocus(focus) {
   if (!focus) return;
+  if (focus.view) return document.querySelector('[data-module-view="'+focus.view+'"]')?.focus({preventScroll:true});
   if (focus.toggle) return document.querySelector('[data-module-selected-toggle]')?.focus({preventScroll:true});
   if (focus.filter) {
-    const input = document.getElementById('filter');
+    const input = document.getElementById(focus.filter);
     input?.focus({preventScroll:true});
     input?.setSelectionRange(focus.start,focus.end);
     return;

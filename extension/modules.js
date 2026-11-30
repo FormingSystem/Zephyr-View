@@ -5,7 +5,7 @@ const vscode=require('vscode');
 const yaml=require('js-yaml');
 const {execFile}=require('node:child_process');
 const {sameCheckout}=require('./checkout');
-const {hasCurrentBuild,readText}=require('./target');
+const {hasCurrentBuild,hasFile,readText}=require('./target');
 const exec=require('node:util').promisify(execFile);
 const sha=value=>/^[0-9a-f]{40}$/i.test(value||'');
 function repositoryURL(url) {
@@ -82,21 +82,27 @@ function entries(s,record){
 }
 
 /** This is Zephyr's module list for a generated image, including modules supplied by the application itself. */
-async function resolvedModules(s){
-  if(!s.setup || !hasCurrentBuild(s))return [];
-  const build=s.target.buildDir||s.build;
-  if(!build)return [];
+async function moduleBuildRecord(s){
+  const build=s.target?.buildDir||s.build;
+  if(!s.setup || !hasCurrentBuild(s) || !build)return {status:'unconfigured',modules:[]};
   const kconfig=s.target.cache?.get('KCONFIG_BINARY_DIR') || path.join(build.fsPath,'Kconfig');
-  const [contents,moduleKconfig]=await Promise.all([readText(vscode.Uri.joinPath(build,'zephyr_modules.txt')),
-    readText(vscode.Uri.file(path.resolve(build.fsPath,kconfig,'Kconfig.modules')))]);
+  const manifest=vscode.Uri.joinPath(build,'zephyr_modules.txt');
+  const kconfigFile=vscode.Uri.file(path.resolve(build.fsPath,kconfig,'Kconfig.modules'));
+  const [contents,moduleKconfig]=await Promise.all([readText(manifest),readText(kconfigFile)]);
   // In this branch Zephyr rewrites Kconfig.modules but can leave an older zephyr_modules.txt behind.
-  if(moduleKconfig.trim()==='# No west and no Zephyr modules')return [];
+  if(moduleKconfig.trim()==='# No west and no Zephyr modules')return {status:'recorded',file:kconfigFile.fsPath,modules:[]};
+  if(!contents && !await hasFile(manifest))return {status:'missing',modules:[]};
   const modules=[];
-  for(const line of contents.split(/\r?\n/)){
+  let incomplete=false;
+  for(const line of contents.split(/\r?\n/).filter(line=>line.trim())){
     const match=/^"([^"]+)":"([^"]+)":"[^"]*"$/.exec(line);
     if(match)modules.push({name:match[1],path:path.resolve(s.target.zephyrBase||s.environment?.ZEPHYR_BASE||build.fsPath,match[2]),evidence:'zephyr_modules.txt'});
+    else incomplete=true;
   }
-  return modules;
+  return {status:incomplete?'partial':'recorded',file:manifest.fsPath,modules};
+}
+async function resolvedModules(s){
+  return (await moduleBuildRecord(s)).modules;
 }
 function managedDirectory(root,relative){
   if(typeof relative!=='string'||!relative||path.isAbsolute(relative)||relative.split(/[\\/]/).some(v=>v==='..'||v.startsWith('.')))throw Error('检出目录必须在当前工程内。');
@@ -143,17 +149,25 @@ async function checkout(s,entry,cache){
     return revisionStatus(head,required,exists);
   }catch{return {status:'待本机验证'};}
 }
-async function rows(context,s,method){
+async function checkoutKey(dir){
+  const actual=await fs.realpath(dir).catch(error=>{
+    if(['ENOENT','ENOTDIR'].includes(error.code))return path.resolve(dir);
+    throw error;
+  });
+  return process.platform==='win32'?actual.toLowerCase():actual;
+}
+async function rows(context,s,method,configured){
   if(!s.folder)return [];
-  const configured=await resolvedModules(s);
-  const byName=new Map(configured.map(module=>[module.name,module]));
+  configured??=await resolvedModules(s);
+  const byDirectory=new Map(await Promise.all(configured.map(async module=>[await checkoutKey(module.path),module])));
   const cache=statusCache;
   const record=selectedState(context,s,method),selected=new Set(record.selected);
   const all=entries({...s,localModules:[...(s.localModules||[]),...configured]},record),result=[];
   for(let i=0;i<all.length;i+=6)result.push(...await Promise.all(all.slice(i,i+6).map(async entry=>{
     const state=await checkout(s,entry,cache);
-    const applied=byName.get(entry.name);
-    state.configured=Boolean(applied && await sameCheckout(applied.path,path.resolve(rootOf(s),entry.path||entry.name)));
+    const applied=byDirectory.size && byDirectory.get(await checkoutKey(path.resolve(rootOf(s),entry.path||entry.name)));
+    state.configured=Boolean(applied);
+    if(applied)state.configuredName=applied.name;
     return [entry.name,({workspace:'工作区清单',local:'本地模块',official:'Zephyr 官方仓库',git:'个人仓库'})[entry.kind],
       entry.revision||'本地检出',state.status,selected.has(entry.name),entry,state];
   })));
@@ -253,4 +267,4 @@ async function operate(context,s,method,request){
   }else throw Error('未知模块操作。');
   await context.workspaceState.update(scope(s,method),record);
 }
-module.exports={rows,clearStatusCache,operate,selectedState,entries,rootOf,scope,localModule,resolvedModules};
+module.exports={rows,clearStatusCache,operate,selectedState,entries,rootOf,scope,localModule,resolvedModules,moduleBuildRecord};
