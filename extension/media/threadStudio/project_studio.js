@@ -65,7 +65,16 @@
       this.path_request=undefined;
       if (message.ok) {
         this.close();this.files.search.value='';this.go.disabled=true;
-        if (scope==='project' && file) panorama.focus_file(file.uri,cursor?.uri===file.uri?cursor.line:1,0,true);
+        if (scope==='project' && file) {
+          const line=cursor?.uri===file.uri?cursor.line:1;
+          if (overview.inline) {
+            const symbols=overview.model.functions.filter(fn=>fn.uri===file.uri);
+            const fn=symbols.find(fn=>fn.line<=line && line<=fn.end) || symbols[0];
+            if (fn) {open_path(fn);return;}
+            open_relations();
+          }
+          panorama.focus_file(file.uri,line,0,true);
+        }
       }
       else if (!message.cancelled) this.error.textContent=message.message || t('无法打开此路径。','Could not open this path.');
     }
@@ -115,13 +124,13 @@
   const notice=el('p','project-feedback');notice.setAttribute('role','status');
   const send_flow=(op,fields)=>send('projectFlow',{op,...fields});
   function track(key) {
-    if (scope==='function') overview.bookmark();
-    if (scope==='project' && panorama.data) panorama.bookmark();
+    if (scope==='function' || overview.inline) overview.bookmark();
+    else if (scope==='project' && panorama.data) panorama.bookmark();
     if (scope==='concurrency' && concurrency.selected) concurrency.bookmark();
     select('object');trace.choose(key);
   }
   const overview=ZephyrProjectFlow.mount({t,send:send_flow,history:navigation,activate:()=>select('function'),onTrack:track,
-    onChoose:fn=>panorama.focus_file(fn.uri,fn.line,fn.column,true,scope==='project')});
+    onChoose:fn=>{if (!overview.inline) panorama.focus_file(fn.uri,fn.line,fn.column,true,scope==='project');}});
   function show_function(fn,mode) {
     navigation.withoutVisit(()=>{
       select('function');overview.choose(fn.id,false);
@@ -130,15 +139,37 @@
     });
     overview.bookmark();
   }
-  const panorama=ZephyrProjectPanorama.mount({t,history:navigation,activate:()=>select('project'),onTrack:track,
+  const panorama=ZephyrProjectPanorama.mount({t,history:navigation,activate:()=>open_relations(false),onTrack:track,
     reveal:row=>overview.reveal(row),lookup:row=>send_flow('definition',{id:row.id,revision:overview.model.revision}),details:(fn,mode)=>{
-    panorama.select(fn.id);show_function(fn,mode);
+    panorama.select(fn.id);
+    if (mode==='flow' && pathsAvailable) open_path(fn);
+    else show_function(fn,mode);
   }});
-  overview.root.append(panorama.root);
+  const relationButton=button(t('关系总览','Relationships'),()=>open_relations());
+  const pathButton=button(t('函数执行路径','Execution path'),()=>{
+    const selected=panorama.data?.nodes.get(panorama.selected);
+    open_path(selected?.kind==='fn'?selected.row:overview.by_id.get(overview.selected));
+  });
+  const levels=el('nav','function-modes pan-levels',relationButton,pathButton);
+  levels.setAttribute('aria-label',t('应用视图','Application view'));levels.hidden=true;
+  const pathHost=el('div','pan-path'),design=el('section','project-design',panorama.scopes,levels,panorama.root,pathHost);
+  overview.root.append(design);
+  let pathsAvailable=false,showPath=false,preferredLevel,application;
+  panorama.scopeChanged=reset=>{
+    if (reset) {preferredLevel=undefined;showPath=false;}
+    update_levels();
+  };
+  panorama.bookmarkLevel=()=>{if (overview.inline) overview.bookmark();else panorama.bookmark();};
+  overview.activatePath=fn=>{
+    if (panorama.model?.status!=='ready') return false;
+    panorama.set_scope('application',false);
+    if (!pathsAvailable) return false;
+    open_path(fn,false);return true;
+  };
   const concurrency=ZephyrProjectConcurrency.mount({t,send:send_flow,history:navigation,activate:()=>select('concurrency'),onTrack:track,onReport:()=>studio_action('analysis')});
   const trace=ZephyrProjectObjectTrace.mount({t,send:send_flow,history:navigation,activate:()=>select('object'),
     reveal:row=>overview.reveal(row),showFunction:show_function,
-    showPanorama:item=>{select('project');panorama.focus_object(item);},
+    showPanorama:item=>{open_relations(false);panorama.focus_object(item);},
     showConcurrency:item=>{select('concurrency');concurrency.focus_object(item);}});
   const panorama_tab=button(t('工程全景','Project panorama'),()=>select('project'));
   const graph_tab=button(t('函数调用图','Call graph'),()=>select('function'));
@@ -175,13 +206,52 @@
   root.replaceChildren(header,analysis_status,picker.root,current_file,tabs,notice,definitions,overview.root,trace.root,concurrency.root,file_pane);
   select(host.getState()?.scope || 'project');set_file({});
 
+  function render_level() {
+    const inline=scope==='project' && showPath && pathsAvailable;
+    pathHost.hidden=!inline;panorama.root.hidden=inline || scope!=='project';
+    levels.hidden=!pathsAvailable;
+    relationButton.setAttribute('aria-pressed',String(!inline));
+    pathButton.setAttribute('aria-pressed',String(inline));
+    overview.present_path(inline?pathHost:undefined);
+  }
+  function update_levels() {
+    const model=panorama.model;
+    const changed=model?.applicationUri!==application;
+    if (changed) {preferredLevel=undefined;application=model?.applicationUri;}
+    pathsAvailable=Boolean(panorama.appGraph && panorama.scope==='application' && !panorama.scopes.hidden && panorama.main!==undefined);
+    const roots=pathsAvailable?[...panorama.appGraph.nodes.values()].filter(n=>{
+      const file=n.file.document;
+      const owned=file?.applicationRoot ?? file?.application ?? (application && file?.uri.startsWith(application+'/'));
+      return owned && ['fn','task','irq'].includes(n.kind);
+    }):[];
+    const single=roots.length===1 && roots[0].kind==='fn';
+    const opening=changed || !showPath;
+    showPath=pathsAvailable && (preferredLevel==='path' || preferredLevel===undefined && single);
+    if (showPath && opening && !preferredLevel && single) overview.choose(roots[0].key);
+    else if (showPath && !panorama.catalog.nodes.has(overview.selected)) overview.choose(panorama.main);
+    render_level();
+  }
+  function open_path(fn,remember=true) {
+    if (!pathsAvailable || !fn) return;
+    if (remember && scope==='project') panorama.bookmarkLevel();
+    preferredLevel='path';showPath=true;
+    if (overview.selected!==fn.id) overview.choose(fn.id);
+    select('project');
+    if (remember) overview.bookmark();
+  }
+  function open_relations(remember=true) {
+    if (remember && overview.inline) overview.bookmark();
+    preferredLevel='relations';showPath=false;select('project');
+    if (remember && panorama.data) panorama.bookmark();
+  }
   function select(next) {
     scope=['concurrency','file','function','object'].includes(next)?next:'project';
     overview.root.hidden=scope!=='project' && scope!=='function';
-    for (const [id,tab,pane] of [['project',panorama_tab,panorama.root],['function',graph_tab,overview.graph.root],['object',object_tab,trace.root],['concurrency',concurrency_tab,concurrency.root],['file',file_tab,file_pane]]) {
+    for (const [id,tab,pane] of [['project',panorama_tab,design],['function',graph_tab,overview.graph.root],['object',object_tab,trace.root],['concurrency',concurrency_tab,concurrency.root],['file',file_tab,file_pane]]) {
       tab.setAttribute('aria-pressed',String(scope===id));pane.hidden=scope!==id;
     }
-    if (scope==='project' && panorama.needsCenter && panorama.selected!==undefined) panorama.center(panorama.selected);
+    render_level();
+    if (scope==='project' && !overview.inline && panorama.needsCenter && panorama.selected!==undefined) panorama.center(panorama.selected);
     if (scope==='object') trace.show();
     host.setState({...host.getState(),scope});
   }
@@ -240,7 +310,7 @@
   function set_file(message) {
     const next=message.source;
     if (file?.uri!==next?.uri || file?.current!==next?.current) definitions.replaceChildren();
-    if (next && file?.uri!==next.uri) panorama.focus_file(next.uri,1);
+    if (next && file?.uri!==next.uri && !overview.inline) panorama.focus_file(next.uri,1);
     file=next;
     if (typeof message.trusted==='boolean') trust(message.trusted);
     open_file.disabled=!file;back.hidden=!message.canReturn;
@@ -273,7 +343,7 @@
         analysis_status.textContent='';
         overview.status.hidden=false;
       }
-      overview.update(message);concurrency.update(message);panorama.update(message);trace.update(message);
+      overview.update(message);concurrency.update(message);panorama.update(message);update_levels();trace.update(message);
       break;
     case 'trackAtLocation': select('object');trace.at_location(message);break;
     case 'projectObjectRename': trace.result(message);break;
@@ -284,7 +354,8 @@
     case 'projectHierarchy': relations.receive_hierarchy(message);break;
     case 'projectDefinitions': show_definitions(message);break;
     case 'projectLocation':
-      cursor=message;overview.focus_file(message.uri,message.line,message.column);panorama.focus_file(message.uri,message.line,message.column);
+      cursor=message;overview.focus_file(message.uri,message.line,message.column);
+      if (!overview.inline) panorama.focus_file(message.uri,message.line,message.column);
       concurrency.focus_file?.(message.uri,message.line,message.column);follow_outline();
       if (file && scope==='file') relations.follow_line(message.line,message.uri,file.uri,message.column);
       break;

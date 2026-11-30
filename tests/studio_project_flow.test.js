@@ -518,6 +518,81 @@ test('a statement drills down across files and one Alt+Left restores that exact 
     }});
 });
 
+test('the application panorama opens and navigates the indexed function path in place',browser_required,async t=>{
+  const {function_flow}=require('../extension/source_control_flow');
+  const app=file('main.c',['int main(int value) {','  if (value) {','    emit(1);','  } else {','    emit(2);','  }','  while (1);','}']);
+  const lib=file('library.c',['void emit(int n) { return; }']);
+  app.applicationRoot=true;lib.applicationRoot=false;
+  const {locations,...flow}=build_project_flow([app,lib]);
+  const graphs=Object.fromEntries(flow.functions.map(fn=>{
+    const {file,row}=locations.get(fn.id);return [fn.id,function_flow(file.text,row)];
+  }));
+  const model={...flow,type:'projectFlow',status:'ready',mode:'database',revision:1,scanned:2,applicationUri:'vscode-remote://workspace/work/app'};
+  await exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama','project_function_graph',
+    'project_flow','project_concurrency','project_object_trace','project_studio'],
+    styles:['project_studio','project_flow','project_panorama','project_diagram'],
+    body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
+    input:{model,graphs},exercise:({model,graphs})=>{
+      const check=(ok,label)=>{if (!ok) throw Error(label);};
+      const receive=data=>window.dispatchEvent(new MessageEvent('message',{data}));
+      const latest=()=>messages.filter(m=>m.op==='controlFlow').at(-1);
+      const deliver=req=>receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+      const alt=key=>window.dispatchEvent(new KeyboardEvent('keydown',{key,altKey:true,bubbles:true}));
+      const q=s=>document.querySelector(s);
+      const button=(root,text)=>[...root.querySelectorAll('button')].find(b=>b.textContent===text);
+      const level=text=>button(q('.pan-levels'),text);
+      const canvas=()=>q('.pan-path .pan-viewport'),nodes=()=>[...canvas().querySelectorAll('.pan-node')];
+      const selected=()=>canvas().querySelector('[aria-pressed="true"].pan-node')?.textContent;
+      const main=model.functions.find(f=>f.name==='main'),emit=model.functions.find(f=>f.name==='emit');
+      receive(model);const first=latest();
+      check(first?.id===main.id && level('Execution path').getAttribute('aria-pressed')==='true','single application function opens its flow, including when it calls library sources');
+      deliver(first);check(canvas().checkVisibility() && nodes().some(n=>n.textContent.includes('if (value)')) &&
+        nodes().some(n=>n.textContent.includes('while (1)')),'the project tab displays the actual control graph');
+      const native=line=>receive({type:'projectLocation',uri:main.uri,line,column:4});
+      native(7);
+      const falseEdge=()=>[...canvas().querySelectorAll('.diagram-edge')].find(n=>n.querySelector('text')?.textContent==='No');
+      falseEdge().dispatchEvent(new Event('diagram-pick'));
+      receive({...model,revision:11});native(7);deliver(latest());
+      check(falseEdge().getAttribute('aria-pressed')==='true' && q('.pan-path .pan-selection').textContent.includes('emit(2)'),
+        're-index and a replayed editor cursor preserve the selected false edge');
+      receive({...model,revision:12});native(3);deliver(latest());
+      check(selected()?.includes('emit(1)') && falseEdge().getAttribute('aria-pressed')==='false',
+        'a new native cursor movement during parsing still takes precedence');
+      const site=nodes().find(n=>n.textContent.includes('emit(2)'));check(site,'second occurrence displayed');site.click();
+      const callStep=selected(),actions=q('.pan-path .pan-selection');
+      button(actions,'Open source').click();const jump=messages.at(-1);
+      check(jump.op==='flowLocation' && jump.id===main.id && graphs[main.id].nodes[jump.step].line===5,'opens second call on its own line');
+      [...actions.querySelectorAll('button')].find(b=>b.textContent.startsWith('Enter callee')).click();
+      const second=latest();check(second.id===emit.id,'drill into the library function in place');deliver(second);
+      check(q('.project-views button').getAttribute('aria-pressed')==='true' && canvas().checkVisibility(),'drill stays on project tab');
+      alt('ArrowLeft');check(selected()===callStep,'back restores exact caller statement inside project');
+      alt('ArrowRight');check(q('.pan-path .pan-caption').textContent==='emit','forward restores callee in project');
+      const scopes=q('.project-design .pan-scope');
+      button(scopes,'Full build').click();check(level('Execution path').parentElement.hidden,'full build keeps its project-wide panorama');
+      alt('ArrowLeft');check(canvas()?.checkVisibility() && q('.pan-path .pan-caption').textContent==='emit','back from the full build restores the open application path');
+      const calls=messages.filter(m=>m.op==='controlFlow').length;
+      level('Relationships').click();
+      const relation=q('.project-design > .project-panorama'),relationNode=relation.querySelector('.pan-node.fn');
+      check(relationNode?.checkVisibility(),'relations available from single-function design');relationNode.click();
+      const previous=relationNode.getAttribute('aria-label');level('Execution path').click();
+      check(canvas().checkVisibility() && messages.filter(m=>m.op==='controlFlow').length===calls,'switching back uses shared CFG cache');
+      level('Relationships').click();check(relation.querySelector('.pan-node[aria-pressed="true"]')?.getAttribute('aria-label')===previous,'same relation selection');
+      const multi={...model,revision:2,applicationUri:model.applicationUri+'/other',files:model.files.map(f=>({...f,applicationRoot:true}))};
+      receive(multi);check(level('Relationships').getAttribute('aria-pressed')==='true' && relation.checkVisibility() &&
+        messages.filter(m=>m.op==='controlFlow').length===calls,'multi-function app stays at relationships until a path is opened');
+      level('Execution path').click();const fresh=latest();check(fresh.revision===2,'new revision invalidates the old path');
+      deliver(first);check(!canvas().querySelector('.pan-node'),'late prior-revision response cannot replace current path');
+      deliver(fresh);check(nodes().length>1,'the current reply draws the path');
+      receive({...multi,revision:3});const pending=latest();
+      receive({...pending,type:'projectControlFlow',graph:{issue:'conditional'}});
+      check(q('.pan-path .pan-caption').textContent.includes('preprocessor'),'unresolved compile conditions are explained');
+      button(q('.pan-path'),'Open function source').click();
+      check(messages.at(-1).op==='reveal' && messages.at(-1).id===pending.id,'source remains available for a function without a reliable CFG');
+      level('Relationships').click();check(relation.checkVisibility(),'relation evidence remains available after a failed CFG');
+    }});
+});
+
 test('complete signatures and long calls with the same prefix navigate to distinct relocated lines',async t=>{
   const {flow,docs,messages,opened}=host_fixture();t.after(()=>flow.dispose());
   const long='"'+'a'.repeat(320)+'"';

@@ -55,7 +55,7 @@ globalThis.ZephyrProjectFlow=(()=>{
     step_actions(row) {
       const fn=this.by_id.get(this.selected);
       if (fn?.id!==row.id || !Number.isInteger(row.endColumn)) return [];
-      const sites=fn.calls.filter(s=>contains(row,s) && !row.excludedCallRanges?.some(range=>contains(range,s)));
+      const sites=row.sites || [];
       const actions=sites.map(site=>{
         const suffix=' · '+site.name+' · L'+site.line+':'+(site.column+1);
         const target=site.direction==='call' && site.targets?.length===1 && this.by_id.get(site.targets[0]);
@@ -90,19 +90,31 @@ globalThis.ZephyrProjectFlow=(()=>{
     bookmark_step(key,restore) {
       const fn=this.by_id.get(this.selected);
       if (!fn || this.restoringStep) return;
-      const owner=this.key(fn);
-      this.navigation.visit(key,()=>{
+      const owner=this.key(fn),inline=this.inline;
+      this.navigation.visit(JSON.stringify([inline?'application-path':'function-path',key]),()=>{
         const target=this.by_key.get(owner);
         if (!target) return false;
-        this.activate?.();this.choose(target.id);this.set_mode('flow');
+        if (inline) {
+          if (this.activatePath?.(target)===false) return false;
+        } else {
+          this.activate?.();this.choose(target.id);this.set_mode('flow');
+        }
         if (this.control.data) return restore();
         this.pendingStep={request:this.control_request,restore};
       });
     }
     show_mode() {
-      this.calls.hidden=this.mode!=='calls';this.control.root.hidden=this.mode!=='flow';
+      this.calls.hidden=this.mode!=='calls';this.control.root.hidden=!this.inline && this.mode!=='flow';
       this.callsTab.setAttribute('aria-pressed',String(!this.calls.hidden));
       this.flowTab.setAttribute('aria-pressed',String(!this.control.root.hidden));
+    }
+    /** The application and function tabs share a single control-flow request, cache and canvas. */
+    present_path(host) {
+      this.inline=!!host;
+      const parent=host || this.graph.root;
+      if (this.control.root.parentNode!==parent) parent.append(this.control.root);
+      this.show_mode();
+      if (host) this.request_control();
     }
     set_mode(mode) {
       if (!['calls','flow'].includes(mode) || this.mode===mode) return;
@@ -111,18 +123,24 @@ globalThis.ZephyrProjectFlow=(()=>{
       this.bookmark();
     }
     request_control() {
-      if (this.mode!=='flow') return;
+      if (!this.inline && this.mode!=='flow') return;
       if (!this.by_id.has(this.selected)) {
         this.control_request=undefined;this.control.clear(this.t('未识别到函数。','No indexed functions.'));return;
       }
       const {revision}=this.model,id=this.selected;
       if (this.control_request?.revision===revision && this.control_request.id===id) return;
       this.pendingStep=undefined;this.control_request={revision,id,request:++this.request};
+      this.focusAtRequest=this.focus;
       if (this.charts.has(id)) {
-        this.control.control(this.charts.get(id),this.by_id.get(id));return;
+        this.draw_control(this.charts.get(id),this.by_id.get(id));return;
       }
       this.control.clear(this.t('正在解析函数流程…','Reading control flow…'));
       this.send('controlFlow',this.control_request);
+    }
+    draw_control(graph,fn) {
+      const restored=this.control.control(graph,fn,this.inline);
+      if (!graph?.nodes) this.control.info.append(button(this.t('打开函数源码','Open function source'),()=>this.reveal(fn)));
+      return restored;
     }
     receive_control(message) {
       const current=this.control_request;
@@ -130,16 +148,24 @@ globalThis.ZephyrProjectFlow=(()=>{
       const fn=this.by_id.get(message.id);
       if (!fn) return;
       this.charts.set(fn.id,message.graph);
-      this.control.control(message.graph,fn);
+      const restored=this.draw_control(message.graph,fn);
       if (this.pendingStep?.request===current && this.control.data) {
         this.restoringStep=true;
         try {this.pendingStep.restore();} finally {this.restoringStep=false;this.pendingStep=undefined;}
-      } else this.follow_statement();
+      } else if (!restored || this.focus!==this.focusAtRequest) this.follow_statement();
     }
     bookmark() {
       const fn=this.by_id.get(this.selected);
-      if (!fn || this.graph.root.hidden || this.root.hidden) return;
-      if (this.mode==='flow' && this.control.data) {this.control.bookmark();return;}
+      if (!fn || !this.inline && this.graph.root.hidden || this.root.hidden) return;
+      if ((this.inline || this.mode==='flow') && this.control.data) {this.control.bookmark();return;}
+      if (this.inline) {
+        const owner=this.key(fn);
+        this.navigation.visit(JSON.stringify(['application-path',owner]),()=>{
+          const target=this.by_key.get(owner);
+          return target?this.activatePath?.(target):false;
+        });
+        return;
+      }
       const key=this.key(fn),mode=this.mode,direction=this.graph.direction,selection=this.graph.selection;
       this.navigation.visit(JSON.stringify(['function',key,mode,direction,selection]),()=>{
         const target=this.by_key.get(key);
@@ -174,12 +200,14 @@ globalThis.ZephyrProjectFlow=(()=>{
     }
 
     focus_file(uri,line,column) {
-      this.focus={uri,line,column};
+      const moved=!this.focus || this.focus.uri!==uri || this.focus.line!==line || this.focus.column!==column;
+      if (moved) this.focus={uri,line,column};
       if (!this.model) return;
-      if (this.mode==='flow' && !this.graph.root.hidden && !this.root.hidden) {
+      if (this.inline || this.mode==='flow' && !this.graph.root.hidden && !this.root.hidden) {
         const match=this.model.functions.find(fn=>fn.uri===uri && fn.line<=line && line<=fn.end);
         if (match && match.id!==this.selected) this.choose(match.id);
-        this.follow_statement();return;
+        if (moved) this.follow_statement();
+        return;
       }
       const visible=this.graph.site_at(uri,line,column);
       if (visible) {this.graph.follow(visible);return;}
@@ -193,7 +221,7 @@ globalThis.ZephyrProjectFlow=(()=>{
       this.graph.follow(undefined);
     }
     follow_statement() {
-      if (!this.control.data || !this.focus || this.mode!=='flow') return;
+      if (!this.control.data || !this.focus || (!this.inline && this.mode!=='flow')) return;
       const {uri,line,column}=this.focus;
       const candidates=[...this.control.data.nodes.values()].filter(n=>n.row.uri===uri && n.row.line===line);
       const nearest=candidates.filter(n=>n.row.column<=column).sort((a,b)=>b.row.column-a.row.column)[0];
@@ -239,7 +267,10 @@ globalThis.ZephyrProjectFlow=(()=>{
       this.report_status(message);this.draw_picker();this.graph.set_model(message.functions);
       this.graph.active_site=undefined;this.graph.set_owner(this.by_id.get(this.selected));
       if (previous && selection) this.graph.restore_selection(selection);
-      if (this.focus) this.focus_file(this.focus.uri,this.focus.line,this.focus.column);
+      // Replaying a previously observed cursor on refresh would replace the
+      // user's newer diagram selection before the new chart can restore it.
+      if (this.focus && !(previous && (this.inline || this.mode==='flow')))
+        this.focus_file(this.focus.uri,this.focus.line,this.focus.column);
       this.request_control();
     }
   }

@@ -63,6 +63,66 @@ test('for, while and do loops bind continue and break to the nearest enclosing c
   has_edge(edges,'pending()','do','yes');has_edge(edges,'pending()','','no');
 });
 
+test('hello_world branches join at the empty infinite loop and never reach the return',()=>{
+  const source=['int main(void) {','  int value=0;','  printf("hello");','  value=10;',
+    '  printf("%d", value);','  if (value) { printf("true"); } else { printf("false"); }',
+    '  while (1);','  return 0;','}'].join('\n');
+  const {nodes,edges}=indexed(source,'main');
+  const get=name=>nodes.find(n=>n.name===name);
+  const next=node=>edges.filter(e=>e.from===node.id).map(e=>[nodes[e.to].name,e.label,e.role]);
+  const call=get('printf("%d", value);'),test=get('value'),loop=get('1');
+  assert.deepEqual([test.control,test.header],['if','if (value)']);
+  assert.deepEqual([loop.control,loop.header,loop.line,loop.column],['while','while (1);',7,2]);
+  assert.deepEqual(next(call),[['value','',undefined]]);
+  assert.deepEqual(next(test),[['printf("true");','yes',undefined],['printf("false");','no',undefined]]);
+  for (const name of ['printf("true");','printf("false");']) assert.deepEqual(next(get(name)),[['1','',undefined]]);
+  assert.deepEqual(next(loop),[['1','yes','back']]);
+  assert.deepEqual(nodes.filter(n=>n.unreachable).map(n=>n.name).sort(),['','return 0;']);
+  assert.equal(nodes.filter(n=>n.name.startsWith('printf(') && !n.unreachable).length,4);
+});
+
+test('literal loops keep real exits, unknown conditions and goto targets in the reachable graph',()=>{
+  const body=['void run(int enabled) {','  if (enabled) goto cleanup;',
+    '  while ((0x01UL)) { if (enabled) break; continue; }',
+    '  for (; 0U; ) never_for();','  do once(); while (0);',
+    '  while (0) never_while();','  while (MAY_SPIN) poll();',
+    '  do tick(); while (1);','  lost();','cleanup: finish();','}'].join('\n');
+  const {nodes,edges}=indexed(body,'run');
+  const node=name=>nodes.find(n=>n.name===name);
+  const outgoing=name=>edges.filter(e=>e.from===node(name).id);
+  const target=(name,role)=>nodes[outgoing(name).find(e=>e.role===role).to].name;
+  assert.deepEqual(nodes.filter(n=>n.unreachable).map(n=>n.name),['never_for();','never_while();','lost();']);
+  assert.deepEqual([node('cleanup').control,node('cleanup').column,node('cleanup').endColumn],['label',0,8]);
+  assert.equal(target('goto cleanup;','goto'),'cleanup');
+  assert.equal(target('break;','break'),'0U');
+  assert.equal(target('continue;','continue'),'(0x01UL)');
+  assert.deepEqual(outgoing('0U').map(e=>e.label),['no']);
+  assert.equal(node('once();').unreachable,undefined);
+  assert.deepEqual(outgoing('MAY_SPIN').map(e=>e.label).sort(),['no','yes']);
+  assert.deepEqual(outgoing('1').map(e=>[e.label,e.role]),[['yes','back']]);
+  for (const statement of ['for (;;) ;','for (; (1); ) {}']) {
+    const infinite=indexed('void wait(void) { '+statement+' after(); }','wait');
+    const test=infinite.nodes.find(n=>n.control==='for');
+    assert.equal(infinite.nodes.find(n=>n.name==='after();').unreachable,true);
+    assert.deepEqual(infinite.edges.filter(e=>e.from===test.id),[{from:test.id,to:test.id,label:'yes',role:'back'}]);
+  }
+});
+
+test('switch distinguishes stacked dispatch, fallthrough, default and an unmatched value',()=>{
+  const graph=indexed('void f(int n) { switch (n) {case 1: case 2: one(); case 3: two(); break;} after(); }','f');
+  const {nodes,edges}=graph;
+  assert.deepEqual(nodes.find(n=>n.control==='switch').header,'switch (n)');
+  const routes=edges.filter(e=>e.role).map(e=>[nodes[e.from].name,nodes[e.to].name,e.role,e.label]);
+  for (const [to,role,label] of [['one();','case','1'],['one();','case','2'],['two();','case','3'],['after();','unmatched','default']]) {
+    assert.ok(routes.some(([a,b,r,l])=>a==='n' && b===to && r===role && l===label));
+  }
+  assert.ok(routes.some(([a,b,r])=>a==='one();' && b==='two();' && r==='fallthrough'));
+  assert.ok(routes.some(([a,b,r])=>a==='break;' && b==='after();' && r==='break'));
+  const with_default=indexed('void f(int n) { switch(n) { default: react(); }}','f');
+  assert.deepEqual(with_default.edges.filter(e=>e.from===with_default.nodes.find(n=>n.control==='switch').id)
+    .map(e=>e.role),['default']);
+});
+
 test('flow identifies constructors and direct ISRs using the index body span',()=>{
   const graph=indexed('Unit::Unit() : value{1} { ready(); } void other() { fail(); }','Unit::Unit','unit.cpp');
   assert.deepEqual(graph.nodes.map(n=>n.name),['Unit::Unit','','ready();']);
@@ -178,6 +238,21 @@ test('top-down layout preserves directed joins, distinct case paths, loopbacks a
   }
   const empty=layout(indexed('void empty(void) {}','empty'));
   assert.ok(empty.w<400 && empty.h<220);
+});
+
+test('an empty loop returns beside its own node and disconnected statements follow the live diagram',()=>{
+  const graph=indexed('int f(int x) {\n if (x) a(); else b();\n while (1);\n return 0;\n}','f');
+  const {positions,pairs}=layout(graph);
+  const at=name=>graph.nodes.find(n=>n.name===name).id;
+  const loop=at('1'),box=positions.get(loop);
+  const self=[...pairs.values()].find(p=>p.from===loop && p.to===loop);
+  assert.ok(self.box.x+self.box.w>box.x+box.w);
+  assert.ok(self.box.x+self.box.w<box.x+box.w+60,'loop can be read without panning to the far edge of a branch lane');
+  assert.ok(positions.get(at('return 0;')).y>box.y);
+  assert.ok(positions.get(at('')).y>positions.get(at('return 0;')).y);
+  const arms=[...pairs.values()].filter(p=>p.from===at('x'));
+  assert.equal(arms.length,2);
+  assert.ok(Math.abs(arms[0].captionPoint.x-arms[1].captionPoint.x)>40,'the two exit labels are visually separate');
 });
 
 test('the project layout retains disconnected functions with a clear area around the application',()=>{

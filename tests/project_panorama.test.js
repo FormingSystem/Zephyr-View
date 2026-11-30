@@ -19,6 +19,31 @@ function model(sources) {
   return {...flow,status:'ready',revision:1};
 }
 
+test('re-indexing a focused path keeps the inspected decision or edge when step handles change',browser_required,t=>{
+  const text='int main(int x) {\n a(); b(); c();\n if (x) yes(); else no();\n while (1);\n return 0;\n}';
+  const symbol=inspect_buffer('main.c',text).graph.symbols.find(n=>n.name==='main');
+  const graph=require('../extension/source_control_flow').function_flow(text,symbol);
+  return exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_panorama'],
+    styles:['project_panorama','project_diagram'],input:graph,exercise:chart=>{
+      const check=(pass,reason)=>{if (!pass) throw Error(reason);};
+      const fn={id:33,uri:'file:///app/main.c',path:'main.c',name:'main',line:1};
+      const pan=ZephyrProjectPanorama.mount({t:(_,en)=>en,flow:true});
+      document.body.append(pan.root);pan.viewport.style.height='250px';
+      pan.control(chart,fn,true);
+      const decision=chart.nodes.find(n=>n.control==='if');
+      check(pan.selected===decision.id && pan.info.querySelector('strong').textContent==='if (x)','first focus and inspector agree');
+      const rerun=offset=>({entry:chart.entry+offset,nodes:chart.nodes.map(n=>({...n,id:n.id+offset})),
+        edges:chart.edges.map(e=>({...e,from:e.from+offset,to:e.to+offset}))});
+      pan.clear('Reading');pan.control(rerun(100),fn,true);
+      check(pan.selected===decision.id+100 && pan.cards.get(pan.selected).getAttribute('aria-pressed')==='true','restore decision by source identity');
+      pan.selectEdge([...pan.layout.pairs.values()].find(e=>e.from===pan.selected && e.links[0].label==='no'));
+      pan.clear('Reading');pan.control(rerun(200),fn,true);
+      const restored=pan.layout.pairs.get(pan.edge);
+      check(pan.selected===undefined && restored?.from===decision.id+200 && restored.links[0].label==='no','restore the actual false edge');
+      check(pan.info.querySelector('strong').textContent==='if (x) → no();','inspector names both restored endpoints');
+    }});
+});
+
 test('IRQ registrations and an extern queue join separate translation units without merging shadowed objects',()=>{
   const data=model({...fixture,'private.c':'static struct k_msgq samples;\nvoid private_use(void) { k_msgq_get(&samples,0,0); }',
     'unrelated.c':'void unknown(struct k_msgq *samples) { k_msgq_get(samples,0,0); }',

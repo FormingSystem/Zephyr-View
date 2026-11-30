@@ -50,7 +50,9 @@ Choose **Play firmware example** and switch to **Pipeline**. Follow `sensor → 
 
 Programming Studio opens on **Project panorama → Application design**. Choose **Analyze application** in the top toolbar to read the current target's compilation database, sources and includes again. The call graph, object trace and concurrency views update from the same analysis. Further source edits update the index incrementally. When there is no matching compilation database, the status explains that the scope is inferred from the application directory.
 
-For `hello_world`, follow `main` to two distinct `printf` call sites. One prints the board name and the other prints a variable. Select either node to inspect its arguments, source location and, when the final linker map supplies evidence, the library used in the last build. In applications with threads, interrupt handlers and queues, follow their relationships across source files.
+An application with a single function opens on its **Execution path**. Follow the arrows downwards. The Yes and No arms of `if (value)` lead to their respective calls and meet at the common successor. An empty `while (1);` still shows a loop back. A subsequent `return` is marked Unreachable when no other path leads to it. A `goto` points to its named label in the same function. Double-click a node to open its source or right-click a call statement to enter its callee.
+
+Applications with multiple functions initially show **Relationships**. Select a function and choose **Execution path** to explore it in the panorama. Switch back to **Relationships** to follow tasks, interrupts and queues across files. The picture shows two distinct `printf` occurrences in the relationship overview. One prints the board name and the other prints a variable. Select either to inspect its arguments, source location and the library identified by the final linker map.
 
 ![Two printf calls in the application design, with the second selected beside line 14 in the editor](media/studio-application-design.png)
 

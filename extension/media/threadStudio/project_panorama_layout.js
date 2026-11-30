@@ -63,10 +63,16 @@ globalThis.ZephyrPanoramaLayout=(()=>{
   }
 
   // Reverse postorder keeps every forward path pointing down. Back edges return beside the levels.
-  function flow_positions(adjacent,main) {
-    const visited=new Set(),finished=[];
-    for (const root of [main,...adjacent.keys()]) {
+  function flow_positions(adjacent,main,nodes) {
+    const visited=new Set(),components=[];
+    const sourceOrder=[...adjacent.keys()].sort((a,b)=>{
+      const first=nodes.get(a),next=nodes.get(b);
+      return (first.line ?? first.row?.line ?? 0)-(next.line ?? next.row?.line ?? 0) ||
+        (first.column ?? first.row?.column ?? 0)-(next.column ?? next.row?.column ?? 0);
+    });
+    for (const root of [main,...sourceOrder]) {
       if (!adjacent.has(root) || visited.has(root)) continue;
+      const finished=[];
       visited.add(root);
       const pending=[{key:root,index:0}];
       while (pending.length) {
@@ -76,22 +82,31 @@ globalThis.ZephyrPanoramaLayout=(()=>{
         if (dir<0 || visited.has(peer)) continue;
         visited.add(peer);pending.push({key:peer,index:0});
       }
+      components.push(finished.reverse());
     }
-    const rank=new Map(),processed=new Set();
-    for (const key of finished.reverse()) {
-      processed.add(key);
-      const level=rank.get(key) || 0;
-      for (const [peer,dir] of adjacent.get(key)) {
-        if (dir>0 && !processed.has(peer)) rank.set(peer,Math.max(rank.get(peer) || 0,level+1));
+    // Place disconnected source after the reachable path. A dead return can still
+    // point at a shared exit, but must never move that exit up to the entry row.
+    const rank=new Map(),processed=new Set();let bottom=-1;
+    for (const component of components) {
+      const firstRow=bottom+1;
+      for (const key of component) {
+        processed.add(key);
+        const level=rank.get(key) ?? firstRow;
+        rank.set(key,level);bottom=Math.max(bottom,level);
+        for (const [peer,dir] of adjacent.get(key)) {
+          if (dir>0 && !processed.has(peer)) rank.set(peer,Math.max(rank.get(peer) ?? firstRow,level+1));
+        }
       }
     }
-    const bands=[];let widest=0;
+    const bands=[];let widest=0,width=192;
     for (const key of adjacent.keys()) {
       const band=bands[rank.get(key) || 0] ||= [];band.push(key);widest=Math.max(widest,band.length);
+      const text=nodes.get(key).name || '';
+      width=Math.max(width,Math.min(310,60+text.length*7));
     }
     const positions=new Map();
     bands.forEach((band,row)=>band.forEach((key,i)=>{
-      positions.set(key,{x:80+((widest-band.length)/2+i)*252,y:24+row*94,w:184,h:48});
+      positions.set(key,{x:80+((widest-band.length)/2+i)*(width+48),y:24+row*94,w:width,h:58});
     }));
     return positions;
   }
@@ -115,20 +130,28 @@ globalThis.ZephyrPanoramaLayout=(()=>{
     const down=b.y>a.y;
     if (down && b.y-a.y<=94) {
       const x=a.x+a.w/2+offset,end=b.x+b.w/2+offset,y=a.y+a.h,ey=b.y,mid=(y+ey)/2;
-      return {d:'M '+x+' '+y+' C '+x+' '+mid+' '+end+' '+mid+' '+end+' '+ey,box:bounds([x,end],[y,ey])};
+      return {d:'M '+x+' '+y+' C '+x+' '+mid+' '+end+' '+mid+' '+end+' '+ey,
+        captionPoint:{x:(x+end)/2,y:mid},box:bounds([x,end],[y,ey])};
     }
     // Route loopbacks and edges spanning several ranks through the side gutter.
     const left=down && a.x+b.x+a.w<frame.left+frame.right;
     const side=left?frame.left-32-lane:frame.right+32+lane;
     const x=a.x+a.w/2+offset,bx=b.x+b.w/2+offset;
     const y=a.y+a.h,ey=b.y,first=y+14,last=ey-14;
+    // A self loop uses the side of its own decision, so the returning arrow
+    // cannot cover the incoming edge at the top of the diamond.
+    if (a===b) {
+      const tip=a.x+a.w,cy=a.y+a.h/2,turn=tip+28+lane;
+      return {d:'M '+x+' '+y+' V '+first+' H '+turn+' V '+cy+' H '+tip,
+        captionPoint:{x:(x+turn)/2,y:first},box:bounds([x,turn,tip],[y,first,cy])};
+    }
     const d='M '+x+' '+y+' V '+first+' H '+side+' V '+last+' H '+bx+' V '+ey;
-    return {d,box:bounds([x,bx,side],[y,ey,first,last])};
+    return {d,captionPoint:{x:(x+side)/2,y:first},box:bounds([x,bx,side],[y,ey,first,last])};
   }
 
   return (data,overlay,main,vertical=false)=>{
     const {visible,adjacent,pairs}=topology(data,overlay || vertical);
-    const positions=vertical?flow_positions(adjacent,main):relation_positions(visible,adjacent,main);
+    const positions=vertical?flow_positions(adjacent,main,data.nodes):relation_positions(visible,adjacent,main);
     let w=0,h=0,left=Infinity;
     for (const box of positions.values()) {
       left=Math.min(left,box.x);w=Math.max(w,box.x+box.w);h=Math.max(h,box.y+box.h);
@@ -142,7 +165,7 @@ globalThis.ZephyrPanoramaLayout=(()=>{
     let track=0;
     for (const siblings of parallel.values()) siblings.forEach((pair,index)=>{
       const a=positions.get(pair.from),b=positions.get(pair.to);
-      const spacing=Math.min(vertical?22:9,(vertical?a.w-20:a.h*.65)/Math.max(1,siblings.length-1));
+      const spacing=Math.min(vertical?68:9,(vertical?a.w*.72:a.h*.65)/Math.max(1,siblings.length-1));
       const offset=(index-(siblings.length-1)/2)*spacing;
       const lane=vertical && (a.y>=b.y || b.y-a.y>94)?(track++%6)*5:0;
       Object.assign(pair,vertical?flow_wire(a,b,offset,frame,lane):relation_wire(a,b,offset));

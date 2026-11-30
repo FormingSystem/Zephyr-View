@@ -12,6 +12,38 @@ globalThis.ZephyrProjectPanorama=(()=>{
   const siteNode=n=>n.kind==='ref' || n.kind==='library' || n.kind==='site';
   const sourcePosition=row=>'L'+row.line+(Number.isInteger(row.column)?':'+(row.column+1):'');
   const expression=row=>typeof row.args==='string'?row.name+'('+row.args+')':row.name;
+  const flowKinds={while:['循环条件','Loop condition'],for:['循环条件','Loop condition'],do:['循环入口','Loop entry'],
+    switch:['分派','Switch'],label:['标签','Label'],goto:['跳转到标签','Go to label'],break:['跳出','Break'],
+    continue:['继续循环','Continue'],return:['返回','Return'],preprocessor:['编译条件','Build condition'],constexpr:['编译期判断','Compile-time decision']};
+  function flowLabel(edge,t) {
+    const words={yes:['是','Yes'],no:['否','No'],loop:['回到循环','Loop back'],default:['默认','Default']};
+    const roles={back:['回到循环','Loop back'],goto:['跳转','Goto'],break:['跳出','Break'],continue:['继续','Continue'],
+      fallthrough:['贯穿','Fall through'],unmatched:['未匹配','No match']};
+    if (edge.role==='case') return 'case '+edge.label;
+    if (roles[edge.role] && ['yes','no'].includes(edge.label)) return t(...words[edge.label])+' · '+t(...roles[edge.role]);
+    if (roles[edge.role]) return t(...roles[edge.role]);
+    return words[edge.label]?t(...words[edge.label]):edge.label;
+  }
+  // A statement can contain several calls on a single line. Keep their locations
+  // separate, and keep unevaluated expressions such as sizeof(f()) out of the path.
+  function statementCalls(calls) {
+    const lines=new Map();
+    for (const site of calls) {
+      if (!lines.has(site.line)) lines.set(site.line,[]);
+      lines.get(site.line).push(site);
+    }
+    const contains=(range,site)=>site.line>=range.line && site.line<=range.endLine &&
+      (site.line!==range.line || site.column>=range.column) && (site.line!==range.endLine || site.column<range.endColumn);
+    return range=>{
+      const sites=[];
+      for (let line=range.line;line<=range.endLine;line++) {
+        for (const site of lines.get(line) || []) {
+          if (contains(range,site) && !range.excludedCallRanges?.some(part=>contains(part,site))) sites.push(site);
+        }
+      }
+      return sites;
+    };
+  }
   class panorama {
     constructor({t,reveal,details,lookup,history,activate,flow=false,stepActions,projection=false,onTrack}) {
       Object.assign(this,{t,reveal,details,lookup,history,activate,flow,stepActions,projection,onTrack});
@@ -70,7 +102,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.arrange();
       if (changed || (this.selected===undefined && !this.edge)) this.select(centerKey,true,false);
     }
-    kind(n){return this.t(...(kindNames[n.kind] || kindNames.step));}
+    kind(n){return this.t(...(flowKinds[n.control] || kindNames[n.kind] || kindNames.step));}
     description(n){return [this.kind(n)+' · '+n.name,siteNode(n)?expression(n.row):'',D.guard_text(n.row,this.t),n.detail,n.row.path+' · '+sourcePosition(n.row)].filter(Boolean).join('\n');}
     source(n){this.reveal(n.row);}
     nodeActions(n) {
@@ -135,14 +167,16 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     set_scope(scope,remember=true,reset=false) {
       if (!this.scopes || this.scope===scope && !reset) return;
-      if (remember && this.data) this.bookmark();
+      const bookmark=this.bookmarkLevel || (()=>this.bookmark());
+      if (remember && this.data) bookmark();
       this.scope=scope;
       if (reset) {this.uri=this.pendingFocus=undefined;this.line=1;}
-      if (!this.model || !this.catalog) return;
+      if (!this.model || !this.catalog) {this.scopeChanged?.(reset);return;}
       if (this.modules) {this.modules.mode='flat';this.modules.anchor=this.modules.choice=undefined;}
       this.selected=this.edge=undefined;this.data=undefined;
       this.apply_model(this.model,true);
-      if (remember && this.data) this.bookmark();
+      this.scopeChanged?.(reset);
+      if (remember && this.data) bookmark();
     }
     apply_model(model,reuse=false) {
       if (model.status!=='ready') {this.clear(this.t('索引尚未就绪','Index unavailable'));return;}
@@ -204,11 +238,16 @@ globalThis.ZephyrProjectPanorama=(()=>{
       else this.select(key,true);
     }
     clear(message) {
+      if (this.flow && this.data) {
+        const pair=this.layout?.pairs.get(this.edge);
+        const ref=key=>signature(this.data.nodes.get(key));
+        this.flowSelection={node:ref(this.selected),from:pair && ref(pair.from),to:pair && ref(pair.to),label:pair?.links[0].label};
+      }
       this.data=this.catalog=this.appGraph=this.layout=undefined;this.selected=this.edge=undefined;this.closeTip();
       if (this.modules) {this.modules.ready=false;this.modules.toolbar.hidden=true;}
       this.scene.replaceChildren();this.info.replaceChildren();this.caption.textContent=message;
     }
-    control(graph,fn) {
+    control(graph,fn,applicationPath=false) {
       if (!graph?.nodes) {
         const msg=graph?.issue==='stale'?this.t('源码已变更，正在等待工程索引更新。','Source changed. Waiting for the project index.'):
           graph?.issue==='conditional'?this.t('此函数包含尚未确定的条件编译分支。','This function contains unresolved preprocessor branches.'):
@@ -216,23 +255,44 @@ globalThis.ZephyrProjectPanorama=(()=>{
         this.clear(msg);return;
       }
       const group={uri:fn.uri,path:fn.path,nodes:[]},nodes=new Map(),edges=[];
+      const calls=statementCalls(fn.calls || []);
       for (const item of graph.nodes) {
         const row={...fn,line:item.line,column:item.column,endLine:item.endLine,endColumn:item.endColumn,
-          excludedCallRanges:item.excludedCallRanges,step:item.id};
-        const n={key:item.id,kind:item.kind,name:item.kind==='end'?this.t('出口','Exit'):item.name,row,file:group,detail:''};
+          sites:calls(item),step:item.id};
+        row.macros=[...new Set(row.sites.flatMap(site=>site.macros || []))];
+        const detail=row.sites.filter(site=>site.linkedArchive).map(site=>site.name+' · '+site.linkedArchive);
+        if (item.unreachable) detail.unshift(this.t('从函数入口不可达','Unreachable from function entry'));
+        const n={key:item.id,kind:item.kind,control:item.control,unreachable:item.unreachable===true,
+          name:item.kind==='end'?this.t('出口','Exit'):item.header || item.name,row,file:group,detail:detail.join('\n')};
         group.nodes.push(n);nodes.set(n.key,n);
       }
-      const words={yes:['是','Yes'],no:['否','No'],loop:['循环','Loop'],default:['默认','Default']};
-      for (const e of graph.edges) edges.push({...e,kind:'flow',row:nodes.get(e.from).row,detail:words[e.label]?this.t(...words[e.label]):e.label});
-      const changed=this.context!==JSON.stringify([fn.uri,fn.name,fn.line]);
-      this.context=JSON.stringify([fn.uri,fn.name,fn.line]);this.main=graph.entry;this.uri=fn.uri;
+      for (const e of graph.edges) edges.push({...e,kind:'flow',row:nodes.get(e.from).row,detail:flowLabel(e,this.t)});
+      const context=JSON.stringify([fn.uri,fn.name,fn.line]),changed=this.context!==context;
+      const focusDecision=applicationPath && (!this.context || !changed);
+      this.context=context;this.main=graph.entry;this.uri=fn.uri;
       this.data={nodes,groups:new Map([[fn.uri,group]]),edges};
-      if (changed || !nodes.has(this.selected)) this.selected=graph.entry;
-      this.caption.textContent=fn.name;this.arrange();
-      if (changed) {
-        this.camera.fit();
-        if (this.camera.scale<.68) this.camera.center(this.layout.positions.get(graph.entry));
+      // A re-index can assign different numeric step IDs. Restore the source
+      // identity first, so the inspector follows the same item as the viewport.
+      const saved=!changed && this.flowSelection;
+      this.flowSelection=undefined;
+      if (saved) {
+        const locate=ref=>ref && group.nodes.find(n=>same(signature(n),ref))?.key;
+        this.selected=locate(saved.node);
+        const from=locate(saved.from),to=locate(saved.to);
+        if (edges.some(e=>e.from===from && e.to===to && e.label===saved.label)) this.edge=JSON.stringify([from,to,'flow',saved.label || '']);
       }
+      const reset=changed || !nodes.has(this.selected) && !this.edge;
+      if (reset) {this.selected=graph.entry;this.edge=undefined;}
+      this.caption.textContent=fn.name;this.arrange();
+      if (reset) {
+        this.camera.fit();
+        if (this.camera.scale<.68) {
+          const decision=focusDecision && graph.nodes.find(n=>n.kind==='decision' && !n.unreachable);
+          if (decision) this.select(decision.id,false,false);
+          this.camera.center(this.layout.positions.get(decision?decision.id:graph.entry));
+        }
+      }
+      return Boolean(saved && !reset);
     }
     arrange() {
       if (!this.data) return;
@@ -328,6 +388,17 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (siteNode(n) && n.row.macros?.length) name.append(D.guard_badges({macros:n.row.macros},this.t));
       if (n.kind.startsWith('guard-')) name.append(el('small','',this.kind(n)+' · '+sourcePosition(n.row)));
       const card=button(name,()=>this.select(n.key),'diagram-node pan-node '+n.kind);
+      if (this.flow) {
+        card.classList.add('flow-step');
+        if (n.control) card.dataset.control=n.control;
+        card.classList.toggle('unreachable',n.unreachable);
+        const caption=[];
+        if (n.unreachable) caption.push(this.t('不可达','Unreachable'));
+        if (['preprocessor','constexpr','label'].includes(n.control)) caption.push(this.kind(n));
+        caption.push(sourcePosition(n.row));
+        if (n.row.macros?.length) caption.push(n.row.macros.map(m=>'#'+m).join(' '));
+        name.append(el('small','',caption.join(' · ')));
+      }
       card.prepend(el('span','pan-tag',tag));card.style.left=box.x+'px';card.style.top=box.y+'px';
       card.style.width=box.w+'px';card.style.height=box.h+'px';card.dataset.tip=this.description(n);
       card.setAttribute('aria-label',card.dataset.tip);card.ondblclick=()=>this.source(n);
@@ -338,14 +409,17 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const branch=D.branch_label(link.branch,this.t);
       const text=[this.edgeName(pair),branch,op+' · '+link.detail,D.guard_text(link.row,this.t),link.row.path+' · L'+link.row.line].filter(Boolean).join('\n');
       const g=D.wire(this.wires,{d:pair.d,kind:pair.kind,key:pair.key,label:text,classes:'pan-edge',pick:()=>this.selectEdge(pair)});
+      if (link.role) g.dataset.role=link.role;
+      if (link.kind==='flow' && this.data.nodes.get(pair.from).unreachable) g.classList.add('unreachable');
       if (pair.kind==='readwrite') {
         this.wires.root.querySelector('marker').setAttribute('orient','auto-start-reverse');
         g.querySelector('.diagram-ink').setAttribute('marker-start',this.wires.marker);
       }
       D.actions(g,()=>this.edgeActions(pair));this.paths.set(pair.key,g);
       if (branch || (this.flow || (this.projection && link.row.trackedKey!==undefined)) && link.detail) {
-        const path=g.querySelector('.diagram-ink'),p=path.getPointAtLength(path.getTotalLength()*.46);
+        const path=g.querySelector('.diagram-ink'),p=pair.captionPoint || path.getPointAtLength(path.getTotalLength()*.46);
         const label=document.createElementNS('http://www.w3.org/2000/svg','text');
+        if (this.flow) label.setAttribute('text-anchor','middle');
         label.setAttribute('x',p.x);label.setAttribute('y',p.y-5);label.setAttribute('class','diagram-branch-label');
         label.textContent=branch || link.caption || link.detail;g.append(label);
       }

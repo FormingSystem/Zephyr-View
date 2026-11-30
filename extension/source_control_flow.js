@@ -52,6 +52,28 @@ function function_flow(text,definition) {
   return parse_function(text,definition,tokens,at,directives);
 }
 
+// A spelling such as CONFIG_READY can change between builds. Only fold literal integers.
+function loop_truth(tokens,pairs,first,last) {
+  while (first<last && tokens[first].value==='(' && pairs.get(first)===last) {first++;last--;}
+  if (first!==last) return;
+  const match=/^(0[xX][\da-fA-F]+|0[bB][01]+|0[0-7]*|[1-9]\d*)(?:u(?:ll?)?|ll?u?)?$/i.exec(tokens[first].value);
+  if (match) return /[1-9a-f]/i.test(match[1].replace(/^0[xb]/i,''));
+}
+
+// Resolve jump edges first: a label after an unconditional loop can still be entered by goto.
+function mark_unreachable(nodes,edges,entry) {
+  const successors=nodes.map(()=>[]);
+  for (const {from,to} of edges) successors[from].push(to);
+  const reached=new Set([entry]),pending=[entry];
+  while (pending.length) {
+    for (const target of successors[pending.pop()]) {
+      if (reached.has(target)) continue;
+      reached.add(target);pending.push(target);
+    }
+  }
+  for (const node of nodes) if (!reached.has(node.id)) node.unreachable=true;
+}
+
 function parse_function(text,definition,tokens,at,directives,on_range) {
   let pairs=delimiters(tokens);
   const start=body_at(tokens,pairs,at);
@@ -75,8 +97,14 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
   const value=i=>tokens[i]?.value;
   const spelling=(first,last)=>text.slice(tokens[first].start,tokens[last].end).trim();
   const tail=id=>[[id,'']];
-  const link=(from,to,label='')=>edges.push({from,to,label});
-  const connect=(pending,to,label='')=>pending.forEach(([from,choice])=>link(from,to,choice || label));
+  function link(from,to,label='',role) {
+    const edge={from,to,label};
+    if (role) edge.role=role;
+    edges.push(edge);
+  }
+  function connect(pending,to,label='',role) {
+    for (const [from,choice,transfer] of pending) link(from,to,choice || label,transfer || role);
+  }
   function span(first,last) {
     const {line,column}=tokens[first],stop=tokens[last];
     // Executable intervals end on ordinary lexical tokens, which never span a physical line.
@@ -103,9 +131,10 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     }
     return ranges;
   }
-  function add(kind,name,i,pending=[],last) {
+  function add(kind,name,i,pending=[],last,control) {
     const {line,column}=tokens[i],id=nodes.length;
     const node={id,kind,name,line,column};
+    if (control) node.control=control;
     if (last!==undefined) {
       Object.assign(node,span(i,last));
       const excluded=excluded_calls(i,last);
@@ -143,27 +172,35 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     const [a,b]=parentheses(),s=separator(a+1,b,[';']),s2=separator(s+1,b,[';']);
     if (s2===b) throw Error('Unsupported for syntax');
     if (s>a+1) pending=tail(add('step',spelling(a+1,s-1),a+1,pending,s-1));
-    const has_test=s2>s+1,test=add('decision',has_test?spelling(s+1,s2-1):'true',has_test?s+1:i,pending,has_test?s2-1:undefined);
+    const has_test=s2>s+1,test=add('decision',has_test?spelling(s+1,s2-1):'true',has_test?s+1:i,pending,has_test?s2-1:undefined,'for');
+    nodes[test].header=spelling(i,value(next)===';'?next:b);
+    const truth=has_test?loop_truth(tokens,pairs,s+1,s2-1):true;
     const update=s2+1<b?add('step',spelling(s2+1,b-1),s2+1,[],b-1):test;
     const breaks=[],first=next;
-    connect(statement([[test,'yes']],{...ctx,breaks,again:update}),update,update===test?'loop':'');
+    connect(statement(truth===false?[]:[[test,'yes']],{...ctx,breaks,again:update}),update,
+      update===test?'loop':'',update===test?'back':undefined);
     if (on_range) control_range(i,spelling(i,b),'body',first,next);
-    if (update!==test) link(update,test,'loop');
-    return has_test?[[test,'no'],...breaks]:breaks;
+    if (update!==test) link(update,test,'loop','back');
+    return truth===true?breaks:[[test,'no'],...breaks];
   }
   function do_loop(i,pending,ctx) {
-    const first=add('jump','do',i,pending),breaks=[],continues=[],body=next;
+    const first=add('jump','do',i,pending,undefined,'do'),breaks=[],continues=[],body=next;
     const ends=statement(tail(first),{...ctx,breaks,again:continues}),condition=next++;
     if (value(condition)!=='while') throw Error('Expected while');
-    const [a,b]=parentheses(),test=add('decision',spelling(a+1,b-1),condition,[...ends,...continues],b);
+    const [a,b]=parentheses(),test=add('decision',spelling(a+1,b-1),condition,[...ends,...continues],b,'while');
+    nodes[test].header=spelling(condition,b);
+    const truth=loop_truth(tokens,pairs,a+1,b-1);
     if (on_range) control_range(i,'do … '+spelling(condition,b),'body',body,condition);
     if (value(next++)!==';') throw Error('Expected semicolon');
-    link(test,first,'yes');return [[test,'no'],...breaks];
+    if (truth!==false) link(test,first,'yes','back');
+    return truth===true?breaks:[[test,'no'],...breaks];
   }
   function conditional(i,pending,ctx) {
     const name=value(i);
     if (name==='if' && value(next)==='constexpr') next++;
-    const [a,b]=parentheses(),test=add('decision',spelling(a+1,b-1),i,pending,b),first=next;
+    const control=name==='if' && value(i+1)==='constexpr'?'constexpr':name;
+    const [a,b]=parentheses(),test=add('decision',spelling(a+1,b-1),i,pending,b,control),first=next;
+    nodes[test].header=spelling(i,name==='while' && value(next)===';'?next:b);
     const label=on_range && spelling(i,b);
     if (name==='if') {
       const yes=statement([[test,'yes']],ctx),no=[[test,'no']];
@@ -175,14 +212,15 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     }
     const breaks=[];
     if (name==='while') {
-      connect(statement([[test,'yes']],{...ctx,breaks,again:test}),test,'loop');
+      const truth=loop_truth(tokens,pairs,a+1,b-1);
+      connect(statement(truth===false?[]:[[test,'yes']],{...ctx,breaks,again:test}),test,'loop','back');
       control_range(i,label,'body',first,next);
-      return [[test,'no'],...breaks];
+      return truth===true?breaks:[[test,'no'],...breaks];
     }
     const branch={test,has_default:false,arms:[]};
     const fall=statement([],{...ctx,breaks,branch});
     branch.arms.forEach((arm,index)=>control_range(i,label,arm.label,arm.first,branch.arms[index+1]?.at ?? next));
-    return branch.has_default?[...fall,...breaks]:[...fall,...breaks,[test,'default']];
+    return branch.has_default?[...fall,...breaks]:[...fall,...breaks,[test,'default','unmatched']];
   }
   function labelled(i,pending,ctx) {
     const name=value(i);
@@ -201,13 +239,17 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
       const label=name==='default'?'default':spelling(next,colon-1);
       if (name==='default') ctx.branch.has_default=true;
       const fallthrough=pending.length && ctx.branch.arms.at(-1);
-      pending=[...pending,[ctx.branch.test,label]];next=colon+1;
+      // Stacked labels are several dispatch edges to one statement. Only execution from
+      // a preceding case body is fallthrough, including a guarded path out of that body.
+      pending=pending.map(([from,choice,role])=>[from,choice,role || 'fallthrough']);
+      pending.push([ctx.branch.test,label,name]);next=colon+1;
       if (on_range) {
         const arm=name==='default'?name:'case '+label;
         ctx.branch.arms.push({at:i,first:next,label:fallthrough?fallthrough.label+' / '+arm:arm});
       }
     } else {
-      next++;const id=add('jump',name,i,pending);labels.set(name,id);pending=tail(id);
+      if (labels.has(name)) throw Error('Duplicate label');
+      next++;const id=add('jump',name,i,pending,i+1,'label');labels.set(name,id);pending=tail(id);
     }
     return value(next)==='}'?pending:statement(pending,ctx);
   }
@@ -218,15 +260,18 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     if (value(next)==='(' && value(pairs.get(next)+1)==='{') throw Error('Unexpanded control macro');
     next=stop+1;
     const opaque=tokens[i].macro || /^[A-Z_][A-Z0-9_]*$/.test(name) && value(i+1)==='(';
-    const id=add(jumps.has(name)?'jump':opaque?'opaque':'step',spelling(i,stop),i,pending,stop);
+    const jump=jumps.has(name);
+    const id=add(jump?'jump':opaque?'opaque':'step',spelling(i,stop),i,pending,stop,jump?name:undefined);
     switch (name) {
       case 'return':case 'co_return':case 'throw':link(id,exit,name);break;
-      case 'break':ctx.breaks.push([id,'']);break;
+      case 'break':ctx.breaks.push([id,'','break']);break;
       case 'continue':
         if (ctx.again===undefined) throw Error('Orphan continue');
-        if (Array.isArray(ctx.again)) ctx.again.push([id,'']);else link(id,ctx.again,'loop');
+        if (Array.isArray(ctx.again)) ctx.again.push([id,'','continue']);else link(id,ctx.again,'loop','continue');
         break;
-      case 'goto':gotos.push([id,value(i+1)]);break;
+      case 'goto':
+        if (stop!==i+2 || !/^[A-Za-z_]\w*$/.test(value(i+1))) throw Error('Unsupported goto');
+        gotos.push([id,value(i+1)]);break;
       default:return tail(id);
     }
     return [];
@@ -237,7 +282,8 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
       const token=tokens[i],fallback=token.value==='#else';
       let arm=pending;
       if (!fallback) {
-        const test=add('decision',token.raw,i,pending);
+        const test=add('decision',token.raw,i,pending,undefined,'preprocessor');
+        nodes[test].header=token.raw;
         arm=[[test,'yes']];pending=[[test,'no']];
       }
       while (next<end && !['#elif','#else','#endif'].includes(value(next))) arm=statement(arm,branch);
@@ -264,9 +310,10 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     connect(block(end,tail(entry),{}),exit);
     for (const [id,target] of gotos) {
       if (!labels.has(target)) return {issue:'unsupported'};
-      link(id,labels.get(target));
+      link(id,labels.get(target),'','goto');
     }
   } catch (error) {return {issue:error.message==='conditional'?'conditional':'unsupported'};}
+  mark_unreachable(nodes,edges,entry);
   return {nodes,edges,entry};
 }
 

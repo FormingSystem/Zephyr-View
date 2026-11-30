@@ -55,5 +55,23 @@
 .diagram-canvas .pan-node.decision:is([aria-pressed=true],:hover,:focus-visible,.endpoint) {background:var(--diagram-accent);}
 .diagram-canvas .pan-node.decision .pan-tag {display:none;}
 .diagram-canvas .pan-node.decision .pan-text {min-width:0;max-width:100%;}
+.diagram-canvas .flow-step .pan-text {line-height:1.2;gap:2px;}
+.diagram-canvas .flow-step:not(.decision) .pan-text strong {white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;}
+.diagram-canvas .flow-step.decision {text-align:center;padding:0 17%;--decision-stroke:var(--vscode-charts-blue,var(--diagram-accent));background:var(--decision-stroke);}
+.diagram-canvas .flow-step.decision:is([data-control=while],[data-control=for]) {
+  --diamond:polygon(0 50%,15px 0,calc(100% - 15px) 0,100% 50%,calc(100% - 15px) 100%,15px 100%);
+  --decision-stroke:var(--vscode-symbolIcon-operatorForeground,var(--diagram-accent));padding:0 19px;
+}
+.diagram-canvas .flow-step.decision:is([data-control=preprocessor],[data-control=constexpr]) {
+  --diamond:polygon(12px 0,100% 0,calc(100% - 12px) 100%,0 100%);
+  --decision-stroke:var(--diagram-irq);padding:0 16px;
+}
+.diagram-canvas .flow-step.decision:is([aria-pressed=true],:hover,:focus-visible) {background:var(--diagram-accent);}
+.diagram-canvas .flow-step.decision[aria-pressed=true]::before {background:var(--vscode-editor-inactiveSelectionBackground,var(--diagram-paper));}
+.diagram-canvas .flow-step[data-control=label] {border-inline-start:4px double var(--diagram-accent);}
+.diagram-canvas .flow-step.unreachable {border-style:dashed;color:var(--diagram-muted);}
+.diagram-edge[data-kind=flow][data-role=goto] .diagram-ink {stroke-dasharray:7 3;}
+.diagram-edge[data-kind=flow].unreachable:not([aria-pressed=true]) .diagram-ink {stroke-dasharray:2 4;}
+.diagram-edge[data-kind=flow][aria-pressed=true] .diagram-ink {stroke-dasharray:none;}
 .pan-node.file-focus .pan-tag,.pan-node.neighbor .pan-tag {color:var(--diagram-accent);}
 .pan-text small {color:var(--diagram-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
