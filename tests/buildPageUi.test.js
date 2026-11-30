@@ -65,7 +65,13 @@ function exerciseReadiness(check,get,base) {
   show({readiness:{configure:[],build:['parallelJobs']}});
   check(labels().includes('Application · -S') && get('[data-act="build-run:build"]').classList.contains('primary'),'build-only issue should not prompt reconfiguration');
   show({environmentCacheStatus:'absent',readiness:{configure:[],build:['configureFirst']}});
+  check(get('.build-workflow [role="status"]').textContent.includes('Ready to configure'),'known board missing ready state');
   hit('#build-flash [data-act="build-run:configure"]','configure');
+  show({board:'',projectBoard:true,readiness:{configure:[],build:['configureFirst']}});
+  const status = get('.build-workflow [role="status"]').textContent;
+  check(status.includes('Project BOARD unconfirmed') && !status.includes('Ready to configure'),'unknown project board presented as confirmed');
+  check(get('[data-act="target:search:board"]').checkVisibility(),'unknown project board has no picker');
+  hit('[data-act="build-run:configure"]','configure');
   show({flashLoaded:true,readiness:{configure:[],build:[]},lastFailure:{action:'build',method:'CMake',code:1}});
   hit('#build-flash [data-act="build-fix:terminal"]','showTerminal');
   hit('#build-flash [data-act="build-run:build"]','build');
