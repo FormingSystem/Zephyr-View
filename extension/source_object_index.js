@@ -3,6 +3,8 @@
 const {tokenize,delimiters,definition_body,after_parameters}=require('./threadSource');
 const {skip_decorations}=require('./liveSourceTypes');
 const {uri_key,resolve_uri}=require('./sourceHeaderDiscovery');
+const paths=require('./source_object_paths');
+const object_schema=2;
 
 const identifier=/^[A-Za-z_]\w*$/;
 const words=s=>new Set(s.split(' '));
@@ -24,7 +26,8 @@ class ObjectReader {
     });
     this.tokens=tokens;this.pairs=delimiters(tokens);this.invalid=issueLine!==undefined;
     this.declarations=[];this.uses=[];this.types=new Set();this.bodies=new Map();this.kernels=new Set();
-    this.known_values=new Set();
+    this.known_values=new Set();this.recordTypes=new Set();this.localObjects=[];
+    this.records=[];this.typedefs=[];this.recordBodies=new Set();
     this.cpp=/\.(?:cpp|cxx|cc|hpp|hh|hxx|ipp|inl)$/i.test(path || '') || path?.endsWith('.C');
     const starts=new Map(tokens.map((t,i)=>[pos_key(t.line,t.column),i]));
     for (const symbol of graph?.symbols || []) {
@@ -49,7 +52,8 @@ class ObjectReader {
   }
   result() {
     if (!this.invalid) this.file_scope(0,this.tokens.length);
-    return {declarations:this.declarations,uses:this.uses,opaque:[...this.opaque]};
+    return {schema:object_schema,declarations:this.declarations,localObjects:this.localObjects,records:this.records,
+      typedefs:this.typedefs,uses:this.uses,opaque:[...this.opaque]};
   }
   file_scope(start,end) {
     while (start<end) {
@@ -91,10 +95,17 @@ class ObjectReader {
       const known_type=ctx?.types?.has(v) || this.types.has(v) && !ctx?.locals.has(v);
       if (primitives.has(v) || known_type && !base.some(x=>!storage.has(x))) {base.push(v);i++;continue;}
       if (tags.has(v)) {
+        const tagStart=i;
         base.push(v);i++;
         if (identifier.test(this.at(i) || '')) base.push(this.at(i++));
         if (this.at(i)==='{') {
           const close=this.pairs.get(i);
+          if (v!=='enum' && close>i && !this.recordBodies.has(i)) {
+            this.recordBodies.add(i);
+            const tag=tagStart+1===i?v+' @'+this.tokens[i].start:v+' '+this.at(tagStart+1);
+            if (tagStart+1===i) base.push('@'+this.tokens[i].start);
+            this.records.push({tag,fields:this.record_fields(i+1,close),conditional:this.tokens[tagStart].conditional});
+          } else if (v!=='enum' && tagStart+1===i) base.push('@'+this.tokens[i].start);
           if (v==='enum' && ctx && close>i) for(let part=i+1;part<close;) {
             if (identifier.test(this.at(part))) ctx.locals.add(this.at(part));
             part=this.boundary(part,close,[','])+1;
@@ -111,6 +122,20 @@ class ObjectReader {
       break;
     }
     if (base.some(x=>!storage.has(x))) return {i,base:base.join(' '),linkage,alias};
+  }
+  record_fields(i,end) {
+    const fields=[];
+    while (i<end) {
+      const semi=this.boundary(i,end,[';']),decl=this.spec(i,semi);
+      if (decl) for (let j=decl.i;j<semi;) {
+        const comma=this.boundary(j,semi,[',']),item=this.declarator(j,comma);
+        if (item && !item.function && !this.tokens[item.index].conditional)
+          fields.push({name:this.at(item.index),type:decl.base+item.pointers+(item.array?'[]':'')});
+        j=comma+1;
+      }
+      i=semi+1;
+    }
+    return fields;
   }
   declarator(i,end) {
     i=skip_decorations(this.tokens,this.pairs,i);
@@ -170,7 +195,10 @@ class ObjectReader {
       const token=this.tokens[item.index],name=token.value;
       if (spec.alias) {
         if (ctx) {ctx.types.add(name);ctx.locals.add(name);}
-        else this.types.add(name);
+        else {
+          this.types.add(name);this.typedefs.push({name,type:spec.base+item.pointers,conditional:token.conditional});
+          if (/\b(struct|union|class)\b/.test(spec.base)) this.recordTypes.add(name);
+        }
         continue;
       }
       if (item.function) {if (ctx) ctx.locals.add(name);continue;}
@@ -181,7 +209,11 @@ class ObjectReader {
           const block_type=spec.base+item.pointers+(item.array?'[]':'');
           ctx.externs.set(name,block_type);
           this.uses.push({name,...position(token),role:'declaration',block_type,owner:ctx.owner});
-        } else ctx.locals.add(name);
+        } else {
+          const slot=paths.declare_local(this,ctx,spec,item);
+          ctx.locals.add(name);
+          if (slot?.decl.kind==='pointer' && equal<comma) slot.target=paths.address_target(this,equal+1,comma,ctx);
+        }
       } else {
         const family=/^struct (k_\w+)$/.exec(spec.base);
         this.known_values.add(name);
@@ -194,45 +226,81 @@ class ObjectReader {
     return true;
   }
   function_body(fn,start,end) {
-    const ctx={locals:new Set(),types:new Set(),externs:new Map(),owner:fn.owner};
+    // A goto can bypass a lexical assignment. Keep its pointer accesses visible,
+    // but let a debugger resolve the target in such a function.
+    const ctx={locals:new Set(),types:new Set(),externs:new Map(),bindings:new Map(),names:new Map(),
+      addressed:new Set(),memberBases:new Set(),owner:fn.owner,
+      aliasesAllowed:!this.tokens.slice(start,end).some(t=>t.value==='goto'),scopeEnd:this.tokens[end]};
+    for (let i=start;i<end;i++) {
+      if (this.at(i)==='&') ctx.addressed.add(this.at(i+1));
+      if (this.at(i)==='.') ctx.memberBases.add(this.at(i-1));
+    }
+    const first=this.localObjects.length;
     for(let i=fn.id+2;i<fn.right;) {
       const comma=this.boundary(i,fn.right,[',']),equal=this.boundary(i,comma,['=']);
       const spec=this.spec(i,equal),arg=spec && this.declarator(spec.i,equal);
-      if(arg) ctx.locals.add(this.at(arg.index));
+      if(arg) {ctx.locals.add(this.at(arg.index));paths.declare_local(this,ctx,spec,arg);}
       else for (let p=i;p<equal;p++) if(identifier.test(this.at(p))) ctx.locals.add(this.at(p));
       i=comma+1;
     }
     this.block(start+1,end,ctx);
+    for (let i=first;i<this.localObjects.length;i++) {
+      const decl=this.localObjects[i];
+      if (ctx.names.get(decl.name)>1) decl.runtimeAmbiguous=true;
+    }
   }
   block(i,end,ctx) {
     while(i<end) i=this.statement(i,end,ctx);
   }
-  nested(ctx) {return {...ctx,locals:new Set(ctx.locals),types:new Set(ctx.types),externs:new Map(ctx.externs)};}
+  nested(ctx) {return {...ctx,locals:new Set(ctx.locals),types:new Set(ctx.types),externs:new Map(ctx.externs),bindings:new Map(ctx.bindings)};}
+  statement_end(i,end) {
+    if (this.at(i)==='{' && this.pairs.has(i)) return this.next(i);
+    if (['if','while','switch','for','catch'].includes(this.at(i)) && this.at(i+1)==='(' && this.pairs.has(i+1)) {
+      const after=this.statement_end(this.next(i+1),end);
+      return this.at(i)==='if' && this.at(after)==='else'?this.statement_end(after+1,end):after;
+    }
+    return Math.min(end,this.boundary(i,end,[';'])+1);
+  }
   statement(i,end,ctx) {
     const name=this.at(i);
     if (name==='{') {
       const close=this.pairs.get(i);
       if (close===undefined) return end;
-      this.block(i+1,close,this.nested(ctx));return close+1;
+      const child=this.nested(ctx);child.scopeEnd=this.tokens[close];
+      this.block(i+1,close,child);paths.leave_block(ctx);return close+1;
     }
     if (['if','for','while','switch','catch'].includes(name) && this.at(i+1)==='(' && this.pairs.has(i+1)) {
-      const close=this.pairs.get(i+1),nested=this.nested(ctx);let part=i+2;
+      const close=this.pairs.get(i+1),nested=this.nested(ctx),stop=this.statement_end(i,end);let part=i+2;
+      nested.scopeEnd=this.tokens[stop-1];
+      paths.invalidate(this,i+2,close,ctx);
+      if (name!=='if') paths.invalidate(this,i+2,stop,ctx);
       while (part<close) {
         const stop=this.boundary(part,close,[';']);
         const can_declare=this.cpp || name==='for' && part===i+2;
         if(!can_declare || !this.declaration(part,stop,nested)) this.expr(part,stop,nested);
         part=stop+1;
       }
+      const before=name==='if' && paths.checkpoint(ctx);
       const next=this.statement(close+1,end,this.nested(nested));
-      return name==='if' && this.at(next)==='else'?this.statement(next+1,end,this.nested(nested)):next;
+      if (before) {
+        const taken=paths.checkpoint(ctx);paths.restore(before);
+        if (this.at(next)==='else') this.statement(next+1,end,this.nested(nested));
+        paths.merge(taken);
+      } else paths.invalidate(this,i+2,stop,ctx);
+      return stop;
     }
-    if (name==='do' || name==='else') return this.statement(i+1,end,this.nested(ctx));
+    if (name==='do' || name==='else') {
+      const stop=this.statement_end(i+1,end);paths.invalidate(this,i+1,stop,ctx);
+      const next=this.statement(i+1,end,this.nested(ctx));paths.invalidate(this,i+1,next,ctx);return next;
+    }
     if (name==='case' || name==='default' || identifier.test(name) && this.at(i+1)===':') {
+      if (name==='case' || name==='default') for (const slot of ctx.bindings.values()) slot.target=undefined;
       const colon=this.boundary(i+1,end,[':']);if(name==='case') this.expr(i+1,colon,ctx);
       return colon+1;
     }
     const semi=this.boundary(i,end,[';']);
-    if (!this.declaration(i,semi,ctx)) this.expr(i,semi,ctx);
+    paths.invalidate(this,i,semi,ctx);
+    if (!this.declaration(i,semi,ctx)) {this.expr(i,semi,ctx);paths.assignment(this,i,semi,ctx);}
     return semi+1;
   }
   access(i,start,end,call) {
@@ -255,6 +323,16 @@ class ObjectReader {
       else if (address) role=call?.direct===i && kernel_api.test(call.name)?'api':'address';
     }
     return {role,aggregate};
+  }
+  value_role(i,after,prev,call) {
+    if (call?.unevaluated) return 'reference';
+    let op=this.at(after)||'';
+    for (let j=after+1;j<after+3 && this.tokens[j]?.start===this.tokens[j-1]?.end && this.tokens[j];j++) op+=this.at(j);
+    if (/^(?:\+\+|--|[+\-*/%&^|]=|<<=|>>=)/.test(op) ||
+        this.at(i-2)===prev && ['+','-'].includes(prev) ||
+        prev==='*' && ['+','-'].includes(this.at(i-2)) && this.at(i-2)===this.at(i-3)) return 'readwrite';
+    if (op.startsWith('=') && !op.startsWith('==')) return 'write';
+    return 'read';
   }
   gpio_callback(start,end,ctx) {
     const comma=this.boundary(start,end,[',']);
@@ -287,11 +365,14 @@ class ObjectReader {
         const close=this.pairs.get(i+1);
         this.expr(i+2,close,ctx,{unevaluated:true});i=close;continue;
       }
-      if (!identifier.test(v) || ctx.locals.has(v) || non_names.has(v) || storage.has(v) || primitives.has(v) || tags.has(v)) continue;
+      if (!identifier.test(v) || ctx.locals.has(v) && !ctx.bindings?.has(v) || non_names.has(v) || storage.has(v) || primitives.has(v) || tags.has(v)) continue;
       if (tags.has(prev) || ['.','->','::','goto'].includes(prev) || next==='::' || this.types.has(v)) continue;
       if (next==='(' && this.pairs.has(i+1)) {
         const close=this.pairs.get(i+1);
-        if (token.macro || /^[A-Z][A-Z0-9_]*$/.test(v)) this.note_unknown(i+2,close);
+        if (token.macro || /^[A-Z][A-Z0-9_]*$/.test(v)) {
+          this.note_unknown(i+2,close);
+          for (let j=i+2;j<close;j++) {const slot=ctx.bindings?.get(this.at(j));if (slot) slot.target=undefined;}
+        }
         else {
           // A plain callee can be a function pointer object. The linker can distinguish
           // it from a real function after the file and header declarations are known.
@@ -300,13 +381,13 @@ class ObjectReader {
           if (v==='gpio_init_callback' && !call?.unevaluated) use.callback=this.gpio_callback(i+2,close,ctx);
           this.uses.push(use);
           const first=i+2+(this.at(i+2)==='&'?1:0);
-          this.expr(i+2,close,ctx,{name:v,direct:[',',')'].includes(this.at(first+1))?first:-1,unevaluated:call?.unevaluated});
+          this.expr(i+2,close,ctx,{name:v,first,firstEnd:this.boundary(i+2,close,[',']),kernel:kernel_api.test(v),
+            direct:[',',')'].includes(this.at(first+1))?first:-1,unevaluated:call?.unevaluated});
         }
         i=close;continue;
       }
       if (token.macro || token.conditional) {this.opaque.add(v);continue;}
-      this.uses.push({name:v,...position(token),...this.access(i,start,end,call),owner:ctx.owner,
-        operation:call?.name,block_type:ctx.externs?.get(v)});
+      this.uses.push(...paths.paths(this,i,start,end,ctx,call));
     }
   }
 }
@@ -317,12 +398,22 @@ function index_object_file(text,graph,path) {return new ObjectReader(text,graph,
 /** Resolve declarations through the include graph and linkage, keeping file statics independent. */
 function link_project_objects(files,functions) {
   const by_name=new Map(),items=[],rows=new Map(),include_map=new Map(),closures=new Map();
+  const members=new Map(),locals=new Map(),typeScopes=new Map(),sources=new Map();
   const owners=new Map(functions.map(fn=>[JSON.stringify([fn.uri,pos_key(fn.line,fn.column)]),fn.id]));
+  function create(row,detailOnly,owner) {
+    const {name,line,column,uri,path,type,kind,conditional}=row;
+    const place={uri,path,line,column,spelling:name,endColumn:column+name.length};
+    const item={...place,name,type,kind,rootName:name,debugExpression:name,isPointer:/\*[^\[]*$/.test(type),
+      key:JSON.stringify([uri,name,line,column]),file_local:row.file_local,conditional,
+      uses:[{...place,role:'definition',owner}],uncertain:Number(!!conditional)};
+    if (detailOnly) Object.assign(item,{detailOnly,owner,scope:row.scope,runtimeAmbiguous:row.runtimeAmbiguous,renameable:false});
+    items.push(item);return item;
+  }
   for (const file of files) {
     const key=uri_key(file.uri),uri=file.uri.toString();
     const local=file.object_index || file.graph.object_index;
     if (!local) continue;
-    rows.set(key,{file,local,uri});
+    rows.set(key,{file,local,uri});sources.set(uri,key);
     include_map.set(key,file.links || new Set((file.graph.includes || []).filter(inc=>inc.quoted && !inc.conditional)
       .map(inc=>resolve_uri(resolve_uri(file.uri,'..'),inc.name)).filter(Boolean).map(uri_key)));
     for (const decl of local.declarations) {
@@ -331,11 +422,13 @@ function link_project_objects(files,functions) {
       if (!by_name.has(decl.name)) by_name.set(decl.name,[]);
       by_name.get(decl.name).push(row);
       if (!decl.external) {
-        row.item={...place,key:JSON.stringify([uri,decl.name,decl.line,decl.column]),name:decl.name,
-          kind:decl.kind,file_local:decl.file_local,conditional:decl.conditional,
-          uses:[{...place,role:'definition'}],uncertain:Number(!!decl.conditional)};
-        items.push(row.item);
+        row.item=create(row,false);
       }
+    }
+    const inFile=new Map();locals.set(key,inFile);
+    for (const row of local.localObjects || []) {
+      const owner=owners.get(JSON.stringify([uri,row.owner]));
+      if (owner!==undefined) inFile.set(row.id,create({...row,uri,path:file.path,file_local:true},true,owner));
     }
   }
   function closure(key) {
@@ -353,6 +446,25 @@ function link_project_objects(files,functions) {
     const local=visible.filter(d=>d.file_local && !d.external);
     if (local.length) return local;
     return named.filter(d=>!d.file_local && !d.external && visible.every(v=>d.type===v.type));
+  }
+  function member_type(source,type,path) {
+    if (!typeScopes.has(source)) {
+      const records=new Map(),aliases=new Map();
+      for (const key of [source,...closure(source)]) {
+        const index=rows.get(key)?.local;
+        for (const rec of index?.records || []) records.set(rec.tag,records.has(rec.tag) || rec.conditional?null:rec.fields);
+        for (const alias of index?.typedefs || []) aliases.set(alias.name,aliases.has(alias.name) || alias.conditional?null:alias.type);
+      }
+      typeScopes.set(source,{records,aliases});
+    }
+    const {records,aliases}=typeScopes.get(source);
+    for (const field of path) {
+      const visited=new Set();
+      type=type?.replace(/\b(?:const|volatile)\b/g,'').trim();
+      while (aliases.has(type) && !visited.has(type)) {visited.add(type);type=aliases.get(type);}
+      type=records.get(type)?.find(f=>f.name===field)?.type;
+    }
+    return type;
   }
   for (const [key,{file,local,uri}] of rows) {
     const headers=closure(key);
@@ -372,7 +484,35 @@ function link_project_objects(files,functions) {
       }
       return named.filter(d=>d.source===key && before(d,at) || visible_headers.has(d.source));
     }
+    function append(root,row,role,owner) {
+      let item=root;
+      if (row.members?.length) {
+        const name=[root.name,...row.members].join('.'),memberKey=JSON.stringify([root.key,...row.members]);
+        if (!members.has(memberKey)) {
+          // The definition location identifies the concrete instance. Member
+          // access locations below point to the leaf token, including p->field.
+          const {uri,path,line,column,spelling,endColumn}=root;
+          const type=member_type(sources.get(root.uri),root.type,row.members);
+          const member={uri,path,line,column,spelling,endColumn,name,key:memberKey,kind:'member',rootName:root.name,rootKey:root.key,
+            debugExpression:name,memberPath:row.members,type,isPointer:type?type.includes('*'):undefined,owner:root.owner,scope:root.scope,
+            runtimeAmbiguous:root.runtimeAmbiguous,detailOnly:true,renameable:false,file_local:root.file_local,
+            uncertain:0,uses:[{...root.uses[0]}]};
+          items.push(member);members.set(memberKey,member);
+        }
+        item=members.get(memberKey);
+      }
+      const spelling=row.spelling || row.name;
+      item.uses.push({uri,path:file.path,line:row.line,column:row.column,role,owner,operation:row.operation,
+        spelling,endColumn:row.endColumn ?? row.column+spelling.length,expression:row.expression,
+        viaPointer:row.viaPointer,targetUnknown:row.targetUnknown,pointeeAccess:row.pointeeAccess});
+    }
     const connect=(row,role)=>{
+      const owner=row.owner && owners.get(JSON.stringify([uri,row.owner]));
+      if (row.localId) {
+        const root=locals.get(key).get(row.localId);
+        if (root && !root.conditional) append(root,row,role,owner);
+        return;
+      }
       const named=by_name.get(row.name);
       if (!named) return;
       const seen=visible(named,row);
@@ -386,10 +526,9 @@ function link_project_objects(files,functions) {
         for (const candidate of candidates) candidate.item.uncertain++;
         return;
       }
-      const owner=row.owner && owners.get(JSON.stringify([uri,row.owner]));
       if (row.callee && !def.type.endsWith('(*)')) return;
       if (row.aggregate==='subscript' && !def.type.endsWith('[]') && role!=='reference') role='read';
-      def.item.uses.push({uri,path:file.path,line:row.line,column:row.column,role,owner,operation:row.operation});
+      append(def.item,row,role,owner);
     };
     for (const row of local.declarations) if (row.external) connect(row,'declaration');
     for (const row of local.uses) connect(row,row.role);
@@ -401,4 +540,4 @@ function link_project_objects(files,functions) {
   return items;
 }
 
-module.exports={index_object_file,link_project_objects};
+module.exports={index_object_file,link_project_objects,object_schema};

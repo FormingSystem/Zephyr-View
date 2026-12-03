@@ -37,8 +37,8 @@ globalThis.ZephyrSourceUml=(()=>{
   function communication(model,t=english) {
     const root=file=>!!file && (file.applicationRoot ?? file.application ?? (model.applicationUri && file.uri.startsWith(model.applicationUri+'/')));
     const rootUris=new Set(model.files.filter(root).map(f=>f.uri));
-    const watched=new Set((model.trackedObjects || []).filter(o=>rootUris.has(o.uri) ||
-      o.uses.some(use=>rootUris.has(use.uri))).map(o=>o.key));
+    const watched=new Set((model.trackedObjects || []).filter(o=>!o.detailOnly && (rootUris.has(o.uri) ||
+      o.uses.some(use=>rootUris.has(use.uri)))).map(o=>o.key));
     const full=ZephyrPanoramaModel(model,t,watched),app=ZephyrPanoramaModel.application(full,root);
     // Panorama uses a synthetic node for each repeated call to a definition. UML has one
     // participant for that definition and one independently navigable message for each source site.

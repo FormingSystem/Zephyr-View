@@ -260,7 +260,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const root=file=>!!file && (file.applicationRoot ?? file.application ?? (model.applicationUri && file.uri.startsWith(model.applicationUri+'/')));
       if (!reuse) {
         const watched=new Set(this.watched),rootFiles=new Set((model.files || []).filter(root).map(f=>f.uri));
-        for (const obj of model.trackedObjects || []) if (rootFiles.has(obj.uri) || obj.uses.some(use=>rootFiles.has(use.uri))) watched.add(obj.key);
+        for (const obj of model.trackedObjects || []) if (!obj.detailOnly && (rootFiles.has(obj.uri) || obj.uses.some(use=>rootFiles.has(use.uri)))) watched.add(obj.key);
         const catalog=ZephyrPanoramaModel(model,this.t,watched);
         this.catalog=ZephyrPanoramaModel.conditional_paths(catalog,this.t);
         this.appGraph=ZephyrPanoramaModel.conditional_paths(ZephyrPanoramaModel.application(catalog,root),this.t);

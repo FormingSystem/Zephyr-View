@@ -79,6 +79,15 @@ test('native provider must describe the entire indexed identity and nothing else
   assert.match(f.docs.get('file:///s.c').text,/K_SEM_DEFINE\(sensor_ready,0,1\)/);
 });
 
+test('renaming an object reached through a pointer leaves the alias spelling intact',async()=>{
+  const source='static int count;\nvoid run(void) { int *alias=&count; *alias += 1; }';
+  const f=fixture({'counter.c':source},o=>o.name==='count');
+  assert.ok(f.item.uses.some(u=>u.spelling==='alias' && u.role==='readwrite'));
+  const preview=await f.preview('ticks');assert.ok(preview.ok,preview.message);
+  assert.equal(preview.count,2);assert.equal((await f.apply(preview.ticket)).ok,true);
+  assert.equal(f.docs.get('file:///counter.c').text,'static int ticks;\nvoid run(void) { int *alias=&ticks; *alias += 1; }');
+});
+
 test('a changed buffer, invalid identifier, captured name, incomplete scan, and stale ticket leave every file untouched',async()=>{
   const f=fixture({'main.c':'int total;\nvoid update(int next){total=next;}'},o=>o.name==='total');
   assert.equal((await f.preview('next')).code,'collision');assert.equal((await f.preview('for')).code,'invalid');

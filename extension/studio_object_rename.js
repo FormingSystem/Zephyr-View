@@ -165,8 +165,10 @@ class studio_object_rename {
     if (!this.api.workspace.isTrusted || !ctx || ctx.revision!==revision) fail('stale');
     const item=ctx.items.find(candidate=>candidate.key===key);
     if (!item) fail('stale');
-    if (!ctx.complete || item.uncertain) fail('incomplete');
-    return {ctx,item};
+    if (!ctx.complete || item.uncertain || item.renameable===false) fail('incomplete');
+    // An access through a proven alias is relevant to tracking, but the alias
+    // token names a different declaration and must not be included in a rename.
+    return {ctx,item:{...item,uses:item.uses.filter(use=>!use.viaPointer && (!use.spelling || use.spelling===item.name))}};
   }
   async files(ctx,affected,inspect) {
     const workspace=this.api.workspace,docs=new Map();
