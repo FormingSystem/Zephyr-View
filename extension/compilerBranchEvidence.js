@@ -54,6 +54,7 @@ function preprocessing_command(entry) {
     if (/^-[DU].+/.test(arg) ||
         /^-(?:-target|std|march|mabi|mcpu|mtune|mcmodel|mfpu|mfloat-abi|mtls-dialect)=[\w./:\\=+,-]+$/.test(arg) ||
         /^-m(?:thumb|arm|little-endian|big-endian|32|64|no-[\w-]+|strict-align|general-regs-only)$/.test(arg) ||
+        /^-m(?:fp16-format=(?:ieee|alternative|none)|tp=(?:soft|auto|cp15|tpidrurw|tpidruro|tpidrprw))$/.test(arg) ||
         /^-f(?:no-)?(?:pic|pie|PIC|PIE|exceptions|rtti|short-enums|short-wchar|signed-char|unsigned-char|freestanding|hosted|openmp|pthread|fast-math|common|builtin|strict-aliasing|printf-return-value|asynchronous-unwind-tables|reorder-functions|defer-pop|function-sections|data-sections)$/.test(arg) ||
         /^-f(?:macro-prefix-map|file-prefix-map|tls-model)=/.test(arg) ||
         /^-(?:O[0-3sgz]|Ofast|Og|g[\w-]*|nostdinc\+*|nostdlibinc|undef|pthread|ansi|pedantic|W(?:all|extra|error|no-|format|pointer|double|expansion|shadow|unused|implicit|undef|strict|cast|missing|sign|conversion)[\w=+-]*|fdiagnostics-color=[\w-]+|-param=[\w=-]+)$/.test(arg)) {
