@@ -242,7 +242,8 @@ test('watch startup keeps the continuing path straight past two early returns in
     ' render_watch();',
     ' return 0;',
     '}'
-  ]},{macros:new Map([['CONFIG_HIDITING_UIKIT_GRAPHIC_QUEUE',null]])});
+  ],'ui.c':['int hiditing_ui_animation_attach(void *motion, void *data) { return !!motion; }']},
+  {macros:new Map([['CONFIG_HIDITING_UIKIT_GRAPHIC_QUEUE',null]])});
   return runStudio(t,input,({model,graphs})=>{
     const check=(condition,why)=>{if (!condition) throw Error(why);};
     const receive=data=>window.dispatchEvent(new MessageEvent('message',{data}));
@@ -257,6 +258,29 @@ test('watch startup keeps the continuing path straight past two early returns in
     check(canvas.querySelector('.pan-node.fn'),'call relationships remain visible next to the chart');
     const id=line=>graph.nodes.find(n=>n.line===line && !['start','end'].includes(n.kind)).id;
     const step=line=>canvas.querySelector('.flow-step[data-owner="'+fn.id+'"][data-step="'+id(line)+'"]');
+    const guard=step(9),heading=guard.querySelector('strong'),shape=guard.getBoundingClientRect();
+    const source='if (!hiditing_ui_animation_attach(update_card_motion, NULL))';
+    check(heading.textContent===source,'all tokens of the watch guard are retained');
+    const word='hiditing_ui_animation_attach',walker=document.createTreeWalker(heading,NodeFilter.SHOW_TEXT);
+    let wordNode;while ((wordNode=walker.nextNode()) && !wordNode.textContent.includes(word)) {}
+    check(wordNode,'call identifier remains intact');
+    const range=document.createRange(),offset=wordNode.textContent.indexOf(word);
+    range.setStart(wordNode,offset);range.setEnd(wordNode,offset+word.length);
+    check(range.getClientRects().length===1,'Chromium draws the entire call identifier on a single line');
+    const scale=shape.width/parseFloat(guard.style.width);
+    const labels=[...heading.children,guard.querySelector('small')];
+    check(labels.length>=3 && labels.at(-1)?.textContent.includes('No explicit else'),'long condition keeps its second row and guard hint');
+    for (const label of labels) {
+      range.selectNodeContents(label);
+      const rect=range.getBoundingClientRect(),cx=shape.x+shape.width/2,cy=shape.y+shape.height/2;
+      const y=Math.max(Math.abs(rect.top-cy),Math.abs(rect.bottom-cy));
+      const clearance=shape.width/2*(1-2*y/shape.height)-Math.max(cx-rect.left,rect.right-cx);
+      check(clearance>=3*scale,'text must fit within the sloping diamond outline: '+label.textContent+' clearance='+clearance/scale);
+    }
+    const tools=[...canvas.querySelectorAll('.pan-disclosure')],call=tools.find(b=>b.title.includes('L9:')),
+      fold=tools.find(b=>b.dataset.key==='block:'+JSON.stringify([[],id(9)]));
+    check(call && fold && call.textContent!==fold.textContent && call.title.includes(word) && fold.title.includes('block'),
+      'call expansion and block folding remain visibly distinguishable on the same decision');
     const wires=[...canvas.querySelectorAll('.diagram-edge[data-kind=flow]')];
     const edge=(from,to,arm)=>wires.find(g=>{
       const [a,b]=JSON.parse(g.dataset.edge);

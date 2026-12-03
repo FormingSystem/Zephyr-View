@@ -95,10 +95,16 @@
   content:"";position:absolute;inset:1.6px 4px;clip-path:var(--symbol-shape);background:var(--symbol-fill);z-index:-1;
 }
 .standard-flowchart .standard-node[data-symbol=io]::before {inset:1.5px 2px;}
-.standard-flowchart .standard-node[data-symbol=decision] .pan-text {max-width:64%;}
+.standard-flowchart .standard-node[data-symbol=decision] .pan-text {
+  position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:76%;max-width:76%;
+}
+.standard-flowchart .standard-node[data-symbol=decision] .pan-text>small {
+  position:absolute;top:calc(100% + 2px);left:15%;right:15%;line-height:14px;
+}
 .standard-flowchart .standard-node[data-symbol=io] .pan-text {max-width:calc(100% - 42px);}
 .standard-flowchart .standard-node .pan-text strong {font-weight:500;}
-.standard-flowchart .standard-node[data-symbol=decision] strong {white-space:normal;overflow-wrap:anywhere;}
+.standard-flowchart .standard-node[data-symbol=decision] strong {white-space:normal;line-height:18px;}
+.standard-node .pan-condition-line {display:block;white-space:pre;overflow:hidden;text-overflow:ellipsis;}
 .standard-flowchart .standard-node:is([data-symbol=terminal],[data-symbol=decision]) strong {font-weight:650;}
 .standard-flowchart .standard-node.unreachable {border-style:dashed;color:var(--diagram-muted);}
 .standard-flowchart .diagram-branch-label {font-size:13px;}

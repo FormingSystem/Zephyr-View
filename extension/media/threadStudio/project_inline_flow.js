@@ -156,13 +156,41 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     return {pairs,adjacent};
   }
 
+  // Break at C expression boundaries. Keep source spelling, including string
+  // literals and identifiers, so either the diagram or its tooltip is searchable.
+  function condition_lines(text) {
+    const tokens=text.match(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|&&|\|\||\s+|[\w$]+|./gu) || [];
+    const lines=[];
+    let line='',part='';
+    function append() {
+      if (line.trim() && part.trim() && (line+part).trimEnd().length>34) {
+        lines.push(line);line='';
+      }
+      line+=part;part='';
+    }
+    for (const token of tokens) {
+      part+=token;
+      if (/^(?:\s+|\(|,|;|&&|\|\|)$/.test(token)) append();
+    }
+    append();
+    lines.push(line);
+    return lines;
+  }
+
   function dimensions(node) {
     const actions=node.inlineCalls.filter(c=>c.state!=='unresolved').length+Number(!!node.inlineBlock);
     const terminal=node.kind==='start' || node.kind==='end',decision=node.kind==='decision';
     const text=terminal?node.row.signature || node.name:node.name;
-    const width=terminal?Math.min(292,Math.max(172,56+text.length*7)):
-      decision?Math.min(360,Math.max(228,110+text.length*9)):Math.min(328,Math.max(204,54+text.length*7));
-    const height=node.inlineFold?40:decision?80:terminal?42:54;
+    if (decision && !node.inlineFold) {
+      const labelLines=condition_lines(text);
+      const longest=labelLines.reduce((max,line)=>Math.max(max,line.trimEnd().length),0);
+      const w=Math.min(780,Math.max(228,Math.ceil((longest*9+16)*1.52)));
+      const toolCols=Math.max(1,Math.floor(w/4/40));
+      const toolHeight=actions>1?Math.ceil(actions/toolCols)*24*3:0;
+      return {w,h:Math.max(86,(labelLines.length*18+8)*3,toolHeight),labelLines,toolCols};
+    }
+    const width=terminal?Math.min(292,Math.max(172,56+text.length*7)):Math.min(328,Math.max(204,54+text.length*7));
+    const height=node.inlineFold?40:terminal?42:54;
     return {w:width,h:height+(actions>1?actions*22:0)};
   }
 
@@ -254,7 +282,8 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
 
   function rank_nodes(sequence,x,rank,rows,positions) {
     for (const item of sequence) {
-      const {node,w,h,straightArm,bypassArm,bypassOffset}=item,box={x:x-w/2,rank,w,h,straightArm,bypassArm,bypassOffset};
+      const {node,w,h,straightArm,bypassArm,bypassOffset,labelLines,toolCols}=item;
+      const box={x:x-w/2,rank,w,h,straightArm,bypassArm,bypassOffset,labelLines,toolCols};
       const row=rows[rank] ||= {height:0,boxes:[]};
       row.height=Math.max(row.height,h);row.boxes.push(box);positions.set(node.key,box);
       // Read open callees immediately below the call site. Separate instances in

@@ -565,7 +565,9 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const tag={do:'↻',goto:'⇢',label:'⚑',break:'↗',continue:'↻',return:'↩'}[n.control] ??
         {fn:'ƒ',task:'T',irq:'IRQ',object:'⇄',global:'v',ref:'↗',library:'ƒ',site:'↗',decision:'◇',jump:'↪',start:'▷',end:'◉',step:'',opaque:'?','guard-runtime':'◇','guard-preprocessor':'#'}[n.kind];
       const title=n.kind==='start' && standard && n.row.signature?n.row.signature:n.name;
-      const name=el('span','pan-text',el('strong','',siteNode(n) && !rightSite?expression(n.row):title));
+      const heading=el('strong','',siteNode(n) && !rightSite?expression(n.row):title);
+      if (box.labelLines) heading.replaceChildren(...box.labelLines.map(line=>el('span','pan-condition-line',line)));
+      const name=el('span','pan-text',heading);
       const branch=D.branch_label(box.branch,this.t);
       if (branch) name.prepend(el('small','pan-arm',branch));
       if (n.inlineFold) name.querySelector('strong').textContent='▸ '+this.t('展开 ','Expand ')+n.inlineFold.count+this.t(' 条语句',' statements');
@@ -604,7 +606,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (!standard) card.prepend(el('span','pan-tag',tag));
       card.style.left=box.x+'px';card.style.top=box.y+'px';
       const tools=this.drawInlineTools(n,box);if (tools) card.classList.add(tools>1?'multiple-tools':'one-tool');
-      if (tools>1) card.style.paddingBottom=tools*22+'px';
+      if (tools>1 && !box.labelLines) card.style.paddingBottom=tools*22+'px';
       card.style.width=box.w+'px';card.style.height=box.h+'px';card.dataset.tip=this.description(n);
       if (title!==n.name || n.emptyArms?.length) card.dataset.tip=[title,...n.emptyArms || [],card.dataset.tip].join('\n');
       if (n.ownerId!==undefined) {card.dataset.owner=String(n.ownerId);card.dataset.step=String(n.stepId);}
@@ -657,10 +659,15 @@ globalThis.ZephyrProjectPanorama=(()=>{
         const full=b.textContent;b.setAttribute('aria-label',full.slice(2));
         if (!b.title) b.title=full.slice(2);
         if (count===1) b.textContent=full[0];
+        else if (box.labelLines) b.textContent=full[0]+' '+(b.dataset.key===n.inlineBlock?.key?'{}':'ƒ');
       }
       if (count===1) {
         const top=n.kind==='decision'?box.y+2:box.y+(box.h-22)/2;
         Object.assign(items.style,{left:(box.x+box.w-29)+'px',top:top+'px',width:'22px'});
+      } else if (box.labelLines) {
+        const cols=Math.min(count,box.toolCols),width=cols*40-2;
+        Object.assign(items.style,{left:(box.x+box.w-width-3)+'px',top:(box.y+2)+'px',width:width+'px',
+          gridTemplateColumns:'repeat('+cols+', 38px)',gap:'2px'});
       } else {
         items.classList.add('multiple');
         Object.assign(items.style,{left:(box.x+12)+'px',top:(box.y+box.h-count*22-1)+'px',width:(box.w-24)+'px'});
