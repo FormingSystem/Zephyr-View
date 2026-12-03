@@ -228,9 +228,11 @@ globalThis.ZephyrProjectObjectTrace=(()=>{
     }
     refresh_focus() {
       if (this.model?.status!=='ready' || !this.item) return;
+      const site=this.wrapperForm?.selected;
       const index=this.item.uses.findIndex(u=>point(u)===this.currentUse);
       this.focused=true;
-      this.send('objectFocus',{revision:this.model.revision,key:this.item.key,use:index<0?undefined:index,trace:true});
+      const location=site!==undefined?{site}:{use:index<0?undefined:index};
+      this.send('objectFocus',{revision:this.model.revision,key:this.item.key,...location,trace:true});
     }
     runtime_result(msg) {
       if (this.root.hidden || !this.focused || this.item?.key!==msg.key || this.model?.revision!==msg.revision) return;
@@ -253,8 +255,7 @@ globalThis.ZephyrProjectObjectTrace=(()=>{
     }
     reveal_graph(row) {
       if (row.wrapperSite!==undefined) {
-        this.wrapperForm?.mark(row.wrapperSite);
-        this.send('objectLocation',{revision:this.model.revision,key:this.item.key,site:row.wrapperSite,trace:true});
+        this.wrapperForm.jump(row.wrapperSite);
       }
       else if (row.trackedKey!==undefined) this.open(row.use);
       else this.reveal(row);

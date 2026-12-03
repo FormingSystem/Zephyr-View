@@ -96,3 +96,27 @@ test('wrapper controls extend the same trace map and open the precise indirect c
     if (messages.at(-1).change!=='add' || messages.at(-1).fn!==view.functions.find(f=>f.name==='custom').id) throw Error('manual form sent wrong function');
   }});
 });
+
+test('returning to the object tab restores the last indirect source occurrence from the graph or list',browser_required,async t=>{
+  const {item,model,send,fn}=setup(),data=await send({});
+  await exercise_webview(t,{scripts:['ui','resultList','project_diagram','project_panorama_model','project_panorama_layout',
+    'project_panorama_modules','project_panorama','project_object_wrappers','project_object_trace'],
+    input:{item,model,data,site:fn('begin').calls[0].id},exercise:({item,model,data,site})=>{
+      const messages=[],trace=ZephyrProjectObjectTrace.mount({t:(_,en)=>en,
+        send:(op,params)=>messages.push({op,...params}),history:ZephyrProjectDiagram.history(window)});
+      document.body.append(trace.root);trace.update({...model,status:'ready'});trace.choose(item.key);
+      const request=messages.find(m=>m.op==='objectWrappers').request;
+      trace.wrapperForm.result({...data,request});
+      const node=[...trace.root.querySelectorAll('.pan-node.fn')].find(el=>el.textContent.includes('begin'));
+      node.click();
+      const current=()=>trace.root.querySelector('[data-wrapper-site="'+site+'"]');
+      if (messages.at(-1).site!==site || current()?.getAttribute('aria-current')!=='location' ||
+          trace.root.querySelector('.trace-access-list [aria-current]')) throw Error('graph picks must mark precisely one indirect occurrence');
+      trace.clear_focus();trace.show();
+      if (messages.at(-1).op!=='objectFocus' || messages.at(-1).site!==site) throw Error('restore indirect occurrence without moving the editor');
+      trace.root.querySelector('.trace-heading .trace-location').click();
+      if (current().hasAttribute('aria-current') || messages.at(-1).site!==undefined) throw Error('return to direct definition');
+      current().click();trace.clear_focus();trace.show();
+      if (messages.at(-1).site!==site) throw Error('restore selected indirect list location');
+    }});
+});
