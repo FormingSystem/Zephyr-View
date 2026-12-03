@@ -86,7 +86,9 @@ function exercise(graph) {
   receive({type:'trackAtLocation',uri,line:2,column:11});
   receive({type:'projectFlow',status:'ready',revision:8,functions:[],entries:[],objects:[],files:[],scanned:1,trackedObjects:[{...object,uses:[{...object,role:'definition'},use]}]});
   check(tab('Object trace').getAttribute('aria-pressed')==='true' && q('.trace-heading h2').textContent==='gate','track a native cursor while waiting for initial indexing');
-  q('.trace-access-list [aria-current=location] button').click();check(last().op==='objectLocation' && last().key===object.key && last().use===1 && last().revision===8,'exact native object evidence');
+  const occurrence=q('.trace-access-list button[aria-current=location]');
+  check(occurrence?.textContent.includes('k_sem_take') && occurrence.textContent.includes('L2:10'),'tracked source call is selected in its group');
+  occurrence.click();check(last().op==='objectLocation' && last().key===object.key && last().use===1 && last().revision===8 && last().trace,'exact native object evidence and trace highlighting');
   check(document.documentElement.scrollWidth<=innerWidth,'fits current width');
 }
 
