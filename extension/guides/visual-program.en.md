@@ -68,6 +68,10 @@ Choose **Hide call relationships** to give the flow the entire canvas. **Show ca
 
 When two calls belong to the `if (value)` and `else` arms, the panorama shows one condition with True and False edges leading to the respective call sites. Double-click the condition to open its source line. Directives such as `#if` and `#ifdef` appear as compile-time conditions. Call sites also identify recognized argument macros such as `CONFIG_BOARD_TARGET`.
 
+Select the build directory you want to inspect. The studio tries to replay preprocessing with the compiler command for that source file. Statements included in this build use normal ink. Excluded statements, their arrows and any callees expanded at those sites appear faded and still open their source. Select a directive to see how the studio resolved it. For example, a macro defined as `0` makes `#ifdef FEATURE` true and `#if FEATURE` false.
+
+Changing builds or regenerating the configuration updates the diagram. If only configuration evidence is available, the details show “Build configuration”. If a header or expression cannot be resolved, the diamond reads “Build condition unknown” and both arms retain their normal tone. Determining which arm of a runtime `if` actually ran requires debugger or coverage data.
+
 Choose **Full build** to see the build's module dependency matrix. Find the source module on the left and follow its row to the target module. Numbers count static relationship sites in that direction. Diagonal cells count sites within the same module. Click a number to inspect the symbols and source locations, or double-click the module name to explore it.
 
 In the pictured `mps2/an386` build, the **Kernel services → Device drivers** cell contains four sites. Click **4**, then open the first source location. The editor shows `z_early_rand_get` calling `entropy_get_default_device()` on line 497 of `kernel/init.c`.
