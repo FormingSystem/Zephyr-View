@@ -75,7 +75,7 @@ function diagram(records,types,unlimited) {
     relation(signals, receives ? endpoint : actor, receives ? actor : endpoint, call.name,call,
       receives ? 'in' : outbound.has(call.name) ? 'out' : 'access',object);
   }
-  const symbols = [...types,...records.functions.map(r=>({...function_node(r),column:r.column,endLine:r.endLine,signature:r.signature,file_local:r.fileLocal})),
+  const symbols = [...types,...records.functions.map(r=>({...function_node(r),column:r.column,endLine:r.endLine,signature:r.signature,file_local:r.fileLocal,forwardAt:r.forwardAt})),
     ...records.objects.map(r=>({...node(r.name,r.api,r.line,r.conditional),column:r.column,external:r.external,file_local:r.fileLocal,
       handler:/^K_WORK(?:_DELAYABLE|_USER)?_DEFINE$/.test(r.api)?/^\s*&?\s*([A-Za-z_]\w*)\s*$/.exec(r.args[1])?.[1]:undefined}))].sort((a,b)=>a.line-b.line);
   return {entries,calls,signals,macroSites,interrupts:records.interrupts,symbols:symbols.slice(0,limit),

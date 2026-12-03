@@ -1,0 +1,11 @@
+.trace-wrappers {margin-block:1em;}
+.trace-wrappers :is(h3,ul) {margin:0;}
+.trace-wrapper-heading,.trace-wrapper-form {display:flex;align-items:baseline;flex-wrap:wrap;gap:.25em .6em;}
+.trace-wrapper-group,.trace-wrapper-form {border-block-start:1px solid var(--diagram-border);padding:.4em 0;}
+.trace-wrapper-heading small {color:var(--diagram-muted);}
+.trace-wrapper-group[data-origin=manual] .trace-wrapper-heading small {color:var(--diagram-accent);}
+.trace-wrapper-calls {list-style:none;padding-inline-start:.9em;border-inline-start:1px solid var(--diagram-border);}
+.trace-wrapper-calls button {overflow-wrap:anywhere;white-space:normal;text-align:start;}
+.trace-wrapper-calls button[aria-current=location] {box-shadow:inset 3px 0 var(--diagram-accent);background:var(--vscode-list-activeSelectionBackground,Highlight);color:var(--vscode-list-activeSelectionForeground,HighlightText);}
+.trace-wrapper-form .zv-symbol-list {flex:1 1 100%;min-width:0;}
+.trace-wrapper-form :is(.zv-symbol-results, .trace-wrapper-calls) {max-height:13em;overflow:auto;}

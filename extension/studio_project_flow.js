@@ -113,7 +113,7 @@ function build_project_flow(files,irq_config,is_application=()=>false) {
     const owners=new Map();
     for (const symbol of file.graph.symbols.filter(row=>row.kind==='function')) {
       const fn={...location(file,symbol),name:symbol.name,signature:symbol.signature,end:symbol.endLine,
-        file_local:symbol.file_local,conditional:!!symbol.conditional,calls:[]};
+        file_local:symbol.file_local,conditional:!!symbol.conditional,forwardAt:symbol.forwardAt,calls:[]};
       owners.set(symbol.id,fn);functions.push(fn);
       if (!by_name.has(fn.name)) by_name.set(fn.name,[]);
       by_name.get(fn.name).push(fn);

@@ -246,6 +246,18 @@ function after_parameters(tokens,pairs,i,right) {
 }
 
 /** A per-translation-unit lexical index. Unknown preprocessor alternatives are source candidates. */
+// The sole statement of a forwarding function directly invokes its delegate.
+// Keep the token location, so a nested call or another same-named call cannot match.
+function forwarded_call(tokens,pairs,body,end) {
+  let i=body+1;
+  if (tokens[i]?.value==='return') i++;
+  if (tokens[i]?.value==='(' && tokens[i+1]?.value==='void' && tokens[i+2]?.value===')') i+=3;
+  const token=tokens[i];
+  if (!token || token.conditional || token.macro || !identifier.test(token.value) || keywords.has(token.value)) return;
+  if (tokens[i+1]?.value==='(' && pairs.get(i+1)===end-2 && tokens[end-1].value===';')
+    return {line:token.line,column:token.column};
+}
+
 function extract(file, source, english, sourceId, tokens, pairs, coverage, unlimited=false) {
   const result = {threads:[], functions:[], objects:[], interrupts:[], calls:[], diagnostics:[]};
   if (coverage) result.macroSites=[];
@@ -310,6 +322,7 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage, unlim
       ownerEnd = pairs.get(body);
       const signature=spelling+'('+args.join(', ')+')';
       owner = {...at,name:direct || spelling,line:identifier_token.line,column:identifier_token.column,
+        forwardAt:forwarded_call(tokens,pairs,body,ownerEnd),
         fileLocal:storage_class(tokens,i,'static'),endLine:tokens[ownerEnd].line,
         signature:unlimited?signature:signature.replace(/\s+/g,' ').slice(0,200)};
       result.functions.push(owner);
