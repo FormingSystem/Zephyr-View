@@ -1,6 +1,7 @@
 'use strict';
 
 const {tokenize_controls,delimiters,after_parameters,definition_body}=require('./threadSource');
+const {build_branches,annotate_build,projected_text}=require('./source_build_branches');
 
 const jumps=new Set(['return','co_return','throw','break','continue','goto']);
 const unsupported=new Set(['try','catch','else','asm','__asm__','__try','__except','__finally','co_yield']);
@@ -66,12 +67,41 @@ function branch_tokens(tokens,start,end,directives) {
   return result;
 }
 
-/** Build a source-level CFG of the exact definition used by the project index. */
-function function_flow(text,definition) {
-  const {tokens,issueLine,directives}=tokenize_controls(text);
+function source_graph(text,definition,preserve) {
+  const {tokens,issueLine,directives}=tokenize_controls(text,false,preserve);
   const at=tokens.findIndex(t=>t.line===definition.line && t.column===definition.column);
   if (at<0 || issueLine && issueLine<=definition.endLine) return;
   return parse_function(text,definition,tokens,at,directives);
+}
+
+/** Preserve both sides for visual comparison. Some directives split a single
+ * C statement across arms; parse its known configuration at original offsets. */
+function function_flow(text,definition,context) {
+  if (!context) return source_graph(text,definition);
+  const branches=build_branches(text,context);
+  const graph=source_graph(text,definition,definition);
+  if (graph?.nodes) return annotate_build(graph,branches);
+  const known=branches.groups.filter(g=>g.line>definition.line && g.end<definition.endLine &&
+    g.arms.every(arm=>arm.active!==undefined));
+  function project(groups) {
+    const result=source_graph(projected_text(text,groups),definition,definition);
+    if (!result?.nodes) return;
+    result.projectedConditions=groups.map(({line,label})=>({line,label}));
+    return annotate_build(result,branches);
+  }
+  if (known.length) {
+    const lines=text.split(/\r\n|\n|\r/),at=graph?.diagnostic?.line;
+    const structural=known.filter(g=>at && g.line<at && at<g.end ||
+      g.arms.some(arm=>/\belse\s*$/.test(lines[arm.end-1])));
+    if (structural.length && structural.length<known.length) {
+      const result=project(structural);if (result) return result;
+    }
+    const result=project(known);if (result) return result;
+  }
+  // A locally fixed branch can contain intentionally invalid C. The original
+  // index parser can still produce a graph of its viable source alternatives.
+  const viable=source_graph(text,definition);
+  return viable?.nodes?annotate_build(viable,branches):graph || viable;
 }
 
 // A spelling such as CONFIG_READY can change between builds. Only fold literal integers.
@@ -323,6 +353,12 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
       control_range(i,label,'true',first,next);
       if (value(next)!=='else') return yes.concat(no);
       nodes[test].hasElse=true;
+      // #ifdef FEATURE / if (x) special(); else / #endif / common();
+      // The statement after #endif also runs when the entire C if is removed.
+      if (ctx.sharedElse?.at===i && value(next+1)==='#endif') {
+        nodes[test].sharedElse=true;ctx.sharedElse.completed=yes;next++;
+        return no;
+      }
       const fallback=++next,ends=within({owner:test,arm:'no'},()=>statement(no,ctx));
       control_range(i,label,'false',fallback,next);
       return yes.concat(ends);
@@ -433,10 +469,13 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
         scopes.push({owner:test,arm:'yes'});
       }
       const branch={...ctx,alternative:fallback?condition+' / #else':token.raw};
+      const sharedElse=token.value==='#if' && value(next)==='if'?{at:next}:undefined;
+      branch.sharedElse=sharedElse;
       while (next<end && !['#elif','#else','#endif'].includes(value(next))) arm=statement(arm,branch);
       ends.push(...arm);
       if (value(next)==='#endif') {
         next++;scopes.length=depth;
+        if (sharedElse?.completed) return [...sharedElse.completed,...statement([...ends,...pending],ctx)];
         return fallback?ends:ends.concat(pending);
       }
       if (next>=end || fallback) throw Error('conditional');

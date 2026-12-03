@@ -73,7 +73,7 @@ class SourcePreprocessor {
   get active() { return this.stack.length ? this.stack.at(-1).effective : 1; }
   get selected() { return this.stack.at(-1)?.selected ?? true; }
   opaque(name) { const macro=this.macros.get(name);return !!macro && macro.defined!==0; }
-  directive(statement,line) {
+  directive(statement,line,preserveArms=false) {
     const match=/^#\s*(\w+)\b\s*(.*)/.exec(statement);
     if (!match) return;
     const [,key,body]=match;
@@ -81,13 +81,13 @@ class SourcePreprocessor {
       const known=this.macros.get(body.trim())?.defined;
       const value=key==='if' ? condition(body,this.macros) : known===unknown ? unknown : key==='ifdef' ? known : 1-known;
       this.stack.push({parent:this.active,parentSelected:this.selected,parentPath:this.branch_path,remaining:1,line});
-      this.branch(value,line);
+      this.branch(preserveArms?unknown:value,line);
     } else if (['elif','else','endif'].includes(key)) {
       const frame=this.stack.at(-1);
       if (!frame || (key!=='endif' && frame.hadElse)) {this.issueLine??=line;return;}
       if (key==='endif') {this.stack.pop();this.branch_path=frame.parentPath;return;}
       frame.hadElse=key==='else';
-      this.branch(frame.hadElse ? 1 : condition(body,this.macros),line);
+      this.branch(frame.hadElse ? 1 : preserveArms?unknown:condition(body,this.macros),line);
     } else if (this.active!==0 && (key==='define' || key==='undef')) {
       const parts=/^([A-Za-z_]\w*)(.*)/.exec(body);
       if (!parts) return;

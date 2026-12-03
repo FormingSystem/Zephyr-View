@@ -29,7 +29,7 @@ function mask(source, incomplete) {
   });
 }
 
-function tokenize(source, firstBranch=false, onDirective) {
+function tokenize(source, firstBranch=false, onDirective, preserve) {
   const syntax = /#(?:\\\r?\n|[^\n])*|\s+|[A-Za-z_]\w*|\d[\w.]*|@+|->|::|./g;
   const tokens = [], preprocessor = new SourcePreprocessor(), literalErrors = [];
   // A lone CR starts a physical line too. Preserve token offsets into the original source.
@@ -46,7 +46,7 @@ function tokenize(source, firstBranch=false, onDirective) {
       problem++;
     }
     if (value.startsWith('#')) {
-      preprocessor.directive(value.replace(/\\\r?\n/g,' '),start);
+      preprocessor.directive(value.replace(/\\\r?\n/g,' '),start,preserve && start>preserve.line && start<preserve.endLine);
       if (onDirective) onDirective(value,start,column,match.index,preprocessor);
       continue;
     }
@@ -59,13 +59,13 @@ function tokenize(source, firstBranch=false, onDirective) {
 }
 
 /** Capture source spellings alongside the lexer's existing viable-branch decisions. */
-function tokenize_controls(source,firstBranch=false) {
+function tokenize_controls(source,firstBranch=false,preserve) {
   const directives=[];
   const lexical=tokenize(source,firstBranch,(raw,line,column,start,pp)=>{
     const key=/^#\s*(if|ifdef|ifndef|elif|else|endif)\b/.exec(raw)?.[1];
     if (key) directives.push({key,raw:source.slice(start,start+raw.length).trim(),line,column,start,end:start+raw.length,
       active:pp.active!==0,final:pp.stack.at(-1)?.remaining===0});
-  });
+  },preserve);
   return {...lexical,tokens:shared_braces(lexical.tokens,directives),directives};
 }
 
