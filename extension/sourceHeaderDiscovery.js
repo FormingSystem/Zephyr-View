@@ -286,4 +286,4 @@ function object_output(entry,directory) {
   if (index>=0 && typeof args[index+1]==='string') return args[index+1];
 }
 
-module.exports={discover_source_headers,direct_includes,database_entries,resolve_uri,uri_key,object_output,include_roots,search_candidates,build_defines};
+module.exports={discover_source_headers,direct_includes,database_entries,resolve_uri,uri_key,object_output,include_roots,search_candidates,build_defines,command_args};

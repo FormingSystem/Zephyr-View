@@ -216,6 +216,43 @@ test('database ownership separates the app from the kernel fallback and includes
   assert.equal(messages.at(-1).entries.filter(entry=>entry.name==='main').length,1);
 });
 
+test('changed build evidence reclassifies the same function while the source index is reused',async t=>{
+  const {api,docs,sources,flow,messages}=host_fixture();t.after(()=>flow.dispose());
+  const build=new uri('/work/build');
+  const main=docs[0];
+  main.text=['int main(void) {','#if defined(CONFIG_HI3322_TRNG)','  use_trng();','#else','  use_fallback();','#endif',
+    '#ifdef PRIVATE_TRACE','  trace();','#endif','  return 0;','}'].join('\n');
+  let generated='#define CONFIG_HI3322_TRNG 1\n',owner='/work/app',commands=true;
+  const entries=docs.map(doc=>({directory:build.path,file:doc.uri.path,
+    arguments:['cc',doc===main?'-UPRIVATE_TRACE':'-DPRIVATE_TRACE=1','-imacros','zephyr/include/generated/zephyr/autoconf.h']}));
+  api.workspace.fs={stat:async()=>({type:1,size:200,mtime:1}),readFile:async u=>{
+    if (u.path.endsWith('/CMakeCache.txt')) return Buffer.from('APPLICATION_SOURCE_DIR:PATH='+owner);
+    if (u.path.endsWith('/compile_commands.json') && commands) return Buffer.from(JSON.stringify(entries));
+    if (u.path.endsWith('/autoconf.h')) return Buffer.from(generated);
+    throw Error('file not found');
+  }};
+  let changed;
+  api.workspace.createFileSystemWatcher=()=>({onDidChange:cb=>{changed=cb;},onDidCreate(){},onDidDelete(){},dispose(){}});
+  flow.target.buildDir=()=>build;sources.catalog.root_for=()=>true;
+  async function current() {
+    const model=messages.findLast(m=>m.type==='projectFlow');
+    await flow.control_flow({revision:model.revision,id:model.functions.find(f=>f.name==='main').id,request:1});
+    const graph=messages.at(-1).graph;
+    return {evidence:graph.buildEvidence,steps:['use_trng();','use_fallback();','trace();'].map(n=>graph.nodes.find(x=>x.name===n).compileState)};
+  }
+  await flow.refresh();
+  assert.deepEqual(await current(),{evidence:'configuration',steps:['active','inactive','inactive']});
+  generated='#define CONFIG_OTHER_BOARD 1\n';changed(new uri('/work/build/zephyr/include/generated/zephyr/autoconf.h'));
+  await flow.refresh(true,true);
+  assert.equal(messages.at(-1).parsed,0);
+  assert.deepEqual(await current(),{evidence:'configuration',steps:['inactive','active','inactive']});
+  commands=false;generated='#define CONFIG_HI3322_TRNG 1\n';
+  await flow.analyze_application();
+  assert.deepEqual(await current(),{evidence:'configuration',steps:['active','inactive','unknown']});
+  owner='/work/another-app';await flow.refresh();
+  assert.deepEqual(await current(),{evidence:undefined,steps:['unknown','unknown','unknown']});
+});
+
 test('follow a target include directory and nested quoted headers outside the application',async t=>{
   const {flow,api,docs,sources,messages}=host_fixture();t.after(()=>flow.dispose());
   const build=new uri('/work/build'),src=docs[0];
@@ -327,12 +364,17 @@ test('sysbuild chooses the compilation database owned by the selected app across
   add(boot,'CMakeCache.txt','APPLICATION_SOURCE_DIR:PATH='+child('bootapp').fsPath);
   add(image,'CMakeCache.txt','APPLICATION_SOURCE_DIR:PATH='+app.fsPath);
   add(image,'compile_commands.json',JSON.stringify([{directory:image.fsPath,file:entry.fsPath}]));
+  add(build,'zephyr/.config','CONFIG_IMAGE=2\n');
+  add(boot,'zephyr/.config','CONFIG_IMAGE=3\n');
+  add(image,'zephyr/.config','CONFIG_IMAGE=1\n');
   api.workspace.fs={readFile:async uri=>content.get(uri.fsPath.toLowerCase()),stat:async()=>({type:1,mtime:1,size:20})};
   api.workspace.findFiles=async()=>[];flow.target.buildDir=()=>build;
   sources.catalog.root_for=()=>true;
   await flow.refresh();
   assert.equal(messages.at(-1).mode,'database');
   assert.equal(messages.at(-1).scanned,1);assert.equal(messages.at(-1).functions[0].uri,entry.toString());
+  const context=await flow.macro_context(flow.file_by_uri.get(entry.toString()),docs[0].text);
+  assert.equal(context.macros.get('CONFIG_IMAGE'),'1');
 });
 
 function exercise(view) {

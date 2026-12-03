@@ -7,12 +7,16 @@ const {contains_uri,source_pattern,source_suffixes,supports_source}=require('./s
 const {studio_index_cache}=require('./studio_index_cache');
 const {interrupt_config,bind_interrupts}=require('./studio_interrupts');
 const {function_flow}=require('./source_control_flow');
+const {image_macros,source_macros}=require('./studio_build_macros');
+const {compiler_branches}=require('./compilerBranchEvidence');
 const {index_object_file,link_project_objects}=require('./source_object_index');
 const {studio_object_rename}=require('./studio_object_rename');
 const {linked_archive_symbols,attach_linked_archives}=require('./studio_linked_libraries');
 const {database_entries,resolve_uri,uri_key,object_output,direct_includes,include_roots,search_candidates,build_defines}=require('./sourceHeaderDiscovery');
 
 const translation_unit=/\.(c|cc|cpp|cxx)$/i;
+const macro_header=/\.(h|hh|hpp|hxx|inl|ipp|tcc|tpp|inc|def)$/i;
+const watch_sources='**/*.{'+[...source_suffixes,'inc','def'].flatMap(s=>[s,s.toUpperCase()]).join(',')+'}';
 // A header can occur in several compilation contexts. Keep the strongest proven membership.
 const membership={browsed:0,dependency:1,application:2};
 const exclude='**/{.git,.west,.cache,.venv,node_modules,build,build-*,cmake-build-*,CMakeFiles}/**';
@@ -20,8 +24,8 @@ const rename_suffixes=[...source_suffixes,'s','asm','ld','lds','inc'];
 const rename_pattern='**/*.{'+rename_suffixes.flatMap(s=>[s,s.toUpperCase()]).join(',')+'}';
 const fingerprint=text=>createHash('sha256').update(text).digest('hex');
 
-/** 只采用归属于当前应用的编译数据库，过滤生成文件和工程授权边界之外的路径。 */
-async function compiled_sources(api,application,build,catalog,current,fresh=false,allow_domains=true) {
+/** Resolve the image that actually belongs to the selected application, including a sysbuild child. */
+async function application_image(api,application,build,current,allow_domains=true) {
   if (!build) return;
   const cache_file=resolve_uri(build,'CMakeCache.txt');
   const {cache}=cacheEntries(Buffer.from(await api.workspace.fs.readFile(cache_file)).toString('utf8'));
@@ -34,22 +38,29 @@ async function compiled_sources(api,application,build,catalog,current,fresh=fals
       if (!current()) return;
       const child=resolve_uri(build,domain.dir);
       if (!contains_uri(build,child)) continue;
-      const compiled=await compiled_sources(api,application,child,catalog,current,fresh,false).catch(()=>undefined);
-      if (compiled) return compiled;
+      const image=await application_image(api,application,child,current,false).catch(()=>undefined);
+      if (image) return image;
     }
     return;
   }
   const owner=resolve_uri(build,cache.get('APPLICATION_SOURCE_DIR') || cache.get('CMAKE_HOME_DIRECTORY'));
-  if (!owner || uri_key(owner)!==uri_key(application)) return;
+  if (owner && uri_key(owner)===uri_key(application)) return build;
+}
+
+/** Only admit compilation units inside the authorized source roots. */
+async function compiled_sources(api,application,build,catalog,current,fresh) {
+  if (!build) return;
   const entries=await database_entries(api,resolve_uri(build,'compile_commands.json'),()=>!current(),true,fresh);
   if (!entries.length) return;
   const files=new Map(),dependencies=new Map(),scope=catalog.scope(),contexts=new Map(),root_sets=new Map();
-  const app_objects=resolve_uri(build,'CMakeFiles/app.dir'),defines=new Set();
+  const app_objects=resolve_uri(build,'CMakeFiles/app.dir'),defines=new Set(),macroEntries=new Map();
   for (const entry of entries) {
     if (typeof entry?.directory!=='string' || typeof entry.file!=='string' || !translation_unit.test(entry.file)) continue;
     const directory=resolve_uri(build,entry.directory),uri=resolve_uri(directory,entry.file);
     if (!uri || contains_uri(build,uri) || !catalog.root_for(uri,scope)) continue;
     const key=uri_key(uri);
+    if (!macroEntries.has(key)) macroEntries.set(key,[]);
+    macroEntries.get(key).push(entry);
     for (const name of build_defines(entry,directory)) defines.add(name);
     const roots=include_roots(entry,directory) || {ambiguous:true,skipCurrent:true};
     const signature=JSON.stringify([roots.skipCurrent,...[roots.quote,roots.normal,roots.system].map(list=>list?.map(uri_key))]);
@@ -63,7 +74,7 @@ async function compiled_sources(api,application,build,catalog,current,fresh=fals
     } else dependencies.set(key,uri);
   }
   const sorted=map=>[...map.values()].sort((a,b)=>a.path.localeCompare(b.path));
-  return {application:sorted(files),dependencies:sorted(dependencies),build,contexts,defines};
+  return {application:sorted(files),dependencies:sorted(dependencies),build,contexts,defines,macroEntries};
 }
 
 /** 将同一批文件的词法证据连接起来。导航句柄仅在当前索引版本内有效。 */
@@ -278,6 +289,9 @@ class studio_project_flow {
     if (this.listeners.length) return;
     const {workspace,RelativePattern}=this.api;
     const changed=(uri,membership=false)=>{
+      if (this.watchMacroHeaders && macro_header.test(uri.path)) {
+        this.schedule(membership?undefined:uri);return;
+      }
       if (!supports_source({uri})) return;
       if (contains_uri(this.application,uri) || this.catalog?.keys.has(uri_key(uri)) || (membership && this.catalog?.probes.has(uri_key(uri)))) this.schedule(membership?undefined:uri);
     };
@@ -286,7 +300,7 @@ class studio_project_flow {
       if (listen) this.listeners.push(listen(doc=>changed(doc.uri)));
     }
     for (const root of this.sources.catalog.scope().roots) {
-      const watcher=workspace.createFileSystemWatcher(new RelativePattern(root,source_pattern));
+      const watcher=workspace.createFileSystemWatcher(new RelativePattern(root,watch_sources));
       watcher.onDidChange(changed);watcher.onDidDelete(uri=>changed(uri,true));watcher.onDidCreate(uri=>changed(uri,true));
       this.listeners.push(watcher);
     }
@@ -313,7 +327,7 @@ class studio_project_flow {
     this.build_watcher?.dispose();
     this.build_key=key;
     if (!build) return;
-    const watcher=this.api.workspace.createFileSystemWatcher(new this.api.RelativePattern(build,'**/{compile_commands.json,CMakeCache.txt,domains.yaml,devicetree_generated.h,autoconf.h,.config,zephyr.map}'));
+    const watcher=this.api.workspace.createFileSystemWatcher(new this.api.RelativePattern(build,'**/{compile_commands.json,CMakeCache.txt,domains.yaml,*.h,*.hpp,*.inc,*.def,.config,zephyr.map}'));
     for (const listen of [watcher.onDidChange,watcher.onDidCreate,watcher.onDidDelete]) listen(()=>this.schedule());
     this.build_watcher=watcher;
   }
@@ -321,7 +335,8 @@ class studio_project_flow {
   async discover(current,fresh) {
     const build=await this.target.buildDir?.(this.folder);
     if (current()) this.watch_build(build);
-    const compiled=await compiled_sources(this.api,this.application,build,this.sources.catalog,current,fresh).catch(()=>undefined);
+    const macroBuild=await application_image(this.api,this.application,build,current).catch(()=>undefined);
+    const compiled=await compiled_sources(this.api,this.application,macroBuild,this.sources.catalog,current,fresh).catch(()=>undefined);
     const found=compiled?compiled.application:await this.api.workspace.findFiles(new this.api.RelativePattern(this.application,source_pattern),exclude,Number.MAX_SAFE_INTEGER);
     const sources=found.filter(uri=>translation_unit.test(uri.path) && (compiled || contains_uri(this.application,uri)));
     const dependencies=this.include_dependencies && compiled?compiled.dependencies:[];
@@ -329,6 +344,7 @@ class studio_project_flow {
     const unique=new Map([...ordered,...this.extra.values()].filter(uri=>!contains_uri(build,uri)).map(uri=>[uri_key(uri),uri]));
     return {uris:[...unique.values()],keys:new Set(unique.keys()),mode:compiled?'database':'application',
       application_sources:new Set(sources.map(uri_key)),dependency_sources:new Set(dependencies.map(uri_key)),
+      macroBuild,macroEntries:compiled?.macroEntries,imageMacros:await image_macros(this.api,macroBuild),
       linkedArchives:compiled && await linked_archive_symbols(this.api,compiled.build),
       irq_config:await interrupt_config(this.api,compiled?.build,compiled?.defines),contexts:compiled?.contexts,defines:compiled?.defines,build,probes:new Map(),
       dependency_count:compiled?.dependencies.length || 0};
@@ -370,6 +386,7 @@ class studio_project_flow {
       attach_linked_archives(view.functions,catalog.linkedArchives,view.files);
       this.previous={revision:this.revision,locations:this.locations};
       this.locations=locations;this.revision=revision;
+      this.compilerEvidence=new Map();
       this.object_context={revision,items:view.trackedObjects,files,defines:catalog.defines,complete:!counts.skipped && !counts.stale && (!catalog.dependency_count || this.include_dependencies)};
       this.by_object=new Map(view.trackedObjects.map(obj=>[obj.key,obj]));
       this.file_by_uri=new Map(files.map(file=>[file.uri.toString(),file]));
@@ -478,12 +495,33 @@ class studio_project_flow {
     if (!await this.sources.catalog.authorized(loc.file.uri)) return {};
     const doc=await this.api.workspace.openTextDocument(loc.file.uri);
     const text=doc.getText();
-    const graph=fingerprint(text)===loc.file.digest?function_flow(text,loc.row):{issue:'stale'};
+    if (fingerprint(text)!==loc.file.digest) return {doc,graph:{issue:'stale'}};
+    const context=await this.macro_context(loc.file,text);
+    const graph=function_flow(text,loc.row,context);
+    if (graph?.nodes) {
+      if (context.compilerArms?.size) graph.buildEvidence='compiler';
+      else if (context.completeConfig || context.macros.size) graph.buildEvidence='configuration';
+    }
     return {doc,graph};
+  }
+
+  async macro_context(file,text) {
+    const key=uri_key(file.uri),catalog=this.catalog,entries=catalog?.macroEntries?.get(key);
+    const config=file.inBuild?catalog?.imageMacros:undefined;
+    const context=source_macros(entries,catalog?.macroBuild,config);
+    if (file.uri.scheme!=='file' || entries?.length!==1 || !/^[ \t]*#[ \t]*(?:if|elif)/m.test(text)) return context;
+    this.watchMacroHeaders=true;
+    const dirtyHeader=this.api.workspace.textDocuments.some(doc=>doc.isDirty && !doc.isClosed && macro_header.test(doc.uri.path));
+    if (dirtyHeader) return context;
+    if (!this.compilerEvidence.has(key)) {
+      this.compilerEvidence.set(key,compiler_branches(entries[0],text).catch(()=>undefined));
+    }
+    return {...context,compilerArms:await this.compilerEvidence.get(key)};
   }
 
   async control_flow({revision,id,request,step,op}) {
     if (!this.api.workspace.isTrusted || this.disposed || revision!==this.revision || !Number.isSafeInteger(id)) return;
+    const serial=this.serial;
     const loc=this.locations?.get(id);
     if (loc?.row.kind!=='function') return;
     const latest=op==='flowLocation'?(this.navigation=Symbol()):undefined;
@@ -493,7 +531,7 @@ class studio_project_flow {
       ({doc,graph}=await this.read_control_flow(loc));
       if (!doc) graph={issue:'unavailable'};
     } catch {graph={issue:'unavailable'};}
-    if (this.disposed || revision!==this.revision) return;
+    if (this.disposed || serial!==this.serial || revision!==this.revision) return;
     if (op==='flowLocation') {
       const row=step==='diagnostic'?graph?.diagnostic:Number.isSafeInteger(step) && graph?.nodes?.[step];
       if (row && this.navigation===latest && this.sources.request===source_request)
