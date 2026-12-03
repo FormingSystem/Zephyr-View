@@ -363,7 +363,8 @@ test('sysbuild chooses the compilation database owned by the selected app across
     {name:'boot',build_dir:boot.fsPath},{name:'image',build_dir:image.fsPath}]}));
   add(boot,'CMakeCache.txt','APPLICATION_SOURCE_DIR:PATH='+child('bootapp').fsPath);
   add(image,'CMakeCache.txt','APPLICATION_SOURCE_DIR:PATH='+app.fsPath);
-  add(image,'compile_commands.json',JSON.stringify([{directory:image.fsPath,file:entry.fsPath}]));
+  add(image,'compile_commands.json',JSON.stringify([{directory:image.fsPath,file:entry.fsPath,
+    arguments:['cc','-imacros','zephyr/include/generated/zephyr/autoconf.h','-c',entry.fsPath]}]));
   add(build,'zephyr/.config','CONFIG_IMAGE=2\n');
   add(boot,'zephyr/.config','CONFIG_IMAGE=3\n');
   add(image,'zephyr/.config','CONFIG_IMAGE=1\n');
