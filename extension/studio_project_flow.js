@@ -490,6 +490,7 @@ class studio_project_flow {
       location={uri:call.file.uri.toString(),line:call.line,column:call.column,spelling:call.row.operation};
     }
     if (!location) return;
+    if (trace && this.highlights?.item && this.highlights.item!==object) this.clear_object_trace();
     const latest=this.navigation=Symbol(),source_request=this.sources.request;
     this.traceRequest=latest;
     const file=this.file_by_uri?.get(location.uri);

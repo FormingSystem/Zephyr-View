@@ -39,6 +39,11 @@ test('an indexed selection paints the paired editor, separates two uses on one l
   await flow.object_location({...message,op:'objectFocus'});
   assert.equal(opens.length,1);assert.deepEqual(coords('current'),[[0,11,0,16]]);
   await flow.object_location({...message,site:826});assert.equal(opens.length,1);
+  const blocked='file:///app/excluded.c';
+  flow.by_object.set('excluded',{name:'excluded',key:'excluded',uri:blocked,uses:[]});
+  await flow.object_location({...message,key:'excluded'});
+  assert.ok(decorations.every(s=>!s.current.length),'a missing definition must not leave the previous object highlighted');
+  await flow.object_location({...message,op:'objectFocus'});
   lines.unshift('// source has moved');doc.version++;events.edit({document:doc,contentChanges:[{}]});
   assert.ok(decorations.every(s=>!s.current.length));
   flow.clear_object_trace();assert.ok(decorations.every(s=>!s.current.length));
