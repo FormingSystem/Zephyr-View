@@ -239,7 +239,7 @@ class ObjectReader {
     for(let i=fn.id+2;i<fn.right;) {
       const comma=this.boundary(i,fn.right,[',']),equal=this.boundary(i,comma,['=']);
       const spec=this.spec(i,equal),arg=spec && this.declarator(spec.i,equal);
-      if(arg) {ctx.locals.add(this.at(arg.index));paths.declare_local(this,ctx,spec,arg);}
+      if(arg) {ctx.locals.add(this.at(arg.index));if (!arg.function) paths.declare_local(this,ctx,spec,arg);}
       else for (let p=i;p<equal;p++) if(identifier.test(this.at(p))) ctx.locals.add(this.at(p));
       i=comma+1;
     }

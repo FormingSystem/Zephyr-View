@@ -189,3 +189,8 @@ test('an included typedef supplies member types and aliases do not outlive autom
   assert.ok(temp);assert.deepEqual(temp.uses.map(u=>u.role),['definition','address']);
   assert.ok(items.find(o=>o.name==='p').uses.at(-1).targetUnknown);
 });
+
+test('a C callback declared as a function parameter preserves the enclosing source index',()=>{
+  const {items,functions}=fixture({'callbacks.c':'int status;\nvoid visit(void callback(int), int n){ callback(n); status=n; }'});
+  assert.equal(functions[0].name,'visit');assert.deepEqual(items.find(o=>o.name==='status').uses.map(u=>u.role),['definition','write']);
+});
