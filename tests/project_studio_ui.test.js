@@ -84,7 +84,11 @@ function exercise(graph) {
   const object={uri,path:'src/main.c',line:1,column:4,name:'gate',kind:'k_sem',key:'src/main.c:gate'};
   const use={uri,path:'src/main.c',line:2,column:9,role:'api',operation:'k_sem_take'};
   receive({type:'trackAtLocation',uri,line:2,column:11});
-  receive({type:'projectFlow',status:'ready',revision:8,functions:[],entries:[],objects:[],files:[],scanned:1,trackedObjects:[{...object,uses:[{...object,role:'definition'},use]}]});
+  const catalog=Array.from({length:130},(_,i)=>({...object,key:'other'+i,name:'other'+i,uses:[]}));
+  const packed=ZephyrObjectTransfer.pack_model({type:'projectFlow',status:'ready',revision:8,functions:[],entries:[],objects:[],files:[],scanned:1,
+    trackedObjects:[...catalog,{...object,uses:[{...object,role:'definition'},use]}]});
+  check(!packed.trackedObjects && packed.objectTable.rows.length===131,'large ready messages use the compact representation');
+  receive(packed);
   check(tab('Object trace').getAttribute('aria-pressed')==='true' && q('.trace-heading h2').textContent==='gate','track a native cursor while waiting for initial indexing');
   const occurrence=q('.trace-access-list button[aria-current=location]');
   check(occurrence?.textContent.includes('k_sem_take') && occurrence.textContent.includes('L2:10'),'tracked source call is selected in its group');
@@ -93,7 +97,7 @@ function exercise(graph) {
 }
 
 test('the project flow and current file share a native editor and a scoped file picker',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
+  exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_object_transfer','project_studio'],
     styles:['project_studio','sourceRelations','project_panorama','project_diagram','project_object_trace'],body:`<main id="project-studio"></main><script>
     const messages=[];let state={};
     function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>state,setState:s=>state=s};}

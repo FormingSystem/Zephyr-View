@@ -2,6 +2,7 @@
 const {object_wrappers}=require('./studio_object_wrappers');
 
 const {randomBytes}=require('node:crypto');
+const {pack_model}=require('./media/threadStudio/project_object_transfer');
 const {studio_project_flow}=require('./studio_project_flow');
 const {studio_project_sources}=require('./studioProjectSourceHost');
 const {ProgramDebugControls, launchBesideStudio}=require('./programDebugControls');
@@ -39,7 +40,7 @@ async function selected_application(api,folder,target,context) {
 function panel_html(api,web,root) {
   const nonce=randomBytes(20).toString('hex');
   const asset=name=>web.asWebviewUri(api.Uri.joinPath(root,'threadStudio',name));
-  const scripts=['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList',
+  const scripts=['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','project_object_transfer',
     'studioToolbar','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph','project_flow','project_concurrency','project_object_wrappers','project_object_trace','source_uml_model','source_uml_view','project_studio'];
   const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_object_wrappers','project_studio','project_diagram','project_debug_pause'];
   const lang=api.env.language.startsWith('zh')?'zh-CN':'en';
@@ -59,7 +60,7 @@ class studio_application_panel {
       api.ViewColumn.Active,{enableScripts:true,retainContextWhenHidden:true,localResourceRoots:[root]});
     const send=async data=>{
       if (this.disposed) return;
-      await panel.webview.postMessage(data);
+      await panel.webview.postMessage(pack_model(data));
       if (data.type==='projectFlow') this.pause?.refresh(true);
       if (data.type==='projectFlow' && data.status==='ready' && this.ready && this.requested_uml && data.revision===this.flow.serial)
         await this.open_source_uml(this.requested_uml.kind,this.requested_uml.origin);

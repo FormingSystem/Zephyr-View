@@ -404,6 +404,7 @@
       button(t('关闭','Close'),()=>definitions.replaceChildren()));
   }
   function receive({data:message}) {
+    if (message?.objectTable) message=ZephyrObjectTransfer.unpack_model(message);
     switch(message?.type) {
     case 'openProjectStudio':
       title.textContent=message.application || t('工程执行流','Project flow');title.title=title.textContent;
