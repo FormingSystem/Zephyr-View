@@ -74,4 +74,4 @@ async function automatic_configuration(vscode, context, snapshot) {
     serverpath,...qemu,runToEntryPoint:'main'};
 }
 
-module.exports = {automatic_configuration, debug_text};
+module.exports = {automatic_configuration, debug_text, image_file};

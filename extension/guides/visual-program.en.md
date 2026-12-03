@@ -72,6 +72,8 @@ Select the build directory you want to inspect. The studio tries to replay prepr
 
 Changing builds or regenerating the configuration updates the diagram. If only configuration evidence is available, the details show “Build configuration”. If a header or expression cannot be resolved, the diamond reads “Build condition unknown” and both arms retain their normal tone. Determining which arm of a runtime `if` actually ran requires debugger or coverage data.
 
+When the built-in GDB debugger pauses the current application's build, open the paused function in the application panorama or the function flowchart. If the stopped thread's top frame identifies a single statement, “Debugger paused” and its line number appear above that node. The marker follows stepping and clears on resume or session end. Selecting another statement keeps the actual pause location. The chart omits the marker when several statements share the line, the source has changed or the debugger is using a different build image.
+
 Choose **Full build** to see the build's module dependency matrix. Find the source module on the left and follow its row to the target module. Numbers count static relationship sites in that direction. Diagonal cells count sites within the same module. Click a number to inspect the symbols and source locations, or double-click the module name to explore it.
 
 In the pictured `mps2/an386` build, the **Kernel services → Device drivers** cell contains four sites. Click **4**, then open the first source location. The editor shows `z_early_rand_get` calling `entropy_get_default_device()` on line 497 of `kernel/init.c`.

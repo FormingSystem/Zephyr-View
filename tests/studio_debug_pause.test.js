@@ -1,0 +1,149 @@
+'use strict';
+
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const fs=require('node:fs/promises');
+const {pathToFileURL}=require('node:url');
+const {setImmediate:turn}=require('node:timers/promises');
+const {ThreadDebug}=require('../extension/threadDebug');
+const {StudioDebugPause}=require('../extension/studio_debug_pause');
+const {exercise_webview,browser_required}=require('./helpers/studioWebview');
+const {inspect_buffer}=require('../extension/liveSourceGraph');
+const {function_flow}=require('../extension/source_control_flow');
+const {DebugAdapter}=require('../extension/debug/adapter');
+
+const file=name=>({fsPath:name,path:pathToFileURL(name).pathname,scheme:'file',toString:()=>pathToFileURL(name).href});
+function fixture(t,app,customRequest,workspace={},config={}) {
+  const messages=[],noEvent=()=>({dispose(){}}),folder={uri:file(app)};
+  const debug={registerDebugAdapterTrackerFactory:noEvent,onDidStartDebugSession:noEvent,
+    onDidTerminateDebugSession:noEvent,onDidChangeActiveDebugSession:noEvent};
+  const runtime=new ThreadDebug(debug);
+  const api={Uri:{file},workspace:{isTrusted:true,textDocuments:[],onDidChangeTextDocument:noEvent,
+    fs:{stat:async()=>({mtime:123})},...workspace}};
+  const image=path.join(app,'zephyr.elf');
+  const session={id:'session',type:'zephyr-gdb',workspaceFolder:folder,
+    configuration:{cwd:app,executable:image,...config},customRequest};
+  const tracker=runtime.tracker(session);
+  const view=new StudioDebugPause(api,runtime,folder,folder.uri,m=>messages.push(m),async()=>image);
+  t.after(()=>{view.dispose();runtime.dispose();});
+  const event=(event,body)=>tracker.onDidSendMessage({type:'event',event,body});
+  return {messages,tracker,event,view,session,api};
+}
+
+test('only the stopped thread and matching application image supply a pause line; resumed requests cannot repaint it',async t=>{
+  const app=path.resolve('tests'),source=path.join(app,'main.c'),pending=[],calls=[];
+  const row={line:13,source:{path:source}};
+  const h=fixture(t,app,(command,args)=>{
+    calls.push({command,args});return new Promise(resolve=>pending.push(resolve));
+  });
+  h.event('stopped',{threadId:4,allThreadsStopped:true});await turn();
+  assert.deepEqual(calls,[{command:'stackTrace',args:{threadId:4,startFrame:0,levels:1}}]);
+  h.event('continued',{threadId:4});pending.shift()({stackFrames:[row]});await turn();
+  assert.equal(h.messages.at(-1).location,null);
+  h.event('stopped',{threadId:3});await turn();
+  pending.shift()({stackFrames:[row,{line:49,source:{path:source}}]});await turn();
+  assert.equal(h.messages.at(-1).location.uri,file(source).toString());
+  assert.equal(h.messages.at(-1).location.line,13);
+  h.event('terminated',{});assert.equal(h.messages.at(-1).location,null);
+});
+
+const {ZEPHYR_TEST_GCC:gcc,ZEPHYR_TEST_GDB:gdbPath,ZEPHYR_TEST_QEMU:serverpath}=process.env;
+test('ARM GDB and QEMU expose the real top line through the Studio host and clear it when the core resumes',
+  {skip:!gcc || !gdbPath || !serverpath?'Set ZEPHYR_TEST_GCC, ZEPHYR_TEST_GDB and ZEPHYR_TEST_QEMU':false},async t=>{
+    const cache=path.resolve(__dirname,'../.cache');
+    await fs.mkdir(cache,{recursive:true});
+    const app=await fs.mkdtemp(path.join(cache,'pause-target-'));
+    t.after(()=>fs.rm(app,{recursive:true,force:true,maxRetries:3}));
+    const fixtureFile=path.resolve(__dirname,'native/fixtures/gdb_probe.c'),source=path.join(app,'main.c'),elf=path.join(app,'zephyr.elf');
+    await fs.copyFile(fixtureFile,source);
+    const lines=(await fs.readFile(source,'utf8')).split(/\r?\n/);
+    const line=statement=>{const n=lines.findIndex(l=>l.trim()===statement)+1;assert.ok(n);return n;};
+    await require('node:util').promisify(require('node:child_process').execFile)(gcc,[
+      '-mcpu=cortex-m4','-mthumb','-g3','-O0','-ffreestanding','-nostdlib','-T',fixtureFile.replace(/\.c$/,'.ld'),source,'-o',elf
+    ],{cwd:app,windowsHide:true,env:{...process.env,TMP:app,TEMP:app,TMPDIR:app}});
+    let seq=0;
+    const responses=new Map();
+    const request=async(command,args={})=>{
+      const msg={type:'request',seq:++seq,command,arguments:args};h.tracker.onWillReceiveMessage(msg);
+      await adapter.receive(msg);
+      const response=responses.get(msg.seq);assert.ok(response?.success,response?.message || command);
+      return response.body;
+    };
+    const h=fixture(t,app,request,{fs:{stat:uri=>fs.stat(uri.fsPath)}});
+    const adapter=new DebugAdapter(msg=>{
+      h.tracker.onDidSendMessage(msg);if (msg.type==='response') responses.set(msg.request_seq,msg);
+    });
+    const waitLine=async expected=>{
+      for (let i=0;i<300;i++) {
+        const at=h.messages.at(-1)?.location;
+        if (at?.line===expected && at.uri===file(source).toString()) return;
+        await new Promise(done=>setTimeout(done,25));
+      }
+      assert.fail('Expected top frame at '+source+' L'+expected+'; received '+JSON.stringify(h.messages));
+    };
+    try {
+      await request('initialize',{linesStartAt1:true,columnsStartAt1:true,pathFormat:'path'});
+      await request('launch',{request:'launch',cwd:app,executable:elf,gdbPath,serverpath,servertype:'qemu',
+        machine:'mps2-an386',cpu:'cortex-m4',runToEntryPoint:'main'});
+      await request('configurationDone');await waitLine(line('observed = 0;'));
+      const target=line('observed = result;');
+      const points=await request('setBreakpoints',{source:{path:source},breakpoints:[{line:target}]});
+      assert.equal(points.breakpoints[0].verified,true);
+      await request('continue',{threadId:1});await waitLine(target);
+      await request('continue',{threadId:1});assert.equal(h.messages.at(-1).location,null);
+      await request('terminate');assert.equal(h.messages.at(-1).location,null);
+    } finally {await adapter.close();}
+  });
+
+test('an unresolved image, foreign debugger, different ELF or application, missing source, and stale text stay unmarked',async t=>{
+  const app=path.resolve('tests'),source=path.join(app,'main.c');
+  let frame={line:5,source:{path:source}},dirty=false,newer=false;
+  const h=fixture(t,app,async()=>({stackFrames:[frame]}),{
+    fs:{stat:async uri=>({mtime:newer && uri.fsPath===source?200:100})}
+  });
+  async function stopped() {
+    h.api.workspace.textDocuments=dirty?[{uri:file(source),isDirty:true}]:[];
+    h.event('stopped',{threadId:2});await turn();assert.equal(h.messages.at(-1)?.location,null);
+  }
+  h.session.type='cppdbg';h.view.refresh(true);await stopped();
+  h.session.type='zephyr-gdb';h.session.configuration.cwd=path.join(app,'other');await stopped();
+  h.session.configuration.cwd=app;h.session.configuration.executable=path.join(app,'other','zephyr.elf');await stopped();
+  h.session.configuration.executable=path.join(app,'zephyr.elf');const selected=h.view.selectedImage;
+  h.view.selectedImage=async()=>undefined;await stopped();h.view.selectedImage=selected;
+  dirty=true;await stopped();dirty=false;newer=true;await stopped();newer=false;
+  for (const source of [{path:'main.c'},{path:path.join(app,'main.c'),sourceReference:12},{}]) {
+    frame={line:5,source};await stopped();
+  }
+});
+
+test('flowchart marks just the exact executable source row, independent of selection and static build coloring',browser_required,async t=>{
+  const text=['int main(void) {','  step_a();','  step_b(); step_c();','  return 0;','}'].join('\n');
+  const parsed=inspect_buffer('main.c',text).graph,chart=function_flow(text,parsed.symbols.find(fn=>fn.name==='main'));
+  const uri={scheme:'file',path:'/app/main.c',with(parts){return {...this,...parts};},toString(){return 'file://'+this.path;}};
+  const project=require('../extension/studio_project_flow').build_project_flow([{path:'main.c',uri,graph:parsed}]);
+  const {locations,...model}=project;
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_panorama','project_function_graph','project_flow'],
+    styles:['project_flow','project_panorama','project_diagram','project_debug_pause'],input:{graph:chart,model},exercise:({graph,model})=>{
+      const flow=ZephyrProjectFlow.mount({t:(_,en)=>en,send:()=>{}}),uri='file:///app/main.c';
+      document.body.append(flow.root);flow.update({...model,status:'ready',revision:1});flow.set_mode('flow');
+      const fn=model.functions[0];
+      flow.control.control(graph,fn);
+      const check=(condition,message)=>{if(!condition) throw Error(message);};
+      const marked=()=>flow.control.scene.querySelector('.debug-paused-step');
+      flow.set_pause({uri,line:2});
+      check(marked()?.innerText.includes('step_a') && marked().ariaDescription==='Debugger paused · L2','exact current row');
+      flow.control.select(graph.nodes.find(n=>n.control==='return').id,false,false);
+      check(marked()?.innerText.includes('step_a'),'selecting another row must preserve the frame');
+      flow.set_pause({uri:'file:///different/main.c',line:2});check(!marked(),'different file with same basename');
+      flow.set_pause({uri,line:3});check(!marked(),'separate statements on the same debugger line are ambiguous');
+      const inactive={...graph,nodes:graph.nodes.map(n=>n.line===2?{...n,compileState:'inactive'}:n)};
+      flow.control.control(inactive,fn);
+      flow.set_pause({uri,line:2});check(!marked(),'a statically excluded node cannot be marked');
+      const panorama=document.createElement('section');document.body.append(panorama);flow.present_path(panorama);
+      flow.control.control(graph,fn);
+      flow.set_pause({uri,line:2});check(marked(),'mark must survive replacing the plot');
+      check(panorama.querySelector('.debug-paused-step')===marked(),'application panorama receives the same stop');
+      flow.set_pause(null);check(!marked() && !flow.root.querySelector('.pan-pause-label'),'continue clears marker and caption');
+    }});
+});

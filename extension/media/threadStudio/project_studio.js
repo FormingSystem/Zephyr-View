@@ -410,6 +410,7 @@
       if (!started) {started=true;source('enter');overview.refresh();}
       break;
     case 'debugState': debug.update(message);break;
+    case 'projectDebugPause': overview.set_pause(message.location);break;
     case 'openSourceUml':
       if (message.id!==undefined) {
         if (message.revision!==overview.model?.revision || !overview.by_id.has(message.id)) {

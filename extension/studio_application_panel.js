@@ -4,6 +4,9 @@ const {randomBytes}=require('node:crypto');
 const {studio_project_flow}=require('./studio_project_flow');
 const {studio_project_sources}=require('./studioProjectSourceHost');
 const {ProgramDebugControls, launchBesideStudio}=require('./programDebugControls');
+const {StudioDebugPause}=require('./studio_debug_pause');
+const {image_file}=require('./automatic_debug');
+const {readTarget}=require('./target');
 const {resolveDirectory}=require('./fileDialogs');
 const {supports_source}=require('./sourceDocument');
 const {isApplication}=require('./applicationCatalog');
@@ -35,7 +38,7 @@ function panel_html(api,web,root) {
   const asset=name=>web.asWebviewUri(api.Uri.joinPath(root,'threadStudio',name));
   const scripts=['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList',
     'studioToolbar','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'];
-  const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram'];
+  const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram','project_debug_pause'];
   const lang=api.env.language.startsWith('zh')?'zh-CN':'en';
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -54,6 +57,7 @@ class studio_application_panel {
     const send=async data=>{
       if (this.disposed) return;
       await panel.webview.postMessage(data);
+      if (data.type==='projectFlow') this.pause?.refresh(true);
       if (data.type==='projectFlow' && data.status==='ready' && this.ready && this.requested_uml && data.revision===this.flow.serial)
         await this.open_source_uml(this.requested_uml.kind,this.requested_uml.origin);
       if (data.type==='projectFlow' && data.status==='ready' && this.ready && this.track_prepared && data.revision===this.flow.serial)
@@ -75,12 +79,29 @@ class studio_application_panel {
       },profiles:scope=>target.launch_profile(scope),
       showFrame:(frame,scope,current,session)=>show_frame(frame,scope,this.sources,current,session),
       report:notice=>send({notice})});
+    this.pause=runtime && new StudioDebugPause(api,runtime,folder,application,send,()=>this.selected_image());
+    const targetChanged=this.pause && target.onDidRefreshTarget?.(()=>this.pause.refresh(true));
     const messages=panel.webview.onDidReceiveMessage(message=>this.handle(message).catch(error=>send({notice:error.message})));
-    const visible=panel.onDidChangeViewState(()=>{if (panel.visible) this.debug?.refresh();});
+    const visible=panel.onDidChangeViewState(()=>{if (panel.visible) {this.debug?.refresh();this.pause?.refresh(true);}});
     panel.onDidDispose(()=>{
-      this.disposed=true;messages.dispose();visible.dispose();this.flow.dispose();this.debug?.dispose();closed();
+      this.disposed=true;messages.dispose();visible.dispose();targetChanged?.dispose();
+      this.flow.dispose();this.debug?.dispose();this.pause?.dispose();closed();
     });
     panel.webview.html=panel_html(api,panel.webview,root);
+  }
+
+  async selected_image() {
+    const catalog=this.flow.catalog,build=catalog?.macroBuild;
+    if (!build || this.flow.serial!==this.flow.revision) return;
+    const selected=await this.target.buildDir(this.folder);
+    if (!selected || uri_key(selected)!==uri_key(catalog.build)) return;
+    if (this.imageCatalog!==catalog) {
+      this.imageCatalog=catalog;
+      this.image=readTarget(this.folder,build).then(target=>target.generated && !target.invalidRunners &&
+        !target.conflictingRunnerMetadata && uri_key(target.app)===uri_key(this.application)?image_file(target):undefined);
+    }
+    const image=await this.image;
+    if (catalog===this.flow.catalog && this.flow.serial===this.flow.revision) return image;
   }
 
   async handle(message) {
@@ -92,7 +113,7 @@ class studio_application_panel {
       this.ready=true;
       if (this.requested_uml) await this.open_source_uml(this.requested_uml.kind,this.requested_uml.origin);
       if (this.track_location) await this.track(this.track_location);
-      this.debug?.refresh();return;
+      this.debug?.refresh();this.pause?.refresh(true);return;
     }
     if (action==='projectSource') {
       await this.sources.handle(message);

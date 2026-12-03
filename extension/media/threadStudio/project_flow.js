@@ -6,6 +6,20 @@ globalThis.ZephyrProjectFlow=(()=>{
   const contains=(range,site)=>(site.line>range.line || site.line===range.line && site.column>=range.column) &&
     (site.line<range.endLine || site.line===range.endLine && site.column<range.endColumn);
 
+  function paused_step(nodes,location) {
+    const file=uri=>location.caseInsensitive?uri?.toLowerCase():uri;
+    let match;
+    for (const node of nodes.values()) {
+      const {row}=node;
+      if (!Number.isInteger(row.step) || node.relationKey!==undefined || node.inlineFold || node.compileState==='inactive' ||
+          ['start','end'].includes(node.kind) || ['preprocessor','constexpr'].includes(node.control)) continue;
+      if (file(row.uri)!==file(location.uri) || row.line>location.line || (row.endLine ?? row.line)<location.line) continue;
+      if (match!==undefined) return; // DAP reports a line; multiple instructions or inline instances can share it.
+      match=node.key;
+    }
+    return match;
+  }
+
   /** Expanded instances belong to one root and revision. A callee's parse can serve several call sites. */
   class inline_calls {
     constructor(view) {this.view=view;this.bookmarks=new WeakMap();this.reset();}
@@ -122,6 +136,7 @@ globalThis.ZephyrProjectFlow=(()=>{
         },
         reveal:row=>Number.isInteger(row.step)?this.reveal_step(row):this.reveal(row)});
       this.control.inlineCalls=new inline_calls(this);
+      this.control.markPause=()=>this.mark_pause();
       this.calls=el('div','function-calls',...this.graph.root.children);
       this.callsTab=button(t('调用关系','Call relationships'),()=>this.set_mode('calls'));
       this.flowTab=button(t('函数流程','Control flow'),()=>this.set_mode('flow'));
@@ -140,6 +155,25 @@ globalThis.ZephyrProjectFlow=(()=>{
       });
     }
 
+    set_pause(location) {
+      this.pause=location;this.pauseData=undefined;this.mark_pause();
+    }
+    mark_pause() {
+      const plot=this.control;
+      if (this.pause && plot.data && this.pauseData!==plot.data) {
+        this.pauseKey=paused_step(plot.data.nodes,this.pause);this.pauseData=plot.data;
+      }
+      const card=this.pause && plot.data && plot.cards?.get(this.pauseKey);
+      if (this.pauseCard===card && this.pauseLine===this.pause?.line) return;
+      this.pauseCard?.classList.remove('debug-paused-step');
+      this.pauseCard?.removeAttribute('aria-description');this.pauseLabel?.remove();
+      this.pauseCard=card;this.pauseLine=this.pause?.line;
+      if (!card) return;
+      const caption=this.t('调试暂停行','Debugger paused')+' · L'+this.pause.line;
+      this.pauseLabel=el('small','pan-pause-label',caption);
+      Object.assign(this.pauseLabel.style,{left:card.style.left,top:card.style.top,width:card.style.width});
+      card.classList.add('debug-paused-step');card.setAttribute('aria-description',caption);plot.scene.append(this.pauseLabel);
+    }
     refresh() {this.send('refresh',{});}
     key(fn) {return JSON.stringify([fn.uri,fn.name,fn.line,fn.column]);}
     label(fn) {return fn.name+' · '+fn.path+' L'+fn.line;}

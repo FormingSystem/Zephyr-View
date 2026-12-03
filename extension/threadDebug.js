@@ -43,6 +43,7 @@ class Suspension {
 
   stop(body) {
     this.invalidate();
+    this.pauseEvent = Number.isSafeInteger(body.threadId) ? {threadId:body.threadId} : undefined;
     if (body.allThreadsStopped === true) {
       this.all = true;
       this.resumed.clear();
@@ -59,6 +60,7 @@ class Suspension {
   resume(thread, partial) {
     if (Number.isInteger(thread)) this.lastThreadId = thread;
     this.invalidate();
+    if (!partial || !Number.isInteger(thread) || thread===this.pauseEvent?.threadId) this.pauseEvent=undefined;
     if (partial && Number.isInteger(thread)) {
       this.stopped.delete(thread);
       this.resumed.add(thread);
@@ -177,7 +179,7 @@ class ThreadDebug {
     return {
       onWillReceiveMessage:message => {
         if (message.type !== 'request' || !resumes.has(message.command)) return;
-        const before = {phase:record.phase, reason:record.reason, all:record.all,
+        const before = {phase:record.phase, reason:record.reason, all:record.all, pauseEvent:record.pauseEvent,
           stopped:new Set(record.stopped), resumed:new Set(record.resumed)};
         pendingResume = {seq:message.seq, thread:message.arguments?.threadId, before};
         record.resume(message.arguments?.threadId, message.arguments?.singleThread === true);
@@ -206,7 +208,12 @@ class ThreadDebug {
         switch (message.event) {
           case 'stopped': pendingResume = undefined; record.stop(body); break;
           case 'continued': pendingResume = undefined; record.resume(body.threadId, body.allThreadsContinued === false); break;
-          case 'invalidated': record.invalidate(); break;
+          case 'invalidated':
+            record.invalidate();
+            if (record.pauseEvent && (!body.areas || body.areas.some(area=>['all','stacks','threads'].includes(area)))) {
+              record.pauseEvent={threadId:record.pauseEvent.threadId};
+            }
+            break;
           case 'thread':
             if (body.reason!=='exited') return;
             if (record.lastThreadId===body.threadId) record.lastThreadId=undefined;

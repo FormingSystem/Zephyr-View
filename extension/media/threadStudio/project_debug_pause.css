@@ -1,0 +1,8 @@
+.diagram-canvas .pan-pause-label {
+  position:absolute;transform:translateY(-100%);text-align:center;pointer-events:none;
+  color:var(--vscode-editor-foreground);font-weight:650;line-height:1.35;
+}
+.pan-pause-label::before {content:'▶ ';color:var(--vscode-debugIcon-startForeground,#37974a);}
+.diagram-canvas .pan-node.debug-paused-step .pan-text strong {
+  text-decoration:underline double var(--vscode-debugIcon-startForeground,#37974a);text-underline-offset:2px;
+}

@@ -719,6 +719,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         g.setAttribute('aria-pressed',String(key===this.edge));
         g.classList.toggle('related',!pair && !!node && (e.from===node.key || e.to===node.key || route.has(e.from+'/'+e.to)));
       }
+      this.markPause?.();
     }
     inspect() {
       this.info.replaceChildren();const pair=this.layout.pairs.get(this.edge),n=this.data.nodes.get(this.selected);
