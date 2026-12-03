@@ -6,6 +6,7 @@ const {studio_project_flow}=require('./studio_project_flow');
 const {studio_project_sources}=require('./studioProjectSourceHost');
 const {ProgramDebugControls, launchBesideStudio}=require('./programDebugControls');
 const {StudioDebugPause}=require('./studio_debug_pause');
+const {StudioObjectRuntime}=require('./studio_object_runtime');
 const {object_excerpts}=require('./studio_object_excerpts');
 const {image_file}=require('./automatic_debug');
 const {readTarget}=require('./target');
@@ -83,7 +84,10 @@ class studio_application_panel {
       },profiles:scope=>target.launch_profile(scope),
       showFrame:(frame,scope,current,session)=>show_frame(frame,scope,this.sources,current,session),
       report:notice=>send({notice})});
-    this.pause=runtime && new StudioDebugPause(api,runtime,folder,application,send,()=>this.selected_image());
+    this.objectRuntime=runtime && new StudioObjectRuntime(api,send);
+    this.flow.onObjectFocus=selection=>this.objectRuntime?.select(selection);
+    this.pause=runtime && new StudioDebugPause(api,runtime,folder,application,send,()=>this.selected_image(),
+      frame=>this.objectRuntime.stopped(frame));
     const targetChanged=this.pause && target.onDidRefreshTarget?.(()=>this.pause.refresh(true));
     const messages=panel.webview.onDidReceiveMessage(message=>this.handle(message).catch(error=>send({notice:error.message})));
     const visible=panel.onDidChangeViewState(()=>{if (panel.visible) {this.debug?.refresh();this.pause?.refresh(true);}});

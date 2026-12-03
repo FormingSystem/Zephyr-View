@@ -8,6 +8,7 @@ const {pathToFileURL}=require('node:url');
 const {setImmediate:turn}=require('node:timers/promises');
 const {ThreadDebug}=require('../extension/threadDebug');
 const {StudioDebugPause}=require('../extension/studio_debug_pause');
+const {StudioObjectRuntime}=require('../extension/studio_object_runtime');
 const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 const {inspect_buffer}=require('../extension/liveSourceGraph');
 const {function_flow}=require('../extension/source_control_flow');
@@ -56,7 +57,10 @@ test('ARM GDB and QEMU expose the real top line through the Studio host and clea
     const app=await fs.mkdtemp(path.join(cache,'pause-target-'));
     t.after(()=>fs.rm(app,{recursive:true,force:true,maxRetries:3}));
     const fixtureFile=path.resolve(__dirname,'native/fixtures/gdb_probe.c'),source=path.join(app,'main.c'),elf=path.join(app,'zephyr.elf');
-    await fs.copyFile(fixtureFile,source);
+    const input=await fs.readFile(fixtureFile,'utf8');
+    await fs.writeFile(source,input.replace('volatile uint32_t gate;','volatile uint32_t gate;\nstatic volatile uint32_t *watch_target;')
+      .replace('    gate = 0;','    gate = 0;\n    watch_target = &observed;')
+      .replace('    wait_for_gate();','    watch_target = &gate;\n    wait_for_gate();'));
     const lines=(await fs.readFile(source,'utf8')).split(/\r?\n/);
     const line=statement=>{const n=lines.findIndex(l=>l.trim()===statement)+1;assert.ok(n);return n;};
     await require('node:util').promisify(require('node:child_process').execFile)(gcc,[
@@ -71,6 +75,20 @@ test('ARM GDB and QEMU expose the real top line through the Studio host and clea
       return response.body;
     };
     const h=fixture(t,app,request,{fs:{stat:uri=>fs.stat(uri.fsPath)}});
+    const inspected=[];
+    const runtime=new StudioObjectRuntime(h.api,msg=>inspected.push(msg));
+    h.view.onFrame=frame=>runtime.stopped(frame);
+    runtime.select({revision:1,item:{key:'p',name:'watch_target',isPointer:true},definition:{uri:file(source)}});
+    const waitTarget=async symbol=>{
+      for (let i=0;i<200;i++) {
+        const msg=inspected.at(-1);
+        if (msg?.state==='resolved' && msg.symbol===symbol) {
+          assert.match(msg.address,/^0x[0-9a-f]+$/);assert.notEqual(msg.address,msg.targetAddress);return msg;
+        }
+        await new Promise(done=>setTimeout(done,20));
+      }
+      assert.fail('Expected pointer to '+symbol+'; got '+JSON.stringify(inspected.slice(-3)));
+    };
     const adapter=new DebugAdapter(msg=>{
       h.tracker.onDidSendMessage(msg);if (msg.type==='response') responses.set(msg.request_seq,msg);
     });
@@ -88,10 +106,17 @@ test('ARM GDB and QEMU expose the real top line through the Studio host and clea
         machine:'mps2-an386',cpu:'cortex-m4',runToEntryPoint:'main'});
       await request('configurationDone');await waitLine(line('observed = 0;'));
       const target=line('observed = result;');
-      const points=await request('setBreakpoints',{source:{path:source},breakpoints:[{line:target}]});
+      const second=line('while (gate == 0) {');
+      const points=await request('setBreakpoints',{source:{path:source},breakpoints:[{line:target},{line:second}]});
       assert.equal(points.breakpoints[0].verified,true);
       await request('continue',{threadId:1});await waitLine(target);
+      const first=await waitTarget('observed');
+      await request('continue',{threadId:1});await waitLine(second);
+      const rebound=await waitTarget('gate');
+      assert.equal(rebound.address,first.address);assert.notEqual(rebound.targetAddress,first.targetAddress);
+      await request('setBreakpoints',{source:{path:source},breakpoints:[]});
       await request('continue',{threadId:1});assert.equal(h.messages.at(-1).location,null);
+      assert.equal(inspected.at(-1).state,'idle');
       await request('terminate');assert.equal(h.messages.at(-1).location,null);
     } finally {await adapter.close();}
   });

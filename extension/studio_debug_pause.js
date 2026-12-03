@@ -5,8 +5,8 @@ const {uri_key}=require('./sourceHeaderDiscovery');
 
 /** Report only the source location of frame zero for the thread that generated a DAP stop. */
 class StudioDebugPause {
-  constructor(api,runtime,folder,application,send,selectedImage) {
-    Object.assign(this,{api,runtime,folder,application,send,selectedImage});
+  constructor(api,runtime,folder,application,send,selectedImage,onFrame) {
+    Object.assign(this,{api,runtime,folder,application,send,selectedImage,onFrame});
     this.subscriptions=[runtime.onDidChange(()=>this.refresh()),
       api.workspace.onDidChangeTextDocument(event=>{
         if (event.contentChanges.length && this.source && uri_key(event.document.uri)===uri_key(this.source)) this.refresh(true);
@@ -27,6 +27,7 @@ class StudioDebugPause {
     this.event=event;
     const lookup=this.lookup=Symbol();
     this.source=undefined;
+    this.onFrame?.();
     this.send({type:'projectDebugPause',location:null});
     if (event) this.read(record,event,lookup).catch(()=>{});
   }
@@ -45,9 +46,11 @@ class StudioDebugPause {
     if (selected!==currentImage || src.mtime>elf.mtime || ws.textDocuments.some(d=>d.isDirty && uri_key(d.uri)===uri_key(source))) return;
     if (this.closed || this.lookup!==lookup || this.current()!==record || record.pauseEvent!==event) return;
     this.send({type:'projectDebugPause',location:{uri:source.toString(),line:frame.line,caseInsensitive:process.platform==='win32'}});
+    if (Number.isSafeInteger(frame.id)) this.onFrame?.({session:record.session,frame,source,imageTime:elf.mtime,
+      current:()=>!this.closed && this.lookup===lookup && this.current()===record && record.pauseEvent===event});
   }
 
-  dispose() {this.closed=true;for (const d of this.subscriptions) d.dispose();}
+  dispose() {this.closed=true;this.onFrame?.();for (const d of this.subscriptions) d.dispose();}
 }
 
 module.exports={StudioDebugPause};
