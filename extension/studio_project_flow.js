@@ -9,8 +9,9 @@ const {interrupt_config,bind_interrupts}=require('./studio_interrupts');
 const {function_flow}=require('./source_control_flow');
 const {image_macros,source_macros}=require('./studio_build_macros');
 const {compiler_branches}=require('./compilerBranchEvidence');
-const {index_object_file,link_project_objects}=require('./source_object_index');
+const {index_object_file,link_project_objects,object_schema}=require('./source_object_index');
 const {studio_object_rename}=require('./studio_object_rename');
+const {StudioObjectHighlights,object_range}=require('./studio_object_highlights');
 const {linked_archive_symbols,attach_linked_archives}=require('./studio_linked_libraries');
 const {database_entries,resolve_uri,uri_key,object_output,direct_includes,include_roots,search_candidates,build_defines}=require('./sourceHeaderDiscovery');
 
@@ -308,6 +309,7 @@ class studio_project_flow {
   }
 
   schedule(uri) {
+    this.clear_object_trace();
     ++this.serial;clearTimeout(this.timer);
     if (uri) this.dirty.add(uri_key(uri));
     else this.catalog=undefined;
@@ -364,6 +366,7 @@ class studio_project_flow {
   }
 
   async refresh(include_dependencies=this.include_dependencies,incremental=false) {
+    this.clear_object_trace();
     const fresh=!!this.analyzing;
     this.include_dependencies=fresh || include_dependencies===true;
     if (fresh || !incremental) this.catalog=undefined;
@@ -413,7 +416,7 @@ class studio_project_flow {
       if (!graph) return previous && {...previous,stale:true};
       graph.includes=direct_includes(text);
     }
-    if (!graph.object_index) {graph.object_index=index_object_file(text,graph,uri.path);stored=false;}
+    if (graph.object_index?.schema!==object_schema) {graph.object_index=index_object_file(text,graph,uri.path);stored=false;}
     if (saved && !stored) stored=await this.disk.write(uri,digest,graph);
     return {uri,path:this.api.workspace.asRelativePath(uri,false),digest,graph,stored,object_index:graph.object_index};
   }
@@ -468,17 +471,50 @@ class studio_project_flow {
     return {files:[...cache.values()],...counts};
   }
 
-  async object_location({revision,key,use}) {
+  clear_object_trace() {
+    this.traceRequest=undefined;
+    this.highlights?.clear();
+    this.onObjectFocus?.();
+  }
+
+  async object_location({op,revision,key,use,site,trace}) {
     if (this.disposed || !this.api.workspace.isTrusted || revision!==this.revision || revision!==this.serial) return;
     const object=this.by_object?.get(key);
-    const location=use===undefined?object:Number.isSafeInteger(use)?object?.uses[use]:undefined;
+    if (!object) return;
+    let location=use===undefined?(object.uses.find(u=>u.role==='definition') || object):
+      Number.isSafeInteger(use)?object.uses[use]:undefined;
+    if (site!==undefined) {
+      if (use!==undefined || !Number.isSafeInteger(site) || !this.acceptWrapperSite?.(object,site)) return;
+      const call=this.locations?.get(site);
+      if (!call?.row.operation) return;
+      location={uri:call.file.uri.toString(),line:call.line,column:call.column,spelling:call.row.operation};
+    }
     if (!location) return;
     const latest=this.navigation=Symbol(),source_request=this.sources.request;
+    this.traceRequest=latest;
     const file=this.file_by_uri?.get(location.uri);
     if (!file || !await this.sources.catalog.authorized(file.uri)) return;
+    const current=()=>!this.disposed && revision===this.serial && this.navigation===latest && this.traceRequest===latest;
+    if (!current()) return;
+    const highlight=()=>{
+      if (!trace) return;
+      if (!this.highlights && this.api.window?.createTextEditorDecorationType)
+        this.highlights=new StudioObjectHighlights(this.api,editor=>this.sources.native?.owns(editor));
+      this.highlights?.set(object,location,this.file_by_uri);
+      this.onObjectFocus?.({item:object,location,file,definition:this.file_by_uri.get(object.uri),
+        owner:object.owner && this.locations?.get(object.owner),revision});
+    };
+    if (op==='objectFocus') {highlight();return;}
     const doc=await this.api.workspace.openTextDocument(file.uri);
-    if (this.disposed || revision!==this.serial || latest!==this.navigation || source_request!==this.sources.request) return;
+    if (!current() || source_request!==this.sources.request) return;
     if (fingerprint(doc.getText())!==file.digest) {this.schedule(file.uri);return;}
+    if (trace && this.api.Range) {
+      const range=object_range(this.api,doc,location,object.name);
+      if (!range) return;
+      const shown=await this.sources.reveal_document(doc,undefined,false,undefined,range);
+      if (shown && current()) highlight();
+      return shown;
+    }
     return this.sources.reveal_document(doc,location.line,false,location.column);
   }
 
@@ -572,6 +608,7 @@ class studio_project_flow {
   }
 
   dispose() {
+    this.highlights?.dispose();
     this.disposed=true;this.indexed_model=undefined;++this.serial;clearTimeout(this.timer);
     this.rename.cancel();this.object_context=undefined;this.by_object?.clear();this.file_by_uri?.clear();
     this.build_watcher?.dispose();

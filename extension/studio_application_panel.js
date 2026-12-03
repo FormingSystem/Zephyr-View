@@ -1,10 +1,12 @@
 'use strict';
+const {object_wrappers}=require('./studio_object_wrappers');
 
 const {randomBytes}=require('node:crypto');
 const {studio_project_flow}=require('./studio_project_flow');
 const {studio_project_sources}=require('./studioProjectSourceHost');
 const {ProgramDebugControls, launchBesideStudio}=require('./programDebugControls');
 const {StudioDebugPause}=require('./studio_debug_pause');
+const {object_excerpts}=require('./studio_object_excerpts');
 const {image_file}=require('./automatic_debug');
 const {readTarget}=require('./target');
 const {resolveDirectory}=require('./fileDialogs');
@@ -37,8 +39,8 @@ function panel_html(api,web,root) {
   const nonce=randomBytes(20).toString('hex');
   const asset=name=>web.asWebviewUri(api.Uri.joinPath(root,'threadStudio',name));
   const scripts=['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList',
-    'studioToolbar','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'];
-  const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram','project_debug_pause'];
+    'studioToolbar','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph','project_flow','project_concurrency','project_object_wrappers','project_object_trace','source_uml_model','source_uml_view','project_studio'];
+  const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_object_wrappers','project_studio','project_diagram','project_debug_pause'];
   const lang=api.env.language.startsWith('zh')?'zh-CN':'en';
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -65,6 +67,8 @@ class studio_application_panel {
     };
     this.sources=new studio_project_sources(panel,{uri:application},target,undefined,{native:true,folder,application,initial_source,initial_source_explicit});
     this.flow=new studio_project_flow(api,{application,folder,target,sources:this.sources,send});
+    this.wrappers=new object_wrappers(this.flow,target.context?.workspaceState,send);
+    this.flow.acceptWrapperSite=(item,id)=>this.wrappers.accept(item,id);
     this.debug=runtime && new ProgramDebugControls({runtime,target,folder,send,isVisible:()=>panel.visible,
       launch:async(scope,id)=>{
         const active=await selected_application(api,scope,target,target.context);
@@ -122,7 +126,10 @@ class studio_application_panel {
     }
     if (action==='projectFlow' && op==='refresh') return this.flow.refresh(message.includeDependencies);
     if (action==='projectFlow' && op==='analyzeApplication') return this.flow.analyze_application();
-    if (action==='projectFlow' && op==='objectLocation') return this.flow.object_location(message);
+    if (action==='projectFlow' && op==='objectWrappers') return this.wrappers.handle(message);
+    if (action==='projectFlow' && (op==='objectLocation' || op==='objectFocus')) return this.flow.object_location(message);
+    if (action==='projectFlow' && op==='objectTraceClear') return this.flow.clear_object_trace();
+    if (action==='projectFlow' && op==='objectExcerpts') return object_excerpts(this.flow,message);
     if (action==='projectFlow' && ['renamePreview','renameApply'].includes(op)) return this.flow.rename_object(message);
     if (action==='projectFlow' && ['controlFlow','flowLocation'].includes(op)) return this.flow.control_flow(message);
     if (action==='projectFlow' && (op==='reveal' || op==='definition')) return this.flow.reveal(message);
