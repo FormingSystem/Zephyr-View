@@ -5,6 +5,11 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
   const stepKey=(path,id)=>path.length?'inline:'+JSON.stringify([path,id]):id;
   const blockKey=(path,id)=>'block:'+JSON.stringify([path,id]);
   const foldKey=(path,id,arm)=>'fold:'+JSON.stringify([path,id,arm]);
+  function inside(caller,local) {
+    if (caller==='inactive' || local==='inactive') return 'inactive';
+    if (caller==='unknown' || local==='unknown') return 'unknown';
+    return local || caller;
+  }
   const sourceOrder=(a,b)=>{
     if (a===b) return 0;
     if (a.kind==='start' || b.kind==='end') return -1;
@@ -47,7 +52,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
         const ancestor=ancestors.get(fn.id);
         if (ancestor!==undefined) {
           call.state='recursive';call.referenceKey=ancestor;
-          edges.push({from:node.key,to:ancestor,kind:'inline-reference',row:site,detail:site.name});
+          edges.push({from:node.key,to:ancestor,kind:'inline-reference',row:site,detail:site.name,compileState:node.compileState});
           continue;
         }
         const record=calls?.get(path);
@@ -60,12 +65,12 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
           continue;
         }
         call.state='expanded';call.entryKey=stepKey(path,graph.entry);
-        edges.push({from:node.key,to:call.entryKey,kind:'inline-call',row:site,detail:site.name});
-        follow.push({fn,body:graph,path:call.path,depth:node.inlineDepth+1,ancestors});
+        edges.push({from:node.key,to:call.entryKey,kind:'inline-call',row:site,detail:site.name,compileState:node.compileState});
+        follow.push({fn,body:graph,path:call.path,depth:node.inlineDepth+1,ancestors,callerState:node.compileState});
       }
     }
 
-    function visit({fn,body,path,depth,ancestors}) {
+    function visit({fn,body,path,depth,ancestors,callerState}) {
       const ordered=[...body.data.nodes.values()].sort(sourceOrder),counts=new Map(),folds=new Set(),visible=new Map(),seenArms=new Set();
       const active=new Map(ancestors).set(fn.id,stepKey(path,body.entry));
       for (const source of ordered) {
@@ -77,6 +82,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
       }
       for (const source of ordered) {
         const trail=source.inlineScopes || [],row={...source.row,id:fn.id,step:source.key,inlinePath:path};
+        const compileState=inside(callerState,source.compileState);
         const hidden=trail.findIndex(s=>collapsedBlocks.has(blockKey(path,s.owner)));
         if (hidden>=0) {
           const {owner,arm}=trail[hidden],key=foldKey(path,owner,arm);
@@ -86,12 +92,19 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
             folds.add(key);
             add({key,kind:'inline-fold',name:arm,file:source.file,row:{...ownerNode.row,id:fn.id,step:owner,inlinePath:path},
               stepId:owner,ownerId:fn.id,instance:JSON.stringify(path),inlineDepth:depth+hidden+1,
-              inlineScopes:trail.slice(0,hidden+1),inlineCalls:[],inlineFold:{key:blockKey(path,owner),arm,count},detail:'',unreachable:source.unreachable===true});
-          } else if (!source.unreachable) nodes.get(key).unreachable=false;
+              inlineScopes:trail.slice(0,hidden+1),inlineCalls:[],inlineFold:{key:blockKey(path,owner),arm,count},detail:'',unreachable:source.unreachable===true,compileState});
+          } else {
+            const fold=nodes.get(key);
+            if (!source.unreachable) fold.unreachable=false;
+            if (compileState!==fold.compileState) {
+              const states=[compileState,fold.compileState];
+              fold.compileState=states.includes('active') || states.includes(undefined)?'active':'unknown';
+            }
+          }
           continue;
         }
         const key=stepKey(path,source.key),node={...source,key,row,stepId:source.key,ownerId:fn.id,instance:JSON.stringify(path),
-          inlineDepth:depth+trail.length,inlineCalls:[]};
+          inlineDepth:depth+trail.length,inlineCalls:[],compileState};
         const arm=trail.at(-1);
         if (arm) {
           const tag=JSON.stringify([arm.owner,arm.arm]);
@@ -116,7 +129,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
         const folded=folds.has(from) || folds.has(to);
         if (folded && from===to) continue;
         const row={...original.row,id:fn.id,step:original.from,inlinePath:path};
-        edges.push({...original,from,to,row,...(folded?{kind:'folded-flow',originalFrom:stepKey(path,original.from),
+        edges.push({...original,from,to,row,compileState:inside(callerState,original.compileState),...(folded?{kind:'folded-flow',originalFrom:stepKey(path,original.from),
           originalTo:stepKey(path,original.to)}:{})});
       }
     }

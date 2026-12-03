@@ -6,21 +6,20 @@ const {build_project_flow}=require('../extension/studio_project_flow');
 const {function_flow}=require('../extension/source_control_flow');
 const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
-function application() {
-  const sources={
+function application(sources={
     'main.c':['int main(int x) {','  if (x) {','    x = helper(1);','  } else {','    x = helper(2);','  }','  return x;','}'],
     'helper.c':['int helper(int n) {','  return leaf(n);','}'],
     'leaf.c':['int leaf(int n) {','  if (n) return helper(n-1);','  int result = 0;',
       '  if (result < 0) {} else {}','  switch(n) { case 0: return result; }',
       '  result = transform(result) + transform(n);','  return result;','}','int transform(int x) { return x + 1; }']
-  };
+  },context) {
   const uri=path=>({scheme:'file',path,toString:()=>'file://'+path,with:({path})=>uri(path)});
   const files=Object.entries(sources).map(([path,lines])=>{
     const text=lines.join('\n');return {path,text,uri:uri('/app/'+path),graph:inspect_buffer(path,text).graph,applicationRoot:true,inBuild:true};
   });
   const {locations,...model}=build_project_flow(files);
   const graphs=Object.fromEntries(model.functions.map(fn=>{
-    const {file,row}=locations.get(fn.id);return [fn.id,function_flow(file.text,row)];
+    const {file,row}=locations.get(fn.id);return [fn.id,function_flow(file.text,row,context)];
   }));
   return {graphs,model:{...model,type:'projectFlow',status:'ready',mode:'database',revision:9,scanned:files.length,applicationUri:'file:///app'}};
 }
@@ -137,10 +136,63 @@ function exercise({model,graphs}) {
   check(document.documentElement.scrollWidth<=innerWidth,'project shell contains the canvas on this screen width');
 }
 
-test('application studio opens nested per-site function bodies, folds branches, and retains project and native navigation',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
+function runStudio(t,input,exercise) {
+  return exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
     'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_inline_flow','project_panorama_modules',
     'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
-    input:application(),exercise}));
+    input,exercise});
+}
+
+test('application studio opens nested per-site function bodies, folds branches, and retains project and native navigation',browser_required,t=>
+  runStudio(t,application(),exercise));
+
+test('public panorama switches build arms in place and mutes only the excluded call occurrence and expanded body',browser_required,t=>{
+  const sources={'main.c':['int main(void) {','#ifdef SWITCH',' helper(1);','#else',' helper(2);','#endif',' return 0;','}'],
+    'helper.c':['void helper(int value) {',' consume(value);','}']};
+  const versions=['1',null,undefined].map(value=>application(sources,{macros:new Map([['SWITCH',value]])}));
+  return runStudio(t,versions,versions=>{
+    const check=(condition,why)=>{if (!condition) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Macro view',trusted:true});
+    const opacity=n=>Number(getComputedStyle(n).opacity);
+    const request=()=>messages.filter(m=>m.op==='controlFlow').at(-1);
+    for (const [i,{model,graphs}] of versions.entries()) {
+      model.revision+=i;
+      const main=model.functions.find(f=>f.name==='main'),helper=model.functions.find(f=>f.name==='helper');
+      const reply=fn=>{
+        const req=request();check(req.id===fn.id && req.revision===model.revision,'requested current revision');
+        receive({...req,type:'projectControlFlow',graph:graphs[fn.id]});
+      };
+      receive(model);reply(main);
+      const page=document.querySelector('.pan-path'),canvas=page.querySelector('.pan-viewport');
+      const fit=()=>[...page.querySelectorAll('button')].find(b=>b.textContent==='Fit graph').click();
+      const all=s=>[...canvas.querySelectorAll(s)];
+      fit();
+      const decision=canvas.querySelector('.flow-step[data-control=preprocessor]');
+      const condition=['true','false','unknown'][i];
+      check(decision?.dataset.conditionState===condition && decision.textContent.includes(i===2?'Build condition unknown':condition),'diamond states the actual decision');
+      const body=graphs[main.id];
+      const step=line=>canvas.querySelector('.flow-step[data-owner="'+main.id+'"][data-step="'+body.nodes.find(n=>n.line===line).id+'"]');
+      for (const [index,line] of [3,5].entries()) {
+        const state=i===2?'unknown':i===index?'active':'inactive';
+        const node=step(line),arm=index===0?'yes':'no';
+        const site=all('.pan-node.site').find(n=>n.textContent.includes('L'+line+':'));
+        const arrow=canvas.querySelector('.diagram-edge[data-arm='+arm+']');
+        const expand=all('.pan-disclosure').find(n=>n.title.includes('L'+line+':'));
+        for (const item of [node,site,arrow,expand?.parentElement]) {
+          check(item?.dataset.compileState===state,'occurrence '+line+' '+arm+' '+state+' '+item?.className);
+          check(state==='inactive'?opacity(item)<.7:opacity(item)===1,'visible tone at line '+line);
+        }
+      }
+      check(!step(7).dataset.compileState && opacity(step(7))===1,'common return stays readable');
+      if (i===0) {
+        const expand=all('.pan-disclosure').find(n=>n.title.includes('L5:'));
+        expand.click();reply(helper);fit();
+        check(all('.flow-step.inlined').length>=3 && all('.flow-step.inlined').every(n=>n.dataset.compileState==='inactive' && opacity(n)<.7),'expanded callee inherits only this excluded occurrence');
+        check(all('.pan-node.fn').find(n=>n.textContent.includes('helper'))?.dataset.compileState===undefined,'shared definition stays available');
+      }
+    }
+  });
+});

@@ -22,14 +22,15 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
     return {...source,nodes,groups,edges};
   }
 
-  function project_node(node,file) {
+  function project_node(node,file,sites) {
     const copy={...node,key:keyForRelation(node.key),relationKey:node.key,file};
+    if (['site','ref','library'].includes(node.kind) && sites.has(node.row.id)) Object.assign(copy,sites.get(node.row.id));
     if (node.target!==undefined) copy.target=keyForRelation(node.target);
     if (node.owner!==undefined) copy.owner=keyForRelation(node.owner);
     return copy;
   }
 
-  function joined_nodes(project,control) {
+  function joined_nodes(project,control,sites) {
     const groups=new Map(),nodes=new Map();
     for (const source of [project,control]) {
       for (const [uri,file] of source.groups) {
@@ -37,7 +38,7 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
       }
       for (const node of source.nodes.values()) {
         const file=groups.get(node.file.uri);
-        const copy=source===project?project_node(node,file):{...node,file};
+        const copy=source===project?project_node(node,file,sites):{...node,file};
         nodes.set(copy.key,copy);
         file.nodes.push(copy);
       }
@@ -73,9 +74,14 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
       relationBounds:{x:offset,y:0,w:project.w,h:project.h}};
   }
 
-  function compose(project,projectLayout,control,controlLayout) {
-    const data=joined_nodes(project,control);
-    const links=new Map(project.edges.map(edge=>[edge,project_link(edge)]));
+  function compose(project,projectLayout,control,controlLayout,{body}={}) {
+    // Match the indexed call occurrence. A shared callee can have other active callers.
+    const sites=new Map();
+    for (const node of body?.nodes.values() || []) {
+      if (node.compileState) for (const site of node.row.sites) sites.set(site.id,{compileState:node.compileState,buildEvidence:node.buildEvidence});
+    }
+    const data=joined_nodes(project,control,sites);
+    const links=new Map(project.edges.map(edge=>[edge,{...project_link(edge),...sites.get(edge.row.id)}]));
     data.edges=[...control.edges,...links.values()];
     data.handoffs=key=>{
       const id=data.nodes.get(key)?.relationKey;

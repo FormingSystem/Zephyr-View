@@ -102,6 +102,8 @@
 .standard-flowchart .standard-node:is([data-symbol=terminal],[data-symbol=decision]) strong {font-weight:650;}
 .standard-flowchart .standard-node.unreachable {border-style:dashed;color:var(--diagram-muted);}
 .standard-flowchart .diagram-branch-label {font-size:13px;}
+.diagram-canvas :is(.pan-node,.pan-disclosures,.diagram-edge)[data-compile-state=inactive] {opacity:.52;}
+.diagram-canvas :is(.pan-node,.pan-disclosures,.diagram-edge)[data-compile-state=inactive]:is(:focus-visible,:focus-within,[aria-pressed=true]) {opacity:.78;}
 .diagram-edge[data-kind=flow][data-role=goto] .diagram-ink {stroke-dasharray:7 3;}
 .diagram-edge[data-kind=flow][data-arm=yes] {--stroke:var(--diagram-io);}
 .diagram-edge[data-kind=flow][data-arm=no] {--stroke:var(--diagram-irq);}
