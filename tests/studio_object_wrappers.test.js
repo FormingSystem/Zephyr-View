@@ -86,9 +86,14 @@ test('wrapper controls extend the same trace map and open the precise indirect c
     occurrences[1].click();
     if (occurrences[1].getAttribute('aria-current')!=='location' || occurrences[0].hasAttribute('aria-current')) throw Error('indirect location selection');
     if (messages.at(-1).op!=='objectLocation' || !data.links.some(l=>l.from===caller && l.to===delegate && l.site===messages.at(-1).site)) throw Error('wrong site');
-    const graph={groups:new Map(),nodes:new Map(),edges:[]};
+    const visibleSite=data.links.find(l=>l.from===caller && l.to===delegate).site;
+    const graph={groups:new Map(),nodes:new Map([[caller,{kind:'fn',row:view.functions.find(f=>f.id===caller)}]]),
+      edges:[{from:caller,to:delegate,kind:'call',row:{id:visibleSite}}]};
     controller.project(graph);
     if (graph.edges.filter(e=>e.from===caller && e.to===delegate).length!==2) throw Error('map dropped occurrences');
+    if (graph.nodes.get(caller).row.wrapperSite!==visibleSite || graph.edges[0].row.wrapperSite!==visibleSite) throw Error('existing map cannot reveal a wrapper call');
+    buttons().find(b=>b.textContent==='Hide callers').click();controller.mark(visibleSite);
+    if (!root.querySelector('[data-wrapper-site="'+visibleSite+'"][aria-current=location]')) throw Error('graph pick did not reopen the wrapper chain');
     buttons().find(b=>b.textContent==='Add wrapper relationship').click();
     const search=root.querySelector('input');search.value='custom';search.dispatchEvent(new Event('input'));
     root.querySelectorAll('.zv-symbol-results button')[1].click();

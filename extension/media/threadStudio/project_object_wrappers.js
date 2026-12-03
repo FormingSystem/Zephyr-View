@@ -15,7 +15,8 @@ globalThis.ZephyrTraceWrappers=(()=>{
         this.functions=new Map(model.functions.map(f=>[f.id,f]));
         this.build=new Map((model.files || []).map(f=>[f.uri,f.inBuild!==false]));
       }
-      this.model=model;this.item=item;this.opened.clear();this.limits.clear();this.data=undefined;this.draft=undefined;this.selected=undefined;
+      this.model=model;this.item=item;this.opened.clear();this.limits.clear();this.data=this.callSites=undefined;
+      this.draft=undefined;this.selected=undefined;
       this.render();this.submit();
     }
     submit(fields={}) {
@@ -27,13 +28,16 @@ globalThis.ZephyrTraceWrappers=(()=>{
         if (msg.error) {this.draft.error=msg.error;this.draft.saving=false;}
         else this.draft=undefined;
       }
-      this.data=msg;this.incoming=new Map();this.sites=new Map();
+      this.data=msg;this.incoming=new Map();this.callSites=new Map();
+      const functionsWithCalls=new Map();
       for (const link of msg.links) {
-        if (!this.sites.has(link.from)) this.sites.set(link.from,new Map(this.functions.get(link.from).calls.map(s=>[s.id,s])));
-        const site=this.sites.get(link.from).get(link.site);
+        if (!functionsWithCalls.has(link.from)) functionsWithCalls.set(link.from,new Map(this.functions.get(link.from).calls.map(s=>[s.id,s])));
+        const site=functionsWithCalls.get(link.from).get(link.site);
         if (!site) continue;
+        const resolved={...link,row:{...site,wrapperSite:site.id}};
+        this.callSites.set(link.site,resolved);
         if (!this.incoming.has(link.to)) this.incoming.set(link.to,[]);
-        this.incoming.get(link.to).push({...link,row:{...site,wrapperSite:site.id}});
+        this.incoming.get(link.to).push(resolved);
       }
       for (const list of this.incoming.values()) list.sort((a,b)=>a.row.path.localeCompare(b.row.path) || a.row.line-b.row.line || a.row.column-b.row.column);
       this.render();this.changed();
@@ -42,12 +46,30 @@ globalThis.ZephyrTraceWrappers=(()=>{
     location(row) {return row.path+' · L'+row.line+':'+(row.column+1);}
     mark(site) {
       this.selected=site;
+      if (site!==undefined && this.callSites?.has(site) && !this.root.querySelector('[data-wrapper-site="'+site+'"]')) {
+        this.reveal_branch(this.callSites.get(site));
+        this.render();this.changed();this.onSite?.(site);
+      }
       for (const b of this.root.querySelectorAll('[data-wrapper-site]')) {
         if (Number(b.dataset.wrapperSite)===site) b.setAttribute('aria-current','location');
         else b.removeAttribute('aria-current');
       }
     }
-    jump(site) {this.mark(site);this.send('objectLocation',{key:this.item.key,revision:this.model.revision,site,trace:true});}
+    reveal_branch(link) {
+      const roots=this.data.roots.map(root=>root.id),visited=new Map(roots.map(id=>[id,null])),queue=[...roots];
+      for (let i=0;!visited.has(link.to) && i<queue.length;i++) {
+        for (const next of this.incoming.get(queue[i]) || []) if (next.forwarding && !visited.has(next.from)) {
+          visited.set(next.from,next);queue.push(next.from);
+        }
+      }
+      while (link) {
+        const siblings=this.incoming.get(link.to),count=siblings.indexOf(link)+1;
+        if (count>(this.limits.get(link.to) || pageSize)) this.limits.set(link.to,Math.ceil(count/pageSize)*pageSize);
+        link=visited.get(link.to);
+        if (link) this.opened.add(link.site);
+      }
+    }
+    jump(site) {this.mark(site);this.onSite?.(site);this.send('objectLocation',{key:this.item.key,revision:this.model.revision,site,trace:true});}
     // Show the same layers on the map and in the list. Surface all children via paging,
     // and stop expanding at business callers that do more than delegate the call.
     branches(id,seen,visit) {
@@ -62,6 +84,19 @@ globalThis.ZephyrTraceWrappers=(()=>{
     project(graph) {
       if (!this.data) return;
       const {nodes,groups,edges}=graph,seenSites=new Map(edges.filter(e=>e.kind==='call').map(e=>[e.row.id,e]));
+      // The entry-path projection can already contain these functions and edges.
+      // Preserve its topology while giving it the same precise call-site navigation.
+      const firstByCaller=new Map();
+      for (const link of this.callSites.values()) {
+        const {row}=link,first=firstByCaller.get(link.from);
+        if (!first || row.line<first.line || row.line===first.line && row.column<first.column) firstByCaller.set(link.from,row);
+        const existing=seenSites.get(link.site);
+        if (existing) existing.row=row;
+      }
+      for (const [id,row] of firstByCaller) {
+        const node=nodes.get(id);
+        if (node) node.row={...node.row,wrapperSite:row.id};
+      }
       const add=(fn,site)=>{
         if (!fn || nodes.has(fn.id)) return;
         if (!groups.has(fn.uri)) groups.set(fn.uri,{uri:fn.uri,path:fn.path,nodes:[]});
