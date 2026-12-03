@@ -21,7 +21,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     return n.compileState==='active'?t('当前构建已包含','Included in this build'):'';
   }
   function flowSymbol(node) {
-    if (node.kind==='start' || node.kind==='end') return 'terminal';
+    if (node.kind==='start' || node.kind==='end' || node.localExit!==undefined) return 'terminal';
     if (node.kind==='decision') return 'decision';
     if (node.kind!=='step') return 'process';
     const sites=node.row.sites || [];
@@ -591,6 +591,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         card.classList.toggle('unreachable',n.unreachable);
         const caption=[];
         if (n.conditionState) caption.push(buildCaption(n,this.t));
+        if (n.inlineFold && n.localExit!==undefined) caption.push(this.t('函数出口','Function exit'));
         if (n.unreachable) caption.push(this.t('不可达','Unreachable'));
         if (!standard && n.control) caption.push(this.kind(n));
         else if (!standard && n.enclosingLoop!==undefined) caption.push(this.t('循环体','Loop body'));
@@ -746,6 +747,10 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const heading=el('div','pan-selection',el('strong','',siteNode(n)?expression(n.row):n.name),el('span','',this.kind(n)),el('small','',n.row.path+' · '+sourcePosition(n.row)),
         button(siteNode(n)?this.t('打开调用点','Open call site'):this.t('打开源码','Open source'),()=>this.source(n)));
       this.info.append(heading);if (n.detail && !n.kind.startsWith('guard-')) this.info.append(el('small','pan-detail',n.detail));
+      if (n.localExit!==undefined) heading.append(button(this.t('函数出口','Function exit'),()=>this.select(n.localExit,true)));
+      if (n.kind==='end') for (const step of this.data.nodes.values()) {
+        if (step.localExit===n.key) this.info.append(el('div','pan-link','←',button(step.name+' · '+sourcePosition(step.row),()=>this.select(step.key,true))));
+      }
       const build=buildCaption(n,this.t);
       if (build) {
         const evidence={compiler:this.t('编译器预处理','Compiler preprocessor'),configuration:this.t('构建配置','Build configuration')};

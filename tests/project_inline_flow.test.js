@@ -220,3 +220,77 @@ test('nested decision lanes, early return, goto and in-place callees keep source
   const n=[...view.data.nodes.values()].find(n=>n.name==='return 1;' && n.row.path==='main.c');
   assert.deepEqual(view.data.edges.filter(e=>e.from===n.key).map(e=>view.data.nodes.get(e.to).kind),['end']);
 });
+
+test('watch startup keeps both successful guard checks vertical and routes the macro past them locally',()=>{
+  const f=fixture({'main.c':['int main(void) {','#ifdef SAMPLE_QUEUE',' int queue_rc = bind_queue();',
+    ' if (queue_rc) {','  report_queue();','  return queue_rc;',' }','#endif',' if (!attach()) {',
+    '  report_attach();','  return -12;',' }',' enable();',' render_watch();',' return 0;','}']});
+  const verify=(view,folded=false)=>{
+    const steps=[...view.data.nodes.values()],get=name=>steps.find(n=>n.name===name);
+    const box=n=>view.layout.positions.get(n.key);
+    const pairs=[...view.layout.pairs.values()],from=(src,label)=>pairs.find(p=>p.from===src.key && p.links[0].label===label);
+    const queue=get('if (queue_rc)'),attach=get('if (!attach())'),gate=get('#ifdef SAMPLE_QUEUE'),x=center(box(gate));
+    for (const [guard,success,body] of [[queue,attach,'report_queue();'],[attach,get('enable();'),'report_attach();']]) {
+      assert.equal(center(box(guard)),x);assert.equal(center(box(success)),x);
+      const straight=from(guard,'no'),early=from(guard,'yes');
+      assert.equal(straight.to,success.key);
+      assert.match(straight.d,new RegExp('^M '+x+' '+(box(guard).y+box(guard).h)+'(?: V [\\d.]+)+$'));
+      const error=view.data.nodes.get(early.to);
+      if (folded && guard===queue) assert.equal(error.inlineFold.arm,'yes');
+      else assert.equal(error.name,body);
+      assert.ok(box(error).x+box(error).w<x,'the early-exit block leaves the entire continuation clear');
+      assert.ok(early.d.startsWith('M '+box(guard).x+' '+(box(guard).y+box(guard).h/2)+' H '));
+    }
+    const bypass=from(gate,'no');
+    assert.equal(bypass.to,attach.key);
+    const port=box(gate).x+box(gate).w;
+    assert.ok(bypass.d.startsWith('M '+port+' '+(box(gate).y+box(gate).h/2)+' H '));
+    assert.ok(bypass.captionPoint.x>port && bypass.captionPoint.x<x+box(gate).w);
+    verify_wires(view);
+    const segments=pairs.filter(p=>view.data.nodes.get(p.to).kind!=='end').flatMap(pair=>{
+      const [,sx,sy,...commands]=pair.d.split(' ');
+      const result=[];let px=Number(sx),py=Number(sy);
+      for (let i=0;i<commands.length;i+=2) {
+        const horizontal=commands[i]==='H',value=Number(commands[i+1]);
+        const previous=horizontal?px:py;
+        result.push({horizontal,fixed:horizontal?py:px,lo:Math.min(previous,value),hi:Math.max(previous,value)});
+        if (horizontal) px=value;else py=value;
+      }
+      return result;
+    });
+    const inside=(value,seg)=>seg.lo<value && value<seg.hi;
+    for (const h of segments.filter(s=>s.horizontal)) {
+      assert.ok(!segments.some(v=>!v.horizontal && inside(v.fixed,h) && inside(h.fixed,v)),'no unrelated path crosses at a right angle');
+    }
+  };
+  const initial=f.render();verify(initial);
+  const queue=[...initial.data.nodes.values()].find(n=>n.name==='if (queue_rc)');
+  verify(f.render({collapsedBlocks:new Set([queue.inlineBlock.key])}),true);
+});
+
+test('an else that returns uses the opposite side and keeps the continuing true arm on the spine',()=>{
+  const f=fixture({'main.c':['int main(int ok) {',' if (ok) { prepare(); } else { report(); return 1; }',' finish(); return 0;','}']});
+  const view=f.render(),node=name=>[...view.data.nodes.values()].find(n=>n.name===name);
+  const at=name=>view.layout.positions.get(node(name).key),spine=center(at('if (ok)'));
+  assert.equal(center(at('prepare();')),spine);assert.equal(center(at('finish();')),spine);
+  assert.ok(at('report();').x>spine);assert.equal(center(at('return 1;')),center(at('report();')));
+  verify_wires(view);
+});
+
+test('nested optional blocks reserve local bypass lanes on the less crowded side',()=>{
+  const f=fixture({'main.c':['int main(void) {','#ifdef BOARD',' if (ready()) {','  if (sample()) record();',' }',
+    '#endif',' publish();',' return 0;','}']});
+  const view=f.render(),rows=[...view.data.nodes.values()];
+  const node=name=>rows.find(n=>n.name===name),box=name=>view.layout.positions.get(node(name).key);
+  const skip=name=>[...view.layout.pairs.values()].find(p=>p.from===node(name).key && p.links[0].label==='no');
+  const spine=center(box('publish();')),lanes=new Set(),sides=new Set();
+  for (const name of ['#ifdef BOARD','if (ready())','if (sample())']) {
+    assert.equal(center(box(name)),spine);
+    const edge=skip(name);assert.equal(edge.to,node('publish();').key);
+    const side=edge.d.match(/ H ([\d.]+) V /);assert.ok(side,edge.d);
+    lanes.add(Number(side[1]));sides.add(Math.sign(Number(side[1])-spine));
+  }
+  assert.equal(lanes.size,3,'overlapping skips have separate vertical lanes');
+  assert.equal(sides.size,2,'reserve both sides of the decisions when one side is occupied');
+  verify_wires(view);
+});

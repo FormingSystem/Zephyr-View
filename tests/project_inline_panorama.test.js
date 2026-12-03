@@ -148,6 +148,33 @@ function runStudio(t,input,exercise) {
 test('application studio opens nested per-site function bodies, folds branches, and retains project and native navigation',browser_required,t=>
   runStudio(t,application(),exercise));
 
+test('an early return terminates locally and still navigates to and from the common function exit',browser_required,t=>{
+  const input=application({'main.c':['int main(int rc) {',' if (rc) {','  report(rc);','  return rc;',' }',
+    ' prepare();',' start();',' return 0;','}']});
+  return runStudio(t,input,({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Local returns',trusted:true});receive(model);
+    const fn=model.functions[0],graph=graphs[fn.id];
+    const req=messages.findLast(m=>m.op==='controlFlow');
+    receive({...req,type:'projectControlFlow',graph});
+    const page=document.querySelector('.pan-path');
+    const button=(root,label)=>[...root.querySelectorAll('button')].find(b=>b.textContent===label);
+    button(page,'Fit graph').click();
+    const card=name=>[...page.querySelectorAll('.flow-step')].find(n=>n.querySelector('strong').textContent===name);
+    const ret=card('return rc;'),end=card('Exit'),last=card('return 0;');
+    const link=(from,to)=>[...page.querySelectorAll('.diagram-edge[data-kind=flow]')].find(e=>{
+      const [a,b]=JSON.parse(e.dataset.edge);return a===Number(from.dataset.step) && b===Number(to.dataset.step);
+    });
+    check(ret.dataset.symbol==='terminal' && !link(ret,end) && link(last,end),'only the early return ends locally');
+    ret.click();const info=page.querySelector('.pan-inspector');
+    button(info,'Open source').click();
+    check(messages.at(-1).op==='flowLocation' && messages.at(-1).step===Number(ret.dataset.step),'source still identifies the return');
+    button(info,'Function exit').click();check(info.querySelector('strong').textContent==='Exit','navigate to canonical exit');
+    button(info,'return rc; · L4:3').click();check(info.querySelector('strong').textContent==='return rc;','navigate to the specific return site');
+  });
+});
+
 test('public panorama switches build arms in place and mutes only the excluded call occurrence and expanded body',browser_required,t=>{
   const sources={'main.c':['int main(void) {','#ifdef SWITCH',' helper(1);','#else',' helper(2);','#endif',' return 0;','}'],
     'helper.c':['void helper(int value) {',' consume(value);','}']};
@@ -194,5 +221,99 @@ test('public panorama switches build arms in place and mutes only the excluded c
         check(all('.pan-node.fn').find(n=>n.textContent.includes('helper'))?.dataset.compileState===undefined,'shared definition stays available');
       }
     }
+  });
+});
+
+test('watch startup keeps the continuing path straight past two early returns in the application panorama',browser_required,t=>{
+  const input=application({'main.c':[
+    'int main(void) {',
+    '#ifdef CONFIG_HIDITING_UIKIT_GRAPHIC_QUEUE',
+    ' int queue_rc = hiditing_graphic_queue_bind(NULL, NULL);',
+    ' if (queue_rc) {',
+    '   printk("bind failed");',
+    '   return queue_rc;',
+    ' }',
+    '#endif',
+    ' if (!hiditing_ui_animation_attach(update_card_motion, NULL)) {',
+    '   printk("registration failed");',
+    '   return -ENOMEM;',
+    ' }',
+    ' hiditing_ui_tasks_enable(true);',
+    ' render_watch();',
+    ' return 0;',
+    '}'
+  ]},{macros:new Map([['CONFIG_HIDITING_UIKIT_GRAPHIC_QUEUE',null]])});
+  return runStudio(t,input,({model,graphs})=>{
+    const check=(condition,why)=>{if (!condition) throw Error(why);};
+    const receive=data=>window.dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'watch',trusted:true});
+    receive(model);
+    const request=messages.findLast(m=>m.op==='controlFlow'),fn=model.functions.find(f=>f.name==='main');
+    check(request?.id===fn.id,'the panorama requested the indexed entry');
+    const graph=graphs[fn.id];
+    receive({...request,type:'projectControlFlow',graph});
+    const page=document.querySelector('.pan-path'),canvas=page.querySelector('.standard-flowchart');
+    [...page.querySelectorAll('button')].find(b=>b.textContent==='Fit graph').click();
+    check(canvas.querySelector('.pan-node.fn'),'call relationships remain visible next to the chart');
+    const id=line=>graph.nodes.find(n=>n.line===line && !['start','end'].includes(n.kind)).id;
+    const step=line=>canvas.querySelector('.flow-step[data-owner="'+fn.id+'"][data-step="'+id(line)+'"]');
+    const wires=[...canvas.querySelectorAll('.diagram-edge[data-kind=flow]')];
+    const edge=(from,to,arm)=>wires.find(g=>{
+      const [a,b]=JSON.parse(g.dataset.edge);
+      return a===id(from) && b===id(to) && (!arm || g.dataset.arm===arm);
+    });
+    const center=node=>{const r=node.getBoundingClientRect();return r.x+r.width/2;};
+    const detour=edge(2,9,'no').querySelector('.diagram-ink').getBBox();
+    const axis=Number.parseFloat(step(4).style.left)+Number.parseFloat(step(4).style.width)/2;
+    const detourDirection=Math.sign(detour.x+detour.width/2-axis);
+    check(detourDirection!==0,'macro exclusion bypasses the guarded block');
+    for (const [decision,report,exit,next] of [[4,5,6,9],[9,10,11,13]]) {
+      const continued=edge(decision,next,'no'),taken=edge(decision,report,'yes');
+      check(continued && taken,'both decisions retain the real successors');
+      const spine=continued.querySelector('.diagram-ink').getBBox();
+      check(spine.height>0 && spine.width<1 && Math.abs(center(step(decision))-center(step(next)))<1,
+        'normal path should go straight down at L'+decision+' (horizontal span '+spine.width+'px)');
+      const lateral=center(step(report))-center(step(decision));
+      check(Math.abs(lateral)>1 && Math.abs(center(step(exit))-center(step(report)))<1,
+        'error handling and its return form a side branch at L'+decision);
+      if (decision===4) check(Math.sign(lateral)!==detourDirection,'nested error arm crosses the outer preprocessor bypass');
+      const yes=taken.querySelector('text'),no=continued.querySelector('text');
+      const y=yes.getBoundingClientRect(),n=no.getBoundingClientRect();
+      check(yes.textContent==='Yes' && no.textContent==='No' && (y.right<n.left || n.right<y.left || y.bottom<n.top || n.bottom<y.top),
+        'distinct, non-overlapping arrow labels for L'+decision);
+      check(step(exit).dataset.symbol==='terminal','return at L'+exit+' ends its own branch');
+      check(!wires.some(e=>JSON.parse(e.dataset.edge)[0]===id(exit)),'no drawn line from an early return past subsequent code');
+    }
+    // Read the orthogonal segments actually painted by the webview. A shared
+    // merge can enter the same successor; two independent paths cannot share a track.
+    const segments=[];
+    for (const group of wires) {
+      const parts=group.querySelector('.diagram-ink').getAttribute('d').trim().split(/\s+/);
+      check(parts.shift()==='M','flow edge starts at a port');
+      let x=Number(parts.shift()),y=Number(parts.shift());
+      while (parts.length) {
+        const command=parts.shift(),value=Number(parts.shift());
+        check((command==='H' || command==='V') && Number.isFinite(value),'orthogonal flow edge');
+        const endX=command==='H'?value:x,endY=command==='V'?value:y;
+        segments.push({group,left:Math.min(x,endX),right:Math.max(x,endX),top:Math.min(y,endY),bottom:Math.max(y,endY)});
+        x=endX;y=endY;
+      }
+    }
+    for (let i=0;i<segments.length;i++) for (const b of segments.slice(i+1)) {
+      const a=segments[i];
+      if (a.group===b.group) continue;
+      const x=Math.min(a.right,b.right)-Math.max(a.left,b.left),y=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
+      if (a.left===a.right && b.top===b.bottom || b.left===b.right && a.top===a.bottom) {
+        const [v,h]=a.left===a.right?[a,b]:[b,a];
+        check(!(v.left>h.left && v.left<h.right && h.top>v.top && h.top<v.bottom),'flow paths cross away from a port or merge');
+      } else if (JSON.parse(a.group.dataset.edge)[1]!==JSON.parse(b.group.dataset.edge)[1]) {
+        check(!((x>1 && y===0) || (y>1 && x===0)),'independent paths overlap');
+      }
+    }
+    check(step(6).dataset.compileState==='inactive' && !step(13).dataset.compileState,'the macro boundary still matches the source');
+    step(11).click();
+    [...page.querySelectorAll('button')].find(b=>b.textContent==='Open source').click();
+    const jump=messages.at(-1);
+    check(jump.op==='flowLocation' && jump.id===fn.id && jump.step===id(11),'early return opens its own source location');
   });
 });
