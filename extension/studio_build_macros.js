@@ -36,13 +36,16 @@ function translation_macros(entry,build,config) {
   let forced=false;
   for (let i=0;i<args.length;i++) {
     const arg=args[i];
-    if (typeof arg!=='string' || arg.startsWith('@') || arg.startsWith('-Wp,') || arg==='-Xpreprocessor') return empty();
+    if (typeof arg!=='string' || arg.startsWith('@') || arg.startsWith('-Wp,') || arg==='-Xpreprocessor' || arg.startsWith('-include-')) return empty();
     const header=/^(-imacros|-include(?!-)|\/FI)(.*)$/.exec(arg);
     if (header) {
       const filename=header[2] || args[++i];
       const uri=typeof filename==='string' && resolve_uri(dir,filename);
-      if (uri && (config.header===uri_key(uri) || !config.header && auto_paths.some(name=>uri_key(resolve_uri(build,name))===uri_key(uri)))) forced=true;
-      else if (/(?:^|[/\\])autoconf\.h$/i.test(filename || '')) return empty();
+      if (!uri || !config.completeConfig) return empty();
+      const isImageHeader=config.header?config.header===uri_key(uri):auto_paths.some(name=>uri_key(resolve_uri(build,name))===uri_key(uri));
+      // Another forced header may define, replace, or undefine any command-line or image macro.
+      if (!isImageHeader) return empty();
+      forced=true;
       continue;
     }
     const option=/^[-/]([DU])(.*)$/.exec(arg);
@@ -51,9 +54,13 @@ function translation_macros(entry,build,config) {
     if (!match) return empty();
     flags.set(match[1],option[1]==='U'?null:match[2]?true:match[3]??'1');
   }
-  // GNU preprocessors apply -D/-U in order, before forced macro headers.
-  const macros=new Map(forced?[...flags,...config.macros]:[...config.macros,...flags]);
-  return {macros,completeConfig:config.completeConfig};
+  if (!forced) return {macros:flags,completeConfig:false};
+  // GNU preprocessors apply -D/-U before forced macro headers. A disabled Kconfig
+  // symbol contributes no #define to autoconf.h, so an earlier -D survives.
+  for (const [name,value] of config.macros) {
+    if (value!==null || !flags.has(name)) flags.set(name,value);
+  }
+  return {macros:flags,completeConfig:true};
 }
 
 /** Keep only facts shared by all compilation commands for the same source path. */
