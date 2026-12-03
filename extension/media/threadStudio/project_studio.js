@@ -317,6 +317,7 @@
     }
   }
   function select(next) {
+    if (scope==='object' && next!=='object') trace.clear_focus();
     scope=['concurrency','file','function','object','uml'].includes(next)?next:'project';
     overview.root.hidden=!['project','function','uml'].includes(scope);
     overview.root.classList.toggle('uml-whole-app',scope==='uml' && uml.kind==='communication');
@@ -431,7 +432,10 @@
       uml.sync();
       break;
     case 'trackAtLocation': select('object');trace.at_location(message);break;
+    case 'projectObjectRuntime': trace.runtime_result(message);break;
+    case 'projectObjectExcerpts': trace.show_excerpts(message);break;
     case 'projectObjectRename': trace.result(message);break;
+    case 'projectObjectWrappers': trace.wrapperForm?.result(message);break;
     case 'projectControlFlow': if (overview.receive_control(message)) uml.sync();break;
     case 'projectChoices': picker.page(message);break;
     case 'projectPathResult': picker.result(message);break;

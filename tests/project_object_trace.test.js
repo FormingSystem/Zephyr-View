@@ -78,3 +78,78 @@ function exercise() {
 test('object tracing follows exact definitions, access sites and IRQ paths and safely stages a renamed identity',browser_required,t=>
   exercise_webview(t,{scripts:['ui','resultList','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama','project_object_trace'],
     styles:['project_panorama','project_diagram','project_object_trace'],exercise}));
+
+test('object picks navigate, group repeated accesses and retain exact per-column, per-file and paused-frame evidence',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','resultList','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama','project_object_trace'],
+    styles:['project_panorama','project_diagram','project_object_trace'],exercise:()=>{
+      const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const messages=[],trace=ZephyrProjectObjectTrace.mount({t:(_,en)=>en,send:(op,params)=>messages.push({op,...params}),
+        history:ZephyrProjectDiagram.history(window),reveal(){},showFunction(){},showPanorama(){},showConcurrency(){}});
+      document.body.append(trace.root);
+      const uri=path=>'file:///project/'+path,at=(path,line,column)=>({path,uri:uri(path),line,column});
+      const fns=['ui/frame.c','events/input.c'].map((path,id)=>({...at(path,1,5),id,name:'update',calls:[]}));
+      const item={...at('state.c',12,6),key:'target',name:'white_until_ms',kind:'global',uses:[]};
+      item.uses=[{...item,role:'definition'},{...at(fns[1].path,42,15),role:'write',owner:1},
+        {...at(fns[1].path,42,2),role:'read',owner:1},{...at(fns[0].path,42,15),role:'read',owner:0},
+        ...Array.from({length:34},(_,i)=>({...at(fns[1].path,50+i,8),role:'read',owner:1}))];
+      trace.update({status:'ready',revision:7,functions:fns,trackedObjects:[item],entries:[]});
+      const root=trace.root,find=s=>root.querySelector(s),last=()=>messages.at(-1);
+      trace.search.search.focus();find('.trace-results button').click();
+      check(last().op==='objectLocation' && last().key==='target' && last().trace && last().use===undefined,'picking an object reveals its native definition');
+      const peer=[...root.querySelectorAll('.pan-node.fn')].find(n=>n.dataset.tip.includes(fns[1].path));
+      check(peer.textContent.includes('Read 35') && peer.textContent.includes('Write 1') &&
+        !find('.pan-edge[data-kind=write] text'),'access totals belong to the function, clear of overlapping arrow labels');
+      peer.click();
+      const group=id=>find('.trace-group-toggle[data-group="'+id+'"]').closest('.trace-group');
+      check(last().use===2 && last().trace && last().op==='objectLocation','single click navigates to the first access in source order, including the original column');
+      check(group(1).querySelector('.trace-group-toggle').getAttribute('aria-expanded')==='true' && group(0).querySelector('.trace-group-toggle').getAttribute('aria-expanded')==='false','same-named functions remain separate across files');
+      const rows=()=>[...group(1).querySelectorAll('.trace-location')],selected=()=>find('.trace-access-list [aria-current=location]');
+      check(rows().length===30 && rows()[0].dataset.use==='2' && rows()[1].dataset.use==='1' && selected()===rows()[0],'first page of grouped uses is source-ordered');
+      const sourceRequests=messages.filter(m=>m.op==='objectExcerpts');
+      check(sourceRequests.every(r=>r.uses.length<=30 && !r.uses.includes(37) && !r.uses.includes(3)),'only visible pages and expanded owners request source text');
+      const preserved=rows()[0];preserved.focus();
+      trace.show_excerpts({key:item.key,revision:6,snippets:[{use:2,text:'obsolete'}]});
+      check(!preserved.textContent.includes('obsolete'),'late excerpt cannot annotate another revision');
+      trace.show_excerpts({key:item.key,revision:7,snippets:[{use:1,text:'white_until_ms = now + 10;'},{use:2,text:'if (now < white_until_ms) {'}]});
+      check(rows()[0]===preserved && document.activeElement===preserved && preserved.textContent.includes('if (now <') && rows()[1].textContent.includes('now + 10'),'real source previews attach to their exact rows and preserve keyboard focus');
+      check(group(1).querySelector('header [data-role=read]').textContent==='Read 35','unpaginated per-role count');
+      check(getComputedStyle(rows()[0].querySelector('.trace-role')).color!==getComputedStyle(rows()[1].querySelector('.trace-role')).color,'read and write categories or the current selection have different color treatments');
+      const write=group(1).querySelector('[data-use="1"]');write.click();
+      check(last().use===1 && selected().textContent.includes('L42:16') && find('.pan-edge[data-kind=write]').getAttribute('aria-pressed')==='true','choosing another column updates both the native location and the pinned graph relationship');
+      group(1).querySelector('.trace-pages button:last-child').click();rows().at(-1).click();
+      check(last().use===37 && selected().textContent.includes('L83:9'),'paging preserves original indices');
+      const edge=find('.pan-edge[data-kind=write]');edge.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+      check(last().use===1 && selected().textContent.includes('Write') && rows().length===30,'keyboard edge selection goes straight to the matching use and restores its page');
+      trace.runtime_result({key:item.key,revision:7,state:'resolved',address:'0x110',targetAddress:'0x0'});
+      check(!find('.trace-runtime').hidden && find('.trace-runtime').textContent.includes('Null pointer'),'paused frame displays resolved storage and null pointee');
+      trace.clear_focus();trace.runtime_result({key:item.key,revision:7,state:'resolved',address:'0x111'});
+      check(last().op==='objectTraceClear' && find('.trace-runtime').hidden,'leaving trace clears editor decoration and stale runtime information');
+      trace.show();check(last().op==='objectFocus' && last().use===1,'returning to the tab restores decoration without moving the editor');
+    }}));
+
+test('native object picker resolves a root declaration, pointer operand and member token against the real C index',browser_required,t=>{
+  const path='state.c',uri='file:///state.c';
+  const lines=['struct Model { int count; };','static struct Model model;','void update(void) {',
+    ' struct Model *p = &model;', ' p->count = 1;','}'];
+  const source=lines.join('\n'),graph=require('../extension/liveSourceGraph').inspect_buffer(path,source,{unlimited:true}).graph;
+  const {index_object_file,link_project_objects}=require('../extension/source_object_index');
+  const functions=graph.symbols.filter(s=>s.kind==='function').map((s,id)=>({...s,id,uri,path,calls:[]}));
+  const items=link_project_objects([{uri:{path:'/state.c',toString:()=>uri},path,graph,links:new Set(),
+    object_index:index_object_file(source,graph,path)}],functions);
+  const model={revision:1,status:'ready',functions,trackedObjects:items,entries:[]};
+  return exercise_webview(t,{scripts:['ui','resultList','project_diagram','project_panorama_model','project_panorama_layout',
+    'project_panorama_modules','project_panorama','project_object_trace'],input:{model,uri,lines},exercise:({model,uri,lines})=>{
+    const trace=ZephyrProjectObjectTrace.mount({t:(_,en)=>en,send(){},history:ZephyrProjectDiagram.history(window)});
+    document.body.append(trace.root);trace.update(model);
+    for (const [name,line,token] of [['model',2,'model'],['p',5,'p'],['model.count',5,'count']]) {
+      trace.at_location({uri,line,column:lines[line-1].indexOf(token)});
+      if (trace.item?.name!==name) throw Error('wrong tracked object for '+token+' on line '+line);
+    }
+    const member=trace.item;
+    trace.update({...model,revision:2,trackedObjects:[...model.trackedObjects,{...member,key:member.key+'-alternative'}]});
+    trace.at_location({uri,line:5,column:lines[4].indexOf('count')});
+    const candidates=trace.root.querySelectorAll('.trace-candidates li button');
+    if (candidates.length!==2 || trace.item) throw Error('ambiguous paths need an explicit choice');
+    candidates[1].click();if (trace.item.key!==member.key+'-alternative') throw Error('wrong candidate');
+  }});
+});

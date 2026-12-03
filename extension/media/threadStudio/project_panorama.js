@@ -84,8 +84,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
     };
   }
   class panorama {
-    constructor({t,reveal,details,lookup,history,activate,flow=false,stepActions,projection=false,onTrack,edgeCaption,locateInProject}) {
-      Object.assign(this,{t,reveal,details,lookup,history,activate,flow,stepActions,projection,onTrack,edgeCaption,locateInProject});
+    constructor({t,reveal,details,lookup,history,activate,flow=false,stepActions,projection=false,onTrack,edgeCaption,locateInProject,onPick,selectionInspector}) {
+      Object.assign(this,{t,reveal,details,lookup,history,activate,flow,stepActions,projection,onTrack,edgeCaption,locateInProject,onPick,selectionInspector});
       this.watched=new Set();
       this.root=el('section','project-panorama');this.scene=el('div','pan-scene');
       this.viewport=el('div','pan-viewport',this.scene);this.viewport.setAttribute('aria-label',t('关系画布','Relationship canvas'));
@@ -515,7 +515,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const n=this.data.nodes.get(key);if (!n) return;
       this.selected=key;this.edge=undefined;
       if (center) this.center(key);
-      this.mark();this.inspect();if (remember) this.bookmark();
+      this.mark();this.inspect();if (remember) {this.bookmark();this.onPick?.(n);}
     }
     center(key) {
       const box=this.layout.positions.get(key);this.needsCenter=!this.viewport.clientWidth;
@@ -528,8 +528,9 @@ globalThis.ZephyrProjectPanorama=(()=>{
       }
       this.camera.center(anchor);
     }
-    selectEdge(pair) {
-      this.selected=undefined;this.edge=pair.key;this.mark();this.inspect();this.bookmark();
+    selectEdge(pair,remember=true) {
+      this.selected=undefined;this.edge=pair.key;this.mark();this.inspect();
+      if (remember) {this.bookmark();this.onPick?.(pair);}
     }
     paint() {
       const layout=this.layout,c=this.camera;
@@ -568,6 +569,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const heading=el('strong','',siteNode(n) && !rightSite?expression(n.row):title);
       if (box.labelLines) heading.replaceChildren(...box.labelLines.map(line=>el('span','pan-condition-line',line)));
       const name=el('span','pan-text',heading);
+      if (n.accessSummary) name.append(el('small','',n.accessSummary));
       const branch=D.branch_label(box.branch,this.t);
       if (branch) name.prepend(el('small','pan-arm',branch));
       if (n.inlineFold) name.querySelector('strong').textContent='▸ '+this.t('展开 ','Expand ')+n.inlineFold.count+this.t(' 条语句',' statements');
@@ -698,6 +700,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         return;
       }
       const message=this.edgeCaption?.(pair,op);
+      if (message===false) return;
       if (message || branch && !pair.outline || pair.kind==='callback' || (link.kind==='flow' || (this.projection && link.row.trackedKey!==undefined)) && link.detail) {
         const path=g.querySelector('.diagram-ink'),p=pair.captionPoint || path.getPointAtLength(path.getTotalLength()*.46);
         this.edgeLabel(g,message || (pair.kind==='callback'?[branch,op].filter(Boolean).join(' · '):branch || link.caption || link.detail),p,!!message);
@@ -731,6 +734,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     inspect() {
       this.info.replaceChildren();const pair=this.layout.pairs.get(this.edge),n=this.data.nodes.get(this.selected);
+      if (this.selectionInspector?.(this.info,pair || n)) return;
       if (pair) {
         this.info.append(el('div','pan-selection',el('strong','',this.edgeName(pair))));
         for (const link of pair.links) this.info.append(el('div','pan-link',el('span','',[D.branch_label(link.branch,this.t),link.detail,buildCaption(link,this.t)].filter(Boolean).join(' · ')),D.guard_badges(link.row,this.t),el('small','',link.row.path+' · '+sourcePosition(link.row)),
