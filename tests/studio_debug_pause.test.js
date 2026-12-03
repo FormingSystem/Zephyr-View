@@ -60,6 +60,7 @@ test('ARM GDB and QEMU expose the real top line through the Studio host and clea
     const input=await fs.readFile(fixtureFile,'utf8');
     await fs.writeFile(source,input.replace('volatile uint32_t gate;','volatile uint32_t gate;\nstatic volatile uint32_t *watch_target;')
       .replace('    gate = 0;','    gate = 0;\n    watch_target = &observed;')
+      .replace('    observed = result;','    volatile uint32_t *local_target = watch_target;\n    observed = result;')
       .replace('    wait_for_gate();','    watch_target = &gate;\n    wait_for_gate();'));
     const lines=(await fs.readFile(source,'utf8')).split(/\r?\n/);
     const line=statement=>{const n=lines.findIndex(l=>l.trim()===statement)+1;assert.ok(n);return n;};
@@ -78,7 +79,8 @@ test('ARM GDB and QEMU expose the real top line through the Studio host and clea
     const inspected=[];
     const runtime=new StudioObjectRuntime(h.api,msg=>inspected.push(msg));
     h.view.onFrame=frame=>runtime.stopped(frame);
-    runtime.select({revision:1,item:{key:'p',name:'watch_target',isPointer:true},definition:{uri:file(source)}});
+    const globalSelection={revision:1,item:{key:'p',name:'watch_target',isPointer:true},definition:{uri:file(source)}};
+    runtime.select(globalSelection);
     const waitTarget=async symbol=>{
       for (let i=0;i<200;i++) {
         const msg=inspected.at(-1);
@@ -111,6 +113,11 @@ test('ARM GDB and QEMU expose the real top line through the Studio host and clea
       assert.equal(points.breakpoints[0].verified,true);
       await request('continue',{threadId:1});await waitLine(target);
       const first=await waitTarget('observed');
+      runtime.select({...globalSelection,owner:{row:{name:'transform'}},item:{owner:1,key:'local',name:'local_target',
+        isPointer:true,scope:{startLine:line('volatile uint32_t *local_target = watch_target;'),endLine:line('return result;')}}});
+      const local=await waitTarget('observed');assert.equal(local.key,'local');
+      assert.equal(local.targetAddress,first.targetAddress);assert.notEqual(local.address,first.address);
+      runtime.select(globalSelection);
       await request('continue',{threadId:1});await waitLine(second);
       const rebound=await waitTarget('gate');
       assert.equal(rebound.address,first.address);assert.notEqual(rebound.targetAddress,first.targetAddress);
