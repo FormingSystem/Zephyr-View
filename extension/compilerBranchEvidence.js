@@ -7,8 +7,7 @@ const path=require('node:path');
 const {command_args}=require('./sourceHeaderDiscovery');
 const {tokenize_controls}=require('./threadSource');
 
-// Replay preprocessing only. A compilation database can contain wrappers, plugins,
-// arbitrary output paths or another language. Leave those to the build system.
+// Share the build's language and preprocessing flags without replaying its outputs.
 function preprocessing_command(entry) {
   if (!entry || !path.isAbsolute(entry.directory || '') || !entry.file) return;
   const args=entry.arguments || command_args(entry.command,process.platform==='win32');
@@ -51,7 +50,7 @@ function preprocessing_command(entry) {
       if (existsSync(path.join(entry.directory,name)) || existsSync(path.join(cwd,name))) return;
       keep.push(arg);continue;
     }
-    if (/^-[DU].+/.test(arg) ||
+    if (arg==='-Wold-style-definition' || /^-[DU].+/.test(arg) ||
         /^-(?:-target|std|march|mabi|mcpu|mtune|mcmodel|mfpu|mfloat-abi|mtls-dialect)=[\w./:\\=+,-]+$/.test(arg) ||
         /^-m(?:thumb|arm|little-endian|big-endian|32|64|no-[\w-]+|strict-align|general-regs-only)$/.test(arg) ||
         /^-m(?:fp16-format=(?:ieee|alternative|none)|tp=(?:soft|auto|cp15|tpidrurw|tpidruro|tpidrprw))$/.test(arg) ||
@@ -105,11 +104,7 @@ async function compiler_branches(entry,text) {
   const tag='zv_branch_'+randomUUID().replaceAll('-','');
   const probe=probe_source(text,command.source,tag);
   if (!probe) return;
-  const env={...process.env};
-  for (const name of ['CPATH','C_INCLUDE_PATH','CPLUS_INCLUDE_PATH']) {
-    if (env[name]) env[name]=env[name].split(path.delimiter).map(dir=>path.resolve(entry.directory,dir)).join(path.delimiter);
-  }
-  delete env.DEPENDENCIES_OUTPUT;delete env.SUNPRO_DEPENDENCIES;
+  const env=compiler_environment(entry.directory);
   return new Promise(resolve=>{
     const child=execFile(command.compiler,command.args,{cwd:command.cwd,env,windowsHide:true,timeout:8000,maxBuffer:32*1024*1024},
       (error,output)=>{
@@ -123,4 +118,13 @@ async function compiler_branches(entry,text) {
     child.stdin?.end(probe.input);
   });
 }
-module.exports={compiler_branches,preprocessing_command};
+
+function compiler_environment(directory) {
+  const env={...process.env};
+  for (const name of ['CPATH','C_INCLUDE_PATH','CPLUS_INCLUDE_PATH']) {
+    if (env[name]) env[name]=env[name].split(path.delimiter).map(dir=>path.resolve(directory,dir)).join(path.delimiter);
+  }
+  delete env.DEPENDENCIES_OUTPUT;delete env.SUNPRO_DEPENDENCIES;
+  return env;
+}
+module.exports={compiler_branches,preprocessing_command,compiler_environment};

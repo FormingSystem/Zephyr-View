@@ -9,6 +9,7 @@ const {interrupt_config,bind_interrupts}=require('./studio_interrupts');
 const {function_flow}=require('./source_control_flow');
 const {image_macros,source_macros}=require('./studio_build_macros');
 const {compiler_branches}=require('./compilerBranchEvidence');
+const {check_translation_unit,checked_graph}=require('./compilerSyntax');
 const {index_object_file,link_project_objects,object_schema}=require('./source_object_index');
 const {studio_object_rename}=require('./studio_object_rename');
 const {StudioObjectHighlights,object_range}=require('./studio_object_highlights');
@@ -390,6 +391,8 @@ class studio_project_flow {
       this.previous={revision:this.revision,locations:this.locations};
       this.locations=locations;this.revision=revision;
       this.compilerEvidence=new Map();
+      this.syntaxChecks=new Map();
+      this.flowGraphs=new WeakMap();
       this.object_context={revision,items:view.trackedObjects,files,defines:catalog.defines,complete:!counts.skipped && !counts.stale && (!catalog.dependency_count || this.include_dependencies)};
       this.by_object=new Map(view.trackedObjects.map(obj=>[obj.key,obj]));
       this.file_by_uri=new Map(files.map(file=>[file.uri.toString(),file]));
@@ -533,13 +536,36 @@ class studio_project_flow {
     const doc=await this.api.workspace.openTextDocument(loc.file.uri);
     const text=doc.getText();
     if (fingerprint(text)!==loc.file.digest) return {doc,graph:{issue:'stale'}};
-    const context=await this.macro_context(loc.file,text);
+    const graphs=this.flowGraphs;
+    if (!graphs?.has(loc)) {
+      const pending=this.build_control_flow(loc,doc,text);
+      graphs?.set(loc,pending);
+      return {doc,graph:await pending};
+    }
+    return {doc,graph:await graphs.get(loc)};
+  }
+
+  async build_control_flow(loc,doc,text) {
+    const [context,syntax]=await Promise.all([this.macro_context(loc.file,text),this.syntax_context(loc.file,doc,text)]);
     const graph=function_flow(text,loc.row,context);
     if (graph?.nodes) {
       if (context.compilerArms?.size) graph.buildEvidence='compiler';
       else if (context.completeConfig || context.macros.size) graph.buildEvidence='configuration';
     }
-    return {doc,graph};
+    return checked_graph(graph,syntax,loc.row);
+  }
+
+  async syntax_context(file,doc,text) {
+    const key=uri_key(file.uri),entries=this.catalog?.macroEntries?.get(key);
+    if (!this.api.workspace.isTrusted || file.uri.scheme!=='file' || !entries?.length) return {status:'noCommand'};
+    if (entries.length!==1) return {status:'ambiguous'};
+    this.watchMacroHeaders=true;
+    if (this.api.workspace.textDocuments.some(d=>d.isDirty && !d.isClosed && macro_header.test(d.uri.path))) return {status:'dirtyHeader'};
+    const cache=this.syntaxChecks;
+    if (cache?.has(key)) return cache.get(key);
+    const pending=check_translation_unit(entries[0],text,doc.isDirty).catch(()=>({status:'unavailable'}));
+    cache?.set(key,pending);
+    return pending;
   }
 
   async macro_context(file,text) {
@@ -557,7 +583,7 @@ class studio_project_flow {
   }
 
   async control_flow({revision,id,request,step,op,preserveFocus,stepRequest}) {
-    if (!this.api.workspace.isTrusted || this.disposed || revision!==this.revision || !Number.isSafeInteger(id)) return;
+    if (!this.api.workspace.isTrusted || this.disposed || revision!==this.revision || revision!==this.serial || !Number.isSafeInteger(id)) return;
     const serial=this.serial;
     const loc=this.locations?.get(id);
     if (loc?.row.kind!=='function') return;
@@ -570,7 +596,10 @@ class studio_project_flow {
     } catch {graph={issue:'unavailable'};}
     if (this.disposed || serial!==this.serial || revision!==this.revision) return;
     if (op==='flowLocation') {
-      const row=step==='diagnostic'?graph?.diagnostic:Number.isSafeInteger(step) && graph?.nodes?.[step];
+      const index=typeof step==='string' && /^syntax:(\d+)$/.exec(step);
+      const diagnostic=index && graph?.syntax?.diagnostics?.[Number(index[1])];
+      const row=index?(diagnostic?.local && {line:diagnostic.line,column:0}):
+        step==='diagnostic'?graph?.diagnostic:step==='limitation'?graph?.limitation:Number.isSafeInteger(step) && graph?.nodes?.[step];
       if (row && this.navigation===latest && this.sources.request===source_request)
         return this.sources.reveal_document(doc,row.line,false,row.column,undefined,{preserveFocus:preserveFocus===true,stepRequest});
       return;

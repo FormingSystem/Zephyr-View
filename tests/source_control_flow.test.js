@@ -148,7 +148,7 @@ test('diagnostic navigation verifies the switch label against the indexed file r
   const digest=createHash('sha256').update(text).digest('hex');
   const model=build_project_flow([{uri,path:'route.c',digest,graph:inspect_buffer(uri.path,text).graph}]);
   const opened=[];
-  const host=Object.assign(Object.create(studio_project_flow.prototype),{locations:model.locations,revision:3,
+  const host=Object.assign(Object.create(studio_project_flow.prototype),{locations:model.locations,revision:3,serial:3,
     api:{workspace:{isTrusted:true,openTextDocument:async()=>({getText:()=>text})}},
     sources:{catalog:{authorized:async()=>true},reveal_document:(_doc,line,_edit,column)=>opened.push([line,column])}});
   const req={op:'flowLocation',id:model.functions[0].id,revision:3,step:'diagnostic'};
@@ -436,7 +436,7 @@ test('host sends only current indexed function flow and reveals verified step co
   const digest=createHash('sha256').update(source).digest('hex');
   const model=build_project_flow([{uri,path:'main.c',digest,graph:inspect_buffer('main.c',source).graph}]);
   const messages=[],opened=[];
-  const host=Object.assign(Object.create(studio_project_flow.prototype),{locations:model.locations,revision:11,
+  const host=Object.assign(Object.create(studio_project_flow.prototype),{locations:model.locations,revision:11,serial:11,
     api:{workspace:{isTrusted:true,openTextDocument:async()=>doc}},send:msg=>messages.push(msg),
     sources:{catalog:{authorized:async()=>true},reveal_document:(_doc,line,edit,col)=>opened.push([line,edit,col])}});
   const request={id:model.functions[0].id,revision:11,request:3,op:'controlFlow'};
