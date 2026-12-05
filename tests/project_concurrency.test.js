@@ -103,6 +103,9 @@ function exercise({model,hello}) {
   check(sent.at(-1).id===irq.id && q('.concurrency-diagnostics').textContent.includes('interrupt'),'existing diagnostic');
   choose('IRQ 2 · irq');
   check(q('.diagram-edge[data-kind=irq]') && q('.diagram-edge[data-kind=overlap]'),'interrupt registration and conflict are drawn as distinct edges');
+  const conflict=q('.diagram-edge[data-kind=overlap]');
+  check(!conflict.querySelector('[marker-end],[marker-start]') && conflict.dataset.tip.includes(' — '),'shared IRQ number is an undirected relationship');
+  check(q('.diagram-edge[data-kind=irq] [marker-end]'),'registered handler remains directional');
   const relation=q('.concurrency-lanes .concurrency-site');
   check(relation.textContent.includes('samples'),'actual ISR queue access');
   relation.click();

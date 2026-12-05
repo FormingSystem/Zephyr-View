@@ -273,7 +273,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     connect(from,to,row,kind,detail) {
       const key=JSON.stringify([from.key,to.key,location_key(row,kind)]);
-      const label=from.label+' → '+to.label;
+      const label=D.endpoints(from.label,to.label,kind);
       const actions=[[this.t('定位起点','Go to source node'),()=>this.focus_card(from)],
         [this.t('定位终点','Go to destination node'),()=>this.focus_card(to)]];
       this.links.set(key,{key,from,to,row,kind,label,detail,actions,model:this.model});

@@ -178,7 +178,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     edgeName(pair) {
       const src=this.data.nodes.get(pair.from),dst=this.data.nodes.get(pair.to);
-      return src.name+(pair.kind==='readwrite'?' ↔ ':' → ')+dst.name;
+      return D.endpoints(src.name,dst.name,pair.kind);
     }
     edgeActions(pair) {
       return [[this.t('查看关系','Inspect relationship'),()=>this.selectEdge(pair)],
@@ -688,10 +688,6 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (link.role) g.dataset.role=link.role;
       if ((link.kind==='flow' || flowEdge) && ['yes','no'].includes(link.label)) g.dataset.arm=link.label;
       if (link.kind==='flow' && this.data.nodes.get(pair.from).unreachable) g.classList.add('unreachable');
-      if (pair.kind==='readwrite') {
-        this.wires.root.querySelector('marker').setAttribute('orient','auto-start-reverse');
-        g.querySelector('.diagram-ink').setAttribute('marker-start',this.wires.marker);
-      }
       D.actions(g,()=>this.edgeActions(pair));this.paths.set(pair.key,g);
       if (flowEdge) {
         const short=link.label==='yes'?this.t('是','Yes'):link.label==='no'?this.t('否','No'):
@@ -783,7 +779,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       }
       for (const p of this.layout.pairs.values()) if (p.from===n.key || p.to===n.key) {
         const peer=p.from===n.key?p.to:p.from;
-        this.info.append(el('div','pan-link',el('span','',p.kind==='readwrite'?'↔':p.from===n.key?'→':'←'),button(this.data.nodes.get(peer).name,()=>this.select(peer,true)),
+        this.info.append(el('div','pan-link',el('span','',p.kind==='overlap'?'—':p.kind==='readwrite'?'↔':p.from===n.key?'→':'←'),button(this.data.nodes.get(peer).name,()=>this.select(peer,true)),
           button([D.branch_label(p.links[0].branch,this.t),p.links[0].detail].filter(Boolean).join(' · ') || this.t('查看关系','Inspect relationship'),()=>this.selectEdge(p))));
       }
     }

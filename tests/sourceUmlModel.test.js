@@ -68,6 +68,15 @@ test('communication keeps the cross-file IRQ → queue → worker path and omits
   assert.ok(plantuml(out).includes('<<task>>'));
 });
 
+test('UML shows coincident IRQ registrations without a direction while keeping handler bindings directed',()=>{
+  const row={path:'irq.c',line:10},node={kind:'irq',key:1,name:'IRQ 7',row};
+  const nodes=new Map([[1,node],[2,{...node,key:2}],[3,{...node,key:3,kind:'fn',name:'interrupt'}]]);
+  const edges=[{from:1,to:2,kind:'overlap',row,detail:'Repeated IRQ'},{from:1,to:3,kind:'irq',row,detail:'ISR'}];
+  const result=plantuml({type:'communication',nodes,edges,title:'IRQs'});
+  assert.match(result,/N1 \.\. N2 : Repeated IRQ/);
+  assert.match(result,/N1 --> N3 : ISR/);
+});
+
 test('repeated static calls remain separate messages with guards and source positions even on one line',()=>{
   const model=project({'app.c':['void sink(int n) {}','int main(void) {',
     '  if (ready()) { sink(1); sink(2); }','  return 0;','}'].join('\n')});

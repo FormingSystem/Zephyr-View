@@ -10,7 +10,7 @@ globalThis.ZephyrProjectDiagram=(()=>{
   function layer(name) {
     const id='zv-diagram-arrow-'+(++sequence);
     const root=svg('svg',{class:name+' diagram-wires',role:'group'});
-    const marker=svg('marker',{id,viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:8,markerHeight:8,markerUnits:'userSpaceOnUse',orient:'auto'});
+    const marker=svg('marker',{id,viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:8,markerHeight:8,markerUnits:'userSpaceOnUse',orient:'auto-start-reverse'});
     marker.append(svg('path',{d:'M1 1 L9 5 L1 9 Z',fill:'context-stroke'}));
     const defs=svg('defs');defs.append(marker);root.append(defs);
     return {root,marker:'url(#'+id+')'};
@@ -38,10 +38,17 @@ globalThis.ZephyrProjectDiagram=(()=>{
     return tied[(previous+1)%tied.length].group;
   }
 
+  function endpoints(from,to,kind) {
+    if (kind==='overlap') return from+' — '+to;
+    return from+(kind==='readwrite'?' ↔ ':' → ')+to;
+  }
+
   function wire(layer,{d,kind,label,key,pick,selected=false,classes=''}) {
     const line=svg('g',{class:'diagram-edge '+classes,'data-edge':key,'data-kind':kind,
       role:'button',tabindex:0,'aria-label':label,'aria-pressed':selected});
-    const ink=svg('path',{d,class:'diagram-ink function-edge-ink','marker-end':layer.marker});
+    const ink=svg('path',{d,class:'diagram-ink function-edge-ink'});
+    if (kind!=='overlap') ink.setAttribute('marker-end',layer.marker);
+    if (kind==='readwrite') ink.setAttribute('marker-start',layer.marker);
     const hit=svg('path',{d,class:'diagram-hit function-edge-hit'});
     line.append(ink,hit);line.dataset.tip=label;
     line.addEventListener('diagram-pick',pick);
@@ -232,5 +239,5 @@ globalThis.ZephyrProjectDiagram=(()=>{
     const {el}=ThreadStudioUI;
     return el('span','diagram-guards',...rows.map(row=>el('span','diagram-guard '+row.kind,row.text)));
   }
-  return {layer,wire,hover,actions,camera,history,branch_label,guard_text,guard_badges};
+  return {layer,wire,endpoints,hover,actions,camera,history,branch_label,guard_text,guard_badges};
 })();

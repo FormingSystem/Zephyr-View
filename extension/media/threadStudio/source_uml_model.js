@@ -106,7 +106,7 @@ globalThis.ZephyrSourceUml=(()=>{
       const {row}=edge,context=(row.guards || []).map(g=>g.label+' · '+g.branch);
       if (row.conditional && !context.length) context.push('conditional');
       const text=[edge.detail,...context,location(row)].map(literal).join('\\n');
-      const arrow=['ref','callback','overlap'].includes(edge.kind)?' ..> ':' --> ';
+      const arrow=edge.kind==='overlap'?' .. ':['ref','callback'].includes(edge.kind)?' ..> ':' --> ';
       lines.push(source_comment(row),aliases.get(edge.from)+arrow+aliases.get(edge.to)+' : '+text);
     }
     return lines;
