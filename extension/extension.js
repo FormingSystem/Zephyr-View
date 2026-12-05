@@ -13,6 +13,7 @@ const {randomUUID}=require('node:crypto');
 const {debugRunner, hasCurrentBuild, hasFile, lastBuildFailure, looksLikeZephyr, readTarget, readText} = require('./target');
 const {imageDomains} = require('./sysbuild');
 const {selectedTarget, applyLastConfigureResult} = require('./buildSetup');
+const {register_editor_build_context} = require('./editorBuildContext');
 const {cacheStatus} = require('./buildVariables');
 const {containingCheckout} = require('./checkout');
 const {explicitSource, workspaceManifest} = require('./workspace');
@@ -402,6 +403,7 @@ class DebugTarget {
 
 function activate(context) {
   const target = new DebugTarget(context);
+  register_editor_build_context(vscode, context, target, readTarget);
   const debug_runtime = registerWorkbench(context, target);
   target.debug_runtime=debug_runtime;
   registerVisualProgram(context, target, debug_runtime);
