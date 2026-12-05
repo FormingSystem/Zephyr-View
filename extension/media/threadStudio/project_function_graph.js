@@ -2,7 +2,7 @@
 
 /** Each peer and arrow represents one indexed occurrence in the focused function's call graph. */
 globalThis.ZephyrProjectFunctionGraph=(()=>{
-  const {el,button}=ThreadStudioUI,D=ZephyrProjectDiagram;
+  const {el,button,codeLabel}=ThreadStudioUI,D=ZephyrProjectDiagram;
   const expression=site=>site.name+'('+(site.args || '')+')';
   const position=site=>'L'+site.line+':'+(site.column+1);
   const source_order=(a,b)=>a.site.path.localeCompare(b.site.path) || a.site.uri.localeCompare(b.site.uri) ||
@@ -129,7 +129,7 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
       }
     }
     definition(fn,owner=false) {
-      const node=button(el('strong','',fn.name),()=>this.pin('definition',fn),'diagram-node function-node');
+      const node=button(codeLabel('strong','',fn.name,fn.path,'function'),()=>this.pin('definition',fn),'diagram-node function-node');
       const role=owner?this.t('当前函数','Current function'):this.t('候选定义','Candidate definition');
       node.append(el('small','',role));node.dataset.tip=role+' · '+fn.name+'\n'+this.label(fn);
       node.setAttribute('aria-label',node.dataset.tip);node.dataset.definition=String(fn.id);
@@ -152,10 +152,10 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
     peer(rel) {
       const {fn,site}=rel,call=expression(site),incoming=this.direction==='in';
       const card=el('div','diagram-node function-node');
-      if (incoming) card.append(el('strong','',fn.name));
+      if (incoming) card.append(codeLabel('strong','',fn.name,fn.path,'function'));
       const badges=D.guard_badges(site,this.t);
       if (badges) card.append(badges);
-      card.append(el(incoming?'code':'strong','function-expression',call));
+      card.append(codeLabel(incoming?'code':'strong','function-expression',call,site.path,'function'));
       const detail=fn?this.label(fn):this.target_status(site);
       if (!fn) {
         card.classList.add(site.linkedArchive?'function-library':'function-terminal');card.append(el('small','',detail));

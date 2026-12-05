@@ -40,7 +40,7 @@ async function selected_application(api,folder,target,context) {
 function panel_html(api,web,root) {
   const nonce=randomBytes(20).toString('hex');
   const asset=name=>web.asWebviewUri(api.Uri.joinPath(root,'threadStudio',name));
-  const scripts=['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','project_object_transfer',
+  const scripts=['ui','sourceSyntax','diagramSyntax','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','project_object_transfer',
     'studioToolbar','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph','project_flow_checks','project_flow','project_concurrency','project_object_wrappers','project_object_trace','source_uml_model','source_uml_view','project_studio'];
   const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_object_wrappers','project_studio','project_diagram','project_debug_pause'];
   const lang=api.env.language.startsWith('zh')?'zh-CN':'en';
@@ -94,7 +94,7 @@ class studio_application_panel {
     const visible=panel.onDidChangeViewState(()=>{if (panel.visible) {this.debug?.refresh();this.pause?.refresh(true);}});
     panel.onDidDispose(()=>{
       this.disposed=true;messages.dispose();visible.dispose();targetChanged?.dispose();
-      this.flow.dispose();this.debug?.dispose();this.pause?.dispose();closed();
+      this.flow.dispose();this.debug?.dispose();this.pause?.dispose();this.syntax?.dispose();closed();
     });
     panel.webview.html=panel_html(api,panel.webview,root);
   }
@@ -114,6 +114,11 @@ class studio_application_panel {
   }
 
   async handle(message) {
+    if (message?.type==='syntaxRequest' && message.channel==='diagram') {
+      const {studio_syntax}=require('./studioSyntax');
+      this.syntax??=new studio_syntax(this.api,data=>this.panel.webview.postMessage(data));
+      return this.syntax.highlight(message);
+    }
     if (!this.panel.visible || !message) return;
     const {action,op}=message;
     if (action==='ready') {

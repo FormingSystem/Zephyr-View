@@ -1,7 +1,7 @@
 'use strict';
 
 globalThis.ZephyrProjectConcurrency=(()=>{
-  const {el,button,select,icon}=ThreadStudioUI;
+  const {el,button,select,icon,codeLabel}=ThreadStudioUI;
   const D=ZephyrProjectDiagram;
   const declaration_key=(uri,line,name)=>JSON.stringify([uri,line,name]);
   const location_key=(row,kind)=>JSON.stringify([kind,row.uri,row.line,row.column,row.name || row.handler]);
@@ -257,8 +257,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.draw_diagram();
     }
 
-    card(row,label,detail,style,actions=[]) {
-      const key=location_key(row,style),node=button(el('strong','',label),()=>this.inspect(key),'diagram-node '+style);
+    card(row,label,detail,style,actions=[],kind) {
+      const key=location_key(row,style);
+      const node=button(codeLabel('strong','',label,row.path,kind),()=>this.inspect(key),'diagram-node '+style);
       node.setAttribute('aria-pressed','false');
       if (detail) node.append(el('small','',detail));
       if (row.conditional) node.append(el('small','',this.t('条件编译','Conditional')));
@@ -293,7 +294,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const actions=[[t('打开函数定义','Open function definition'),()=>this.reveal(fn)]];
       const names=roots.map(row=>row.name || irq_name(row));
       roots.forEach((row,i)=>actions.push([t('打开入口','Open entry')+' · '+names[i],()=>this.reveal(row)]));
-      const item=this.card(call,fn.name,call.name,'concurrency-site',actions);
+      const item=this.card(call,fn.name,call.name,'concurrency-site',actions,'function');
       if (names.length) item.node.append(el('small','concurrency-path',t('入口','Entry')+' · '+names.join(', ')));
       if (names.length) item.node.dataset.tip+='\n'+t('入口','Entry')+' · '+names.join(', ');
       return item;
@@ -307,7 +308,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const {t}=this,row=obj.decl || obj.sites[0].call;
       const tracked=row.trackKey || row.trackedKey;
       const actions=tracked && this.onTrack?[[t('跟踪对象','Track object'),()=>this.onTrack(tracked)]]:[];
-      const center=this.card(row,obj.name,obj.kind || t('声明未定位','Unresolved declaration'),'concurrency-object',actions);
+      const center=this.card(row,obj.name,obj.kind || t('声明未定位','Unresolved declaration'),'concurrency-object',actions,'object');
       const mutex=obj.sites.some(site=>/^k_mutex_/.test(site.call.name)),sem=obj.sites.some(site=>/^k_sem_/.test(site.call.name));
       const left=obj.general?t('写入或引用','Writes or references'):mutex?t('释放锁','Release'):sem?t('给出信号量','Give'):t('发送或访问','Send or access');
       const right=obj.general?t('读取','Reads'):mutex?t('获取锁','Acquire'):sem?t('获取信号量','Take'):t('读取或等待','Read or wait');
@@ -323,14 +324,14 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     draw_irq(irq) {
       const {t}=this,fn=irq.targets.length===1 && this.data.functions.get(irq.targets[0]);
-      const irq_card=this.card(irq,irq_name(irq),irq.api+' · '+t('优先级 ','Priority ')+irq.priority,'concurrency-irq');
-      const handler=this.card(fn || irq,fn?.name || irq.expression,fn?t('中断处理函数','Interrupt handler'):t('处理函数待解析','Unresolved handler'),'concurrency-handler');
+      const irq_card=this.card(irq,irq_name(irq),irq.api+' · '+t('优先级 ','Priority ')+irq.priority,'concurrency-irq',[],'macro');
+      const handler=this.card(fn || irq,fn?.name || irq.expression,fn?t('中断处理函数','Interrupt handler'):t('处理函数待解析','Unresolved handler'),'concurrency-handler',[],'function');
       this.connect(irq_card,handler,irq,fn?'irq':'ref',irq.api);
       const related=[];
       for (const obj of this.data.objects.values()) for (const site of obj.sites) {
         if (site.call.conditional || !this.data.owners(site.fn.id).includes(irq)) continue;
         const action=[t('跟踪此对象','Trace this object'),()=>this.choose(obj.key)];
-        const endpoint=this.card(site.call,obj.name,site.fn.name+' · '+site.call.name,'concurrency-site',[action]);
+        const endpoint=this.card(site.call,obj.name,site.fn.name+' · '+site.call.name,'concurrency-site',[action],'object');
         related.push(endpoint);
         const read=site.direction==='in';
         this.connect(read?endpoint:handler,read?handler:endpoint,site.call,'io',site.call.name);

@@ -5,6 +5,8 @@ const path=require('node:path').posix;
 const {Registry,parseRawGrammar,INITIAL}=require('vscode-textmate');
 const {loadWASM,OnigScanner,OnigString}=require('vscode-oniguruma');
 const {active_theme}=require('./studioSyntaxTheme');
+const symbolScopes=new Map([['function','entity.name.function'],['type','entity.name.type'],['member','variable.other.property'],
+  ['object','variable.other.readwrite'],['macro','entity.name.function.preprocessor']]);
 let engine;
 function oniguruma() {
   engine??=fs.readFile(require.resolve('vscode-oniguruma/release/onig.wasm')).then(bytes=>loadWASM(bytes))
@@ -39,6 +41,9 @@ class grammar_catalog {
   registry(api,theme) {
     return new Registry({theme,onigLib:oniguruma(),getInjections:scope=>this.injections.get(scope),
       loadGrammar:async scope=>{
+        // A resolved graph symbol has no surrounding declaration. Supply its known TextMate scope.
+        const [language,role]=scope.split('.zephyr-symbol-');
+        if (symbolScopes.has(role)) return {scopeName:scope,patterns:[{match:'[A-Za-z_]\\w*',name:symbolScopes.get(role)+'.'+language.split('.').at(-1)}]};
         const uri=this.scopes.get(scope);
         return uri ? parseRawGrammar(Buffer.from(await api.workspace.fs.readFile(uri)).toString('utf8'),uri.path) : null;
       }});
@@ -85,13 +90,18 @@ class studio_syntax {
     this.send=()=>{};
     this.events.forEach(event=>event.dispose());this.reset();
   }
-  async highlight({channel,request,file,text,theme}) {
-    if (!['preview','draft','buffer','project','projectBuffer'].includes(channel) || !Number.isSafeInteger(request) ||
+  async highlight({channel,request,file,text,theme,snippets}) {
+    const diagram=channel==='diagram';
+    if (!Number.isSafeInteger(request)) return;
+    if (diagram) {
+      if (!Array.isArray(snippets) || snippets.length>64 || snippets.some(s=>typeof s?.file!=='string' ||
+          typeof s.text!=='string' || s.text.length>4096)) return;
+    } else if (!['preview','draft','buffer','project','projectBuffer'].includes(channel) ||
         typeof file!=='string' || typeof text!=='string') return;
     this.requests.set(channel,request);
     const current=()=>this.requests.get(channel)===request;
     const result={type:'syntaxColors',channel,request};
-    if (text.length>256*1024) return this.send(result);
+    if (!diagram && text.length>256*1024) return this.send(result);
     try {
       const api=this.api,name=theme || api.workspace.getConfiguration('workbench').get('colorTheme');
       if (!this.registry || name!==this.name) {
@@ -102,11 +112,23 @@ class studio_syntax {
         const catalog=this.catalog;
         this.registry=active_theme(api,name).then(theme=>theme && catalog.registry(api,theme));
       }
-      const scope=this.catalog.scope(file);
       const registry=await this.registry;
-      const grammar=registry && scope && current() && await registry.loadGrammar(scope);
-      if (grammar && current()) {
-        result.lines=await tokenize(grammar,text,current);
+      if (registry && current()) {
+        const color=async(file,source,role)=>{
+          let scope=this.catalog.scope(file);
+          if (scope && symbolScopes.has(role) && /^[A-Za-z_]\w*$/.test(source)) scope+='.zephyr-symbol-'+role;
+          const grammar=scope && await registry.loadGrammar(scope);
+          return grammar && current() ? tokenize(grammar,source,current) : undefined;
+        };
+        if (diagram) {
+          result.snippets=[];
+          // Each label is a separate source fragment. Comment and macro state end at the node boundary.
+          for (const snippet of snippets) {
+            if (!current()) return;
+            result.snippets.push(await color(snippet.file,snippet.text,snippet.kind));
+            if (result.snippets.length%8===0) await new Promise(resolve=>setImmediate(resolve));
+          }
+        } else result.lines=await color(file,text);
         result.palette=registry.getColorMap();
       }
     } catch {

@@ -775,6 +775,10 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const title=n.bareReturn?this.t('函数出口','Function exit'):n.kind==='start' && standard && n.row.signature?n.row.signature:n.name;
       const heading=el('strong','',siteNode(n) && !rightSite?expression(n.row):title);
       if (box.labelLines) heading.replaceChildren(...box.labelLines.map(line=>el('span','pan-condition-line',line)));
+      if (!n.inlineFold && !n.bareReturn && n.kind!=='end' && n.kind!=='module') {
+        const kind={fn:'function',start:'function',library:'function',site:'function',object:'object',global:'object',task:'object',irq:'macro'}[n.kind];
+        globalThis.ZephyrDiagramSyntax?.mark(heading,n.row.path,kind);
+      }
       const name=el('span','pan-text',heading);
       if (n.accessSummary) name.append(el('small','',n.accessSummary));
       const branch=D.branch_label(box.branch,this.t);

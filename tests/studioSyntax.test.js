@@ -8,7 +8,8 @@ const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
 function themeHost() {
   const files={
-    'base.json':{tokenColors:[{scope:'comment',settings:{foreground:'#335577',fontStyle:'italic'}}]},
+    'base.json':{tokenColors:[{scope:'comment',settings:{foreground:'#335577',fontStyle:'italic'}},
+      {scope:'variable.other',settings:{foreground:'#135790'}}]},
     'dark.json':{include:'./base.json',tokenColors:[{scope:'keyword',settings:{foreground:'#997755'}}]},
     'light.json':{include:'./base.json',tokenColors:[{scope:'keyword',settings:{foreground:'#332211'}}]},
     'grammar.json':{scopeName:'source.cpp',patterns:[{name:'keyword.control.cpp',match:'\\b(return)\\b'},
@@ -48,6 +49,59 @@ test('the active grammar, inherited theme and user token overrides color C++ acr
     await pending;assert.equal(messages.at(-1).request,5);assert.equal(messages.at(-1).lines,undefined);
   } finally {service.dispose();}
 });
+
+test('diagram labels use separate grammar states and the same editor theme as source',async()=>{
+  const {api}=themeHost(),messages=[];
+  const service=new studio_syntax(api,m=>messages.push(m));
+  const snippets=['/* still open','return;'].map(text=>({file:'unit.cpp',text}));
+  snippets.push({file:'unit.cpp',text:'tracked_lock',kind:'object'});
+  try {
+    for (const [request,theme,expected] of [[1,'Dark','#997755'],[2,'Light','#332211']]) {
+      await service.highlight({channel:'diagram',request,theme,snippets});
+      const result=messages.at(-1),token=result.snippets[1][0];
+      assert.equal(result.palette[token[2]],expected);
+      assert.deepEqual(token.slice(0,2),[0,6]);
+      assert.equal(result.palette[result.snippets[2][0][2]],'#135790');
+    }
+  } finally {service.dispose();}
+});
+
+test('canvas coloring preserves wrapped text, SVG, selected node and click handlers across themes',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','sourceSyntax','diagramSyntax'],body:'<main></main>',exercise:async function(){
+    const check=(value,msg)=>{if (!value) throw Error(msg);};
+    const wait=()=>new Promise(resolve=>setTimeout(resolve,50));
+    const requests=[],{el,codeLabel}=ThreadStudioUI,main=document.querySelector('main');
+    // Drive the viewport explicitly so headless virtual time need not wait for compositor frames.
+    window.IntersectionObserver=class {
+      constructor(callback){this.callback=callback;}
+      observe(target){this.callback([{target,isIntersecting:target.isConnected}]);}
+      unobserve(){} disconnect(){}
+    };
+    ZephyrDiagramSyntax.bind({postMessage:message=>requests.push(message)});
+    const fn=codeLabel('strong','','paint','a.c','function');
+    const wrapped=el('strong','',el('span','','if (ok'),el('span','','&& ready)'));
+    ZephyrDiagramSyntax.mark(wrapped,'a.cpp');
+    const button=el('button','selected',fn,wrapped);
+    let clicks=0;button.onclick=()=>clicks++;main.append(button);button.focus();
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    const word=document.createElementNS(svg.namespaceURI,'text');word.textContent='return;';
+    ZephyrDiagramSyntax.mark(word,'a.c');svg.append(word);main.append(svg);
+    const reply=(message,color)=>{
+      const snippets=message.snippets.map(({text})=>[[0,text.length,2,0]]);
+      window.dispatchEvent(new MessageEvent('message',{data:{...message,type:'syntaxColors',snippets,palette:[null,null,color]}}));
+    };
+    await wait();
+    const first=requests[0];check(first.snippets.length===3,'batch visible snippets');
+    check(first.snippets.some(s=>s.file==='node.c' && s.text==='paint' && s.kind==='function'),'call scope and C grammar');
+    reply(first,'#996633');
+    check(wrapped.childElementCount===2 && wrapped.children[0].textContent==='if (ok' && wrapped.children[1].textContent==='&& ready)','wrapped lines retained');
+    check(fn.textContent==='paint' && fn.firstChild.style.color==='rgb(153, 102, 51)','bare symbol keeps its display spelling');
+    check(word.querySelector('tspan')?.style.fill==='rgb(153, 102, 51)','SVG token fill');
+    document.body.dataset.vscodeThemeId='Light';await wait();
+    const next=requests.at(-1);check(next.theme==='Light','follows editor theme');
+    reply(next,'#336699');reply(first,'#222222');fn.firstChild.click();
+    check(fn.firstChild.style.color==='rgb(51, 102, 153)' && clicks===1 && document.activeElement===button,'focus, click and fresh theme colors');
+  }}));
 
 async function exercise() {
   const check=(yes,why)=>{if (!yes) throw Error(why);};

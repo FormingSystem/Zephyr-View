@@ -3,6 +3,7 @@
 /** The project graph stays in this panel. VS Code owns the actual source editor and its selection. */
 (() => {
   const host=acquireVsCodeApi(), {el,button,toolIcon}=ThreadStudioUI;
+  globalThis.ZephyrDiagramSyntax?.bind(host);
   const zh=document.documentElement.lang.startsWith('zh');
   const t=(chinese,english)=>zh?chinese:english;
   const send=(action,fields={})=>host.postMessage({action,...fields});

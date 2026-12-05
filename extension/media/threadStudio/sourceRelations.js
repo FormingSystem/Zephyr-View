@@ -1,7 +1,7 @@
 'use strict';
 
 globalThis.ZephyrSourceRelations = (() => {
-  const {el,button} = ThreadStudioUI;
+  const {el,button,codeLabel} = ThreadStudioUI;
 
   /** Render the current document's lexical index and locate selected lines in the owning editor. */
   function mount({nav,container,t,onLine,onExportClassDiagram,onDefinition,onHierarchy,onFlow}) {
@@ -57,7 +57,7 @@ globalThis.ZephyrSourceRelations = (() => {
     function symbol(item,key) {
       const node=source_link('',item.line,'node',key);
       const kind=kinds[item.kind] || item.kind;
-      node.append(el('strong','',item.name),el('small','',kind+' · L'+item.line));
+      node.append(codeLabel('strong','',item.name,state.uri,item.kind),el('small','',kind+' · L'+item.line));
       if (item.signature) node.title+='\n'+item.signature;
       return node;
     }
@@ -82,7 +82,7 @@ globalThis.ZephyrSourceRelations = (() => {
     function relation(row,key) {
       const via=source_link('',row.line,'via',key+'/site');
       const caption=directions[row.direction]+(row.conditional ? t(' · 条件编译',' · conditional') : '');
-      via.append(el('small','',caption),el('code','',row.operation));
+      via.append(el('small','',caption),codeLabel('code','',row.operation,state.uri,'function'));
       if (row.arguments) via.title+='\n'+row.operation+'('+row.arguments+')';
       const definition=definition_link(row,key+'/definition'), target=symbol(row.destination,key+'/target');
       const edge=el('div','relation',symbol(row.source,key+'/source'),via,definition?el('div','call-target',target,definition):target);
@@ -103,7 +103,7 @@ globalThis.ZephyrSourceRelations = (() => {
       return [...groups.values()].map(sites=>{
         const [row,key]=sites[0],target=row.destination;
         const caller=symbol(row.source,key+'/source');
-        const callee=target.kind==='function'?symbol(target,key+'/target'):el('strong','file-call-name',target.name);
+        const callee=target.kind==='function'?symbol(target,key+'/target'):codeLabel('strong','file-call-name',target.name,state.uri,'function');
         const arrow=el('span','file-call-arrow');
         arrow.setAttribute('aria-label',directions[row.direction]);arrow.setAttribute('role','img');
         const heading=el('div','file-call-heading',caller,arrow,callee);
@@ -114,7 +114,7 @@ globalThis.ZephyrSourceRelations = (() => {
           const jump=source_link('',site.line,'file-call-site',id+'/site',()=>onLine(site.line,state.uri,site.column));
           jump.dataset.column=site.column;
           const expression=site.operation+'('+site.arguments+')';
-          jump.append(el('span','file-call-line','L'+site.line),el('code','',expression));
+          jump.append(el('span','file-call-line','L'+site.line),codeLabel('code','',expression,state.uri));
           jump.title=expression+' · L'+site.line;
           if (site.conditional) jump.append(el('small','',t('条件编译','Conditional')));
           group.append(el('div','file-call-use',jump,definition_link(site,id+'/definition')));

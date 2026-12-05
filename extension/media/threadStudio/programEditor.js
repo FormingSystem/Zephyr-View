@@ -3,6 +3,7 @@
 (() => {
   const host = acquireVsCodeApi();
   globalThis.ZephyrStudioSyntax?.bind(host);
+  globalThis.ZephyrDiagramSyntax?.bind(host);
   const zh = document.documentElement.lang.startsWith('zh');
   const t = (chinese,english) => zh ? chinese : english;
   const root = document.getElementById('designer');

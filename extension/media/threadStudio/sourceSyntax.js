@@ -37,14 +37,14 @@ globalThis.ZephyrStudioSyntax=(()=>{
     });
   }
 
-  function lineContent(text,spans=[],palette,editable=false) {
+  function lineContent(text,spans=[],palette,editable=false,svg=false) {
     const fragment=document.createDocumentFragment();
     let end=0;
     for (let i=0;i<spans.length;i+=4) {
       const left=spans[i],right=spans[i+1],color=spans[i+2],style=spans[i+3];
       if (left>end) fragment.append(text.slice(end,left));
-      const token=document.createElement('span');
-      if (color>1) token.style.color=palette[color];
+      const token=svg?document.createElementNS('http://www.w3.org/2000/svg','tspan'):document.createElement('span');
+      if (color>1) token.style[svg?'fill':'color']=palette[color];
       // The textarea owns caret geometry. Apply width-changing font styles only to listings.
       if (!editable && (style&1)) token.style.fontStyle='italic';
       if (!editable && (style&2)) token.style.fontWeight='bold';
@@ -112,5 +112,5 @@ globalThis.ZephyrStudioSyntax=(()=>{
     input.addEventListener('scroll',scroll,{passive:true});
     return {root,update};
   }
-  return {bind,listing,editor};
+  return {bind,listing,editor,lineContent};
 })();

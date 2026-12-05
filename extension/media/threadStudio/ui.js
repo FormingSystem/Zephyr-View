@@ -15,6 +15,11 @@ globalThis.ThreadStudioUI = (() => {
     return node;
   }
 
+  function codeLabel(tag, className, text, file, kind) {
+    const node=el(tag,className,text);
+    return globalThis.ZephyrDiagramSyntax?.mark(node,file,kind) || node;
+  }
+
   function toolIcon(name) {
     const mark = el('span', 'studio-tool-icon');
     mark.dataset.icon = name;
@@ -67,5 +72,5 @@ globalThis.ThreadStudioUI = (() => {
     pre.tabIndex = 0;
     return pre;
   }
-  return {el, button, select, icon, toolIcon, section, details, codeBlock};
+  return {el, button, select, icon, toolIcon, section, details, codeBlock, codeLabel};
 })();

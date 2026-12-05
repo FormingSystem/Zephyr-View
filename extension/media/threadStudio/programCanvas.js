@@ -9,6 +9,11 @@ globalThis.ZephyrProgramCanvas = (() => {
     if (text != null) node.textContent = text;
     return node;
   }
+
+  function codeText(attributes,text,kind) {
+    const node=svg('text',attributes,text);
+    return globalThis.ZephyrDiagramSyntax?.mark(node,'generated.c',kind) || node;
+  }
   // Place reachable nodes in flow order; cycles start a new component at the first unplaced node.
   function layout(nodes,edges) {
     const ranks = new Map(), slots = new Map(), positions = new Map();
@@ -84,7 +89,7 @@ globalThis.ZephyrProgramCanvas = (() => {
     face.dataset.shape=shape;
     const parts=[face];
     if (shape==='subroutine') parts.push(svg('path',{class:'vp-process-detail',d:'M 8 0 V 64 M 176 0 V 64'}));
-    parts.push(svg('text',middle[0],clipped(label,shape==='decision'?14:20)),
+    parts.push(codeText(middle[0],clipped(label,shape==='decision'?14:20),shape==='subroutine'?'function':undefined),
       svg('text',middle[1],clipped(metric,shape==='decision'?12:21)));
     return parts;
   }
@@ -219,7 +224,7 @@ globalThis.ZephyrProgramCanvas = (() => {
       const caption=edge.label||this.ctx.api(edge.step?.op);
       if(caption && !order && (edge.step||edge.stepId) && (this.edges.length<=128||active)){
         const pos=captionPosition(curve,caption,this.obstacles,this.captions);
-        if(pos)g.append(svg('text',{class:'vp-edge-caption',x:pos.x,y:pos.y,'text-anchor':'middle'},caption));
+        if(pos)g.append(codeText({class:'vp-edge-caption',x:pos.x,y:pos.y,'text-anchor':'middle'},caption,'function'));
       }
       return g;
     }
@@ -234,7 +239,7 @@ globalThis.ZephyrProgramCanvas = (() => {
       if (kind==='instruction') {g.append(...instruction_face(node,label,metric));return g;}
       g.append(svg('rect',{class:'vp-node-box',width,height,rx:7}),
         svg('path',{class:'vp-node-glyph',d:glyphs[kind]||glyphs.thread,transform:'translate(13 13)'}),
-        svg('text',{class:'vp-node-name',x:41,y:28},clipped(label,16)),
+        codeText({class:'vp-node-name',x:41,y:28},clipped(label,16),node.role==='function'?'function':'object'),
         svg('text',{class:'vp-node-meta',x:14,y:50},clipped(metric,23)));
       return g;
     }

@@ -165,7 +165,8 @@ globalThis.ZephyrClassDiagram = (() => {
     }
 
     link(text,kind,value,line,key,conditional,file) {
-      const item=button(text,()=>this.pick(key,line,file));
+      const role=kind==='Type'?'type':'member';
+      const item=button(ThreadStudioUI.codeLabel('span','',text,file || this.uri,role),()=>this.pick(key,line,file));
       item.dataset['uml'+kind]=value;item.dataset.line=line;item.dataset.pick=key;
       item.dataset.sourceFile=file || this.uri;
       item.classList.toggle('picked',this.selected===key);

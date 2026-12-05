@@ -202,7 +202,8 @@ globalThis.ZephyrProjectCallTree=(()=>{
         this.highlight(control);
         this.send('hierarchyReveal',{session:this.session,id:item.id});
       },definition?'call-function':'call-site');
-      control.append(el(definition?'strong':'span','',caption),el('small','',label));
+      const name=definition?ThreadStudioUI.codeLabel('strong','',caption,item.path || item.uri,'function'):el('span','',caption);
+      control.append(name,el('small','',label));
       control.title=[item.detail,label].filter(Boolean).join('\n');
       control.dataset.sourcePick='project:'+item.id;
       control.dataset.sourceLine=String(item.line);control.dataset.uri=item.uri;
