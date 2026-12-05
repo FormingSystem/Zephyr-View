@@ -226,6 +226,56 @@ test('the panorama and UML activity show peer returns with private source links 
   });
 });
 
+test('the exit inspector lists actual source locations for large, unreachable, folded, exceptional and implicit exits',browser_required,t=>{
+  const input=application({'mod.cpp':[
+    'int wide(int x) {',' if(x==0) return 0;',' if(x==1) return 1;',' if(x==2) return 2;',
+    ' if(x==3) return 3;',' return -1;',' return 99;','}',
+    'void finish(bool x) {',' if(x) return;','}',
+    'Task run(bool x) {',' if(x) co_return 1;',' co_return 0;','}',
+    'int check(int x) {',' if(x) throw x;',' return 1;','}']});
+  return runStudio(t,input,({model,graphs})=>{
+    const assert=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Exit evidence',trusted:true});receive(model);
+    const page=document.querySelector('.pan-path'),info=page.querySelector('.pan-inspector');
+    const button=(node,name)=>[...node.querySelectorAll('button')].find(b=>b.textContent===name);
+    function choose(name) {
+      const fn=model.functions.find(f=>f.name===name),select=document.querySelector('.flow-tools select');
+      select.value=String(fn.id);select.dispatchEvent(new Event('change'));
+      const req=messages.findLast(m=>m.op==='controlFlow');assert(req.id===fn.id,'correct function');
+      receive({...req,type:'projectControlFlow',graph:graphs[fn.id]});
+      button(page,'Fit graph').click();
+      return fn;
+    }
+    function verify(fn,wanted) {
+      for (const [i,[line,name,note]] of wanted.entries()) {
+        page.querySelector('.pan-node.end').click();
+        const rows=[...info.querySelectorAll('.pan-link')];
+        assert(rows.length===wanted.length,'one row for each semantic exit in '+fn.name);
+        const row=rows[i];
+        assert(row.textContent.includes(name) && row.textContent.includes('L'+line+':') &&
+          (!note || row.textContent.includes(note)),'ordered exit row '+fn.name+' '+line+': '+row.textContent);
+        button(row,'Open source').click();
+        const m=messages.at(-1);
+        assert(m.op==='flowLocation' && m.id===fn.id && graphs[fn.id].nodes.find(n=>n.id===m.step)?.line===line,
+          'opens the original statement in '+fn.name+' at '+line);
+      }
+    }
+    verify(choose('wide'),[[2,'return 0;'],[3,'return 1;'],[4,'return 2;'],[5,'return 3;'],[6,'return -1;'],[7,'return 99;','Unreachable']]);
+    verify(choose('finish'),[[10,'if(x)','Reaches end of function · False'],[10,'return;']]);
+    page.querySelector('.pan-node.end').click();
+    info.querySelector('.pan-link button').click();
+    assert(page.querySelector('.diagram-edge[data-arm=no][aria-pressed=true]'),'selecting the implicit exit traces the false decision edge');
+    verify(choose('run'),[[13,'co_return 1;'],[14,'co_return 0;']]);
+    const fn=choose('check');
+    const paths=[[17,'throw x;','Throws'],[18,'return 1;']];
+    verify(fn,paths);
+    page.querySelector('.pan-disclosure[aria-expanded=true]').click();button(page,'Fit graph').click();
+    assert(page.querySelector('.inline-fold'),'branch actually collapsed');
+    verify(fn,paths);
+  });
+});
+
 test('public panorama switches build arms in place and mutes only the excluded call occurrence and expanded body',browser_required,t=>{
   const sources={'main.c':['int main(void) {','#ifdef SWITCH',' helper(1);','#else',' helper(2);','#endif',' return 0;','}'],
     'helper.c':['void helper(int value) {',' consume(value);','}']};
