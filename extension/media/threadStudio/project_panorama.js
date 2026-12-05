@@ -487,6 +487,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       else this.select(key,true);
     }
     clear(message) {
+      this.checks?.set(undefined,undefined);
       this.visibleLayout=this.visibleItems=undefined;
       this.flowSteps?.reset();
       if (this.flow && this.data) {
@@ -535,7 +536,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     control(graph,fn,applicationPath=false) {
       if (!graph?.nodes) {
-        const msg=graph?.issue==='stale'?this.t('源码已变更，正在等待工程索引更新。','Source changed. Waiting for the project index.'):
+        const msg=graph?.issue==='compiler'?this.t('编译器在此函数中报告错误。','The compiler reported an error in this function.'):
+          graph?.issue==='stale'?this.t('源码已变更，正在等待工程索引更新。','Source changed. Waiting for the project index.'):
           graph?.issue==='conditional'?this.t('此函数包含尚未确定的条件编译分支。','This function contains unresolved preprocessor branches.'):
           this.t('当前源码尚无法生成可靠的流程图。','A reliable flowchart is unavailable for this source.');
         this.clear(msg);return;
@@ -1011,6 +1013,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       }
     }
     inspect() {
+      this.checks?.refresh();
       this.flowSteps?.refresh();
       this.info.replaceChildren();const pair=this.layout.pairs.get(this.edge),n=this.data.nodes.get(this.selected);
       if (this.selectionInspector?.(this.info,pair || n)) return;

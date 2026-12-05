@@ -69,6 +69,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
           else {this.overview.activate?.();this.overview.open_function(fn.id,mode);}
         }:undefined});
       if (canvas.locateSymbol) canvas.locateSymbol.hidden=true;
+      if (kind==='activity') canvas.checks=globalThis.ZephyrFlowChecks?.attach(canvas,(id,step)=>this.overview.check_location(id,step));
       canvas.viewport.setAttribute('aria-label',kind==='activity'?this.t('函数 UML 活动图','Function UML activity diagram'):
         this.t('应用 UML 通信图','Application UML communication diagram'));
       canvas.root.classList.add('uml-'+kind);
@@ -118,6 +119,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
           if (kind==='communication') reason=t('当前应用没有可显示的通信关系。','No communication relationships in this application.');
           else if (!fn) reason=t('未识别到函数。','No indexed functions.');
           else if (!graph) reason=t('正在读取函数流程…','Reading control flow…');
+          else if (graph.issue==='compiler') reason=t('编译器在此函数中报告错误。','The compiler reported an error in this function.');
           else if (graph.diagnostic) {
             const {line,label,directive}=graph.diagnostic;
             reason=t('编译条件下的跳转标签尚无法解析','Cannot resolve the conditionally compiled label')+
@@ -130,6 +132,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
           ()=>overview.send('flowLocation',{revision:model.revision,id:fn.id,step:'diagnostic'})));
         else if (fn && graph) canvas.info.append(button(t('打开函数源码','Open function source'),()=>overview.reveal(fn)));
       }
+      canvas.checks?.set(fn,graph);
       this.export.disabled=this.saving || !canvas.data?.nodes.size;
     }
     export_design() {

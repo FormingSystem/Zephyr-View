@@ -136,6 +136,7 @@ globalThis.ZephyrProjectFlow=(()=>{
         },
         reveal:(row,preserveFocus)=>Number.isInteger(row.step)?this.reveal_step(row,preserveFocus):this.reveal(row)});
       this.control.inlineCalls=new inline_calls(this);
+      this.control.checks=globalThis.ZephyrFlowChecks?.attach(this.control,(id,step)=>this.check_location(id,step));
       this.control.markPause=()=>this.mark_pause();
       this.calls=el('div','function-calls',...this.graph.root.children);
       this.callsTab=button(t('调用关系','Call relationships'),()=>this.set_mode('calls'));
@@ -200,6 +201,9 @@ globalThis.ZephyrProjectFlow=(()=>{
       if (node?.row!==row && !this.control.data?.edges?.some(edge=>edge.row===row)) return;
       if (node && this.control.selected!==node.key) this.control.select(node.key,false,false);
       this.send('flowLocation',{revision:this.model.revision,id:row.id,step:row.step,...(preserveFocus && {preserveFocus:true})});
+    }
+    check_location(id,step) {
+      if (this.model && this.by_id.has(id)) this.send('flowLocation',{revision:this.model.revision,id,step,preserveFocus:true});
     }
     restore_relation() {
       const pending=this.pendingRelation;
@@ -307,6 +311,7 @@ globalThis.ZephyrProjectFlow=(()=>{
     }
     draw_control(graph,fn) {
       const restored=this.control.control(graph,fn,this.inline);
+      this.control.checks?.set(fn,graph);
       this.restore_relation();
       if (!graph?.nodes) this.control.info.append(button(this.t('打开函数源码','Open function source'),()=>this.reveal(fn)));
       return restored;

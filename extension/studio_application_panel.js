@@ -41,7 +41,7 @@ function panel_html(api,web,root) {
   const nonce=randomBytes(20).toString('hex');
   const asset=name=>web.asWebviewUri(api.Uri.joinPath(root,'threadStudio',name));
   const scripts=['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','project_object_transfer',
-    'studioToolbar','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph','project_flow','project_concurrency','project_object_wrappers','project_object_trace','source_uml_model','source_uml_view','project_studio'];
+    'studioToolbar','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph','project_flow_checks','project_flow','project_concurrency','project_object_wrappers','project_object_trace','source_uml_model','source_uml_view','project_studio'];
   const styles=['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_object_wrappers','project_studio','project_diagram','project_debug_pause'];
   const lang=api.env.language.startsWith('zh')?'zh-CN':'en';
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">

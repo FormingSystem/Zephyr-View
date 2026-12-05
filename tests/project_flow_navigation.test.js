@@ -30,6 +30,40 @@ function sources(extra={}) {
   return {model:{...model,status:'ready',revision:9,files:model.files},graphs};
 }
 
+test('flow and UML checks locate specific exits and expose compiler errors without a graph',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map',
+    'project_inline_flow','project_panorama','project_function_graph','project_flow_checks','project_flow','source_uml_model','source_uml_view'],
+    styles:['project_panorama','project_studio','project_flow','project_diagram'],input:sources({
+      'probe.cpp':['int probe(bool ok) {','  if (ok) return 7;','}']
+    }),exercise:({model,graphs})=>{
+      const check=(x,why)=>{if (!x) throw Error(why);},t=(_zh,en)=>en,events=[];
+      const view=ZephyrProjectFlow.mount({t,send:(op,args)=>events.push({op,...args})});
+      document.body.append(view.root);view.set_mode('flow');view.update(model);
+      const fn=model.functions.find(f=>f.name==='probe');view.choose(fn.id);
+      const req=events.findLast(e=>e.op==='controlFlow' && e.id===fn.id);
+      const graph=graphs[fn.id];graph.syntax={status:'checked',language:'c++',standard:'c++17',compiler:'g++'};
+      view.receive_control({...req,graph});
+      const uml=ZephyrSourceUmlView.mount({t,overview:view,history:{visit(){}},activate(){},onKind(){},locate(){}});
+      document.body.append(uml.root);uml.sync();
+      for (const canvas of [view.control,uml.canvas()]) {
+        const {toggle,panel}=canvas.checks;toggle.click();
+        check(!panel.hidden && panel.textContent.includes('c++17'),'visible dialect');
+        const rows=[...panel.querySelectorAll('.pan-check-row')];
+        check(rows.some(r=>r.textContent.includes('Return expression') && r.textContent.includes('L2')),'early return');
+        rows.find(r=>r.textContent.includes('without returning a value')).click();
+        const event=events.at(-1);
+        check(event.op==='flowLocation' && event.id===fn.id && graph.nodes[event.step].line===3,'verified closing brace');
+      }
+      const syntax={status:'errors',language:'c++',diagnostics:[{file:'probe.cpp',line:2,level:'error',local:true,message:'expected expression'}]};
+      view.receive_control({...req,graph:{issue:'compiler',syntax}});uml.sync();
+      for (const canvas of [view.control,uml.canvas()]) {
+        const panel=canvas.checks.panel;
+        check(!canvas.data && !panel.hidden && panel.textContent.includes('expected expression'),'compiler failure displayed');
+        panel.querySelector('.pan-check-diagnostic').click();
+        check(events.at(-1).id===fn.id && events.at(-1).step==='syntax:0','compiler source link');
+      }
+    }}));
+
 test('bare returns end their own branches, link exact source lines and resume the specific expanded caller',browser_required,t=>
   exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map',
     'project_inline_flow','project_panorama','project_function_graph','project_flow','source_uml_model','source_uml_view'],

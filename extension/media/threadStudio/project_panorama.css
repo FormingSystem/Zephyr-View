@@ -9,6 +9,13 @@
 .pan-tools,.pan-selection,.pan-link,.irq-binding {display:flex;align-items:center;flex-wrap:wrap;gap:.45rem;}
 .pan-tools {padding:.2rem 0 .45rem;}
 .pan-tools label {display:inline-flex;align-items:center;gap:.25rem;}
+.pan-checks {box-sizing:border-box;max-height:min(30vh,19rem);overflow:auto;overscroll-behavior:contain;padding:.45rem .6rem;border-top:1px solid var(--vscode-panel-border);flex:none;}
+.pan-checks[hidden] {display:none;}
+.pan-check-evidence {margin-inline-start:.7em;color:var(--vscode-descriptionForeground);}
+.pan-checks button,.pan-checks .pan-check-diagnostic {display:block;text-align:start;margin:.15em 0;}
+.pan-checks button {color:var(--vscode-textLink-foreground);background:transparent;border:0;cursor:pointer;}
+.pan-checks button:hover {text-decoration:underline;}
+.pan-checks .pan-check-diagnostic {color:var(--vscode-editorWarning-foreground);}
 .pan-tools [hidden] {display:none;}
 .pan-step-controls,.pan-step-choices {display:flex;align-items:center;flex-wrap:wrap;gap:.25rem;}
 .pan-step-controls button {white-space:nowrap;}
