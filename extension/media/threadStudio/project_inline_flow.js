@@ -274,19 +274,43 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     // Successive simple guards can leave by opposite sides of the spine.
     // A preceding error-handling statement already establishes a branch lane.
     const guards=columns.slice(0,-1);
-    if (columns.at(-1).x===0 && guards.every(c=>c.item.directGuard && c.x*guards[0].x>0)) {
+    if (columns.at(-1).x===0 && guards.every(c=>c.item.directGuard!==undefined && c.x*guards[0].x>0)) {
       const lane=Math.sign(guards[0].x)*Math.max(...guards.map(c=>Math.abs(c.x)));
       guards.forEach((c,i)=>{c.x=i%2?-lane:lane;});
     }
+    // A guard can skip a wider, nested block. Reserve its vertical route while
+    // positioning the return, before the caller measures this function's width.
+    const rows=[],positions=new Map();
+    if (columns.some(c=>c.item.directGuard!==undefined)) rank_nodes(sequence.slice(0,sequence.indexOf(end)),0,0,rows,positions);
     columns.sort((a,b)=>a.x-b.x || (a.x>0?-1:1)*sourceOrder(a.item.node,b.item.node));
     const anchor=columns.reduce((best,c,i)=>Math.abs(c.x)<Math.abs(columns[best].x)?i:best,0);
     for (const dir of [-1,1]) {
       for (let i=anchor+dir;i>=0 && i<columns.length;i+=dir) {
         const c=columns[i],prev=columns[i-dir],gap=(prev.item.w+c.item.w)/2+36;
         c.x=dir*Math.max(dir*c.x,dir*prev.x+gap);
+        const guard=positions.get(c.item.directGuard);
+        if (guard) c.x=guard_return_column(rows,guard,c.x,dir);
       }
     }
     return columns;
+  }
+
+  function guard_return_column(rows,guard,x,dir) {
+    // Work in distances increasing outwards. Move only as far as required to
+    // clear the cards below the originating guard, keeping the footer compact.
+    const blocked=[];
+    for (let rank=guard.rank+1;rank<rows.length;rank++) {
+      for (const box of rows[rank].boxes) {
+        const left=dir*box.x,right=dir*(box.x+box.w);
+        blocked.push([Math.min(left,right)-16,Math.max(left,right)+16]);
+      }
+    }
+    let lane=dir*x;
+    for (const [near,far] of blocked.sort((a,b)=>a[0]-b[0])) {
+      if (near>=lane) break;
+      lane=Math.max(lane,far);
+    }
+    return dir*lane;
   }
 
   // A sequence has a common centre line. Only the arms of the same decision
@@ -333,7 +357,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
       item.columns=columns;
       for (const column of columns) {
         if (binary && column.sequence.length===1 && column.sequence[0].outcome)
-          column.sequence[0].directGuard=true;
+          column.sequence[0].directGuard=item.node.key;
       }
       left=Math.max(left,item.w/2,call.left,-(item.bypassOffset || 0));
       right=Math.max(right,item.w/2,call.right,item.bypassOffset || 0);

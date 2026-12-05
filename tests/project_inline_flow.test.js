@@ -327,6 +327,39 @@ test('the two task-destroy guards feed independent peer returns and one shared e
   verify_wires(view);
 });
 
+test('a guard before nested flash operations reaches its peer return on its own side',()=>{
+  const view=fixture({'main.c':[
+    'int main(struct region *region, unsigned block) {',
+    ' if (!in_region(region, block)) return -ERANGE;',
+    ' k_mutex_lock(&fmc_lock, K_FOREVER);',
+    ' int rc = prepare_write(block);',
+    ' if (rc == 1) { rc = 0; } else if (!rc) {',
+    '  rc = write_enable();',
+    '  if (!rc) {',
+    '   sys_write8(0, BUFFER);',
+    '   sys_write8(0, BUFFER + 1);',
+    '   rc = load_and_execute(block * HI3322_NAND_BLOCK_PAGES, HI3322_NAND_PAGE_SIZE, 2);',
+    '  }',
+    '  if (!rc) { rc = bad_locked(block); rc = rc == 1 ? 0 : (rc < 0 ? rc : -EIO); }',
+    ' }',
+    ' k_mutex_unlock(&fmc_lock);',
+    ' return rc;',
+    '}'
+  ]}).render();
+  const {positions,pairs,returnBuses}=view.layout,node=name=>nodesOf(view.data,name)[0];
+  const guard=node('if (!in_region(region, block))'),error=node('return -ERANGE;');
+  const g=positions.get(guard.key),r=positions.get(error.key);
+  const branch=label=>[...pairs.values()].find(p=>p.from===guard.key && p.links[0].label===label);
+  assert.equal(branch('yes').to,error.key);
+  assert.equal(branch('no').to,node('k_mutex_lock(&fmc_lock, K_FOREVER);').key);
+  assert.ok(center(r)<g.x);
+  assert.equal(branch('yes').d,'M '+g.x+' '+(g.y+g.h/2)+' H '+center(r)+' V '+r.y);
+  assert.doesNotMatch(branch('no').d,/ H /);
+  assert.equal(r.y,positions.get(node('return rc;').key).y);
+  assert.equal(returnBuses.length,1);
+  verify_wires(view);
+});
+
 test('opening two instances of a callee produces two independent rows of return alternatives',()=>{
   const f=fixture({'main.c':['int main(int n) {',' return work(n) + work(0);','}'],
     'worker.c':['int work(int n) {',' if(n) return -1;',' return 0;','}']});
