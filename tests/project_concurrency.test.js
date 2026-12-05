@@ -88,7 +88,7 @@ function exercise({model,hello}) {
   window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',altKey:true,cancelable:true}));
   check(q('.concurrency-object').getAttribute('aria-pressed')==='true','Alt+Right restores the object');
   Object.assign(panel.camera,{x:-540,y:220,scale:.5});panel.camera.apply();
-  [...panel.camera.controls.querySelectorAll('button')].find(b=>b.textContent==='Fit graph').click();
+  panel.camera.controls.querySelector('.diagram-locate').click();
   const rect=q('.concurrency-object').getBoundingClientRect(),port=panel.viewport.getBoundingClientRect();
   check(panel.camera.scale===1 && Math.abs(rect.left+rect.width/2-port.left-port.width/2)<3 &&
     Math.abs(rect.top+rect.height/2-port.top-port.height/2)<3,'the pinned object returns to the center at reading size');

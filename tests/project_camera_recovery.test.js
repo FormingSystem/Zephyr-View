@@ -3,9 +3,9 @@
 const {test}=require('node:test');
 const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
-test('Fit graph restores the selected statement at reading size without repainting the entire function',browser_required,t=>
+test('The locate control restores the selected statement at reading size without repainting the entire function',browser_required,t=>
   exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_panorama'],
-    styles:['project_diagram','project_panorama'],body:'<main id="host"></main>',exercise:()=>{
+    styles:['toolIcons','project_diagram','project_panorama'],body:'<main id="host"></main>',exercise:()=>{
       const check=(yes,message)=>{if (!yes) throw Error(message);};
       const panel=ZephyrProjectPanorama.mount({t:(_zh,en)=>en,flow:true,reveal(){}});
       document.querySelector('#host').append(panel.root);
@@ -13,7 +13,9 @@ test('Fit graph restores the selected statement at reading size without repainti
         name:id===0?'large':'statement '+id,line:id+1,column:0,endLine:id+1,endColumn:12}));
       const graph={nodes,edges:nodes.slice(1).map(n=>({from:n.id-1,to:n.id})),entry:0};
       const owner={id:7,uri:'file:///main.c',path:'main.c',name:'large',line:1,column:0};
-      const {camera,viewport}=panel,reset=[...camera.controls.querySelectorAll('button')].find(b=>b.textContent==='Fit graph');
+      const {camera,viewport}=panel,reset=camera.controls.querySelector('.diagram-locate');
+      check(reset.title==='Center current selection (100%)' && reset.getAttribute('aria-label')===reset.title, 'accessible locate action');
+      check(reset.textContent==='' && reset.querySelector('[data-icon=target]'), 'icon-only locate button');
       const toggle=camera.controls.querySelector('.diagram-pane-toggle');
       const original=panel.drawNode.bind(panel);let drawn=0;
       panel.drawNode=(...args)=>{drawn++;original(...args);};

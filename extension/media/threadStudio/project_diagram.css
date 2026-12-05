@@ -15,6 +15,8 @@
 .diagram-detail-viewport>.diagram-scene {position:relative;box-sizing:border-box;width:100%;min-height:1em;padding:12px;}
 .diagram-camera-tools {display:inline-flex;align-items:center;gap:.25em;margin-inline-start:auto;}
 .diagram-camera-tools output {min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums;}
+.diagram-camera-tools .diagram-locate {position:relative;display:inline-grid;place-items:center;min-width:24px;min-height:24px;}
+.diagram-locate:focus-visible::after {content:attr(aria-label);position:absolute;right:0;top:100%;z-index:2;white-space:nowrap;padding:3px 6px;background:var(--vscode-editorHoverWidget-background);color:var(--vscode-editorHoverWidget-foreground);border:1px solid var(--vscode-editorHoverWidget-border);}
 .diagram-camera-tools:has(.diagram-pane-toggle) {max-width:100%;flex-wrap:wrap;}
 .diagram-camera-tools .diagram-pane-toggle {display:inline-flex;align-items:center;gap:.25em;white-space:nowrap;}
 .diagram-pane-toggle[aria-pressed=true] .studio-tool-icon {

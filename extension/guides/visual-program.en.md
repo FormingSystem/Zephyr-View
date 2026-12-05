@@ -64,7 +64,7 @@ A bare `return;` ends its branch at the source statement. Open **Entry and exit 
 
 Select **Next step** to follow an arrow. At a decision or loop, choose a path from the branches and line numbers in the toolbar. You can also select an arrow and use **Next step** to reach its destination. **Previous step** retraces the path you took, including the branch you followed into a merge.
 
-Use **Fill editor pane** to enlarge the canvas while reading the source alongside it. Select **Restore canvas** or press Esc to return to the original layout. **Fit graph** restores 100% zoom and centers the selected node or edge. With no selection it returns to the entry. **Reading size** goes directly to the entry.
+Use **Fill editor pane** to enlarge the canvas while reading the source alongside it. Select **Restore canvas** or press Esc to return to the original layout. The **Center current selection** icon restores 100% zoom and centers the selected node or edge. With no selection it returns to the entry. **Reading size** goes directly to the entry.
 
 Click ▸ on a call to open its callee at that occurrence, including functions defined in other files. Two occurrences of the same function expand independently. Click ▾ on a condition or loop to fold its block, or click the statement count to restore it. A recursive call has a ↩ button leading to its existing entry. Select a library call to see its archive in the details.
 
@@ -88,7 +88,7 @@ In the pictured `mps2/an386` build, the **Kernel services → Device drivers** c
 
 The file search box focuses a file by name or path. The function search box locates functions by name. From the focused graph, follow arrows into functions, tasks and interrupt handlers in other files. Hover for the symbol type and source location. Click a node or edge to pin its details. A selected edge animates in the direction of the relationship. Right-click to locate either endpoint or open the source.
 
-On the relationship canvases, the wheel pans vertically, Shift-wheel pans horizontally and Ctrl-wheel zooms around the pointer. Drag the background to pan freely. **Fit graph** centers the current selection at 100% and **Locate file** returns to the current file. With focus in the graph, use Alt-Left and Alt-Right to move back and forward.
+On the relationship canvases, the wheel pans vertically, Shift-wheel pans horizontally and Ctrl-wheel zooms around the pointer. Drag the background to pan freely. The **Center current selection** icon centers the current selection at 100% and **Locate file** returns to the current file. With focus in the graph, use Alt-Left and Alt-Right to move back and forward.
 
 The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and task entries. Select an IRQ to follow resolved calls, queue transfers or work submissions. **Concurrency** lists registration sites, repeated vectors and interrupt lines belonging to enabled devices. Conditional compilation, dynamic registrations and shared interrupts affect whether a repeated number is an actual conflict. Devicetree IRQs come from the matched build image. Unresolved numbers retain their source expressions.
 

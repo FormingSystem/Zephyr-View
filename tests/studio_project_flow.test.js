@@ -434,7 +434,7 @@ function exercise(view) {
     !q('.function-inspector').textContent.includes('start_driver(42)'),'pin just the second call without moving the editor');
   const camera=flow.graph.camera;
   Object.assign(camera,{x:743,y:-62,scale:2});camera.apply();
-  [...camera.controls.querySelectorAll('button')].find(b=>b.textContent==='Fit graph').click();
+  camera.controls.querySelector('.diagram-locate').click();
   const pinned=card.getBoundingClientRect(),frame=flow.graph.viewport.getBoundingClientRect();
   check(camera.scale===1 && Math.abs(pinned.left+pinned.width/2-frame.left-frame.width/2)<3 &&
     Math.abs(pinned.top+pinned.height/2-frame.top-frame.height/2)<3,'camera restores the pinned call occurrence');

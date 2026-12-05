@@ -224,9 +224,11 @@ globalThis.ZephyrProjectDiagram=(()=>{
       if (e.target!==port || e.altKey || !shifts[e.key]) return;
       e.preventDefault();move(...shifts[e.key]);
     });
+    const locate = button(ThreadStudioUI.toolIcon('target'), reset, 'diagram-locate');
+    locate.title = t('定位当前选择（100%）', 'Center current selection (100%)');
+    locate.setAttribute('aria-label', locate.title);
     const controls=el('span','diagram-camera-tools',button('−',()=>zoom(cam.scale/1.2)),output,
-      button('+',()=>zoom(cam.scale*1.2)),button(t('适合画布','Fit graph'),reset));
-    controls.lastElementChild.title=t('恢复 100% 并定位当前选择','Restore 100% and center the current selection');
+      button('+',()=>zoom(cam.scale*1.2)),locate);
     controls.firstChild.setAttribute('aria-label',t('缩小','Zoom out'));controls.children[2].setAttribute('aria-label',t('放大','Zoom in'));
     port.title='';output.textContent='100%';
     new ResizeObserver(()=>{if (cam.fitted) fit();else changed();}).observe(port);

@@ -222,7 +222,7 @@ test('a delayed step cursor acknowledgement preserves the newer path, and a manu
       const req=messages.findLast(m=>m.op==='controlFlow'),cfg=graphs[req.id];
       receive({...req,type:'projectControlFlow',graph:cfg});
       const root=document.querySelector('.pan-path');
-      [...root.querySelectorAll('.diagram-camera-tools button')].find(b=>b.textContent==='Fit graph').click();
+      root.querySelector('.diagram-camera-tools .diagram-locate').click();
       root.querySelector('.pan-node.start').click();
       const next=root.querySelector('.pan-step-next'),at=()=>root.querySelector('.flow-step[aria-pressed="true"]').dataset.step;
       next.click();const early=messages.at(-1);
