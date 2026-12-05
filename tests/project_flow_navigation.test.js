@@ -6,7 +6,7 @@ const {build_project_flow}=require('../extension/studio_project_flow');
 const {function_flow}=require('../extension/source_control_flow');
 const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
-function sources() {
+function sources(extra={}) {
   const uri=path=>({scheme:'file',path,toString:()=>'file://'+path,with:({path})=>uri(path)});
   const files=Object.entries({
     'main.c':['int main(int x) {','  if (x) {','    inc();','  } else {','    x--;','  }',
@@ -16,7 +16,8 @@ function sources() {
     'macro.c':['int config(int x) {','#if FEATURE','  x = 9;','#else','  x++;','#endif','  return x;','}'],
     'returns.c':['int many(int x) {','  if (x==1) return 1;','  if (x==2) return 2;','  if (x==3) return 3;',
       '  if (x==4) return 4;','  return 0;','}'],
-    'forever.c':['int forever(int x) {','  if (x) {','    while (1) {}','    return 123;','  }','  return 45;','}']
+    'forever.c':['int forever(int x) {','  if (x) {','    while (1) {}','    return 123;','  }','  return 45;','}'],
+    ...extra
   }).map(([path,lines])=>{
     const text=lines.join('\n');
     return {uri:uri('/app/'+path),path,text,graph:inspect_buffer(path,text).graph,applicationRoot:true,inBuild:true};
@@ -28,6 +29,64 @@ function sources() {
   }
   return {model:{...model,status:'ready',revision:9,files:model.files},graphs};
 }
+
+test('bare returns end their own branches, link exact source lines and resume the specific expanded caller',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map',
+    'project_inline_flow','project_panorama','project_function_graph','project_flow','source_uml_model','source_uml_view'],
+    styles:['project_panorama','project_studio','project_flow','project_diagram'],input:sources({
+      'main.c':['int main(int x) {','  stop(x);','  stop(x);','  return x;','}'],
+      'stop.c':['void stop(int x) {','#if FEATURE','  return;','#endif','  if (x) return /* done */;','  return;','  return;','}',
+        'void partial(int x) {','  if (x) return;','  record();','}']
+    }),exercise:({model,graphs})=>{
+      const check=(x,why)=>{if (!x) throw Error(why);},t=(_zh,en)=>en,events=[];
+      const view=ZephyrProjectFlow.mount({t,send:(op,args)=>events.push({op,...args})});
+      document.body.append(view.root);view.set_mode('flow');view.update(model);
+      const page=view.control,fn=name=>model.functions.find(f=>f.name===name);
+      const open=owner=>{view.choose(owner.id);const req=events.findLast(e=>e.op==='controlFlow' && e.id===owner.id);
+        view.receive_control({...req,graph:graphs[owner.id]});};
+      const back=page.root.querySelector('.pan-step-previous'),next=page.root.querySelector('.pan-step-next');
+      const step=(canvas,line)=>[...canvas.data.nodes.values()].find(n=>n.row.line===line && n.bareReturn);
+      const stop=fn('stop'),main=fn('main'),partial=fn('partial');open(stop);
+      for (const canvas of [page,(()=>{
+        const uml=ZephyrSourceUmlView.mount({t,overview:view,history:{visit(){}},activate(){},onKind(){},locate(){}});
+        document.body.append(uml.root);uml.sync();return uml.canvas();
+      })()]) {
+        check(![...canvas.data.nodes.values()].some(n=>n.kind==='end'),'no unconnected closing-brace exit');
+        for (const line of [3,5,6,7]) {
+          const n=step(canvas,line);check(n,'source return on '+line);canvas.select(n.key,true);
+          const card=canvas.cards.get(n.key);
+          check(card?.classList.contains('function-final') && card.textContent.includes('Function exit') && card.textContent.includes('L'+line+':'),'terminal at '+line);
+          check(canvas.root.querySelector('.pan-step-next').disabled,'stop on the return itself');
+          check(canvas.info.querySelectorAll('.pan-link').length>=4,'all exits stay navigable');
+          canvas.info.querySelector('.pan-selection button').click();
+          check(events.at(-1).id===stop.id && events.at(-1).step===n.row.step,'source location on '+line);
+        }
+        check(step(canvas,3).compileState==='inactive' && step(canvas,7).unreachable,'keep excluded and unreachable finals distinct');
+      }
+      open(partial);
+      const exit=[...page.data.nodes.values()].find(n=>n.kind==='end');
+      page.select(exit.key);
+      check(exit.exitRoutes.length===2 && exit.exitRoutes.some(e=>e.label==='return'),'fallthrough and early exit retain both sources');
+      open(main);
+      const calls=main.calls.filter(site=>site.name==='stop');
+      for (const site of calls) {
+        page.camera.fit();
+        const tool=[...page.scene.querySelectorAll('.pan-disclosure')].find(b=>b.dataset.key===JSON.stringify([site.id]));
+        tool.click();
+        const req=events.findLast(e=>e.op==='controlFlow' && e.id===stop.id);
+        view.receive_control({...req,graph:graphs[stop.id]});
+      }
+      const inside=(line,site)=>[...page.data.nodes.values()].find(n=>n.bareReturn && n.row.line===line && n.row.inlinePath[0]===site.id);
+      for (const [i,site] of calls.entries()) for (const line of [5,6]) {
+        const n=inside(line,site);page.select(n.key);
+        next.click();const caller=page.data.nodes.get(page.selected);
+        check(caller.ownerId===main.id && caller.row.line===3+i,'resume the right caller');
+        back.click();check(page.selected===n.key,'return to the exact branch and call instance');
+      }
+      for (const line of [3,7]) {
+        page.select(inside(line,calls[0]).key);check(next.disabled,'dead callee return never resumes');
+      }
+    }}));
 
 test('flow reader follows the chosen path, inline call instances, source locations and UML activity',browser_required,t=>
   exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map',

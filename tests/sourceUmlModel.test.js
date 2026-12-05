@@ -47,7 +47,9 @@ test('activity preserves switch arms, goto label and source positions without cr
   assert.match(puml,/goto retry/);
   assert.match(puml,/case 1/);
   assert.match(puml,/Unreachable from function entry/);
-  assert.equal((puml.match(/^N\d+ --> N\d+/gm) || []).length,cfg.edges.length);
+  assert.equal((puml.match(/^N\d+ --> N\d+/gm) || []).length,cfg.edges.filter(edge=>edge.from!==ret.key).length);
+  assert.equal((puml.match(/<<end>>/g) || []).length,1);
+  assert.match(puml,/note right of N\d+ : return;\\nL8:3/);
   assert.equal(activity(fn,{issue:'conditional'}),undefined);
 });
 

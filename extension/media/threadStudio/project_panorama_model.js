@@ -1,5 +1,21 @@
 'use strict';
 
+// Keep the control-flow graph intact. A bare return can stand for its own final
+// node on screen; the function's closing brace still represents real fallthrough.
+globalThis.ZephyrFlowFinals=data=>{
+  const byEnd=new Map(),bareEdges=new Set(),hiddenEnds=new Set();
+  for (const edge of data.edges) {
+    if (!['flow','folded-flow'].includes(edge.kind) || data.nodes.get(edge.to)?.kind!=='end') continue;
+    if (!byEnd.has(edge.to)) byEnd.set(edge.to,[]);
+    byEnd.get(edge.to).push(edge);
+    const node=data.nodes.get(edge.from);
+    if (node?.control==='return' && edge.label==='return' &&
+        (node.bareReturn || /^return(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*;$/.test(node.name))) bareEdges.add(edge);
+  }
+  for (const [end,edges] of byEnd) if (edges.every(e=>bareEdges.has(e))) hiddenEnds.add(end);
+  return {byEnd,bareEdges,hiddenEnds};
+};
+
 /** One immutable project topology per index revision. File focus is a view operation. */
 globalThis.ZephyrPanoramaModel=({files=[],functions=[],entries=[],objects=[],trackedObjects=[],interrupts={}},t,watched)=>{
   const groups=new Map(),nodes=new Map(),edges=[];

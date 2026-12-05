@@ -138,7 +138,17 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     const body=graphs?.get(root.id);
     data.type=body?.data?.type;
     if (body?.data?.nodes?.has(body.entry)) visit({fn:root,body,path:[],depth:0,ancestors:new Map()});
-    return {data,layout:layout(data),entry:body?.entry,requests:[...requests]};
+    const {byEnd,bareEdges,hiddenEnds}=ZephyrFlowFinals(data);
+    for (const edge of bareEdges) {
+      const node=nodes.get(edge.from);
+      node.bareReturn=true;
+      node.exitRoutes=byEnd.get(edge.to);
+      nodes.get(edge.to).exitRoutes=node.exitRoutes;
+    }
+    for (const key of hiddenEnds) nodes.delete(key);
+    if (hiddenEnds.size) for (const group of groups.values()) group.nodes=group.nodes.filter(n=>nodes.has(n.key));
+    if (bareEdges.size) data.edges=edges.filter(e=>!bareEdges.has(e));
+    return {data,layout:layout(data),entry:body?.entry,requests:[...requests],localFinals:bareEdges.size>0};
   }
 
   function connections(data) {
@@ -226,6 +236,12 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     }
     // A guard arm can contain nested decisions or stand for a folded block.
     // Move it aside only when every CFG edge leaving that arm terminates the function.
+    for (const {node} of items.values()) if (node.bareReturn) for (const scope of node.inlineScopes || []) {
+      const owner=items.get(stepKey(node.row.inlinePath,scope.owner));
+      if (!owner) continue;
+      owner.exits ||= new Map();
+      owner.exits.set(scope.arm,true);
+    }
     for (const edge of data.edges) {
       if (edge.kind!=='flow' && edge.kind!=='folded-flow') continue;
       const from=data.nodes.get(edge.from),to=data.nodes.get(edge.to);

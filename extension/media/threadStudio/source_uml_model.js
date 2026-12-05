@@ -75,12 +75,14 @@ globalThis.ZephyrSourceUml=(()=>{
   // let arbitrary CFG edges (including goto) be emitted even for disconnected regions.
   function activity_text(model,aliases) {
     const lines=['hide empty description',source_comment(model.nodes.get(model.entry).row)];
+    const {bareEdges,hiddenEnds}=ZephyrFlowFinals(model),local=new Set([...bareEdges].map(e=>e.from));
     for (const node of model.nodes.values()) {
-      const id=aliases.get(node.key),tag={start:'start',end:'end',decision:'choice'}[node.kind];
+      if (hiddenEnds.has(node.key)) continue;
+      const id=aliases.get(node.key),tag=local.has(node.key)?'end':{start:'start',end:'end',decision:'choice'}[node.kind];
       const caption=literal(node.name)+'\\n'+literal(location(node.row));
       if (tag) {
         lines.push('state '+id+' <<'+tag+'>>');
-        if (tag==='choice' || node.unreachable) {
+        if (tag==='choice' || node.unreachable || local.has(node.key)) {
           lines.push('note right of '+id+' : '+caption+(node.unreachable?'\\n'+literal(node.detail):''));
         }
       } else {
@@ -89,6 +91,7 @@ globalThis.ZephyrSourceUml=(()=>{
       }
     }
     for (const edge of model.edges) {
+      if (bareEdges.has(edge)) continue;
       lines.push(aliases.get(edge.from)+' --> '+aliases.get(edge.to)+(edge.detail?' : '+literal(edge.detail):''));
     }
     return lines;

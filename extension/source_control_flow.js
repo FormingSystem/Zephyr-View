@@ -442,6 +442,7 @@ function parse_function(text,definition,tokens,at,directives,on_range) {
     const opaque=tokens[i].macro || /^[A-Z_][A-Z0-9_]*$/.test(name) && value(i+1)==='(';
     const jump=jumps.has(name);
     const id=add(jump?'jump':opaque?'opaque':'step',spelling(i,stop),i,pending,stop,jump?name:undefined);
+    if (name==='return' && stop===i+1) nodes[id].bareReturn=true;
     switch (name) {
       case 'return':case 'co_return':case 'throw':link(id,exit,name);break;
       case 'break':ctx.breaks.push([id,'','break']);break;

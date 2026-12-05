@@ -21,7 +21,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     return n.compileState==='active'?t('当前构建已包含','Included in this build'):'';
   }
   function flowSymbol(node) {
-    if (node.kind==='start' || node.kind==='end' || node.localExit!==undefined) return 'terminal';
+    if (node.kind==='start' || node.kind==='end' || node.bareReturn || node.localExit!==undefined) return 'terminal';
     if (node.kind==='decision') return 'decision';
     if (node.kind!=='step') return 'process';
     const sites=node.row.sites || [];
@@ -128,7 +128,10 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.layout=layout;
       this.outgoing=new Map();this.incoming=new Map();this.walkable=new Map();
       const {nodes}=this.view.data,calls=[],exits=new Map();
-      for (const n of nodes.values()) if (n.kind==='end' && n.row.inlinePath?.length) exits.set(n.instance,n);
+      for (const n of nodes.values()) if ((n.kind==='end' || n.bareReturn) && n.row.inlinePath?.length) {
+        if (!exits.has(n.instance)) exits.set(n.instance,[]);
+        exits.get(n.instance).push(n);
+      }
       for (const pair of this.paths(layout)) {
         if (pair.kind==='inline-call') {calls.push(pair);continue;}
         if (!['flow','folded-flow'].includes(pair.kind) || pair.links.every(e=>e.compileState==='inactive' || e.originalUnreachable)) continue;
@@ -138,7 +141,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       for (const call of calls) this.connectCall(call,nodes.get(call.from),exits.get(nodes.get(call.to).instance));
       if (this.trail.some(key=>!this.walkable.has(key))) this.trail=[];
     }
-    connectCall(call,caller,exit) {
+    connectCall(call,caller,exits=[]) {
       if (caller.unreachable || caller.compileState==='inactive') return;
       this.walkable.set(call.key,call);
       const successors=this.outgoing.get(call.from) || [];
@@ -154,8 +157,10 @@ globalThis.ZephyrProjectPanorama=(()=>{
         this.incoming.set(bypass.to,this.incoming.get(bypass.to).filter(p=>p!==bypass));
         this.add(call);
       }
-      if (exit && !exit.unreachable && this.incoming.get(exit.key)?.length)
+      for (const exit of exits) {
+        if (exit.unreachable || exit.compileState==='inactive' || !this.incoming.get(exit.key)?.length) continue;
         this.add({from:exit.key,to:resume,key:JSON.stringify(['resume',exit.key,resume]),links:[{detail:this.view.t('返回调用方','Return to caller')}]});
+      }
     }
     selectedEdge() {
       const {edge,layout}=this.view,pair=layout?.pairs.get(edge);
@@ -292,7 +297,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const identity=pair && [resolve(pair.from),resolve(pair.to),pair.kind];
       if (pair?.kind==='flow') identity.push(pair.links[0].label || '');
       this.edge=!changed && identity?JSON.stringify(identity):undefined;
-      this.context=context;this.data=data;this.main=centerKey;
+      this.context=context;this.projectionSource=this.data=data;this.main=centerKey;
       this.caption.textContent=title;
       this.arrange();
       if (changed || (this.selected===undefined && !this.edge)) this.select(centerKey,true,false);
@@ -482,7 +487,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         if (loop) detail.unshift(this.t('循环体','Loop body')+' · '+loop.name+' · '+sourcePosition(loop.row));
         if (item.unreachable) detail.unshift(this.t('从函数入口不可达','Unreachable from function entry'));
         const n={key:item.id,kind:item.kind,control:item.control,hasElse:item.hasElse,sharedElse:item.sharedElse,enclosingLoop:item.enclosingLoop,
-          inlineOrder:item.inlineOrder,inlineScopes:item.inlineScopes,unreachable:item.unreachable===true,
+          inlineOrder:item.inlineOrder,inlineScopes:item.inlineScopes,unreachable:item.unreachable===true,bareReturn:item.bareReturn,
           compileState:item.compileState,conditionState:item.conditionState,buildEvidence:graph.buildEvidence,
           name:item.kind==='end'?this.t('出口','Exit'):item.header || item.name,row,file:group,detail:detail.join('\n')};
         group.nodes.push(n);nodes.set(n.key,n);
@@ -585,9 +590,11 @@ globalThis.ZephyrProjectPanorama=(()=>{
         return;
       }
       if (this.data.type==='activity' && globalThis.ZephyrProjectInlineFlow) {
-        const root=this.data.nodes.get(this.main).row;
-        const graph={entry:this.main,data:this.data};
-        const {layout}=ZephyrProjectInlineFlow.compose({root,graphs:new Map([[root.id,graph]])});
+        const data=this.projectionSource,root=data.nodes.get(this.main).row;
+        const graph={entry:this.main,data};
+        const projection=ZephyrProjectInlineFlow.compose({root,graphs:new Map([[root.id,graph]])});
+        const {layout}=projection;
+        if (projection.localFinals) {this.data=projection.data;this.layout=layout;return;}
         if (layout.returnBuses.length) {this.layout=layout;return;}
       }
       this.layout=ZephyrPanoramaLayout(this.data,this.overlay.checked,this.modules?.mode==='local'?this.modules.anchor:this.main,this.flow);
@@ -707,14 +714,14 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.scene.append(heading);
     }
     drawNode(n,box) {
-      const standard=n.inlineDepth!==undefined,rightSite=n.relationKey!==undefined && siteNode(n);
+      const standard=n.inlineDepth!==undefined && this.data.type!=='activity',rightSite=n.relationKey!==undefined && siteNode(n);
       if (box.startsUnreachable) {
         const marker=el('small','pan-unreachable-label',this.t('从函数入口不可达','Unreachable from function entry'));
         Object.assign(marker.style,{left:box.x+'px',top:(box.y-25)+'px',width:box.w+'px'});this.scene.append(marker);
       }
       const tag={do:'↻',goto:'⇢',label:'⚑',break:'↗',continue:'↻',return:'↩'}[n.control] ??
         {fn:'ƒ',task:'T',irq:'IRQ',object:'⇄',global:'v',ref:'↗',library:'ƒ',site:'↗',decision:'◇',jump:'↪',start:'▷',end:'◉',step:'',opaque:'?','guard-runtime':'◇','guard-preprocessor':'#'}[n.kind];
-      const title=n.kind==='start' && standard && n.row.signature?n.row.signature:n.name;
+      const title=n.bareReturn?this.t('函数出口','Function exit'):n.kind==='start' && standard && n.row.signature?n.row.signature:n.name;
       const heading=el('strong','',siteNode(n) && !rightSite?expression(n.row):title);
       if (box.labelLines) heading.replaceChildren(...box.labelLines.map(line=>el('span','pan-condition-line',line)));
       const name=el('span','pan-text',heading);
@@ -734,6 +741,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
           if (fn?.kind==='fn' && fn.row.id!==this.functionBody?.id) this.details?.(fn.row,'flow');
         }
       },'diagram-node pan-node '+n.kind);
+      if (n.bareReturn) card.classList.add('function-final');
       if (n.compileState) card.dataset.compileState=n.compileState;
       if (Number.isInteger(n.row.step)) {
         card.classList.add('flow-step');
@@ -749,7 +757,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
         if (!standard && n.control) caption.push(this.kind(n));
         else if (!standard && n.enclosingLoop!==undefined) caption.push(this.t('循环体','Loop body'));
         const note=branchNote(n,this.t);if (note) caption.push(note);
-        if (n.row.inlinePath?.length && n.kind==='start') caption.push(n.row.path+' · '+sourcePosition(n.row));
+        if (n.bareReturn) caption.push('return; · '+sourcePosition(n.row));
+        else if (n.row.inlinePath?.length && n.kind==='start') caption.push(n.row.path+' · '+sourcePosition(n.row));
         else if (!standard) caption.push(sourcePosition(n.row));
         if (!standard && n.row.macros?.length) caption.push(n.row.macros.map(m=>'#'+m).join(' '));
         if (caption.length) name.append(el('small','',caption.join(' · ')));
@@ -925,7 +934,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.markPause?.();
     }
     inspectExits(exit) {
-      const incoming=this.data.edges.filter(e=>e.to===exit.key && (e.kind==='flow' || e.kind==='folded-flow'));
+      const incoming=[...(exit.exitRoutes || this.data.edges.filter(e=>e.to===exit.key && (e.kind==='flow' || e.kind==='folded-flow')))];
       incoming.sort((a,b)=>a.row.line-b.row.line || a.row.column-b.row.column);
       for (const edge of incoming) {
         const step=this.data.nodes.get(edge.from);
@@ -1000,7 +1009,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         this.info.append(row);
       }
       const exit=n.kind==='end' && Number.isInteger(n.row.step);
-      if (exit) this.inspectExits(n);
+      if (exit || n.bareReturn) this.inspectExits(n);
       for (const p of this.layout.pairs.values()) if (p.from===n.key || p.to===n.key) {
         const peer=p.from===n.key?p.to:p.from;
         if (exit && p.to===n.key && (p.kind==='flow' || p.kind==='folded-flow')) continue;
