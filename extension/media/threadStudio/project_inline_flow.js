@@ -1,5 +1,7 @@
 'use strict';
 
+if (typeof module!=='undefined' && module.exports) require('./flowRoutePalette');
+
 /** Source-ordered view of a function and the individual call sites opened inside it. */
 globalThis.ZephyrProjectInlineFlow=(()=>{
   const stepKey=(path,id)=>path.length?'inline:'+JSON.stringify([path,id]):id;
@@ -18,6 +20,58 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     if (Number.isInteger(a.inlineOrder) && Number.isInteger(b.inlineOrder)) return a.inlineOrder-b.inlineOrder;
     return a.row.line-b.row.line || a.row.column-b.row.column || a.key-b.key;
   };
+
+  // Allocate on the original CFG so folding an arm or opening a callee cannot
+  // renumber neighboring paths. Scopes name the source decision and its arm.
+  function source_routes(data,base=0) {
+    const palette=ZephyrFlowRoutePalette(base),arms=new Map(),colors=new Map(),entries=new Map();
+    function register(owner,arm) {
+      if (!arms.has(owner)) arms.set(owner,new Map());
+      arms.get(owner).set(arm,undefined);
+    }
+    for (const node of data.nodes.values()) {
+      for (const scope of node.inlineScopes || []) register(scope.owner,scope.arm);
+    }
+    for (const edge of data.edges) {
+      if (edge.kind!=='flow') continue;
+      const source=data.nodes.get(edge.from),target=data.nodes.get(edge.to);
+      let scope=target?.inlineScopes?.find(s=>s.owner===edge.from);
+      // Empty and adjacent alternatives still have distinct dispatch edges.
+      // A missing else or unmatched case continues along the enclosing path.
+      if (!scope && source?.kind==='decision') {
+        if (edge.role==='back' && target?.control==='do') scope={owner:edge.to,arm:'body'};
+        else if (['for','while'].includes(source.control) && (edge.label==='yes' || edge.role==='back'))
+          scope={owner:edge.from,arm:'body'};
+        else if (edge.role==='case' || edge.role==='default')
+          scope={owner:edge.from,arm:edge.role==='case'?'case '+edge.label:'default'};
+        else if (edge.label==='yes' || (edge.label==='no' && source.hasElse))
+          scope={owner:edge.from,arm:edge.label};
+      }
+      if (scope) {register(scope.owner,scope.arm);entries.set(edge,scope);}
+    }
+    function reserve(owner,parent,neighbors) {
+      const siblings=arms.get(owner);
+      if (!siblings || siblings.values().next().value!==undefined) return;
+      for (const arm of siblings.keys()) {
+        const color=palette(parent,neighbors);
+        siblings.set(arm,color);neighbors.add(color);
+      }
+    }
+    for (const node of data.nodes.values()) {
+      let current=base;
+      for (const scope of node.inlineScopes || []) {
+        reserve(scope.owner,current,new Set([base]));
+        current=arms.get(scope.owner).get(scope.arm);
+      }
+      colors.set(node.key,current);
+      reserve(node.key,current,new Set([base,...(node.inlineScopes || []).map(s=>arms.get(s.owner).get(s.arm))]));
+    }
+    const armColor=scope=>arms.get(scope.owner).get(scope.arm);
+    return {nodes:colors,armColor,edgeColor(edge) {
+      const scope=entries.get(edge);
+      return scope ? armColor(scope) : colors.get(edge.from);
+    }};
+  }
 
   function compose({root,graphs,functions,expanded=new Set(),collapsedBlocks=new Set(),calls,projectGraph}) {
     const nodes=new Map(),groups=new Map(),edges=[],requests=new Set(),projected=new Map();
@@ -66,13 +120,14 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
           continue;
         }
         call.state='expanded';call.entryKey=stepKey(path,graph.entry);
-        edges.push({from:node.key,to:call.entryKey,kind:'inline-call',row:site,detail:site.name,compileState:node.compileState});
-        follow.push({fn,body:graph,path:call.path,depth:node.inlineDepth+1,ancestors,callerState:node.compileState});
+        edges.push({from:node.key,to:call.entryKey,kind:'inline-call',row:site,detail:site.name,compileState:node.compileState,routeColor:node.routeColor});
+        follow.push({fn,body:graph,path:call.path,depth:node.inlineDepth+1,ancestors,callerState:node.compileState,baseRoute:node.routeColor});
       }
     }
 
-    function visit({fn,body,path,depth,ancestors,callerState}) {
+    function visit({fn,body,path,depth,ancestors,callerState,baseRoute}) {
       const ordered=[...body.data.nodes.values()].sort(sourceOrder),counts=new Map(),folds=new Set(),visible=new Map(),seenArms=new Set();
+      const routes=source_routes(body.data,baseRoute);
       const active=new Map(ancestors).set(fn.id,stepKey(path,body.entry));
       for (const source of ordered) {
         const trail=source.inlineScopes || [];
@@ -93,7 +148,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
             folds.add(key);
             add({key,kind:'inline-fold',name:arm,file:source.file,row:{...ownerNode.row,id:fn.id,step:owner,inlinePath:path},
               stepId:owner,ownerId:fn.id,instance:JSON.stringify(path),inlineDepth:depth+hidden+1,
-              inlineScopes:trail.slice(0,hidden+1),inlineCalls:[],inlineFold:{key:blockKey(path,owner),arm,count},detail:'',unreachable:source.unreachable===true,compileState});
+              inlineScopes:trail.slice(0,hidden+1),inlineCalls:[],inlineFold:{key:blockKey(path,owner),arm,count},routeColor:routes.armColor(trail[hidden]),detail:'',unreachable:source.unreachable===true,compileState});
           } else {
             const fold=nodes.get(key);
             if (!source.unreachable) fold.unreachable=false;
@@ -105,7 +160,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
           continue;
         }
         const key=stepKey(path,source.key),node={...source,key,row,stepId:source.key,ownerId:fn.id,instance:JSON.stringify(path),
-          inlineDepth:depth+trail.length,inlineCalls:[],compileState};
+          inlineDepth:depth+trail.length,inlineCalls:[],compileState,routeColor:routes.nodes.get(source.key)};
         const arm=trail.at(-1);
         if (arm) {
           const tag=JSON.stringify([arm.owner,arm.arm]);
@@ -131,7 +186,8 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
         if (folded && from===to) continue;
         const row={...original.row,id:fn.id,step:original.from,inlinePath:path};
         const source=body.data.nodes.get(original.from);
-        edges.push({...original,from,to,row,compileState:inside(callerState,original.compileState),...(folded?{kind:'folded-flow',originalFrom:stepKey(path,original.from),
+        const routeColor=folds.has(from)?nodes.get(from).routeColor:routes.edgeColor(original);
+        edges.push({...original,from,to,row,routeColor,compileState:inside(callerState,original.compileState),...(folded?{kind:'folded-flow',originalFrom:stepKey(path,original.from),
           originalTo:stepKey(path,original.to),originalName:source.name,originalUnreachable:source.unreachable===true}:{})});
       }
     }
@@ -161,7 +217,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
       else id.push(link.row.id);
       const key=JSON.stringify(id);
       if (!pairs.has(key)) {
-        pairs.set(key,{key,from,to,kind,links:[]});
+        pairs.set(key,{key,from,to,kind,links:[],routeColor:link.routeColor});
         adjacent.get(from).push([to,1]);adjacent.get(to).push([from,-1]);
       }
       pairs.get(key).links.push(link);
@@ -420,24 +476,55 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     return {positions,rows,width:extent.left+extent.right};
   }
 
+  function orthogonal_path(points) {
+    let [x,y]=points[0],d='M '+x+' '+y;
+    for (const [px,py] of points) {
+      if (px!==x) d+=' H '+px;
+      if (py!==y) d+=' V '+py;
+      x=px;y=py;
+    }
+    return d;
+  }
+
   function path_geometry({points,caption,join},dx) {
     // Simplify only coincident points. Collinear bends are harmless and preserve
     // the explicit branch/merge ports for labels and pointer hit-testing.
     for (const point of points) point[0]+=dx;
     caption.x+=dx;
     if (join) join.x+=dx;
-    const start=points[0];
-    let d='M '+start[0]+' '+start[1],x=start[0],y=start[1];
     let left=caption.x-22,right=caption.x+22,top=caption.y-17,bottom=caption.y+5;
     for (const [px,py] of points) {
-      if (px!==x) d+=' H '+px;
-      if (py!==y) d+=' V '+py;
       left=Math.min(left,px);right=Math.max(right,px);top=Math.min(top,py);bottom=Math.max(bottom,py);
-      x=px;y=py;
     }
-    const result={d,captionPoint:caption,box:{x:left-4,y:top-4,w:right-left+8,h:bottom-top+8}};
+    const result={d:orthogonal_path(points),captionPoint:caption,box:{x:left-4,y:top-4,w:right-left+8,h:bottom-top+8}};
     if (join) result.mergePoint=join;
     return result;
+  }
+
+  // The last straight segment into a shared top port belongs to the continuation.
+  // Keep each complete CFG edge as its hit target, but paint the common arrow once.
+  function merge_stems(pairs,routed,data) {
+    const ports=new Map(),stems=[];
+    for (const pair of pairs.values()) {
+      if (!['flow','folded-flow'].includes(pair.kind) || pair.returnBus) continue;
+      const points=routed.get(pair.key).points,[x,y]=points.at(-1);
+      let start=points.length-1;
+      while (start && points[start-1][0]===x && points[start-1][1]<=points[start][1]) start--;
+      if (points[start][1]===y) continue;
+      if (!ports.has(pair.to)) ports.set(pair.to,[]);
+      ports.get(pair.to).push({pair,points,start,x,y});
+    }
+    for (const [to,tails] of ports) {
+      if (tails.length<2) continue;
+      const {x,y}=tails[0],node=data.nodes.get(to);
+      const join=Math.max(...tails.map(t=>t.points[t.start][1]));
+      for (const {pair,points,start} of tails) {
+        pair.inkD=orthogonal_path([...points.slice(0,start+1),[x,join]]);
+      }
+      stems.push({d:'M '+x+' '+join+' V '+y,routeColor:node.routeColor,compileState:node.compileState,
+        unreachable:node.unreachable,box:{x:x-5,y:join-4,w:10,h:y-join+8}});
+    }
+    return stems;
   }
 
   function route(pair,data,grid,side_lane) {
@@ -552,7 +639,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     return {tx,y,tip:target.y,stems,left:Math.min(tx,...xs),right:Math.max(tx,...xs)};
   }
 
-  function return_buses(groups,grid) {
+  function return_buses(groups,grid,nodes) {
     const buses=[];
     for (const [to,edges] of groups) {
       const {tx,y,tip,stems,left,right}=collector(edges,to,grid);
@@ -560,7 +647,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
         Object.assign(pair,{d:'M '+x+' '+bottom+' V '+y,returnJoin:{x,y},
           box:{x:x-5,y:bottom-4,w:10,h:y-bottom+8}});
       }
-      buses.push({to,stems:stems.map(s=>s.pair.key),join:{x:tx,y},railD:'M '+left+' '+y+' H '+right,
+      buses.push({to,routeColor:nodes.get(to).routeColor,stems:stems.map(s=>s.pair.key),join:{x:tx,y},railD:'M '+left+' '+y+' H '+right,
         d:'M '+tx+' '+y+' V '+tip,box:{x:left-5,y:y-4,w:right-left+10,h:tip-y+8}});
     }
     return buses;
@@ -643,7 +730,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
       Object.assign(pair,path_geometry(path,dx));
       w=Math.max(w,pair.box.x+pair.box.w+12);h=Math.max(h,pair.box.y+pair.box.h+12);
     }
-    return {positions,pairs,adjacent,returnBuses:return_buses(groups,grid),w,h,controlBounds:{x:0,y:0,w,h}};
+    return {positions,pairs,adjacent,mergeStems:merge_stems(pairs,routed,data),returnBuses:return_buses(groups,grid,data.nodes),w,h,controlBounds:{x:0,y:0,w,h}};
   }
-  return {compose,stepKey,blockKey};
+  return {compose,stepKey,blockKey,sourceRoutes:source_routes};
 })();

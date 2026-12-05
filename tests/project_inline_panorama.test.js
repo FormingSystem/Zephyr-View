@@ -66,6 +66,29 @@ function exercise({model,graphs}) {
   const armEdge=arm=>canvas.querySelector('.diagram-edge[data-arm="'+arm+'"]');
   const edgeLabel=arm=>armEdge(arm)?.querySelector('text')?.textContent;
   check(edgeLabel('yes')==='Yes' && edgeLabel('no')==='No','the outgoing decision arrows explicitly name both outcomes');
+  const edge=(from,to)=>within(canvas,'.pan-edge[data-kind=flow]').find(g=>{
+    const [f,t]=JSON.parse(g.dataset.edge);return f===from && t===to;
+  });
+  const stroke=g=>getComputedStyle(g.querySelector('.diagram-ink')).stroke;
+  const merged=canvas.querySelector('.pan-merge-stem');
+  const mainWire=edge(graphs[main.id].entry,at(main,2));
+  check(new Set([stroke(armEdge('yes')),stroke(armEdge('no')),stroke(mainWire)]).size===3,'branch hues differ from each other and the main path');
+  for (const [arm,line] of [['yes',3],['no',5]]) {
+    const continuation=edge(at(main,line),at(main,7));
+    check(stroke(armEdge(arm))===stroke(continuation),'same hue until the '+arm+' branch joins');
+    check(!continuation.querySelector('[marker-end]'),'the branch has no duplicate arrow at the join');
+  }
+  check(merged && merged.hasAttribute('marker-end') && getComputedStyle(merged).stroke===stroke(mainWire),'single arrow painted in the enclosing route color');
+  check(canvas.querySelector('marker path').getAttribute('fill')==='context-stroke','arrowheads follow the wire color');
+  const previous=stroke(armEdge('yes'));
+  armEdge('yes').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+  check(armEdge('yes').getAttribute('aria-pressed')==='true' && previous===stroke(armEdge('yes')) &&
+    Number.parseFloat(getComputedStyle(armEdge('yes').querySelector('.diagram-ink')).strokeWidth)>2,'selection emphasizes the selected path in its own hue');
+  const style=document.documentElement.style;
+  style.setProperty('--vscode-editor-foreground','#ddffdd');
+  style.setProperty('--vscode-charts-orange','#885533');
+  check(previous!==stroke(armEdge('yes')) && stroke(armEdge('yes'))===stroke(edge(at(main,3),at(main,7))),'switching editor palette recolors the entire path');
+  style.removeProperty('--vscode-editor-foreground');style.removeProperty('--vscode-charts-orange');
   check(condition.dataset.symbol==='decision' && center(yes)<center(condition) && center(condition)<center(no) &&
     top(yes)===top(no) && top(condition)<top(yes) && top(no)<top(after) && center(after)===center(condition),
     'the decision forks into parallel branches and the continuation returns to its centerline');
@@ -138,9 +161,9 @@ function exercise({model,graphs}) {
 
 function runStudio(t,input,exercise) {
   return exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_inline_flow','project_panorama_modules',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','flowRoutePalette','project_inline_flow','project_panorama_modules',
     'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
-    styles:['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram'],
+    styles:['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram','flowRouteColors'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
     input,exercise,frameGraphs:true});
 }

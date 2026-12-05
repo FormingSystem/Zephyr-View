@@ -1,0 +1,13 @@
+/* Execution paths reuse the active editor theme's chart hues in both canvases. */
+[data-flow-route="0"] {--flow-route-hue:var(--vscode-charts-blue,#3784be);}
+[data-flow-route="1"] {--flow-route-hue:var(--vscode-charts-orange,#ba7024);}
+[data-flow-route="2"] {--flow-route-hue:var(--vscode-charts-green,#45865a);}
+[data-flow-route="3"] {--flow-route-hue:var(--vscode-charts-purple,#9568b6);}
+[data-flow-route="4"] {--flow-route-hue:var(--vscode-charts-yellow,#a38b2d);}
+[data-flow-route="5"] {--flow-route-hue:var(--vscode-charts-red,#c35b60);}
+[data-flow-route] {
+  --flow-route-color:color-mix(in srgb,var(--flow-route-hue) 78%,var(--vscode-editor-foreground,CanvasText));
+}
+@media (forced-colors:active) {
+  [data-flow-route] {--flow-route-color:CanvasText;}
+}

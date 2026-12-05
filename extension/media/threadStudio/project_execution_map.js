@@ -69,7 +69,7 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
       pairs.set(key,{...pair,key,from,to,links:pair.links.map(link=>links.get(link)),translate,
         box:{...pair.box,x:pair.box.x+offset}});
     }
-    return {positions,pairs,adjacent,returnBuses:control.returnBuses,w:Math.max(control.w,hasProject?offset+project.w:0),
+    return {positions,pairs,adjacent,mergeStems:control.mergeStems,returnBuses:control.returnBuses,w:Math.max(control.w,hasProject?offset+project.w:0),
       h:Math.max(control.h,project.h),controlBounds:{x:0,y:0,w:control.w,h:control.h},
       relationBounds:{x:offset,y:0,w:project.w,h:project.h}};
   }

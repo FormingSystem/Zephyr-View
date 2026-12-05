@@ -89,6 +89,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     const entries=[];
     const add=(type,item,box)=>entries.push({type,item,box,order:entries.length});
     for (const pair of layout.pairs.values()) add('edge',pair,pair.box);
+    for (const stem of layout.mergeStems || []) add('stem',stem,stem.box);
     for (const bus of layout.returnBuses || []) add('bus',bus,bus.box);
     for (const [key,box] of layout.positions) add('node',key,box);
     const axis=layout.h>=layout.w?'y':'x',size=axis==='y'?'h':'w';
@@ -754,6 +755,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       }
       for (const {type,item,box} of this.visibleItems(inView)) {
         if (type==='edge') this.drawEdge(item);
+        else if (type==='stem') this.drawMergeStem(item);
         else if (type==='bus') this.drawReturnBus(item);
         else this.drawNode(this.data.nodes.get(item),box);
       }
@@ -889,10 +891,20 @@ globalThis.ZephyrProjectPanorama=(()=>{
       }
       this.scene.append(items);return count;
     }
+    drawMergeStem(stem) {
+      const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+      path.setAttribute('class','diagram-ink pan-merge-stem');
+      path.setAttribute('d',stem.d);path.setAttribute('marker-end',this.wires.marker);
+      path.setAttribute('aria-hidden','true');path.dataset.flowRoute=stem.routeColor;
+      if (stem.compileState) path.dataset.compileState=stem.compileState;
+      if (stem.unreachable) path.classList.add('unreachable');
+      this.wires.root.append(path);
+    }
     drawReturnBus(bus) {
       const label=this.t('返回到函数出口','Returns to function exit')+' · '+bus.stems.length;
       const group=D.wire(this.wires,{d:bus.d,kind:'return-merge',key:JSON.stringify(['returns',bus.to]),
         label,classes:'pan-return-merge',pick:()=>this.select(bus.to)});
+      if (bus.routeColor!==undefined) group.dataset.flowRoute=bus.routeColor;
       const ink=group.querySelector('.diagram-ink');
       const horizontal=ink.cloneNode(false);
       horizontal.removeAttribute('marker-end');horizontal.setAttribute('d',bus.railD);
@@ -927,6 +939,12 @@ globalThis.ZephyrProjectPanorama=(()=>{
         [branch,[op,link.detail].filter(Boolean).join(' · '),D.guard_text(link.row,this.t),link.row.path+' · '+sourcePosition(link.row)];
       const text=[this.edgeName(pair),buildCaption({compileState:state},this.t),...evidence].filter(Boolean).join('\n');
       const g=D.wire(this.wires,{d:pair.d,kind:pair.kind,key:pair.key,label:text,classes:'pan-edge',pick:()=>this.selectEdge(pair)});
+      const routeColor=pair.routeColor ?? link.routeColor;
+      if (routeColor!==undefined) g.dataset.flowRoute=routeColor;
+      if (pair.inkD) {
+        const ink=g.querySelector('.diagram-ink');
+        ink.setAttribute('d',pair.inkD);ink.removeAttribute('marker-end');
+      }
       if (pair.translate) g.setAttribute('transform','translate('+pair.translate.x+' '+pair.translate.y+')');
       if (state) g.dataset.compileState=state;
       if (link.role) g.dataset.role=link.role;
@@ -985,6 +1003,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
         group.classList.toggle('related',!!member);
         ink.classList.toggle('pan-return-traced',!!member);
         traced.setAttribute('d',member?'M '+member.returnJoin.x+' '+member.returnJoin.y+' H '+bus.join.x:'');
+        if (member?.routeColor!==undefined) traced.dataset.flowRoute=member.routeColor;
+        else delete traced.dataset.flowRoute;
       }
       this.markPause?.();
     }

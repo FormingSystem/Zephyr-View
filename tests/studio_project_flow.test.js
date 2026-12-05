@@ -621,7 +621,7 @@ test('the application panorama opens and navigates the indexed function path in 
   }));
   const model={...flow,type:'projectFlow',status:'ready',mode:'database',revision:1,scanned:2,applicationUri:'vscode-remote://workspace/work/app'};
   await exercise_webview(t,{frameGraphs:true,scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','flowRoutePalette','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph',
     'project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['project_studio','project_flow','project_panorama','project_diagram'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',

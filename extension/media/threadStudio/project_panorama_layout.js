@@ -216,6 +216,10 @@ globalThis.ZephyrPanoramaLayout=(()=>{
 
   return (data,overlay,main,vertical=false,outline=false)=>{
     const {visible,adjacent,pairs}=topology(data,overlay || vertical);
+    if ((vertical || data.type==='activity') && globalThis.ZephyrProjectInlineFlow) {
+      const routes=ZephyrProjectInlineFlow.sourceRoutes(data);
+      for (const pair of pairs.values()) if (pair.kind==='flow') pair.routeColor=routes.edgeColor(pair.links[0]);
+    }
     const positions=vertical?flow_positions(adjacent,main,data.nodes):
       outline?outline_positions(visible,pairs,main):relation_positions(visible,adjacent,main);
     let w=0,h=0,left=Infinity;

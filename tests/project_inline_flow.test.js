@@ -37,6 +37,51 @@ function fixture(sources=contents) {
 const nodesOf=(data,name)=>[...data.nodes.values()].filter(n=>n.name===name);
 const allCalls=data=>[...data.nodes.values()].flatMap(n=>n.inlineCalls);
 
+test('serial statements, nested joins, switch fallthrough and loop back preserve the owning route',()=>{
+  const f=fixture({'main.c':['int main(int x) {',
+    ' if (x) {', '  ++x;', '  if (x>2) --x; else x=4;', '  x*=2;', ' } else x=1;',
+    ' while (x) { x--; }',' switch (x) { case 1: x=2; case 2: x=3; break; default: x=5; }',' return x;','}']});
+  const view=f.render(),{nodes,edges}=view.data;
+  const color=(from,to)=>edges.find(e=>nodes.get(e.from).name===from && nodes.get(e.to).name===to).routeColor;
+  const yes=color('if (x)','++x;'),no=color('if (x)','x=1;');
+  assert.equal(new Set([0,yes,no]).size,3);
+  assert.equal(color('++x;','if (x>2)'),yes);
+  assert.equal(color('x*=2;','while (x)'),yes);
+  assert.equal(color('x=1;','while (x)'),no);
+  const nestedYes=color('if (x>2)','--x;'),nestedNo=color('if (x>2)','x=4;');
+  assert.equal(new Set([yes,nestedYes,nestedNo]).size,3);
+  assert.equal(color('--x;','x*=2;'),nestedYes);
+  assert.equal(color('x=4;','x*=2;'),nestedNo);
+  assert.equal(color('while (x)','x--;'),color('x--;','while (x)'));
+  assert.equal(color('while (x)','switch (x)'),0);
+  assert.equal(color('switch (x)','x=2;'),color('x=2;','x=3;'));
+  assert.equal(color('switch (x)','x=3;'),color('x=3;','break;'));
+  assert.notEqual(color('switch (x)','x=2;'),color('switch (x)','x=3;'));
+  const fallback=ZephyrPanoramaLayout(f.graphs.get(f.root.id).data,true,view.entry,true);
+  for (const p of fallback.pairs.values()) assert.equal(p.routeColor,color(nodes.get(p.from).name,nodes.get(p.to).name));
+});
+
+test('folded branches and separate call instances keep caller route colors and shared return color',()=>{
+  const f=fixture({'main.c':['int main(int x) { if (x) return work(1); else return work(2); }'],
+    'worker.c':['int work(int x) { return x + 1; }']});
+  const original=f.render(),decision=nodesOf(original.data,'if (x)')[0];
+  const branches=[...original.layout.pairs.values()].filter(pair=>pair.from===decision.key);
+  assert.notEqual(branches[0].routeColor,branches[1].routeColor);
+  assert.equal(original.layout.returnBuses[0].routeColor,0);
+  const expanded=f.render({expanded:new Set(allCalls(original.data).map(c=>c.key))});
+  for (const branch of branches) {
+    const call=expanded.data.edges.find(e=>e.from===branch.to && e.kind==='inline-call');
+    assert.equal(call.routeColor,branch.routeColor);
+    assert.equal(expanded.data.edges.find(e=>e.from===call.to).routeColor,branch.routeColor);
+  }
+  const folded=f.render({collapsedBlocks:new Set([decision.inlineBlock.key])});
+  for (const branch of branches) {
+    const arm=folded.data.edges.find(e=>e.from===decision.key && e.label===branch.links[0].label);
+    assert.equal(arm.routeColor,branch.routeColor);
+    assert.equal(folded.data.edges.find(e=>e.from===arm.to).routeColor,branch.routeColor);
+  }
+});
+
 test('two calls to one cross-file function expand independently under their own source site, including calls within one expression',()=>{
   const f=fixture(),initial=f.render(),body=f.graphs.get(f.root.id),expanded=new Set();
   const calls=allCalls(initial.data);

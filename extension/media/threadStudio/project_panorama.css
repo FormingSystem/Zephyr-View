@@ -95,9 +95,12 @@
 .pan-count[aria-pressed=true]::after {content:'→';margin-left:3px;display:inline-block;}
 @media(forced-colors:active) {.pan-count {border:1px solid ButtonText;}}
 .diagram-wires .pan-return-merge .pan-return-traced {
-  stroke:var(--diagram-accent);stroke-width:3;fill:none;pointer-events:none;opacity:1;
+  stroke:var(--flow-route-color,var(--diagram-accent));stroke-width:3;fill:none;pointer-events:none;opacity:1;
 }
 .pan-return-junction {
   r:max(2.5px,calc(var(--diagram-hit,18px) / 10));fill:var(--stroke);pointer-events:all;cursor:pointer;
 }
-.pan-return-merge[aria-pressed=true] .pan-return-junction {fill:var(--diagram-accent);}
+.pan-return-merge[aria-pressed=true] .pan-return-junction {fill:var(--flow-route-color,var(--diagram-accent));}
+.diagram-wires .pan-merge-stem {--stroke:var(--flow-route-color);pointer-events:none;}
+.pan-merge-stem[data-compile-state=inactive] {opacity:.52;}
+.pan-merge-stem.unreachable {stroke-dasharray:2 4;}
