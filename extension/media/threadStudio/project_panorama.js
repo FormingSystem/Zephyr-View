@@ -122,6 +122,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       }
       this.info=el('section','pan-inspector');this.info.setAttribute('aria-label',t('选中项详情','Selection details'));
       this.root.append(tools,this.viewport,this.info);
+      if (flow) this.camera.controls.append(D.paneToggle(this.root,this.camera,t));
       if (!flow && !projection) {
         this.scope='application';
         this.applicationButton=button(t('应用设计全景','Application design'),()=>this.set_scope('application'));

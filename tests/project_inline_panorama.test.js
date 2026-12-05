@@ -148,6 +148,37 @@ function runStudio(t,input,exercise) {
 test('application studio opens nested per-site function bodies, folds branches, and retains project and native navigation',browser_required,t=>
   runStudio(t,application(),exercise));
 
+test('the flow canvas fills only its editor pane and restores the reading position',browser_required,t=>
+  runStudio(t,application(),async ({model,graphs})=>{
+    const check=(value,why)=>{if (!value) throw Error(why);};
+    const receive=data=>window.dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Pane sizing',trusted:true});
+    receive(model);
+    const request=messages.findLast(m=>m.op==='controlFlow');
+    receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    const page=document.querySelector('.pan-path .project-panorama');
+    const toggle=page.querySelector('.diagram-pane-toggle'),port=page.querySelector('.pan-viewport'),scene=page.querySelector('.pan-scene');
+    const bounds=()=>port.getBoundingClientRect(),pressed=()=>page.querySelector('.flow-step[aria-pressed=true]');
+    const before=bounds(),settle=()=>new Promise(resolve=>setTimeout(resolve,50));
+    const search=document.querySelector('.flow-tools input'),header=document.querySelector('.project-bar');
+    const chosen=port.querySelector('.flow-step.decision');
+    chosen.click();
+    port.dispatchEvent(new WheelEvent('wheel',{deltaY:70,cancelable:true}));
+    const transform=scene.style.transform;
+    toggle.click();await settle();
+    check(page.getBoundingClientRect().top===0 && bounds().height>before.height+100,'more vertical canvas fits inside the webview');
+    check(pressed()?.dataset.step===chosen.dataset.step && scene.style.transform===transform,'selected node, pan and zoom survive expansion');
+    check(!!header.closest('[inert]') && !!search.closest('[inert]') && !toggle.closest('[inert]'),'keyboard stays in the expanded canvas');
+    check(toggle.textContent==='Restore canvas' && toggle.getAttribute('aria-pressed')==='true','restore is visible in the same toolbar');
+    port.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await settle();
+    check(toggle.textContent==='Fill editor pane' && document.activeElement===toggle && !search.closest('[inert]'),'Escape returns focus and releases page controls');
+    check(bounds().height===before.height && scene.style.transform===transform,'ordinary size and reading position restored');
+    toggle.click();toggle.click();
+    check(!page.classList.contains('diagram-pane-expanded'),'one click on Restore also leaves the canvas');
+    toggle.click();page.parentElement.hidden=true;await settle();
+    check(!page.classList.contains('diagram-pane-expanded') && !header.closest('[inert]'),'navigation away releases the page even with the canvas open');
+  }));
+
 test('the panorama and UML activity show peer returns with private source links and a single shared exit',browser_required,t=>{
   const input=application({'main.c':['int main(void) { return 0; }'],
     'tasks.cpp':['int hiditing_ui_task_destroy(struct task *task) {',' if (!task) return -EINVAL;',

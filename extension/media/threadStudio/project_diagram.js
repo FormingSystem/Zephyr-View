@@ -226,6 +226,50 @@ globalThis.ZephyrProjectDiagram=(()=>{
     }
   }
 
+  // Expand inside the webview so the adjacent native source editor stays usable.
+  function paneToggle(root,cam,t) {
+    const expand=t('铺满分屏','Fill editor pane'),restore=t('还原画布','Restore canvas');
+    const caption=document.createTextNode(expand);
+    const toggle=ThreadStudioUI.button(ThreadStudioUI.toolIcon('screen-full'),()=>active?close(true):open(),'diagram-pane-toggle');
+    toggle.append(caption);
+    toggle.setAttribute('aria-pressed','false');
+    let active=false,previousFit,parent;
+    const background=[];
+    const observer=new MutationObserver(()=>{
+      if (!root.isConnected || root.closest('[hidden]') || root.parentElement!==parent) close(false);
+    });
+    function escape(event) {
+      if (event.key!=='Escape' || event.defaultPrevented) return;
+      event.preventDefault();close(true);
+    }
+    function open() {
+      active=true;parent=root.parentElement;
+      previousFit=cam.fitted && {x:cam.x,y:cam.y,scale:cam.scale};
+      cam.fitted=false;
+      for (let child=root;child;child=child.parentElement) {
+        observer.observe(child,{attributes:true,attributeFilter:['hidden'],childList:true});
+        if (child===document.body) break;
+        for (const sibling of child.parentElement.children) {
+          if (sibling!==child && !sibling.inert) {sibling.inert=true;background.push(sibling);}
+        }
+      }
+      root.classList.add('diagram-pane-expanded');
+      caption.data=restore;toggle.title=restore+' (Esc)';toggle.setAttribute('aria-pressed','true');
+      document.addEventListener('keydown',escape);
+    }
+    function close(focus) {
+      if (!active) return;
+      active=false;observer.disconnect();document.removeEventListener('keydown',escape);
+      for (const sibling of background.splice(0)) sibling.inert=false;
+      cam.fitted=!!previousFit && cam.x===previousFit.x && cam.y===previousFit.y && cam.scale===previousFit.scale;
+      root.classList.remove('diagram-pane-expanded');
+      caption.data=expand;toggle.title=expand;toggle.setAttribute('aria-pressed','false');
+      if (focus) toggle.focus({preventScroll:true});
+    }
+    toggle.title=expand;
+    return toggle;
+  }
+
   function guard_labels(site,t) {
     const rows=(site.guards || []).map(g=>({
       kind:g.kind,
@@ -245,5 +289,5 @@ globalThis.ZephyrProjectDiagram=(()=>{
     const {el}=ThreadStudioUI;
     return el('span','diagram-guards',...rows.map(row=>el('span','diagram-guard '+row.kind,row.text)));
   }
-  return {layer,wire,portHeight,endpoints,hover,actions,camera,history,branch_label,guard_text,guard_badges};
+  return {layer,wire,portHeight,endpoints,hover,actions,camera,paneToggle,history,branch_label,guard_text,guard_badges};
 })();

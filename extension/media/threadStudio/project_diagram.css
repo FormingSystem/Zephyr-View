@@ -15,6 +15,21 @@
 .diagram-detail-viewport>.diagram-scene {position:relative;box-sizing:border-box;width:100%;min-height:1em;padding:12px;}
 .diagram-camera-tools {display:inline-flex;align-items:center;gap:.25em;margin-inline-start:auto;}
 .diagram-camera-tools output {min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums;}
+.diagram-camera-tools:has(.diagram-pane-toggle) {max-width:100%;flex-wrap:wrap;}
+.diagram-camera-tools .diagram-pane-toggle {display:inline-flex;align-items:center;gap:.25em;white-space:nowrap;}
+.diagram-pane-toggle[aria-pressed=true] .studio-tool-icon {
+  box-sizing:border-box;width:.7em;height:.55em;margin:.15em;mask:none;background:transparent;
+  border:1px solid currentColor;box-shadow:2px -2px var(--diagram-paper),3px -3px currentColor;
+}
+html:has(.diagram-pane-expanded),body:has(.diagram-pane-expanded) {overflow:hidden;}
+.project-panorama.diagram-pane-expanded {
+  position:fixed;inset:0;z-index:100;box-sizing:border-box;margin:0;padding:.3rem .5rem;
+  display:flex;flex-direction:column;min-height:0;background:var(--diagram-paper);color:var(--diagram-text);
+}
+.diagram-pane-expanded>.pan-viewport {flex:1 1 0;min-height:0;height:auto;}
+.diagram-pane-expanded>.pan-tools {flex:none;max-height:35%;overflow:auto;}
+.diagram-pane-expanded>.pan-inspector {flex:none;max-height:min(16%,5.5em);overscroll-behavior:contain;}
+.diagram-pane-expanded>.pan-inspector:empty {display:none;}
 .diagram-wires {position:absolute;top:0;left:0;overflow:visible;pointer-events:none;}
 .diagram-edge {--stroke:var(--diagram-muted);outline:none;}
 .diagram-edge[data-kind=call] {--stroke:var(--vscode-symbolIcon-functionForeground,var(--diagram-accent));}
