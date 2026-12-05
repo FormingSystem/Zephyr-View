@@ -228,7 +228,16 @@ function analyze(name,rows,sources,stats) {
     const communication=uml.communication(model,translate);
     // Repeated call sites in the panorama may add a second edge to the definition.
     // Each original interaction must still produce its own UML message.
-    assert.equal(communication.edges.length,app.edges.filter(e=>e.kind!=='definition').length);
+    // The full-coverage panorama above explicitly watches even local variables and
+    // members. The default UML projection shows application-level objects.
+    const defaultObjects=new Set(model.trackedObjects.filter(item=>!item.detailOnly).map(item=>item.key));
+    const defaultApp=ZephyrPanoramaModel.application(ZephyrPanoramaModel(model,translate,defaultObjects),()=>true);
+    const site=(edge,to)=>JSON.stringify([edge.from,to,edge.kind,edge.row.uri,edge.row.line,edge.row.column]);
+    const expected=defaultApp.edges.filter(edge=>edge.kind!=='definition').map(edge=>{
+      const target=defaultApp.nodes.get(edge.to);
+      return site(edge,target.kind==='site'?target.target:edge.to);
+    }).sort();
+    assert.deepEqual(communication.edges.map(edge=>site(edge,edge.to)).sort(),expected);
     for (const edge of communication.edges) assert.ok(communication.nodes.has(edge.from) && communication.nodes.has(edge.to));
     if (communication.nodes.size) {
       assert.match(uml.plantuml(communication),/^@startuml\n[\s\S]*\n@enduml\n$/);
