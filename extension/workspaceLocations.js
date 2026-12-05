@@ -3,7 +3,7 @@
 const path = require('node:path');
 const vscode = require('vscode');
 const {scanLocations, inspectLocalModule} = require('./discoverLocations');
-const {selectedTarget} = require('./buildSetup');
+const {clearedTarget,selectedTarget} = require('./buildSetup');
 const {cacheSourceConflict} = require('./buildVariables');
 
 const preference = 'locations';
@@ -55,6 +55,10 @@ function createDiscovery(){
     if(saved.application){
       skip.add('application');
       if(!manualApp)s.application=absolute(root,saved.application);
+    }
+    if(!skip.has('application') && !s.application && !choices.get(id)?.has('application')){
+      const restored=clearedTarget(context,s);
+      if(restored?.app){s.application=restored.app;skip.add('application');}
     }
     const source=absolute(root,s.saved.ZEPHYR_BASE || saved.ZEPHYR_BASE || s.environment.ZEPHYR_BASE || s.checkout);
     const foreignCache=cacheSourceConflict(s.target,source);

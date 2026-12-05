@@ -13,7 +13,7 @@ const {discoverApplications} = require('./applicationCatalog');
 const {execFile} = require('node:child_process');
 const fs = require('node:fs/promises');
 const {promisify} = require('node:util');
-const {hasFile} = require('./target');
+const {hasFile,taskScope} = require('./target');
 const {pathKey, taskSearchPath} = require('./hostExecutables');
 const {Uri,l10n} = vscode;
 const execute = promisify(execFile);
@@ -68,8 +68,28 @@ function applicationInputs(context,s,app) {
   return {app,argsText,argumentBoard:commandValue(args,'BOARD'),sourceConflict};
 }
 
+function clearedTargetKey(s) {
+  return 'buildSetup.clearedTarget:'+JSON.stringify([s.folder.uri.toString(),normal(s.build.fsPath)]);
+}
+
+function clearedTarget(context,s) {
+  if (s.build && !s.target.cacheFile) return context.workspaceState.get(clearedTargetKey(s));
+}
+
+// Keep cache-derived selection local to this build tree. Explicit selections take precedence.
+async function rememberClearedTarget(context,s) {
+  const state=context.workspaceState;
+  const writes=[state.update(clearedTargetKey(s),{app:s.setup.app,system:Boolean(s.setup.system)})];
+  const scopes=[taskScope(s)];
+  if (s.setup.projectBoard && s.setup.board)
+    scopes.push(taskScope({...s,setup:{...s.setup,projectBoard:false}}));
+  for (const key of scopes) if (state.get(key)!==undefined) writes.push(state.update(key,undefined));
+  await Promise.all(writes);
+}
+
 function selectedTarget(context,s,westBoard) {
-  const selectedApp=context.workspaceState.get(setting(s.folder,'app'),s.application);
+  const remembered=clearedTarget(context,s);
+  const selectedApp=context.workspaceState.get(setting(s.folder,'app'),s.application) || remembered?.app;
   let inputs=applicationInputs(context,s,selectedApp || s.folder.uri.fsPath);
   if(!selectedApp && !inputs.sourceConflict && path.relative(inputs.app,s.target.app.fsPath)) {
     const fromCache=applicationInputs(context,s,s.target.app.fsPath);
@@ -206,7 +226,9 @@ async function describe(context,s,method) {
   extra=compiler.args;
   const env = taskEnvironment(context,s);
   extra=await moduleArguments(context,s,target,method,extra,env);
-  const mode=await buildMode({target:s.target,method,preference:context.workspaceState.get(systemKey(s,app)),
+  const cleared=clearedTarget(context,s);
+  const mode=await buildMode({target:s.target,method,preference:context.workspaceState.get(systemKey(s,app),
+    cleared?.app && normal(cleared.app)===normal(app)?cleared.system:undefined),
     westDefault:()=>readWestOption(context,s,'build.sysbuild')});
   const files = await filePlan(context,s,{...target,system:mode.enabled},extra,env);
   extra = files.configure;
@@ -309,4 +331,4 @@ function taskEnvironment(context,s) {
 function variables(context,s,method) {
   return buildVariables(s,method,taskEnvironment(context,s),s.setup.westGenerator);
 }
-module.exports={discover_new_overlay,remember_new_overlay,includeFragment,describe,applyLastConfigureResult,selectedTarget,boardChoicesResult,choices,applyChoice,buildEnv,taskEnvironment,saveArguments,save_parallelism,saveSystem,variables};
+module.exports={discover_new_overlay,remember_new_overlay,rememberClearedTarget,clearedTarget,includeFragment,describe,applyLastConfigureResult,selectedTarget,boardChoicesResult,choices,applyChoice,buildEnv,taskEnvironment,saveArguments,save_parallelism,saveSystem,variables};

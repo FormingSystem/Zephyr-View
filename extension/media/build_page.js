@@ -24,7 +24,8 @@ function build_status(state, action) {
 function build_workflow(state) {
   const next = build_typical_action(state);
   const button = (label, action) => b(label, 'build-run:'+action, next === action ? 'primary' : '', '', state.busy);
-  const actions = button(tr('配置', 'Configure'), 'configure')+button(tr('构建', 'Build'), 'build')+
+  const clear = b(tr('清除配置', 'Clear configuration'), 'build-clear', '', '', state.busy || !state.clearScope);
+  const actions = button(tr('配置', 'Configure'), 'configure')+clear+button(tr('构建', 'Build'), 'build')+
     b(tr('配置 Kconfig', 'Configure Kconfig'), 'build-open:kconfig', 'plain', '', !state.folder)+
     b(tr('固件烧写','Firmware flashing'),'build-open:flash','plain')+
     build_launch_controls(state);
@@ -130,6 +131,7 @@ class build_page {
       return;
     }
     if (group==='flash') return flashPanel.action(key);
+    if (group === 'build-clear' && this.state.clearScope) return send('clearConfiguration', this.state.clearScope);
     if (group === 'build-run') return this.attempt(key);
     if (group === 'build-fix') return build_recovery(key, this.root);
     if (group === 'build-open') return key === 'kconfig' ? studioView.showKconfig() : start_build_debug(this.root, this.state);

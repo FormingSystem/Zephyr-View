@@ -33,8 +33,14 @@ function exercise() {
     button('openFolder').click();
     check(messages.at(-1).action === 'openFolder', 'open workspace action');
     deliver(project);
+    const clear = button('clearConfiguration');
+    check(clear.disabled && button('configure').nextElementSibling===clear, 'clear beside Configure requires an owned configuration');
+    deliver({...project,clearScope:'alpha:target'});
+    clear.click();
+    check(messages.at(-1).action==='clearConfiguration' && messages.at(-1).id==='alpha:target','reset uses displayed target');
     check(!element('project').hidden && element('empty').hidden, 'active workspace');
     deliver({...project,busy:true,debugId:'session-33'});
+    check(clear.disabled,'clear unavailable during builds');
     check(button('debug').hidden && !button('stopDebug').hidden && !button('stopDebug').disabled,'stop remains available');
     button('stopDebug').click();
     check(messages.at(-1).action==='stopDebug' && messages.at(-1).id==='session-33','stable debug session ID');

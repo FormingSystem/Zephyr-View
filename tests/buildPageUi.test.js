@@ -48,7 +48,11 @@ function exerciseReadiness(check,get,base) {
     check(commands.length===count+1 && commands.at(-1).action===action && commands.at(-1).id===id, 'wrong route '+selector);
   };
   const readiness={configure:['west','ninja','workspace','manifest'],build:['west','ninja','workspace','manifest','configureFirst']};
+  show({clearScope:'alpha',readiness});
+  check(get('[data-act="build-run:configure"]').nextElementSibling===get('[data-act="build-clear"]'), 'reset belongs beside Configure');
+  hit('[data-act="build-clear"]','clearConfiguration','alpha');
   show({method:'west',manifest:'/src/west.yml',readiness});
+  check(get('[data-act="build-clear"]').disabled, 'reset requires a verified generated configuration');
   const labels=()=>[...document.querySelectorAll('.target-label')].map(el=>el.textContent);
   check(labels().includes('Application') && labels().includes('Build directory · -d'),'west uses positional app and -d');
   check(!get('#build-readiness').closest('details') && get('#build-readiness').textContent.startsWith('Before configuring'),'initial configure issues hidden');

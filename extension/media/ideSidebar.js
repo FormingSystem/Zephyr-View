@@ -115,6 +115,9 @@
     by_id('state').textContent = next.state || '';
     by_id('state').hidden = !next.state;
     for (const control of document.querySelectorAll('.actions button')) control.disabled = Boolean(next.busy);
+    const clear = document.querySelector('[data-action="clearConfiguration"]');
+    clear.disabled = next.busy || !next.clearScope;
+    clear.dataset.id = next.clearScope || '';
     const stop=document.querySelector('[data-action="stopDebug"]');
     const debug=document.querySelector('[data-action="debug"]');
     debug.hidden=Boolean(next.debugId);

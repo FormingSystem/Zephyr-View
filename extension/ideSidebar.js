@@ -28,6 +28,7 @@ function target_fields(t) {
   </div>
   <div class="actions" role="group" aria-label="${t('目标操作', 'Target actions')}">
     ${button('configure', t('配置', 'Configure'))}
+    ${button('clearConfiguration', t('清除配置', 'Clear configuration'))}
     ${button('build', t('构建', 'Build'))}
     <button type="button" data-action="debug" data-auto="${t('自动调试','Auto debug')}" data-launch="${t('调试','Debug')}"></button>
     <button type="button" data-action="stopDebug" hidden data-stop="${t('停止调试','Stop debugging')}" data-cancel="${t('取消启动','Cancel launch')}"></button>
@@ -112,6 +113,9 @@ function permitted(message, snapshot) {
   if (message.action === 'openFolder') return !snapshot.folder;
   if (message.action === 'selectFolder') return snapshot.folders.some(folder => folder.id === message.id);
   if (!snapshot.folder) return message.action === 'guide';
+  if (message.action === 'clearConfiguration') {
+    return !snapshot.busy && Boolean(snapshot.clearScope) && message.id === snapshot.clearScope;
+  }
   if (message.action === 'selectLaunch') return snapshot.launches?.some(item => item.id === message.id);
   if (message.action === 'openRow') {
     return typeof message.id === 'string' && snapshot.rows?.some(row => row.action && row.id === message.id);

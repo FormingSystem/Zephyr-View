@@ -100,6 +100,23 @@ test('sidebar dispatch resolves actions, folders and file rows only against the 
   host.panel.dispose();
 });
 
+test('configuration reset follows the displayed application even inside the same workspace', async () => {
+  let model = {...project(), clearScope:'alpha'};
+  const calls = [];
+  const host = create_host(async () => model, (...args) => calls.push(args));
+  await host.send({action:'ready'});
+  const click = id => host.send({action:'clearConfiguration', id, folder:model.folder});
+  model = {...model, clearScope:'beta'};
+  await host.panel.refresh();
+  await click('alpha');
+  await click('beta');
+  model.busy = true;
+  await host.panel.refresh();
+  await click('beta');
+  assert.deepEqual(calls, [['clearConfiguration','beta',model.folder]]);
+  host.panel.dispose();
+});
+
 test('motion buttons validate the displayed stop and phase even when a button message is stale', async () => {
   let motion={token:'session:1',phase:'stopped'};
   const calls=[];

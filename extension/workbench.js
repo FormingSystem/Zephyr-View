@@ -27,6 +27,7 @@ const {choose_configuration_files, apply_file_readiness} = require('./configurat
 const {inspectWorkspace, buildFiles} = require('./workspace');
 const {targetChoiceReply} = require('./targetChoiceReply');
 const {debugRunner, hasCurrentBuild, lastBuildFailure, taskScope} = require('./target');
+const {configurationResetScope, clearConfiguration} = require('./buildConfigurationReset');
 const {create_ide_sidebar} = require('./ideSidebar');
 const {create_ide_context} = require('./ideContext');
 const {create_ide_commands} = require('./ideCommands');
@@ -215,6 +216,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       launch:page === 'build' && s.folder ? provider.launch_profile(s.folder) : undefined,
       readiness:s.setup.readiness,missingModules:s.setup.missingModules||[],lastFailure:s.lastFailure,
       busy:running.has(s.build?.toString()),flash:s.flash,flashLoaded:s.flashLoaded,
+      clearScope:page === 'build' && vscode.workspace.isTrusted ? configurationResetScope(s) : undefined,
       hostPrograms:environmentConfig.programs,
       probeProfiles:page === 'workspace' ? probeProfiles() : undefined, openProbes:probeRequest,
       detected:s.locations && {groups:s.locations.groups,origins:s.locations.origins,conflicts:s.locations.conflicts,hidden:s.locations.hidden},
@@ -268,7 +270,22 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     await refresh();
   }
 
-  async function run_current_task(action) {
+  async function clear_current_configuration(s, expected, current) {
+    const key = s.build?.toString();
+    if (!key || !expected || expected !== configurationResetScope(s) || running.has(key)) return;
+    running.add(key);
+    try {
+      void ide.refresh();
+      await clearConfiguration(s, () => current() && vscode.workspace.isTrusted);
+      await setup.rememberClearedTarget(context,s);
+      vscode.window.setStatusBarMessage(l10n.t('Configuration cleared for {0}', path.basename(s.setup.app)), 4000);
+    } finally {
+      running.delete(key);
+      await provider.refresh();
+    }
+  }
+
+  async function run_current_task(action, scope) {
     const folder = provider.folder();
     const revision = provider.refreshNumber;
     const selected_method = () => context.workspaceState.get(storedMethod(folder));
@@ -278,9 +295,10 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if (folder && vscode.workspace.isTrusted) {
       const s = await prepare_target(true,current);
       if (!s || !current()) return;
+      if (action === 'clearConfiguration') return clear_current_configuration(s,scope,current);
       if (action === 'configure' ? s.setup.canConfigure : s.setup.canBuild) return runTask(action,s);
     }
-    return openPage('build',{readiness:action});
+    if (action !== 'clearConfiguration') return openPage('build',{readiness:action});
   }
 
   async function save_studio_input(s, message) {
@@ -486,6 +504,9 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       return refresh();
     }
     const same_folder = () => Boolean(s.folder && s.folder.uri.toString() === provider.folder()?.uri.toString());
+    if (m.action === 'clearConfiguration' && page === 'build' && same_folder() && vscode.workspace.isTrusted) {
+      return run_current_task('clearConfiguration',m.id);
+    }
     const westEntry = page === 'workspace' || (['build','modules'].includes(page) && m.action !== 'westInit');
     if (['westOpen','westInit','westRepair'].includes(m.action) && westEntry) {
       const actions = require('./westWorkspaceActions');
@@ -734,7 +755,7 @@ function registerWorkbench(context, provider) {
   const report = error => { void vscode.window.showErrorMessage(context.extension.packageJSON.displayName+' · '+error.message); };
   const commands = create_ide_commands({
     folder:() => provider.folder()?.uri.toString() || '', selectFolder:id => provider.selectWorkspace(id),
-    open, run:action => (editors.main || editors.configuration).run(action), execute,
+    open, run:(...args) => (editors.main || editors.configuration).run(...args), execute,
     debug:(id,folder) => provider.launchWorkspace(id,folder),
     stopDebug:(id)=>provider.stop_debug(provider.folder(),id),
     controlDebug:(action,token)=>threadHost.runtime.control(provider.folder(),action,token),

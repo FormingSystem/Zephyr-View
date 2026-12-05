@@ -1,5 +1,7 @@
 'use strict';
 
+const {configurationResetScope} = require('./buildConfigurationReset');
+
 const rowCommands = new Set(['vscode.open', 'zephyrWorkbench.inspectDevicetree']);
 
 function target_state(vscode, snapshot, busy, canBuild) {
@@ -73,6 +75,7 @@ function create_ide_context(vscode, context, provider, options) {
     const launch = provider.launch_profile(folder);
     return {...model, app:data.app, board:setup.board || '', buildDir:data.buildDir,
       method, canBuild, canConfigure:evaluated ? setup.canConfigure : undefined,
+      clearScope:vscode.workspace.isTrusted ? configurationResetScope(data.snapshot) : undefined,
       state:target_state(vscode,data.snapshot,busy,canBuild), busy, rows:data.rows,
       launches:launch.choices, selectedLaunch:launch.selected,debugId:launch.debugId,starting:launch.starting};
   }

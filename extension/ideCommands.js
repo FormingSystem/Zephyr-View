@@ -13,10 +13,10 @@ const tools = new Map([
 /** Route the IDE controls against the workspace that was displayed when the user clicked. */
 function create_ide_commands(host) {
   const preparing = new Set();
-  async function start(action, folder) {
+  async function start(action, folder, ...args) {
     if (preparing.has(folder)) return;
     preparing.add(folder);
-    try { return await host.run(action); }
+    try { return await host.run(action,...args); }
     finally { preparing.delete(folder); }
   }
   return (action, id, displayed_folder) => {
@@ -26,6 +26,7 @@ function create_ide_commands(host) {
     if (action === 'guide') return host.execute('zephyrWorkbench.gettingStarted');
     if (action === 'configure' || action === 'build') return start(action,displayed_folder);
     if (!displayed_folder) return;
+    if (action === 'clearConfiguration' && id) return start(action,displayed_folder,id);
     if (action === 'chooseBoard') return host.open('build', {pickBoard:true});
     if (action === 'debug') return host.debug(id,displayed_folder);
     if (action === 'stopDebug') return host.stopDebug(id,displayed_folder);
