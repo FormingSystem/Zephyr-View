@@ -218,6 +218,13 @@ test('the panorama and UML activity show peer returns with private source links 
     verify(q('.pan-path'));
     button(q('.project-views'),'UML design diagrams').click();
     verify(q('.uml-activity'));
+    const entry=q('.uml-activity .flow-step.start'),title=entry.querySelector('strong');
+    const range=document.createRange();range.selectNodeContents(title);
+    const titleRects=range.getClientRects(),meta=entry.querySelector('.pan-text small');
+    check(title.textContent===fn.name && titleRects.length===1,'the full module function name fits on one UML entry line');
+    const entryBox=entry.getBoundingClientRect();
+    check(titleRects[0].top>=entryBox.top && meta.getBoundingClientRect().bottom<=entryBox.bottom,
+      'the entry title and its source line fit within the UML card');
     button(q('.project-views'),'Project panorama').click();
     receive({...model,revision:model.revision+1,files:model.files.map(f=>({...f,applicationRoot:f.uri!==fn.uri}))});
     chooseTask();

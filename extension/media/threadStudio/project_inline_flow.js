@@ -136,6 +136,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
       }
     }
     const body=graphs?.get(root.id);
+    data.type=body?.data?.type;
     if (body?.data?.nodes?.has(body.entry)) visit({fn:root,body,path:[],depth:0,ancestors:new Map()});
     return {data,layout:layout(data),entry:body?.entry,requests:[...requests]};
   }
@@ -178,10 +179,16 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     return lines;
   }
 
-  function dimensions(node) {
+  function dimensions(node,diagramType) {
     const actions=node.inlineCalls.filter(c=>c.state!=='unresolved').length+Number(!!node.inlineBlock);
     const terminal=node.kind==='start' || node.kind==='end',decision=node.kind==='decision';
     const text=terminal?node.row.signature || node.name:node.name;
+    if (diagramType==='activity' && terminal) {
+      // The UML card includes a start/final glyph and a line of source metadata.
+      const content=node.name.length*9,chrome=52,w=Math.max(172,Math.min(440,content+chrome));
+      const lines=Math.min(2,Math.max(1,Math.ceil(content/(w-chrome))));
+      return {w,h:28+lines*19};
+    }
     if (decision && !node.inlineFold) {
       const labelLines=condition_lines(text);
       const longest=labelLines.reduce((max,line)=>Math.max(max,line.trimEnd().length),0);
@@ -200,7 +207,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
   function lexical_tree(data,groups) {
     const items=new Map(),callers=new Map(),root=[];
     for (const node of data.nodes.values()) {
-      const item={node,...dimensions(node),arms:new Map(),calls:[]};
+      const item={node,...dimensions(node,data.type),arms:new Map(),calls:[]};
       items.set(node.key,item);
       for (const call of node.inlineCalls) if (call.state==='expanded') callers.set(call.key,item);
     }
