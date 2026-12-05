@@ -196,7 +196,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
 
   // Build lexical columns independently from the CFG. Gotos and fallthrough keep
   // their real destinations even if they jump into a sibling's lexical scope.
-  function lexical_tree(data) {
+  function lexical_tree(data,groups) {
     const items=new Map(),callers=new Map(),root=[];
     for (const node of data.nodes.values()) {
       const item={node,...dimensions(node),arms:new Map(),calls:[]};
@@ -210,6 +210,11 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
         if (!owner.arms.has(scope.arm)) owner.arms.set(scope.arm,[]);
         owner.arms.get(scope.arm).push(item);
       } else (callers.get(node.instance)?.calls || root).push(item);
+    }
+    for (const [end,edges] of groups) {
+      const outcomes=edges.map(pair=>items.get(pair.from));
+      items.get(end).outcomes=outcomes;
+      for (const item of outcomes) item.outcome=true;
     }
     // A guard arm can contain nested decisions or stand for a folded block.
     // Move it aside only when every CFG edge leaving that arm terminates the function.
@@ -227,6 +232,36 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
       }
     }
     return root;
+  }
+
+  // Measure the footer inside its own lexical function instance. A caller's
+  // wider branches must also reserve the space occupied by an open callee.
+  function outcome_columns(sequence,end) {
+    const wanted=new Set(end.outcomes),columns=[];
+    function visit(items,x) {
+      for (const item of items) {
+        if (item.node.instance!==end.node.instance) continue;
+        if (wanted.has(item)) columns.push({item,x});
+        for (const arm of item.columns) visit(arm.sequence,x+arm.x);
+      }
+    }
+    visit(sequence,0);
+    // Successive simple guards can leave by opposite sides of the spine.
+    // A preceding error-handling statement already establishes a branch lane.
+    const guards=columns.slice(0,-1);
+    if (columns.at(-1).x===0 && guards.every(c=>c.item.directGuard && c.x*guards[0].x>0)) {
+      const lane=Math.sign(guards[0].x)*Math.max(...guards.map(c=>Math.abs(c.x)));
+      guards.forEach((c,i)=>{c.x=i%2?-lane:lane;});
+    }
+    columns.sort((a,b)=>a.x-b.x || (a.x>0?-1:1)*sourceOrder(a.item.node,b.item.node));
+    const anchor=columns.reduce((best,c,i)=>Math.abs(c.x)<Math.abs(columns[best].x)?i:best,0);
+    for (const dir of [-1,1]) {
+      for (let i=anchor+dir;i>=0 && i<columns.length;i+=dir) {
+        const c=columns[i],prev=columns[i-dir],gap=(prev.item.w+c.item.w)/2+36;
+        c.x=dir*Math.max(dir*c.x,dir*prev.x+gap);
+      }
+    }
+    return columns;
   }
 
   // A sequence has a common centre line. Only the arms of the same decision
@@ -271,10 +306,20 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
         }
       }
       item.columns=columns;
+      for (const column of columns) {
+        if (binary && column.sequence.length===1 && column.sequence[0].outcome)
+          column.sequence[0].directGuard=true;
+      }
       left=Math.max(left,item.w/2,call.left,-(item.bypassOffset || 0));
       right=Math.max(right,item.w/2,call.right,item.bypassOffset || 0);
       for (const c of columns) {
         left=Math.max(left,c.extent.left-c.x);right=Math.max(right,c.extent.right+c.x);
+      }
+      if (item.outcomes) {
+        item.ports=outcome_columns(sequence,item);
+        for (const p of item.ports) {
+          left=Math.max(left,p.item.w/2-p.x);right=Math.max(right,p.x+p.item.w/2);
+        }
       }
     }
     return {left,right};
@@ -282,6 +327,15 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
 
   function rank_nodes(sequence,x,rank,rows,positions) {
     for (const item of sequence) {
+      if (item.outcome) continue;
+      if (item.ports) {
+        const row=rows[rank] ||= {height:0,boxes:[]};
+        for (const port of item.ports) {
+          const {w,h,node}=port.item,box={x:x+port.x-w/2,rank,w,h,outcome:true};
+          row.height=Math.max(row.height,h);row.boxes.push(box);positions.set(node.key,box);
+        }
+        rank++;
+      }
       const {node,w,h,straightArm,bypassArm,bypassOffset,labelLines,toolCols}=item;
       const box={x:x-w/2,rank,w,h,straightArm,bypassArm,bypassOffset,labelLines,toolCols};
       const row=rows[rank] ||= {height:0,boxes:[]};
@@ -298,8 +352,8 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     return rank;
   }
 
-  function position_nodes(data) {
-    const root=lexical_tree(data),extent=measure(root),positions=new Map(),rows=[];
+  function position_nodes(data,groups) {
+    const root=lexical_tree(data,groups),extent=measure(root),positions=new Map(),rows=[];
     rank_nodes(root,extent.left,0,rows,positions);
     let y=50;
     for (const node of data.nodes.values()) {
@@ -375,6 +429,8 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
       const merge=tx!==x && !split && pair.kind!=='inline-call'?{x:tx,y:above}:undefined;
       return path([[x,y],[x,above],[tx,above],[tx,b.y]],{x:x+(split?18:0),y:y+17},merge);
     }
+    if (b.outcome && b.rank>a.rank && clear(tx))
+      return path([[x,y],[x,out],[tx,out],[tx,b.y]],{x,y:out});
     const side=side_lane(a,b,link,pair.kind);
     // Travel across the empty bands above and below ranks, then outside the
     // columns for the vertical part. This also handles backward/same-rank goto.
@@ -385,7 +441,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
 
   // A return terminates its branch in place. Keep a nearby connection to the
   // common function exit; the inspector can follow every original CFG edge.
-  function local_returns(data,pairs,positions) {
+  function local_returns(data,pairs,positions,groups) {
     const endings=new Map(),multipleDestinations=new Set(),successor=new Map();
     for (const pair of pairs.values()) {
       if (pair.kind!=='flow' && pair.kind!=='folded-flow') continue;
@@ -396,6 +452,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
       endings.get(pair.to).push(pair);
     }
     for (const [exit,incoming] of endings) {
+      if (groups.has(exit)) continue;
       const distance=p=>positions.get(exit).rank-positions.get(p.from).rank;
       const viable=p=>!data.nodes.get(p.from).unreachable && p.links.some(e=>e.compileState!=='inactive');
       const live=incoming.filter(viable);
@@ -409,9 +466,56 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     }
   }
 
+  // A compact row compares explicit alternatives. Mixed fallthrough, folded
+  // steps and dead paths retain their original source layout. Large sets use
+  // local return connectors so the flowchart stays readable at normal zoom.
+  function return_groups(data,pairs) {
+    const incoming=new Map(),groups=new Map();
+    for (const pair of pairs.values()) {
+      if (data.nodes.get(pair.to).kind!=='end' || !['flow','folded-flow'].includes(pair.kind)) continue;
+      if (!incoming.has(pair.to)) incoming.set(pair.to,[]);
+      incoming.get(pair.to).push(pair);
+    }
+    for (const [end,edges] of incoming) {
+      if (edges.length<2 || edges.length>4) continue;
+      const eligible=edges.every(pair=>{
+        const node=data.nodes.get(pair.from);
+        return pair.kind==='flow' && !node.unreachable && node.compileState!=='inactive' &&
+          pair.links.every(e=>['return','co_return'].includes(e.label) && e.compileState!=='inactive') &&
+          !node.inlineCalls.some(c=>c.state==='expanded');
+      });
+      if (eligible) {
+        groups.set(end,edges);
+        for (const pair of edges) pair.returnBus=true;
+      }
+    }
+    return groups;
+  }
+
+  function return_buses(groups,positions,rows) {
+    const buses=[];
+    for (const [to,edges] of groups) {
+      const target=positions.get(to),tx=target.x+target.w/2;
+      const y=(rows[target.rank-1].bottom+target.y)/2;
+      const xs=[tx],stems=[];
+      for (const pair of edges) {
+        const b=positions.get(pair.from),x=b.x+b.w/2,bottom=b.y+b.h;
+        xs.push(x);
+        stems.push(pair.key);
+        Object.assign(pair,{d:'M '+x+' '+bottom+' V '+y,returnJoin:{x,y},
+          box:{x:x-5,y:bottom-4,w:10,h:y-bottom+8}});
+      }
+      const left=Math.min(...xs),right=Math.max(...xs);
+      buses.push({to,stems,join:{x:tx,y},railD:'M '+left+' '+y+' H '+right,
+        d:'M '+tx+' '+y+' V '+target.y,box:{x:left-5,y:y-4,w:right-left+10,h:target.y-y+8}});
+    }
+    return buses;
+  }
+
   function layout(data) {
-    const {pairs,adjacent}=connections(data),grid=position_nodes(data),{positions,rows}=grid;
-    local_returns(data,pairs,positions);
+    const {pairs,adjacent}=connections(data),groups=return_groups(data,pairs);
+    const grid=position_nodes(data,groups),{positions,rows}=grid;
+    local_returns(data,pairs,positions,groups);
     const lanes={left:[],right:[]};
     function side_lane(a,b,link,kind) {
       const left=kind.startsWith('inline-') || b.rank<=a.rank || link.role==='continue';
@@ -425,6 +529,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     // all paths, nodes, culling bounds and pointer coordinates share one origin.
     const routed=new Map(),incoming=new Map();
     for (const pair of pairs.values()) {
+      if (pair.returnBus) continue;
       routed.set(pair.key,route(pair,data,grid,side_lane));
       if (pair.kind==='flow' || pair.kind==='folded-flow') incoming.set(pair.to,1+(incoming.get(pair.to) || 0));
     }
@@ -432,12 +537,13 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     for (const box of positions.values()) box.x+=dx;
     let w=grid.width+dx+38,h=(rows.at(-1)?.bottom || 0)+28;
     for (const pair of pairs.values()) {
+      if (pair.returnBus) continue;
       const path=routed.get(pair.key);
       if (incoming.get(pair.to)<2) path.join=undefined;
       Object.assign(pair,path_geometry(path,dx));
       w=Math.max(w,pair.box.x+pair.box.w+12);h=Math.max(h,pair.box.y+pair.box.h+12);
     }
-    return {positions,pairs,adjacent,w,h,controlBounds:{x:0,y:0,w,h}};
+    return {positions,pairs,adjacent,returnBuses:return_buses(groups,positions,rows),w,h,controlBounds:{x:0,y:0,w,h}};
   }
   return {compose,stepKey,blockKey};
 })();

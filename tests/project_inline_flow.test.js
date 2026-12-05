@@ -294,3 +294,77 @@ test('nested optional blocks reserve local bypass lanes on the less crowded side
   assert.equal(sides.size,2,'reserve both sides of the decisions when one side is occupied');
   verify_wires(view);
 });
+
+test('the two task-destroy guards feed independent peer returns and one shared exit arrow',()=>{
+  const view=fixture({'main.cpp':['int main(int *task) {',' if (!task) return -EINVAL;',
+    ' if (dispatching) return -EBUSY;',' task->Deinit();',' delete task;',' return 0;','}']}).render();
+  const {positions,pairs,returnBuses}=view.layout;
+  const node=name=>nodesOf(view.data,name)[0],box=name=>positions.get(node(name).key);
+  const [bus]=returnBuses,order=['return -EINVAL;','return 0;','return -EBUSY;'];
+  assert.equal(returnBuses.length,1);assert.equal(bus.stems.length,3);
+  assert.equal(new Set(order.map(s=>box(s).y)).size,1);
+  assert.ok(center(box(order[0]))<center(box(order[1])) && center(box(order[1]))<center(box(order[2])));
+  const spine=center(box(order[1]));
+  for (const name of ['if (!task)','if (dispatching)','task->Deinit();','delete task;','Exit'])
+    assert.equal(center(box(name)),spine);
+  const dest=(name,label)=>[...pairs.values()].find(p=>p.from===node(name).key && p.links[0].label===label);
+  assert.equal(dest('if (!task)','no').to,node('if (dispatching)').key);
+  assert.equal(dest('if (dispatching)','no').to,node('task->Deinit();').key);
+  for (const [guard,ret,sign] of [['if (!task)',order[0],-1],['if (dispatching)',order[2],1]]) {
+    const wire=dest(guard,'yes'),g=box(guard),r=box(ret);
+    assert.equal(wire.to,node(ret).key);
+    assert.equal(wire.d,'M '+(spine+sign*g.w/2)+' '+(g.y+g.h/2)+' H '+center(r)+' V '+r.y);
+  }
+  for (const key of bus.stems) {
+    const p=pairs.get(key),b=positions.get(p.from);
+    assert.equal(p.to,bus.to);assert.equal(p.links[0].row.step,p.from);
+    assert.equal(p.d,'M '+center(b)+' '+(b.y+b.h)+' V '+bus.join.y);
+    assert.deepEqual(p.returnJoin,{x:center(b),y:bus.join.y});
+    assert.equal(view.data.nodes.get(p.from).localExit,undefined);
+  }
+  assert.equal(bus.railD,'M '+center(box(order[0]))+' '+bus.join.y+' H '+center(box(order[2])));
+  assert.equal(bus.d,'M '+spine+' '+bus.join.y+' V '+box('Exit').y);
+  verify_wires(view);
+});
+
+test('opening two instances of a callee produces two independent rows of return alternatives',()=>{
+  const f=fixture({'main.c':['int main(int n) {',' return work(n) + work(0);','}'],
+    'worker.c':['int work(int n) {',' if(n) return -1;',' return 0;','}']});
+  const expanded=new Set(allCalls(f.render().data).map(c=>c.key));
+  const view=f.render({expanded}),{returnBuses,pairs,positions}=view.layout;
+  assert.equal(returnBuses.length,2);assert.notEqual(returnBuses[0].to,returnBuses[1].to);
+  assert.deepEqual(returnBuses.map(b=>b.stems.length),[2,2]);
+  for (const b of returnBuses) {
+    const to=view.data.nodes.get(b.to),nodes=b.stems.map(key=>view.data.nodes.get(pairs.get(key).from));
+    assert.ok(nodes.every(n=>n.instance===to.instance && n.row.path==='worker.c'));
+    assert.equal(positions.get(nodes[0].key).y,positions.get(nodes[1].key).y);
+  }
+  verify_wires(view);
+});
+
+test('wide, dead, folded and implicit exits keep each source alternative and its reachability',()=>{
+  const guards=Array.from({length:4},(_,i)=>' if(n=='+i+') return '+i+';');
+  const many=fixture({'main.c':['int main(int n){',...guards,' return -1;','}']}).render();
+  assert.equal(many.layout.returnBuses.length,0);
+  const returns=[...many.data.nodes.values()].filter(n=>n.control==='return');
+  assert.equal(returns.length,5);
+  assert.ok(returns.every(n=>many.layout.positions.has(n.key)));
+  for (const n of returns) {
+    const edge=many.data.edges.find(e=>e.from===n.key && e.label==='return');
+    assert.ok(edge && (n.localExit===edge.to || [...many.layout.pairs.values()].some(p=>p.from===n.key && p.to===edge.to)));
+  }
+  const small=fixture({'main.c':['int main(int n){',...guards.slice(0,3),' return -1;','}']}).render();
+  assert.equal(small.layout.returnBuses[0].stems.length,4);
+  const dead=fixture({'main.c':['int main(int n){',' if(n) return 1;',' return 0;',' return -1;','}']}).render();
+  assert.equal(dead.layout.returnBuses.length,0);
+  assert.ok(nodesOf(dead.data,'return -1;')[0].unreachable);
+  const inferred=fixture({'main.c':['int main(int n){',' if(n>0) return 1;',' if(n<0) return -1;','}']}).render();
+  assert.equal(inferred.layout.returnBuses.length,0);
+  assert.ok(inferred.data.edges.some(e=>e.label==='no' && inferred.data.nodes.get(e.to).kind==='end'));
+  const f=fixture({'main.c':['int main(int n){',' if(n) return 1;',' return 0;','}']});
+  const branch=nodesOf(f.render().data,'if(n)')[0];
+  const folded=f.render({collapsedBlocks:new Set([branch.inlineBlock.key])});
+  assert.equal(folded.layout.returnBuses.length,0);
+  assert.ok(folded.data.edges.some(e=>e.kind==='folded-flow' && e.label==='return'));
+  for (const view of [small,many,dead,inferred,folded]) verify_wires(view);
+});
