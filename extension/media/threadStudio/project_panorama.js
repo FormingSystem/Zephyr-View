@@ -83,6 +83,144 @@ globalThis.ZephyrProjectPanorama=(()=>{
       return sites;
     };
   }
+  class flow_steps {
+    constructor(view,tools) {
+      this.view=view;
+      const {t}=view;
+      this.previous=button(t('上一步','Previous step'),()=>this.step(-1),'pan-step-previous');
+      this.next=button(t('下一步','Next step'),()=>this.step(1),'pan-step-next');
+      this.controls=el('div','pan-step-controls',this.previous,this.next);
+      this.controls.setAttribute('role','group');
+      this.controls.setAttribute('aria-label',t('沿执行流程阅读','Follow control flow'));
+      this.choices=el('div','pan-step-choices');
+      this.choices.setAttribute('role','group');
+      view.camera.controls.before(this.controls);
+      tools.append(this.choices);
+      this.reset();
+    }
+    reset() {
+      this.trail=[];
+      this.at=this.layout=undefined;
+      this.controls.hidden=this.choices.hidden=true;
+      this.choices.replaceChildren();
+    }
+    paths(layout) {
+      // A remote return is drawn as a local terminal. It still reaches the function exit.
+      const pairs=new Map(layout.pairs);
+      for (const link of this.view.data.edges) {
+        if (!['flow','folded-flow'].includes(link.kind)) continue;
+        const parts=[link.from,link.to,link.kind];
+        if (link.kind==='folded-flow') parts.push(link.role || '');
+        const key=JSON.stringify([...parts,link.label || '']);
+        if (layout.pairs.has(key)) continue;
+        if (!pairs.has(key)) pairs.set(key,{key,from:link.from,to:link.to,kind:link.kind,links:[]});
+        pairs.get(key).links.push(link);
+      }
+      return pairs.values();
+    }
+    add(pair) {
+      this.walkable.set(pair.key,pair);
+      if (!this.outgoing.has(pair.from)) this.outgoing.set(pair.from,[]);
+      if (!this.incoming.has(pair.to)) this.incoming.set(pair.to,[]);
+      this.outgoing.get(pair.from).push(pair);this.incoming.get(pair.to).push(pair);
+    }
+    index(layout) {
+      this.layout=layout;
+      this.outgoing=new Map();this.incoming=new Map();this.walkable=new Map();
+      const {nodes}=this.view.data,calls=[],exits=new Map();
+      for (const n of nodes.values()) if (n.kind==='end' && n.row.inlinePath?.length) exits.set(n.instance,n);
+      for (const pair of this.paths(layout)) {
+        if (pair.kind==='inline-call') {calls.push(pair);continue;}
+        if (!['flow','folded-flow'].includes(pair.kind) || pair.links.every(e=>e.compileState==='inactive' || e.originalUnreachable)) continue;
+        if (nodes.get(pair.from).unreachable || nodes.get(pair.to).unreachable) continue;
+        this.add(pair);
+      }
+      for (const call of calls) this.connectCall(call,nodes.get(call.from),exits.get(nodes.get(call.to).instance));
+      if (this.trail.some(key=>!this.walkable.has(key))) this.trail=[];
+    }
+    connectCall(call,caller,exit) {
+      if (caller.unreachable || caller.compileState==='inactive') return;
+      this.walkable.set(call.key,call);
+      const successors=this.outgoing.get(call.from) || [];
+      const statement=caller.name.replace(/\s+/g,'').replace(/^\(void\)/,'');
+      const direct=caller.kind==='step' && caller.inlineCalls.length===1 && successors.length===1 &&
+        statement===(expression(call.links[0].row)+';').replace(/\s+/g,'');
+      // Only a whole direct call has a guaranteed place in a statement's evaluation order.
+      // Other calls are entered explicitly by selecting their arrow, then return to their owner.
+      const resume=direct?successors[0].to:call.from;
+      if (direct) {
+        const [bypass]=successors;
+        this.outgoing.set(call.from,[]);
+        this.incoming.set(bypass.to,this.incoming.get(bypass.to).filter(p=>p!==bypass));
+        this.add(call);
+      }
+      if (exit && !exit.unreachable && this.incoming.get(exit.key)?.length)
+        this.add({from:exit.key,to:resume,key:JSON.stringify(['resume',exit.key,resume]),links:[{detail:this.view.t('返回调用方','Return to caller')}]});
+    }
+    selectedEdge() {
+      const {edge,layout}=this.view,pair=layout?.pairs.get(edge);
+      return pair && this.walkable.get(pair.key);
+    }
+    refresh() {
+      const view=this.view;
+      if (!view.functionBody && view.data?.type!=='activity') return this.reset();
+      if (this.layout!==view.layout) this.index(view.layout);
+      const edge=this.selectedEdge(),key=edge?.from ?? view.selected;
+      if (this.at!==key) this.trail=[];
+      this.at=key;
+      this.controls.hidden=false;
+      this.choices.hidden=true;
+      this.choices.replaceChildren();
+      this.previous.disabled=!edge && !this.trail.length && !this.incoming.get(key)?.length;
+      this.next.disabled=!edge && !this.outgoing.get(key)?.length;
+    }
+    step(direction) {
+      const edge=this.selectedEdge();
+      if (edge) {
+        if (direction>0) return this.move(edge,1);
+        return this.visit(edge.from);
+      }
+      const last=this.walkable.get(this.trail.at(-1));
+      if (direction<0 && last?.to===this.at) return this.move(last,-1);
+      const choices=(direction>0?this.outgoing:this.incoming).get(this.at) || [];
+      if (choices.length===1) return this.move(choices[0],direction);
+      if (choices.length>1) this.choose(choices,direction);
+    }
+    choose(pairs,direction) {
+      const {data,t}=this.view,forward=direction>0;
+      const prompt=forward?t('选择下一条路径','Choose the next path'):t('选择上一步来源','Choose the preceding path');
+      this.choices.setAttribute('aria-label',prompt);
+      this.choices.replaceChildren(el('span','',prompt));
+      for (const pair of pairs) {
+        const target=data.nodes.get(forward?pair.to:pair.from);
+        const detail=pair.links[0].detail;
+        const step=forward && detail?detail+' → '+target.name:target.name;
+        const label=step+' · '+sourcePosition(target.row);
+        const choice=button(label,()=>this.move(pair,direction));
+        choice.title=this.view.edgeName(pair)+' · '+target.row.path+' · '+sourcePosition(target.row);
+        this.choices.append(choice);
+      }
+      this.choices.hidden=false;
+      this.choices.querySelector('button').focus({preventScroll:true});
+    }
+    move(pair,direction) {
+      if (direction>0) this.trail.push(pair.key);
+      else if (this.trail.at(-1)===pair.key) this.trail.pop();
+      else this.trail=[];
+      this.visit(direction>0?pair.to:pair.from);
+    }
+    visit(key) {
+      const view=this.view,hadChoiceFocus=this.choices.contains(document.activeElement);
+      this.at=key;
+      const box=view.layout.positions.get(key),camera=view.camera;
+      const x=camera.x+box.x*camera.scale,y=camera.y+box.y*camera.scale;
+      if (x<0 || y<0 || x+box.w*camera.scale>view.viewport.clientWidth || y+box.h*camera.scale>view.viewport.clientHeight)
+        camera.center(box,true);
+      view.select(key);
+      if (hadChoiceFocus) (this.next.disabled?this.previous:this.next).focus({preventScroll:true});
+      view.reveal(view.data.nodes.get(key).row,true);
+    }
+  }
   class panorama {
     constructor({t,reveal,details,lookup,history,activate,flow=false,stepActions,projection=false,onTrack,edgeCaption,locateInProject,onPick,selectionInspector}) {
       Object.assign(this,{t,reveal,details,lookup,history,activate,flow,stepActions,projection,onTrack,edgeCaption,locateInProject,onPick,selectionInspector});
@@ -110,6 +248,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const tools=el('div','pan-tools',this.overlayLabel,this.caption,
         ...(flow || projection?[]:[locate]),this.camera.controls);
       if (flow) {
+        this.flowSteps=new flow_steps(this,tools);
         this.relationshipsVisible=true;this.collapsedBlocks=new Set();
         this.relationshipToggle=button('',()=>this.toggleRelationships());
         this.relationshipToggle.hidden=true;this.caption.after(this.relationshipToggle);
@@ -142,6 +281,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     show_projection(data,centerKey,context,title) {
       const changed=this.context!==context;
+      this.flowSteps?.reset();
       const previous=this.data;
       const resolve=key=>{
         const ref=signature(previous?.nodes.get(key));
@@ -311,6 +451,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       else this.select(key,true);
     }
     clear(message) {
+      this.flowSteps?.reset();
       if (this.flow && this.data) {
         const pair=this.layout?.pairs.get(this.edge);
         const ref=key=>signature(this.data.nodes.get(key));
@@ -364,7 +505,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       }
       const context=JSON.stringify([fn.uri,fn.name,fn.line]),changed=this.context!==context;
       this.context=context;this.main=graph.entry;this.uri=fn.uri;
-      if (changed || this.blockGraph!==graph) {this.collapsedBlocks.clear();this.inlineAnchor=undefined;}
+      if (changed || this.blockGraph!==graph) {this.collapsedBlocks.clear();this.inlineAnchor=undefined;this.flowSteps?.reset();}
       this.blockGraph=graph;
       this.functionBody={id:fn.id,fn,...this.projectGraph(fn,graph)};
       this.prepareLayout();
@@ -812,6 +953,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       }
     }
     inspect() {
+      this.flowSteps?.refresh();
       this.info.replaceChildren();const pair=this.layout.pairs.get(this.edge),n=this.data.nodes.get(this.selected);
       if (this.selectionInspector?.(this.info,pair || n)) return;
       if (pair) {

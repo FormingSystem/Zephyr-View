@@ -176,9 +176,9 @@ globalThis.ZephyrProjectDiagram=(()=>{
       cam.scale=Math.min(1,(port.clientWidth-12)/b.w,(port.clientHeight-12)/b.h);
       cam.x=(port.clientWidth-b.w*cam.scale)/2;cam.y=(port.clientHeight-b.h*cam.scale)/2;cam.fitted=true;apply();
     }
-    function center(box) {
+    function center(box,preserveScale=false) {
       if (!box || !port.clientWidth) return;
-      if (cam.scale<.68) cam.scale=1;
+      if (!preserveScale && cam.scale<.68) cam.scale=1;
       cam.x=port.clientWidth/2-(box.x+box.w/2)*cam.scale;
       cam.y=port.clientHeight/2-(box.y+box.h/2)*cam.scale;cam.fitted=false;apply();
     }

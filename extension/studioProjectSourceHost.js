@@ -307,10 +307,11 @@ class studio_project_sources {
     return this.render();
   }
 
-  cursor(editor) {
+  cursor(editor,stepRequest) {
     if (!this.active || this.disposed || ![this.document,this.linked_source?.doc,this.headers.displayed?.doc].includes(editor.document)) return;
     const {line,character}=editor.selection.active;
-    void this.panel.webview.postMessage({type:'projectLocation',uri:editor.document.uri.toString(),line:line+1,column:character});
+    void this.panel.webview.postMessage({type:'projectLocation',uri:editor.document.uri.toString(),line:line+1,column:character,
+      ...(Number.isSafeInteger(stepRequest) && {stepRequest})});
   }
 
   /** An explicit editor-title action can originate outside the paired editor group. */
@@ -344,16 +345,16 @@ class studio_project_sources {
   }
 
   /** Follow a host-resolved design step or debugger frame in the same studio. */
-  async reveal_document(document,line,edit=false,column,selection) {
+  async reveal_document(document,line,edit=false,column,selection,{preserveFocus=false,stepRequest}={}) {
     if (this.disposed || !this.panel.visible || (!this.native && !supports_source(document))) return false;
     this.listen();this.active=true;
     const ticket=++this.request;
     if (this.native) {
       this.set_native_document(document);
-      const editor=await this.show_native(document,line,column,ticket,selection);
+      const editor=await this.show_native(document,line,column,ticket,selection,preserveFocus);
       if (!editor || this.disposed || ticket!==this.request) return false;
       await this.render();
-      this.cursor(editor);
+      if (ticket===this.request && !this.disposed) this.cursor(editor,stepRequest);
       return true;
     }
     this.headers.reset();
@@ -366,13 +367,13 @@ class studio_project_sources {
     return true;
   }
 
-  async show_native(doc,line,column,ticket=this.request,selection) {
+  async show_native(doc,line,column,ticket=this.request,selection,preserveFocus=false) {
     let range=selection;
     if (Number.isSafeInteger(line)) {
       const pos=doc.validatePosition(new vscode.Position(Math.max(0,line-1),Math.max(0,column || 0)));
       range=new vscode.Range(pos,pos);
     }
-    const editor=await this.native.show(doc,range,()=>!this.disposed && this.active && ticket===this.request);
+    const editor=await this.native.show(doc,range,()=>!this.disposed && this.active && ticket===this.request,preserveFocus);
     if (editor && selection?.isReversed) editor.selection=selection;
     return editor;
   }

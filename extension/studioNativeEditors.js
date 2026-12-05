@@ -24,7 +24,7 @@ class studio_native_editors {
   }
 
   /** Serialise group creation and drop requests superseded while a document was loading. */
-  show(doc,range,current) {
+  show(doc,range,current,preserveFocus=false) {
     const run=async()=>{
       if (!current() || !this.panel.visible || doc.isClosed) return;
       const {window,ViewColumn}=this.api;
@@ -34,7 +34,7 @@ class studio_native_editors {
       if (!paired && !this.panel.active) this.panel.reveal(this.panel.viewColumn,false);
       this.opening=true;
       try {
-        const editor=await window.showTextDocument(doc,{viewColumn:column,preview:false,selection:range});
+        const editor=await window.showTextDocument(doc,{viewColumn:column,preview:false,selection:range,...(preserveFocus && {preserveFocus:true})});
         if (editor.viewColumn!==this.panel.viewColumn) {
           this.origin=this.panel.viewColumn;
           this.group=window.tabGroups.all.find(group=>group.viewColumn===editor.viewColumn);

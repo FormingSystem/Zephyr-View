@@ -127,7 +127,11 @@
       t('静态解析失败，可点击“静态统一解析”重试。','Static analysis failed. Choose Analyze application to retry.');
   }
   const notice=el('p','project-feedback');notice.setAttribute('role','status');
-  const send_flow=(op,fields)=>send('projectFlow',{op,...fields});
+  let stepRequest=0;
+  const send_flow=(op,fields)=>{
+    const reader=op==='flowLocation' && fields?.preserveFocus;
+    return send('projectFlow',{op,...fields,...(reader && {stepRequest:++stepRequest})});
+  };
   function track(key) {
     if (scope==='function' || overview.inline) overview.bookmark();
     else if (scope==='project' && panorama.data) panorama.bookmark();
@@ -444,7 +448,13 @@
     case 'projectHierarchy': relations.receive_hierarchy(message);break;
     case 'projectDefinitions': show_definitions(message);break;
     case 'projectLocation':
-      cursor=message;overview.focus_file(message.uri,message.line,message.column);
+      if (message.stepRequest!==undefined && message.stepRequest!==stepRequest) break;
+      cursor=message;
+      // The reader already selected its exact node (including fold or call instance).
+      // Only an independent editor movement should choose a node from line/column.
+      if (message.stepRequest===undefined) {
+        stepRequest++;overview.focus_file(message.uri,message.line,message.column);
+      }
       if (scope==='uml' && uml.kind==='activity') uml.sync();
       if (!overview.inline) panorama.focus_file(message.uri,message.line,message.column);
       concurrency.focus_file?.(message.uri,message.line,message.column);follow_outline();

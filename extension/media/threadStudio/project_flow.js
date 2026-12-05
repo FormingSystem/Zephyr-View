@@ -134,7 +134,7 @@ globalThis.ZephyrProjectFlow=(()=>{
             this.activate?.();this.open_function(fn.id,mode);
           }
         },
-        reveal:row=>Number.isInteger(row.step)?this.reveal_step(row):this.reveal(row)});
+        reveal:(row,preserveFocus)=>Number.isInteger(row.step)?this.reveal_step(row,preserveFocus):this.reveal(row)});
       this.control.inlineCalls=new inline_calls(this);
       this.control.markPause=()=>this.mark_pause();
       this.calls=el('div','function-calls',...this.graph.root.children);
@@ -192,14 +192,14 @@ globalThis.ZephyrProjectFlow=(()=>{
       for (const node of nodes.values()) if (node.row.id===row.id && node.row.step===row.step &&
         JSON.stringify(node.row.inlinePath || [])===path) return node;
     }
-    reveal_step(row) {
+    reveal_step(row,preserveFocus=false) {
       const node=this.step_node(row);
       if (!this.model || !this.by_id.has(row.id)) return;
       // A folded edge retains the row of its hidden source step. A detached row from
       // an older render cannot navigate using a numeric handle reused by a new index.
       if (node?.row!==row && !this.control.data?.edges?.some(edge=>edge.row===row)) return;
       if (node && this.control.selected!==node.key) this.control.select(node.key,false,false);
-      this.send('flowLocation',{revision:this.model.revision,id:row.id,step:row.step});
+      this.send('flowLocation',{revision:this.model.revision,id:row.id,step:row.step,...(preserveFocus && {preserveFocus:true})});
     }
     restore_relation() {
       const pending=this.pendingRelation;
@@ -413,7 +413,8 @@ globalThis.ZephyrProjectFlow=(()=>{
       const path=JSON.stringify(selected?.row.inlinePath);
       const nearest=candidates.filter(n=>n.row.column<=column).sort((a,b)=>b.row.column-a.row.column ||
         Number(JSON.stringify(b.row.inlinePath)===path)-Number(JSON.stringify(a.row.inlinePath)===path))[0];
-      const node=nearest || (candidates.length===1 && candidates[0]);
+      const node=nearest && candidates.includes(selected) && selected.row.column===nearest.row.column?selected:
+        nearest || (candidates.length===1 && candidates[0]);
       if (node && this.control.selected!==node.key) this.control.select(node.key,true,false);
     }
     report_status(model) {

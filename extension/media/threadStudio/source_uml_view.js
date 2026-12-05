@@ -62,7 +62,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       if (this.canvases.has(kind)) return this.canvases.get(kind);
       const history={visit:(key,restore)=>this.bookmark(kind,key,restore)};
       const canvas=ZephyrProjectPanorama.mount({t:this.t,flow:kind==='activity',projection:true,history,
-        activate:()=>this.activate(kind),reveal:row=>this.reveal(row),locateInProject:item=>this.locate(kind,item),
+        activate:()=>this.activate(kind),reveal:(row,preserveFocus)=>this.reveal(row,preserveFocus),locateInProject:item=>this.locate(kind,item),
         edgeCaption:kind==='communication'?(pair,action,count)=>count || (pair.kind==='io'?pair.links[0].row.name:action):undefined,
         details:kind==='communication'?(fn,mode)=>{
           if (mode==='flow') {this.overview.choose(fn.id);this.activate('activity');}
@@ -88,10 +88,10 @@ globalThis.ZephyrSourceUmlView=(()=>{
         return restore();
       });
     }
-    reveal(row) {
+    reveal(row,preserveFocus=false) {
       const model=this.overview.model;
       if (!model) return;
-      if (Number.isInteger(row.step)) this.overview.send('flowLocation',{revision:model.revision,id:row.id,step:row.step});
+      if (Number.isInteger(row.step)) this.overview.send('flowLocation',{revision:model.revision,id:row.id,step:row.step,...(preserveFocus && {preserveFocus:true})});
       else this.overview.reveal(row);
     }
     sync() {

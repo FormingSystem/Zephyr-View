@@ -556,7 +556,7 @@ class studio_project_flow {
     return {...context,compilerArms:await this.compilerEvidence.get(key)};
   }
 
-  async control_flow({revision,id,request,step,op}) {
+  async control_flow({revision,id,request,step,op,preserveFocus,stepRequest}) {
     if (!this.api.workspace.isTrusted || this.disposed || revision!==this.revision || !Number.isSafeInteger(id)) return;
     const serial=this.serial;
     const loc=this.locations?.get(id);
@@ -572,7 +572,7 @@ class studio_project_flow {
     if (op==='flowLocation') {
       const row=step==='diagnostic'?graph?.diagnostic:Number.isSafeInteger(step) && graph?.nodes?.[step];
       if (row && this.navigation===latest && this.sources.request===source_request)
-        return this.sources.reveal_document(doc,row.line,false,row.column);
+        return this.sources.reveal_document(doc,row.line,false,row.column,undefined,{preserveFocus:preserveFocus===true,stepRequest});
       return;
     }
     this.send({type:'projectControlFlow',id,revision,request,graph:graph || {issue:'unsupported'}});

@@ -1,0 +1,145 @@
+'use strict';
+
+const {test}=require('node:test');
+const {inspect_buffer}=require('../extension/liveSourceGraph');
+const {build_project_flow}=require('../extension/studio_project_flow');
+const {function_flow}=require('../extension/source_control_flow');
+const {exercise_webview,browser_required}=require('./helpers/studioWebview');
+
+function sources() {
+  const uri=path=>({scheme:'file',path,toString:()=>'file://'+path,with:({path})=>uri(path)});
+  const files=Object.entries({
+    'main.c':['int main(int x) {','  if (x) {','    inc();','  } else {','    x--;','  }',
+      '  while (x) {','    x--;','  }','  return x;','}'],
+    'inc.c':['void inc(void) {','  record();','}'],
+    'switch.c':['int pick(int x) {','  switch (x) {','  case 1: return 7;','  default: return 0;','  }','}'],
+    'macro.c':['int config(int x) {','#if FEATURE','  x = 9;','#else','  x++;','#endif','  return x;','}'],
+    'returns.c':['int many(int x) {','  if (x==1) return 1;','  if (x==2) return 2;','  if (x==3) return 3;',
+      '  if (x==4) return 4;','  return 0;','}'],
+    'forever.c':['int forever(int x) {','  if (x) {','    while (1) {}','    return 123;','  }','  return 45;','}']
+  }).map(([path,lines])=>{
+    const text=lines.join('\n');
+    return {uri:uri('/app/'+path),path,text,graph:inspect_buffer(path,text).graph,applicationRoot:true,inBuild:true};
+  });
+  const {locations,...model}=build_project_flow(files),graphs={};
+  for (const fn of model.functions) {
+    const {file,row}=locations.get(fn.id);
+    graphs[fn.id]=function_flow(file.text,row,{macros:new Map([['FEATURE','0']])});
+  }
+  return {model:{...model,status:'ready',revision:9,files:model.files},graphs};
+}
+
+test('flow reader follows the chosen path, inline call instances, source locations and UML activity',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map',
+    'project_inline_flow','project_panorama','project_function_graph','project_flow','source_uml_model','source_uml_view'],
+    styles:['project_panorama','project_flow','project_diagram'],input:sources(),exercise:({model,graphs})=>{
+      const check=(value,why)=>{if (!value) throw Error(why);};
+      const t=(zh,en)=>en,events=[],send=(op,payload)=>events.push({op,...payload});
+      const view=ZephyrProjectFlow.mount({t,send});
+      document.body.append(view.root);
+      const canvas=view.control;
+      view.set_mode('flow');view.update(model);
+      const fn=name=>model.functions.find(f=>f.name===name);
+      const reply=owner=>{
+        const request=events.findLast(e=>e.id===owner.id && e.op==='controlFlow');
+        check(request,'CFG request for '+owner.name);
+        view.receive_control({...request,graph:graphs[owner.id]});
+      };
+      const main=fn('main'),inc=fn('inc');
+      reply(main);
+      const root=canvas.root;
+      const previous=root.querySelector('.pan-step-previous'),next=root.querySelector('.pan-step-next');
+      const options=()=>[...root.querySelectorAll('.pan-step-choices button')];
+      const choice=text=>{
+        const b=options().find(b=>b.textContent.includes(text));check(b,'missing '+text+' in '+options().map(b=>b.textContent));b.click();
+      };
+      const at=(owner,line,kind)=>{
+        const actual=canvas.data.nodes.get(canvas.selected),last=events.at(-1);
+        check(actual?.row.id===owner.id && actual.row.line===line && (!kind || actual.kind===kind),'expected '+owner.name+':'+line+' got '+actual?.name);
+        check(last.op==='flowLocation' && last.id===owner.id && last.step===actual.row.step && last.preserveFocus,'linked editor keeps reader focus');
+      };
+      const select=(owner,line,kind)=>{
+        const n=[...canvas.data.nodes.values()].find(n=>n.row.id===owner.id && n.row.line===line && (!kind || n.kind===kind));
+        check(n,'select '+line);canvas.select(n.key);
+      };
+      canvas.select(canvas.main);check(previous.disabled,'entry has no previous step');
+      canvas.camera.scale=.45;canvas.camera.x=-3000;canvas.camera.apply();
+      next.click();at(main,2);check(canvas.camera.scale===.45,'stepping preserves low zoom');
+      const camera=[canvas.camera.x,canvas.camera.y].join();
+      next.click();choice('else');at(main,5);
+      check([canvas.camera.x,canvas.camera.y].join()===camera,'nearby step leaves viewport stable');
+      next.click();at(main,7);previous.click();at(main,5);previous.click();at(main,2);
+      next.click();choice('if · true');at(main,3);
+      const tool=[...canvas.scene.querySelectorAll('.pan-disclosure')].find(b=>b.title.includes('Expand inc'));
+      check(tool,'expand child');tool.click();reply(inc);
+      next.click();at(inc,1,'start');next.click();at(inc,2);next.click();at(inc,3,'end');
+      next.click();at(main,7);previous.click();at(inc,3,'end');next.click();at(main,7);
+      next.click();choice('Enter body');at(main,8);next.click();at(main,7);
+      previous.click();at(main,8);next.click();at(main,7);
+      next.click();choice('Exit loop');at(main,10);next.click();at(main,11,'end');check(next.disabled,'end disables next');
+      select(main,7);previous.click();
+      check(options().length>=3,'manual merge lists sources including child exit and loop back');choice('L5:');at(main,5);
+      canvas.camera.fit();
+      const decision=graphs[main.id].nodes.find(n=>n.line===2 && n.kind==='decision');
+      const edge=[...canvas.layout.pairs.values()].find(p=>p.from===decision.id && p.links[0].label==='no');
+      canvas.selectEdge(edge);previous.click();at(main,2);
+      canvas.selectEdge(edge);next.click();at(main,5);
+      select(main,2);
+      canvas.toggleBlock(canvas.data.nodes.get(decision.id),canvas.data.nodes.get(decision.id).inlineBlock.key);
+      next.click();choice('else');check(canvas.data.nodes.get(canvas.selected).inlineFold,'enters folded branch');
+      const folded=canvas.data.nodes.get(canvas.selected);
+      view.focus_file(folded.row.uri,folded.row.line,folded.row.column);
+      check(canvas.selected===folded.key,'native cursor keeps selected fold');next.click();at(main,7);
+      const sw=fn('pick');
+      view.choose(sw.id);reply(sw);canvas.select(canvas.main);
+      check(previous.disabled,'new function has no previous trail');next.click();at(sw,2);next.click();
+      check(options().some(b=>b.textContent.includes('default') || b.textContent.includes('Default')),'switch default shown');choice('case 1');
+      check(canvas.data.nodes.get(canvas.selected).row.line===3,'case target');
+      const macro=fn('config');view.choose(macro.id);reply(macro);
+      select(macro,2);next.click();at(macro,5);
+      const many=fn('many');view.choose(many.id);reply(many);
+      const local=[...canvas.data.nodes.values()].find(n=>n.localExit!==undefined);
+      check(local,'long return drawn as a local terminal');canvas.select(local.key);
+      next.click();at(many,7,'end');previous.click();at(many,local.row.line,'jump');
+      const forever=fn('forever');view.choose(forever.id);reply(forever);
+      select(forever,2);const guard=canvas.data.nodes.get(canvas.selected);
+      canvas.toggleBlock(guard,guard.inlineBlock.key);next.click();choice('if · true');
+      check(canvas.data.nodes.get(canvas.selected).inlineFold && next.disabled,'folded endless loop cannot walk its unreachable return');
+
+      const activity=ZephyrSourceUmlView.mount({t,overview:view,history:{visit(){}},activate(){},onKind(){},locate(){}});
+      document.body.append(activity.root);
+      view.choose(main.id);activity.sync();
+      const uml=activity.canvas();
+      uml.select(uml.main);uml.root.querySelector('.pan-step-next').click();
+      check(uml.data.nodes.get(uml.selected).row.line===2 && events.at(-1).preserveFocus,'UML steps to source');
+      activity.set_kind('communication');check(!activity.canvas().root.querySelector('.pan-step-next'),'no steps on communication diagrams');
+    }}));
+
+test('a delayed step cursor acknowledgement preserves the newer path, and a manual editor selection takes effect',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_inline_flow','project_panorama_modules',
+    'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
+    styles:['project_panorama','project_flow','project_studio','project_diagram'],input:sources(),
+    body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
+    exercise:({model,graphs})=>{
+      const receive=data=>window.dispatchEvent(new MessageEvent('message',{data}));
+      receive({type:'openProjectStudio',application:'Step reader',trusted:true});
+      receive({...model,type:'projectFlow',mode:'database',applicationUri:'file:///app'});
+      const req=messages.findLast(m=>m.op==='controlFlow'),cfg=graphs[req.id];
+      receive({...req,type:'projectControlFlow',graph:cfg});
+      const root=document.querySelector('.pan-path');
+      [...root.querySelectorAll('.diagram-camera-tools button')].find(b=>b.textContent==='Fit graph').click();
+      root.querySelector('.pan-node.start').click();
+      const next=root.querySelector('.pan-step-next'),at=()=>root.querySelector('.flow-step[aria-pressed="true"]').dataset.step;
+      next.click();const early=messages.at(-1);
+      next.click();root.querySelector('.pan-step-choices button').click();const recent=messages.at(-1);
+      if (!(recent.stepRequest>early.stepRequest)) throw Error('missing step correlation ID');
+      const follow=(req,id)=>{
+        const node=cfg.nodes.find(n=>n.id===req.step);
+        receive({type:'projectLocation',uri:'file:///app/main.c',line:node.line,column:node.column,stepRequest:id});
+      };
+      follow(recent,recent.stepRequest);follow(early,early.stepRequest);
+      if (at()!==String(recent.step)) throw Error('old source feedback replaced selection');
+      follow(early);follow(recent,recent.stepRequest);
+      if (at()!==String(early.step)) throw Error('manual editor selection superseded');
+    }}));
