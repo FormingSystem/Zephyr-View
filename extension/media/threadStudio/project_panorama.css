@@ -81,3 +81,10 @@
 .pan-matrix button:is(:hover,:focus-visible,[aria-pressed=true]) {outline:2px solid var(--diagram-accent);outline-offset:-2px;}
 .pan-count[aria-pressed=true]::after {content:'→';margin-left:3px;display:inline-block;}
 @media(forced-colors:active) {.pan-count {border:1px solid ButtonText;}}
+.diagram-wires .pan-return-merge .pan-return-traced {
+  stroke:var(--diagram-accent);stroke-width:3;fill:none;pointer-events:none;opacity:1;
+}
+.pan-return-junction {
+  r:max(2.5px,calc(var(--diagram-hit,18px) / 10));fill:var(--stroke);pointer-events:all;cursor:pointer;
+}
+.pan-return-merge[aria-pressed=true] .pan-return-junction {fill:var(--diagram-accent);}

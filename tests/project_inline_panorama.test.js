@@ -148,30 +148,81 @@ function runStudio(t,input,exercise) {
 test('application studio opens nested per-site function bodies, folds branches, and retains project and native navigation',browser_required,t=>
   runStudio(t,application(),exercise));
 
-test('an early return terminates locally and still navigates to and from the common function exit',browser_required,t=>{
-  const input=application({'main.c':['int main(int rc) {',' if (rc) {','  report(rc);','  return rc;',' }',
-    ' prepare();',' start();',' return 0;','}']});
+test('the panorama and UML activity show peer returns with private source links and a single shared exit',browser_required,t=>{
+  const input=application({'main.c':['int main(void) { return 0; }'],
+    'tasks.cpp':['int hiditing_ui_task_destroy(struct task *task) {',' if (!task) return -EINVAL;',
+    ' if (dispatching) return -EBUSY;',' task->Deinit();',' delete task;',' return 0;','}']});
   return runStudio(t,input,({model,graphs})=>{
     const check=(ok,why)=>{if (!ok) throw Error(why);};
     const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
-    receive({type:'openProjectStudio',application:'Local returns',trusted:true});receive(model);
-    const fn=model.functions[0],graph=graphs[fn.id];
-    const req=messages.findLast(m=>m.op==='controlFlow');
-    receive({...req,type:'projectControlFlow',graph});
-    const page=document.querySelector('.pan-path');
+    receive({type:'openProjectStudio',application:'Return paths',trusted:true});receive(model);
+    const fn=model.functions.find(f=>f.name==='hiditing_ui_task_destroy'),graph=graphs[fn.id];
+    function chooseTask() {
+      const select=document.querySelector('.flow-tools select');
+      select.value=String(fn.id);select.dispatchEvent(new Event('change'));
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      check(req.id===fn.id,'module function requested');
+      receive({...req,type:'projectControlFlow',graph});
+    }
+    chooseTask();
+    const q=s=>document.querySelector(s);
     const button=(root,label)=>[...root.querySelectorAll('button')].find(b=>b.textContent===label);
-    button(page,'Fit graph').click();
-    const card=name=>[...page.querySelectorAll('.flow-step')].find(n=>n.querySelector('strong').textContent===name);
-    const ret=card('return rc;'),end=card('Exit'),last=card('return 0;');
-    const link=(from,to)=>[...page.querySelectorAll('.diagram-edge[data-kind=flow]')].find(e=>{
-      const [a,b]=JSON.parse(e.dataset.edge);return a===Number(from.dataset.step) && b===Number(to.dataset.step);
-    });
-    check(ret.dataset.symbol==='terminal' && !link(ret,end) && link(last,end),'only the early return ends locally');
-    ret.click();const info=page.querySelector('.pan-inspector');
-    button(info,'Open source').click();
-    check(messages.at(-1).op==='flowLocation' && messages.at(-1).step===Number(ret.dataset.step),'source still identifies the return');
-    button(info,'Function exit').click();check(info.querySelector('strong').textContent==='Exit','navigate to canonical exit');
-    button(info,'return rc; · L4:3').click();check(info.querySelector('strong').textContent==='return rc;','navigate to the specific return site');
+    const exits=graph.nodes.filter(n=>n.control==='return');
+    const exitId=graph.nodes.find(n=>n.kind==='end').id;
+    check(exits.length===3,'the C++ example has three distinct source returns');
+    function pickPath(path,fraction=.5) {
+      const p=path.getPointAtLength(path.getTotalLength()*fraction).matrixTransform(path.getScreenCTM());
+      const target=document.elementFromPoint(p.x,p.y);
+      check(target,'click within canvas');
+      target.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,clientX:p.x,clientY:p.y}));
+    }
+    function verify(page) {
+      button(page,'Fit graph').click();
+      const bus=page.querySelector('.pan-return-merge');
+      check(bus && page.querySelectorAll('.pan-return-merge').length===1,'one merge for this function');
+      const cards=exits.map(step=>[...page.querySelectorAll('.flow-step')].find(n=>n.querySelector('strong').textContent===step.name));
+      check(cards.every(card=>card && card.style.top===cards[0].style.top) &&
+        new Set(cards.map(card=>card.style.left)).size===3,'all three source returns occupy separate columns in the same rank');
+      check(bus.querySelectorAll('[marker-end]').length===1,'one shared arrow to the function exit');
+      const info=page.querySelector('.pan-inspector');
+      const port=page.querySelector('.pan-viewport');port.scrollIntoView({block:'center'});
+      for (const step of exits) {
+        const edge=[...page.querySelectorAll('.pan-edge[data-kind=flow]')].find(g=>{
+          const [from,to]=JSON.parse(g.dataset.edge);return from===step.id && to===exitId;
+        });
+        check(edge && !edge.querySelector('[marker-end],text'),'the branch stub has no duplicate arrow or caption');
+        pickPath(edge.querySelector('.diagram-ink'));
+        check(edge.getAttribute('aria-pressed')==='true','physical click selected the specific return edge: '+step.name);
+        const traced=bus.querySelector('path.pan-return-traced:not(.diagram-ink)');
+        const stem=edge.querySelector('.diagram-ink');
+        const start=traced.getPointAtLength(0),end=traced.getPointAtLength(traced.getTotalLength());
+        const branch=stem.getPointAtLength(stem.getTotalLength()),outlet=bus.querySelector('path[marker-end]').getPointAtLength(0);
+        check(start.x===branch.x && start.y===branch.y && end.x===outlet.x && end.y===outlet.y,
+          'only the rail between the selected branch and the outlet is highlighted');
+        button(info,'Open source').click();
+        check(messages.at(-1).op==='flowLocation' && messages.at(-1).id===fn.id && messages.at(-1).step===step.id,'exact source for '+step.name);
+        pickPath(edge.querySelector('.diagram-ink'),1);
+        check(bus.getAttribute('aria-pressed')==='true','the junction belongs to all returns sharing this exit');
+      }
+      pickPath(bus.querySelector('path[marker-end]'));
+      check(bus.getAttribute('aria-pressed')==='true' && info.querySelector('strong').textContent==='Exit','clicking the trunk selects the exit');
+      const links=[...info.querySelectorAll('.pan-link')];
+      check(links.length===3,'one inspection row per original return');
+      for (const step of exits) {
+        const row=links.find(r=>r.textContent.includes(step.name));
+        check(row && row.textContent.includes('L'+step.line+':'),'each outcome has its own source location');
+        button(row,'Open source').click();
+        check(messages.at(-1).step===step.id,'source selection from shared exit');
+      }
+    }
+    verify(q('.pan-path'));
+    button(q('.project-views'),'UML design diagrams').click();
+    verify(q('.uml-activity'));
+    button(q('.project-views'),'Project panorama').click();
+    receive({...model,revision:model.revision+1,files:model.files.map(f=>({...f,applicationRoot:f.uri!==fn.uri}))});
+    chooseTask();
+    check(button(q('.pan-path'),'Locate project function').hidden,'module function is outside application relationships');
+    verify(q('.pan-path'));
   });
 });
 
