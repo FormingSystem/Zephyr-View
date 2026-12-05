@@ -46,7 +46,7 @@ test('instrumented arms match actual GCC with competing quoted headers, Kconfig 
     if (value===undefined) delete process.env[key];else process.env[key]=value;
   }});
   for (const select of [1,0]) {
-    const options=['-Igenerated','-imacros','generated/flags.h','-DSELECT='+select,'-DFEATURE=0'];
+    const options=['-pedantic-errors','-Igenerated','-imacros','generated/flags.h','-DSELECT='+select,'-DFEATURE=0'];
     // The mps2/an386 command has two forced inputs and sets ARM half-float and thread-pointer modes.
     if (path.basename(cc).startsWith('arm-')) options.push('-mcpu=cortex-m4','-mthumb','-mfpu=fpv4-sp-d16',
       '-mfloat-abi=hard','-mfp16-format=ieee','-mtp=soft','-imacros','generated/platform.h');
