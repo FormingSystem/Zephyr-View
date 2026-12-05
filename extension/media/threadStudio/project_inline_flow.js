@@ -137,6 +137,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     }
     const body=graphs?.get(root.id);
     data.type=body?.data?.type;
+    data.entry=body?.entry;
     if (body?.data?.nodes?.has(body.entry)) visit({fn:root,body,path:[],depth:0,ancestors:new Map()});
     const {byEnd,bareEdges,hiddenEnds}=ZephyrFlowFinals(data);
     for (const edge of bareEdges) {

@@ -51,6 +51,7 @@ test('bare returns end their own branches, link exact source lines and resume th
         const uml=ZephyrSourceUmlView.mount({t,overview:view,history:{visit(){}},activate(){},onKind(){},locate(){}});
         document.body.append(uml.root);uml.sync();return uml.canvas();
       })()]) {
+        check(canvas.data.entry===graphs[stop.id].entry,'the projected model retains the source entry for UML navigation');
         check(![...canvas.data.nodes.values()].some(n=>n.kind==='end'),'no unconnected closing-brace exit');
         for (const line of [3,5,6,7]) {
           const n=step(canvas,line);check(n,'source return on '+line);canvas.select(n.key,true);
