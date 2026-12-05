@@ -432,6 +432,12 @@ function exercise(view) {
   check(q('.function-calls [role=tooltip]').textContent.includes('device.c'),'hover exposes definition location');
   card.click();check(owner()===main.id && sent.length===beforePin && q('.function-inspector').textContent.includes('start_driver(7)') &&
     !q('.function-inspector').textContent.includes('start_driver(42)'),'pin just the second call without moving the editor');
+  const camera=flow.graph.camera;
+  Object.assign(camera,{x:743,y:-62,scale:2});camera.apply();
+  [...camera.controls.querySelectorAll('button')].find(b=>b.textContent==='Fit graph').click();
+  const pinned=card.getBoundingClientRect(),frame=flow.graph.viewport.getBoundingClientRect();
+  check(camera.scale===1 && Math.abs(pinned.left+pinned.width/2-frame.left-frame.width/2)<3 &&
+    Math.abs(pinned.top+pinned.height/2-frame.top-frame.height/2)<3,'camera restores the pinned call occurrence');
   card.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
   check(message(second.id),'double click opens the occurrence, including its column');
   const beforeExpand=sent.length;
@@ -614,7 +620,7 @@ test('the application panorama opens and navigates the indexed function path in 
     const {file,row}=locations.get(fn.id);return [fn.id,function_flow(file.text,row)];
   }));
   const model={...flow,type:'projectFlow',status:'ready',mode:'database',revision:1,scanned:2,applicationUri:'vscode-remote://workspace/work/app'};
-  await exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations',
+  await exercise_webview(t,{frameGraphs:true,scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations',
     'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph',
     'project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['project_studio','project_flow','project_panorama','project_diagram'],
@@ -675,7 +681,7 @@ test('the application panorama opens and navigates the indexed function path in 
         canvas().querySelector('.diagram-edge[data-kind="call"]') && !canvas().querySelector('.diagram-edge[data-kind="function-body"]'),
         'the multi-file panorama shows source control flow alongside actual calls; the relationship tree creates no execution edge');
       button(q('.pan-path'),'Locate project function').click();
-      button(q('.pan-path'),'Fit graph').click();
+      framePanorama(q('.pan-path'));
       check(canvas().querySelector('.pan-node.fn[aria-pressed="true"]')?.textContent.includes('main') &&
         nodes().some(n=>n.classList.contains('fn') && n.textContent.includes('emit')),'locating the project side keeps the callee on the same canvas');
       button(q('.pan-path .pan-selection'),'Open source').click();
@@ -713,7 +719,7 @@ test('the application panorama opens and navigates the indexed function path in 
       returnToOrigin().click();
       check(canvas().checkVisibility() && selected()?.includes('emit(2)'),'return survives inspecting a different UML node');
       level('Relationships').click();
-      button(relation,'Fit graph').click();
+      framePanorama(relation);
       const secondSite=[...relation.querySelectorAll('.pan-node.site')].find(n=>n.textContent.includes('emit(2)'));
       secondSite.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,button:2}));
       button(q('[role=menu]'),'Open UML activity diagram').click();

@@ -15,7 +15,11 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
       this.root=el('section','function-graph');this.toolbar=el('nav','function-graph-tools');
       this.grid=el('div','function-graph-grid');
       this.viewport=el('div','diagram-detail-viewport',this.grid);
-      this.camera=D.camera(this.viewport,this.grid,t,()=>({w:this.grid.offsetWidth,h:this.grid.offsetHeight}));
+      this.camera=D.camera(this.viewport,this.grid,t,()=>({w:this.grid.offsetWidth,h:this.grid.offsetHeight}),undefined,()=>{
+        const selected=this.grid.querySelector('[data-definition][aria-pressed=true]') || this.grid.querySelector('.source-current');
+        const peer=this.selected_link()?.peer;
+        return this.selection?.[0]==='edge'?[peer,this.owner]:[peer || selected || this.owner];
+      });
       D.hover(this.viewport);this.info=el('section','pan-inspector function-inspector');
       this.info.setAttribute('aria-label',t('选中项详情','Selection details'));
       this.root.append(el('div','function-controls',this.toolbar,this.camera.controls),this.viewport,this.info);

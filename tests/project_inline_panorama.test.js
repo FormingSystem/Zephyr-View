@@ -40,7 +40,7 @@ function exercise({model,graphs}) {
   check(messages.some(m=>m.op==='refresh'),'public studio opened and requested the project index');
   receive(model);reply(main);
   const page=q('.pan-path'),canvas=page.querySelector('.pan-viewport');
-  const button=text=>byText(page,text),fit=()=>button('Fit graph').click();
+  const button=text=>byText(page,text),fit=()=>framePanorama(page);
   const rows=(fn,step)=>within(canvas,'.flow-step[data-owner="'+fn.id+'"]'+(step===undefined?'':'[data-step="'+step+'"]'));
   const at=(fn,line)=>graphs[fn.id].nodes.find(n=>n.line===line && n.kind!=='start' && n.kind!=='end').id;
   const title=row=>row?.querySelector('strong')?.textContent;
@@ -142,7 +142,7 @@ function runStudio(t,input,exercise) {
     'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
-    input,exercise});
+    input,exercise,frameGraphs:true});
 }
 
 test('application studio opens nested per-site function bodies, folds branches, and retains project and native navigation',browser_required,t=>
@@ -208,7 +208,7 @@ test('the panorama and UML activity show peer returns with private source links 
       target.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,clientX:p.x,clientY:p.y}));
     }
     function verify(page) {
-      button(page,'Fit graph').click();
+      framePanorama(page);
       const bus=page.querySelector('.pan-return-merge');
       check(bus && page.querySelectorAll('.pan-return-merge').length===1,'one merge for this function');
       const cards=exits.map(step=>[...page.querySelectorAll('.flow-step')].find(n=>n.querySelector('strong').textContent===step.name));
@@ -282,7 +282,7 @@ test('the exit inspector lists actual source locations for large, unreachable, f
       select.value=String(fn.id);select.dispatchEvent(new Event('change'));
       const req=messages.findLast(m=>m.op==='controlFlow');assert(req.id===fn.id,'correct function');
       receive({...req,type:'projectControlFlow',graph:graphs[fn.id]});
-      button(page,'Fit graph').click();
+      framePanorama(page);
       return fn;
     }
     function verify(fn,wanted) {
@@ -308,7 +308,7 @@ test('the exit inspector lists actual source locations for large, unreachable, f
     const fn=choose('check');
     const paths=[[17,'throw x;','Throws'],[18,'return 1;']];
     verify(fn,paths);
-    page.querySelector('.pan-disclosure[aria-expanded=true]').click();button(page,'Fit graph').click();
+    page.querySelector('.pan-disclosure[aria-expanded=true]').click();framePanorama(page);
     assert(page.querySelector('.inline-fold'),'branch actually collapsed');
     verify(fn,paths);
   });
@@ -333,7 +333,7 @@ test('public panorama switches build arms in place and mutes only the excluded c
       };
       receive(model);reply(main);
       const page=document.querySelector('.pan-path'),canvas=page.querySelector('.pan-viewport');
-      const fit=()=>[...page.querySelectorAll('button')].find(b=>b.textContent==='Fit graph').click();
+      const fit=()=>framePanorama(page);
       const all=s=>[...canvas.querySelectorAll(s)];
       fit();
       const decision=canvas.querySelector('.flow-step[data-control=preprocessor]');
@@ -393,7 +393,7 @@ test('watch startup keeps the continuing path straight past two early returns in
     const graph=graphs[fn.id];
     receive({...request,type:'projectControlFlow',graph});
     const page=document.querySelector('.pan-path'),canvas=page.querySelector('.standard-flowchart');
-    [...page.querySelectorAll('button')].find(b=>b.textContent==='Fit graph').click();
+    framePanorama(page);
     check(canvas.querySelector('.pan-node.fn'),'call relationships remain visible next to the chart');
     const id=line=>graph.nodes.find(n=>n.line===line && !['start','end'].includes(n.kind)).id;
     const step=line=>canvas.querySelector('.flow-step[data-owner="'+fn.id+'"][data-step="'+id(line)+'"]');

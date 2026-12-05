@@ -362,6 +362,7 @@ function exercise(data) {
   q('.pan-route button:last-child').click();check(q('.pan-selection strong').textContent==='consumer','thread registration details');
   pan.overlay.click();check(!q('.pan-node.irq') && q('.pan-edge[data-kind=call]'),'independent plain call overview');
   pan.overlay.click();check(topology()===initial,'restore concurrency relations');
+  pan.camera.fit();
   const edge=q('.pan-edge[data-kind=io]');edge.dispatchEvent(new MouseEvent('click',{bubbles:true}));
   check(edge.getAttribute('aria-pressed')==='true' && parseFloat(getComputedStyle(edge.querySelector('.diagram-ink')).strokeWidth)>2 && !edge.querySelector('.diagram-pulse') && q('.pan-inspector').textContent.includes('→'),'edge direction, evidence and selection feedback');
   const cam=pan.camera,port=pan.viewport,box=port.getBoundingClientRect();

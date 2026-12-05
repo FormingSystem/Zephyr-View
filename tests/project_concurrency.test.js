@@ -87,6 +87,11 @@ function exercise({model,hello}) {
   check(q('.diagram-edge[aria-pressed=true]'),'Alt+Left restores the transfer');
   window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',altKey:true,cancelable:true}));
   check(q('.concurrency-object').getAttribute('aria-pressed')==='true','Alt+Right restores the object');
+  Object.assign(panel.camera,{x:-540,y:220,scale:.5});panel.camera.apply();
+  [...panel.camera.controls.querySelectorAll('button')].find(b=>b.textContent==='Fit graph').click();
+  const rect=q('.concurrency-object').getBoundingClientRect(),port=panel.viewport.getBoundingClientRect();
+  check(panel.camera.scale===1 && Math.abs(rect.left+rect.width/2-port.left-port.width/2)<3 &&
+    Math.abs(rect.top+rect.height/2-port.top-port.height/2)<3,'the pinned object returns to the center at reading size');
   const wheel=options=>q('.diagram-canvas').dispatchEvent(new WheelEvent('wheel',{deltaY:25,cancelable:true,...options}));
   const x=panel.camera.x,y=panel.camera.y,scale=panel.camera.scale;
   wheel({});wheel({shiftKey:true});check(panel.camera.x<x && panel.camera.y<y,'wheel and Shift+wheel pan both axes');

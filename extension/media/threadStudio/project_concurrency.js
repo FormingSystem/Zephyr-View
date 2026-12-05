@@ -93,7 +93,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.viewport=el('div','diagram-detail-viewport',this.diagram);
       this.viewport.setAttribute('aria-label',t('并发关系画布','Concurrency graph'));
       this.info=el('section','concurrency-inspector');this.info.setAttribute('aria-label',t('选中项详情','Selection details'));
-      this.camera=D.camera(this.viewport,this.diagram,t,()=>({w:this.diagram.offsetWidth,h:this.diagram.offsetHeight}));
+      this.camera=D.camera(this.viewport,this.diagram,t,()=>({w:this.diagram.offsetWidth,h:this.diagram.offsetHeight}),undefined,()=>{
+        const link=this.links?.get(this.pinned);
+        return link?[link.from.node,link.to.node]:[this.cards?.get(this.pinned)?.node || this.diagram.querySelector('.concurrency-object,.concurrency-irq')];
+      });
       this.close_tip=D.hover(this.viewport);
       new ResizeObserver(()=>this.draw_wires()).observe(this.diagram);
       this.diagnostics=el('section','concurrency-diagnostics');
