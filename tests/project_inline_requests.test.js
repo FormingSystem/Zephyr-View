@@ -37,7 +37,7 @@ function fixture() {
   const {locations,...project}=build_project_flow(files);
   const model={...project,status:'ready',revision:1},requests=[],responses=[],opened=[];
   const view=ZephyrProjectFlow.mount({t:(_,en)=>en,history:{visit(){}},send:(op,msg)=>requests.push({op,...msg})});
-  const host=Object.assign(Object.create(studio_project_flow.prototype),{revision:1,locations,
+  const host=Object.assign(Object.create(studio_project_flow.prototype),{revision:1,serial:1,locations,
     api:{workspace:{isTrusted:true,openTextDocument:async uri=>({uri,getText:()=>sources[uri.path.slice(5)]})}},
     sources:{catalog:{authorized:()=>true},reveal_document:(doc,line,_,column)=>opened.push([doc.uri.path,line,column])},
     send:message=>responses.push(message)});
@@ -97,7 +97,7 @@ test('cancelled, obsolete and unauthorized child requests cannot redraw an unrel
   host.sources.catalog.authorized=()=>true;
   calls.toggle([],work);assert.equal(calls.get([work.id]).status,'loading');
   const late=await answer(requests.at(-1));
-  view.update({...structuredClone(model),revision:2});host.revision=2;
+  view.update({...structuredClone(model),revision:2});host.serial=host.revision=2;
   view.receive_control(late);assert.equal(calls.entries().length,0);
   view.receive_control(await answer(requests.at(-1)));
   assert.equal(calls.toggle([],work),false,'old menu cannot follow a reused site ID');
