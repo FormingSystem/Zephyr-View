@@ -703,12 +703,23 @@ globalThis.ZephyrProjectPanorama=(()=>{
       }
       this.returnPaths.set(bus.to,{bus,group,ink,traced});
     }
+    relationCount(pair,operationName) {
+      if (pair.links.length<2 || pair.kind==='flow' || pair.kind==='folded-flow') return '';
+      const first=pair.links[0];
+      let label=operationName;
+      if (pair.kind==='io' && first.row.name && pair.links.every(link=>link.row.name===first.row.name)) label=first.row.name;
+      if (pair.kind==='access' && first.detail && pair.links.every(link=>link.detail===first.detail)) label=first.detail;
+      return label+' × '+pair.links.length;
+    }
     drawEdge(pair) {
       const link=pair.links[0],op=this.t(...(operation[link.kind] || ['流程','Flow']));
       const branch=D.branch_label(link.branch,this.t);
       const state=pair.links.every(e=>e.compileState===link.compileState)?link.compileState:undefined;
       const flowEdge=['flow','folded-flow'].includes(pair.kind) && this.data.nodes.get(pair.from).inlineDepth!==undefined;
-      const text=[this.edgeName(pair),branch,buildCaption({compileState:state},this.t),[op,link.detail].filter(Boolean).join(' · '),D.guard_text(link.row,this.t),link.row.path+' · L'+link.row.line].filter(Boolean).join('\n');
+      const count=this.relationCount(pair,op);
+      const evidence=count?[count,this.t('点选查看各处源码','Select to see source locations')]:
+        [branch,[op,link.detail].filter(Boolean).join(' · '),D.guard_text(link.row,this.t),link.row.path+' · '+sourcePosition(link.row)];
+      const text=[this.edgeName(pair),buildCaption({compileState:state},this.t),...evidence].filter(Boolean).join('\n');
       const g=D.wire(this.wires,{d:pair.d,kind:pair.kind,key:pair.key,label:text,classes:'pan-edge',pick:()=>this.selectEdge(pair)});
       if (pair.translate) g.setAttribute('transform','translate('+pair.translate.x+' '+pair.translate.y+')');
       if (state) g.dataset.compileState=state;
@@ -726,7 +737,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         if (short && pair.captionPoint) this.edgeLabel(g,short,pair.captionPoint);
         return;
       }
-      const message=this.edgeCaption?.(pair,op);
+      const message=this.edgeCaption?.(pair,op,count) ?? count;
       if (message===false) return;
       if (message || branch && !pair.outline || pair.kind==='callback' || (link.kind==='flow' || (this.projection && link.row.trackedKey!==undefined)) && link.detail) {
         const path=g.querySelector('.diagram-ink'),p=pair.captionPoint || path.getPointAtLength(path.getTotalLength()*.46);

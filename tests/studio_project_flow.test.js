@@ -763,6 +763,8 @@ test('the application panorama opens and navigates the indexed function path in 
         'application communication uses the whole application scope');
       const call=communication.querySelector('.diagram-edge[data-kind=call]');
       check(call?.querySelector('text')?.textContent==='Calls × 2','communication labels the resolved main-to-emit messages');
+      check(call.dataset.tip.includes('Calls × 2') && !call.dataset.tip.includes('emit(1)') && !/ · L\d/.test(call.dataset.tip),
+        'a shared link summarizes both call sites without assigning the first line to the group');
       call.dispatchEvent(new Event('diagram-pick'));
       const evidence=[...communication.querySelectorAll('.pan-inspector .pan-link')];
       check(evidence.length===2 && evidence[1].textContent.includes('emit(2)') && evidence[1].textContent.includes('L5:'),

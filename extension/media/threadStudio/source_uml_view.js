@@ -63,10 +63,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const history={visit:(key,restore)=>this.bookmark(kind,key,restore)};
       const canvas=ZephyrProjectPanorama.mount({t:this.t,flow:kind==='activity',projection:true,history,
         activate:()=>this.activate(kind),reveal:row=>this.reveal(row),locateInProject:item=>this.locate(kind,item),
-        edgeCaption:kind==='communication'?(pair,action)=>{
-          const name=pair.kind==='io'?pair.links[0].row.name:action;
-          return pair.links.length===1?name:action+' × '+pair.links.length;
-        }:undefined,
+        edgeCaption:kind==='communication'?(pair,action,count)=>count || (pair.kind==='io'?pair.links[0].row.name:action):undefined,
         details:kind==='communication'?(fn,mode)=>{
           if (mode==='flow') {this.overview.choose(fn.id);this.activate('activity');}
           else {this.overview.activate?.();this.overview.open_function(fn.id,mode);}
