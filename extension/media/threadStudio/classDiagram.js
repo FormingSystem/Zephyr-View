@@ -261,7 +261,7 @@ globalThis.ZephyrClassDiagram = (() => {
         return {x:(box.left-rect.left)/scale,y:(box.top-rect.top)/scale,w:box.width/scale,h:box.height/scale};
       };
       const defs=svg('defs',{});
-      const ink='var(--uml-wire)',paper='var(--vscode-editor-background)';
+      const ink='context-stroke',paper='var(--vscode-editor-background,Canvas)';
       for (const kind of ['composition','inheritance','association']) defs.append(marker(this.diagramId+kind,kind,ink,paper));
       this.wires.replaceChildren(defs);
       this.connections.forEach((connection,i)=>this.wire(connection,dims,i));

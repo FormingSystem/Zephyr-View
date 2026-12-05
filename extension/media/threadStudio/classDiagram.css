@@ -29,7 +29,7 @@
 .uml-wire {fill:none; stroke:var(--uml-wire);stroke-width:1.5;}
 .uml-wire.conditional {stroke-dasharray:5 3;}
 .uml-hit {fill:none; stroke:transparent; stroke-width:11;pointer-events:stroke; cursor:pointer;}
-.uml-hit:hover,.uml-hit.picked {stroke:color-mix(in srgb,var(--uml-action) 30%,transparent);stroke-width:6;}
+.uml-wire:has(+ .uml-hit:is(:hover,.picked)) {stroke:var(--uml-action);stroke-width:3;}
 .uml-card {align-self:center; grid-column:3; z-index:1; overflow:hidden; display:flex; flex-direction:column; min-width:0;
   border:1px solid var(--uml-border); border-radius:5px; background:var(--vscode-editor-background);}
 .uml-card.uml-focus {grid-column:1; align-self:start; border-color:var(--uml-action);}

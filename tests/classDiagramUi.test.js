@@ -172,6 +172,9 @@ async function exercise() {
     q('button[data-uml-edge="0"]').click();check(line===20,'selected composition label');
     const reverse=q('path[data-uml-edge="5"]');reverse.dispatchEvent(new MouseEvent('click',{bubbles:true}));
     check(line===30 && reverse.classList.contains('picked'),'select reverse edge');
+    const selectedWire=getComputedStyle(reverse.previousElementSibling);
+    check(parseFloat(selectedWire.strokeWidth)===3 && selectedWire.strokeDasharray!=='none',
+      'the selected association preserves its conditional dashes and direction');
     check(q('[data-uml-member="struct card *owner"]').classList.contains('uml-evidence'),'edge highlights the declaring member');
     check(q('path[data-uml-edge="0"]').getAttribute('d')!==reverse.getAttribute('d'),'separate reciprocal paths');
     check(q('[marker-start]') && q('[marker-end]'),'edge direction markers');
