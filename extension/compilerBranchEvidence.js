@@ -50,7 +50,7 @@ function preprocessing_command(entry) {
       if (existsSync(path.join(entry.directory,name)) || existsSync(path.join(cwd,name))) return;
       keep.push(arg);continue;
     }
-    if (arg==='-Wold-style-definition' || /^-[DU].+/.test(arg) ||
+    if (arg==='-Wold-style-definition' || arg==='-fcheck-new' || /^-[DU].+/.test(arg) ||
         /^-(?:-target|std|march|mabi|mcpu|mtune|mcmodel|mfpu|mfloat-abi|mtls-dialect)=[\w./:\\=+,-]+$/.test(arg) ||
         /^-m(?:thumb|arm|little-endian|big-endian|32|64|no-[\w-]+|strict-align|general-regs-only)$/.test(arg) ||
         /^-m(?:fp16-format=(?:ieee|alternative|none)|tp=(?:soft|auto|cp15|tpidrurw|tpidruro|tpidrprw))$/.test(arg) ||

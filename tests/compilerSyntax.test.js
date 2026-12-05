@@ -29,7 +29,7 @@ test('checks use the C and C++ build dialects, unsaved buffer and verified sourc
   const cpp=cc.replace(/gcc(?=(?:\.exe)?$)/i,'g++'),file=path.join(dir,'work.cpp');
   const uriFor=name=>({scheme:'file',path:name,toString:()=>'file://'+name,with:({path})=>uriFor(path)});
   const uri=uriFor((process.platform==='win32'?'/':'')+file.replaceAll('\\','/'));
-  const entry={directory:dir,file,arguments:[cpp,'-std=c++17','-DSELECTED','-c',file,'-o','discard.o','-MMD']};
+  const entry={directory:dir,file,arguments:[cpp,'-std=c++17','-fcheck-new','-fno-rtti','-fno-exceptions','-DSELECTED','-c',file,'-o','discard.o','-MMD']};
   const src=['void log_status() {}','void run(int v) {','#ifdef SELECTED',
     '  if (v) return log_status();','#endif','}'].join('\n');
   await fs.writeFile(file,src);
