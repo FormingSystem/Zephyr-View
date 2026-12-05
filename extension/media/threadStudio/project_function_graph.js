@@ -218,10 +218,13 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
       if (!this.layer) return;
       const box=this.grid.getBoundingClientRect();if (!box.width || !box.height) return;
       const scale=this.camera.scale,outgoing=this.direction==='out',owner=this.owner.getBoundingClientRect();
-      for (const link of this.links) {
+      for (const [index,link] of this.links.entries()) {
         const {peer,point,rel}=link,other=peer.getBoundingClientRect();
+        const ownerY=(owner.top-box.top)/scale+D.portHeight(owner.height/scale,index,this.links.length);
+        const peerY=(other.top+other.height/2-box.top)/scale;
         const from=outgoing?owner:other,to=outgoing?other:owner;
-        const x=(from.right-box.left)/scale,y=(from.top+from.height/2-box.top)/scale,end=(to.left-box.left)/scale,b=(to.top+to.height/2-box.top)/scale;
+        const x=(from.right-box.left)/scale,end=(to.left-box.left)/scale;
+        const y=outgoing?ownerY:peerY,b=outgoing?peerY:ownerY;
         const label=point.getBoundingClientRect(),cx=(label.left+label.width/2-box.left)/scale,cy=(label.top+label.height/2-box.top)/scale;
         const m=(x+cx)/2,n=(cx+end)/2;
         const d='M '+x+' '+y+' C '+m+' '+y+', '+m+' '+cy+', '+cx+' '+cy+' C '+n+' '+cy+', '+n+' '+b+', '+end+' '+b;

@@ -405,6 +405,8 @@ function exercise(view) {
   check(owner()===main.id,'open the application entry');
   check(q('.function-wires marker') && all('.function-edge-ink').every(path=>path.getAttribute('marker-end') && path.getTotalLength()>8),'real nonempty arrow paths');
   check_sites(main.calls);
+  const starts=all('.function-edge-ink').map(path=>path.getPointAtLength(0).y);
+  check(starts.every((v,i)=>!i || v>starts[i-1]),'call-site ports leave the owner in source order');
   const [first,second,external,last]=main.calls;
   check(first.line===second.line && q(site_sel(first)).textContent!==q(site_sel(second)).textContent,'same-line call locations distinguish columns');
   q(edge_sel(first)+' .function-edge-hit').dispatchEvent(new MouseEvent('click',{bubbles:true}));

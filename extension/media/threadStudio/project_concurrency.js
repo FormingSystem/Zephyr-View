@@ -358,13 +358,14 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return {left:(box.left-parent.left)/s,top:(box.top-parent.top)/s,width:box.width/s,height:box.height/s};
     }
 
-    edge_path(link) {
-      const a=this.bounds(link.from.node),b=this.bounds(link.to.node);
+    edge_path(link,boxes,ports) {
+      const a=boxes.get(link.from),b=boxes.get(link.to);
       const ax=a.left+a.width/2,ay=a.top+a.height/2,bx=b.left+b.width/2,by=b.top+b.height/2;
       const sign=bx>=ax?1:-1;
       if (Math.abs(bx-ax)>(a.width+b.width)/2) {
         const x=ax+sign*a.width/2,end=bx-sign*(b.width/2+1),mid=(x+end)/2;
-        return 'M '+x+' '+ay+' C '+mid+' '+ay+', '+mid+' '+by+', '+end+' '+by;
+        const y=ports.get(link.from)?.get(link) ?? ay,ey=ports.get(link.to)?.get(link) ?? by;
+        return 'M '+x+' '+y+' C '+mid+' '+y+', '+mid+' '+ey+', '+end+' '+ey;
       }
       // A side channel leaves the intervening cards readable in a narrow, stacked pane.
       const right=by>=ay,x=right?a.left+a.width:a.left,end=right?b.left+b.width:b.left;
@@ -373,15 +374,42 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         ' L '+lane+' '+(by-(by-ay)*.16)+' Q '+lane+' '+by+', '+end+' '+by;
     }
 
+    port_positions(boxes) {
+      const sides=new Map();
+      for (const link of this.links.values()) {
+        for (const [card,peer] of [[link.from,link.to],[link.to,link.from]]) {
+          const box=boxes.get(card),other=boxes.get(peer);
+          const left=other.left+other.width<box.left;
+          if (!left && other.left<=box.left+box.width) continue;
+          if (!sides.has(card)) sides.set(card,[[],[]]);
+          sides.get(card)[left?0:1].push({link,y:other.top+other.height/2});
+        }
+      }
+      const ports=new Map();
+      for (const [card,groups] of sides) {
+        const box=boxes.get(card),points=new Map();
+        for (const group of groups) group.sort((a,b)=>a.y-b.y).forEach(({link},i)=>
+          points.set(link,box.top+D.portHeight(box.height,i,group.length)));
+        ports.set(card,points);
+      }
+      return ports;
+    }
+
     draw_wires() {
       if (!this.cards || !this.diagram.clientWidth) return;
       this.wires?.root.remove();this.wires=D.layer('concurrency-wires');
       this.wires.root.classList.toggle('has-selection',!!this.pinned);
       this.wires.root.setAttribute('width',this.diagram.clientWidth);this.wires.root.setAttribute('height',this.diagram.clientHeight);
       this.diagram.prepend(this.wires.root);
+      const boxes=new Map();
+      for (const {from,to} of this.links.values()) {
+        if (!boxes.has(from)) boxes.set(from,this.bounds(from.node));
+        if (!boxes.has(to)) boxes.set(to,this.bounds(to.node));
+      }
+      const ports=this.port_positions(boxes);
       for (const link of this.links.values()) {
         const {key,kind,label,detail,row}=link;
-        link.node=D.wire(this.wires,{d:this.edge_path(link),key,kind,label:[label,detail,location_label(row)].join('\n'),
+        link.node=D.wire(this.wires,{d:this.edge_path(link,boxes,ports),key,kind,label:[label,detail,location_label(row)].join('\n'),
           selected:key===this.pinned,pick:()=>this.inspect(key)});
         link.node.classList.toggle('related',link.from.key===this.pinned || link.to.key===this.pinned);
         D.actions(link.node,()=>[[this.t('查看关系','Inspect relationship'),()=>this.inspect(key)],...this.actions(link)]);

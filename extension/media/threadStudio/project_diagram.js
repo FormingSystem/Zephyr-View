@@ -38,6 +38,12 @@ globalThis.ZephyrProjectDiagram=(()=>{
     return tied[(previous+1)%tied.length].group;
   }
 
+  // Order attachment points by the opposite row so sibling paths leave a card in reading order.
+  function portHeight(height,index,count) {
+    const inset=Math.min(8,height/4);
+    return inset+(height-2*inset)*(index+1)/(count+1);
+  }
+
   function endpoints(from,to,kind) {
     if (kind==='overlap') return from+' — '+to;
     return from+(kind==='readwrite'?' ↔ ':' → ')+to;
@@ -239,5 +245,5 @@ globalThis.ZephyrProjectDiagram=(()=>{
     const {el}=ThreadStudioUI;
     return el('span','diagram-guards',...rows.map(row=>el('span','diagram-guard '+row.kind,row.text)));
   }
-  return {layer,wire,endpoints,hover,actions,camera,history,branch_label,guard_text,guard_badges};
+  return {layer,wire,portHeight,endpoints,hover,actions,camera,history,branch_label,guard_text,guard_badges};
 })();
