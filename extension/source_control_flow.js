@@ -2,6 +2,7 @@
 
 const {tokenize_controls,delimiters,after_parameters,definition_body}=require('./threadSource');
 const {build_branches,annotate_build,projected_text}=require('./source_build_branches');
+const {declared_return,analyze_exits}=require('./source_exit_analysis');
 
 const jumps=new Set(['return','co_return','throw','break','continue','goto']);
 const unsupported=new Set(['try','catch','else','asm','__asm__','__try','__except','__finally','co_yield']);
@@ -67,11 +68,17 @@ function branch_tokens(tokens,start,end,directives) {
   return result;
 }
 
-function source_graph(text,definition,preserve) {
+function source_graph(text,definition,preserve,branches) {
   const {tokens,issueLine,directives}=tokenize_controls(text,false,preserve);
   const at=tokens.findIndex(t=>t.line===definition.line && t.column===definition.column);
   if (at<0 || issueLine && issueLine<=definition.endLine) return;
-  return parse_function(text,definition,tokens,at,directives);
+  const pairs=delimiters(tokens);
+  const graph=parse_function(text,definition,tokens,at,directives,undefined,pairs);
+  if (!graph?.nodes) return graph;
+  if (branches) annotate_build(graph,branches);
+  const type=declared_return(tokens,pairs,at,definition.name,body_at(tokens,pairs,at));
+  graph.exitAnalysis=analyze_exits(graph,type,definition.name,!branches && tokens[at].conditional);
+  return graph;
 }
 
 /** Preserve both sides for visual comparison. Some directives split a single
@@ -79,15 +86,15 @@ function source_graph(text,definition,preserve) {
 function function_flow(text,definition,context) {
   if (!context) return source_graph(text,definition);
   const branches=build_branches(text,context);
-  const graph=source_graph(text,definition,definition);
-  if (graph?.nodes) return annotate_build(graph,branches);
+  const graph=source_graph(text,definition,definition,branches);
+  if (graph?.nodes) return graph;
   const known=branches.groups.filter(g=>g.line>definition.line && g.end<definition.endLine &&
     g.arms.every(arm=>arm.active!==undefined));
   function project(groups) {
-    const result=source_graph(projected_text(text,groups),definition,definition);
+    const result=source_graph(projected_text(text,groups),definition,definition,branches);
     if (!result?.nodes) return;
     result.projectedConditions=groups.map(({line,label})=>({line,label}));
-    return annotate_build(result,branches);
+    return result;
   }
   if (known.length) {
     const lines=text.split(/\r\n|\n|\r/),at=graph?.diagnostic?.line;
@@ -100,8 +107,8 @@ function function_flow(text,definition,context) {
   }
   // A locally fixed branch can contain intentionally invalid C. The original
   // index parser can still produce a graph of its viable source alternatives.
-  const viable=source_graph(text,definition);
-  return viable?.nodes?annotate_build(viable,branches):graph || viable;
+  const viable=source_graph(text,definition,undefined,branches);
+  return viable?.nodes?viable:graph || viable;
 }
 
 // A spelling such as CONFIG_READY can change between builds. Only fold literal integers.
@@ -126,8 +133,7 @@ function mark_unreachable(nodes,edges,entry) {
   for (const node of nodes) if (!reached.has(node.id)) node.unreachable=true;
 }
 
-function parse_function(text,definition,tokens,at,directives,on_range) {
-  let pairs=delimiters(tokens);
+function parse_function(text,definition,tokens,at,directives,on_range,pairs=delimiters(tokens)) {
   const start=body_at(tokens,pairs,at);
   let end=pairs.get(start);
   if (tokens[start]?.value!=='{' || tokens[end]?.line!==definition.endLine) return;
