@@ -1,6 +1,5 @@
 'use strict';
 
-const fs = require('node:fs/promises');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const yaml = require('js-yaml');
@@ -45,32 +44,38 @@ function clangd_edit(input, previous, directory) {
 }
 
 /** Keep unrelated YAML byte-for-byte. A missing file is created exclusively. */
-async function sync_clangd(folder, previous, image) {
-  const file = path.join(folder, '.clangd');
+async function sync_clangd(api, folder, previous, image, suppressFallback = false) {
+  const fs = api.workspace.fs, file = api.Uri.joinPath(folder, '.clangd');
   let input, stat;
   try {
-    stat = await fs.lstat(file);
-    if (!stat.isFile()) return;
-    const bytes = await fs.readFile(file);
+    stat = await fs.stat(file);
+    if (stat.type !== api.FileType.File) return;
+    const bytes = Buffer.from(await fs.readFile(file));
     input = bytes.toString('utf8');
     if (!Buffer.from(input).equals(bytes)) return;
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (!['FileNotFound','ENOENT'].includes(error.code)) throw error;
   }
-  const directory = image && (path.relative(folder, image) || '.').split(path.sep).join('/');
+  const directory = suppressFallback ? 'None' : image && (path.relative(folder.fsPath, image) || '.').split(path.sep).join('/');
   const {text, record} = clangd_edit(input, previous, directory);
   if (text === input) return record;
-  if (input === undefined) {
-    await fs.writeFile(file, text, {flag:'wx'});
-  } else {
-    const temp = file + '.' + randomUUID() + '.tmp';
-    try {
-      if (text !== undefined) await fs.writeFile(temp, text, {flag:'wx', mode:stat.mode});
-      const current = await fs.lstat(file);
-      if (current.ino !== stat.ino || current.mtimeMs !== stat.mtimeMs || current.size !== stat.size) return previous;
-      if (text === undefined) await fs.unlink(file);
-      else await fs.rename(temp, file);
-    } finally { await fs.rm(temp, {force:true}); }
+  const temp = api.Uri.joinPath(folder, '.clangd.' + randomUUID() + '.tmp');
+  let staged = false;
+  try {
+    if (text !== undefined) {
+      if (stat) { await fs.copy(file, temp, {overwrite:false}); staged = true; }
+      await fs.writeFile(temp, Buffer.from(text));
+      staged = true;
+    }
+    if (stat) {
+      const current = await fs.stat(file);
+      if (current.type !== stat.type || current.mtime !== stat.mtime || current.size !== stat.size ||
+          !Buffer.from(await fs.readFile(file)).equals(Buffer.from(input))) return previous;
+    }
+    if (text === undefined) await fs.delete(file);
+    else { await fs.rename(temp, file, {overwrite:Boolean(stat)}); staged = false; }
+  } finally {
+    if (staged) await fs.delete(temp);
   }
   return record;
 }

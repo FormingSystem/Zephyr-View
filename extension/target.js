@@ -31,6 +31,7 @@ function resolvePath(root, value) {
   if (!value) return undefined;
   if (root.scheme === 'file' && path.isAbsolute(value)) return vscode.Uri.file(value);
   const normalized = value.replace(/\\/g, '/');
+  if (/^[a-z]:\//i.test(normalized)) return root.with({path:'/' + normalized});
   if (normalized.startsWith('/')) return root.with({path: normalized});
   return vscode.Uri.joinPath(root, normalized);
 }
@@ -164,7 +165,7 @@ async function readTarget(folder, buildDir) {
   const system={...entries,root:buildDir.fsPath,...require('./sysbuild').imageDomains(
     await readText(vscode.Uri.joinPath(buildDir,'domains.yaml')),buildDir.fsPath)};
   if (system.main) {
-    const image=await readImage(folder,vscode.Uri.file(system.main.dir));
+    const image=await readImage(folder,resolvePath(buildDir,system.main.dir));
     if (image.cacheFile) {
       image.system=system;
       return image;
