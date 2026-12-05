@@ -411,7 +411,7 @@ function exercise(view) {
   check(!sent.length && q('.function-inspector').textContent.includes('main → start_driver') &&
     q(edge_sel(first)).getAttribute('aria-pressed')==='true' &&
     q(edge_sel(second)).getAttribute('aria-pressed')==='false' && all('.function-inspector .pan-link').length===1 &&
-    getComputedStyle(q(edge_sel(first)+' .diagram-pulse')).display!=='none','pin only the selected occurrence');
+    parseFloat(getComputedStyle(q(edge_sel(first)+' .diagram-ink')).strokeWidth)>2,'pin only the selected occurrence');
   q('.function-inspector .pan-link button').click();check(message(first.id),'open first call site from selected edge');
   q(site_sel(second)).click();check(message(second.id),'the second call has its own source location');
   const prior=sent.length;flow.focus_file(main.uri,second.line,second.column);
@@ -420,6 +420,8 @@ function exercise(view) {
     'native column selects only its own call and directed edge');
   check(q(edge_sel(external)).classList.contains('terminal-edge') && q('.function-terminal').textContent.includes('No implementation in this index'),'external unresolved terminal');
   check(external.name==='printf' && last.name==='printf' && external.line===12 && last.line===14,'two unresolved printf calls match the source example');
+  q(edge_sel(external)+' .diagram-hit').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+  check(getComputedStyle(q(edge_sel(external)+' .diagram-ink')).strokeDasharray!=='none','selection preserves unresolved call notation');
   peer(last).querySelector('.function-lookup').click();
   check(sent.at(-1)[0]==='definition' && sent.at(-1)[1].id===last.id && sent.at(-1)[1].revision===42,'language service receives the second unresolved occurrence');
   check(q('.flow-status').textContent.includes('Parsed 1') && q('.flow-status').textContent.includes('Reused 3') && !q('.flow-status').title.includes('80'),'incremental index status');

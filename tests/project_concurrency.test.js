@@ -77,7 +77,7 @@ function exercise({model,hello}) {
   const target=document.elementFromPoint(mid.x,mid.y);
   check(target===hit,'edge midpoint is available for mouse selection');
   target.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,clientX:mid.x,clientY:mid.y}));
-  check(edge.getAttribute('aria-pressed')==='true' && getComputedStyle(edge.querySelector('.diagram-pulse')).display!=='none','edge selection and flow');
+  check(edge.getAttribute('aria-pressed')==='true' && parseFloat(getComputedStyle(path).strokeWidth)>2 && !edge.querySelector('.diagram-pulse'),'selected transfer is emphasized without playback');
   check(q('.concurrency-inspector').textContent.includes('produce → samples'),'selected transfer endpoints');
   hit.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:mid.x,clientY:mid.y}));
   const dest=[...document.querySelectorAll('[role=menuitem]')].find(item=>item.textContent==='Go to destination node');

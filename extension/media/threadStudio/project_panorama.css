@@ -79,7 +79,5 @@
 .pan-count[data-level="2"] {background:color-mix(in srgb,var(--diagram-accent) 15%,var(--diagram-paper));}
 .pan-count[data-level="3"] {background:color-mix(in srgb,var(--diagram-accent) 25%,var(--diagram-paper));font-weight:650;}
 .pan-matrix button:is(:hover,:focus-visible,[aria-pressed=true]) {outline:2px solid var(--diagram-accent);outline-offset:-2px;}
-.pan-count[aria-pressed=true]::after {content:'→';margin-left:3px;display:inline-block;animation:pan-direction 1.2s ease-in-out infinite;}
-@keyframes pan-direction {50% {transform:translateX(3px);}}
-@media(prefers-reduced-motion:reduce) {.pan-count[aria-pressed=true]::after {animation:none;}}
+.pan-count[aria-pressed=true]::after {content:'→';margin-left:3px;display:inline-block;}
 @media(forced-colors:active) {.pan-count {border:1px solid ButtonText;}}

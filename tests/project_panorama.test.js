@@ -363,8 +363,7 @@ function exercise(data) {
   pan.overlay.click();check(!q('.pan-node.irq') && q('.pan-edge[data-kind=call]'),'independent plain call overview');
   pan.overlay.click();check(topology()===initial,'restore concurrency relations');
   const edge=q('.pan-edge[data-kind=io]');edge.dispatchEvent(new MouseEvent('click',{bubbles:true}));
-  const pulse=edge.querySelector('.diagram-pulse');
-  check(edge.getAttribute('aria-pressed')==='true' && !pulse.hidden && getComputedStyle(pulse).display!=='none' && q('.pan-inspector').textContent.includes('→'),'edge direction, evidence and selection feedback');
+  check(edge.getAttribute('aria-pressed')==='true' && parseFloat(getComputedStyle(edge.querySelector('.diagram-ink')).strokeWidth)>2 && !edge.querySelector('.diagram-pulse') && q('.pan-inspector').textContent.includes('→'),'edge direction, evidence and selection feedback');
   const cam=pan.camera,port=pan.viewport,box=port.getBoundingClientRect();
   const wheel=options=>{const event=new WheelEvent('wheel',{...options,clientX:box.left+65,clientY:box.top+52,cancelable:true});port.dispatchEvent(event);return event;};
   let x=cam.x,y=cam.y;wheel({deltaY:45});check(cam.y===y-45 && cam.x===x,'wheel pans vertically');

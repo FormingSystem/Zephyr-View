@@ -42,9 +42,8 @@ globalThis.ZephyrProjectDiagram=(()=>{
     const line=svg('g',{class:'diagram-edge '+classes,'data-edge':key,'data-kind':kind,
       role:'button',tabindex:0,'aria-label':label,'aria-pressed':selected});
     const ink=svg('path',{d,class:'diagram-ink function-edge-ink','marker-end':layer.marker});
-    const flow=svg('path',{d,class:'diagram-pulse'});
     const hit=svg('path',{d,class:'diagram-hit function-edge-hit'});
-    line.append(ink,flow,hit);line.dataset.tip=label;
+    line.append(ink,hit);line.dataset.tip=label;
     line.addEventListener('diagram-pick',pick);
     line.onclick=e=>nearest(e,line).dispatchEvent(new Event('diagram-pick'));
     line.onkeydown=e=>{
