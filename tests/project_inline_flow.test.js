@@ -365,6 +365,19 @@ test('wide, dead, folded and implicit exits keep each source alternative and its
   const branch=nodesOf(f.render().data,'if(n)')[0];
   const folded=f.render({collapsedBlocks:new Set([branch.inlineBlock.key])});
   assert.equal(folded.layout.returnBuses.length,0);
-  assert.ok(folded.data.edges.some(e=>e.kind==='folded-flow' && e.label==='return'));
+  assert.ok(folded.data.edges.some(e=>e.kind==='folded-flow' && e.label==='return' &&
+    e.originalName==='return 1;' && e.originalUnreachable===false));
   for (const view of [small,many,dead,inferred,folded]) verify_wires(view);
+});
+
+test('returns within a search loop stay local if collecting them would cross the loop wires',()=>{
+  const f=fixture({'main.c':['int main(int n){',' if (n < 0) return 0;',
+    ' for (int i=0; i<n; ++i) {','  if (invalid(i)) return 0;','  if (match(i)) return 1;',' }',
+    ' return 0;','}']});
+  const view=f.render(),sources=[...view.data.nodes.values()].filter(n=>n.control==='return');
+  assert.equal(sources.length,4);assert.equal(view.layout.returnBuses.length,0);
+  assert.equal(new Set(sources.map(n=>view.layout.positions.get(n.key).y)).size,4);
+  assert.ok(view.data.edges.some(e=>e.role==='back'));
+  for (const n of sources) assert.ok(view.data.edges.some(e=>e.from===n.key && e.label==='return'));
+  verify_wires(view);
 });

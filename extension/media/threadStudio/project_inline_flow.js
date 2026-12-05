@@ -130,8 +130,9 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
         const folded=folds.has(from) || folds.has(to);
         if (folded && from===to) continue;
         const row={...original.row,id:fn.id,step:original.from,inlinePath:path};
+        const source=body.data.nodes.get(original.from);
         edges.push({...original,from,to,row,compileState:inside(callerState,original.compileState),...(folded?{kind:'folded-flow',originalFrom:stepKey(path,original.from),
-          originalTo:stepKey(path,original.to)}:{})});
+          originalTo:stepKey(path,original.to),originalName:source.name,originalUnreachable:source.unreachable===true}:{})});
       }
     }
     const body=graphs?.get(root.id);
@@ -469,7 +470,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
   // A compact row compares explicit alternatives. Mixed fallthrough, folded
   // steps and dead paths retain their original source layout. Large sets use
   // local return connectors so the flowchart stays readable at normal zoom.
-  function return_groups(data,pairs) {
+  function return_groups(data,pairs,excluded) {
     const incoming=new Map(),groups=new Map();
     for (const pair of pairs.values()) {
       if (data.nodes.get(pair.to).kind!=='end' || !['flow','folded-flow'].includes(pair.kind)) continue;
@@ -477,7 +478,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
       incoming.get(pair.to).push(pair);
     }
     for (const [end,edges] of incoming) {
-      if (edges.length<2 || edges.length>4) continue;
+      if (edges.length<2 || edges.length>4 || excluded.has(end)) continue;
       const eligible=edges.every(pair=>{
         const node=data.nodes.get(pair.from);
         return pair.kind==='flow' && !node.unreachable && node.compileState!=='inactive' &&
@@ -492,28 +493,71 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     return groups;
   }
 
-  function return_buses(groups,positions,rows) {
+  function collector(edges,to,{positions,rows}) {
+    const target=positions.get(to),tx=target.x+target.w/2;
+    const y=(rows[target.rank-1].bottom+target.y)/2;
+    const stems=edges.map(pair=>{
+      const box=positions.get(pair.from);
+      return {pair,x:box.x+box.w/2,bottom:box.y+box.h};
+    });
+    const xs=stems.map(s=>s.x);
+    return {tx,y,tip:target.y,stems,left:Math.min(tx,...xs),right:Math.max(tx,...xs)};
+  }
+
+  function return_buses(groups,grid) {
     const buses=[];
     for (const [to,edges] of groups) {
-      const target=positions.get(to),tx=target.x+target.w/2;
-      const y=(rows[target.rank-1].bottom+target.y)/2;
-      const xs=[tx],stems=[];
-      for (const pair of edges) {
-        const b=positions.get(pair.from),x=b.x+b.w/2,bottom=b.y+b.h;
-        xs.push(x);
-        stems.push(pair.key);
+      const {tx,y,tip,stems,left,right}=collector(edges,to,grid);
+      for (const {pair,x,bottom} of stems) {
         Object.assign(pair,{d:'M '+x+' '+bottom+' V '+y,returnJoin:{x,y},
           box:{x:x-5,y:bottom-4,w:10,h:y-bottom+8}});
       }
-      const left=Math.min(...xs),right=Math.max(...xs);
-      buses.push({to,stems,join:{x:tx,y},railD:'M '+left+' '+y+' H '+right,
-        d:'M '+tx+' '+y+' V '+target.y,box:{x:left-5,y:y-4,w:right-left+10,h:target.y-y+8}});
+      buses.push({to,stems:stems.map(s=>s.pair.key),join:{x:tx,y},railD:'M '+left+' '+y+' H '+right,
+        d:'M '+tx+' '+y+' V '+tip,box:{x:left-5,y:y-4,w:right-left+10,h:tip-y+8}});
     }
     return buses;
   }
 
-  function layout(data) {
-    const {pairs,adjacent}=connections(data),groups=return_groups(data,pairs);
+  // Moving a return across a loop or a nested decision can introduce a wire
+  // crossing even when the route clears every card. Check actual orthogonal
+  // segments; endpoints meeting on a merge are intentional.
+  function crossing_outcomes(data,groups,pairs,routes,grid) {
+    const horizontal=[],vertical=[],reject=new Set();
+    const exits=new Map([...groups.keys()].map(key=>[data.nodes.get(key).instance,key]));
+    function segments(points,owner) {
+      for (let i=1;i<points.length;i++) {
+        const [x,y]=points[i-1],[tx,ty]=points[i];
+        if (tx!==x) horizontal.push({y,lo:Math.min(x,tx),hi:Math.max(x,tx),owner});
+        if (ty!==y) vertical.push({x,lo:Math.min(y,ty),hi:Math.max(y,ty),owner});
+      }
+    }
+    for (const [key,{points}] of routes) segments(points,data.nodes.get(pairs.get(key).from).instance);
+    for (const [end,edges] of groups) {
+      const {tx,y,tip,stems,left,right}=collector(edges,end,grid),owner=data.nodes.get(end).instance;
+      for (const {x,bottom} of stems) segments([[x,bottom],[x,y]],owner);
+      segments([[left,y],[right,y]],owner);segments([[tx,y],[tx,tip]],owner);
+    }
+    horizontal.sort((a,b)=>a.y-b.y);
+    for (const v of vertical) {
+      let lo=0,hi=horizontal.length;
+      while (lo<hi) {
+        const mid=(lo+hi)>>>1;
+        if (horizontal[mid].y<=v.lo) lo=mid+1;else hi=mid;
+      }
+      for (let i=lo;i<horizontal.length && horizontal[i].y<v.hi;i++) {
+        const h=horizontal[i];
+        if (h.lo<v.x && v.x<h.hi) {
+          if (exits.has(h.owner)) reject.add(exits.get(h.owner));
+          if (exits.has(v.owner)) reject.add(exits.get(v.owner));
+        }
+      }
+      if (reject.size===groups.size) break;
+    }
+    return reject;
+  }
+
+  function layout(data,excluded=new Set()) {
+    const {pairs,adjacent}=connections(data),groups=return_groups(data,pairs,excluded);
     const grid=position_nodes(data,groups),{positions,rows}=grid;
     local_returns(data,pairs,positions,groups);
     const lanes={left:[],right:[]};
@@ -533,6 +577,14 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
       routed.set(pair.key,route(pair,data,grid,side_lane));
       if (pair.kind==='flow' || pair.kind==='folded-flow') incoming.set(pair.to,1+(incoming.get(pair.to) || 0));
     }
+    if (groups.size) {
+      const crossed=crossing_outcomes(data,groups,pairs,routed,grid);
+      if (crossed.size) {
+        for (const end of crossed) excluded.add(end);
+        for (const node of data.nodes.values()) delete node.localExit;
+        return layout(data,excluded);
+      }
+    }
     const dx=36+14*lanes.left.length;
     for (const box of positions.values()) box.x+=dx;
     let w=grid.width+dx+38,h=(rows.at(-1)?.bottom || 0)+28;
@@ -543,7 +595,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
       Object.assign(pair,path_geometry(path,dx));
       w=Math.max(w,pair.box.x+pair.box.w+12);h=Math.max(h,pair.box.y+pair.box.h+12);
     }
-    return {positions,pairs,adjacent,returnBuses:return_buses(groups,positions,rows),w,h,controlBounds:{x:0,y:0,w,h}};
+    return {positions,pairs,adjacent,returnBuses:return_buses(groups,grid),w,h,controlBounds:{x:0,y:0,w,h}};
   }
   return {compose,stepKey,blockKey};
 })();
