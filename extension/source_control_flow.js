@@ -260,9 +260,22 @@ function parse_function(text,definition,tokens,at,directives,on_range,pairs=deli
     nodes[test].header=header;
     return tested_body(i,test,ctx,header);
   }
+  // The optional C++20 init-statement and the range expression execute once.
+  // Each subsequent test advances the traversal, including after continue.
+  function range_header(i,a,b,semicolon,pending) {
+    const first=semicolon===b?a+1:semicolon+1;
+    const colon=separator(first,b,[':','?','=']);
+    if (value(colon)!==':' || colon<=first+1 || colon+1===b ||
+        !(/^[A-Za-z_]\w*$/.test(value(colon-1)) || value(colon-1)===']')) throw Error('Unsupported for syntax');
+    if (semicolon<b && semicolon>a+1) pending=tail(add('step',spelling(a+1,semicolon-1),a+1,pending,semicolon-1));
+    const range=add('step',spelling(colon+1,b-1),colon+1,pending,b-1);
+    const test=add('decision',spelling(first,b-1),first,tail(range),colon-1,'for');
+    nodes[test].header='for ('+spelling(first,b-1)+')';
+    return {test,update:test,label:spelling(i,b)};
+  }
   function for_header(i,pending) {
     const [a,b]=parentheses(),s=separator(a+1,b,[';']),s2=separator(s+1,b,[';']);
-    if (s2===b) throw Error('Unsupported for syntax');
+    if (s2===b) return range_header(i,a,b,s,pending);
     if (s>a+1) pending=tail(add('step',spelling(a+1,s-1),a+1,pending,s-1));
     const has_test=s2>s+1,test=add('decision',has_test?spelling(s+1,s2-1):'true',has_test?s+1:i,pending,has_test?s2-1:undefined,'for');
     nodes[test].header=spelling(i,value(next)===';'?next:b);
@@ -508,7 +521,11 @@ function parse_function(text,definition,tokens,at,directives,on_range,pairs=deli
     }
     if (name==='do') return do_loop(i,pending,ctx);
     if (name==='case' || name==='default' || value(next)===':' && /^[a-z_]\w*$/i.test(name)) return labelled(i,pending,ctx);
-    if (unsupported.has(name)) throw Error('Unsupported statement');
+    if (unsupported.has(name)) {
+      const error=Error('Unsupported statement');
+      if (name!=='else') error.limitation={label:name,line:tokens[i].line,column:tokens[i].column};
+      throw error;
+    }
     return simple(i,pending,ctx);
   }
   try {
@@ -519,6 +536,7 @@ function parse_function(text,definition,tokens,at,directives,on_range,pairs=deli
     }
   } catch (error) {
     if (error.diagnostic) return {issue:'conditional',diagnostic:error.diagnostic};
+    if (error.limitation) return {issue:'unsupported',limitation:error.limitation};
     return {issue:error.message==='conditional'?'conditional':'unsupported'};
   }
   nodes[exit].inlineOrder=inlineOrder++;
