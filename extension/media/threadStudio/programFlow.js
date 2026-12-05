@@ -101,7 +101,11 @@ globalThis.ZephyrProgramFlow=(()=>{
         }
         if(s.op==='repeat'){
           const body=sequence(s.steps,[{id:s.id,label:t('循环体','Body')}],depth+1);
-          for(const end of body)if(end.id!==s.id)connect(end.id,s.id,t('迭代','Next'),'call');
+          for(const end of body) {
+            const next=t('迭代','Next');
+            const label=end.id===s.id?next:[end.label,next].filter(Boolean).join(' · ');
+            connect(end.id,s.id,label,'loop',end.branch);
+          }
           ends=[{id:s.id,label:t('完成','Done')}];
         }
       }

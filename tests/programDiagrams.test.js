@@ -30,6 +30,15 @@ test('sequence lifelines follow recorded input and return, including nested call
   assert.deepEqual([result.from,result.to,result.contextId],['scale','@hook:scale','relay']);
 });
 
+test('loop back edges preserve their branch and an empty repeat still iterates',()=>{
+  const owner={id:'main',steps:[{id:'loop',op:'repeat',count:3,steps:[
+    {id:'test',op:'if',test:'eq',value:1,steps:[{id:'set',op:'set',value:2}],elseSteps:[]}]},
+    {id:'empty',op:'repeat',count:2,steps:[]}]};
+  const {edges}=ZephyrProgramFlow.flow(graph,owner,op=>op,(_,en)=>en);
+  assert.deepEqual(edges.filter(e=>e.kind==='loop').map(e=>[e.from,e.to,e.label,e.branch]),
+    [['set','loop','Next',undefined],['test','loop','No · Next','if-else'],['empty','empty','Next',undefined]]);
+});
+
 test('loss and live-buffer offsets survive paging without fabricated edges', () => {
   const data={first:73,rows:[{kind:'gap',line:91},{kind:'loss',line:92,count:9}]};
   const page=sequence_page(data,sequence_index(graph),0);
@@ -80,11 +89,20 @@ function exercise_workbench() {
     }
     const sample=ZephyrProgramModel.example();
     sample.functions[0].name='fixed_point_temperature_filter_with_calibration';
+    sample.mainSteps=[{id:'empty_repeat',op:'repeat',count:2,steps:[]}];
     const host=ThreadStudioUI.el('div');d.body.append(host);
     const other=ZephyrProgramView.mount(host,{language:d.documentElement.lang,graph:sample});
     const card=host.querySelector('[data-node="scale"]');
     verify(card.querySelector('title').textContent.includes(sample.functions[0].name),'full long name available');
     verify(card.querySelector('.vp-node-name').textContent.endsWith('…'),'long label fits');
+    host.querySelector('[data-pick="$main"]').click();
+    host.querySelector('[data-action=flow]').click();
+    const loop=host.querySelector('.vp-loop.vp-edge .vp-wire'),symbol=host.querySelector('[data-node=empty_repeat]');
+    verify(loop && symbol,'empty repeat retains its loop-back connection');
+    const middle=loop.getPointAtLength(loop.getTotalLength()/2).matrixTransform(loop.getScreenCTM());
+    const node=symbol.getBoundingClientRect(),view=other.canvas.view.getBoundingClientRect();
+    verify((middle.x>node.right || middle.y<node.top) && middle.x<view.right && middle.y>=view.top,
+      'loop back is visible outside the instruction');
     other.dispose();
     act('sequence');
     verify(d.documentElement.scrollWidth<=innerWidth,'no horizontal workbench overflow');

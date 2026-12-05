@@ -110,7 +110,7 @@ globalThis.ZephyrProgramCanvas = (() => {
     }
     markers() {
       const defs=svg('defs');
-      for (const kind of ['msgq','sem','mutex','control','call']) {
+      for (const kind of ['msgq','sem','mutex','control','call','loop']) {
         const marker=svg('marker',{id:'vp-end-'+kind,viewBox:'0 0 10 8',refX:9,refY:4,markerWidth:7,markerHeight:6,orient:'auto-start-reverse',markerUnits:'strokeWidth'});
         marker.append(svg('path',{d:'M 0 0 L 10 4 L 0 8 z',class:'vp-head vp-'+kind}));
         defs.append(marker);
@@ -208,9 +208,12 @@ globalThis.ZephyrProgramCanvas = (() => {
       const b={x:end.x+(forward?0:width),y:end.y+height*.5};
       const spread=21+Math.min(Math.abs(b.x-a.x)*.4,115);
       const offset=order ? (order%2?1:-1)*Math.ceil(order/2)*24 : 0;
-      const curve=[a,{x:a.x+side*spread,y:a.y+offset},{x:b.x-side*spread,y:b.y+offset},b];
-      const d='M '+a.x+' '+a.y+' C '+(a.x+side*spread)+' '+(a.y+offset)+' '+(b.x-side*spread)+' '+(b.y+offset)+' '+b.x+' '+b.y;
-      const active=edge.id===this.stepId || edge.stepId===this.stepId;
+      const curve=edge.from===edge.to?[
+        a,{x:a.x+58+Math.abs(offset),y:a.y},{x:a.x+28,y:start.y-54-Math.abs(offset)},{x:start.x+width*.76,y:start.y}
+      ]:[a,{x:a.x+side*spread,y:a.y+offset},{x:b.x-side*spread,y:b.y+offset},b];
+      const [p,c1,c2,q]=curve;
+      const d='M '+p.x+' '+p.y+' C '+c1.x+' '+c1.y+' '+c2.x+' '+c2.y+' '+q.x+' '+q.y;
+      const active=this.stepId!=null && (edge.id===this.stepId || edge.stepId===this.stepId);
       const g=svg('g',{class:'vp-edge vp-'+edge.kind+([edge.from,edge.to].includes(this.selected)?' neighbor':'')+(active?' active':''),'data-edge':edge.id,role:'button',tabindex:0,'aria-label':edge.label||this.ctx.api(edge.step?.op)||this.ctx.t('执行下一步','Next operation'),'data-operation-id':edge.step?.id||edge.stepId||''});
       g.append(svg('title',{},edge.label||this.ctx.api(edge.step?.op)),svg('path',{d,class:'vp-hit'}),svg('path',{d,class:'vp-wire','marker-end':'url(#vp-end-'+edge.kind+')'}));
       const caption=edge.label||this.ctx.api(edge.step?.op);
@@ -242,9 +245,8 @@ globalThis.ZephyrProgramCanvas = (() => {
     fit() {
       this.autoFit=true;
       if(!this.pos?.size || !this.view.clientWidth || !this.view.clientHeight) return;
-      const values=[...this.pos.values()];
-      const left=Math.min(...values.map(p=>p.x)), top=Math.min(...values.map(p=>p.y));
-      const w=Math.max(...values.map(p=>p.x))+width-left,h=Math.max(...values.map(p=>p.y))+height-top;
+      const {x:left,y:top,width:w,height:h}=this.scene.getBBox();
+      if (!w || !h) return;
       this.scale=Math.max(.00001,Math.min(1.1,Math.max(1,this.view.clientWidth-44)/w,Math.max(1,this.view.clientHeight-40)/h));
       this.x=(this.view.clientWidth-w*this.scale)/2-left*this.scale;
       this.y=(this.view.clientHeight-h*this.scale)/2-top*this.scale;

@@ -51,6 +51,8 @@
 .vp-mutex{--tint:var(--lock);}
 .vp-control{--tint:var(--muted-ink);}
 .vp-call{--tint:var(--action-ink);}
+.vp-loop{--tint:var(--muted-ink);}
+.vp-edge.vp-loop .vp-wire{stroke-dasharray:6 3;}
 .vp-node-box {fill:var(--paper);stroke:var(--rule);stroke-width:1.15;}
 .vp-node.selected .vp-node-box,.vp-node:focus-visible .vp-node-box{fill:var(--selected);stroke:var(--action-ink);stroke-width:2;}
 .vp-editor :is(.vp-node,.vp-edge):focus {outline:none;}
