@@ -152,7 +152,7 @@ async function exercise(attached) {
 
 for (const [name,attached] of [['generated drafts',false],['project working copies',true]]) {
   test('the designer edits '+name+' beside its diagram and resolves conflicting changes',browser_required,t=>
-    exercise_webview(t,{exercise,input:attached,scripts:['model','programModel','ui','programFlow','programAuthoring','programReview','programDiagrams',
+    exercise_webview(t,{exercise,input:attached,scripts:['model','programModel','ui','flowRoutePalette','programFlow','programAuthoring','programReview','programDiagrams',
       'programCanvas','programTypeEditor','programInspector','sourceSyntax','programDesk','programView','programTrace','programPlayback','studioToolbar',
       'sourceBuffer','designerSource','sourceTypeForm','resultList','projectSymbols','programEditor'],
     styles:['programView','programTypeEditor','programEditor','studioProjectSource','projectSymbols'],

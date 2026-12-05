@@ -84,34 +84,39 @@ globalThis.ZephyrProgramFlow=(()=>{
   }
   function flow(graph,owner,api,t) {
     const nodes=[owner],edges=[];
-    function connect(from,to,label,kind='control',branch) {
-      edges.push({id:'@'+edges.length,from,to,label,kind,branch,stepId:to,thread:owner.id});
+    const branchColor = ZephyrFlowRoutePalette();
+    function connect(end,to,kind='control',label=end.label) {
+      edges.push({id:'@'+edges.length,from:end.id,to,label,kind,branch:end.branch,routeColor:end.routeColor,stepId:to,thread:owner.id});
     }
-    function sequence(steps,incoming,depth) {
+    function sequence(steps,incoming,routeColor,depth) {
       if(depth>16)return incoming;
       let ends=incoming;
       for(const s of steps||[]) {
         const [name,metric]=describeStep(graph,s,api,t);
         nodes.push({...s,role:'instruction',name,metric});
-        for(const end of ends)connect(end.id,s.id,end.label,'control',end.branch);
-        ends=[{id:s.id}];
+        for(const end of ends)connect(end,s.id);
+        ends=[{id:s.id,routeColor}];
         if(s.op==='if'){
-          ends=sequence(s.steps,[{id:s.id,label:t('是','Yes'),branch:'if-then'}],depth+1)
-            .concat(sequence(s.elseSteps,[{id:s.id,label:t('否','No'),branch:'if-else'}],depth+1));
+          const yes = {id:s.id,label:t('是','Yes'),branch:'if-then',routeColor:branchColor(routeColor)};
+          const noColor = s.elseSteps?.length ? branchColor(routeColor,[yes.routeColor]) : routeColor;
+          const no = {id:s.id,label:t('否','No'),branch:'if-else',routeColor:noColor};
+          ends=sequence(s.steps,[yes],yes.routeColor,depth+1)
+            .concat(sequence(s.elseSteps,[no],no.routeColor,depth+1));
         }
         if(s.op==='repeat'){
-          const body=sequence(s.steps,[{id:s.id,label:t('循环体','Body')}],depth+1);
+          const loop = {id:s.id,label:t('循环体','Body'),routeColor:branchColor(routeColor)};
+          const body=sequence(s.steps,[loop],loop.routeColor,depth+1);
           for(const end of body) {
             const next=t('迭代','Next');
             const label=end.id===s.id?next:[end.label,next].filter(Boolean).join(' · ');
-            connect(end.id,s.id,label,'loop',end.branch);
+            connect(end,s.id,'loop',label);
           }
-          ends=[{id:s.id,label:t('完成','Done')}];
+          ends=[{id:s.id,label:t('完成','Done'),routeColor}];
         }
       }
       return ends;
     }
-    sequence(owner.steps,[{id:owner.id}],0);
+    sequence(owner.steps,[{id:owner.id,routeColor:0}],0,0);
     return {nodes,edges};
   }
   return {mainId,actions,ports,children,instructionKinds,labels,owners,node,reference,walk,findStep,ownerSteps,architecture,flow,describeStep};

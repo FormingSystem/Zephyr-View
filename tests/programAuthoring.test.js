@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const model = require('../extension/media/threadStudio/programModel');
 
 const sandbox = {ZephyrProgramModel:model,structuredClone};
-for (const script of ['programFlow','programAuthoring']) {
+for (const script of ['flowRoutePalette','programFlow','programAuthoring']) {
   const filename = path.join(__dirname,'../extension/media/threadStudio',script+'.js');
   vm.runInNewContext(fs.readFileSync(filename,'utf8'),sandbox,{filename});
 }

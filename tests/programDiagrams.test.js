@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const dir = '../extension/media/threadStudio/';
+require(dir+'flowRoutePalette');
 require(dir+'programFlow');
 const {pipeline, sequence_index, sequence_page} = require(dir+'programDiagrams');
 const {parse} = require(dir+'programTrace');
@@ -37,6 +38,26 @@ test('loop back edges preserve their branch and an empty repeat still iterates',
   const {edges}=ZephyrProgramFlow.flow(graph,owner,op=>op,(_,en)=>en);
   assert.deepEqual(edges.filter(e=>e.kind==='loop').map(e=>[e.from,e.to,e.label,e.branch]),
     [['set','loop','Next',undefined],['test','loop','No · Next','if-else'],['empty','empty','Next',undefined]]);
+});
+
+test('execution lines keep their color through each arm and recover their enclosing color at a join', () => {
+  const step=id=>({id,op:'set',value:1});
+  const owner={id:'main',steps:[step('begin'),{id:'choose',op:'if',test:'eq',value:1,
+    steps:[step('yes1'),step('yes2')],elseSteps:[step('no1'),step('no2')]},
+    step('joined'),{id:'repeat',op:'repeat',count:3,steps:[step('body')]},step('finish')]};
+  const {edges}=ZephyrProgramFlow.flow(graph,owner,op=>op,(_,en)=>en);
+  const color=(from,to)=>edges.find(edge=>edge.from===from && edge.to===to).routeColor;
+  const yes=color('choose','yes1'),no=color('choose','no1'),main=color('main','begin');
+  assert.equal(new Set([main,yes,no]).size,3);
+  assert.equal(color('yes1','yes2'),yes);
+  assert.equal(color('yes2','joined'),yes);
+  assert.equal(color('no1','no2'),no);
+  assert.equal(color('no2','joined'),no);
+  assert.equal(color('joined','repeat'),main);
+  assert.equal(color('repeat','finish'),main);
+  assert.notEqual(color('repeat','body'),main);
+  assert.equal(color('repeat','body'),color('body','repeat'));
+  assert.ok(ZephyrProgramFlow.architecture(graph,(_,en)=>en).edges.every(edge=>edge.routeColor===undefined));
 });
 
 test('loss and live-buffer offsets survive paging without fabricated edges', () => {

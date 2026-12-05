@@ -115,9 +115,10 @@ globalThis.ZephyrProgramCanvas = (() => {
     }
     markers() {
       const defs=svg('defs');
-      for (const kind of ['msgq','sem','mutex','control','call','loop']) {
+      for (const kind of ['msgq','sem','mutex','control','call','loop','route']) {
         const marker=svg('marker',{id:'vp-end-'+kind,viewBox:'0 0 10 8',refX:9,refY:4,markerWidth:7,markerHeight:6,orient:'auto-start-reverse',markerUnits:'strokeWidth'});
-        marker.append(svg('path',{d:'M 0 0 L 10 4 L 0 8 z',class:'vp-head vp-'+kind}));
+        const face=kind==='route'?{fill:'context-stroke'}:{class:'vp-head vp-'+kind};
+        marker.append(svg('path',{d:'M 0 0 L 10 4 L 0 8 z',...face}));
         defs.append(marker);
       }
       return defs;
@@ -220,7 +221,10 @@ globalThis.ZephyrProgramCanvas = (() => {
       const d='M '+p.x+' '+p.y+' C '+c1.x+' '+c1.y+' '+c2.x+' '+c2.y+' '+q.x+' '+q.y;
       const active=this.stepId!=null && (edge.id===this.stepId || edge.stepId===this.stepId);
       const g=svg('g',{class:'vp-edge vp-'+edge.kind+([edge.from,edge.to].includes(this.selected)?' neighbor':'')+(active?' active':''),'data-edge':edge.id,role:'button',tabindex:0,'aria-label':edge.label||this.ctx.api(edge.step?.op)||this.ctx.t('执行下一步','Next operation'),'data-operation-id':edge.step?.id||edge.stepId||''});
-      g.append(svg('title',{},edge.label||this.ctx.api(edge.step?.op)),svg('path',{d,class:'vp-hit'}),svg('path',{d,class:'vp-wire','marker-end':'url(#vp-end-'+edge.kind+')'}));
+      const hasRoute = Number.isInteger(edge.routeColor);
+      if (hasRoute) g.dataset.flowRoute = edge.routeColor;
+      const marker = hasRoute ? 'route' : edge.kind;
+      g.append(svg('title',{},edge.label||this.ctx.api(edge.step?.op)),svg('path',{d,class:'vp-hit'}),svg('path',{d,class:'vp-wire','marker-end':'url(#vp-end-'+marker+')'}));
       const caption=edge.label||this.ctx.api(edge.step?.op);
       if(caption && !order && (edge.step||edge.stepId) && (this.edges.length<=128||active)){
         const pos=captionPosition(curve,caption,this.obstacles,this.captions);

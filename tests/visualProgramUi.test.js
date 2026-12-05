@@ -34,6 +34,9 @@ function exercise(){
     const nested=root().at(-1).steps[0];
     check(q('.vp-node[data-operation-id="'+nested.id+'"]'),'flow graph includes the branch');
     const flowEdge=q('.vp-edge[data-operation-id="'+nested.id+'"]');
+    const wire=flowEdge.querySelector('.vp-wire'),mainWire=q('[data-flow-route="0"] .vp-wire');
+    check(flowEdge.dataset.flowRoute && getComputedStyle(wire).stroke!==getComputedStyle(mainWire).stroke, 'branch and main wires have distinct theme colors');
+    check(wire.getAttribute('marker-end')==='url(#vp-end-route)' && q('#vp-end-route path').getAttribute('fill')==='context-stroke','arrow follows route color');
     flowEdge.focus();key(flowEdge,'Enter');
     check(editor.stepId===nested.id && document.activeElement.dataset.edge===flowEdge.dataset.edge,'focus and select flow edge from keyboard');
     key(q('.vp-node[data-node="'+nested.id+'"]'),'Enter');
@@ -208,9 +211,9 @@ test('visual development edits branches, named hooks and ordered connections and
     const directory=await fs.mkdtemp(path.join(os.tmpdir(),'visual-program-ui-'));
     t.after(()=>fs.rm(directory,{recursive:true,force:true,maxRetries:8,retryDelay:100}));
     const asset=name=>pathToFileURL(path.resolve(__dirname,'../extension/media/threadStudio',name)).href;
-    const scripts=['model','programModel','ui','programFlow','programAuthoring','programReview','programDiagrams','programCanvas','programTypeEditor','programInspector','programDesk','programView']
+    const scripts=['model','programModel','ui','flowRoutePalette','programFlow','programAuthoring','programReview','programDiagrams','programCanvas','programTypeEditor','programInspector','programDesk','programView']
       .map(n=>'<script src="'+asset(n+'.js')+'"></script>').join('');
-    for(const lang of ['en','zh'])await fs.writeFile(path.join(directory,lang+'.html'),'<!doctype html><html lang="'+lang+'"><meta charset=utf-8><link rel="stylesheet" href="'+asset('programView.css')+'"><link rel="stylesheet" href="'+asset('programTypeEditor.css')+'"><style>body{margin:0}</style><main></main>'+scripts+'<script>('+exercise.toString()+')()</script>');
+    for(const lang of ['en','zh'])await fs.writeFile(path.join(directory,lang+'.html'),'<!doctype html><html lang="'+lang+'"><meta charset=utf-8><link rel="stylesheet" href="'+asset('flowRouteColors.css')+'"><link rel="stylesheet" href="'+asset('programView.css')+'"><link rel="stylesheet" href="'+asset('programTypeEditor.css')+'"><style>body{margin:0}</style><main></main>'+scripts+'<script>('+exercise.toString()+')()</script>');
     const widths=[380,960,1800];
     const frames=['en','zh'].flatMap(lang=>widths.map(w=>'<iframe src="'+lang+'.html" width="'+w+'" height="900"></iframe>')).join('');
     const page=path.join(directory,'index.html');

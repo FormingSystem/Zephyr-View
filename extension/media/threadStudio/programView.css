@@ -65,6 +65,8 @@
 .vp-edge {cursor:pointer;}
 .vp-wire{pointer-events:none;fill:none;stroke:var(--tint);stroke-width:1.6;}
 .vp-edge.vp-control .vp-wire{stroke-dasharray:4 3;opacity:.64;}
+.vp-edge[data-flow-route]{--tint:var(--flow-route-color);}
+.vp-edge.vp-control[data-flow-route] .vp-wire{stroke-dasharray:none;opacity:1;}
 .vp-edge.neighbor .vp-wire{stroke-width:2;opacity:1;}
 .vp-editor .vp-trace-source{display:block;margin-top:.3em;color:var(--ink);overflow-wrap:anywhere;}
 .vp-edge:hover .vp-wire,.vp-edge.active .vp-wire{stroke-width:3;}
