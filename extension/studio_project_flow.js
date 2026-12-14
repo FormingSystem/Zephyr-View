@@ -5,16 +5,17 @@ const {createHash}=require('node:crypto');
 const {inspect_buffer}=require('./liveSourceGraph');
 const {contains_uri,source_pattern,source_suffixes,supports_source}=require('./sourceDocument');
 const {studio_index_cache}=require('./studio_index_cache');
+const {StudioIndexWorker}=require('./studio_index_worker');
 const {interrupt_config,bind_interrupts}=require('./studio_interrupts');
 const {function_flow}=require('./source_control_flow');
 const {image_macros,source_macros}=require('./studio_build_macros');
 const {compiler_branches}=require('./compilerBranchEvidence');
 const {check_translation_unit,checked_graph}=require('./compilerSyntax');
-const {index_object_file,link_project_objects,object_schema}=require('./source_object_index');
+const {link_project_objects,object_schema}=require('./source_object_index');
 const {studio_object_rename}=require('./studio_object_rename');
 const {StudioObjectHighlights,object_range}=require('./studio_object_highlights');
 const {linked_archive_symbols,attach_linked_archives}=require('./studio_linked_libraries');
-const {database_entries,resolve_uri,uri_key,object_output,direct_includes,include_roots,search_candidates,build_defines}=require('./sourceHeaderDiscovery');
+const {database_entries,resolve_uri,uri_key,object_output,include_roots,search_candidates,build_defines}=require('./sourceHeaderDiscovery');
 
 const translation_unit=/\.(c|cc|cpp|cxx)$/i;
 const macro_header=/\.(h|hh|hpp|hxx|inl|ipp|tcc|tpp|inc|def)$/i;
@@ -407,19 +408,21 @@ class studio_project_flow {
   }
 
   async index_file(uri,doc,previous,counts,fresh) {
+    const revision=this.serial,current=()=>!this.disposed && revision===this.serial && this.api.workspace.isTrusted;
     if (!await this.sources.catalog.authorized(uri)) return;
     const text=doc?doc.getText():Buffer.from(await this.api.workspace.fs.readFile(uri)).toString('utf8');
     const saved=!doc?.isDirty,digest=fingerprint(text);
     let graph=fresh?undefined:previous?.digest===digest?previous.graph:await this.disk.read(uri,digest);
     let stored=!!graph && (previous?.digest!==digest || previous.stored);
-    if (graph) counts.reused++;
-    else {
-      counts.parsed++;
-      graph=inspect_buffer(uri.path,text,{unlimited:true}).graph;
+    if (!current()) return;
+    if (graph) counts.reused++;else counts.parsed++;
+    if (graph?.object_index?.schema!==object_schema) {
+      this.indexer ??=new StudioIndexWorker();
+      graph=await this.indexer.index({path:uri.path,text,graph},current);
+      if (!current()) return;
       if (!graph) return previous && {...previous,stale:true};
-      graph.includes=direct_includes(text);
+      stored=false;
     }
-    if (graph.object_index?.schema!==object_schema) {graph.object_index=index_object_file(text,graph,uri.path);stored=false;}
     if (saved && !stored) stored=await this.disk.write(uri,digest,graph);
     return {uri,path:this.api.workspace.asRelativePath(uri,false),digest,graph,stored,object_index:graph.object_index};
   }
@@ -638,6 +641,7 @@ class studio_project_flow {
   }
 
   dispose() {
+    this.indexer?.dispose();
     this.highlights?.dispose();
     this.disposed=true;this.indexed_model=undefined;++this.serial;clearTimeout(this.timer);
     this.rename.cancel();this.object_context=undefined;this.by_object?.clear();this.file_by_uri?.clear();
