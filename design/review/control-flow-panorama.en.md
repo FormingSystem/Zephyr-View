@@ -2,7 +2,9 @@
 
 [简体中文](control-flow-panorama.md) | **English**
 
-The application panorama shows the selected function's control flow on the left and function calls, tasks and objects on the right. Opening a project focuses on the application function at the source cursor or the application entry. Click a function or a call site with a unique definition on the right to read its control flow on the left. Each area has a heading and arrows for its own relationships. Hide the right side to use the full canvas for the flowchart.
+The application panorama shows the call tree on the left and the current function’s control flow on the right. In a narrow pane, the tree sits above the flowchart. Drag the divider or focus it and use the arrow keys to resize the panes. Double-click to restore the default proportions. Hide the tree to use the entire canvas for the flowchart.
+
+Opening a project focuses on the application function at the source cursor or the application entry. Selecting a call site in the current function highlights its statement in the flowchart. Selecting that statement highlights the corresponding call site in the tree. Click a function node to open its implementation, or select a call site with a unique definition and choose **Enter callee**.
 
 ## First-screen acceptance for hello_world
 
@@ -34,7 +36,7 @@ Each of the four calls has its own source location and navigation. The decision 
 | goto / labels / continue / return | Show the transfer and direction. A goto reaches its named label in the same function. A continue reaches its enclosing loop continuation. A return reaches the function exit. Mark statements disconnected from the entry as unreachable with text and subdued styling. |
 | Preprocessor conditions and macros | Identify build-time alternatives and preserve source spelling. When reliable parsing is unavailable, show the reason and keep source and application relationships accessible. |
 
-Read the main path downwards, with branch labels near their respective outlets and return edges in the side gutter. Hover reveals source locations. Selection exposes neighbors and navigation. Reuse pan, zoom, context menus and history. Application relationships retain cross-file calls, objects and concurrency. Both function-flow entry points use the same static graph.
+Read the main path downwards, with branch labels near their respective outlets and return edges in the side gutter. Hover reveals source locations. Selection exposes neighbors and navigation. Each diagram has independent pan and zoom controls. Both share context menus and navigation history. Application relationships retain cross-file calls, objects and concurrency. Both function-flow entry points use the same static graph.
 
 ## Implementation and verification order
 

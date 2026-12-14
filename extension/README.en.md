@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-Select **Zephyr View** in the VS Code Activity Bar to configure the application, then open **Programming Studio**. Use **Call graph** to inspect callers and callees. Use **Concurrency** to select a queue, semaphore or mutex. Select a call site’s line number to open the source in the native editor on the right. To create a visual program, choose **New program design…**.
+Select **Zephyr View** in the VS Code Activity Bar. If you already have a build target, select **Programming Studio** in the sidebar. For a new application, select **Open Build** to configure it. Use **Call graph** to inspect callers and callees. Use **Concurrency** to select a queue, semaphore or mutex. Select a call site’s line number to open the source in the native editor on the right. To create a visual program, choose **New program design…**.
 
 When the debugger pauses, open **Call stack** in the toolbar. Select a thread and a frame to locate its source line for this run. **UML design diagrams** generates function activity and application communication diagrams with source navigation and PlantUML export. **UML classes** shows value members, pointer associations, inheritance and header declarations. **UML modeling…** also offers 14 templates and a UMLet canvas. [Studio guide and 1080p walkthrough](guides/visual-program.en.md)
 
@@ -14,7 +14,7 @@ Download the `.vsix` file under **Assets** on the GitHub release page. In the VS
 
 Local paths in the workbench and debug sidebar use `/`, as in `samples/hello_world`. On Windows, the path entry fields also accept `\` when pasting from File Explorer.
 
-Select **Zephyr View** in the Activity Bar to open the **Build** form. Choose the application, board, build method and toolchain there. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. These pages share one editor tab. While editing source, use the sidebar to configure, build or debug. Select the target in the status bar to return to Build.
+Select **Zephyr View** in the Activity Bar. The sidebar reads the current project and target while keeping your editor in place. Select **Open Build** to detect the build environment and choose the application, board, build method and toolchain. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. These pages share one editor tab. While editing source, use the sidebar to configure, build or debug. Select the target in the status bar to return to Build.
 
 In **Programming Studio → Concurrency → Open full concurrency report**, choose a concurrency component and how to create its threads. Select a node to inspect the generated C. Use **Source analysis** on an existing application and **Paused stack** to inspect variables at a breakpoint. [Follow a value between two threads](guides/threads.en.md)
 

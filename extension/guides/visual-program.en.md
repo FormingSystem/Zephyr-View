@@ -2,7 +2,7 @@
 
 [简体中文](visual-program.md) | **English**
 
-Select **Zephyr View** in the Activity Bar, choose an application in **Build**, and open **Programming Studio** in the top bar. The studio opens the project panorama beside the source editor. For the offline exercise below, choose **New program design…** and create a blank design, then choose **Play firmware example** in that document to load the bundled graph and QEMU recording.
+Select **Zephyr View** in the Activity Bar. If you already have a build target, select **Programming Studio** in the sidebar. To choose an application first, select **Open Build**. The studio opens the project panorama beside the source editor. For the offline exercise below, choose **New program design…** and create a blank design, then choose **Play firmware example** in that document to load the bundled graph and QEMU recording.
 
 ![Select program nodes and replay values captured from firmware](media/visual-program.gif)
 
@@ -54,11 +54,13 @@ Select a function or statement in the project panorama and click **Open UML acti
 
 Choose **Save as PlantUML…** to create an editable design. The studio follows subsequent source edits while the saved file retains your manual changes. Open that file in the current workspace and use **Return to function activity** or **Return to application communication** above the first line to revisit the latest analysis. A saved activity identifies its original function by source file, name and signature.
 
-Programming Studio opens on **Project panorama → Application design**. Choose **Analyze application** in the top toolbar to read the current target's compilation database, sources and includes again. The call graph, object trace and concurrency views update from the same analysis. Further source edits update the index incrementally. When there is no matching compilation database, the status explains that the scope is inferred from the application directory.
+Programming Studio opens on **Project panorama → Application design**. During initial indexing, the status at the top shows the current stage and the number of files processed. Select **Analyze application** to reread the target’s compilation database, sources and includes and follow the same progress display. Studio parses C/C++ in the background and updates the index incrementally as you edit. If no compilation database matches, the status explains that Studio infers the scope from the application directory. The call graph, object trace and concurrency views share the index. Studio draws the **Object trace** and **Concurrency** diagrams when you open their tabs.
 
 To see inactive code in the editor, select the application, board and build directory in a trusted workspace, then run **Configure**. Zephyr View connects the selected image’s `compile_commands.json` to Microsoft C/C++ or clangd when installed. Each source file gets its own macros, include paths and forced headers from its compile command. Switching to another configured build updates the inactive regions. Clearing the build configuration detaches the editor from the old build. If clangd could still discover another Zephyr database in a default location, Studio suspends that lookup until you select a valid build or remove the old database. With both language extensions installed, Studio uses Microsoft IntelliSense by default. Set `C_Cpp.intelliSenseEngine` to `disabled` in the VS Code workspace settings to use clangd, or restore `default` to switch back. An explicitly configured compilation database or C/C++ configuration provider takes precedence.
 
-Open **Project panorama → Application design**. The default canvas, **Control flow and relationships**, focuses on the current function or the application entry. Follow the true and false arms of `if (value)` to their statements and common successor. Loops show their bodies and return paths, including an empty `while (1);`. A dashed `goto` edge leads to the named label in the same function. Statements unreachable from the entry are marked on the canvas.
+In **Control flow and relationships**, the **Function call relationships** tree appears on the left and **Function flow** on the right. The flowchart focuses on the current function or the application entry. In a narrow pane, the tree sits above the flowchart. Drag the divider to resize the panes, or press Tab to focus it and use the arrow keys. Double-click the divider to restore the default proportions. Pan and zoom each diagram independently.
+
+Follow the true and false arms of `if (value)` to their statements and common successor. Loops show their bodies and return paths, including an empty `while (1);`. A dashed `goto` edge leads to the named label in the same function. Statements unreachable from the entry are marked on the canvas.
 
 Follow one color from a decision through the statements on that branch. The connecting lines, bends and arrowheads share its color. At a join, the outgoing line returns to the color of the enclosing path. The Yes and No labels and the loop arrows show which way to follow.
 
@@ -72,7 +74,9 @@ Use **Fill editor pane** to enlarge the canvas while reading the source alongsid
 
 Click ▸ on a call to open its callee at that occurrence, including functions defined in other files. Two occurrences of the same function expand independently. Click ▾ on a condition or loop to fold its block, or click the statement count to restore it. A recursive call has a ↩ button leading to its existing entry. Select a library call to see its archive in the details.
 
-Choose **Hide call relationships** to give the flow the entire canvas. **Show call relationships** brings back callers, callees, threads and objects. Click a function on the right to read its flow on the left. Double-click a statement or label to open its source. “No explicit else” and “No default” describe the branches present in the source. Runtime coverage requires a trace or coverage data. The picture shows two distinct `printf` occurrences, one printing the board name and the other a variable. Select either to inspect its arguments, source location and linked library.
+Select a call site in the current function’s call tree to highlight its statement in the flowchart. Select the statement to highlight the matching call site in the tree. In the example below, one `printf` prints the board name and the other prints a variable. Select each to inspect its arguments, source location and linked library. To open an implementation, click a function node in the tree, or select a call site with a unique definition and choose **Enter callee** in the details.
+
+Choose **Hide call relationships** to give the flowchart the entire canvas. **Show call relationships** restores the tree. Double-click a statement or label to open its source. “No explicit else” and “No default” describe the branches present in the source. Runtime coverage requires a trace or coverage data.
 
 ![Two printf calls in the application design, with the second selected beside line 14 in the editor](media/studio-application-design.png)
 

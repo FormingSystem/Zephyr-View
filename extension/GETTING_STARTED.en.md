@@ -4,9 +4,9 @@
 
 Start with a supported board and build one working image. Then add a module, change a configuration option or bring in your own hardware. Examples and animations ship with the extension. In an open project, choose **User guide** in the sidebar to return here.
 
-Select **Zephyr View** in the Activity Bar to open the **Build** form. Choose the application, board, build method and toolchain there. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. These pages share one editor tab. In an empty window, select **Open folder…** in the sidebar.
+Select **Zephyr View** in the Activity Bar. The sidebar reads the current project and target while keeping your editor in place. Select **Open Build** to detect the build environment and choose the application, board, build method and toolchain. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. These pages share one editor tab. In an empty window, select **Open folder…** in the sidebar.
 
-![Build form opened directly from the Activity Bar](guides/media/workbench-native-build-zh.png)
+![Build form opened from the sidebar](guides/media/workbench-native-build-zh.png)
 
 ## Make a writable copy
 

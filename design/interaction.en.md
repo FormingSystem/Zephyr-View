@@ -9,13 +9,13 @@
 
 ## Configuration workbench and project sidebar
 
-Select **Zephyr View** in the Activity Bar to open the **Build** form. Choose the application, board, build method and toolchain there. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. The top bar also opens **Programming Studio**. Its navigation buttons wrap when the editor narrows. Use **Open Build** in the sidebar to return from a source file.
+Select **Zephyr View** in the Activity Bar. The sidebar reads the current project and target while keeping your editor in place. Select **Open Build** to detect the build environment and choose the application, board, build method and toolchain. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. The top bar also opens **Programming Studio**. Its navigation buttons wrap when the editor narrows.
 
 The sidebar presents the project selector, target summary and Configure, Build and Debug in that order. When several launch configurations exist, choose one above the action buttons. The choice belongs to its project. Expand Target details to change the build directory or inspect the runner, session and configuration files. Design and analysis opens Programming Studio or UML modeling. Configuration and dependencies opens Project configuration, Kconfig, Devicetree or Modules. The sidebar marks the current page and preserves the editor when revisited. The user guide has a separate button. Refreshing the sidebar preserves the active editor, keyboard focus and expanded sections. The current target in the status bar opens its Build page. Stack frames, variables and breakpoints stay in VS Code’s Run and Debug view.
 
 When the configuration map is in a separate window, the main window can edit source, configure and build. Each window keeps its own page. Drafts belong to the configuration map. Task output and debugging use the native terminal and debugger. [VS Code workbench extension API](https://code.visualstudio.com/api/extension-capabilities/overview#workbench-extensions)
 
-Enter from the Activity Bar and check the application and board in the Build form. Visit Workspace, Project configuration and Modules, then return to Build. Switching away and returning through the Activity Bar should reveal the same workbench tab.
+Open a source file, then select Zephyr View in the Activity Bar. Verify that the source stays in view. Select **Open Build** and check the application and board. Visit Workspace, Project configuration and Modules, then return to Build. Switch back to the source and refresh the target. Check that Build defers detection while hidden and reads the latest target when you return.
 
 ### Build page workflow
 
