@@ -45,6 +45,10 @@
 .project-analysis-meter::-webkit-progress-value {background:var(--vscode-progressBar-background,var(--diagram-accent));}
 .project-analysis-meter:indeterminate {appearance:auto;}
 .analysis-status {font-variant-numeric:tabular-nums;}
+.project-feedback:has(>.analysis-status:empty + [hidden]) {display:none;}
+.analysis-status:not(:empty) + .project-language-hint::before {content:" · ";}
+.project-language-hint button {background:transparent;border:0;padding:0;color:var(--vscode-textLink-foreground,LinkText);cursor:pointer;}
+.project-language-hint button:hover {text-decoration:underline;}
 .project-feedback {overflow-wrap:anywhere;}
 .project-picker .project-feedback {margin:.2rem 0;color:var(--vscode-errorForeground);}
 .project-views {padding:.2rem .7rem;border-bottom:1px solid var(--vscode-panel-border);flex-wrap:wrap;}

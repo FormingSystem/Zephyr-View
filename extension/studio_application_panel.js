@@ -16,6 +16,7 @@ const {supports_source}=require('./sourceDocument');
 const {isApplication}=require('./applicationCatalog');
 const {uri_key}=require('./sourceHeaderDiscovery');
 const {export_source_uml,origin_function}=require('./studioSourceUml');
+const {has_cpp_service,cpp_id,clangd_id}=require('./studio_language_service');
 
 function configured_application(api,folder,target,context) {
   const key=folder.uri.toString(),selection=target.selection;
@@ -92,12 +93,27 @@ class studio_application_panel {
       frame=>this.objectRuntime.stopped(frame));
     const targetChanged=this.pause && target.onDidRefreshTarget?.(()=>this.pause.refresh(true));
     const messages=panel.webview.onDidReceiveMessage(message=>this.handle(message).catch(error=>send({notice:error.message})));
-    const visible=panel.onDidChangeViewState(()=>{if (panel.visible) {this.debug?.refresh();this.pause?.refresh(true);}});
+    const extensions=api.extensions?.onDidChange(()=>this.update_language_service());
+    const settings=api.workspace.onDidChangeConfiguration(event=>{
+      if (event.affectsConfiguration('C_Cpp.intelliSenseEngine',folder.uri)) this.update_language_service();
+    });
+    const visible=panel.onDidChangeViewState(()=>{
+      if (panel.visible) {this.update_language_service();this.debug?.refresh();this.pause?.refresh(true);}
+    });
     panel.onDidDispose(()=>{
       this.disposed=true;messages.dispose();visible.dispose();targetChanged?.dispose();
+      extensions?.dispose();settings.dispose();
       this.flow.dispose();this.debug?.dispose();this.pause?.dispose();this.syntax?.dispose();closed();
     });
     panel.webview.html=panel_html(api,panel.webview,root);
+  }
+
+  update_language_service(initial=false) {
+    if (!this.ready || !this.panel.visible || this.disposed) return;
+    const available=has_cpp_service(this.api,this.folder.uri);
+    if (!initial && available===this.serviceAvailable) return;
+    this.serviceAvailable=available;
+    return this.panel.webview.postMessage({type:'projectLanguageService',available});
   }
 
   async selected_image() {
@@ -126,6 +142,7 @@ class studio_application_panel {
       await this.panel.webview.postMessage({type:'openProjectStudio',application:this.panel.title,
         uri:this.application.toString(),trusted:this.api.workspace.isTrusted});
       this.ready=true;
+      await this.update_language_service(true);
       if (this.requested_uml) await this.open_source_uml(this.requested_uml.kind,this.requested_uml.origin);
       if (this.track_location) await this.track(this.track_location);
       this.debug?.refresh();this.pause?.refresh(true);return;
@@ -146,6 +163,9 @@ class studio_application_panel {
     if (action==='projectFlow' && (op==='reveal' || op==='definition')) return this.flow.reveal(message);
     if (action==='debug' && this.api.workspace.isTrusted) return this.debug?.handle(message);
     if (action!=='projectStudio') return;
+    if (op==='findCppTools' || op==='findClangd') {
+      return this.api.commands.executeCommand('workbench.extensions.search','@id:'+(op==='findCppTools'?cpp_id:clangd_id));
+    }
     if (op==='exportSourceUml') {
       if (this.exporting_uml) return;
       this.exporting_uml=true;
@@ -215,4 +235,4 @@ class studio_application_panel {
   }
 }
 
-module.exports={selected_application,studio_application_panel};
+module.exports={configured_application,selected_application,studio_application_panel};

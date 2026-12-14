@@ -17,16 +17,32 @@ function exercise(graph) {
   const analyze=q('.project-analyze'),analysis=q('.analysis-status');
   check(analyze.checkVisibility() && !analyze.disabled && analyze.textContent==='Analyze application','visible application analysis button');
   const meter=q('.project-analysis-meter');
+  const hint=q('.project-language-hint');
+  check(!hint.checkVisibility() && !analysis.parentElement.checkVisibility(),'no blank feedback row on startup');
+  receive({type:'projectLanguageService',available:false});
+  check(hint.checkVisibility() && hint.textContent.includes('F12'),'missing language service explains editor navigation');
+  receive({type:'openProjectStudio',application:'logger',trusted:false});
+  check(!hint.checkVisibility(),'avoid suggesting extensions in a restricted workspace');
+  receive({type:'openProjectStudio',application:'logger',trusted:true});
+  check(hint.checkVisibility(),'trust restores the current service state');
+  for (const [name,op] of [['Microsoft C/C++','findCppTools'],['clangd','findClangd']]) {
+    const link=hint.querySelector('[aria-label="Search Extensions for '+name+'"]');
+    link.click();
+    check(last().action==='projectStudio' && last().op===op,'search for '+name);
+  }
   const stage=(stage,counts={},revision=1)=>receive({type:'projectAnalysisProgress',revision,stage,...counts});
   stage('discover');
   check(analyze.disabled && meter.checkVisibility() && meter.position===-1 && analysis.textContent.includes('build settings'),'startup progress while discovering sources');
   stage('sources',{completed:3,total:12,scanned:3,reused:2});
+  check(hint.checkVisibility() && !meter.getAttribute('aria-label').includes('F12'),'progress and language service have separate content');
+  check(document.documentElement.scrollWidth<=innerWidth,'editor guidance wraps on narrow screens');
   check(meter.position===.25 && analysis.textContent.includes('3 / 12') && analysis.textContent.includes('Reused 2'),'report actual source count and cache hits');
   stage('headers',{scanned:19});
   check(meter.position===-1 && analysis.textContent.includes('19'),'headers have no invented total');
   stage('link',{scanned:24},2);stage('discover',{},1);
   check(analysis.textContent.includes('Linking'),'stale progress cannot replace the current stage');
   receive({type:'projectFlow',status:'error'});
+  check(hint.checkVisibility(),'project refresh preserves the editor hint');
   check(!analyze.disabled && !meter.checkVisibility(),'automatic error clears the meter and allows retry');
   tab('Concurrency').click();analyze.click();analyze.click();
   stage('sources',{completed:0,total:5,scanned:0},3);
@@ -36,6 +52,8 @@ function exercise(graph) {
   receive({type:'projectAnalysisState',status:'error'});
   check(!analyze.disabled && analysis.textContent.includes('retry'),'failed analysis can be retried inline');
   analyze.click();receive({type:'projectAnalysisState',status:'ready',scanned:24,parsed:24,applicationFiles:3});
+  receive({type:'projectLanguageService',available:true});
+  check(!hint.checkVisibility() && analysis.checkVisibility(),'enabling a service keeps the analysis result');
   check(!analyze.disabled && analysis.textContent.includes('Application files 3') && analysis.textContent.includes('Parsed 24'),'report the shared analysis result');
   check(!q('.project-file-pane').checkVisibility() && !q('textarea') && !q('[data-command="export"]'),'open the project flow');
   const uri='file:///project/src/main.c',file={uri,current:4,version:4,graph,name:'main.c',displayPath:'src/main.c'};

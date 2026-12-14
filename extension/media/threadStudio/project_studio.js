@@ -100,7 +100,17 @@
   analyze.disabled=true;
   const header=el('header','project-bar',el('div','project-title-row',title,separate),analyze,designTools,debug.root,debug.panels);
   header.id='commands';
-  const analysis_status=el('p','project-feedback analysis-status');analysis_status.setAttribute('role','status');
+  const analysis_status=el('span','analysis-status');analysis_status.setAttribute('role','status');
+  const extension_link=(name,op)=>label(button(name,()=>studio_action(op)),
+    t('在扩展中搜索 '+name,'Search Extensions for '+name));
+  const service_hint=el('span','project-language-hint',
+    t('要在编辑器中完整解析宏并按语义跳转到定义（F12），请启用 ',
+      'For full macro analysis and semantic navigation (F12) in the editor, enable '),
+    extension_link('Microsoft C/C++','findCppTools'),t(' 的 IntelliSense 或 ',' IntelliSense or '),
+    extension_link('clangd','findClangd'),t('。','.'));
+  service_hint.hidden=true;service_hint.setAttribute('role','status');
+  let serviceAvailable;
+  const feedback=el('p','project-feedback',analysis_status,service_hint);
   const meter=el('progress','project-analysis-meter');
   meter.hidden=true;
   let analyzing=false,indexing=false,progressRevision=0;
@@ -130,6 +140,7 @@
   }
   function trust(value) {
     debug.trust(value);analyze.disabled=!value || analyzing || indexing;
+    service_hint.hidden=!value || serviceAvailable!==false;
     analyze.title=value?t('重新解析当前应用目标并更新所有分析视图','Reanalyze the active application target and update all analysis views'):
       t('请先信任工作区','Trust this workspace to analyze its sources');
   }
@@ -273,7 +284,7 @@
     onExportClassDiagram:()=>source('exportClassDiagram',root_fields())});
   let file,cursor,serial=0,started=false,scope;
   const root=document.getElementById('project-studio');
-  root.replaceChildren(header,meter,analysis_status,picker.root,current_file,tabs,notice,definitions,overview.root,trace.root,concurrency.root,file_pane);
+  root.replaceChildren(header,meter,feedback,picker.root,current_file,tabs,notice,definitions,overview.root,trace.root,concurrency.root,file_pane);
   select(host.getState()?.scope || 'project');set_file({});
 
   function render_level() {
@@ -475,6 +486,10 @@
       }
       uml.forget_origin();uml.set_kind(message.kind);select('uml');break;
     case 'sourceUmlExportResult': uml.result(message);break;
+    case 'projectLanguageService':
+      serviceAvailable=message.available;
+      service_hint.hidden=!debug.trusted || serviceAvailable!==false;
+      break;
     case 'projectAnalysisProgress': progress(message);break;
     case 'projectAnalysisState': analysis_state(message);break;
     case 'projectFlow':
