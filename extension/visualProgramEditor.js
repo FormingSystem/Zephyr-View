@@ -4,7 +4,8 @@ const vscode = require('vscode');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const {ProgramStudioWindow} = require('./programStudioWindow');
-const {selected_application,studio_application_panel}=require('./studio_application_panel');
+const {configured_application,selected_application,studio_application_panel}=require('./studio_application_panel');
+const {register_studio_definitions}=require('./studio_editor_definitions');
 const {application_origin,origin_at}=require('./studioSourceUml');
 const {contains_uri}=require('./sourceDocument');
 const {ProgramDebugControls, launchBesideStudio} = require('./programDebugControls');
@@ -155,8 +156,16 @@ class VisualProgramEditor {
       }
       const panel=new studio_application_panel(vscode,{folder,application,target:this.target,root:this.root,
         runtime:this.runtime,initial_source:focus,initial_source_explicit:!!uri,new_design:()=>this.new_design(),show_frame:open_debug_frame,
-        closed:()=>this.application_panels.delete(key)});
+        closed:()=>{
+          this.application_panels.delete(key);
+          if (!this.application_panels.size) {
+            this.studioDefinitions?.dispose();
+            this.studioDefinitions=undefined;
+          }
+        }});
       this.application_panels.set(key,panel);
+      this.studioDefinitions ??=register_studio_definitions(vscode,this.application_panels,
+        scope=>configured_application(vscode,scope,this.target,this.context) || scope.uri);
       if (track) await panel.track(track);
       if (sourceUml) await panel.open_source_uml(sourceUml,origin);
       return;
@@ -430,7 +439,8 @@ function errorMessage(error) {
 
 function registerVisualProgram(context, target, runtime) {
   const editor = new VisualProgramEditor(context,target,runtime);
-  context.subscriptions.push(workspace.onDidCloseTextDocument(document=>editor.studioWindow.forget(document.uri)),
+  context.subscriptions.push({dispose:()=>editor.studioDefinitions?.dispose()},
+    workspace.onDidCloseTextDocument(document=>editor.studioWindow.forget(document.uri)),
     window.registerCustomEditorProvider(viewType,editor,{webviewOptions:{retainContextWhenHidden:true}}),
     commands.registerCommand('zephyrWorkbench.visualProgram',()=>editor.open()),
     commands.registerCommand('zephyrWorkbench.openProgrammingStudio',(uri,view)=>editor.openStudio(uri,undefined,

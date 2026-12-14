@@ -88,7 +88,7 @@ async function compiled_sources(api,application,build,catalog,current,fresh) {
 }
 
 /** 将同一批文件的词法证据连接起来。导航句柄仅在当前索引版本内有效。 */
-function* project_links(files,irq_config,is_application=()=>false) {
+function* project_links(files,irq_config,is_application=()=>false,editorCalls) {
   const functions=[],entries=[],objects=[],bindings=[],locations=new Map(),by_name=new Map(),channels=new Map();
   const included=new Map(),object_sources=new Map();
   let omitted=0;
@@ -166,6 +166,14 @@ function* project_links(files,irq_config,is_application=()=>false) {
   for (const fn of functions) for (const call of fn.calls) if (call.lookup) {
     yield;
     call.targets=matches(call.name,fn.uri);
+    // The graph prefers same-file matches. F12 must not hide competing definitions
+    // (including a C++ overload in a different translation unit).
+    if (editorCalls && call.targets.length && !call.shadowed && !call.callback &&
+        call.targets.length===by_name.get(call.name).length && build_members.has(fn.uri)) {
+      const key=files_by_uri.get(fn.uri);
+      if (!editorCalls.has(key)) editorCalls.set(key,[]);
+      editorCalls.get(key).push(call);
+    }
     if (call.callback) {
       const uri=files_by_uri.get(fn.uri),visible=visible_files(uri);
       const has_object=name=>[...(object_sources.get(name) || [])].some(source=>source===uri || visible.has(source));
@@ -422,14 +430,15 @@ class studio_project_flow {
       const {files,...counts}=result;
       report('link',{scanned:files.length,...counts});
       await yield_host();
+      const editorCalls=catalog.mode==='database'?new Map():undefined;
       const linked=await link_in_background(current,files,catalog.irq_config,
-        uri=>contains_uri(this.application,uri) || catalog.application_sources.has(uri_key(uri)));
+        uri=>contains_uri(this.application,uri) || catalog.application_sources.has(uri_key(uri)),editorCalls);
       if (!linked || !current()) return;
       this.catalog=catalog;this.dirty.clear();
       const {locations,...view}=linked;
       attach_linked_archives(view.functions,catalog.linkedArchives,view.files);
       this.previous={revision:this.revision,locations:this.locations};
-      this.locations=locations;this.revision=revision;
+      this.locations=locations;this.editorCalls=editorCalls;this.revision=revision;
       this.compilerEvidence=new Map();
       this.syntaxChecks=new Map();
       this.flowGraphs=new WeakMap();
@@ -593,6 +602,14 @@ class studio_project_flow {
     if (result.ok && op==='renameApply') await this.refresh(this.include_dependencies);
   }
 
+  async indexed_text(file) {
+    if (!file?.inBuild || file.stale || !await this.sources.catalog.authorized(file.uri)) return;
+    const workspace=this.api.workspace,key=uri_key(file.uri);
+    const doc=workspace.textDocuments.find(doc=>!doc.isClosed && uri_key(doc.uri)===key);
+    const text=doc?doc.getText():Buffer.from(await workspace.fs.readFile(file.uri)).toString('utf8');
+    if (fingerprint(text)===file.digest) return text;
+  }
+
   async read_control_flow(loc) {
     if (!await this.sources.catalog.authorized(loc.file.uri)) return {};
     const doc=await this.api.workspace.openTextDocument(loc.file.uri);
@@ -702,7 +719,7 @@ class studio_project_flow {
   dispose() {
     this.indexer?.dispose();
     this.highlights?.dispose();
-    this.disposed=true;this.indexed_model=undefined;++this.serial;clearTimeout(this.timer);
+    this.disposed=true;this.indexed_model=undefined;this.editorCalls=undefined;++this.serial;clearTimeout(this.timer);
     this.rename.cancel();this.object_context=undefined;this.by_object?.clear();this.file_by_uri?.clear();
     this.build_watcher?.dispose();
     this.listeners.splice(0).forEach(item=>item.dispose());this.cache.clear();this.locations?.clear();

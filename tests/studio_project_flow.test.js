@@ -5,6 +5,7 @@ const {test}=require('node:test');
 const path=require('node:path').posix;
 const {inspect_buffer}=require('../extension/liveSourceGraph');
 const {studio_project_flow,build_project_flow}=require('../extension/studio_project_flow');
+const {register_studio_definitions}=require('../extension/studio_editor_definitions');
 const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
 class uri {
@@ -88,6 +89,119 @@ function host_fixture() {
   const flow=new studio_project_flow(api,{application:roots[0],folder:{uri:roots[0]},sources,target:{},send:m=>messages.push(m)});
   return {docs,api,sources,flow,messages,opened};
 }
+
+async function definition_fixture(t,caller,implementation,other='') {
+  const {api,docs,sources,flow}=host_fixture();
+  t.after(()=>flow.dispose());
+  const build=new uri('/work/build'),panels=new Map([['app',{flow}]]);
+  let selected=flow.application,provider;
+  flow.target.buildDir=()=>build;
+  sources.catalog.root_for=()=>true;
+  [docs[0].text,docs[1].text,docs[2].text]=[caller,implementation,other];
+  docs[1].uri=new uri('/work/app/watch_runtime.c');
+  api.workspace.fs={stat:async()=>({type:1,size:200,mtime:1}),readFile:async u=>{
+    if (u.path.endsWith('/CMakeCache.txt')) return Buffer.from('APPLICATION_SOURCE_DIR:PATH=/work/app');
+    if (u.path.endsWith('/compile_commands.json')) return Buffer.from(JSON.stringify(docs.map(doc=>({
+      directory:build.path,file:doc.uri.path,arguments:['cc','-DCURRENT=1','-c',doc.uri.path]
+    }))));
+    throw Error('file not found');
+  }};
+  api.Location=class {constructor(uri,range){Object.assign(this,{uri,range});}};
+  api.Range=class {constructor(line,column,endLine,endColumn){Object.assign(this,{line,column,endLine,endColumn});}};
+  api.languages={registerDefinitionProvider(selector,registered){
+    assert.deepEqual(selector.filter(s=>s.scheme==='vscode-remote').map(s=>s.language),['c','cpp']);
+    provider=registered;
+    return {dispose(){provider=undefined;}};
+  }};
+  const registration=register_studio_definitions(api,panels,()=>selected);
+  t.after(()=>registration.dispose());
+  for (const doc of docs) {
+    doc.getText=range=>range?range.word:doc.text;
+    doc.getWordRangeAtPosition=({line,character},regex)=>{
+      const match=[...doc.text.split('\n')[line].matchAll(new RegExp(regex,'g'))]
+        .find(m=>character>=m.index && character<m.index+m[0].length);
+      if (match) return {start:{character:match.index},word:match[0]};
+    };
+  }
+  await flow.refresh();
+  assert.equal(flow.indexed_model.mode,'database');
+  return {api,docs,flow,sources,panels,select:app=>{selected=app;},
+    find:(line,column,doc=docs[0],token={})=>provider.provideDefinition(doc,{line:line-1,character:column-1},token)};
+}
+
+test('F12 bridges the exact indexed call to the implementation and leaves native services in charge',async t=>{
+  const caller='int main(void) {\n    watch_runtime_run(); // watch_runtime_run\n}';
+  const {find,docs,flow,api,panels,select}=await definition_fixture(t,caller,'void\nwatch_runtime_run(void)\n{}');
+  const result=await find(2,10);
+  assert.deepEqual(result.uri,docs[1].uri);
+  assert.deepEqual({...result.range},{line:1,column:0,endLine:1,endColumn:17});
+  assert.equal(await find(2,32),undefined);
+  assert.equal(await find(1,6),undefined);
+  for (const id of ['ms-vscode.cpptools','llvm-vs-code-extensions.vscode-clangd']) {
+    api.extensions={getExtension:name=>name===id?{}:undefined};
+    api.workspace.getConfiguration=()=>({get:()=> 'default'});
+    assert.equal(await find(2,5),undefined);
+  }
+  api.extensions=undefined;
+  api.workspace.isTrusted=false;
+  assert.equal(await find(2,5),undefined);
+  api.workspace.isTrusted=true;
+  select(new uri('/work/other'));
+  assert.equal(await find(2,5),undefined);
+  select(flow.application);
+  panels.set('second',{flow});
+  assert.equal(await find(2,5),undefined);
+  panels.delete('second');
+  assert.ok(await find(2,5));
+  panels.clear();
+  assert.equal(await find(2,5),undefined);
+});
+
+test('F12 requires known active arms on both sides and skips unknown conditions',async t=>{
+  const caller='int main(void) {\n#if CURRENT\n run();\n#else\n run();\n#endif\n}';
+  const {find,docs,flow}=await definition_fixture(t,caller,'#if CURRENT\nvoid run(void) {}\n#else\nvoid run(void) {}\n#endif');
+  assert.equal((await find(3,3)).range.line,1);
+  assert.equal(await find(5,3),undefined);
+  docs[1].text=docs[1].text.replace('CURRENT','UNKNOWN');
+  await flow.refresh();
+  assert.equal(await find(3,3),undefined);
+});
+
+test('F12 declines overloaded C++, ambiguous targets and calls through function pointers',async t=>{
+  const {find,docs,flow}=await definition_fixture(t,'void main(void) { run(); }','void run(void) {}','void run(void) {}');
+  assert.equal(await find(1,19),undefined);
+  docs[0].uri=new uri('/work/app/main.cpp');
+  docs[0].text='int f(int x) { return x; }\nint main() { return f(2.5); }';
+  docs[1].uri=new uri('/work/app/other.cpp');
+  docs[1].text='int f(double x) { return x; }';
+  await flow.analyze_application();
+  assert.equal(flow.indexed_model.functions.find(fn=>fn.name==='main').calls[0].targets.length,1);
+  assert.equal(await find(2,21),undefined);
+  docs[0].text='void main(void (*run)()) { run(); }';
+  docs[1].text='void launch() { run(); }';
+  await flow.refresh();
+  assert.equal(await find(1,29),undefined);
+  assert.deepEqual((await find(1,18,docs[1])).uri,docs[2].uri);
+});
+
+test('F12 rejects stale source and target text, cancelled requests and pending index changes',async t=>{
+  const {find,docs,flow,sources}=await definition_fixture(t,'void main(void) { run(); }','void run(void) {}');
+  for (const doc of docs.slice(0,2)) {
+    const before=doc.text;
+    doc.text+='\n';
+    assert.equal(await find(1,19),undefined);
+    doc.text=before;
+  }
+  const token={isCancellationRequested:false};
+  sources.catalog.authorized=async()=>false;
+  assert.equal(await find(1,19),undefined);
+  sources.catalog.authorized=async()=>{token.isCancellationRequested=true;return true;};
+  assert.equal(await find(1,19,docs[0],token),undefined);
+  sources.catalog.authorized=async()=>true;
+  assert.ok(await find(1,19));
+  flow.schedule();
+  assert.equal(await find(1,19),undefined);
+});
 
 test('real document text wins over the last index and navigation survives a pending rescan',async t=>{
   const {flow,docs,messages,opened}=host_fixture();t.after(()=>flow.dispose());
