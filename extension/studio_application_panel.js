@@ -20,7 +20,8 @@ const {export_source_uml,origin_function}=require('./studioSourceUml');
 function configured_application(api,folder,target,context) {
   const key=folder.uri.toString(),selection=target.selection;
   const configured=api.workspace.getConfiguration('zephyrWorkbench',folder.uri).get('locations')?.application;
-  const value=context.workspaceState.get('buildSetup.app:'+key) || configured || (selection?.folder===key && selection.app);
+  const value=context.workspaceState.get('buildSetup.app:'+key) || configured ||
+    (selection?.folder===key && selection.app) || target.sidebarApplication?.(folder);
   if (typeof value==='string' && value.trim()) return resolveDirectory(folder.uri,value);
 }
 

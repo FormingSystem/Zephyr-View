@@ -154,6 +154,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     await discovery.apply(context,s);
     if (!current()) return;
     s.setup = await setup.describe(context,s,method(s));
+    if (!current()) return;
     s.lastFailure=await lastBuildFailure(context,s);
     setup.applyLastConfigureResult(s.setup,s.lastFailure);
     if (!current()) return;
@@ -170,12 +171,16 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
   async function refresh() {
     if (!panel || !ready) return;
     const version = ++generation;
-    const current = () => version === generation && Boolean(panel);
+    // Reopening Build requests a fresh target. Explicit sidebar tasks prepare their own target.
+    const current = () => version === generation && panel && (page !== 'build' || panel.visible);
+    if (!current()) return;
     const s = await prepare_target(['build','configuration'].includes(page),current);
-    if (!s) return;
+    if (!s || !current()) return;
     s.files = page==='build' ? await buildFiles(s) : [];
+    if (!current()) return;
     s.flashLoaded = page==='build' && flashScope===studio_scope(s);
     if (s.flashLoaded) s.flash=await flash.describe(s);
+    if (!current()) return;
     if(page==='build' && s.folder)s.buildVariables=await setup.variables(context,s,method(s));
     if(page==='configuration'&&s.folder)s.inputs=await studio.inputs(s,[...openedInputs(s).values()]);
     let symbols, selectedModules, graphProjects;
@@ -190,14 +195,14 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     const moduleRows = moduleBuild ? await modules.rows(context,s,method(s),moduleBuild.modules) : undefined;
     if (moduleBuild?.file) s.files=[Uri.file(moduleBuild.file)];
     const variants=page==='workspace'?await environmentConfig.variants(s):[];
-    if (version !== generation || !panel) return;
-    snapshot = s;
-    services.showSelection(editor,s,method(s));
+    if (!current()) return;
     const show_toolchain = page === 'workspace' || page === 'build';
     const variables = show_toolchain ? environmentRows(s,s.folder ? setup.taskEnvironment(context,s) : s.environment) : [];
     const compilerChoices = page === 'build' && s.folder && vscode.workspace.isTrusted
       ? await environmentConfig.compiler_choices(context,s) : undefined;
-    if (version !== generation || !panel) return;
+    if (!current()) return;
+    snapshot = s;
+    services.showSelection(editor,s,method(s));
     s.compilerChoices = compilerChoices;
     const transfer = page === 'configuration' && configurationWindow.forTarget(panel,studio_scope(s));
     const currentSystem = s.setup.cacheStatus === 'current' ? s.target?.system : undefined;
@@ -661,6 +666,10 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       if (webviewPanel !== panel) return;
       const revealed = webviewPanel.visible && !wasVisible;
       wasVisible = webviewPanel.visible;
+      if (!webviewPanel.visible && page === 'build') {
+        ++generation;
+        return;
+      }
       try {
         if (await activateConfigurationWindow()) {
           if (webviewPanel !== panel) return;
@@ -775,7 +784,7 @@ function registerWorkbench(context, provider) {
       const motion=record ? {name:record.session.name,token:record.token,phase:record.phase,stopping:Boolean(record.stopping)} : undefined;
       return {...model,motion,destination:editors.sidebarDestination(tabs.activeTabGroup?.activeTab?.input)};
     },
-    dispatch:commands,onVisible:() => provider.folder() && open('build')
+    dispatch:commands,onVisible:ide.enter
   });
   context.subscriptions.push(tabs.onDidChangeTabs(()=>sidebar.refresh()),tabs.onDidChangeTabGroups(()=>sidebar.refresh()),
     threadHost.runtime.onDidChange(()=>sidebar.refresh()));

@@ -166,6 +166,29 @@ test('the IDE selector persists only open folders and shares the native target r
   assert.equal((await target.ideTarget(b)).westDefault,true);
 });
 
+test('Studio can open the sidebar build application before opening Build, without overriding a later selection',async t=>{
+  const {selected_application}=require('../extension/studio_application_panel');
+  const {a,b,target,saved}=await setup(t);
+  const app=path.join(a.uri.fsPath,'apps','watch'),other=path.join(a.uri.fsPath,'other');
+  await fs.mkdir(app,{recursive:true});
+  await fs.mkdir(other);
+  const file=path.join(a.uri.fsPath,'build','CMakeCache.txt');
+  const original=await fs.readFile(file,'utf8');
+  await fs.writeFile(file,original.replace('APPLICATION_SOURCE_DIR:PATH='+a.uri.fsPath,'APPLICATION_SOURCE_DIR:PATH='+app));
+  const selected=folder=>selected_application(vscode,folder,target,target.context);
+  const info=await target.ideTarget(a);
+  assert.equal(info.snapshot.setup.app,app);
+  assert.equal((await selected(a))?.fsPath,app);
+  assert.equal(await selected(b),undefined);
+  saved.set('buildSetup.app:'+a.uri.toString(),other);
+  assert.equal((await selected(a))?.fsPath,other);
+  saved.delete('buildSetup.app:'+a.uri.toString());
+  await fs.unlink(path.join(a.uri.fsPath,'build','build.ninja'));
+  await target.refresh();
+  await target.ideTarget(a);
+  assert.equal(await selected(a),undefined);
+});
+
 test('debug entry points report the current missing ELF and preserve single, saved and compound launches',async t=>{
   const {a,b,target}=await setup(t);
   const originalConfig=vscode.workspace.getConfiguration, originalExecute=vscode.commands.executeCommand;

@@ -1,0 +1,128 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const Module = require('node:module');
+const path = require('node:path');
+const {test} = require('node:test');
+
+class Emitter {
+  listeners = new Set();
+  event = listener => {
+    this.listeners.add(listener);
+    return {dispose:() => this.listeners.delete(listener)};
+  };
+  fire = value => Promise.all([...this.listeners].map(listener => listener(value)));
+  dispose() { this.listeners.clear(); }
+}
+
+const idle = () => ({dispose() {}});
+const uri = fsPath => ({fsPath, scheme:'file', toString:() => fsPath});
+const joinPath = (root,...names) => uri(path.join(root.fsPath,...names));
+
+function view() {
+  const input = new Emitter(), visibility = new Emitter(), disposal = new Emitter(), messages = [];
+  return {
+    visible:true, onDidDispose:disposal.event, onDidChangeVisibility:visibility.event, onDidChangeViewState:visibility.event,
+    webview:{onDidReceiveMessage:input.event, asWebviewUri:String, postMessage:async message => messages.push(message)},
+    dispose:disposal.fire, send:input.fire, messages,
+    reveal() { return this.show(true); },
+    show(visible) { this.visible = visible; return visibility.fire({webviewPanel:this}); }
+  };
+}
+
+// Exercise the real workbench registration, sidebar bridge and editor lifecycle.
+// Count environment probes at their boundary without running west or inspecting a host SDK.
+function setup(t) {
+  const folder = {name:'Watch', uri:uri(path.resolve('watch'))}, build = joinPath(folder.uri, 'build');
+  const context = {subscriptions:[], extensionUri:uri(path.resolve(__dirname,'../extension')),
+    extension:{packageJSON:{displayName:'Zephyr View'}}, workspaceState:{get:(_, fallback) => fallback}};
+  const refresh = new Emitter(), sidebar = view(), panels = [], probes = [], selections = [], tasks = [];
+  const state = {app:'watch', sidebar, panels, probes, selections, tasks, refresh:refresh.fire,
+    send:(action,id) => sidebar.send({action,id,folder:folder.uri.toString()})};
+  const provider = {
+    folder:() => folder, detectedFolders:new Set(), onDidChangeTreeData:idle, onDidRefreshTarget:refresh.event,
+    launch_profile:() => ({choices:[]}), showSelection:s => selections.push(s?.setup.app),
+    ideTarget:async () => ({snapshot:{folder,build,setup:{app:state.app},target:{}},app:state.app,rows:[]})
+  };
+  const api = {
+    EventEmitter:Emitter, ConfigurationTarget:{Global:1}, ViewColumn:{Active:1}, StatusBarAlignment:{Left:1},
+    Uri:{joinPath}, env:{language:'en'}, l10n:{t:text=>text},
+    workspace:{isTrusted:true,workspaceFolders:[folder],registerTextDocumentContentProvider:idle,onDidChangeConfiguration:idle,
+      getConfiguration:() => ({inspect:() => ({}),get:() => undefined})},
+    window:{
+      tabGroups:{onDidChangeTabs:idle,onDidChangeTabGroups:idle},showErrorMessage:assert.fail,
+      createStatusBarItem:()=>({show() {},hide() {},dispose() {}}),
+      registerWebviewViewProvider(_,bridge) { state.resolve = () => bridge.resolveWebviewView(sidebar); return idle(); },
+      createWebviewPanel() { const panel = view(); panels.push(panel); return panel; }
+    },
+    commands:{registerCommand:idle},
+    debug:{registerDebugAdapterTrackerFactory:idle,onDidStartDebugSession:idle,onDidTerminateDebugSession:idle,onDidChangeActiveDebugSession:idle},
+    Task:class { constructor(definition) { this.definition = definition; } }, ProcessExecution:class {},
+    TaskRevealKind:{}, TaskPanelKind:{}, tasks:{onDidEndTask:idle,onDidEndTaskProcess:idle,executeTask:task=>tasks.push(task)}
+  };
+  const mocks = {
+    './workspace':{inspectWorkspace:async () => {
+      const app = state.app;
+      probes.push(app);
+      await state.pending;
+      return {folder,build,app,manifest:{projects:[]},tools:{},saved:{},target:{}};
+    },buildFiles:async()=>[]},
+    './workspaceLocations':{createDiscovery:()=>({apply:async()=>{}})},
+    './effectiveManifest':{createManifestResolver:()=>({resolve:async manifest=>manifest})},
+    './environment':{resolve:()=>({}),compiler_choices:async()=>[]},
+    './buildSetup':{
+      taskEnvironment:()=>({}),applyLastConfigureResult() {},variables:async()=>[],
+      describe:async (_,s)=>({app:s.app,readiness:{configure:[],build:[]},canBuild:true,
+        plan:{executable:'cmake',configure:[],build:[]}})
+    },
+    './configurationFiles':{describeFiles:async()=>({})}, './modules':{scope:()=>''}
+  };
+  const loader = Module._load, source = require.resolve('../extension/workbench');
+  try {
+    Module._load = function(name,parent,...rest) {
+      if (name === 'vscode') return api;
+      if (parent.filename === source && mocks[name]) return mocks[name];
+      return loader.call(this,name,parent,...rest);
+    };
+    require(source).registerWorkbench(context,provider);
+  } finally { Module._load = loader; }
+  t.after(()=>context.subscriptions.forEach(subscription=>subscription.dispose()));
+  state.resolve();
+  return state;
+}
+
+test('opening the sidebar leaves the editor alone, and hidden Build only probes for an explicit task', async t => {
+  const host = setup(t);
+  await host.send('ready');
+  assert.equal(host.sidebar.messages.at(-1).snapshot.app,'watch');
+  assert.equal(host.panels.length,0);
+  await host.send('goBuild');
+  assert.equal(host.panels.length,1);
+  const [panel] = host.panels;
+  await panel.send({action:'ready'});
+  assert.deepEqual(host.probes,['watch']);
+  assert.equal(panel.messages.at(-1).app,'watch');
+  await panel.show(false);
+  await panel.send({action:'build',version:panel.messages.at(-1).version});
+  assert.equal(host.tasks.length,0);
+  host.app = 'new';
+  await host.refresh();
+  await host.refresh();
+  assert.deepEqual(host.probes,['watch']);
+  await host.send('build');
+  assert.deepEqual(host.probes,['watch','new']);
+  assert.equal(host.tasks[0].definition.action,'build');
+  assert.deepEqual(host.selections,['watch']);
+  await panel.show(true);
+  assert.deepEqual(host.selections,['watch','new']);
+  assert.equal(panel.messages.at(-1).app,'new');
+  let release;
+  host.pending = new Promise(resolve=>{release=resolve;});
+  host.app = 'stale';
+  const pending = host.refresh();
+  await panel.show(false);
+  release();
+  await pending;
+  assert.deepEqual(host.selections,['watch','new']);
+  assert.equal(panel.messages.at(-1).app,'new');
+});

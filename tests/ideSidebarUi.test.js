@@ -39,6 +39,9 @@ function exercise() {
     clear.click();
     check(messages.at(-1).action==='clearConfiguration' && messages.at(-1).id==='alpha:target','reset uses displayed target');
     check(!element('project').hidden && element('empty').hidden, 'active workspace');
+    check(button('goBuild').checkVisibility(), 'the explicit Build page link is visible');
+    button('goBuild').click();
+    check(messages.at(-1).action==='goBuild' && messages.at(-1).folder===project.folder, 'open Build for this workspace');
     deliver({...project,busy:true,debugId:'session-33'});
     check(clear.disabled,'clear unavailable during builds');
     check(button('debug').hidden && !button('stopDebug').hidden && !button('stopDebug').disabled,'stop remains available');

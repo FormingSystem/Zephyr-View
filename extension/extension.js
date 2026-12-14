@@ -224,8 +224,20 @@ class DebugTarget {
 
   ideTarget(folder) {
     const id = folder.uri.toString();
-    if (this.ideTargetCache?.id !== id) this.ideTargetCache = {id, target:this.readIdeTarget(folder)};
+    if (this.ideTargetCache?.id !== id) {
+      const entry = {id};
+      entry.target = this.readIdeTarget(folder).then(data => {
+        // Keep inferred applications scoped to this read. A later selection replaces the cache.
+        if (hasCurrentBuild(data.snapshot)) entry.application = data.snapshot.setup.app;
+        return data;
+      });
+      this.ideTargetCache = entry;
+    }
     return this.ideTargetCache.target;
+  }
+
+  sidebarApplication(folder) {
+    if (this.ideTargetCache?.id === folder.uri.toString()) return this.ideTargetCache.application;
   }
 
   async readIdeTarget(folder) {
