@@ -5,6 +5,7 @@ const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 const {inspect_buffer}=require('../extension/liveSourceGraph');
 const {build_project_flow}=require('../extension/studio_project_flow');
 const {index_object_file}=require('../extension/source_object_index');
+const {function_flow}=require('../extension/source_control_flow');
 function project(name) {
   const uri=path=>({scheme:'file',path,toString:()=>'file://'+path,with:({path})=>uri(path)});
   const path='main.c',text=['K_SEM_DEFINE(first, 0, 1);','K_SEM_DEFINE(second, 0, 1);','int '+name+';',
@@ -12,10 +13,11 @@ function project(name) {
   const graph=inspect_buffer(path,text).graph;
   graph.object_index=index_object_file(text,graph,path);
   const {locations,...model}=build_project_flow([{path,text,uri:uri('/app/main.c'),graph,applicationRoot:true,inBuild:true}]);
-  return {...model,type:'projectFlow',status:'ready',mode:'database',scanned:1,applicationUri:'file:///app'};
+  const control=function_flow(text,locations.get(model.functions[0].id).row);
+  return {model:{...model,type:'projectFlow',status:'ready',mode:'database',scanned:1,applicationUri:'file:///app'},control};
 }
 
-function exercise([initial,updated,renamed]) {
+function exercise([{model:initial},{model:updated},{model:renamed,control}]) {
   const check=(ok,reason)=>{if (!ok) throw Error(reason);};
   const q=s=>document.querySelector(s);
   let error;
@@ -75,6 +77,15 @@ function exercise([initial,updated,renamed]) {
   check(q('.trace-body').checkVisibility() && last('objectFocus').revision===7,'back resolves the object against the newest model');
   window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',altKey:true}));
   check(q('.concurrency-object').checkVisibility(),'forward reopens the concurrency view');
+  tab('Project panorama');
+  const request=last('controlFlow');
+  tab('Call graph');
+  receive({...request,type:'projectControlFlow',graph:control});
+  const requests=messages.filter(m=>m.op==='controlFlow').length;
+  button('.function-modes','Control flow').click();
+  check([...document.querySelectorAll('.flow-step')].some(n=>n.checkVisibility() && n.textContent.includes('count')),
+    'a control-flow response arriving while hidden paints on the first click');
+  check(messages.filter(m=>m.op==='controlFlow').length===requests,'revealing the graph reuses the control-flow response');
 }
 
 test('only active studio panes build secondary graphs and lazy selection tracks source and rename revisions',browser_required,t=>

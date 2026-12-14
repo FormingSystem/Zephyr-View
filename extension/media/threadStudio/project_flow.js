@@ -272,6 +272,7 @@ globalThis.ZephyrProjectFlow=(()=>{
     show_mode() {
       this.modes.hidden=!this.model;this.calls.hidden=!this.model || this.mode!=='calls';
       this.control.root.hidden=!this.model || !this.inline && this.mode!=='flow';
+      if (!this.control.root.hidden && this.control.layout && !this.control.drawn) this.control.paint();
       this.callsTab.setAttribute('aria-pressed',String(!this.calls.hidden));
       this.flowTab.setAttribute('aria-pressed',String(!this.control.root.hidden));
     }

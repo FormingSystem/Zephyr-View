@@ -256,6 +256,7 @@
     relationButton.setAttribute('aria-pressed',String(!inline));
     pathButton.setAttribute('aria-pressed',String(inline));
     overview.present_path(inline?pathHost:undefined);
+    if (!panorama.root.hidden && panorama.layout && !panorama.drawn) panorama.paint();
   }
   function update_levels() {
     const model=panorama.model;
