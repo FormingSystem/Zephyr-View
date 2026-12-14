@@ -11,14 +11,20 @@ const chrome=process.env.ZEPHYR_TEST_CHROME;
 
 // Inspect every node of a small geometry fixture using the same pan/zoom events as the workbench.
 function framePanorama(page) {
-  const port=page.querySelector('.pan-viewport'),scene=port.querySelector('.pan-scene'),svg=scene.querySelector('.pan-wires');
-  const w=Number(svg.getAttribute('width')),h=Number(svg.getAttribute('height'));
-  const scale=Math.min(1,(port.clientWidth-12)/w,(port.clientHeight-12)/h);
-  const matrix=()=>new DOMMatrix(getComputedStyle(scene).transform);
-  const send=options=>port.dispatchEvent(new WheelEvent('wheel',{...options,cancelable:true}));
-  send({ctrlKey:true,deltaY:-Math.log(scale/matrix().a)/.002});
-  const {e,f}=matrix();
-  send({deltaX:e-(port.clientWidth-w*scale)/2,deltaY:f-(port.clientHeight-h*scale)/2});
+  frame(page.querySelector('.pan-flow-port') || page.querySelector('.pan-viewport'));
+  const calls=page.querySelector('.pan-call-port');
+  if (calls?.clientWidth && calls.querySelector('.pan-wires')) frame(calls);
+
+  function frame(port) {
+    const scene=port.querySelector('.pan-scene'),svg=scene.querySelector('.pan-wires');
+    const w=Number(svg.getAttribute('width')),h=Number(svg.getAttribute('height'));
+    const scale=Math.min(1,(port.clientWidth-12)/w,(port.clientHeight-12)/h);
+    const matrix=()=>new DOMMatrix(getComputedStyle(scene).transform);
+    const send=options=>port.dispatchEvent(new WheelEvent('wheel',{...options,cancelable:true}));
+    send({ctrlKey:true,deltaY:-Math.log(scale/matrix().a)/.002});
+    const {e,f}=matrix();
+    send({deltaX:e-(port.clientWidth-w*scale)/2,deltaY:f-(port.clientHeight-h*scale)/2});
+  }
 }
 
 /** Load the shipped scripts in Chromium at both compact and full desktop widths. */

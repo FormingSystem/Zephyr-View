@@ -92,7 +92,7 @@ function exercise({model,graphs}) {
   check(condition.dataset.symbol==='decision' && center(yes)<center(condition) && center(condition)<center(no) &&
     top(yes)===top(no) && top(condition)<top(yes) && top(no)<top(after) && center(after)===center(condition),
     'the decision forks into parallel branches and the continuation returns to its centerline');
-  const hasSections=()=>within(canvas,'.pan-section-heading').map(h=>h.textContent).join('|')==='Function flow|Function call relationships';
+  const hasSections=()=>within(canvas,'.pan-section-heading').map(h=>h.firstChild.textContent).join('|')==='Function flow|Function call relationships';
   check(hasSections() && !canvas.querySelector('[data-kind="function-body"]'),'control flow and the call tree have independent headings and connections');
   check(callTool(first).title.includes('L3:9') && callTool(second).title.includes('L5:9'),'two source positions offered independently');
   const disclose=callTool(first);
@@ -150,7 +150,9 @@ function exercise({model,graphs}) {
     relationship('main') && relationship('leaf') && hasSections() && !canvas.querySelector('.diagram-edge[data-kind="function-body"]'),
     'single click on the project function opens its body with the caller and callee in the same panorama');
   const leafSite=within(canvas,'.pan-node.site').find(n=>title(n)==='leaf');
-  click(leafSite,'right-side leaf call site');reply(leaf);fit();
+  click(leafSite,'leaf call site');
+  check(page.querySelector('.pan-flow-port [data-linked=true]')?.textContent.includes('leaf'),'selecting a call links its own source statement');
+  button('Enter callee · leaf').click();reply(leaf);fit();
   check(page.querySelector('.pan-caption').textContent==='leaf' && entry(leaf).length===1 && relationship('helper'),
     'clicking a resolved call occurrence opens its cross-file implementation while the caller remains visible');
   button('Reading size').click();
@@ -171,6 +173,41 @@ function runStudio(t,input,exercise) {
 test('application studio opens nested per-site function bodies, folds branches, and retains project and native navigation',browser_required,t=>
   runStudio(t,application(),exercise));
 
+test('independent call and flow panes follow the exact occurrence, even on a shared source line',browser_required,t=>
+  runStudio(t,application({'main.c':['int main(int x) {',' printf("a"); printf("b");',' if (x) printf("yes");',' else printf("no");',' return x;','}']}),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Calls',trusted:true});receive(model);
+    const request=messages.findLast(m=>m.op==='controlFlow');
+    receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    const page=document.querySelector('.pan-path'),split=page.querySelector('.pan-split');
+    const call=split.querySelector('.pan-call-port'),flow=split.querySelector('.pan-flow-port');
+    const divider=split.querySelector('[role=separator]');
+    const stacked=split.clientWidth<560;
+    const a=call.getBoundingClientRect(),b=flow.getBoundingClientRect();
+    check(stacked?a.bottom<b.top:a.right<b.left,'outline sits above a narrow flow or to its left');
+    const sites=()=>[...call.querySelectorAll('.pan-node')].filter(n=>n.textContent.includes('printf'));
+    const transform=port=>port.querySelector('.pan-scene').style.transform;
+    const before=transform(flow);
+    call.dispatchEvent(new WheelEvent('wheel',{deltaY:15,cancelable:true}));
+    check(transform(flow)===before,'panning calls preserves the control flow');
+    framePanorama(page);
+    check(sites().length===4,'four independent call sites');
+    sites()[1].click();
+    const selected=flow.querySelector('[data-linked=true]');
+    check(selected?.textContent.includes('"b"') && flow.querySelectorAll('[data-linked]').length===1,'second call picks the second statement');
+    check(getComputedStyle(selected,'::before').backgroundColor!==getComputedStyle(flow.querySelector('[data-symbol=io]'),'::before').backgroundColor,'highlight reaches the IO symbol fill');
+    framePanorama(page);
+    [...flow.querySelectorAll('.flow-step')].find(node=>node.textContent.includes('"no"')).click();
+    check(sites()[3].dataset.linked==='true' && call.querySelectorAll('[data-linked]').length===1,'else statement links only the fourth call');
+    const extent=()=>stacked?call.clientHeight:call.clientWidth;
+    const w=extent();
+    divider.dispatchEvent(new KeyboardEvent('keydown',{key:stacked?'ArrowDown':'ArrowRight',cancelable:true}));
+    check(extent()>w,'resizing the outline changes its viewport');
+    divider.dispatchEvent(new MouseEvent('dblclick'));
+    check(extent()===w,'double click restores the initial split');
+  }));
+
 test('the flow canvas fills only its editor pane and restores the reading position',browser_required,t=>
   runStudio(t,application(),async ({model,graphs})=>{
     const check=(value,why)=>{if (!value) throw Error(why);};
@@ -186,7 +223,7 @@ test('the flow canvas fills only its editor pane and restores the reading positi
     const search=document.querySelector('.flow-tools input'),header=document.querySelector('.project-bar');
     const chosen=port.querySelector('.flow-step.decision');
     chosen.click();
-    port.dispatchEvent(new WheelEvent('wheel',{deltaY:70,cancelable:true}));
+    page.querySelector('.pan-flow-port').dispatchEvent(new WheelEvent('wheel',{deltaY:70,cancelable:true}));
     const transform=scene.style.transform;
     toggle.click();await settle();
     check(page.getBoundingClientRect().top===0 && bounds().height>before.height+100,'more vertical canvas fits inside the webview');
@@ -417,7 +454,7 @@ test('watch startup keeps the continuing path straight past two early returns in
     receive({...request,type:'projectControlFlow',graph});
     const page=document.querySelector('.pan-path'),canvas=page.querySelector('.standard-flowchart');
     framePanorama(page);
-    check(canvas.querySelector('.pan-node.fn'),'call relationships remain visible next to the chart');
+    check(page.querySelector('.pan-call-port .pan-node.fn'),'call relationships remain visible next to the chart');
     const id=line=>graph.nodes.find(n=>n.line===line && !['start','end'].includes(n.kind)).id;
     const step=line=>canvas.querySelector('.flow-step[data-owner="'+fn.id+'"][data-step="'+id(line)+'"]');
     const guard=step(9),heading=guard.querySelector('strong'),shape=guard.getBoundingClientRect();

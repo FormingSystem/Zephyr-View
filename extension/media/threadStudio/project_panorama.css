@@ -35,6 +35,38 @@
 .pan-tools button,.pan-inspector button,.irq-binding button {background:transparent;color:var(--vscode-textLink-foreground,LinkText);border:1px solid transparent;border-radius:3px;cursor:pointer;padding:.2em .38em;}
 .pan-tools button:hover,.pan-inspector button:hover,.irq-binding button:hover {background:var(--vscode-list-hoverBackground);}
 .pan-viewport {height:clamp(240px,48vh,680px);}
+.pan-split {
+  display:flex;min-width:0;min-height:0;box-sizing:border-box;
+  background:var(--diagram-paper);border:1px solid var(--diagram-border);border-radius:5px;overflow:hidden;
+}
+.pan-split .pan-section {display:flex;flex-direction:column;min-width:0;min-height:0;flex:1;}
+.pan-split .pan-section[hidden],.pan-divider[hidden] {display:none;}
+.pan-split .pan-section:last-child {order:-2;flex:0 0 clamp(252px,var(--call-size),65%);container-type:inline-size;}
+.pan-split .pan-section-heading {
+  position:static;display:flex;align-items:center;justify-content:space-between;gap:4px;
+  flex:none;height:32px;padding:0 10px;pointer-events:auto;white-space:nowrap;
+}
+.pan-section-title {min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.pan-section-short {display:none;}
+@container (max-width: 280px) {
+  .pan-section-heading .pan-section-title {display:none;}
+  .pan-section-heading .pan-section-short {display:inline;}
+}
+.pan-split .pan-section-heading .diagram-camera-tools {gap:1px;font-size:11px;font-weight:400;flex:none;}
+.pan-split .pan-section-heading button {min-width:18px;padding:1px 4px;}
+.pan-split .diagram-canvas {flex:1;min-height:0;border:0;border-radius:0;}
+.pan-divider {order:-1;flex:0 0 7px;cursor:col-resize;touch-action:none;display:grid;place-items:center;}
+.pan-divider::before {content:"";width:1px;height:100%;background:var(--diagram-border);}
+.pan-divider:is(:hover,:focus-visible,:active)::before {background:var(--diagram-accent);width:3px;}
+.pan-split.stacked {flex-direction:column;}
+.pan-split.stacked .pan-section:last-child {flex-basis:clamp(104px,var(--call-size),60%);}
+.pan-split.stacked .pan-divider {cursor:row-resize;}
+.pan-split.stacked .pan-divider::before {height:1px;width:100%;}
+.pan-split.stacked .pan-divider:is(:hover,:focus-visible,:active)::before {height:3px;}
+.pan-call-port .pan-node[data-linked=true] {
+  border-color:var(--diagram-accent);box-shadow:inset 3px 0 var(--diagram-accent);
+  background:color-mix(in srgb,var(--diagram-accent) 12%,var(--diagram-paper));
+}
 .pan-scene {position:absolute;top:0;left:0;}
 .pan-scene .pan-node {position:absolute;display:flex;align-items:center;gap:8px;text-align:start;overflow:hidden;cursor:pointer;padding:0 9px;}
 .pan-tag {flex:none;color:var(--diagram-muted);font:600 .87em var(--vscode-editor-font-family,monospace);}

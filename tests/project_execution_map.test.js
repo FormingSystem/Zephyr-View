@@ -60,14 +60,14 @@ test('one canvas retains if/else, loop and goto edges alongside separate repeate
   const sites=[...data.nodes.values()].filter(n=>n.kind==='site');
   assert.deepEqual(sites.map(n=>[n.row.path,n.row.line,n.target]),[['main.c',3,worker],['main.c',4,worker],['task.c',3,main]]);
   assert.equal(data.edges.filter(e=>e.from===worker && e.to===sites[2].key && e.kind==='call').length,1);
-  // Project cards and hit boxes move together. The local SVG math for curves and text still agrees.
-  const dx=layout.relationBounds.x;
-  assert.ok(layout.positions.get(main).x>=layout.controlBounds.w);
+  assert.equal(layout.flowLayout,cfg);
+  assert.equal(layout.positions.get(main),relations.positions.get(0));
+  assert.ok(!layout.callLayout.positions.has(control.entry) && !layout.flowLayout.positions.has(main));
   for (const p of relations.pairs.values()) {
     const k=JSON.stringify([keyForRelation(p.from),keyForRelation(p.to),p.kind]),mapped=layout.pairs.get(k);
     assert.equal(mapped.d,p.d);assert.doesNotMatch(mapped.d,/[CQ]/);
-    assert.deepEqual(mapped.translate,{x:dx,y:0});
-    assert.deepEqual(mapped.box,{...p.box,x:p.box.x+dx});
+    assert.equal(layout.callLayout.pairs.get(k),mapped);
+    assert.deepEqual(mapped.box,p.box);
     assert.deepEqual(mapped.links.map(e=>e.row),p.links.map(e=>e.row));
     assert.ok(mapped.links.every(link=>data.edges.includes(link)));
   }

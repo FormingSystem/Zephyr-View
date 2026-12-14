@@ -1,11 +1,11 @@
 'use strict';
 
-/** Combine a function's CFG and the current application relationships in one camera space. */
+/** Shared identities and navigation, independent viewports for flow and calls. */
 globalThis.ZephyrProjectExecutionMap=(()=>{
   // Project symbol handles, synthetic call-site keys and numeric CFG handles are independent domains.
   const keyForRelation=id=>'relation:'+JSON.stringify(id);
 
-  // The right-hand outline reads indexed calls before lexical guards are drawn.
+  // The outline reads indexed calls before lexical guards are drawn.
   // Each occurrence points to one definition, including a lone call or self-call.
   function relationships(project) {
     const source=project.semantic || project,groups=new Map(source.groups),nodes=new Map(source.nodes),edges=[];
@@ -50,15 +50,11 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
     return {...edge,from:keyForRelation(edge.from),to:keyForRelation(edge.to)};
   }
 
-  // Leave both original sets of SVG curves intact. Only project groups receive an SVG translation.
-  // Their culling rectangles and cards use canvas coordinates; caption points stay local to the group.
+  // Navigation sees both graphs. Each painter only sees its own local geometry.
   function joined_layout(project,control,links) {
-    const hasControl=control.positions.size>0,hasProject=project.positions.size>0;
-    const offset=hasControl && hasProject?control.w+32:0;
-    const translate={x:offset,y:0},positions=new Map(control.positions),pairs=new Map(control.pairs);
-    const adjacent=new Map(control.adjacent);
+    const adjacent=new Map(control.adjacent),localPositions=new Map(),localPairs=new Map();
     for (const [id,box] of project.positions) {
-      positions.set(keyForRelation(id),{...box,x:box.x+offset});
+      localPositions.set(keyForRelation(id),box);
     }
     for (const [id,peers] of project.adjacent) {
       adjacent.set(keyForRelation(id),peers.map(([peer,dir])=>[keyForRelation(peer),dir]));
@@ -66,12 +62,11 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
     for (const pair of project.pairs.values()) {
       const from=keyForRelation(pair.from),to=keyForRelation(pair.to);
       const key=JSON.stringify([from,to,pair.kind]);
-      pairs.set(key,{...pair,key,from,to,links:pair.links.map(link=>links.get(link)),translate,
-        box:{...pair.box,x:pair.box.x+offset}});
+      localPairs.set(key,{...pair,key,from,to,links:pair.links.map(link=>links.get(link))});
     }
-    return {positions,pairs,adjacent,mergeStems:control.mergeStems,returnBuses:control.returnBuses,w:Math.max(control.w,hasProject?offset+project.w:0),
-      h:Math.max(control.h,project.h),controlBounds:{x:0,y:0,w:control.w,h:control.h},
-      relationBounds:{x:offset,y:0,w:project.w,h:project.h}};
+    return {...control,adjacent,positions:new Map([...control.positions,...localPositions]),
+      pairs:new Map([...control.pairs,...localPairs]),flowLayout:control,
+      callLayout:{positions:localPositions,pairs:localPairs,w:project.w,h:project.h}};
   }
 
   function compose(project,projectLayout,control,controlLayout,{body}={}) {
@@ -91,5 +86,142 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
     };
     return {data,layout:joined_layout(projectLayout,controlLayout,links)};
   }
-  return {compose,keyForRelation,relationships};
+  // Use the indexed occurrence, never the name: printf may appear in both arms.
+  function counterparts(data) {
+    const sites=new Map(),linked=new Map();
+    function add(key,peer) {
+      if (!linked.has(key)) linked.set(key,new Set());
+      linked.get(key).add(peer);
+    }
+    for (const n of data.nodes.values()) {
+      if (n.relationKey!==undefined && ['site','ref','library'].includes(n.kind)) sites.set(n.row.id,n.key);
+    }
+    for (const n of data.nodes.values()) {
+      if (n.relationKey!==undefined) continue;
+      const peers=n.kind==='start'?[keyForRelation(n.row.id)]:(n.row.sites || []).map(site=>sites.get(site.id));
+      for (const peer of peers) if (data.nodes.has(peer)) {add(n.key,peer);add(peer,n.key);}
+    }
+    return linked;
+  }
+
+  function divider(root,t) {
+    const handle=ThreadStudioUI.el('div','pan-divider');
+    handle.tabIndex=0;handle.setAttribute('role','separator');
+    handle.setAttribute('aria-label',t('调整调用关系与流程图的大小','Resize calls and flow'));
+    const sizes={vertical:30,horizontal:36};
+    let drag;
+    function resize(value) {
+      const stacked=root.clientWidth<560,axis=stacked?'horizontal':'vertical';
+      const size=sizes[axis]=Math.min(65,Math.max(18,Math.round(value ?? sizes[axis])));
+      handle.setAttribute('aria-orientation',axis);
+      handle.setAttribute('aria-valuenow',size);
+      root.classList.toggle('stacked',stacked);
+      root.style.setProperty('--call-size',size+'%');
+    }
+    handle.setAttribute('aria-valuemin','18');handle.setAttribute('aria-valuemax','65');
+    handle.addEventListener('pointerdown',event=>{
+      if (event.button!==0) return;
+      drag=event.pointerId;handle.setPointerCapture(drag);event.preventDefault();
+    });
+    handle.addEventListener('pointermove',event=>{
+      if (drag!==event.pointerId) return;
+      const box=root.getBoundingClientRect();
+      resize(100*(root.classList.contains('stacked')?(event.clientY-box.top)/box.height:(event.clientX-box.left)/box.width));
+    });
+    handle.addEventListener('lostpointercapture',()=>{drag=undefined;});
+    handle.addEventListener('dblclick',()=>resize(root.classList.contains('stacked')?36:30));
+    handle.addEventListener('keydown',event=>{
+      const change={ArrowLeft:-4,ArrowRight:4,ArrowUp:-4,ArrowDown:4}[event.key];
+      if (!change) return;
+      event.preventDefault();resize(Number(handle.getAttribute('aria-valuenow'))+change);
+    });
+    new ResizeObserver(()=>resize()).observe(root);
+    resize();
+    return handle;
+  }
+
+  class panes {
+    constructor(view,D) {
+      const {el}=ThreadStudioUI,{t,viewport}=view;
+      this.root=el('div','pan-viewport pan-split');
+      viewport.replaceWith(this.root);
+      viewport.classList.replace('pan-viewport','pan-flow-port');
+      this.scene=el('div','pan-scene');
+      this.viewport=el('div','pan-call-port',this.scene);
+      this.closeTip=D.hover(this.viewport,420);
+      this.camera=D.camera(this.viewport,this.scene,t,()=>this.layout,()=>view.paint(this),()=>[this.position(view.selected) || this.position(this.anchor)]);
+      const pane=(port,title,tools)=>{
+        port.setAttribute('aria-label',title);
+        const label=el('span','pan-section-title',title);
+        label.title=title;
+        const heading=el('h3','pan-section-heading',label);
+        if (tools) heading.append(el('span','pan-section-short',t('调用','Calls')));
+        if (tools) heading.append(tools);
+        return el('section','pan-section',heading,port);
+      };
+      this.flow=pane(viewport,t('函数执行流程','Function flow'));
+      this.calls=pane(this.viewport,t('函数调用关系','Function call relationships'),this.camera.controls);
+      this.handle=divider(this.root,t);
+      this.root.append(this.flow,this.handle,this.calls);
+      const observer=new ResizeObserver(()=>{
+        if (!this.layout || !this.viewport.clientWidth) return;
+        const selected=this.position(view.selected);
+        const anchor=this.position(this.anchor);
+        if (selected) this.reveal(this,[selected]);
+        else if (anchor && view.selected===view.main) this.reveal(this,[{...anchor,w:anchor.w+20}]);
+        this.follow(view,view.selected);
+      });
+      observer.observe(this.viewport);
+      observer.observe(view.viewport);
+    }
+    position(key) {return this.layout?.positions.get(key);}
+    update(view) {
+      this.layout=view.layout?.callLayout;
+      this.calls.hidden=this.handle.hidden=!this.layout;
+      this.linked=this.layout?counterparts(view.data):new Map();
+      this.drawn=undefined;
+      this.closeTip();this.scene.replaceChildren();
+      this.cards=new Map();this.paths=new Map();
+      if (!this.layout) return;
+      this.anchor=keyForRelation(view.functionBody.id);
+      if (this.context!==view.context || this.source!==view.relatedLayout.layout) {
+        this.context=view.context;this.source=view.relatedLayout.layout;
+        const box=this.position(this.anchor);
+        if (box) {
+          const width=this.viewport.clientWidth || 260;
+          const scale=Math.min(1,Math.max(.74,(width-20)/(box.w+20)));
+          Object.assign(this.camera,{x:Math.max(8,(width-(box.w+20)*scale)/2)-box.x*scale,y:10-box.y*scale,scale,fitted:false});
+        }
+      }
+      this.camera.apply();
+    }
+    follow(view,key) {
+      const other=this.linked.get(key);
+      if (!other?.size) return;
+      const port=this.position(key)?view:this;
+      const layout=port===view?view.layout.flowLayout:this.layout;
+      const boxes=[...other].map(id=>layout.positions.get(id)).filter(Boolean);
+      this.reveal(port,boxes);
+    }
+    reveal(port,boxes) {
+      const {camera,viewport}=port;
+      if (!boxes.length || !viewport.clientWidth) return;
+      const visible=box=>{
+        const x=camera.x+box.x*camera.scale,y=camera.y+box.y*camera.scale;
+        return x>=0 && y>=0 && x+box.w*camera.scale<=viewport.clientWidth && y+box.h*camera.scale<=viewport.clientHeight;
+      };
+      if (boxes.some(visible)) return;
+      // Keep the other arm in view when only vertical scrolling is necessary.
+      const delta=(start,length,extent)=>{
+        if (length+24>extent) return (extent-length)/2-start;
+        if (start<12) return 12-start;
+        return Math.min(0,extent-12-start-length);
+      };
+      const {x,y,w,h}=boxes[0],scale=camera.scale;
+      camera.x+=delta(camera.x+x*scale,w*scale,viewport.clientWidth);
+      camera.y+=delta(camera.y+y*scale,h*scale,viewport.clientHeight);
+      camera.fitted=false;camera.apply();
+    }
+  }
+  return {compose,keyForRelation,relationships,panes};
 })();
