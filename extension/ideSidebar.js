@@ -87,7 +87,7 @@ function sidebar_html(webview, vscode, extension_uri) {
     <link rel="stylesheet" href="${asset('threadStudio/toolIcons.css')}">
     <link rel="stylesheet" href="${asset('ideSidebar.css')}"></head>
     <body><main data-unset="${t('未设置', 'Not set')}">
-      <p id="ide-loading" role="status">${t('正在读取工程…', 'Reading project…')}</p>
+      <p id="ide-loading" role="status"><label>${t('正在读取工程…', 'Reading project…')}<progress></progress></label></p>
       <section id="ide-empty" hidden><h2>${t('尚未打开工作区', 'No workspace open')}</h2>
         <p>${t('打开应用或 Zephyr 工作区目录即可选择构建目标。', 'Open an application or a Zephyr workspace folder to choose a target.')}</p>
         ${button('openFolder', t('打开文件夹…', 'Open folder…'), 'primary')}

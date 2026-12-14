@@ -1,4 +1,6 @@
 /* Follow the editor palette, including custom and high-contrast themes. */
+.workbench-loading:not([hidden]) {display:grid;gap:.5rem;padding:1rem;color:var(--vscode-descriptionForeground);}
+.workbench-loading progress {width:100%;height:4px;accent-color:var(--vscode-progressBar-background);}
 :root[data-scheme="system"] body {
   --ground: var(--vscode-editor-background);
   --surface: var(--vscode-editor-background);

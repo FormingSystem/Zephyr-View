@@ -21,6 +21,15 @@
   }
 
   const navigation_bar = document.querySelector('header nav');
+  const loading=document.createElement('label');
+  loading.className='workbench-loading';
+  loading.setAttribute('role','status');
+  loading.append(tr('正在读取目标和构建环境…','Reading build target and environment…'),document.createElement('progress'));
+  const retry=document.createElement('button');
+  retry.textContent=tr('重新加载','Retry');
+  retry.onclick=()=>{retry.hidden=true;loading.hidden=false;host.postMessage({action:'refresh'});};
+  retry.hidden=true;
+  $('#main').append(loading,retry);
   for (const [key, labels] of Object.entries(sections)) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -43,6 +52,7 @@
   }
 
   window.addEventListener('message', ({data}) => {
+    if (data?.targetLoadFailed && !state) {loading.hidden=true;retry.hidden=false;return;}
     if (data?.selectedLaunch && state?.page === 'build' && data.version === state.version) {
       const choice = document.getElementById('build-launch-choice');
       if (choice && state.launch?.choices.some(item => item.id === data.selectedLaunch)) {
@@ -55,6 +65,7 @@
       return;
     }
     if (!data || !Object.hasOwn(sections, data.page)) return;
+    loading.remove();retry.remove();
     if (threads && threadScope !== data.threadScope) {
       threads.dispose();
       threads = threadScope = undefined;

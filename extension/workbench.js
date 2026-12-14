@@ -695,7 +695,10 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     panel.webview.onDidReceiveMessage(m=>{ if (owner === panel) return message(m).catch(report); });
     panel.webview.html=documentHtml(panel.webview,base,title);
   }
-  function report(e) {void vscode.window.showErrorMessage(title+' · '+e.message);}
+  function report(e) {
+    if (panel && !snapshot) void panel.webview.postMessage({targetLoadFailed:true});
+    void vscode.window.showErrorMessage(title+' · '+e.message);
+  }
   function safeRefresh() {return refresh().catch(report);}
   function setConfigurationTitle(enabled) {
     configurationTitle = enabled;

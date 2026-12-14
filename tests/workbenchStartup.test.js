@@ -50,7 +50,10 @@ function setup(t) {
     workspace:{isTrusted:true,workspaceFolders:[folder],registerTextDocumentContentProvider:idle,onDidChangeConfiguration:idle,
       getConfiguration:() => ({inspect:() => ({}),get:() => undefined})},
     window:{
-      tabGroups:{onDidChangeTabs:idle,onDidChangeTabGroups:idle},showErrorMessage:assert.fail,
+      tabGroups:{onDidChangeTabs:idle,onDidChangeTabGroups:idle},showErrorMessage:message=>{
+        if (!state.captureError) assert.fail(message);
+        state.error=message;
+      },
       createStatusBarItem:()=>({show() {},hide() {},dispose() {}}),
       registerWebviewViewProvider(_,bridge) { state.resolve = () => bridge.resolveWebviewView(sidebar); return idle(); },
       createWebviewPanel() { const panel = view(); panels.push(panel); return panel; }
@@ -64,18 +67,19 @@ function setup(t) {
     './workspace':{inspectWorkspace:async () => {
       const app = state.app;
       probes.push(app);
+      if (state.captureError) throw Error('Unavailable build folder');
       await state.pending;
       return {folder,build,app,manifest:{projects:[]},tools:{},saved:{},target:{}};
     },buildFiles:async()=>[]},
-    './workspaceLocations':{createDiscovery:()=>({apply:async()=>{}})},
-    './effectiveManifest':{createManifestResolver:()=>({resolve:async manifest=>manifest})},
+    './workspaceLocations':{createDiscovery:()=>({apply:async()=>{},reset(){}})},
+    './effectiveManifest':{createManifestResolver:()=>({resolve:async manifest=>manifest,clear(){}})},
     './environment':{resolve:()=>({}),compiler_choices:async()=>[]},
     './buildSetup':{
       taskEnvironment:()=>({}),applyLastConfigureResult() {},variables:async()=>[],
       describe:async (_,s)=>({app:s.app,readiness:{configure:[],build:[]},canBuild:true,
         plan:{executable:'cmake',configure:[],build:[]}})
     },
-    './configurationFiles':{describeFiles:async()=>({})}, './modules':{scope:()=>''}
+    './configurationFiles':{describeFiles:async()=>({})}, './modules':{scope:()=>'',clearStatusCache(){}}
   };
   const loader = Module._load, source = require.resolve('../extension/workbench');
   try {
@@ -85,11 +89,25 @@ function setup(t) {
       return loader.call(this,name,parent,...rest);
     };
     require(source).registerWorkbench(context,provider);
-  } finally { Module._load = loader; }
+  } finally { Module._load = loader;delete require.cache[source]; }
   t.after(()=>context.subscriptions.forEach(subscription=>subscription.dispose()));
   state.resolve();
   return state;
 }
+
+test('a failed initial target read stops the progress indicator and can be retried',async t=>{
+  const host=setup(t);
+  await host.send('ready');
+  await host.send('goBuild');
+  const [panel]=host.panels;
+  host.captureError=true;
+  await panel.send({action:'ready'});
+  assert.match(host.error,/Unavailable build folder/);
+  assert.equal(panel.messages.at(-1).targetLoadFailed,true);
+  host.captureError=false;
+  await panel.send({action:'refresh'});
+  assert.equal(panel.messages.at(-1).app,'watch');
+});
 
 test('opening the sidebar leaves the editor alone, and hidden Build only probes for an explicit task', async t => {
   const host = setup(t);

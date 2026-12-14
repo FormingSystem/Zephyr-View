@@ -28,7 +28,10 @@ function exercise() {
   };
   try {
     check(messages.length === 1 && messages[0].action === 'ready', 'ready handshake');
+    const loading=element('loading').querySelector('progress');
+    check(loading.checkVisibility() && loading.position===-1,'project discovery is visible while waiting for the host');
     deliver(empty);
+    check(!loading.checkVisibility(),'discovery stops on the first response');
     check(element('project').hidden && !element('empty').hidden, 'empty workspace');
     button('openFolder').click();
     check(messages.at(-1).action === 'openFolder', 'open workspace action');
