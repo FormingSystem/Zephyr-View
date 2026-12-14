@@ -491,19 +491,24 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (this.modules?.ready && this.modules.mode!=='flat') this.modules.focus(key);
       else this.select(key,true);
     }
+    clear_drawing() {
+      this.visibleLayout=this.visibleItems=this.drawn=undefined;
+      this.cards=this.paths=this.returnPaths=this.wires=undefined;
+      this.closeTip();this.scene.replaceChildren();
+    }
     clear(message) {
       this.checks?.set(undefined,undefined);
-      this.visibleLayout=this.visibleItems=undefined;
+      this.clear_drawing();
       this.flowSteps?.reset();
       if (this.flow && this.data) {
         const pair=this.layout?.pairs.get(this.edge);
         const ref=key=>signature(this.data.nodes.get(key));
         this.flowSelection={node:ref(this.selected),from:pair && ref(pair.from),to:pair && ref(pair.to),kind:pair?.kind,label:pair?.links[0].label};
       }
-      this.data=this.catalog=this.appGraph=this.layout=this.functionBody=undefined;this.selected=this.edge=undefined;this.closeTip();
+      this.data=this.catalog=this.appGraph=this.layout=this.functionBody=undefined;this.selected=this.edge=undefined;
       if (this.flow) {this.overlayLabel.hidden=true;this.locateSymbol.hidden=true;this.relationshipToggle.hidden=true;this.readingSize.hidden=true;}
       if (this.modules) {this.modules.ready=false;this.modules.toolbar.hidden=true;}
-      this.scene.replaceChildren();this.info.replaceChildren();this.caption.textContent=message;
+      this.info.replaceChildren();this.caption.textContent=message;
       if (this.split) this.split.update(this);
     }
     projectGraph(fn,graph) {
@@ -678,7 +683,11 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (!prepared) this.prepareLayout();
       if (!this.layout.pairs.has(this.edge)) this.edge=undefined;
       if (!this.layout.positions.has(this.selected)) this.selected=undefined;
-      this.drawn=undefined;this.paint();this.inspect();
+      // A hidden viewport cannot repaint. Discard old card handlers before
+      // selection is restored against a different revision of the graph.
+      if (!this.viewport.clientWidth) this.clear_drawing();
+      else {this.drawn=undefined;this.paint();}
+      this.inspect();
       if (this.camera.fitted) this.camera.fit();
     }
     focus_file(uri,line,column,force=false,remember=force) {

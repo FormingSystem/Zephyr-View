@@ -177,8 +177,27 @@
     if (!pathsAvailable) return false;
     open_path(fn,false);return true;
   };
-  const concurrency=ZephyrProjectConcurrency.mount({t,send:send_flow,history:navigation,activate:()=>select('concurrency'),onTrack:track,onReport:()=>studio_action('analysis')});
-  const trace=ZephyrProjectObjectTrace.mount({t,send:send_flow,history:navigation,activate:()=>select('object'),
+  // Keep only the newest snapshot. Hidden panels need neither a per-revision
+  // object search index nor a concurrency graph until they become visible.
+  let latestProject,pendingConcurrencyLocation;
+  function load_panel(panel) {
+    if (!latestProject || panel.model===latestProject) return false;
+    panel.update(latestProject);
+    return true;
+  }
+  function panel_history(getPanel) {
+    // Bookmarks validate the selected object before activating their tab.
+    return {visit:(key,restore)=>navigation.visit(key,()=>{load_panel(getPanel());return restore();})};
+  }
+  function show_concurrency() {
+    load_panel(concurrency);
+    if (!pendingConcurrencyLocation || concurrency.model?.status!=='ready') return;
+    const {uri,line,column}=pendingConcurrencyLocation;
+    pendingConcurrencyLocation=undefined;
+    concurrency.focus_file(uri,line,column);
+  }
+  const concurrency=ZephyrProjectConcurrency.mount({t,send:send_flow,history:panel_history(()=>concurrency),activate:()=>select('concurrency'),onTrack:track,onReport:()=>studio_action('analysis')});
+  const trace=ZephyrProjectObjectTrace.mount({t,send:send_flow,history:panel_history(()=>trace),activate:()=>select('object'),
     reveal:row=>overview.reveal(row),showFunction:show_function,
     showPanorama:item=>{open_relations(false);panorama.focus_object(item);},
     showConcurrency:item=>{select('concurrency');concurrency.focus_object(item);}});
@@ -331,7 +350,8 @@
     }
     render_level();
     if (scope==='project' && !overview.inline && panorama.needsCenter && panorama.selected!==undefined) panorama.center(panorama.selected);
-    if (scope==='object') trace.show();
+    if (scope==='object' && !load_panel(trace)) trace.show();
+    if (scope==='concurrency') show_concurrency();
     if (scope==='uml') uml.sync();
     host.setState({...host.getState(),scope});
   }
@@ -434,7 +454,11 @@
         analysis_status.textContent='';
         overview.status.hidden=false;
       }
-      overview.update(message);concurrency.update(message);panorama.update(message);update_levels();trace.update(message);
+      latestProject=message;
+      overview.update(message);panorama.update(message);update_levels();
+      if (scope==='object' || message.status!=='ready') load_panel(trace);
+      if (scope==='concurrency') show_concurrency();
+      else if (message.status!=='ready') load_panel(concurrency);
       uml.sync();
       break;
     case 'trackAtLocation': select('object');trace.at_location(message);break;
@@ -458,7 +482,9 @@
       }
       if (scope==='uml' && uml.kind==='activity') uml.sync();
       if (!overview.inline) panorama.focus_file(message.uri,message.line,message.column);
-      concurrency.focus_file?.(message.uri,message.line,message.column);follow_outline();
+      pendingConcurrencyLocation=message;
+      if (scope==='concurrency') show_concurrency();
+      follow_outline();
       if (file && scope==='file') relations.follow_line(message.line,message.uri,file.uri,message.column);
       break;
     default: if (message?.notice) notice.textContent=message.notice;
