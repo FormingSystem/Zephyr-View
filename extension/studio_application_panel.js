@@ -69,7 +69,7 @@ class studio_application_panel {
         await this.send_track();
     };
     this.sources=new studio_project_sources(panel,{uri:application},target,undefined,{native:true,folder,application,initial_source,initial_source_explicit});
-    this.flow=new studio_project_flow(api,{application,folder,target,sources:this.sources,send});
+    this.flow=new studio_project_flow(api,{application,folder,target,sources:this.sources,send,progress:send});
     this.wrappers=new object_wrappers(this.flow,target.context?.workspaceState,send);
     this.flow.acceptWrapperSite=(item,id)=>this.wrappers.accept(item,id);
     this.debug=runtime && new ProgramDebugControls({runtime,target,folder,send,isVisible:()=>panel.visible,

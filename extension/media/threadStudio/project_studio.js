@@ -101,15 +101,42 @@
   const header=el('header','project-bar',el('div','project-title-row',title,separate),analyze,designTools,debug.root,debug.panels);
   header.id='commands';
   const analysis_status=el('p','project-feedback analysis-status');analysis_status.setAttribute('role','status');
-  let analyzing=false;
+  const meter=el('progress','project-analysis-meter');
+  meter.hidden=true;
+  let analyzing=false,indexing=false,progressRevision=0;
+  function progress({stage,revision,scanned,completed,total,reused}) {
+    if (revision<progressRevision) return;
+    progressRevision=revision;
+    indexing=true;analyze.disabled=true;
+    overview.status.hidden=true;
+    meter.hidden=false;
+    const labels={
+      discover:t('正在读取构建配置和源文件列表…','Reading build settings and source list…'),
+      sources:t('正在索引源文件','Indexing sources')+' · '+completed+' / '+total,
+      headers:t('正在解析头文件','Resolving headers'),
+      link:t('正在关联函数调用和对象访问…','Linking calls and object uses…')
+    };
+    const parts=[labels[stage]];
+    if (Number.isInteger(scanned)) parts.push(t('已索引文件 ','Files indexed ')+scanned);
+    if (reused) parts.push(t('复用 ','Reused ')+reused);
+    analysis_status.textContent=parts.join(' · ');
+    meter.setAttribute('aria-label',analysis_status.textContent);
+    if (stage==='sources' && total>0) {meter.max=total;meter.value=completed;}
+    else meter.removeAttribute('value');
+  }
+  function end_progress() {
+    meter.hidden=true;indexing=false;
+    analyze.disabled=analyzing || !debug.trusted;
+  }
   function trust(value) {
-    debug.trust(value);analyze.disabled=!value || analyzing;
+    debug.trust(value);analyze.disabled=!value || analyzing || indexing;
     analyze.title=value?t('重新解析当前应用目标并更新所有分析视图','Reanalyze the active application target and update all analysis views'):
       t('请先信任工作区','Trust this workspace to analyze its sources');
   }
   function analysis_state(message) {
     const {status,applicationFiles,parsed,scanned,stale,skipped}=message;
     analyzing=status==='running';
+    if (!analyzing) end_progress();
     if (status==='restricted') trust(false);
     overview.status.hidden=true;
     analyze.disabled=analyzing || !debug.trusted;
@@ -246,7 +273,7 @@
     onExportClassDiagram:()=>source('exportClassDiagram',root_fields())});
   let file,cursor,serial=0,started=false,scope;
   const root=document.getElementById('project-studio');
-  root.replaceChildren(header,analysis_status,picker.root,current_file,tabs,notice,definitions,overview.root,trace.root,concurrency.root,file_pane);
+  root.replaceChildren(header,meter,analysis_status,picker.root,current_file,tabs,notice,definitions,overview.root,trace.root,concurrency.root,file_pane);
   select(host.getState()?.scope || 'project');set_file({});
 
   function render_level() {
@@ -448,8 +475,10 @@
       }
       uml.forget_origin();uml.set_kind(message.kind);select('uml');break;
     case 'sourceUmlExportResult': uml.result(message);break;
+    case 'projectAnalysisProgress': progress(message);break;
     case 'projectAnalysisState': analysis_state(message);break;
     case 'projectFlow':
+      if (message.status!=='loading') end_progress();
       notice.textContent='';
       if (!analyzing) {
         analysis_status.textContent='';

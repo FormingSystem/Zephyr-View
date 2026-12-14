@@ -2,6 +2,7 @@
 
 const {cacheEntries}=require('./cmake_cache');
 const {createHash}=require('node:crypto');
+const {setImmediate:yield_host}=require('node:timers/promises');
 const {inspect_buffer}=require('./liveSourceGraph');
 const {contains_uri,source_pattern,source_suffixes,supports_source}=require('./sourceDocument');
 const {studio_index_cache}=require('./studio_index_cache');
@@ -11,7 +12,7 @@ const {function_flow}=require('./source_control_flow');
 const {image_macros,source_macros}=require('./studio_build_macros');
 const {compiler_branches}=require('./compilerBranchEvidence');
 const {check_translation_unit,checked_graph}=require('./compilerSyntax');
-const {link_project_objects,object_schema}=require('./source_object_index');
+const {object_links,object_schema}=require('./source_object_index');
 const {studio_object_rename}=require('./studio_object_rename');
 const {StudioObjectHighlights,object_range}=require('./studio_object_highlights');
 const {linked_archive_symbols,attach_linked_archives}=require('./studio_linked_libraries');
@@ -57,7 +58,13 @@ async function compiled_sources(api,application,build,catalog,current,fresh) {
   if (!entries.length) return;
   const files=new Map(),dependencies=new Map(),scope=catalog.scope(),contexts=new Map(),root_sets=new Map();
   const app_objects=resolve_uri(build,'CMakeFiles/app.dir'),defines=new Set(),macroEntries=new Map();
+  let slice=Date.now();
   for (const entry of entries) {
+    if (Date.now()-slice>=12) {
+      await yield_host();
+      if (!current()) return;
+      slice=Date.now();
+    }
     if (typeof entry?.directory!=='string' || typeof entry.file!=='string' || !translation_unit.test(entry.file)) continue;
     const directory=resolve_uri(build,entry.directory),uri=resolve_uri(directory,entry.file);
     if (!uri || contains_uri(build,uri) || !catalog.root_for(uri,scope)) continue;
@@ -81,7 +88,7 @@ async function compiled_sources(api,application,build,catalog,current,fresh) {
 }
 
 /** 将同一批文件的词法证据连接起来。导航句柄仅在当前索引版本内有效。 */
-function build_project_flow(files,irq_config,is_application=()=>false) {
+function* project_links(files,irq_config,is_application=()=>false) {
   const functions=[],entries=[],objects=[],bindings=[],locations=new Map(),by_name=new Map(),channels=new Map();
   const included=new Map(),object_sources=new Map();
   let omitted=0;
@@ -91,6 +98,7 @@ function build_project_flow(files,irq_config,is_application=()=>false) {
     return {id,uri:file.uri.toString(),path:file.path,line:row.line,column:row.column || 0};
   }
   for (const file of files) {
+    yield;
     const predicates=new Map();
     function context(site) {
       const guards=site.guards?.map(guard=>{
@@ -156,6 +164,7 @@ function build_project_flow(files,irq_config,is_application=()=>false) {
   for (const obj of objects) if (obj.handler) obj.targets=matches(obj.handler,obj.uri);
   bind_project_objects(objects,functions,visible_files,locations,build_members);
   for (const fn of functions) for (const call of fn.calls) if (call.lookup) {
+    yield;
     call.targets=matches(call.name,fn.uri);
     if (call.callback) {
       const uri=files_by_uri.get(fn.uri),visible=visible_files(uri);
@@ -174,10 +183,10 @@ function build_project_flow(files,irq_config,is_application=()=>false) {
   // A file opened for inspection cannot supply an object definition or an IRQ peer to the image.
   const browsed=files.filter(f=>f.inBuild===false);
   const target=browsed.length?files.filter(f=>f.inBuild!==false):files;
-  let trackedObjects=link_project_objects(target,functions);
+  let trackedObjects=yield* object_links(target,functions);
   const interrupts=bind_interrupts(bindings.filter(irq=>build_members.has(irq.uri)),irq_config);
   if (browsed.length) {
-    trackedObjects=trackedObjects.concat(link_project_objects(browsed,functions));
+    trackedObjects=trackedObjects.concat(yield* object_links(browsed,functions));
     const extraIrqs=bind_interrupts(bindings.filter(irq=>!build_members.has(irq.uri)),irq_config);
     interrupts.bindings=interrupts.bindings.concat(extraIrqs.bindings);
   }
@@ -187,6 +196,27 @@ function build_project_flow(files,irq_config,is_application=()=>false) {
     if (decl) {obj.kernelId=decl.id;decl.trackedKey=obj.key;}
   }
   return {files:documents_view,functions,entries,objects,locations,omitted,queues,trackedObjects,interrupts};
+}
+
+// Keep the synchronous API for standalone consumers. The live studio shares
+// the same traversal, yielding to editor events between batches of symbols.
+function build_project_flow(...args) {
+  const links=project_links(...args);
+  let step;
+  do {step=links.next();} while (!step.done);
+  return step.value;
+}
+
+async function link_in_background(current,...args) {
+  const links=project_links(...args);
+  while (current()) {
+    const start=Date.now();
+    do {
+      const step=links.next();
+      if (step.done) return step.value;
+    } while (Date.now()-start<12);
+    await yield_host();
+  }
 }
 
 // Link an extern only through a visible declaration and a unique, type-compatible definition.
@@ -259,8 +289,8 @@ function matching_sites(graph,row) {
 }
 
 class studio_project_flow {
-  constructor(api,{application,folder,target,sources,send}) {
-    Object.assign(this,{api,application,folder,target,sources,send});
+  constructor(api,{application,folder,target,sources,send,progress}) {
+    Object.assign(this,{api,application,folder,target,sources,send,progress});
     this.serial=0;this.cache=new Map();this.listeners=[];
     this.disk=new studio_index_cache(folder.uri,()=>api.workspace.isTrusted);
     this.dirty=new Set();this.extra=new Map();this.include_dependencies=true;
@@ -379,15 +409,23 @@ class studio_project_flow {
     }
     try {
       this.listen();
+      const report=(stage,counts={})=>{
+        if (current()) this.progress?.({type:'projectAnalysisProgress',revision,stage,...counts});
+      };
+      report('discover');
       const reuse=incremental && this.catalog;
       const catalog=reuse || await this.discover(current,fresh);
       if (!current()) return;
-      const result=await this.scan(catalog,current,reuse && this.dirty,fresh);
+      const result=await this.scan(catalog,current,reuse && this.dirty,fresh,report);
       if (!result || !current()) return;
-      this.catalog=catalog;this.dirty.clear();
       const {files,...counts}=result;
-      const {locations,...view}=build_project_flow(files,catalog.irq_config,
+      report('link',{scanned:files.length,...counts});
+      await yield_host();
+      const linked=await link_in_background(current,files,catalog.irq_config,
         uri=>contains_uri(this.application,uri) || catalog.application_sources.has(uri_key(uri)));
+      if (!linked || !current()) return;
+      this.catalog=catalog;this.dirty.clear();
+      const {locations,...view}=linked;
       attach_linked_archives(view.functions,catalog.linkedArchives,view.files);
       this.previous={revision:this.revision,locations:this.locations};
       this.locations=locations;this.revision=revision;
@@ -427,7 +465,7 @@ class studio_project_flow {
     return {uri,path:this.api.workspace.asRelativePath(uri,false),digest,graph,stored,object_index:graph.object_index};
   }
 
-  async scan(catalog,current,dirty,fresh) {
+  async scan(catalog,current,dirty,fresh,report=()=>{}) {
     const cache=new Map(),visited=new Map(),counts={parsed:0,reused:0,skipped:0,stale:0};
     const open=new Map(this.api.workspace.textDocuments.filter(doc=>!doc.isClosed).map(doc=>[uri_key(doc.uri),doc]));
     const queue=catalog.uris.flatMap(uri=>{
@@ -436,8 +474,26 @@ class studio_project_flow {
       return [...(catalog.contexts?.get(key) || [undefined])].map(roots=>({uri,roots,origin}));
     });
     const scope=this.sources.catalog.scope();
+    // Overlap independent file and cache reads. Consume in discovery order so
+    // symbol handles and include precedence never depend on I/O completion.
+    const pending=new Map(),units=queue.length;
+    let cursor=0,lastReport=0,slice=Date.now();
+    const preload=async (uri,key)=>{
+      const file=this.cache.get(key);
+      if (file && dirty && !dirty.has(key)) {counts.reused++;return file;}
+      return this.index_file(uri,open.get(key),file,counts,fresh);
+    };
     for (let i=0;i<queue.length;i++) {
+      if (Date.now()-slice>=12) {await yield_host();slice=Date.now();}
       if (!current()) return;
+      if (i===0 || i===units || Date.now()-lastReport>=100) {
+        report(i<units?'sources':'headers',{scanned:cache.size,completed:i,total:units,...counts});
+        lastReport=Date.now();
+      }
+      while (cursor<queue.length && cursor<i+6) {
+        const next=queue[cursor++].uri,id=uri_key(next);
+        if (!pending.has(id) && !cache.has(id)) pending.set(id,preload(next,id).catch(()=>undefined));
+      }
       const {uri,roots,origin}=queue[i],key=uri_key(uri);
       if (!visited.has(key)) visited.set(key,new Map());
       if (visited.get(key).get(roots)>=origin) continue;
@@ -445,17 +501,19 @@ class studio_project_flow {
       try {
         let file=cache.get(key);
         if (!file) {
-          file=this.cache.get(key);
-          if (file && dirty && !dirty.has(key)) counts.reused++;
-          else file=await this.index_file(uri,open.get(key),file,counts,fresh);
+          file=await pending.get(key);
+          if (!current()) return;
+          pending.delete(key);
           if (!file) {counts.skipped++;continue;}
           file={...file,links:new Set(),applicationRoot:false,inBuild:false};cache.set(key,file);if (file.stale) counts.stale++;
         }
         if (origin>membership.browsed) file.inBuild=true;
         if (origin===membership.application && (catalog.application_sources.has(key) || contains_uri(this.application,uri))) file.applicationRoot=true;
         for (const inc of file.graph.includes || []) {
+          if (!current()) return;
           const candidates=search_candidates({document:{uri},application:this.application,folder:this.folder},inc,roots);
           for (const candidate of candidates) {
+            if (!current()) return;
             const id=uri_key(candidate);
             let exists=open.has(id) || catalog.probes.get(id);
             if (!exists && !catalog.probes.has(id)) {

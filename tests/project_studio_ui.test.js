@@ -16,7 +16,21 @@ function exercise(graph) {
   check(messages.filter(m=>m.op==='enter').length===1 && messages.filter(m=>m.op==='refresh').length===1,'one initial scan and source');
   const analyze=q('.project-analyze'),analysis=q('.analysis-status');
   check(analyze.checkVisibility() && !analyze.disabled && analyze.textContent==='Analyze application','visible application analysis button');
+  const meter=q('.project-analysis-meter');
+  const stage=(stage,counts={},revision=1)=>receive({type:'projectAnalysisProgress',revision,stage,...counts});
+  stage('discover');
+  check(analyze.disabled && meter.checkVisibility() && meter.position===-1 && analysis.textContent.includes('build settings'),'startup progress while discovering sources');
+  stage('sources',{completed:3,total:12,scanned:3,reused:2});
+  check(meter.position===.25 && analysis.textContent.includes('3 / 12') && analysis.textContent.includes('Reused 2'),'report actual source count and cache hits');
+  stage('headers',{scanned:19});
+  check(meter.position===-1 && analysis.textContent.includes('19'),'headers have no invented total');
+  stage('link',{scanned:24},2);stage('discover',{},1);
+  check(analysis.textContent.includes('Linking'),'stale progress cannot replace the current stage');
+  receive({type:'projectFlow',status:'error'});
+  check(!analyze.disabled && !meter.checkVisibility(),'automatic error clears the meter and allows retry');
   tab('Concurrency').click();analyze.click();analyze.click();
+  stage('sources',{completed:0,total:5,scanned:0},3);
+  check(meter.checkVisibility() && meter.position===0,'manual analysis reports progress too');
   check(last().op==='analyzeApplication' && messages.filter(m=>m.op==='analyzeApplication').length===1 &&
     analyze.disabled && tab('Project panorama').getAttribute('aria-pressed')==='true','full analysis opens the application design and starts once');
   receive({type:'projectAnalysisState',status:'error'});

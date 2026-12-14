@@ -108,6 +108,8 @@ test('real document text wins over the last index and navigation survives a pend
 
 test('a slow older read cannot replace the newer project index',async t=>{
   const {api,flow,messages}=host_fixture();t.after(()=>flow.dispose());
+  const stages=[];
+  flow.progress=event=>stages.push(event);
   const list=api.workspace.findFiles;
   let unblock,started;
   const ready=new Promise(resolve=>{started=resolve;});
@@ -115,6 +117,46 @@ test('a slow older read cannot replace the newer project index',async t=>{
   const old=flow.refresh();await ready;api.workspace.findFiles=list;
   await flow.refresh();unblock([]);await old;
   assert.deepEqual(messages.map(msg=>msg.scanned),[3]);
+  assert.deepEqual(stages.filter(m=>m.revision===1).map(m=>m.stage),['discover']);
+  assert.equal(stages.at(-1).revision,messages.at(-1).revision);
+});
+
+test('indexing overlaps bounded reads, keeps discovery order and reports actual phases',async t=>{
+  const {api,flow,docs,messages}=host_fixture();t.after(()=>flow.dispose());
+  const stages=[],reads=[];
+  let active=0,peak=0;
+  flow.progress=event=>stages.push(event);
+  const files=Array.from({length:16},(_,i)=>new uri('/work/app/file'+i+'.c'));
+  const header=new uri('/work/app/local.h');
+  docs.length=0;
+  api.workspace.findFiles=async()=>files;
+  api.workspace.fs={
+    stat:async uri=>({type:uri.path===header.path?1:0}),
+    readFile:async uri=>{
+      peak=Math.max(peak,++active);
+      const index=files.indexOf(uri);
+      await new Promise(resolve=>setTimeout(resolve,index===0?25:1));
+      active--;reads.push(uri.path);
+      if (uri.path===header.path) return Buffer.from('static int local;');
+      if (index===7) throw Error('Removed during analysis');
+      return Buffer.from('#include "local.h"\nint f'+index+'(void) { return local; }');
+    }
+  };
+  flow.disk={read:async()=>undefined,write:async()=>true};
+  await flow.refresh();
+  assert.ok(peak>1 && peak<=6);
+  assert.notEqual(reads[0],files[0].path);
+  const model=messages.at(-1);
+  assert.deepEqual(model.files.map(f=>f.uri),[...files.filter((_,i)=>i!==7),header].map(u=>u.toString()));
+  assert.equal(model.skipped,1);
+  assert.deepEqual([...new Set(stages.map(m=>m.stage))],['discover','sources','headers','link']);
+  assert.equal(stages[1].total,16);
+  assert.equal(stages.at(-1).scanned,model.scanned);
+  assert.equal(stages.at(-1).parsed,model.parsed);
+  stages.length=0;
+  await flow.refresh(true,true);
+  assert.equal(messages.at(-1).reused,16);
+  assert.equal(stages.at(-1).reused,16);
 });
 
 test('object navigation resolves exact use handles against the current project revision',async t=>{

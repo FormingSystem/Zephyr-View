@@ -396,7 +396,7 @@ class ObjectReader {
 function index_object_file(text,graph,path) {return new ObjectReader(text,graph,path).result();}
 
 /** Resolve declarations through the include graph and linkage, keeping file statics independent. */
-function link_project_objects(files,functions) {
+function* object_links(files,functions) {
   const by_name=new Map(),items=[],rows=new Map(),include_map=new Map(),closures=new Map();
   const members=new Map(),locals=new Map(),typeScopes=new Map(),sources=new Map();
   const owners=new Map(functions.map(fn=>[JSON.stringify([fn.uri,pos_key(fn.line,fn.column)]),fn.id]));
@@ -410,6 +410,7 @@ function link_project_objects(files,functions) {
     items.push(item);return item;
   }
   for (const file of files) {
+    yield;
     const key=uri_key(file.uri),uri=file.uri.toString();
     const local=file.object_index || file.graph.object_index;
     if (!local) continue;
@@ -467,6 +468,7 @@ function link_project_objects(files,functions) {
     return type;
   }
   for (const [key,{file,local,uri}] of rows) {
+    yield;
     const headers=closure(key);
     const includes=(file.graph.includes || []).filter(inc=>!inc.conditional);
     const last_include=includes.reduce((max,inc)=>Math.max(max,inc.line||0),0);
@@ -540,4 +542,11 @@ function link_project_objects(files,functions) {
   return items;
 }
 
-module.exports={index_object_file,link_project_objects,object_schema};
+function link_project_objects(files,functions) {
+  const links=object_links(files,functions);
+  let step;
+  do {step=links.next();} while (!step.done);
+  return step.value;
+}
+
+module.exports={index_object_file,link_project_objects,object_links,object_schema};
