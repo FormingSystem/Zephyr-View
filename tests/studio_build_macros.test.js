@@ -4,6 +4,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {image_macros,source_macros}=require('../extension/studio_build_macros');
 const {build_branches}=require('../extension/source_build_branches');
+const {studio_project_flow}=require('../extension/studio_project_flow');
 
 function uri(path) {
   return {path,scheme:'vscode-remote',authority:'ssh',toString:()=>'vscode-remote://ssh'+path,with:({path})=>uri(path)};
@@ -75,4 +76,88 @@ test('a command that omits autoconf.h or has an additional forced header keeps u
     assert.equal(trace_state(ctx),'unknown');
     assert.equal(ctx.completeConfig,false);
   }
+});
+
+const stdint='include/zephyr/toolchain/zephyr_stdint.h';
+const abiHeader=[
+  '/* Zephyr integer ABI */',
+  '#ifndef ZEPHYR_INCLUDE_TOOLCHAIN_ZEPHYR_STDINT_H_',
+  '#define ZEPHYR_INCLUDE_TOOLCHAIN_ZEPHYR_STDINT_H_',
+  '#if __SIZEOF_INT__ != 4',
+  '#error "unexpected int width"',
+  '#endif',
+  '#undef __INT32_TYPE__',
+  '#define __INT32_TYPE__ int',
+  '#define __UINT_FAST32_TYPE__ __UINT32_TYPE__',
+  '#define __UINT32_C(c) c ## U',
+  '#endif /* ZEPHYR_INCLUDE_TOOLCHAIN_ZEPHYR_STDINT_H_ */'
+].join('\r\n');
+
+function toolchain({root='/work',text=abiHeader,dirty=false,trusted=true,inside=true}={}) {
+  const imageRoot=uri(root+'/build/app'),base=root+'/zephyr',abi=uri(base+'/'+stdint);
+  const files=new Map([
+    [imageRoot.path+'/'+header,'#define CONFIG_TRACE 1\n#define CONFIG_LEVEL 0\n'],
+    [imageRoot.path+'/CMakeCache.txt','ZEPHYR_BASE:PATH='+base.replace(/^\/([a-z]:)/i,'$1')],
+    [abi.path,text]
+  ]);
+  const workspace={
+    isTrusted:trusted,getWorkspaceFolder:()=>inside?{uri:uri(root)}:undefined,
+    textDocuments:[{isDirty:dirty,uri:abi}],
+    fs:{readFile:async u=>Buffer.from(files.get(u.path))}
+  };
+  return image_macros({workspace},imageRoot);
+}
+
+test('verified Zephyr -imacros pair keeps image and command facts except ABI macro overrides',async()=>{
+  const config=await toolchain();
+  const cmd=entry(['-DLOCAL=9','-UDEBUG','-D__INT32_TYPE__=0','-D__UINT32_C=1',
+    '-imacros',header,'-imacros','/work/zephyr/'+stdint]);
+  const ctx=source_macros([cmd],build,config);
+  assert.equal(ctx.completeConfig,true);
+  assert.deepEqual([...ctx.macros],[['LOCAL','9'],['DEBUG',null],['CONFIG_TRACE','1'],['CONFIG_LEVEL','0']]);
+  assert.equal(trace_state(ctx),'active');
+  assert.equal(build_branches('#ifdef CONFIG_ABSENT\nfoo();\n#endif',ctx).byLine[2],'inactive');
+  assert.equal(build_branches('#ifdef NOT_IN_CONFIG\nfoo();\n#endif',ctx).byLine[2],'unknown');
+
+  const windows=await toolchain({root:'/f:/work'});
+  const row={directory:'F:/work/build/app',command:'cc -imacros '+header+' -imacros F:\\work\\zephyr\\'+stdint};
+  assert.equal(trace_state(source_macros([row],uri('/f:/work/build/app'),windows)),'active');
+});
+
+test('a path collision, unverified ABI header or other forced input cannot prove a branch',async()=>{
+  const config=await toolchain();
+  const imageFlags=['-DCONFIG_TRACE','-imacros',header],abi='/work/zephyr/'+stdint;
+  const pair=[...imageFlags,'-imacros',abi];
+  function checkUnknown(input,flags=pair) {
+    const ctx=source_macros([entry(flags)],build,input);
+    assert.equal(ctx.macros.size,0);
+    assert.equal(ctx.completeConfig,false);
+    assert.equal(trace_state(ctx),'unknown');
+  }
+  for (const flags of [
+    [...imageFlags,'-imacros','/work/shadow/zephyr/'+stdint],
+    [...imageFlags,'-include',abi],['-DCONFIG_TRACE','-imacros',abi],
+    [...pair,'-imacros','other.h'],[...pair,'@other.rsp']
+  ]) checkUnknown(config,flags);
+  for (const options of [{dirty:true},{trusted:false},{inside:false},{text:null},{text:'#define OTHER 1'}]) {
+    checkUnknown(await toolchain(options));
+  }
+  for (const directive of ['#undef CONFIG_TRACE','#include "other.h"','#pragma push_macro("CONFIG_TRACE")','#def\\\nine LOCAL 0']) {
+    checkUnknown(await toolchain({text:abiHeader.replace('#undef __INT32_TYPE__',directive)}));
+  }
+});
+
+test('a change to the pinned toolchain header invalidates cached macro evidence',async()=>{
+  const imageMacros=await toolchain(),scheduled=[];
+  let save;
+  const workspace={onDidChangeTextDocument:()=>({}),onDidSaveTextDocument:fn=>{save=fn;}};
+  const flow={
+    listeners:[],api:{workspace},target:{},sources:{catalog:{scope:()=>({roots:[]})}},
+    watchMacroHeaders:true,catalog:{imageMacros},schedule:changed=>scheduled.push(changed)
+  };
+  studio_project_flow.prototype.listen.call(flow);
+  const other=uri('/work/shadow/zephyr/'+stdint);
+  save({uri:other});
+  save({uri:uri('/work/zephyr/'+stdint)});
+  assert.deepEqual(scheduled,[other,undefined]);
 });

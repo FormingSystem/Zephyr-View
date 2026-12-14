@@ -322,6 +322,7 @@ class studio_project_flow {
     if (this.listeners.length) return;
     const {workspace,RelativePattern}=this.api;
     const changed=(uri,membership=false)=>{
+      if (this.catalog?.imageMacros?.stdint?.key===uri_key(uri)) {this.schedule();return;}
       if (this.watchMacroHeaders && macro_header.test(uri.path)) {
         this.schedule(membership?undefined:uri);return;
       }
