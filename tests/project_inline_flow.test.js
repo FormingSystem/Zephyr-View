@@ -61,6 +61,46 @@ test('serial statements, nested joins, switch fallthrough and loop back preserve
   for (const p of fallback.pairs.values()) assert.equal(p.routeColor,color(nodes.get(p.from).name,nodes.get(p.to).name));
 });
 
+test('nested alternatives share only their overlapping rails and one arrow into the continuation',()=>{
+  const f=fixture({'main.c':['int main(int x) {',
+    ' if (x) { if (x>2) a(); else b(); } else { if (x<0) c(); else d(); }',
+    ' done(); return x;','}']});
+  const view=f.render(),{positions,pairs,mergeStems}=view.layout;
+  const done=nodesOf(view.data,'done();')[0],target=positions.get(done.key),tx=center(target);
+  const legs=[...pairs.values()].filter(p=>p.to===done.key).sort((a,b)=>positions.get(a.from).x-positions.get(b.from).x);
+  const rails=mergeStems.filter(s=>s.horizontal),arrows=mergeStems.filter(s=>!s.horizontal);
+  assert.equal(legs.length,4);assert.equal(rails.length,2);assert.equal(arrows.length,1);
+  const y=legs[0].mergePoint.y;
+  assert.equal(arrows[0].d,'M '+tx+' '+y+' V '+target.y);
+  for (const [outer,inner] of [[legs[0],legs[1]],[legs[3],legs[2]]]) {
+    const bend=center(positions.get(inner.from)),rail=rails.find(s=>s.d==='M '+bend+' '+y+' H '+tx);
+    assert.equal(rail.routeColor,done.routeColor);
+    assert.ok(rail.box.x<=Math.min(tx,bend) && rail.box.x+rail.box.w>=Math.max(tx,bend));
+    assert.notEqual(outer.routeColor,inner.routeColor);
+    assert.ok(outer.inkD.endsWith(' V '+y+' H '+bend));
+    assert.ok(inner.inkD.endsWith(' V '+y));
+    for (const p of [outer,inner]) assert.ok(p.d.endsWith(' H '+tx+' V '+target.y),'complete pointer path');
+  }
+  verify_wires(view);
+  const test=nodesOf(view.data,'if (x)')[0];
+  const folded=f.render({collapsedBlocks:new Set([test.inlineBlock.key])});
+  assert.equal(folded.layout.mergeStems.length,1,'no shared horizontal span for opposite sides');
+  verify_wires(folded);
+});
+
+test('a shared break rail stays dim only until an active loop exit joins it',()=>{
+  const f=fixture({'main.c':['int main(int x) {',
+    ' while (x) { if (x<0) break; if (x>8) break; --x; } done(); return x;','}']});
+  const cfg=f.graphs.get(f.root.id).data;
+  for (const edge of cfg.edges) if (cfg.nodes.get(edge.from).name==='break;') edge.compileState='inactive';
+  const view=f.render(),rails=view.layout.mergeStems.filter(s=>s.horizontal);
+  assert.equal(rails.length,2);
+  assert.equal(rails[0].compileState,'inactive');
+  assert.notEqual(rails[1].compileState,'inactive');
+  assert.equal(rails[0].d.split(' H ')[1],rails[1].d.split(' ')[1]);
+  verify_wires(view);
+});
+
 test('folded branches and separate call instances keep caller route colors and shared return color',()=>{
   const f=fixture({'main.c':['int main(int x) { if (x) return work(1); else return work(2); }'],
     'worker.c':['int work(int x) { return x + 1; }']});

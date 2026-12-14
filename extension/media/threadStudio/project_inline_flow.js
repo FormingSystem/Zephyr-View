@@ -501,8 +501,39 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     return result;
   }
 
-  // The last straight segment into a shared top port belongs to the continuation.
-  // Keep each complete CFG edge as its hit target, but paint the common arrow once.
+  // Nested arms can arrive on the same side at the same height. From the
+  // second bend inward, the rail is shared, not owned by the last edge drawn.
+  function merge_rails(tails,node,nodes,stems) {
+    const rails=new Map();
+    for (const tail of tails) {
+      const {points,start,x}=tail;
+      if (!start) continue;
+      const [bend,y]=points[start-1];
+      if (y!==points[start][1] || bend===x) continue;
+      const key=y+':'+Math.sign(bend-x);
+      if (!rails.has(key)) rails.set(key,[]);
+      rails.get(key).push({tail,bend,y,distance:Math.abs(bend-x)});
+    }
+    for (const legs of rails.values()) {
+      if (legs.length<2) continue;
+      legs.sort((a,b)=>b.distance-a.distance);
+      let inactive=true,unreachable=true;
+      for (const [i,{tail,bend,y}] of legs.entries()) {
+        const {points,pair,start,x}=tail;
+        const stop=i===0?legs[1].bend:bend;
+        pair.inkD=orthogonal_path([...points.slice(0,start),[stop,y]]);
+        inactive &&=pair.links.every(link=>link.compileState==='inactive');
+        unreachable &&=!!nodes.get(pair.from).unreachable;
+        const next=legs[i+1]?.bend ?? x;
+        if (!i || bend===next) continue;
+        stems.push({horizontal:true,d:'M '+bend+' '+y+' H '+next,routeColor:node.routeColor,
+          compileState:inactive?'inactive':node.compileState,unreachable:unreachable || node.unreachable,
+          box:{x:Math.min(bend,next)-5,y:y-4,w:Math.abs(next-bend)+10,h:8}});
+      }
+    }
+  }
+
+  // Keep complete CFG paths for hit testing; only shorten the visible ink.
   function merge_stems(pairs,routed,data) {
     const ports=new Map(),stems=[];
     for (const pair of pairs.values()) {
@@ -517,12 +548,13 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     for (const [to,tails] of ports) {
       if (tails.length<2) continue;
       const {x,y}=tails[0],node=data.nodes.get(to);
-      const join=Math.max(...tails.map(t=>t.points[t.start][1]));
+      const join=tails.map(t=>t.points[t.start][1]).sort((a,b)=>a-b)[1];
       for (const {pair,points,start} of tails) {
-        pair.inkD=orthogonal_path([...points.slice(0,start+1),[x,join]]);
+        pair.inkD=orthogonal_path([...points.slice(0,start+1),[x,Math.max(join,points[start][1])]]);
       }
       stems.push({d:'M '+x+' '+join+' V '+y,routeColor:node.routeColor,compileState:node.compileState,
         unreachable:node.unreachable,box:{x:x-5,y:join-4,w:10,h:y-join+8}});
+      merge_rails(tails,node,data.nodes,stems);
     }
     return stems;
   }

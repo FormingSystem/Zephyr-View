@@ -894,7 +894,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
     drawMergeStem(stem) {
       const path=document.createElementNS('http://www.w3.org/2000/svg','path');
       path.setAttribute('class','diagram-ink pan-merge-stem');
-      path.setAttribute('d',stem.d);path.setAttribute('marker-end',this.wires.marker);
+      path.setAttribute('d',stem.d);
+      if (!stem.horizontal) path.setAttribute('marker-end',this.wires.marker);
       path.setAttribute('aria-hidden','true');path.dataset.flowRoute=stem.routeColor;
       if (stem.compileState) path.dataset.compileState=stem.compileState;
       if (stem.unreachable) path.classList.add('unreachable');
