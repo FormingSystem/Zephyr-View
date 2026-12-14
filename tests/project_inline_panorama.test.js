@@ -174,7 +174,7 @@ test('application studio opens nested per-site function bodies, folds branches, 
   runStudio(t,application(),exercise));
 
 test('independent call and flow panes follow the exact occurrence, even on a shared source line',browser_required,t=>
-  runStudio(t,application({'main.c':['int main(int x) {',' printf("a"); printf("b");',' if (x) printf("yes");',' else printf("no");',' return x;','}']}),({model,graphs})=>{
+  runStudio(t,application({'main.c':['int main(int x) {',' printf("a"); printf("b");',' if (x) printf("yes");',' else printf("no");',' return x;','}']}),async ({model,graphs})=>{
     const check=(ok,why)=>{if (!ok) throw Error(why);};
     const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
     receive({type:'openProjectStudio',application:'Calls',trusted:true});receive(model);
@@ -183,7 +183,7 @@ test('independent call and flow panes follow the exact occurrence, even on a sha
     const page=document.querySelector('.pan-path'),split=page.querySelector('.pan-split');
     const call=split.querySelector('.pan-call-port'),flow=split.querySelector('.pan-flow-port');
     const divider=split.querySelector('[role=separator]');
-    const stacked=split.clientWidth<560;
+    const stacked=split.clientWidth<620;
     const a=call.getBoundingClientRect(),b=flow.getBoundingClientRect();
     check(stacked?a.bottom<b.top:a.right<b.left,'outline sits above a narrow flow or to its left');
     const sites=()=>[...call.querySelectorAll('.pan-node')].filter(n=>n.textContent.includes('printf'));
@@ -206,6 +206,14 @@ test('independent call and flow panes follow the exact occurrence, even on a sha
     check(extent()>w,'resizing the outline changes its viewport');
     divider.dispatchEvent(new MouseEvent('dblclick'));
     check(extent()===w,'double click restores the initial split');
+    split.style.width='480px';
+    await new Promise(resolve=>setTimeout(resolve,60));
+    check(split.classList.contains('stacked'),'resize switches to two rows');
+    for (const port of [call,flow]) {
+      const active=port.querySelector('[aria-pressed=true].pan-node,[data-linked=true]').getBoundingClientRect();
+      const area=port.getBoundingClientRect();
+      check(active.left>=area.left && active.right<=area.right && active.top>=area.top && active.bottom<=area.bottom,'selected and linked nodes remain visible');
+    }
   }));
 
 test('the flow canvas fills only its editor pane and restores the reading position',browser_required,t=>

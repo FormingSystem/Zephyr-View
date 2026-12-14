@@ -104,6 +104,7 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
     return linked;
   }
 
+  const stackBelow=620;
   function divider(root,t) {
     const handle=ThreadStudioUI.el('div','pan-divider');
     handle.tabIndex=0;handle.setAttribute('role','separator');
@@ -111,7 +112,7 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
     const sizes={vertical:30,horizontal:36};
     let drag;
     function resize(value) {
-      const stacked=root.clientWidth<560,axis=stacked?'horizontal':'vertical';
+      const stacked=root.clientWidth<stackBelow,axis=stacked?'horizontal':'vertical';
       const size=sizes[axis]=Math.min(65,Math.max(18,Math.round(value ?? sizes[axis])));
       handle.setAttribute('aria-orientation',axis);
       handle.setAttribute('aria-valuenow',size);
@@ -149,7 +150,10 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
       this.scene=el('div','pan-scene');
       this.viewport=el('div','pan-call-port',this.scene);
       this.closeTip=D.hover(this.viewport,420);
-      this.camera=D.camera(this.viewport,this.scene,t,()=>this.layout,()=>view.paint(this),()=>[this.position(view.selected) || this.position(this.anchor)]);
+      this.camera=D.camera(this.viewport,this.scene,t,()=>this.layout,()=>view.paint(this),()=>{
+        const linked=this.linked.get(view.selected)?.values().next().value;
+        return [this.position(view.selected) || this.position(linked) || this.position(this.anchor)];
+      });
       const pane=(port,title,tools)=>{
         port.setAttribute('aria-label',title);
         const label=el('span','pan-section-title',title);
@@ -163,10 +167,16 @@ globalThis.ZephyrProjectExecutionMap=(()=>{
       this.calls=pane(this.viewport,t('函数调用关系','Function call relationships'),this.camera.controls);
       this.handle=divider(this.root,t);
       this.root.append(this.flow,this.handle,this.calls);
+      let expanded=view.root.classList.contains('diagram-pane-expanded');
       const observer=new ResizeObserver(()=>{
+        const full=view.root.classList.contains('diagram-pane-expanded');
+        if (this.root.classList.contains('stacked')!==(this.root.clientWidth<stackBelow)) return;
+        if (expanded!==full) {expanded=full;return;}
         if (!this.layout || !this.viewport.clientWidth) return;
         const selected=this.position(view.selected);
         const anchor=this.position(this.anchor);
+        const step=view.layout.flowLayout.positions.get(view.selected);
+        if (step) this.reveal(view,[step]);
         if (selected) this.reveal(this,[selected]);
         else if (anchor && view.selected===view.main) this.reveal(this,[{...anchor,w:anchor.w+20}]);
         this.follow(view,view.selected);
