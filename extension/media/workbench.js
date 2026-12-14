@@ -29,7 +29,7 @@
   retry.textContent=tr('重新加载','Retry');
   retry.onclick=()=>{retry.hidden=true;loading.hidden=false;host.postMessage({action:'refresh'});};
   retry.hidden=true;
-  $('#main').append(loading,retry);
+  document.getElementById('main').append(loading,retry);
   for (const [key, labels] of Object.entries(sections)) {
     const button = document.createElement('button');
     button.type = 'button';

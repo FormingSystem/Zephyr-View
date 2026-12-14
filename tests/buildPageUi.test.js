@@ -93,6 +93,12 @@ function exerciseBuild() {
     compilerChoices:{scope:'project',options:[],configured:'/sdk/bin/arm-zephyr-eabi-gcc'},
     configurationFiles:{kconfig:{files:['/src/app/prj.conf'], candidates:[], missing:[],source:'automatic'}}};
   try {
+    const progress = get('main .workbench-loading progress'), retry = get('main button');
+    check(progress?.checkVisibility() && retry.hidden && commands.at(-1)?.action==='ready','initial workbench progress');
+    window.dispatchEvent(new MessageEvent('message',{data:{targetLoadFailed:true}}));
+    check(!progress.checkVisibility() && retry.checkVisibility(),'failed discovery offers a retry');
+    retry.click();
+    check(progress.checkVisibility() && retry.hidden && commands.at(-1)?.action==='refresh','retry restores progress');
     const destinations=[...document.querySelectorAll('header nav button')];
     check(destinations.map(b=>b.dataset.page).join(',')==='workspace,configuration,modules,build,threads','workbench destinations');
     for (const button of destinations) {
