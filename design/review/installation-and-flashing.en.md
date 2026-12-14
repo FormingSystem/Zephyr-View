@@ -2,6 +2,22 @@
 
 [简体中文](installation-and-flashing.md) | **English**
 
+## VSIX upgrade checks
+
+Give each scenario its own VS Code user data, extensions directory and sample project under the repository's `.cache/`. Reuse those directories across all steps within the scenario. Open a configured project with the previous release. Record the extension version, application, board, build method and build directory. Identify a clickable call site in Studio.
+
+| Scenario | Procedure |
+| --- | --- |
+| Upgrade while closed | Quit the test instance, install the new VSIX over the existing version and reopen the same project. |
+| Upgrade while running | Keep Studio visible, install the new version into that instance and run **Developer: Reload Window**. Record whether the installation used the UI or CLI. |
+| Reinstall the same version | Keep the configuration, install the same version again and reopen the project. |
+
+At each stage check the active version, status bar target, sidebar, Studio and Build. Select a call site and check that the flowchart responds. Wait for Build to finish loading and compare the target. A successful installation or a correct status bar verifies only that step. Record blank pages, stalled loading indicators, unresponsive controls and Webview registration errors separately.
+
+Preserve the notification, version, timestamp, extension host log and window log before reloading. Distinguish installation, target discovery and Webview startup. Record what changes after reloading. Preserve the existing project configuration. Identify any simulated build metadata and report separately whether a real build ran.
+
+## Historical review
+
 The baseline is independent extension `v0.5.15` (`4f0d558`). The review covers the four pages of the installed extension, the Activity Bar and debug sidebar, host commands, actual file and task invocations, and the browser prototype. The table records gaps in the baseline. The final section records what shipped and what still requires native testing.
 
 | Page / module | Available in 0.5.15 | Proposed change and owner |
