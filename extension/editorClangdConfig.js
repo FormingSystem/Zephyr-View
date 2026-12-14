@@ -5,39 +5,54 @@ const {randomUUID} = require('node:crypto');
 const yaml = require('js-yaml');
 
 const marker = '# Zephyr View: selected build';
-const generated = /(?:\r?\n---\r?\n)?^# Zephyr View: selected build\r?\nCompileFlags:\r?\n  CompilationDatabase: "(?:[^"\\\r\n]|\\.)*"\r?\n/m;
+const generated = /(\r?\n---\r?\n)?^# Zephyr View: selected build\r?\n(CompileFlags:\r?\n)  CompilationDatabase: "(?:[^"\\\r\n]|\\.)*"(?:\r?\n|$)/m;
 
-function has_database(text) {
+function fragments(text) {
   try {
-    return yaml.loadAll(text, {schema:yaml.FAILSAFE_SCHEMA}).some(fragment =>
-      fragment?.CompileFlags && Object.hasOwn(fragment.CompileFlags, 'CompilationDatabase'));
+    return yaml.loadAll(text, {schema:yaml.FAILSAFE_SCHEMA});
   } catch {
-    return true;
+    return undefined;
   }
 }
 
-/** Remove only the exact fragment previously installed by this workspace. */
+function remove_binding(text, match) {
+  const [block, separator = '', flags] = match;
+  const head = text.slice(0, match.index), tail = text.slice(match.index + block.length);
+  if (!tail) return head;
+  // Appended options can share both our YAML document and our CompileFlags mapping.
+  // Parse only to decide which headers they need. Never reserialize the user's text.
+  const doc = fragments(text.slice(match.index + separator.length))?.[0];
+  if (!doc?.CompileFlags) return;
+  if (Object.keys(doc.CompileFlags).length > 1) return head + separator + flags + tail;
+  if (Object.keys(doc).length > 1) return head + separator + tail;
+  // A following document or comment still needs a fresh line after the original file.
+  const newline = separator && !head.endsWith('\n') ? separator.split('---')[0] : '';
+  return head + newline + tail;
+}
+
+const normalized = text => text.replaceAll('\r\n', '\n').replace(/\n$/, '');
+
+/** Only the generated lines are ours, even when an editor normalizes line endings. */
 function clangd_edit(input, previous, directory) {
   let base = input ?? '';
-  if (!previous) {
-    // Opening the same folder in another .code-workspace starts a new workspaceState.
-    const match = generated.exec(base);
-    if (match) previous = {fragment:match[0], created:match[0] === base};
-  }
-  if (previous) {
-    const start = base.indexOf(previous.fragment);
-    if (start >= 0 && base.indexOf(previous.fragment, start + 1) < 0) {
-      const tail = base.slice(start + previous.fragment.length);
-      base = base.slice(0, start) + tail;
-    } else if (input !== undefined && base.includes(marker)) {
+  const match = generated.exec(base);
+  // Opening the same folder in another .code-workspace starts a new workspaceState.
+  if (!previous && match) previous = {fragment:match[0], created:match[0] === base};
+  if (previous && base.includes(marker)) {
+    if (!match || normalized(match[0]) !== normalized(previous.fragment) ||
+        base.indexOf(marker) !== base.lastIndexOf(marker)) {
       return {text:input, record:previous};
     }
+    base = remove_binding(base, match);
   }
+  const docs = base === undefined ? undefined : fragments(base);
+  if (!docs) return previous ? {text:input, record:previous} : {text:input};
+  const hasDatabase = docs.some(doc => doc?.CompileFlags && Object.hasOwn(doc.CompileFlags, 'CompilationDatabase'));
   const created = input === undefined || (previous?.created && !base);
-  if (!directory || base.includes(marker) || has_database(base)) {
+  if (!directory || base.includes(marker) || hasDatabase) {
     return {text:created && !base ? undefined : base};
   }
-  const nl = base.includes('\r\n') ? '\r\n' : '\n';
+  const nl = input?.includes('\r\n') ? '\r\n' : '\n';
   const prefix = base ? nl + '---' + nl : '';
   const fragment = prefix + [marker, 'CompileFlags:', '  CompilationDatabase: ' + JSON.stringify(directory), ''].join(nl);
   return {text:base + fragment, record:{fragment, created:Boolean(created)}};

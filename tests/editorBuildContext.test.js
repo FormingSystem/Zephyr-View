@@ -13,6 +13,7 @@ try {
   ({current_image, sync_cpp, register_editor_build_context} = require('../extension/editorBuildContext'));
 } finally { Module._load = loader; }
 const {clangd_edit, sync_clangd} = require('../extension/editorClangdConfig');
+const yaml = Module.createRequire(require.resolve('../extension/editorClangdConfig'))('js-yaml');
 
 const uri = fsPath => ({scheme:'file', fsPath, path:fsPath, toString:() => fsPath});
 const folder = {uri:uri(path.resolve('ws'))};
@@ -157,6 +158,56 @@ test('clangd preserves YAML bytes and user overrides across target switches and 
   assert.equal(reopened.text, clangd_edit(undefined, undefined, 'build B').text);
   const userTail = 'Index:\n  Background: Skip\n';
   assert.equal(clangd_edit(reopened.text + userTail, reopened.record, undefined).text, userTail);
+});
+
+test('clangd keeps appended options outside earlier If scopes when rebinding or clearing', () => {
+  const initial = 'If:\n  PathMatch: src/.*\nIndex:\n  Background: Skip';
+  const diagnostics = 'Diagnostics:\n  UnusedIncludes: None\n';
+  for (const end of ['', '\n']) {
+    const own = clangd_edit(initial + end, undefined, 'build A');
+    for (const tail of [diagnostics, '---\n' + diagnostics]) {
+      const input = own.text + tail;
+      const expected = [yaml.load(initial), yaml.load(diagnostics)];
+      for (const record of [own.record, undefined]) {
+        const switched = clangd_edit(input, record, 'build B');
+        assert.deepEqual(yaml.loadAll(switched.text), [...expected, {CompileFlags:{CompilationDatabase:'build B'}}]);
+        const cleared = clangd_edit(switched.text, switched.record, undefined);
+        assert.deepEqual(yaml.loadAll(cleared.text), expected);
+        assert.ok(cleared.text.startsWith(initial + end));
+        assert.ok(cleared.text.endsWith(tail));
+        assert.deepEqual(clangd_edit(input, record, undefined), cleared);
+      }
+    }
+  }
+});
+
+test('clangd keeps user flags under CompileFlags and respects an added database', () => {
+  const flags = '  # local flags\r\n  Add: [-DFEATURE=1]\r\n  Remove: [-Werror]\r\n';
+  for (const initial of [undefined, 'If:\r\n  PathMatch: test/.*']) {
+    const own = clangd_edit(initial, undefined, 'build A');
+    const input = own.text + flags;
+    const switched = clangd_edit(input, own.record, 'build B');
+    const expected = yaml.loadAll(input);
+    delete expected.at(-1).CompileFlags.CompilationDatabase;
+    const cleared = clangd_edit(switched.text, switched.record, undefined);
+    assert.deepEqual(yaml.loadAll(cleared.text), expected);
+    assert.ok(cleared.text.endsWith(flags));
+    const manual = '---\r\nCompileFlags: {CompilationDatabase: manual}\r\n';
+    assert.deepEqual(clangd_edit(input + manual, own.record, 'build B'), {text:cleared.text + manual});
+    const invalid = input + '  Remove: [';
+    assert.equal(clangd_edit(invalid, own.record, undefined).text, invalid);
+  }
+});
+
+test('clangd recognizes a generated fragment after line ending edits', () => {
+  const own = clangd_edit(undefined, undefined, 'build A');
+  for (const input of [own.text.trimEnd(), own.text.replaceAll('\n', '\r\n')]) {
+    const switched = clangd_edit(input, own.record, 'build B');
+    assert.equal(yaml.load(switched.text).CompileFlags.CompilationDatabase, 'build B');
+    assert.deepEqual(clangd_edit(input, own.record, undefined), {text:undefined});
+    const manual = input.replace('build A', 'manual');
+    assert.equal(clangd_edit(manual, own.record, 'build B').text, manual);
+  }
 });
 
 test('trusted workspace refresh binds each nested root independently and releases a cleared selection', async t => {
