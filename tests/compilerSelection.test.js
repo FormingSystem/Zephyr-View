@@ -430,6 +430,34 @@ test('LLVM targets shared by multiple architectures honor compound flag tests an
   assert.equal(catalog.sdk_triplet(gnu,{arch:'arc',config:new Map([['CONFIG_OPTION','y']])}),'arc-custom');
 });
 
+test('grouped ARCH and Kconfig checks select GNU and LLVM targets, ignoring quoted samples',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const script=[
+    'message(STATUS "Example: if(ARCH STREQUAL arc) set(triple unused) endif()")',
+    'if((ARCH STREQUAL arm) OR (("arm64" STREQUAL "${ARCH}")))',
+    '  if((CONFIG_V8 OR DEFINED CONFIG_V7) AND NOT (CONFIG_SMALL OR CONFIG_BASE))',
+    '    set(triple arm-main)',
+    '  else()','    set(triple arm-base)','  endif()',
+    'elseif((ARCH STREQUAL riscv) OR VENDOR_ARCH)','  set(triple other)','endif()'
+  ].join('\n');
+  const file=await put(sdk,'cmake/zephyr/llvm/target.cmake',script);
+  const label=async(arch,flags)=>(await catalog.sdk_catalog(sdk,base,{
+    arch,config:flags && new Map(flags.map(name=>['CONFIG_'+name,'y']))
+  })).options.find(row=>row.family==='llvm')?.label;
+  assert.equal(await label('arm'),'LLVM · Clang','missing build flags');
+  assert.equal(await label('arm',['V8']),'LLVM · Clang · arm-main');
+  assert.equal(await label('arm64',['V7']),'LLVM · Clang · arm-main');
+  assert.equal(await label('arm',['V8','BASE']),'LLVM · Clang · arm-base');
+  assert.equal(await label('riscv',[]),undefined,'unknown alternative');
+  assert.equal(await label('arc',[]),undefined,'quoted example');
+  const gnu=script.replaceAll('set(triple ','set(CROSS_COMPILE_TARGET_arm ');
+  assert.equal(catalog.sdk_triplet(gnu,{arch:'arm'}),undefined);
+  assert.equal(catalog.sdk_triplet(gnu,{arch:'arm',config:new Map()}),'arm-base');
+  await fs.writeFile(file,'if((ARCH STREQUAL arm)\nset(triple partial)\nendif()');
+  assert.equal(await label('arm',[]),undefined,'incomplete outer command');
+});
+
 test('SDK rules reuse parsed programs, never board decisions, and follow edits and explicit refresh',async t=>{
   const {sdk,base}=await fixture(t);
   const {sdkTargetRules}=require('../extension/toolchainDiscoveryCache');

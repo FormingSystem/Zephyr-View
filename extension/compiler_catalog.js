@@ -123,36 +123,67 @@ function testedArchitecture(expression) {
   if (literal) return literal[1] || literal[2];
 }
 
-// Accept only alternative literal architectures. A guard involving an
-// unrelated variable is not evidence that the SDK supports a board.
-function architectureChoices(expression) {
-  const names=expression.split(/\s+OR\s+/).map(testedArchitecture);
-  return names.every(Boolean) ? names : [];
+function* conditionTerms(args) {
+  let start=0;
+  for (let i=0;i<=args.length;i++) {
+    if (i!==args.length && args[i]!=='AND' && args[i]!=='OR') continue;
+    yield {words:args.slice(start,i),operator:args[i]};
+    start=i+1;
+  }
 }
 
-function condition({names,terms}, facts, triple) {
-  if (names) return names.length ? names.includes(facts.arch) : undefined;
-  // Flat AND/OR chains of build flags occur inside the architecture
-  // branches. Preserve an unknown operand unless the result is certain.
-  let value=flagValue(terms[0],facts,triple);
-  for (let i=1;i<terms.length;i+=2) {
-    const other=flagValue(terms[i+1],facts,triple);
-    const decisive=terms[i]==='OR';
-    if (value===decisive || other===decisive) value=decisive;
-    else if (value===undefined || other===undefined) value=undefined;
+// CMake evaluates AND and OR left to right within each group. Compile the
+// groups once, then resolve flags against each build without reparsing.
+function targetCondition(args) {
+  const terms=[];
+  let alternatives=true;
+  const names=[];
+  for (const {words,operator} of conditionTerms(args)) {
+    if (!words.length) return {};
+    const negative=words[0]==='NOT';
+    if (negative) words.shift();
+    let test;
+    if (words.length===1 && Array.isArray(words[0])) test=targetCondition(words[0]);
+    else if (!words.some(Array.isArray)) {
+      const expression=words.join(' ');
+      const arch=testedArchitecture(expression);
+      test=arch ? {names:[arch]} : {expression};
+    } else return {};
+    if (negative) test.negative=true;
+    terms.push(test);
+    // Only positive alternatives of literal ARCH comparisons declare
+    // support. A vendor variable mixed with ARCH is not sufficient evidence.
+    if (!negative && test.names) names.push(...test.names);
+    else alternatives=false;
+    if (operator==='AND') alternatives=false;
+    if (operator) terms.push(operator);
   }
-  return value;
+  return alternatives && names.length ? {names} : {terms};
+}
+
+function condition({names,terms,expression,negative},facts,triple) {
+  let value;
+  if (names) value=names.includes(facts.arch);
+  else if (expression) value=flagValue(expression,facts,triple);
+  else if (terms?.length) {
+    value=condition(terms[0],facts,triple);
+    for (let i=1;i<terms.length;i+=2) {
+      const other=condition(terms[i+1],facts,triple);
+      const decisive=terms[i]==='OR';
+      if (value===decisive || other===decisive) value=decisive;
+      else if (value===undefined || other===undefined) value=undefined;
+    }
+  }
+  return value===undefined || !negative ? value : !value;
 }
 
 function flagValue(expression,facts,triple) {
   if (triple && /^DEFINED\s+triple$/.test(expression)) return true;
-  const test=/^(NOT\s+)?(DEFINED\s+)?(CONFIG_\w+)$/.exec(expression);
+  const test=/^(DEFINED\s+)?(CONFIG_\w+)$/.exec(expression);
   if (!test) return;
-  const [,negative,defined,flag]=test;
-  let enabled;
-  if (facts.config) enabled=defined ? facts.config.has(flag) : facts.config.get(flag)==='y';
-  else if (!defined && facts.split_arm && flag==='CONFIG_ARM64') enabled=facts.arch==='arm64';
-  if (enabled!==undefined) return negative ? !enabled : enabled;
+  const [,defined,flag]=test;
+  if (facts.config) return defined ? facts.config.has(flag) : facts.config.get(flag)==='y';
+  if (!defined && facts.split_arm && flag==='CONFIG_ARM64') return facts.arch==='arm64';
 }
 
 // Each branch remembers whether a preceding arm of this same if-chain won.
@@ -170,24 +201,41 @@ function cmakeCode(script='') {
     part=>part.startsWith('"') ? part : ' ');
 }
 
+// A quoted example or an argument of message() is never a command. Do
+// not publish nested fragments from an incomplete edit of target.cmake.
+function* cmakeCommands(script) {
+  const tokens=cmakeCode(script).matchAll(/"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"\\])+/g);
+  const stack=[];
+  let command;
+  for (const [word] of tokens) {
+    if (word==='(') {
+      if (stack.length>=64) return;
+      stack.push([]);
+    } else if (word===')') {
+      if (!stack.length) return;
+      const args=stack.pop();
+      if (stack.length) stack.at(-1).push(args);
+      else {
+        yield {command,args};
+        command=undefined;
+      }
+    } else if (stack.length) stack.at(-1).push(word);
+    else command=word.toLowerCase();
+  }
+}
+
 function targetRules(script) {
-  const uncommented=cmakeCode(script);
-  const statements=uncommented.matchAll(/\b(if|elseif|else|endif|set|unset)\s*\(\s*([^()]*)\)/gi);
   const steps=[],architectures=new Set();
   let direct=false;
-  for (const [,keyword,raw] of statements) {
-    const command=keyword.toLowerCase(),value=raw.trim();
-    const step={command};
+  for (const {command,args} of cmakeCommands(script)) {
     if (command==='if' || command==='elseif') {
-      if (/"|\bSTREQUAL\b/.test(value)) {
-        step.names=architectureChoices(value);
-        for (const arch of step.names) architectures.add(arch);
-      } else step.terms=value.split(/\s+(AND|OR)\s+/);
+      const test=targetCondition(args);
+      for (const arch of test.names || []) architectures.add(arch);
+      steps.push({command,...test});
     } else if (command==='set' || command==='unset') {
-      step.args=value.split(/\s+/);
-      if (step.args[0]==='CMAKE_C_COMPILER_TARGET') direct=true;
-    }
-    steps.push(step);
+      if (args[0]==='CMAKE_C_COMPILER_TARGET') direct=true;
+      steps.push({command,args});
+    } else if (command==='else' || command==='endif') steps.push({command});
   }
   return {steps,architectures,variable:direct?'CMAKE_C_COMPILER_TARGET':'triple'};
 }
@@ -223,7 +271,7 @@ function literalTarget(rules, facts, variable) {
       const [name,triplet,...extra]=step.args;
       const helper=variable==='CMAKE_C_COMPILER_TARGET' && name==='triple';
       if (!helper && name!==variable) continue;
-      const known=command==='set' && triplet && !extra.length && branches.every(branch=>branch.active);
+      const known=command==='set' && typeof triplet==='string' && !extra.length && branches.every(branch=>branch.active);
       const resolved=known ? targetValue(triplet,facts,triple) : undefined;
       if (helper) {
         triple=resolved;
@@ -261,29 +309,11 @@ function incompatible_sdk(host_tools,version_script,installed) {
     (maximum!==undefined && (exclusive==='<'?upper>=0:upper>0));
 }
 
-// Read a complete if/elseif before publishing any candidates. Quoted text
-// stays one argument, even when it contains parentheses or example commands.
-function* compilerTests(script) {
-  const tokens=cmakeCode(script).matchAll(/"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"\\])+/g);
-  let previous,tests,depth=0,negatedAt=0,term=[];
-  for (const [word] of tokens) {
-    if (word==='(') {
-      depth++;
-      if (depth===1) tests=/^(?:if|elseif)$/i.test(previous) ? [] : undefined;
-      else if (!negatedAt && previous==='NOT') negatedAt=depth;
-      term=[];
-    } else if (depth && (word===')' || word==='AND' || word==='OR')) {
-      // A direct NOT adds a fourth word. A negated group suppresses all
-      // nested comparisons up to its own closing parenthesis.
-      if (term.length===3 && term[1]==='STREQUAL') tests.push(term);
-      term=[];
-      if (word===')') {
-        if (negatedAt===depth) negatedAt=0;
-        depth--;
-        if (!depth && tests) yield* tests;
-      }
-    } else if (depth && tests && !negatedAt) term.push(word);
-    previous=word;
+// A negated group is not a positive declaration of a compiler family.
+function* compilerTests(args) {
+  for (const {words} of conditionTerms(args)) {
+    if (words.length===1 && Array.isArray(words[0])) yield* compilerTests(words[0]);
+    else if (words.length===3 && words[1]==='STREQUAL' && !words.some(Array.isArray)) yield words;
   }
 }
 
@@ -292,11 +322,14 @@ function* compilerTests(script) {
 function* compilerFamilies(script) {
   if (!script.includes('TOOLCHAIN_VARIANT_COMPILER')) return;
   const selector=/^(?:TOOLCHAIN_VARIANT_COMPILER|\$\{TOOLCHAIN_VARIANT_COMPILER\}|"\$\{TOOLCHAIN_VARIANT_COMPILER\}")$/;
-  for (const [left,,right] of compilerTests(script)) {
-    if (selector.test(left)===selector.test(right)) continue;
-    const family=selector.test(left) ? right : left;
-    const literal=/^(?:"([\w.+-]+)"|([\w.+-]+))$/.exec(family);
-    if (literal) yield literal[1] || literal[2];
+  for (const {command,args} of cmakeCommands(script)) {
+    if (command!=='if' && command!=='elseif') continue;
+    for (const [left,,right] of compilerTests(args)) {
+      if (selector.test(left)===selector.test(right)) continue;
+      const family=selector.test(left) ? right : left;
+      const literal=/^(?:"([\w.+-]+)"|([\w.+-]+))$/.exec(family);
+      if (literal) yield literal[1] || literal[2];
+    }
   }
 }
 
