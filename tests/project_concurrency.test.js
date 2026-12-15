@@ -179,6 +179,11 @@ test('thread groups filter by registration and follow exact calls without rebuil
       panel.focus_file(first.uri,first.line,first.column);
       check(all('.concurrency-site.concurrency-current').length===1 && q('.concurrency-current')===diagram,'highlight only the exact source column');
       check(actions[0].getAttribute('aria-pressed')==='true','follow the editor selection');
+      q('.concurrency-origins').click();
+      check(all('.concurrency-origin').length===6 && !panel.finder.rows,'origins are paged without opening the search index');
+      q('.concurrency-origin-more').click();
+      check(all('.concurrency-origin').length===12 && all('.concurrency-origin')[11].textContent.includes('worker_11'),
+        'registrations sharing a handler keep distinct positions');
       check(panel.root.scrollWidth<=panel.root.clientWidth+1,'the expanded list fits the narrowest panel');
       panel.update({...model,revision:8});
       const before=sent.length;
@@ -426,6 +431,79 @@ test('filtered match navigation crosses objects and pages and restores the query
       const before=sent.length;
       panel.update({...model,revision:8});prev.click();key(input,'ArrowUp');
       check(sent.length===before && !panel.finder.rows,'detached controls cannot reveal stale calls or initialize the new index');
+    }});
+});
+
+test('object origins distinguish IRQs, shared handlers and unproven entries across navigation',browser_required,async t=>{
+  const model=view([file('src/events.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'K_SEM_DEFINE(other,0,1);',
+    'void post(void) { k_sem_give(&done); k_sem_give(&done); }',
+    'void produce(void) { post(); post(); k_sem_give(&other); }',
+    'void receive(void) { k_sem_take(&done,K_FOREVER); }',
+    'void notify(void) { post(); }',
+    'void unknown(void) { k_sem_give(&done); }',
+    'K_THREAD_DEFINE(worker_a,1024,produce,0,0,0,5,0,0);',
+    'K_THREAD_DEFINE(worker_b,1024,produce,0,0,0,5,0,0);',
+    'K_THREAD_DEFINE(consumer,1024,receive,0,0,0,5,0,0);',
+    'K_THREAD_DEFINE(ambiguous,1024,unknown,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,notify,0,0);'
+  ].join('\n'))]);
+  model.entries.find(entry=>entry.name==='ambiguous').targets.push(model.functions[0].id);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],history=ZephyrProjectDiagram.history(window),check=(ok,msg)=>{if(!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,x)=>sent.push({op,...x}),history});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const click=node=>{
+        node.scrollIntoView({block:'center'});
+        const box=node.getBoundingClientRect(),x=box.left+box.width/2,y=box.top+box.height/2;
+        const target=document.elementFromPoint(x,y);
+        check(node.contains(target),'mouse target '+node.className);
+        target.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,clientX:x,clientY:y}));
+      };
+      const origin=name=>all('.concurrency-origin').find(n=>n.querySelector('strong').textContent.includes(name));
+      const source=name=>origin(name).parentElement.querySelector('.concurrency-origin-source');
+      const hits=()=>all('.concurrency-match');
+      click(q('.concurrency-origins'));
+      const card=q('.concurrency-site'),irq=model.interrupts.bindings[0];
+      const unknown=innerWidth<700?'入口待确认':'Unresolved entry';
+      check(all('.concurrency-origin').length===5 && !origin('ambiguous') && !source(unknown),'unresolved registration gets no source link');
+      check(origin('worker_a').textContent.includes('post') && origin('worker_b').querySelector('[data-kind=give]').textContent.endsWith(' 2'),
+        'count sites, not paths or other objects the handler can access');
+      click(source('worker_b'));check(sent.at(-1).id===model.entries.find(e=>e.name==='worker_b').id,'exact thread registration');
+      click(source('IRQ 7'));check(sent.at(-1).id===irq.id,'exact IRQ registration');
+      panel.focus_file(irq.uri,irq.line,irq.column);
+      check(card===q('.concurrency-site') && source('IRQ 7').classList.contains('concurrency-current'),
+        'opening evidence keeps the object view on editor echo');
+      click(origin('worker_a'));
+      check(hits().length===2 && hits().every(n=>n.textContent.includes('post')) && all('.origin-access').length===1,
+        'indirect helper accessed by thread');
+      click(q('.concurrency-direction[data-kind=give]'));click(hits()[1]);
+      const calls=model.functions.find(fn=>fn.name==='post').calls;
+      check(sent.at(-1).id===calls[1].id && card===q('.concurrency-site'),'precise source and stable graph');
+      click(origin('IRQ 7'));click(hits()[1]);
+      history.go(-1);
+      check(origin('worker_a').getAttribute('aria-pressed')==='true' && hits()[1].getAttribute('aria-pressed')==='true',
+        'the same site visited under another origin has distinct history');
+      history.go(1);click(q('.concurrency-match-prev'));
+      check(sent.at(-1).id===calls[0].id && origin('IRQ 7').getAttribute('aria-pressed')==='true','walk within IRQ evidence');
+      click(origin('consumer'));
+      check(!hits().length && q('.concurrency-direction[data-kind=give]').getAttribute('aria-pressed')==='true',
+        'changing entry does not silently broaden an active direction');
+      click(q('.concurrency-direction[data-kind=take]'));
+      check(hits().length===1 && hits()[0].textContent.includes('receive'),'receive at the original object only');
+      click(q('.concurrency-direction[data-kind=all]'));click(origin(unknown));
+      check(hits().length===1 && hits()[0].textContent.includes('unknown'),'do not guess ambiguous roots');
+      click(q('.concurrency-origin-clear'));
+      check(!q('.origin-access') && hits().some(n=>n.textContent.includes('other')),'clearing the origin returns to the previous scope');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'the origin table fits the narrow panel');
+      const stale=source('worker_a'),pick=origin('worker_a'),before=sent.length;
+      panel.update({...model,revision:8});stale.click();pick.click();
+      check(!panel.finder.rows && sent.length===before,'discard stale origin controls');
     }});
 });
 
