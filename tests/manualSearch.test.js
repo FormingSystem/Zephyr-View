@@ -364,6 +364,15 @@ test('example picker counts distinct co-occurring blocks, reuses their ranks and
   const first=index.resultPage(request,0);
   assert.deepEqual(first.companions,[{name:'release_bus',count:22},{name:'CONFIG_WAIT',count:1}]);
   const original=index.exampleFilter;
+  const anchored=index.resultPage(request,0,'',43);
+  assert.equal(anchored.anchor,43);
+  assert.deepEqual(anchored.companions.map(item=>item.retained),[21,undefined]);
+  assert.equal(index.resultPage(request,0,'@release_bus',43).retained,21);
+  assert.equal(index.resultPage(request,0,'@release_bus',42).retained,undefined);
+  assert.equal(index.resultPage(request,0,'@release_bus',1).retained,0);
+  assert.equal(index.resultPage(request,0,'@release_bus',0).retained,undefined);
+  assert.equal(index.resultPage(request,0,'@release_bus',44),undefined);
+  assert.deepEqual(first.companions,anchored.companions.map(({retained,...item})=>item),'do not mutate suggestions');
   assert.equal(index.resultPage(request,0,'@RELEASE_BUS').total,0);
   assert.equal(index.resultPage(request,0,'@release_bus_later').total,0,'undocumented symbol');
   assert.equal(index.resultPage(request,0,'@CONFIG_WAIT').rows[0].at,2);
@@ -1412,12 +1421,14 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await listeners.receive({...resourceLink,type:'manualImage'});
   assert.deepEqual(resources,['https://example.org/one']);
   assert.match(warnings.pop(),/cannot open/i);
-  const picker={type:'resultPage',session:links.session,sequence:links.sequence,at:0,filter:'#1'};
+  const picker={type:'resultPage',session:links.session,sequence:links.sequence,at:0,filter:'#1',anchor:0};
   for (const override of [{sequence:links.sequence-1},{session:links.session-1},{at:-1},{filter:42},{filter:'x'.repeat(121)},{}])
     await listeners.receive({...picker,...override});
   for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
   const resultList=queue.shift();
   assert.equal(resultList.type,'resultPage');
+  assert.equal(resultList.retained,0);
+  assert.equal(resultList.anchor,0);
   assert.equal(resultList.rows.length,1);
   assert.equal(resultList.rows[0].title,entry.title);
   assert.equal(resultList.rows[0].preview,undefined);
@@ -1876,10 +1887,14 @@ function exercise(markdown) {
     check(!picker.open && messages.at(-1).within===within && messages.at(-1).page===0,'keep the outline scope');
     send(initialPage);
     check(current()==='Topic 0' && document.activeElement===resultToggle,'restore focus at selected result');
+    nextItem.click();
     resultToggle.click();
     lineSearch.value='section';
     lineSearch.dispatchEvent(new Event('input'));
     key(lineSearch,'ArrowDown');
+    check(messages.at(-1).anchor===1,'carry selection when searching the picker');
+    send({...messages.at(-1),anchor:0,total:2,start:0,rows:[{...entry,at:0},{...entry,at:20}]});
+    check(picker.querySelector('.apply-subset').hidden,'ignore a reply anchored to another selection');
     send({...messages.at(-1),total:2,start:0,rows:[{...entry,at:0},{...entry,at:20}]});
     const applySubset=picker.querySelector('.apply-subset');
     check(!applySubset.hidden && applySubset.textContent.includes('2'),'offer to browse matches together');
@@ -2035,18 +2050,26 @@ function exercise(markdown) {
     check(messages.at(-1).inSection===false,'request code only');
     send({type:'occurrence',item:shownExample,session:4,sequence:34});
     check(!document.querySelector('.manual-prose'),'collapse section in place');
+    const third={...another,id:'8:2',line:91};
+    send({...examplePage,items:[shownExample,another,third],counts:{...examplePage.counts,example:3}});
+    nextItem.click();
     resultToggle.click();
-    send({...messages.at(-1),start:0,total:2,rows:[{...shownExample,at:0},{...another,at:1}],
-      companions:[{name:'mutex_init',count:1},{name:'CONFIG_'+'X'.repeat(110),count:1}]});
+    check(messages.at(-1).anchor===1,'retain selected example in the picker');
+    send({...messages.at(-1),start:0,total:3,rows:[{...shownExample,at:0},{...another,at:1},{...third,at:2}],
+      companions:[{name:'mutex_init',count:2,retained:1},{name:'CONFIG_'+'X'.repeat(110),count:1}]});
     const companions=picker.querySelector('.example-companions');
     check(companions.scrollWidth<=companions.clientWidth+1 && picker.scrollWidth<=picker.clientWidth+1,'long API name fits');
     companions.querySelector('button').click();
     check(!picker.open && messages.at(-1).subset==='@mutex_init' && messages.at(-1).kind==='example','filter by API');
-    send({...examplePage,subset:'@mutex_init',originalCount:2,originalRanks:[0],sequence:36});
+    send({...examplePage,subset:'@mutex_init',items:[shownExample,another],counts:{example:2},originalCount:3,
+      originalRanks:[0,1],sequence:36});
+    check(locateItem.textContent==='示例 2 / 2','keep the example after narrowing');
     check(document.querySelector('.clear-subset').textContent.includes('@mutex_init'),'show selected name');
     back.click();
     send({...examplePage,items:[shownExample,another],counts:{...examplePage.counts,example:2}});
     check(!walk.hidden && document.querySelector('.clear-subset').hidden,'restore unfiltered examples');
+    check(locateItem.textContent==='示例 2 / 2','back restores the original example');
+    prevItem.click();
     const beforeReopen=messages.length;
     document.querySelector('.example-name').click();
     check(messages.length===beforeReopen && document.querySelector('.example-prototype').textContent===declaration.signature,

@@ -366,14 +366,27 @@ function lineStarts(body) {
   return Uint32Array.from(starts);
 }
 
-function sourcePoint(starts,offset) {
+function rankAtOrBefore(starts,offset) {
   let low=0,high=starts.length;
   while (low+1<high) {
     const mid=(low+high)>>>1;
     if (starts[mid]>offset) high=mid;
     else low=mid;
   }
-  return {line:low,column:offset-starts[low]};
+  return low;
+}
+
+function sourcePoint(starts,offset) {
+  const line=rankAtOrBefore(starts,offset);
+  return {line,column:offset-starts[line]};
+}
+
+// The picker may be several pages away from the selected result. Return
+// just its new rank, never an entire index or a second batch of previews.
+function retainedRank(indices,anchor) {
+  if (anchor===undefined || !indices?.length) return;
+  const rank=rankAtOrBefore(indices,anchor);
+  if (indices[rank]===anchor) return rank;
 }
 
 // Filter original source lines, not clipped snippets. Store occurrence
@@ -861,10 +874,11 @@ class ManualIndex {
 
   // Page objects already own the lifetime of these rankings. Only materialize
   // titles for the visible picker rows; never render all intermediate pages.
-  resultPage(request,at,filter='') {
+  resultPage(request,at,filter='',anchor) {
     if (!Number.isSafeInteger(at) || at<0 || typeof filter!=='string' || filter.length>120) return;
     const ids=this.pageRankings.get(this.search(request).items);
     if (!ids || at>=ids.length) return;
+    if (anchor!==undefined && (!Number.isSafeInteger(anchor) || anchor<0 || anchor>=ids.length)) return;
     const indices=filter ? this.resultIndices(ids,filter).indices : undefined;
     const total=indices?.length ?? ids.length;
     if (at && at>=total) return;
@@ -876,8 +890,15 @@ class ManualIndex {
       rows.push({at:index,title:title.slice(0,180),file,line,kind});
     }
     const result={start,rows,total,filter};
+    if (anchor!==undefined) {
+      result.anchor=anchor;
+      result.retained=retainedRank(indices,anchor);
+    }
     if (request.kind==='example' && !request.subset && !filter && total>1 && typeof ids[0]==='string') {
-      result.companions=this.exampleCompanions(ids).suggestions;
+      const {suggestions,byName}=this.exampleCompanions(ids);
+      result.companions=anchor===undefined ? suggestions : suggestions.map(item=>({
+        ...item,retained:retainedRank(byName.get(item.name).indices,anchor)
+      }));
     }
     return result;
   }
@@ -1171,7 +1192,7 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
     if (next.type==='occurrence' || next.type==='matchPage' || next.type==='resultPage') {
       if (scanning || updating || dirty.size || next.sequence!==request.sequence) return;
       if (next.type==='resultPage') {
-        const page=index.resultPage(request,next.at,next.filter);
+        const page=index.resultPage(request,next.at,next.filter,next.anchor);
         if (page) parentPort.postMessage({type:'resultPage',sequence:request.sequence,...page});
         return;
       }

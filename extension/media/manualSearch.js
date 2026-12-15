@@ -126,10 +126,7 @@
     if (!current || current.loading || !subset) return;
     const item=selectedItem();
     const original=current.originalRanks[item ? current.items.indexOf(item) : 0] ?? 0;
-    const previous=item && bookmark();
-    rememberSearch();
-    showIndex(original,true);
-    if (previous) Object.assign(restore,{selected:previous.selected,at:previous.at,inSection:previous.inSection});
+    changeSubset(undefined,original);
   });
   clearSubset.className='clear-subset';
   clearSubset.hidden=true;
@@ -768,12 +765,21 @@
   const matchHeader=el('div','match-header');
   const matchRows=el('div','match-rows');
   const companions=el('div','example-companions');
-  const applySubset=button('',()=>{
-    if (!listScope || listScope.item || pendingList || !lastMatches?.filter) return;
-    const filter=lastMatches.filter;
+  function changeSubset(filter,rank) {
+    const previous=rank!==undefined && selectedItem() && bookmark();
     closeMatchList();
     rememberSearch();
-    showIndex(0,true,filter);
+    showIndex(rank ?? 0,true,filter);
+    // The results list has changed, so reveal the new title instead of
+    // replaying old scroll offsets. Keep the reading state on a surviving hit.
+    if (previous) {
+      const {selected,at,inSection,api,section}=previous;
+      Object.assign(restore,{selected,at,inSection,api,section});
+    }
+  }
+  const applySubset=button('',()=>{
+    if (!listScope || listScope.item || pendingList || !lastMatches?.filter) return;
+    changeSubset(lastMatches.filter,lastMatches.retained);
   });
   applySubset.hidden=true;
   applySubset.className='apply-subset';
@@ -885,7 +891,7 @@
     matchPages.replaceChildren();
     if (!matchDialog.open) matchDialog.showModal();
     if (lastMatches && displayMatches(lastMatches)) return;
-    host.postMessage({type,session,sequence:current.sequence,id:item?.id,at,filter});
+    host.postMessage({type,session,sequence:current.sequence,id:item?.id,at,filter,anchor:item ? undefined : listScope.index});
   }
   function resultChoice(row) {
     const choice=button('',()=>{
@@ -901,12 +907,8 @@
     companions.replaceChildren();
     if (!suggestions?.length || subset || listScope.item || kind!=='example') return;
     companions.append(el('small','',t('同一示例中还包含','Also in these examples')));
-    for (const {name,count} of suggestions) {
-      const pick=button('',()=>{
-        closeMatchList();
-        rememberSearch();
-        showIndex(0,true,'@'+name);
-      });
+    for (const {name,count,retained} of suggestions) {
+      const pick=button('',()=>changeSubset('@'+name,retained));
       pick.title=t('只看同时包含该名称的示例','Show only examples containing this name')+' · '+name;
       pick.append(el('code','',name),el('span','',String(count)));
       companions.append(pick);
@@ -928,6 +930,7 @@
     const {at,filter,typing,action}=pendingList;
     const {item,type,index}=listScope;
     if (type!==data.type || (item && (item!==selectedItem() || data.id!==item.id))) return;
+    if (!item && data.anchor!==index) return;
     const {start,rows,total}=data,end=start+rows.length;
     if (filter!==data.filter || at<start || (total && at>=end)) return;
     lastMatches=data;

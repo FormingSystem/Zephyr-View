@@ -306,10 +306,10 @@ function createManual(api,context,target) {
       return;
     }
     if (message.type==='resultPage') {
-      const {sequence,at,filter=''}=message;
+      const {sequence,at,filter='',anchor}=message;
       if (items.size && message.session===session && sequence===request.sequence &&
           Number.isSafeInteger(at) && at>=0 && typeof filter==='string' && filter.length<=120)
-        worker?.postMessage({type:'resultPage',sequence,at,filter});
+        worker?.postMessage({type:'resultPage',sequence,at,filter,anchor});
       return;
     }
     if (message.type==='occurrence' || message.type==='matchPage') {
