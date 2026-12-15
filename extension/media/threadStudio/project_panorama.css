@@ -43,6 +43,9 @@
 .call-bar {padding:2px 0;}
 .call-trail {flex:1;overflow-x:auto;scrollbar-width:thin;padding:2px;gap:0;}
 .call-trail>* {flex:none;}
+.call-trail:not(.expanded) .call-level {flex:0 1 auto;min-width:0;}
+.call-trail:not(.expanded) .call-level:first-child {min-width:min(6.5ch,20%);}
+.call-trail:not(.expanded) .call-level[aria-current]:not(:first-child) {min-width:min(18ch,38%);}
 .pan-call-path button {
   color:var(--vscode-textLink-foreground,LinkText);background:transparent;cursor:pointer;
   border:1px solid transparent;border-radius:4px;padding:.3em .48em;white-space:nowrap;
@@ -77,10 +80,14 @@
 .call-site[data-compile-state=inactive] {opacity:.5;text-decoration:line-through;}
 .call-site[data-compile-state=unknown] {text-decoration:underline dotted;}
 .call-prompt {color:var(--vscode-editorWarning-foreground,var(--diagram-irq));}
+@container (max-width: 820px) {
+  .call-bar:has(.call-level:nth-of-type(3)) {flex-wrap:wrap;}
+  .call-bar:has(.call-level:nth-of-type(3)) .call-trail {order:-1;flex-basis:100%;}
+  .call-down {margin-inline-start:auto;}
+}
 @container (max-width: 620px) {
   .call-bar {flex-wrap:wrap;}
   .call-trail {order:-1;flex-basis:100%;}
-  .call-down {margin-inline-start:auto;}
 }
 .pan-scene {position:absolute;top:0;left:0;}
 .pan-scene .pan-node {position:absolute;display:flex;align-items:center;gap:8px;text-align:start;overflow:hidden;cursor:pointer;padding:0 9px;}

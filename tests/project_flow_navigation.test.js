@@ -243,8 +243,8 @@ test('a long call path retains its chosen origin through history and rejects obs
     'project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama','project_function_graph','project_flow'],
     styles:['project_panorama','project_studio','project_flow','project_diagram'],body:'<main id="project-studio"></main>',
     input:sources({
-      'main.c':['int main(void) {','  alpha(1);','  alpha(2);','  return 0;','}'],
-      'walk.c':['void alpha(int x) { beta(); }','void beta(void) { gamma(); }','void gamma(void) { delta(); }',
+      'main.c':['int main(void) {','  watch_runtime_run(1);','  watch_runtime_run(2);','  return 0;','}'],
+      'walk.c':['void watch_runtime_run(int x) { update_frame_model(); }','void update_frame_model(void) { watch_view_invalidate(); }','void watch_view_invalidate(void) { delta(); }',
         'void delta(void) { omega(); }','void omega(void) { omega(); }']
     }),exercise:({model,graphs})=>{
       const check=(ok,message)=>{if (!ok) throw Error(message);};
@@ -264,17 +264,28 @@ test('a long call path retains its chosen origin through history and rejects obs
       check(!q('.call-prompt').hidden && view.selected===model.functions.find(fn=>fn.name==='main').id,
         'a repeated destination requires a call site');
       q('[data-site="'+origin.id+'"]').click();
-      for (const name of ['alpha','beta','gamma','delta','omega']) {
+      for (const name of ['watch_runtime_run','update_frame_model','watch_view_invalidate','delta','omega']) {
         if (!q('.call-name')) q('.call-down').click();
         const enter=q('button.call-name');
         check(enter.textContent===name,'downstream '+name);
         enter.click();reply();
         check(q('[aria-current=step]').textContent===name,'active level '+name);
+        if (name==='watch_view_invalidate') {
+          const trail=q('.call-trail');
+          for (const width of [420,680,920]) {
+            host.style.width=width+'px';
+            const bounds=trail.getBoundingClientRect();
+            check(q('.call-level').getBoundingClientRect().left>=bounds.left &&
+              q('[aria-current]').getBoundingClientRect().right<=bounds.right &&
+              trail.scrollWidth<=trail.clientWidth,'entry and current function are both visible at '+width);
+          }
+          host.style.removeProperty('width');
+        }
       }
       check(q('.call-more') && q('.call-link').textContent.startsWith('L'),'collapse only intermediate levels');
       q('.call-more').click();
       const levels=[...host.querySelectorAll('.call-level')];
-      check(levels.map(el=>el.textContent).join('/')==='main/alpha/beta/gamma/delta/omega','reveal the complete prefix');
+      check(levels.map(el=>el.textContent).join('/')==='main/watch_runtime_run/update_frame_model/watch_view_invalidate/delta/omega','reveal the complete prefix');
       check(document.documentElement.scrollWidth<=innerWidth,'a long path stays inside the editor');
       q('.call-down').click();q('.call-name').click();
       check(q('.call-file').textContent.includes('Recursive') && host.querySelectorAll('.call-level').length===6,
