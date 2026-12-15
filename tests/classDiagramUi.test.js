@@ -455,6 +455,44 @@ function check_adjacent_picker(check,t) {
   open();select('outgoing');filter('device23 L53');rows()[0].click();
   check(view.focus==='n0' && q('.uml-focus .uml-evidence').dataset.memberIndex==='22' && !view.index.memberLists &&
     !view.index.rows && !view.index.lines && !jumps.length,'show an offscreen forward field without global indexing or source jumps');
+  check(!q('.uml-adjacent-walk'),'a single match keeps the ordinary group controls');
+  const step=by=>q('[data-link-step="'+by+'"]'),bar=()=>q('.uml-adjacent-walk'),progress=()=>bar().querySelector('output').textContent;
+  const before=view.back.length;
+  open();filter('');select('incoming');filter('L5101');rows()[1].click();
+  const matches=view.adjacentWalk.rows,activeWire=q('button[data-uml-edge="25"]'),nav=bar();
+  check(progress()===t('传入','Incoming')+' 2 / 2' && nav.scrollWidth<=nav.clientWidth+1,
+    'replace group arrows with current filter controls inside a narrow footer');
+  step(1).click();
+  check(q('button[data-uml-edge="25"]')===activeWire && activeWire.classList.contains('picked') &&
+    q('.uml-evidence').dataset.memberIndex==='5000' && q('.uml-hit.picked').dataset.umlEdge==='25' &&
+    progress().endsWith('1 / 2') && document.activeElement===step(1),'wrap between two declarations on one line and keep arrow focus');
+  step(-1).click();
+  check(bar()===nav && view.adjacentWalk.rows===matches && view.back.length===before+1 &&
+    q('.uml-evidence').dataset.memberIndex==='5001','reuse controls, rows and history on each step');
+  q('.uml-back').click();
+  check(!bar() && q('.uml-hit.picked').dataset.umlEdge==='22','one back action returns to the previous relationship');
+  q('.uml-forward').click();
+  check(progress().endsWith('2 / 2') && q('.uml-hit.picked').dataset.umlEdge==='26','forward resumes the walk');
+  open();check(dialog().querySelector('input').value==='L5101' && rows()[1].hasAttribute('aria-current'),
+    'reopen at the exact match and filter');
+  filter('');select('outgoing');rows()[0].click();
+  const crossing=step(-1),trail=view.back.length;
+  crossing.click();
+  check(view.page===6 && q('.uml-hit.picked').dataset.umlEdge==='24' && q('.uml-evidence').dataset.memberIndex==='24' &&
+    progress().endsWith('25 / 25') && document.activeElement===crossing,'skip six groups and keep the same arrow');
+  step(1).click();
+  q('.uml-focus [data-member-index="1"]').click();
+  check(progress().endsWith('2 / 25') && q('.uml-hit.picked').dataset.umlEdge==='1','follow a unique field to its active wire');
+  q('button[data-uml-edge="2"]').click();
+  check(progress().endsWith('3 / 25') && jumps.length===2,'picking a visible link updates the active ordinal');
+  step(1).click();step(1).click();
+  check(view.page===1 && q('.uml-hit.picked').dataset.umlEdge==='4' && view.back.length===trail && jumps.length===2,
+    'continue from the picked relationship across pages without jumping into the editor');
+  bar().querySelector('button:last-child').click();
+  check(!bar() && q('.uml-adjacent-find').textContent==='2 / 7' && document.activeElement===q('.uml-adjacent-find') &&
+    q('.uml-hit.picked').dataset.umlEdge==='4','finish at the selected wire and recover ordinary group navigation');
+  open();filter('device');rows()[0].click();q('[data-uml-type]').click();
+  check(!bar(),'stop the walk when selecting an unrelated declaration');
   for (let i=1;i<=7;i++) {view.visit('n'+i);open();close();}
   check(view.index.adjacent.size===6 && !view.index.adjacent.has('n0'),'evict older local indexes across types');
   open();view.update(graph,true,source,1);

@@ -104,6 +104,14 @@
 .uml-workspace :is(.uml-member-pages,.uml-member-walk) button {padding:.35em .15em; text-align:center; color:var(--uml-action); font-variant-numeric:tabular-nums; outline-offset:-2px;}
 .uml-member-pages .uml-member-find,.uml-footer .uml-adjacent-find {text-decoration:underline dotted; text-underline-offset:.2em;}
 .uml-footer .uml-adjacent-find {color:var(--uml-action); font-variant-numeric:tabular-nums;}
+.uml-adjacent-walk {display:grid; grid-template-columns:2em minmax(0,1fr) 2em 2em; width:min(38rem,100%); min-width:0;
+  align-items:stretch; border-radius:4px; background:var(--vscode-sideBar-background,var(--vscode-editor-background));}
+.uml-adjacent-walk button {min-width:0; padding:.4em .15em; color:var(--uml-action);}
+.uml-adjacent-walk button:hover {background:var(--vscode-list-hoverBackground);}
+.uml-adjacent-walk .uml-adjacent-find {display:flex; align-items:center; gap:.65em; text-decoration:none;}
+.uml-adjacent-walk output {flex:none; white-space:nowrap; text-decoration:underline dotted; text-underline-offset:.2em;}
+.uml-adjacent-walk span {overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--uml-ink);
+  font: .95em/1.4 var(--vscode-editor-font-family,monospace);}
 .uml-member-pages [data-more] {border-inline-start:1px solid var(--uml-border);}
 .uml-member-pages button:disabled {opacity:.4; cursor:default;}
 :is(.uml-member-pages,.uml-member-walk) button:hover:enabled {background:var(--vscode-list-hoverBackground);}
