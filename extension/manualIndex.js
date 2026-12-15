@@ -1077,9 +1077,10 @@ class ManualIndex {
     return this.active;
   }
 
-  matchPage(item,at,filter='') {
+  matchPage(item,at,filter='',anchor) {
     if (!item?.point || !Number.isSafeInteger(at) || at<0 || at>=item.point.total) return;
     if (typeof filter!=='string' || filter.length>120) return;
+    if (anchor!==undefined && (!Number.isSafeInteger(anchor) || anchor<0 || anchor>=item.point.total)) return;
     const row=this.rowFor(item.id);
     const positions=row && this.positions(item,row);
     if (!positions) return;
@@ -1101,7 +1102,12 @@ class ManualIndex {
         after:row.body.slice(end,Math.min(last,end+56)).trimEnd()+(last>end+56?'…':'')
       });
     }
-    return {start,rows,total,filter};
+    const result={start,rows,total,filter};
+    if (anchor!==undefined) {
+      result.anchor=anchor;
+      result.retained=ids ? retainedRank(ids,anchor) : anchor;
+    }
+    return result;
   }
 
   occurrence(item,at,inSection=false) {
@@ -1292,7 +1298,7 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
       }
       const original=index.search(request).items.find(item=>item.id===next.id);
       if (next.type==='matchPage') {
-        const page=index.matchPage(original,next.at,next.filter);
+        const page=index.matchPage(original,next.at,next.filter,next.anchor);
         if (page) parentPort.postMessage({type:'matchPage',sequence:request.sequence,id:next.id,...page});
         return;
       }

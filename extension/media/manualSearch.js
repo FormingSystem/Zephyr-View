@@ -842,6 +842,7 @@
         index:selected ? current.originalRanks[current.items.indexOf(selected)] : undefined};
       matchFilter.value=subset;
     }
+    listScope.recent=new Map();
     matchHeading.textContent=item?.title ?? ((edit ? editLabel : findResult)+' · '+kinds[kind]);
     matchHeading.title=item?.file ?? (group || within || input.value);
     matchFilter.placeholder=item ? t('筛选行内文字或位置，如 L98:41','Line text or location, e.g. L98:41')
@@ -895,9 +896,18 @@
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     const row=event.target.closest('button');
     if (!row) return;
-    if (event.key==='ArrowDown') row.nextElementSibling?.focus();
-    else if (event.key==='ArrowUp') (row.previousElementSibling || matchFilter).focus();
-    else if (event.key==='Home') matchRows.firstElementChild.focus();
+    const {start,rows,total}=lastMatches;
+    const rank=start+Array.prototype.indexOf.call(matchRows.children,row);
+    if (event.key==='PageDown') requestMatches(Math.min(total-1,rank+rowsPerPage));
+    else if (event.key==='PageUp') requestMatches(Math.max(0,rank-rowsPerPage));
+    else if (event.key==='ArrowDown') {
+      if (row.nextElementSibling) row.nextElementSibling.focus();
+      else if (start+rows.length<total) requestMatches(start+rows.length);
+    } else if (event.key==='ArrowUp') {
+      if (row.previousElementSibling) row.previousElementSibling.focus();
+      else if (start) requestMatches(start-1);
+      else matchFilter.focus();
+    } else if (event.key==='Home') matchRows.firstElementChild.focus();
     else if (event.key==='End') matchRows.lastElementChild.focus();
     else return;
     event.preventDefault();
@@ -916,6 +926,12 @@
     applySubset.hidden=true;
     matchPages.replaceChildren();
   }
+  // Both worker pickers return 12 rows per page. Cache only a few visited
+  // pages inside this dialog, never the whole list or rendered DOM.
+  const rowsPerPage=12;
+  function pageKey(at,filter) {
+    return Math.floor(at/rowsPerPage)+'/'+filter;
+  }
   function requestMatches(at,typing=false,action) {
     clearTimeout(matchTimer);
     matchTimer=undefined;
@@ -930,7 +946,10 @@
     matchPages.replaceChildren();
     if (!matchDialog.open) matchDialog.showModal();
     if (lastMatches && displayMatches(lastMatches)) return;
-    host.postMessage({type,session,sequence:current.sequence,id:item?.id,at,filter,edit:listScope.edit,anchor:item ? undefined : listScope.index});
+    const cached=listScope.recent.get(pageKey(at,filter));
+    if (cached && displayMatches(cached)) return;
+    const anchor=item && !filter ? undefined : listScope.index;
+    host.postMessage({type,session,sequence:current.sequence,id:item?.id,at,filter,edit:listScope.edit,anchor});
   }
   function resultChoice(row,rank) {
     const choice=button('',()=>{
@@ -977,15 +996,63 @@
     choice.append(el('span','','L'+row.line+':'+(row.column+1)),snippet);
     return choice;
   }
+  function pageControls({start,total,retained},end) {
+    if (!start && end===total) return;
+    function arrow(icon,label,at) {
+      const control=button(icon,()=>requestMatches(at));
+      control.title=label;
+      control.setAttribute('aria-label',label);
+      control.disabled=at<0 || at>=total;
+      return control;
+    }
+    const prev=arrow('‹',t('上一页','Previous page'),start-1);
+    const next=arrow('›',t('下一页','Next page'),end);
+    const seek=el('input','match-seek');
+    seek.type='range';
+    seek.min='1';
+    seek.max=String(Math.ceil(total/rowsPerPage));
+    seek.value=String(1+start/rowsPerPage);
+    seek.setAttribute('aria-label',t('跳到结果页','Go to result page'));
+    const range=el('small','');
+    const offset=()=> (seek.valueAsNumber-1)*rowsPerPage;
+    function preview() {
+      const from=offset();
+      range.textContent=(from+1)+'–'+Math.min(from+rowsPerPage,total);
+      seek.setAttribute('aria-valuetext',range.textContent+' / '+total);
+    }
+    range.style.minWidth=(2*String(total).length+2)+'ch';
+    preview();
+    seek.addEventListener('input',preview);
+    seek.addEventListener('change',()=>{
+      if (offset()!==start) requestMatches(offset(),false,'seek');
+    });
+    matchPages.append(prev,seek,next,range);
+    if (retained!==undefined) {
+      const back=button('↩ '+(listScope.index+1),()=>{
+        if (retained>=start && retained<end) matchRows.children[retained-start].focus();
+        else requestMatches(retained);
+      });
+      back.className='match-return';
+      back.title=t('回到当前阅读项','Return to current item');
+      back.setAttribute('aria-label',back.title+' · '+(listScope.index+1));
+      matchPages.append(back);
+    }
+  }
   function displayMatches(data) {
     if (!pendingList || !matchDialog.open || data.session!==session || data.sequence!==current?.sequence) return;
     const {at,filter,typing,action}=pendingList;
     const {item,type,index}=listScope;
     if (type!==data.type || (item && (item!==selectedItem() || data.id!==item.id))) return;
-    if (!item && (data.anchor!==index || Boolean(data.edit)!==Boolean(listScope.edit))) return;
+    if ((!item || filter) && data.anchor!==index) return;
+    if (!item && Boolean(data.edit)!==Boolean(listScope.edit)) return;
     const {start,rows,total}=data,end=start+rows.length;
     if (filter!==data.filter || at<start || (total && at>=end)) return;
     lastMatches=data;
+    const {recent}=listScope;
+    const key=pageKey(start,filter);
+    recent.delete(key);
+    recent.set(key,data);
+    if (recent.size>8) recent.delete(recent.keys().next().value);
     pendingList=undefined;
     showCompanions(data.companions);
     matchRows.replaceChildren();
@@ -1007,14 +1074,11 @@
       if (row.at===index) choice.setAttribute('aria-current','true');
       matchRows.append(choice);
     });
-    if (start || end<total) {
-      const prev=button(t('上一页','Previous'),()=>requestMatches(start-1));
-      const next=button(t('下一页','Next'),()=>requestMatches(end));
-      prev.disabled=!start;
-      next.disabled=end===total;
-      matchPages.append(prev,el('small','',(start+1)+'–'+end+' / '+total),next);
-    }
-    if (action==='Enter') matchRows.firstElementChild.click();
+    pageControls({...data,retained:filter ? data.retained : index},end);
+    if (action==='seek') {
+      matchRows.scrollTop=0;
+      matchPages.querySelector('.match-seek')?.focus();
+    } else if (action==='Enter') matchRows.firstElementChild.click();
     else if (action==='ArrowDown') matchRows.firstElementChild.focus();
     else if (!typing) matchRows.children[at-start].focus();
     else if (!item && index!==undefined) matchRows.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});

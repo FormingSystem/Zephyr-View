@@ -188,7 +188,11 @@ details[open] .where {display:none;}
 .example-companions button:hover {background:var(--vscode-button-hoverBackground,Highlight);color:var(--vscode-button-foreground,HighlightText);}
 .example-companions code {font-family:var(--vscode-editor-font-family,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .example-companions span {font-size:.9em;font-variant-numeric:tabular-nums;}
-.match-pages:not(:empty) {padding-top:.25em;border-top:1px solid var(--rule);}
+.match-pages:not(:empty) {padding-top:.25em;border-top:1px solid var(--rule);flex:none;flex-wrap:wrap;}
+.match-pages button {padding:.1em .35em;min-width:1.75em;min-height:1.75em;}
+.match-pages button:not(.match-return) {font-size:1.25em;line-height:1;}
+.match-pages small,.match-return {font-variant-numeric:tabular-nums;white-space:nowrap;text-align:center;}
+.match-seek {min-width:4em;padding:0;margin:0;cursor:pointer;accent-color:var(--vscode-focusBorder,Highlight);}
 .match-rows {overflow:auto;overscroll-behavior:contain;padding:2px;}
 .match-rows button {
   display:grid;grid-template-columns:auto minmax(0,1fr);gap:.6em;

@@ -322,7 +322,7 @@ function createManual(api,context,target) {
       if (message.type==='matchPage') {
         const {filter=''}=message;
         if (item.point?.total>1 && typeof filter==='string' && filter.length<=120)
-          worker?.postMessage({type:'matchPage',id,at,sequence,filter});
+          worker?.postMessage({type:'matchPage',id,at,sequence,filter,anchor:message.anchor});
       } else worker?.postMessage({type:'occurrence',id,at,sequence,inSection:Boolean(canExpand && message.inSection===true)});
       return;
     }

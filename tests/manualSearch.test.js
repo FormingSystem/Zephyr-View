@@ -1102,6 +1102,9 @@ test('match pages bound context per row and map code examples to original file c
   const filtered=index.matchPage(item,0,'y'.repeat(60));
   assert.equal(filtered.total,1,'search the entire line even outside the excerpt');
   assert.equal(filtered.rows[0].at,27);
+  assert.equal(index.matchPage(item,0,'y'.repeat(60),27).retained,0);
+  assert.equal(index.matchPage(item,0,'y'.repeat(60),3).retained,undefined);
+  assert.equal(index.matchPage(item,0,'',28),undefined);
   const firstPage=index.matchPage(item,0,'k_led();');
   const subset=index.active.filtered;
   const lines=index.active.lines;
@@ -1926,7 +1929,9 @@ function exercise(markdown) {
     check(messages.at(-1).filter==='L7:29','early Enter requests latest filter');
     send(matchPage);
     check(picker.open && !picker.querySelector('mark'),'old filter cannot take focus or jump');
-    send({...matchPage,rows:[matchPage.rows[1]],total:1,filter:'L7:29'});
+    send({...matchPage,anchor:1,rows:[matchPage.rows[1]],total:1,filter:'L7:29'});
+    check(picker.open,'ignore a stale origin in the section');
+    send({...matchPage,anchor:0,rows:[matchPage.rows[1]],total:1,filter:'L7:29'});
     check(!picker.open && messages.at(-1).type==='occurrence' && messages.at(-1).at===1,'direct jump to chosen match');
     send({type:'occurrence',sequence:25,session:4,item:{...repeated,point:{...repeated.point,at:1,column:28,offset:28}}});
     pickMatches();
@@ -1997,6 +2002,37 @@ function exercise(markdown) {
     check(listRequest.type==='resultPage' && listRequest.at===20 && document.activeElement===lineSearch,'start at the current result');
     send({...listRequest,total:21,start:12,rows:Array.from({length:9},(_,i)=>({title:'<img>',file:'guide.md',line:1,at:12+i}))});
     check(!picker.querySelector('img') && picker.querySelector('[aria-current=true]'),'result titles are plain text');
+    const scrub=picker.querySelector('.match-seek');
+    const requestsBeforeDrag=messages.length;
+    scrub.value='1';
+    scrub.dispatchEvent(new Event('input'));
+    check(messages.length===requestsBeforeDrag && scrub.getAttribute('aria-valuetext')==='1–12 / 21','preview only while dragging');
+    scrub.dispatchEvent(new Event('change'));
+    check(messages.at(-1).at===0 && messages.at(-1).anchor===20,'load just the destination page');
+    const pickerFirst={...messages.at(-1),total:21,start:0,rows:initialPage.items.slice(0,12).map((row,at)=>({...row,at}))};
+    send(pickerFirst);
+    check(document.activeElement.matches('.match-seek') && picker.querySelector('.match-return'),'continue seeking with the keyboard');
+    picker.querySelector('.match-return').click();
+    check(document.activeElement.matches('[aria-current]') && messages.length===requestsBeforeDrag+1,'return to cached reading position');
+    key(document.activeElement,'PageUp');
+    check(document.activeElement===picker.querySelector('.match-rows').children[8],'keep row offset');
+    key(document.activeElement,'End');
+    key(document.activeElement,'ArrowDown');
+    check(document.activeElement===picker.querySelector('.match-rows').firstElementChild && picker.querySelector('[aria-current]'),'move across page');
+    key(document.activeElement,'ArrowUp');
+    key(document.activeElement,'PageDown');
+    check(document.activeElement.matches('[aria-current]') && messages.length===requestsBeforeDrag+1,'clamp partial last page and avoid duplicate requests');
+    for (let n=0;n<8;n++) {
+      lineSearch.value='topic '+n;
+      lineSearch.dispatchEvent(new Event('input'));
+      key(lineSearch,'ArrowDown');
+      send({...messages.at(-1),start:0,total:1,rows:[pickerFirst.rows[n]]});
+    }
+    lineSearch.value='';
+    lineSearch.dispatchEvent(new Event('input'));
+    key(lineSearch,'ArrowDown');
+    check(messages.length===requestsBeforeDrag+10 && messages.at(-1).at===20,'evict older picker pages after eight recent pages');
+    send({...listRequest,total:21,start:12,rows:Array.from({length:9},(_,i)=>({...entry,at:12+i}))});
     lineSearch.value='#1';
     lineSearch.dispatchEvent(new Event('input'));
     key(lineSearch,'Enter');
