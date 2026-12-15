@@ -35,9 +35,13 @@ When space allows, the manual shows results on the left and a preview on the rig
 
 An API preview shows the declaration separately from the parameters and return values in its Doxygen comment. Unsupported or truncated comments appear as plain text. Follow a linked API name in the preview to look it up.
 
+In `prj.conf`, `.config` or `*_defconfig`, right-click a line such as `CONFIG_SERIAL=y` or `# CONFIG_SERIAL is not set` and choose **Search Zephyr Manual**. The lookup uses only the setting name. In Kconfig, right-click a `config` or `menuconfig` declaration, or a symbol such as `SERIAL` in `depends on SERIAL`. The manual adds the `CONFIG_` prefix.
+
 Search for `CONFIG_SERIAL` on its own or select a linked `CONFIG_*` name in a document preview. **Current build** shows the last generated value in the selected target’s matching `zephyr/.config`. Select the line number to open that line. Sysbuild uses the main image. The manual reads only the generated file. It skips draft edits and command-line `-D` flags.
 
 A value of `n` means **Disabled**. **Not listed in this build** means the file has no entry for that setting. If you see **No matching build configuration**, check the application and board, then run **Configure**.
+
+If a preview mentions both `CONFIG_SERIAL` and `CONFIG_UART_CONSOLE`, choose **Section settings** to check them together. For a shortened preview, choose **Excerpt settings**. Opening the list reads the build values. Each setting appears once, in order of first mention, with its enabled or disabled state, numeric value or **Not listed** status. Strings show **Set** and sensitive entries show **Value hidden**. Select a name to look it up or a line number to open the generated `.config`. Press `Esc` in the list to close it. Going back to an expanded list reads the values again.
 
 Choose **← Back** or **→ Forward**, or press `Alt+←` or `Alt+→`, to restore a query, category and reading position. The manual keeps up to 24 steps, including lookups from the editor, concurrency diagram and preview links. Typing a query counts as one step.
 
