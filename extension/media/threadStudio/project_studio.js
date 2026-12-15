@@ -200,7 +200,8 @@
   });
   const levels=el('nav','function-modes pan-levels',pathButton,relationButton);
   levels.setAttribute('aria-label',t('应用视图','Application view'));levels.hidden=true;
-  const pathHost=el('div','pan-path'),design=el('section','project-design',panorama.scopes,levels,panorama.root,pathHost);
+  const switches=el('div','pan-view-switches',panorama.scopes,levels);
+  const pathHost=el('div','pan-path'),design=el('section','project-design',switches,panorama.root,pathHost);
   overview.root.append(design);
   let pathsAvailable=false,showPath=false,preferredLevel,application;
   panorama.scopeChanged=reset=>{

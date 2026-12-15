@@ -1,4 +1,8 @@
 .project-panorama {min-width:0;}
+.pan-view-switches {display:flex;align-items:center;flex-wrap:wrap;gap:.2em 1em;min-width:0;}
+.pan-view-switches:has(> :not([hidden])) {border-bottom:1px solid var(--flow-border);padding-bottom:.3em;}
+.pan-view-switches .pan-scope {margin-bottom:0;}
+.pan-view-switches .pan-levels {border-bottom:0;padding:0;}
 .pan-scope {display:inline-flex;flex-wrap:wrap;gap:2px;border:1px solid var(--diagram-border);border-radius:5px;padding:2px;margin-bottom:.42rem;}
 .pan-scope[hidden] {display:none;}
 .pan-scope button {padding:.26rem .58rem;}

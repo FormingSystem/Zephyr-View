@@ -70,6 +70,15 @@ function exercise({model,graphs}) {
   }
   check(byText(q('.pan-levels'),'Control flow and relationships').getAttribute('aria-pressed')==='true' &&
     byText(q('.project-views'),'Project panorama').getAttribute('aria-pressed')==='true','active application panorama, not the standalone flow tab');
+  const switches=q('.pan-view-switches');
+  const scopeBar=switches.querySelector('.pan-scope'),levelBar=switches.querySelector('.pan-levels');
+  const scopeBox=scopeBar.getBoundingClientRect(),levelBox=levelBar.getBoundingClientRect();
+  if (switches.clientWidth>800) check(scopeBox.right<=levelBox.left && levelBox.top<scopeBox.bottom,
+    'scope and view choices share the header on wide screens');
+  switches.style.width='310px';
+  check(scopeBar.getBoundingClientRect().bottom<=levelBar.getBoundingClientRect().top &&
+    switches.scrollWidth<=switches.clientWidth,'narrow split keeps both groups accessible on separate rows');
+  switches.style.removeProperty('width');
   check(parseInt(page.querySelector('.diagram-camera-tools output').textContent)>=76,'starts at a readable scale');
   fit();
   const yes=rows(main,at(main,3))[0],no=rows(main,at(main,5))[0],condition=rows(main,at(main,2))[0],after=rows(main,at(main,7))[0];

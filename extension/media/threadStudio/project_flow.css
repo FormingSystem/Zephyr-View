@@ -7,13 +7,13 @@
   --flow-mono:var(--vscode-editor-font-family,monospace);
   display:grid;gap:.7rem;min-width:0;margin:.7rem;color:var(--vscode-editor-foreground);
 }
-.flow-tools,.function-graph-tools {display:flex;align-items:center;flex-wrap:wrap;gap:.4em;}
+.function-graph-tools {display:flex;align-items:center;flex-wrap:wrap;gap:.4em;}
+.flow-tools {display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(0,1.65fr) auto;gap:.4em;}
 .flow-tools input,.flow-tools select {
   min-width:0;max-width:100%;padding:.32em .5em;border:1px solid var(--vscode-input-border,var(--flow-border));
   border-radius:3px;line-height:1.4;color:var(--vscode-input-foreground);background:var(--vscode-input-background);
 }
-.flow-tools input {flex:1 1 11em;}
-.flow-tools select {flex:2 1 15em;color:var(--vscode-dropdown-foreground);background:var(--vscode-dropdown-background);}
+.flow-tools select {color:var(--vscode-dropdown-foreground);background:var(--vscode-dropdown-background);}
 .flow-status {margin:-.35rem 0 0;font-size:.9em;color:var(--flow-muted);}
 .flow-search-state:not([hidden]) {display:flex;align-items:baseline;flex-wrap:wrap;gap:.15em .65em;color:var(--flow-muted);}
 .project-flow .flow-search-state button {color:var(--flow-link);}
@@ -69,5 +69,8 @@
   .function-graph-grid {grid-template-columns:minmax(0,.8fr) 4em minmax(0,1.35fr);gap:.8em .3em;padding-inline:0;}
   .function-graph-grid[data-direction=in] {grid-template-columns:minmax(0,1.35fr) 4em minmax(0,.8fr);}
   .function-graph-grid .function-node {padding:.4em;}
-  .flow-tools select {flex-basis:12em;}
+}
+@media (max-width:440px) {
+  .flow-tools {grid-template-columns:minmax(0,1fr) auto;}
+  .flow-tools input {grid-column:1/-1;}
 }
