@@ -154,3 +154,146 @@ test('cycles and very deep chains stay bounded with no invented first-site evide
   assert.equal(deep[0].via,undefined);
   assert.equal(deep.at(-1).fn,functions[0]);
 });
+
+test('origins keep each bound entry once and offer only its shortest branches in source order',()=>{
+  const model=build_project_flow([file('routes.c',[
+    'int main(void) { right(); left(); right(); detour(); return 0; }',
+    'void left(void) { sink(); }',
+    'void right(void) { sink(); }',
+    'void detour(void) { left(); }',
+    'void worker(void) { helper(); }',
+    'void helper(void) { sink(); }',
+    'void receive(void) { sink(); }',
+    'void sink(void) {}',
+    'void setup(void) { IRQ_CONNECT(0, 1, receive, 0, 0); }',
+    'K_THREAD_DEFINE(ui, 1024, worker, 0, 0, 0, 5, 0, 0);',
+    'K_THREAD_DEFINE(io, 1024, worker, 0, 0, 0, 5, 0, 0);'
+  ])]);
+  const [main,left,right,detour,worker,helper,irq,sink,setup]=model.functions;
+  const idx=ZephyrCallPath.index(model),result=idx.origins(sink.id);
+  assert.equal(result.truncated,false);
+  assert.deepEqual(result.roots.map(root=>[root.fn.name,root.label,root.distance,root.compileState]),[
+    ['receive','IRQ 0',1,'active'],['main','main',2,'active'],['worker','ui · io',2,'active']
+  ]);
+  const branches=result.options(main.id,main.id);
+  assert.deepEqual(names(branches),['right','left']);
+  assert.deepEqual(branches[0].sites,[main.calls[0],main.calls[2]]);
+  assert.equal(branches[0].sites[1],main.calls[2]);
+  assert.deepEqual(names(result.options(main.id,right.id)),['sink']);
+  assert.deepEqual(result.options(main.id,helper.id),[]);
+  assert.equal(result.contains(main.id,detour.id),false);
+  assert.equal(result.contains(main.id,sink.id),true);
+  assert.equal(result.contains(worker.id,helper.id),true);
+  assert.equal(result.contains(worker.id,left.id),false);
+  assert.equal(result.contains(main.id,left.id),true);
+  assert.deepEqual(result.options(irq.id,sink.id),[]);
+  assert.deepEqual(result.options(left.id,left.id),[]);
+  assert.deepEqual(result.options(irq.id,setup.id),[]);
+  assert.deepEqual(idx.origins(setup.id).roots,[]);
+  assert.deepEqual(idx.origins(-1).roots,[]);
+  const self=idx.origins(main.id);
+  assert.equal(self.roots[0].distance,0);
+  assert.equal(self.contains(main.id,main.id),true);
+  assert.deepEqual(self.options(main.id,main.id),[]);
+});
+
+test('fresh compile evidence filters sites before measuring distance and preserves undecided routes',()=>{
+  const model=build_project_flow([file('build.c',[
+    'int main(void) { sink(); sink(); fallback(); return 0; }',
+    'void fallback(void) { sink(); }',
+    'void sink(void) {}'
+  ])]);
+  const [main,fallback,sink]=model.functions;
+  const [first,second]=main.calls;
+  second.conditional=true;
+  const idx=ZephyrCallPath.index(model);
+  const states=new Map([[first,'inactive']]);
+  const uncertain=idx.origins(sink.id,states);
+  assert.deepEqual(uncertain.options(main.id,main.id)[0].sites,[second]);
+  assert.equal(uncertain.state(second),'unknown');
+  assert.equal(uncertain.roots[0].compileState,'unknown');
+  assert.equal(uncertain.roots[0].distance,1);
+  states.set(second,'active');
+  assert.equal(idx.origins(sink.id,states).roots[0].compileState,'active');
+  states.set(second,'inactive');
+  states.set(fallback.calls[0],'unknown');
+  const longer=idx.origins(sink.id,states);
+  assert.equal(longer.roots[0].distance,2);
+  assert.equal(longer.roots[0].compileState,'unknown');
+  assert.deepEqual(names(longer.options(main.id,main.id)),['fallback']);
+  assert.equal(longer.options(main.id,main.id)[0].compileState,'unknown');
+  assert.deepEqual(idx.down(main.id)[0].sites,[first,second]);
+  for (const row of [fallback,sink,model.entries[0],fallback.calls[0]]) {
+    const inactive=new Map(states).set(row,'inactive');
+    assert.deepEqual(idx.origins(sink.id,inactive).roots,[]);
+  }
+});
+
+test('an active shortest alternative confirms a route but does not hide conditional bindings or branches',()=>{
+  const model=build_project_flow([file('conditions.c',[
+    'int main(void) { a(); b(); return 0; }',
+    'void a(void) { sink(); }',
+    'void b(void) { sink(); }',
+    'void sink(void) {}'
+  ])]);
+  const [main,a,b,sink]=model.functions;
+  a.calls[0].compileState='unknown';
+  model.entries.push({name:'optional',targets:[b.id],conditional:true});
+  const idx=ZephyrCallPath.index(model),result=idx.origins(sink.id);
+  assert.deepEqual(result.roots.map(root=>[root.label,root.compileState]),[['optional','unknown'],['main','active']]);
+  assert.deepEqual(result.options(main.id,main.id).map(group=>group.compileState),['unknown','active']);
+  assert.equal(idx.entry(b.id),undefined);
+  const states=new Map([[model.entries[1],'inactive']]);
+  assert.deepEqual(names(idx.origins(sink.id,states).roots),['main']);
+});
+
+test('registration, ambiguity and out-of-build callers never create a path to an unbound destination',()=>{
+  const model=build_project_flow([
+    file('app.cpp',['int main() { subscribe(); run(1); return 0; }','int run(int n) { return n; }',
+      'double run(double n) { return n; }','void notify() {}']),
+    file('excluded.c',['int main(void) { notify(); return 0; }'],false)
+  ]);
+  const [main,first,second,notify,excluded]=model.functions;
+  main.calls[0].callbackTargets=[notify.id];
+  model.entries.push({name:'ambiguous',targets:[first.id,second.id]});
+  const idx=ZephyrCallPath.index(model);
+  for (const fn of [first,second,notify,excluded]) assert.deepEqual(idx.origins(fn.id).roots,[]);
+});
+
+test('a cyclic diamond graph is traversed by levels and repeated route choices reuse the search',()=>{
+  const call=id=>({direction:'call',name:'f'+id,targets:[id]});
+  const functions=Array.from({length:82},(_,id)=>({id,name:'f'+id,calls:[]}));
+  functions[0].calls=[call(1),call(2)];
+  for (const fn of functions.slice(1,81)) {
+    const next=fn.id+(fn.id%2?2:1);
+    fn.calls=next===81?[call(81)]:[call(next),call(next+1)];
+  }
+  functions[81].calls=[call(0)];
+  const idx=ZephyrCallPath.index({functions,entries:[{name:'worker',targets:[0]}]});
+  let checks=0;
+  const result=idx.origins(81,{get(){checks++;}});
+  assert.equal(result.truncated,false);
+  assert.equal(result.roots[0].distance,41);
+  const initial=checks;
+  for (let i=0;i<10;i++) {
+    for (let id=0;id<79;id++) assert.equal(result.options(0,id).length,2);
+    assert.deepEqual(result.options(0,81),[]);
+  }
+  assert.equal(checks,initial);
+});
+
+test('origin search reports depth, vertex and call-site cutoffs without manufacturing a partial group',()=>{
+  const call=id=>({direction:'call',name:'f'+id,targets:[id]});
+  const chain=Array.from({length:66},(_,id)=>({id,name:'f'+id,calls:id?[call(id-1)]:[]}));
+  const entries=[{name:'worker',targets:[64]},{name:'other',targets:[65]}];
+  const search=functions=>ZephyrCallPath.index({functions,entries}).origins(0);
+  assert.equal(search(chain.slice(0,65)).truncated,false);
+  const deep=search(chain);
+  assert.equal(deep.truncated,true);
+  assert.deepEqual(deep.roots.map(root=>root.distance),[64]);
+  const wide=Array.from({length:4097},(_,id)=>({id,name:'f'+id,calls:id?[call(0)]:[]}));
+  assert.equal(search(wide).truncated,true);
+  const huge=search([chain[0],{id:64,name:'worker',calls:Array(32769).fill(call(0))}]);
+  assert.equal(huge.truncated,true);
+  assert.deepEqual(huge.roots,[]);
+});

@@ -2,7 +2,7 @@
 
 /** One index per project revision. Keep original rows for source navigation. */
 globalThis.ZephyrCallPath=(()=>{
-  const maxDepth=64;
+  const maxDepth=64,maxFunctions=4096,maxSites=32768;
   const empty=Object.freeze([]);
 
   function unresolved(site) {
@@ -13,10 +13,73 @@ globalThis.ZephyrCallPath=(()=>{
     return 'unresolved';
   }
 
+  // Walk once from the destination. Only links one level closer to it belong
+  // to a shortest route. All alternatives at the same level settle together.
+  function shortestRoutes(target,up,state) {
+    const nodes=new Map();
+    const targetState=state(target);
+    if (targetState==='inactive') return {nodes,truncated:false};
+    nodes.set(target.id,{fn:target,distance:0,compileState:targetState,groups:[]});
+    let inspected=0,truncated=false;
+    // Map iteration visits newly appended nodes in breadth-first order.
+    search: for (const child of nodes.values()) {
+      const distance=child.distance+1;
+      for (const caller of up(child.fn.id)) {
+        const {fn}=caller;
+        inspected+=caller.sites.length;
+        if (inspected>maxSites) {truncated=true;break search;}
+        const known=nodes.get(fn.id);
+        if (known && known.distance!==distance) continue;
+        const status=state(fn);
+        if (status==='inactive') continue;
+        const sites=[];
+        let active=false;
+        for (const site of caller.sites) {
+          const value=state(site);
+          if (value!=='inactive') sites.push(site);
+          if (value==='active') active=true;
+        }
+        if (!sites.length) continue;
+        if (distance>maxDepth || (!known && nodes.size>=maxFunctions)) {truncated=true;break search;}
+        const parent=known || {fn,distance,compileState:'unknown',groups:[]};
+        if (!known) nodes.set(fn.id,parent);
+        const confirmed=active && status==='active' && child.compileState==='active';
+        if (confirmed) parent.compileState='active';
+        parent.groups.push({fn:child.fn,name:child.fn.name,sites,compileState:confirmed?'active':'unknown'});
+      }
+    }
+    return {nodes,truncated};
+  }
+
+  // An origin can share a suffix with other origins. Expand only the selected
+  // origin's shortest routes, once, without enumerating paths through diamonds.
+  function routePicker(nodes,roots) {
+    const ids=new Set(roots.map(root=>root.fn.id));
+    let selected,members;
+    function contains(rootId,callerId) {
+      if (!ids.has(rootId) || !nodes.has(callerId)) return false;
+      if (rootId===callerId) return true;
+      if (nodes.get(callerId).distance>=nodes.get(rootId).distance) return false;
+      if (selected!==rootId) {
+        selected=rootId;
+        members=new Set([rootId]);
+        for (const id of members) for (const group of nodes.get(id).groups) members.add(group.fn.id);
+      }
+      return members.has(callerId);
+    }
+    const options=(rootId,callerId)=>contains(rootId,callerId)?nodes.get(callerId).groups:empty;
+    return {contains,options};
+  }
+
   function index({functions=[],files=[],entries=[],interrupts={}}) {
     const byId=new Map(functions.map(fn=>[fn.id,fn]));
     const excluded=new Set(files.filter(file=>file.inBuild===false).map(file=>file.uri));
-    const roots=new Map(),incoming=new Map(),outgoing=new Map();
+    const roots=new Map(),bindings=new Map(),incoming=new Map(),outgoing=new Map();
+
+    function status(row,states) {
+      if (!row || row.inBuild===false || excluded.has(row.uri)) return 'inactive';
+      return states?.get(row) || row.compileState || (row.conditional?'unknown':'active');
+    }
 
     function target(row) {
       if (row.targets?.length!==1) return;
@@ -27,7 +90,10 @@ globalThis.ZephyrCallPath=(()=>{
 
     function register(row,label) {
       const fn=target(row);
-      if (!fn || !label || row.conditional || fn.conditional || excluded.has(fn.uri)) return;
+      if (!fn || !label || excluded.has(fn.uri)) return;
+      if (!bindings.has(fn.id)) bindings.set(fn.id,[]);
+      bindings.get(fn.id).push({row,label});
+      if (status(row)!=='active' || status(fn)!=='active') return;
       if (!roots.has(fn.id)) roots.set(fn.id,new Set());
       roots.get(fn.id).add(label);
     }
@@ -63,6 +129,27 @@ globalThis.ZephyrCallPath=(()=>{
     const down=id=>outgoing.get(id) || empty;
     const entry=id=>roots.has(id)?[...roots.get(id)].join(' · '):undefined;
 
+    function origins(id,states) {
+      const state=row=>status(row,states);
+      const {nodes,truncated}=shortestRoutes(byId.get(id),up,state);
+      const found=[];
+      for (const {fn,distance,compileState,groups} of nodes.values()) {
+        // Reverse discovery order need not match source order in the caller.
+        if (groups.length>1) groups.sort((a,b)=>a.sites[0].line-b.sites[0].line || a.sites[0].column-b.sites[0].column);
+        if (!bindings.has(fn.id)) continue;
+        const labels=new Set();
+        let confirmed=false;
+        for (const {row,label} of bindings.get(fn.id)) {
+          const binding=state(row);
+          if (binding==='inactive') continue;
+          labels.add(label);
+          if (binding==='active') confirmed=true;
+        }
+        if (labels.size) found.push({fn,label:[...labels].join(' · '),distance,compileState:confirmed?compileState:'unknown'});
+      }
+      return {roots:found,truncated,state,...routePicker(nodes,found)};
+    }
+
     // A caller alone is insufficient when it calls the same function at two lines.
     // Leave both choices available in up() until the reader picks a specific site.
     function path(id) {
@@ -82,7 +169,7 @@ globalThis.ZephyrCallPath=(()=>{
       return rows.reverse();
     }
 
-    return {up,down,entry,path};
+    return {up,down,entry,path,origins};
   }
 
   return {index};
