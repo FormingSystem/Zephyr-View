@@ -97,13 +97,33 @@ globalThis.ZephyrSourceUml=(()=>{
     return {rows,types,relations};
   }
 
+  // Count distinct peers, not source sites or message kinds. Cache only links
+  // for visited participants. A self-loop or overlap has no upstream peer.
+  function directions(index,anchor) {
+    const cache=index.directions??=new Map();
+    if (cache.has(anchor)) return cache.get(anchor);
+    const all=index.relations.get(anchor),incoming=[],outgoing=[];
+    const peers=new Set(),senders=new Set(),receivers=new Set();
+    for (const link of all) {
+      const {pair,peer,direction}=link;
+      if (peer.key===anchor) continue;
+      peers.add(peer.key);
+      if (pair.kind==='overlap') continue;
+      if (direction!=='out') {incoming.push(link);senders.add(peer.key);}
+      if (direction!=='in') {outgoing.push(link);receivers.add(peer.key);}
+    }
+    const result={all,in:incoming,out:outgoing,counts:{all:peers.size,in:senders.size,out:receivers.size}};
+    cache.set(anchor,result);
+    return result;
+  }
+
   // A focused diagram contains only messages incident to the chosen participant.
   // Keep the full layout immutable so returning to it needs no second layout pass.
-  function neighborhood(data,full,index,anchor,width) {
+  function neighborhood(data,full,index,anchor,width,scope='all') {
     const peers=new Map(),pairs=new Map(),adjacent=new Map([[anchor,[]]]);
-    for (const {pair,peer,direction} of index.relations.get(anchor)) {
+    for (const {pair,peer,direction} of directions(index,anchor)[scope]) {
       if (!peers.has(peer.key)) {
-        peers.set(peer.key,{...full.positions.get(peer.key),key:peer.key,incoming:direction==='in',links:[]});
+        peers.set(peer.key,{...full.positions.get(peer.key),key:peer.key,incoming:scope==='in' || direction==='in',links:[]});
         if (peer.key!==anchor) adjacent.set(peer.key,[]);
       }
       const lane=peers.get(peer.key);
@@ -234,7 +254,7 @@ globalThis.ZephyrSourceUml=(()=>{
     return ['@startuml','title '+literal(model.title),...body,'@enduml',''].join('\n');
   }
 
-  return {activity,communication,plantuml,outline,neighborhood,location};
+  return {activity,communication,plantuml,outline,directions,neighborhood,location};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=globalThis.ZephyrSourceUml;
 
