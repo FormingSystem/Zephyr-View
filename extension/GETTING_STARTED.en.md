@@ -77,6 +77,8 @@ Enter `L20-40 FIFO` to find matches on lines that contain `FIFO` between source 
 
 For several matches on one line, select the line number beside the filter (such as `L7`) to show that line alone. Select it again to remove the line filter and keep your keywords. Use `L7:5-18` for columns 5 through 18 on line 7, or `L7:5-L9:12` for a range across lines. The start of the match must fall within the range, including either endpoint.
 
+When a keyword occurs both in copyable examples and elsewhere, choose **In examples** (`@example`) or **Outside examples** (`@outside`). Select the same button again to remove that restriction and keep your keywords and line or column filters.
+
 Suppose 3 of 12 matches in the section share a line with `FIFO`. Enter `FIFO` and choose **Show only 3 matches**. Use `↑` and `↓` to visit those three matches or `Home` and `End` to reach the first and last. The current match stays selected if it qualifies. Otherwise you start at the first match. Reopen the list to change the filter or press `Esc` to cancel an edit. Choose **×** beside the filter to restore all matches at the same file position.
 
 Choose **Find in results** beside the result count to filter the current category by title and file path. For example, search for `k_` under API, then enter `kernel.h k_mutex`. Enter `#401` to find item 401 in the original results. Select a result to jump across pages without changing the query or category. Press `Esc` to cancel.
