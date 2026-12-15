@@ -1129,6 +1129,43 @@ test('only the current manual section keeps line offsets, including blank lines 
   assert.equal(index.active,undefined);
 });
 
+test('section filters keep recent narrowings and seek absolute line ranges independently of text prefixes',()=>{
+  const index=new ManualIndex();
+  index.add('guide','bus.md','# Bus\n'+Array.from({length:100},(_,i)=>
+    (i===4?'L2x ':'')+(i%3?'read':'write')+' bus bus').join('\n'));
+  const item=index.search({query:'bus'}).items[0];
+  const page=filter=>index.matchPage(item,0,filter);
+  assert.equal(page('L2').total,2);
+  assert.deepEqual(page('l20 WRITE').rows.map(r=>r.column),[6,10]);
+  assert.equal(page('L20:7 L20').total,1);
+  assert.equal(page('L20:7 L20:11').total,0);
+  assert.equal(page('L20:16').total,0,'a large column cannot reach the following line');
+  assert.equal(page('L101').rows.length,2);
+  assert.equal(page('L102').total,0);
+  assert.equal(page('L0').total,0);
+  assert.equal(index.active.lines,undefined,'an address never builds the per-match line column');
+  assert.equal(page('L2x').total,2);
+  assert.equal(page('wr').total,68);
+  const first=index.active.filtered;
+  assert.equal(page('write').total,68);
+  assert.equal(page('write L11').total,2);
+  assert.equal(page('WR').total,68);
+  assert.equal(index.active.filtered,first);
+  for (let i=0;i<20;i++) page('L'+i);
+  assert.equal(index.active.recent.size,8);
+  assert.ok(!index.active.recent.has('wr'));
+});
+
+test('section filter history stays bounded for dense matches',()=>{
+  const index=new ManualIndex();
+  index.add('guide','dense.md','# Section\n'+'read '+'hit '.repeat(33000)+'\nwrite '+'hit '.repeat(33000));
+  const item=index.search({query:'hit'}).items[0];
+  for (const filter of ['read','write','hit']) {
+    assert.ok(index.matchPage(item,0,filter).total>=33000);
+    assert.equal(index.active.recent.size,1);
+  }
+});
+
 test('match pages bound context per row and map code examples to original file coordinates',()=>{
   const index=new ManualIndex();
   index.add('guide','examples.md',['# Board','~~~c',...Array.from({length:27},(_,i)=>' '.repeat(i)+'k_LED();'),

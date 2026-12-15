@@ -426,34 +426,91 @@ function retainedRank(indices,anchor) {
   if (indices[rank]===anchor) return rank;
 }
 
-// Filter original source lines, not clipped snippets. Store occurrence
-// numbers so a filtered row can jump to a precise column without rescanning.
-function matchingPositions(row,positions,filter) {
-  const {offsets,starts,filtered}=positions;
-  if (filtered?.filter===filter) return filtered.ids;
-  const words=[],locations=[];
-  for (const term of filter.toLowerCase().split(/\s+/)) {
+// A line search is a range in the sorted occurrence offsets. It need not
+// build a line number for every match in a long section.
+function occurrencesBefore(offsets,position) {
+  let low=0,high=offsets.length;
+  while (low<high) {
+    const middle=(low+high)>>>1;
+    if (offsets[middle]<position) low=middle+1;
+    else high=middle;
+  }
+  return low;
+}
+
+function filterPositions(row,positions,filter) {
+  const {offsets,starts}=positions;
+  const words=[];
+  let line,column;
+  for (const term of filter.split(' ')) {
     const address=/^l(\d+)(?::(\d+))?$/.exec(term);
-    if (address) locations.push({line:Number(address[1])-row.line,column:address[2] && Number(address[2])-1});
-    else words.push(term);
+    if (!address) {
+      words.push(term);
+      continue;
+    }
+    const requested=Number(address[1])-row.line;
+    if (line!==undefined && line!==requested) return new Uint32Array();
+    line=requested;
+    if (address[2]) {
+      const at=Number(address[2])-1;
+      if (at<0 || (column!==undefined && column!==at)) return new Uint32Array();
+      column=at;
+    }
+  }
+  const accepts=i=>{
+    if (!words.length) return true;
+    const text=row.body.slice(starts[i],starts[i+1]).toLowerCase();
+    return words.every(word=>text.includes(word));
+  };
+  if (line!==undefined) {
+    if (line<0 || line>=starts.length || !accepts(line)) return new Uint32Array();
+    const end=starts[line+1] ?? row.body.length;
+    const first=starts[line]+(column ?? 0);
+    if (first>=end) return new Uint32Array();
+    const from=occurrencesBefore(offsets,first);
+    const to=occurrencesBefore(offsets,column===undefined ? end : first+1);
+    const matches=new Uint32Array(to-from);
+    for (let i=from;i<to;i++) matches[i-from]=i;
+    return matches;
+  }
+  // Only an all-text prefix can be narrowed. L1 can become L10 or L1x.
+  let candidates;
+  for (const [prefix,entry] of positions.recent) {
+    if (filter.startsWith(prefix) && !/(^| )l\d+(?::\d+)?( |$)/.test(prefix) &&
+        (!candidates || entry.ids.length<candidates.length)) candidates=entry.ids;
   }
   const ids=[];
-  // Only build this extra column after the first filter. Reuse it across
-  // edits instead of doing a binary search for each hit on each keystroke.
   positions.lines ??= offsets.map(offset=>sourcePoint(starts,offset).line);
-  let lastLine,include;
-  for (let i=0;i<offsets.length;i++) {
-    const line=positions.lines[i],column=offsets[i]-starts[line];
-    if (locations.some(pos=>pos.line!==line || (pos.column!==undefined && pos.column!==column))) continue;
-    if (line!==lastLine) {
-      lastLine=line;
-      const text=words.length ? row.body.slice(starts[line],starts[line+1]).toLowerCase() : '';
-      include=words.every(word=>text.includes(word));
+  let last,include;
+  const count=candidates?.length ?? offsets.length;
+  for (let i=0;i<count;i++) {
+    const index=candidates ? candidates[i] : i;
+    const source=positions.lines[index];
+    if (source!==last) {
+      last=source;
+      include=accepts(source);
     }
-    if (include) ids.push(i);
+    if (include) ids.push(index);
   }
-  positions.filtered={filter,ids:Uint32Array.from(ids)};
-  return positions.filtered.ids;
+  return Uint32Array.from(ids);
+}
+
+// Share the last eight filters between preview, paging and stepping. Limit
+// the total to 256 KiB of offsets, except for a larger active result alone.
+function matchingPositions(row,positions,filter) {
+  if (positions.filtered?.filter===filter) return positions.filtered.ids;
+  const key=filter.trim().toLowerCase().replace(/\s+/g,' ');
+  const recent=positions.recent??=new Map();
+  const current=reuseReading(recent,key,()=>({filter:key,ids:filterPositions(row,positions,key)}));
+  let count=0;
+  for (const entry of recent.values()) count+=entry.ids.length;
+  while (count>65536 && recent.size>1) {
+    const first=recent.keys().next().value;
+    count-=recent.get(first).ids.length;
+    recent.delete(first);
+  }
+  positions.filtered=current;
+  return current.ids;
 }
 
 // Keep recent reading data separate from the rendered result pages. Paging a
