@@ -227,7 +227,7 @@
   }
   function bookmark() {
     if (restore?.query!==undefined) return restore;
-    return {query:current?.query ?? input.value,kind,page,within,group,fileIndex,selected,section:comparisonView(),at:selectedItem()?.point?.at,
+    return {query:current?.query ?? input.value,kind,page,within,group,fileIndex,selected,section:comparisonView(),at:selectedItem()?.point?.at,inSection:selectedItem()?.inSection,
       scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
   function remember() {
@@ -495,7 +495,7 @@
       comparison=open ? {item,body,restore:previous} : undefined;
       previous=undefined;
       body.textContent=open ? t('正在读取配置…','Reading settings…') : '';
-      if (!current.loading) host.postMessage({type:'compareSettings',session,sequence:current.sequence,id:open?item.id:null,at:item.point?.at});
+      if (!current.loading) host.postMessage({type:'compareSettings',session,sequence:current.sequence,id:open?item.id:null,at:item.point?.at,inSection:item.inSection});
     }
     if (previous?.key===identity(item)) setOpen(true);
     return box;
@@ -551,16 +551,16 @@
   }
 
   let pendingPoint;
-  function requestPoint(item,at,position) {
-    if (!current || current.loading || !current.items.includes(item) || !item.point ||
-        at<0 || at>=item.point.total) return;
+  function requestPoint(item,at,position,inSection=item.inSection) {
+    if (!current || current.loading || !current.items.includes(item) ||
+        at<0 || at>=(item.point?.total ?? (kind==='example' ? 1 : 0))) return;
     const {id}=item;
-    pendingPoint={id,at,position};
-    host.postMessage({type:'occurrence',session,sequence:current.sequence,id,at});
+    pendingPoint={id,at,position,inSection};
+    host.postMessage({type:'occurrence',session,sequence:current.sequence,id,at,inSection});
   }
 
   function revealPoint() {
-    const mark=document.querySelector('.preview .current-hit');
+    const mark=document.querySelector('.preview .current-hit') || document.querySelector('.is-current-example');
     if (!mark) return;
     const top=document.querySelector('.preview-tools').getBoundingClientRect().bottom;
     const bottom=wide.matches ? reader.getBoundingClientRect().bottom : innerHeight;
@@ -606,11 +606,13 @@
     const {item}=data;
     const index=current.items.findIndex(row=>row.id===item.id);
     if (index<0 || identity(current.items[index])!==identity(item)) return;
-    if (pendingPoint?.id===item.id && pendingPoint.at!==item.point.at) return;
+    if (pendingPoint?.id===item.id && (pendingPoint.at!==(item.point?.at ?? 0) ||
+        Boolean(pendingPoint.inSection)!==Boolean(item.inSection))) return;
     current.items[index]=item;
     if (selected!==identity(item)) return;
     const position=pendingPoint?.position;
     pendingPoint=undefined;
+    const toggleFocused=document.activeElement.matches('.example-context');
     const active=document.activeElement.closest('.match-walk');
     const focus=active && [...active.children].indexOf(document.activeElement);
     const row=results.children[index];
@@ -620,6 +622,7 @@
     const box=previewOf(item,previous);
     document.querySelector('.preview').replaceWith(box);
     row.querySelector('.where').textContent=(within ? '' : item.file+' · ')+'L'+item.line;
+    if (toggleFocused) box.querySelector('.example-context')?.focus({preventScroll:true});
     if (active) {
       const buttons=box.querySelector('.match-walk').children;
       (buttons[focus].disabled ? buttons[1] : buttons[focus]).focus({preventScroll:true});
@@ -632,10 +635,14 @@
 
   function exampleCard(item,example,index,refs) {
     const group=el('div','manual-example');
+    if (index===item.currentExample) {
+      group.classList.add('is-current-example');
+      group.setAttribute('aria-current','true');
+    }
     const head=el('div','example-tools');
     const copy=button(t('复制示例','Copy example'),()=>{
       if (!current?.items.includes(item)) return;
-      host.postMessage({type:'copyExample',id:item.id,index,at:item.point?.at ?? 0,
+      host.postMessage({type:'copyExample',id:item.id,index,at:item.point?.at ?? 0,inSection:item.inSection,
         session,sequence:current.sequence});
     });
     copy.dataset.index=index;
@@ -650,7 +657,7 @@
 
   function manualAction(item,type,index,label) {
     const control=button(label,()=>{
-      if (current?.items.includes(item)) host.postMessage({type,index,id:item.id,
+      if (current?.items.includes(item)) host.postMessage({type,index,id:item.id,inSection:item.inSection,
         session,sequence:current.sequence,at:item.point?.at ?? 0});
     });
     control.disabled=current.loading;
@@ -738,7 +745,7 @@
     const refs=new Set(item.references);
     let start=0;
     // The result heading is already visible above the excerpt.
-    if (kind!=='example' && item.examples && item.file.endsWith('.rst') && item.preview.startsWith(item.title+'\n')) {
+    if ((kind!=='example' || item.inSection) && item.examples && item.file.endsWith('.rst') && item.preview.startsWith(item.title+'\n')) {
       const heading=item.preview.match(/^[^\n]+\n([=~^*#"+_-])\1{2,}[ \t]*\n\s*/);
       if (heading && !(item.point?.offset<heading[0].length)) start=heading[0].length;
     }
@@ -760,7 +767,7 @@
   function copied(data) {
     if (!current || data.session!==session || data.sequence!==current.sequence) return;
     const item=current.items.find(row=>row.id===data.id);
-    if (!item || identity(item)!==selected || data.at!==(item.point?.at ?? 0)) return;
+    if (!item || identity(item)!==selected || data.at!==(item.point?.at ?? 0) || data.inSection!==item.inSection) return;
     const copy=[...document.querySelectorAll('.example-tools button')].find(node=>Number(node.dataset.index)===data.index);
     if (!copy) return;
     copy.textContent=data.ok ? t('已复制','Copied') : t('复制失败，重试','Copy failed, retry');
@@ -796,6 +803,14 @@
     const jump=button(t('打开原文','Open file')+' ↗',()=>open(item));
     jump.setAttribute('aria-label',jump.textContent+' · '+item.file+' · L'+item.line);
     tools.append(el('strong','preview-title',item.title),jump);
+    if (kind==='example' && !current.loading) {
+      const label=item.inSection ? t('只看示例','Example only') : t('查看正文','Show context');
+      const toggle=button(label,()=>requestPoint(item,item.point?.at ?? 0,undefined,!item.inSection));
+      toggle.className='example-context';
+      toggle.setAttribute('aria-expanded',String(Boolean(item.inSection)));
+      toggle.title=t('在所属章节与当前示例之间切换，保留匹配位置','Toggle section context at the same example match');
+      tools.append(toggle);
+    }
     if (item.point?.total>1 && !current.loading) tools.append(matchTools(item));
     const point=item.linkRef || item.typeRef || item.point;
     const address=item.file+' · L'+item.line+(point ? ':'+(point.column+1) : '');
@@ -873,7 +888,7 @@
     pendingPoint=undefined;
     if (scroll) {automatic=false;editing=false;}
     // Restore a comparison only after the worker supplies the right excerpt.
-    const previous=restore?.section && !restore.at
+    const previous=restore?.section && !restore.at && !restore.inSection
       ? {...restore.section,wide:restore.wide,offset:restore.offset} : comparisonView();
     if (comparison && current && row?.dataset.key!==previous?.key)
       host.postMessage({type:'compareSettings',session,sequence:current.sequence,id:null});
@@ -949,7 +964,8 @@
     selectResult(row,!!target);
     if (target && previous.focus) target.querySelector('summary').focus({preventScroll:true});
     if (key && key===selected) {
-      if (previous?.at && !data.loading) requestPoint(data.items[Number(row.dataset.index)],previous.at,previous);
+      if ((previous?.at || previous?.inSection) && !data.loading)
+        requestPoint(data.items[Number(row.dataset.index)],previous.at ?? 0,previous,previous.inSection);
       if (previous?.wide===wide.matches) {
         matches.scrollTop=previous.scroll;
         if (!wide.matches) window.scrollTo(0,previous.offset);

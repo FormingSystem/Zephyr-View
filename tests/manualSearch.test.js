@@ -137,6 +137,23 @@ test('chapter occurrences span clipped excerpts and use exact UTF-16 source colu
   assert.equal(index.occurrence(brackets,1).point.column,15);
 });
 
+test('example context preserves a full late code block with or without a search term',()=>{
+  const index=new ManualIndex();
+  const lead='A paragraph about Zephyr.\n\n'.repeat(160);
+  const code='    setup();\n'.repeat(200)+'    last_step();';
+  index.add('doc','doc/long.rst','Context\n=======\n'+lead+'The chosen call.\n\n.. code-block:: c\n\n'+code+'\n\nDone.\n\n'+lead);
+  for (const query of ['last_step','']) {
+    const original=index.search({kind:'example',query}).items[0];
+    const expanded=index.occurrence(original,0,true);
+    assert.ok(expanded.clipped);
+    assert.ok(expanded.preview.includes('The chosen call.'));
+    assert.ok(expanded.preview.includes('Done.'));
+    assert.equal(expanded.examples[expanded.currentExample].code,original.examples[0].code);
+    assert.equal(expanded.line,original.line);
+    assert.deepEqual(index.occurrence(expanded,0),original);
+  }
+});
+
 test('only complete manual examples offer copying and preserve code indentation and match offsets',()=>{
   const index=new ManualIndex();
   index.add('doc','doc/locks.rst',[
@@ -182,8 +199,24 @@ test('example searches return complete blocks with original line and column, not
   const block=moved.examples[0];
   assert.equal(block.code,'if (a) {\n    k_mutex_lock(a);\n\n    k_mutex_lock(b);\n}');
   assert.equal(block.active,block.code.lastIndexOf('k_mutex_lock'));
+  const context=index.occurrence(first,1,true);
+  assert.equal(context.id,first.id);
+  assert.equal(context.point.total,2,'only step through matches in the selected example');
+  assert.equal(context.currentExample,1,'a previous block containing a longer identifier remains visible');
+  assert.equal(context.examples[1].active,block.active);
+  assert.equal(context.line,moved.line);
+  assert.equal(context.point.column,moved.point.column);
+  assert.equal(context.preview.slice(context.point.offset,context.point.offset+12),'k_mutex_lock');
+  assert.ok(context.preview.includes('More text.'));
+  assert.deepEqual(index.occurrence(context,1,false),moved);
+  assert.equal(index.occurrence(second,0,true).currentExample,2);
   assert.equal(second.examples[0].code,'k_mutex_lock(c);');
   assert.equal(guide.examples[0].language,'c++');
+  const expandedGuide=index.occurrence(guide,0,true);
+  assert.ok(expandedGuide.markdown);
+  assert.equal(expandedGuide.currentExample,0);
+  assert.equal(expandedGuide.examples[0].active,20);
+  assert.equal(expandedGuide.point.column,20);
   assert.equal(index.search({kind:'example',query:'lock(b) if'}).counts.example,1);
   assert.equal(index.search({kind:'example',query:'if lock(c)'}).counts.example,0,'terms must share a block');
   assert.equal(index.search(query),result);
@@ -867,9 +900,11 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await listeners.receive(copy);
   assert.deepEqual(copied,['lock(a);'],'only copy a complete example from the selected excerpt');
   assert.equal(queue.at(-1).ok,true);
+  const clipboardWrite=api.env.clipboard.writeText;
   api.env.clipboard.writeText=async()=>{throw Error('unavailable');};
   await listeners.receive(copy);
   assert.equal(queue.at(-1).ok,false);
+  api.env.clipboard.writeText=clipboardWrite;
   queue.length=0;
   const alias=path.join(root,'开发 SDK');
   await fs.symlink(source,alias,process.platform==='win32'?'junction':'dir');
@@ -1011,6 +1046,18 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await listeners.receive({...code,type:'open',file:'other.md'});
   assert.ok(opened.at(-1).file.endsWith('locks.rst'));
   assert.equal(opened.at(-1).options.selection.start.character,4);
+  queue.length=0;
+  await listeners.receive({...code,type:'occurrence',inSection:true});
+  for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  const expanded=queue.shift().item;
+  assert.equal(expanded.inSection,true);
+  assert.ok(expanded.preview.includes('A lock for'));
+  assert.equal(expanded.line,sample.items[0].line);
+  const copiedBefore=copied.length;
+  await listeners.receive({...code,type:'copyExample',index:0});
+  assert.equal(copied.length,copiedBefore,'old copy button cannot identify a different code block');
+  await listeners.receive({...code,type:'copyExample',index:expanded.currentExample,inSection:true});
+  assert.equal(copied.length,copiedBefore+1);
   await listeners.receive({type:'search',query:'zvdoclink',kind:'doc',page:0});
   const links=await results(), entry=links.items[0];
   const resourceLink={type:'manualLink',session:links.session,sequence:links.sequence,id:entry.id,index:0,at:0,
@@ -1436,6 +1483,24 @@ function exercise(markdown) {
     check(document.documentElement.scrollWidth<=innerWidth,'example tab fits');
     document.querySelector('.example-tools button').click();
     check(messages.at(-1).id==='8:0','copy selected example by key');
+    const context=document.querySelector('.example-context');
+    context.focus();
+    context.click();
+    check(messages.at(-1).inSection && messages.at(-1).at===0,'request the current example in its section');
+    const shownExample=examplePage.items[0];
+    const expandedSample={...shownExample,inSection:true,currentExample:0,
+      preview:'Instructions.\\nk_mutex_lock(a);',examples:[{...shownExample.examples[0],start:14,end:30}]};
+    send({type:'occurrence',item:expandedSample,session:4,sequence:34});
+    check(document.querySelector('.is-current-example .current-hit'),'active example highlighted separately');
+    check(document.querySelector('.manual-prose').textContent.includes('Instructions.'),'read preceding paragraph');
+    check(document.activeElement.matches('.example-context'),'context toggle keeps focus');
+    check(document.documentElement.scrollWidth<=innerWidth,'context toolbar fits');
+    document.querySelector('.example-tools button').click();
+    check(messages.at(-1).inSection,'expanded copy has the correct scope');
+    document.querySelector('.example-context').click();
+    check(messages.at(-1).inSection===false,'request code only');
+    send({type:'occurrence',item:shownExample,session:4,sequence:34});
+    check(!document.querySelector('.manual-prose'),'collapse section in place');
     back.click();
     send({...data,items:[formatted],sequence:35});
     check(document.querySelector('.declaration')?.textContent===signature,'back to original API');

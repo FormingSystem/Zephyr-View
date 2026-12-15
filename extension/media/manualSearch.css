@@ -95,12 +95,17 @@ details[open] .where {display:none;}
 }
 .preview-tools {display:flex;align-items:center;gap:.5em;padding:.45em .4em .15em;}
 .preview-tools > button {margin-left:auto;flex-shrink:0;order:1;}
-.preview-tools:has(.match-walk) {
+.preview-tools:has(.match-walk,.example-context) {
   position:sticky;top:var(--header-height,0);z-index:1;flex-wrap:wrap;
   background:var(--vscode-editor-background,Canvas);border-bottom:1px solid var(--rule);
   padding-block:.35em;margin-bottom:.45em;
 }
-.preview-tools:has(.match-walk) .preview-title {flex:1 1 100%;font-size:1em;}
+.preview-tools:has(.match-walk,.example-context) .preview-title {flex:1 1 100%;font-size:1em;}
+.preview-tools > .example-context {order:0;margin-left:0;padding-inline:.3em;}
+.manual-example.is-current-example {
+  border-color:var(--vscode-focusBorder,Highlight);
+  box-shadow:inset 3px 0 var(--vscode-focusBorder,Highlight);
+}
 .match-walk {display:flex;align-items:center;gap:.15em;font-variant-numeric:tabular-nums;}
 .match-walk button {padding:.26em .5em;min-width:1.9em;}
 .match-walk button:nth-child(2) {color:inherit;white-space:nowrap;}
@@ -110,8 +115,8 @@ mark.current-hit {
   outline:1px solid var(--vscode-editor-findMatchBorder,var(--vscode-focusBorder,Highlight));
   border-radius:2px;
 }
-@media (min-width:820px), (max-height:450px) { .preview-tools:has(.match-walk) {top:0;} }
-@media (max-height:450px) { .preview-tools:has(.match-walk) .preview-title {display:none;} }
+@media (min-width:820px), (max-height:450px) { .preview-tools:has(.match-walk,.example-context) {top:0;} }
+@media (max-height:450px) { .preview-tools:has(.match-walk,.example-context) .preview-title {display:none;} }
 .preview-title {min-width:0;overflow-wrap:anywhere;}
 .address {display:block;font-family:var(--vscode-editor-font-family,monospace);}
 .reader {display:none;}

@@ -749,11 +749,11 @@ class ManualIndex {
 
   // Keep just the active section's offsets in the worker. Sending an entire
   // chapter to the host or reranking the page on each click is unnecessary.
-  occurrence(item,at) {
-    if (!item?.point || !Number.isInteger(at) || at<0 || at>=item.point.total) return;
+  occurrence(item,at,inSection=false) {
+    if (!item || !Number.isInteger(at) || at<0 || at>=(item.point?.total ?? 1)) return;
     const row=this.rowFor(item.id);
-    if (!row) return;
-    if (this.active?.item!==item) {
+    if (!row || (!item.point && !row.block)) return;
+    if (item.point && this.active?.item!==item) {
       const offsets=new Uint32Array(item.point.total);
       const re=matchPattern(item.match,item.point.exact);
       let i=0, match;
@@ -761,11 +761,20 @@ class ManualIndex {
       if (i!==offsets.length) return;
       this.active={item,offsets,starts:lineStarts(row.body)};
     }
-    const offset=this.active.offsets[at];
-    return this.preview(item.id,item.match,offset,{...item.point,at},sourcePoint(this.active.starts,offset));
+    const point=item.point && {...item.point,at};
+    const offset=point ? this.active.offsets[at] : 0;
+    const position=point && sourcePoint(this.active.starts,offset);
+    if (!row.block || !inSection) return this.preview(item.id,item.match,offset,point,position);
+
+    // The same API may appear in the explanation and in multiple examples.
+    // Translate the selected offset directly without searching for its text.
+    const {block,section}=row;
+    const location={line:block.first+(position?.line || 0),column:position?.column ?? 0};
+    const context=this.preview(section,item.match,block.from+offset,point,location,block);
+    return {...context,id:item.id,inSection:true};
   }
 
-  preview(id,match,found,point,position) {
+  preview(id,match,found,point,position,focus) {
     const row=this.rowFor(id);
     const {kind,file,title,line,body,depth,block,section,group,errors,types,isr,dependencies}=row;
     let location=line;
@@ -774,9 +783,12 @@ class ManualIndex {
       for (let pos=body.indexOf('\n');pos>=0 && pos<found;pos=body.indexOf('\n',pos+1)) location++;
     }
     if (point) point.column=position?.column ?? found-body.lastIndexOf('\n',found-1)-1;
-    const formatted = !block && row.markdown && require('./manualMarkdown').markdownWindow(row,found,previewLimit);
-    const begin = formatted?.begin ?? (block ? 0 : Math.max(0,found-600));
-    const preview = formatted?.preview ?? body.slice(begin,begin+previewLimit);
+    // Leave enough room on either side of the entire selected example.
+    const limit=focus ? Math.max(previewLimit,focus.end-focus.start+1200) : previewLimit;
+    const formatted = !block && row.markdown && require('./manualMarkdown').markdownWindow(row,found,limit);
+    const anchor=focus ? focus.start : found;
+    const begin=formatted?.begin ?? (block || (focus && body.length<=limit) ? 0 : Math.max(0,anchor-600));
+    const preview=formatted?.preview ?? body.slice(begin,begin+limit);
     const references = new Set(), settings = new Set();
     for (const token of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
       const name=token[0], at=begin+token.index;
@@ -789,7 +801,7 @@ class ManualIndex {
     const complete = !begin && body.length === preview.length;
     const examples=kind==='api' ? [] : block ? [blockPreview(body,block,point ? found : undefined)]
       : codeExamples(preview,file.endsWith('.rst'),formatted ? 0 : begin,
-      begin+preview.length===body.length,found-begin);
+      begin+preview.length===body.length,point ? found-begin : -1);
     const declaration = kind === 'api' && complete ? preview.indexOf('\n\n') : -1;
     // A cut-off parameter or return-code list must not look authoritative.
     const summary = declaration > 0 && found <= declaration
@@ -810,6 +822,7 @@ class ManualIndex {
       ...(settings.size && {settings:[...settings]}),
       ...(formatted && {markdown:formatted.markdown}),
       ...(examples.length && {examples}),
+      ...(focus && {currentExample:examples.findIndex(sample=>sample.start===focus.start-begin)}),
       ...(declaration>0 && {declaration}),...(!complete && {clipped:true})};
   }
 }
@@ -901,7 +914,7 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
     if (next.type==='occurrence') {
       if (scanning || updating || dirty.size || next.sequence!==request.sequence) return;
       const original=index.search(request).items.find(item=>item.id===next.id);
-      const item=index.occurrence(original,next.at);
+      const item=index.occurrence(original,next.at,next.inSection===true);
       if (item) parentPort.postMessage({type:'occurrence',sequence:request.sequence,item});
       return;
     }

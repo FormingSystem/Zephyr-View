@@ -237,7 +237,7 @@ function createManual(api,context,target) {
     const {id,index,at,sequence}=message;
     const item=items.get(id),pending=pendingRefresh;
     const current=()=>pending===pendingRefresh && message.session===session && sequence===request.sequence &&
-      items.get(id)===item && at===(item.point?.at ?? 0);
+      items.get(id)===item && at===(item.point?.at ?? 0) && message.inSection===item.inSection;
     if (!item?.markdown || !current()) return;
     await pending;
     if (!current()) return;
@@ -297,16 +297,18 @@ function createManual(api,context,target) {
     }
     if (message.type==='occurrence') {
       const {sequence,at,id}=message;
-      if (message.session!==session || sequence!==request.sequence || !Number.isSafeInteger(at) ||
-          at<0 || !(at<items.get(id)?.point?.total)) return;
-      worker?.postMessage({type:'occurrence',id,at,sequence});
+      const item=items.get(id);
+      const example=request.kind==='example' && typeof id==='string';
+      if (!item || message.session!==session || sequence!==request.sequence || !Number.isSafeInteger(at) ||
+          at<0 || at>=(item.point?.total ?? (example ? 1 : 0))) return;
+      worker?.postMessage({type:'occurrence',id,at,sequence,inSection:example && message.inSection===true});
       return;
     }
     if (message.type==='compareSettings') {
       if (message.session!==session || message.sequence!==request.sequence) return;
       if (message.id===null) {section=undefined;return;}
       const item=items.get(message.id);
-      if ((item?.point?.at ?? 0)===(message.at ?? 0)) return compareSettings(item);
+      if ((item?.point?.at ?? 0)===(message.at ?? 0) && item?.inSection===message.inSection) return compareSettings(item);
       return;
     }
     if (message.type==='copyExample') {
@@ -314,14 +316,14 @@ function createManual(api,context,target) {
       const item=items.get(id);
       if (message.session!==session || sequence!==request.sequence || !item ||
           (item.kind!=='guide' && !api.workspace.isTrusted) || !Number.isSafeInteger(index) ||
-          at!==(item.point?.at ?? 0)) return;
+          at!==(item.point?.at ?? 0) || message.inSection!==item.inSection) return;
       const example=item.examples?.[index];
       if (!example) return;
       const pending=pendingRefresh;
       await pending;
       if (pending!==pendingRefresh || items.get(id)!==item || sequence!==request.sequence ||
           (item.kind!=='guide' && !api.workspace.isTrusted)) return;
-      const reply={type:'exampleCopied',session,sequence,id,index,at};
+      const reply={type:'exampleCopied',session,sequence,id,index,at,...(item.inSection && {inSection:true})};
       try {
         await api.env.clipboard.writeText(example.code);
         post({...reply,ok:true});
