@@ -175,6 +175,18 @@ function default_variant(s, cache, defs) {
   return compilerVariant(variant,family) || variant;
 }
 
+// A family change can reuse a configured SDK, but never select a different
+// installation by directory order. Keep an explicit pin separate from a
+// stale CMake driver while the new target is waiting for configuration.
+function versionedRecommendation(options, variant, configured, saved) {
+  if (saved) return options.find(row=>row.id===saved.id)?.id;
+  const current=options.find(row=>same_file(row.path,configured));
+  if (!current) return;
+  const family=variant.split('/')[1];
+  if (!family || current.family===family) return current.id;
+  return options.find(row=>row.sdkRoot===current.sdkRoot && row.family===family)?.id;
+}
+
 function recommendation(options, variant, configured, env_prefix) {
   if(mode(variant)==='sdk') {
     const family=variant.split('/')[1];
@@ -262,8 +274,9 @@ async function compiler_choices(context,s) {
   const reason=requested && !saved?'explicit':!facts.arch?'architecture':
     result.mode==='sdk' && sdkReason && (sdkReason!=='versions' || (!saved && options.length))?sdkReason:
     !choices.length && !result.directoryKey?'unavailable':undefined;
-  const recommend=multiple && result.mode==='sdk' ? options.find(row=>same_file(row.path,result.configured))?.id :
-    recommendation(choices,variant,result.configured,prefix);
+  const recommend=multiple && result.mode==='sdk'
+    ? versionedRecommendation(options,variant,resetting ? undefined : result.configured,saved)
+    : recommendation(choices,variant,result.configured,prefix);
   return {...result,reason,architecture:facts.arch,architecture_source:facts.source,triplet,options:choices,
     recommendedId:requested && !saved?undefined:recommend};
 }

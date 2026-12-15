@@ -1160,9 +1160,43 @@ test('a shared SDK parent offers independent target pins and honors explicit pro
   assert.equal(configured.recommendedId,llvm.id);
   assert.ok(await selection.select_compiler(context,s,'auto',configured.scope));
   assert.ok(plan().conflict,'unpinning a version needs a clean configure');
+  assert.equal((await options()).recommendedId,undefined,'do not recommend the SDK being unpinned');
   assert.deepEqual(plan().args,['-DKEEP=1']);
   await fs.writeFile(clang,'absent');
   assert.equal(await selection.select_compiler(context,s,llvm.id,initial.scope),false);
+});
+
+test('multiple SDKs: prefer the requested family in the current installation, never a stale driver',async t=>{
+  const {root,sdk,s,context,gcc}=await fixture(t);
+  const second=path.join(root,'zephyr-sdk-0.9');
+  await put(second,'sdk_version','0.9');
+  await put(second,'cmake/Zephyr-sdkConfig.cmake','# package');
+  await put(second,'cmake/zephyr/llvm/target.cmake','if(ARCH STREQUAL "arm")\nset(triple arm-none-eabi)\nendif()');
+  const other=await put(second,'llvm/bin/clang'+exe,host_image);
+  s.setup.cacheStatus='current';
+  s.target.generated=true;
+  s.target.cache=new Map([['CMAKE_C_COMPILER',gcc],['ZEPHYR_TOOLCHAIN_VARIANT','zephyr'],
+    ['TOOLCHAIN_VARIANT_COMPILER','gnu'],['Zephyr-sdk_DIR',path.join(sdk,'cmake')]]);
+  const options=()=>selection.compiler_choices(context,s);
+  const suggested=async()=>{
+    const model=await options();
+    assert.equal(model.configured,gcc);
+    return model.options.find(row=>row.id===model.recommendedId)?.path;
+  };
+  assert.equal(await suggested(),gcc);
+  s.environment.ZEPHYR_TOOLCHAIN_VARIANT='zephyr/llvm';
+  assert.equal(await suggested(),undefined,'another SDK supplies LLVM but the current one does not');
+  const local=await put(sdk,'llvm/bin/clang'+exe,host_image);
+  assert.equal(await suggested(),local);
+  assert.ok(selection.compiler_request(context,s,s.setup,[]).conflict);
+  s.environment.ZEPHYR_TOOLCHAIN_VARIANT='zephyr/dsp';
+  assert.equal(await suggested(),undefined,'do not substitute GNU or LLVM');
+  delete s.environment.ZEPHYR_TOOLCHAIN_VARIANT;
+  const model=await options(),pin=model.options.find(row=>row.path===other);
+  assert.ok(await selection.select_compiler(context,s,pin.id,model.scope));
+  assert.equal(await suggested(),other,'distinguish the unapplied pin from the configured image');
+  await fs.unlink(other);
+  assert.equal(await suggested(),undefined,'missing pin must not fall back to a different installation');
 });
 
 test('split CMake compiler definitions guide discovery without rewriting the project arguments',async t=>{
