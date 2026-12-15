@@ -196,15 +196,21 @@ globalThis.ZephyrCallNavigation=(()=>{
     locate(site) {
       const plot=this.plot;
       const find=call=>{
-        for (const n of plot.data?.nodes.values() || [])
+        const data=plot.data;
+        if (data?.callSites) return data.nodes.get(data.callSites.get(call)?.key);
+        // The plain control-flow view has no composed inline index.
+        for (const n of data?.nodes.values() || [])
           if (!n.inlineFold && !n.row.inlinePath?.length && n.row.sites?.includes(call)) return n;
       };
-      let node=find(site);
-      if (!node && plot.collapsedBlocks.size) {
-        plot.collapsedBlocks.clear();
-        plot.inlineChanged();
-        node=find(site);
+      const location=plot.data?.callSites?.get(site);
+      if (location && plot.collapsedBlocks.size) {
+        let changed=false;
+        for (const {owner} of location.scopes) {
+          if (plot.collapsedBlocks.delete(ZephyrProjectInlineFlow.blockKey([],owner))) changed=true;
+        }
+        if (changed) plot.inlineChanged();
       }
+      const node=find(site);
       this.selectedSite=site;
       if (node) {
         const walk=this.pins.walk;
@@ -421,7 +427,7 @@ globalThis.ZephyrCallNavigation=(()=>{
           item.append(el('span','call-position',position(site)),el('span','call-expression',expression));
           if (guards.length) {
             const label=el('span','call-condition',guards.at(-1));
-            const color=this.plot.data?.callRoutes?.get(site);
+            const color=this.plot.data?.callSites?.get(site)?.color;
             if (color!==undefined) label.dataset.flowRoute=color;
             item.append(label);
           }

@@ -318,6 +318,40 @@ test('call path groups repeated calls and follows the exact occurrence, even on 
     check(!sites().length && document.documentElement.scrollWidth<=innerWidth,'the list collapses without widening the editor');
   }));
 
+test('locating a hidden call opens only its enclosing blocks and leaves other branches folded',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(int x) {',' if (x) {','   if (x == 1) ping(1);',' }',
+      ' if (x < 0) ping(2);',' return 0;','}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Separate branches',trusted:true});
+    receive(model);
+    const request=messages.findLast(m=>m.op==='controlFlow');
+    const graph=graphs[request.id];
+    receive({...request,type:'projectControlFlow',graph});
+    const page=document.querySelector('.pan-path');
+    const fold=line=>{
+      framePanorama(page);
+      const id=graph.nodes.find(n=>n.line===line && n.kind==='decision').id;
+      const key='block:'+JSON.stringify([[],id]);
+      [...page.querySelectorAll('.pan-disclosure')].find(el=>el.dataset.key===key).click();
+    };
+    fold(3);fold(2);fold(5);
+    framePanorama(page);
+    check(page.querySelectorAll('.inline-fold').length===2,'both root conditions folded');
+    page.querySelector('.call-down').click();
+    const next=()=>page.querySelector('.call-site-next').click();
+    next();
+    framePanorama(page);
+    const selected=()=>page.querySelector('.flow-step[aria-pressed=true]')?.textContent;
+    check(selected()?.includes('ping(1)') && page.querySelectorAll('.inline-fold').length===1,
+      'nested call is visible and the other block stays folded');
+    next();
+    framePanorama(page);
+    check(selected()?.includes('ping(2)') && !page.querySelector('.inline-fold'),'reveal the second branch only on demand');
+  }));
+
 test('the flow canvas fills only its editor pane and restores the reading position',browser_required,t=>
   runStudio(t,application(),async ({model,graphs})=>{
     const check=(value,why)=>{if (!value) throw Error(why);};
