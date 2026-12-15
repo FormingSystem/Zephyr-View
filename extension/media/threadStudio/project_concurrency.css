@@ -172,6 +172,18 @@
 .concurrency-entry.is-related {box-shadow:inset 3px 0 var(--diagram-io);}
 .concurrency-entry svg {width:1.1em;height:1.1em;fill:none;stroke:currentColor;stroke-width:1.4;}
 .concurrency-entry small {margin-inline-start:.4em;}
+.concurrency-thread {
+  display:flex;align-items:stretch;min-width:0;max-width:100%;border:1px solid var(--concurrency-border);border-radius:3px;
+}
+.project-concurrency .concurrency-thread .concurrency-entry {border:none;}
+.project-concurrency .concurrency-trace-thread {
+  flex:none;border-inline-start-color:var(--concurrency-border);border-radius:0;padding:.24em .5em;
+}
+.project-concurrency .concurrency-trace-thread[aria-current] {
+  color:var(--diagram-text);background:color-mix(in srgb,var(--diagram-accent) 14%,var(--diagram-paper));
+  border-color:var(--diagram-accent);
+}
+.project-concurrency .concurrency-thread .concurrency-entry.concurrency-current {outline:1px solid var(--diagram-accent);}
 .concurrency-select {display:flex;flex-wrap:wrap;align-items:center;gap:.45rem .7rem;min-width:0;}
 .concurrency-select label {display:flex;align-items:center;gap:.5rem;max-width:100%;min-width:0;}
 .concurrency-select strong {flex-shrink:0;}

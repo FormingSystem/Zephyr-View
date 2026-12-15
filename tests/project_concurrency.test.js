@@ -196,6 +196,81 @@ test('IRQ bindings page exact vectors, handler sources and same-line registratio
     }});
 });
 
+test('threads trace one registration across objects and return to its filtered group and exact access',browser_required,async t=>{
+  const model=view([file('src/threads.c',[
+    'K_SEM_DEFINE(ready,0,1);',
+    'K_SEM_DEFINE(done,0,1);',
+    'void publish(void) { k_sem_give(&ready); k_sem_give(&ready); }',
+    'void notify(void) { k_sem_give(&done); }',
+    'void dispatch(void) { notify(); publish(); }',
+    'void idle(void) {}',
+    'void timer(void) { k_sem_take(&ready,K_NO_WAIT); }',
+    'K_THREAD_DEFINE(idle_task,1024,idle,0,0,0,5,0,0);',
+    'K_THREAD_DEFINE(waiter,1024,timer,0,0,0,5,0,0);',
+    ...Array.from({length:80},(_,i)=>'K_THREAD_DEFINE(worker_'+i+',1024,dispatch,0,0,0,5,0,0);'),
+    'K_THREAD_DEFINE(writer_a,1024,dispatch,0,0,0,5,0,0); K_THREAD_DEFINE(writer_b,1024,dispatch,0,0,0,5,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],history=ZephyrProjectDiagram.history(window),check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?en:zh,send:(op,msg)=>sent.push(msg),history});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const trace='.concurrency-trace-thread',input=q('.concurrency-thread-search'),back=q('.concurrency-back-site');
+      const key=key=>input.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
+      const type=text=>{input.value=text;input.dispatchEvent(new Event('input'));};
+      const pinned=()=>panel.cards.get(panel.pinned)?.row;
+      const writer=model.entries.at(-1),fn=name=>model.functions.find(fn=>fn.name===name);
+      const second=fn('publish').calls[1],notify=fn('notify').calls[0];
+      const handlers=panel.data.access.handlers();
+      check(handlers.has(fn('dispatch').id) && !handlers.has(fn('idle').id),'follow direct calls, exclude unreachable handlers');
+      check(all(trace).length===23 && !panel.finder.rows,'offer active handlers without building the overview');
+      type('idle_task');key('Enter');
+      check(!q(trace) && q('.concurrency-entry') && !sent.length,'source-only entries do not silently jump');
+      type('L9');check(all(trace).length===1 && q('.concurrency-entry').textContent.includes('waiter'),'line 9 excludes line 90');
+      type('writer DISPATCH threads.C L90');
+      check(all(trace).length===2 && panel.data.access.handlers()===handlers,'reuse the shared handler index across searches');
+      all('.concurrency-site').find(n=>n.textContent.includes('publish')).click();q('.concurrency-next').click();
+      const messages=sent.length;
+      check(pinned()===second,'begin on the second access at this site');
+      type('writer DISPATCH threads.C L90:54');q('.concurrency-filter').click();
+      q('.concurrency-handler-toggle').click();
+      check(all(trace).length===1 && q('.concurrency-entry').textContent.includes('writer_b'),'exact column on one registration');
+      key('ArrowDown');check(document.activeElement===q(trace),'focus first trace');
+      input.focus();key('Enter');
+      check(!back.hidden && panel.finder.origin.selected.entry===writer && q(trace+'[aria-current]') &&
+        q('.concurrency-results .concurrency-route-entry').textContent.includes('writer_b'),'trace the selected thread, not the first sibling');
+      check(q('.origin-access .concurrency-path').textContent.includes('writer_b · L90:54') &&
+        q('.concurrency-site-origin[aria-pressed=true]').textContent.includes('writer_b'),'surface the selected registration on the card and in the paged inspector');
+      check(pinned()===second && document.activeElement===q('.concurrency-match[aria-pressed=true]') &&
+        panel.finder.items.length===3 && sent.length===messages,'retain occurrence with no editor jump');
+      check(!panel.finder.origin.origins && !q('.concurrency-origin'),'keep the full origins list lazy');
+      all('.concurrency-match').find(n=>n.textContent.includes('notify')).click();
+      check(pinned()===notify && panel.finder.origin.selected.entry===writer &&
+        q('.concurrency-site-origin[aria-pressed=true]').textContent.includes('writer_b'),'same entry follows another object');
+      type('absent');back.click();
+      check(pinned()===second && document.activeElement===q(trace) && q('.concurrency-handler-toggle[aria-expanded=true]') &&
+        input.value.endsWith('L90:54') && panel.relatedOnly && !q(trace+'[aria-current]') && sent.length===messages+1,
+        'restore thread search, grouping, focus and original pin');
+      key('Escape');
+      check(!input.value && !panel.relatedOnly,'reset text and related scope together');
+      type('writer');
+      const first=q(trace);
+      first.click();
+      check(panel.finder.origin.selected.entry===model.entries.at(-2),'first registration has its own identity');
+      const sites=panel.finder.items;
+      all('.concurrency-match').find(n=>n.textContent.includes('notify')).click();
+      check(q(trace)===first && panel.finder.items===sites,'retain thread controls and site results across object changes');
+      type('waiter');q(trace).click();
+      check(pinned()===fn('timer').calls[0] && panel.finder.items.length===1,'trace into another object if the current site is unreachable');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'thread controls fit a narrow editor');
+      const stale=q(trace);panel.update({...model,revision:8});stale.click();back.click();
+      check(!panel.finder.rows && panel.data.access.handlers()!==handlers,'rebuild the index and ignore stale actions after refresh');
+    }});
+});
+
 test('thread groups filter by registration and follow exact calls without rebuilding the diagram',browser_required,async t=>{
   const model=view([file('src/tasks.c',[
     'K_SEM_DEFINE(done,0,1);',
