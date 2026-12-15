@@ -265,8 +265,10 @@
 .concurrency-common:empty,.concurrency-common .concurrency-route-line[hidden],.concurrency-joins[hidden] {display:none;}
 .concurrency-common .concurrency-route-line,.concurrency-joins .concurrency-route-line {flex:1 1 16rem;}
 .concurrency-common strong,.concurrency-joins strong {font-size:.92em;}
-.concurrency-common-step,.concurrency-join-source {display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:.35em;}
-.concurrency-common-step code,.concurrency-join-source code {font-family:var(--vscode-editor-font-family,monospace);min-width:0;}
+.concurrency-common-step,.concurrency-joins :is(.concurrency-join-source,.concurrency-shared-call,.concurrency-fork-source) {
+  display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:.35em;
+}
+.concurrency-common-step code,.concurrency-joins code {font-family:var(--vscode-editor-font-family,monospace);min-width:0;}
 .concurrency-common .concurrency-common-toggle {margin-inline-start:auto;}
 .concurrency-entry-comparison .concurrency-sync,.concurrency-entry-comparison .concurrency-current {border-color:var(--diagram-accent);}
 .concurrency-joins {
@@ -274,6 +276,16 @@
   background:color-mix(in srgb,var(--diagram-accent) 5%,var(--diagram-paper));
 }
 .concurrency-joins button:disabled {cursor:default;}
+.concurrency-shared-calls,.concurrency-fork {
+  display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;flex-basis:100%;min-width:0;
+}
+.concurrency-shared-calls:empty {display:none;}
+.concurrency-joins strong {overflow-wrap:anywhere;}
+.concurrency-joins small {font-variant-numeric:tabular-nums;}
+.concurrency-joins .concurrency-shared-call {border-color:var(--diagram-io);}
+.concurrency-joins .concurrency-fork-source {border-inline-start:3px solid var(--diagram-accent);}
+.concurrency-joins .concurrency-fork-source:last-child {border-inline-start:3px dashed var(--diagram-irq);}
+.concurrency-route button.concurrency-fork-point {box-shadow:inset 0 -2px var(--diagram-irq);}
 .concurrency-route button.concurrency-join:not(:focus-visible) {outline:1px dashed var(--diagram-accent);outline-offset:1px;}
 /* Hide the duplicated prefix in each primary route, keeping the split, the
    remaining path and any unresolved choice on its own line accessible. */

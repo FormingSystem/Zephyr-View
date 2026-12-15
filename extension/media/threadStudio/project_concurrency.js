@@ -873,8 +873,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
   }
 
-  // A shortest path visits a function at most once. Index just the selected
-  // pair by definition, keeping distinct incoming sites even on the same line.
+  // A shortest path visits a function at most once. Index shared segments by
+  // definition and compare exact call sites, independent of entry depth.
   class shared_callees {
     constructor(pair) {
       const {t}=pair.panel;
@@ -888,29 +888,40 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.count=el('output','concurrency-match-count');
       this.walk=el('div','concurrency-walk',this.prev,this.count,this.next);
       this.links=el('div','concurrency-route-line');
-      this.root=el('section','concurrency-joins',el('strong','',t('共同调用的函数','Shared callees')),this.walk,this.links);
-      this.root.title=t('仅列出两条静态路径从不同调用点进入的函数，按当前一侧的路径排列。',
-        'Functions reached at different call sites on the two static paths, in current path order.');
+      this.heading=el('strong','');
+      this.chain=el('div','concurrency-shared-calls');
+      this.fork=el('div','concurrency-fork');
+      this.root=el('section','concurrency-joins',this.heading,this.walk,this.links,this.chain,this.fork);
+      this.root.title=t('按当前侧路径列出从不同入口或调用点进入的同一函数。只对照静态路径，不表示执行顺序。',
+        'Shared functions reached from distinct entries or call sites, in current path order. Static paths only, not execution order.');
       this.root.hidden=true;
       this.root.onkeydown=event=>{
-        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || this.matches.length<2) return;
+        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key==='Escape' && this.chain.contains(event.target) && this.expanded) {
+          event.preventDefault();event.stopPropagation();
+          this.calls();this.chain.querySelector('[aria-expanded]').focus();
+          return;
+        }
+        if (this.matches.length<2) return;
         const at={ArrowLeft:this.at-1,ArrowRight:this.at+1,Home:0,End:this.matches.length-1}[event.key];
         if (at===undefined) return;
         event.preventDefault();event.stopPropagation();
         if (!this.matches[at] || at===this.at) return;
-        const column=[...this.links.children].indexOf(event.target);
+        const row=this.fork.contains(event.target)?this.fork:this.links;
+        const column=[...row.children].indexOf(event.target);
         this.select(at);
-        (this.links.children[column] || this.links.firstElementChild).focus();
+        (row.children[column] || this.links.firstElementChild).focus();
       };
     }
 
     show(left,right) {
       // Changing a registration for the same handler or an access in the
       // same function replaces only an endpoint. Neither affects the calls.
-      if (this.left===left && this.right===right) return;
+      const distinct=left && this.pair.current.origin.entry!==this.pair.other.origin.entry;
+      if (this.left===left && this.right===right && this.distinct===distinct) return this.refresh();
       this.unmark();
-      this.left=left;this.right=right;
-      this.links.replaceChildren();
+      this.left=left;this.right=right;this.distinct=distinct;
+      this.links.replaceChildren();this.chain.replaceChildren();this.fork.replaceChildren();
       this.matches=[];
       // Cache the common calls too. Leave the mutable access endpoints
       // out of both the prefix and the incoming call index.
@@ -918,13 +929,22 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (left && right) {
         const limit=Math.min(left.length,right.length)-1;
         while (this.prefix<limit && left[this.prefix].row===right[this.prefix].row) this.prefix++;
-        if (this.prefix<limit) {
-          const incoming=new Map();
-          for (let i=this.prefix+1;i<right.length;i++) incoming.set(right[i].caller,right[i-1]);
-          for (let i=this.prefix+1;i<left.length;i++) {
-            const fn=left[i].caller,current=left[i-1],other=incoming.get(fn);
-            if (other && current.row!==other.row) this.matches.push({fn,current,other});
-          }
+        // A thread or IRQ can start directly at a function which the other
+        // path reaches via a call. In that case the registration is the link.
+        const start=distinct?0:this.prefix+1,incoming=new Map();
+        for (let i=start;i<right.length;i++) incoming.set(right[i].caller,i);
+        for (let i=start;i<left.length;i++) {
+          const fn=left[i].caller,j=incoming.get(fn);
+          if (j===undefined) continue;
+          const current=left[i-1],other=right[j-1];
+          if (current && other && current.row===other.row) continue;
+          // Consecutive identical calls form one segment. Keep references
+          // to the next steps so changing an access updates its exact column.
+          let size=0;
+          while (i+size<left.length-1 && j+size<right.length-1 && left[i+size].row===right[j+size].row) size++;
+          const a=left[i+size],b=right[j+size];
+          this.matches.push({fn,current,other,start:i,size,a,b,split:a.caller.name});
+          i+=size;
         }
       }
       this.root.hidden=!this.matches.length;
@@ -933,32 +953,101 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     unmark() {
       for (const step of this.marked || []) step.node.classList.remove('concurrency-join');
-      this.marked=undefined;
+      for (const node of this.forks || []) node.classList.remove('concurrency-fork-point');
+      this.marked=this.forks=this.incoming=undefined;
+    }
+
+    source(label,name,row,style) {
+      const {pair}=this;
+      const node=button(label?el('small','',label):undefined,()=>{
+        if (pair.live() && this.root.contains(node)) pair.panel.finder.origin.reveal(row,node);
+      },style);
+      node.append(el('code','',name),el('small','',position(row)));
+      node.title=[label,name,row.path,position(row)].filter(Boolean).join(' · ');
+      node.setAttribute('aria-label',node.title);
+      return node;
+    }
+
+    refresh() {
+      const match=this.matches[this.at];
+      if (!match) return;
+      const {current,other,a,b,split}=match,{pair}=this,{t}=pair.panel;
+      const first=current?.row || pair.current.origin.entry,second=other?.row || pair.other.origin.entry;
+      if (!this.incoming || this.incoming[0]!==first || this.incoming[1]!==second) {
+        this.incoming=[first,second];
+        this.links.replaceChildren(
+          this.source(t('定义','Definition'),match.fn.name,match.fn,'concurrency-join-source'),
+          this.source(current?t('当前调用点','Current call site'):t('当前入口','Current entry'),
+            current?current.caller.name:first.name || irq_name(first),first,'concurrency-join-source'),
+          this.source(other?t('对照调用点','Comparison call site'):t('对照入口','Comparison entry'),
+            other?other.caller.name:second.name || irq_name(second),second,'concurrency-join-source'));
+      }
+      if (this.forks?.[0]===a.node && this.forks[1]===b.node) return;
+      for (const node of this.forks || []) node.classList.remove('concurrency-fork-point');
+      this.forks=[a.node,b.node];
+      const same=a.row===b.row || same_use(a.row,b.row);
+      if (!same) for (const node of this.forks) node.classList.add('concurrency-fork-point');
+      const title=same?t('同一访问位置','Same access site'):t('分歧位置','Paths diverge');
+      this.fork.replaceChildren(el('strong','',title+' · '+split),
+        this.source(t('当前','Current'),a.row.name,a.row,'concurrency-fork-source'),
+        this.source(t('对照','Comparison'),b.row.name,b.row,'concurrency-fork-source'));
+    }
+
+    calls(offset) {
+      const match=this.matches[this.at],{start,size}=match,{t}=this.pair.panel;
+      this.chain.replaceChildren();
+      this.expanded=offset!==undefined;
+      if (!size) return;
+      const call=i=>{
+        const {row}=this.left[start+i];
+        this.chain.append(this.source('',row.name,row,'concurrency-shared-call'));
+      };
+      const move=at=>{
+        if (!this.pair.live() || this.matches[this.at]!==match) return;
+        this.calls(at);
+        this.chain.querySelector(at===undefined?'[aria-expanded]':'.concurrency-shared-call').focus();
+      };
+      const label=t('共用调用段','Shared calls');
+      this.chain.append(el('strong','',label+' · '+size));
+      if (size<=3) {
+        for (let i=0;i<size;i++) call(i);
+        return;
+      }
+      const toggle=button(this.expanded?t('收起','Collapse'):'… +'+(size-2),()=>move(this.expanded?undefined:0));
+      toggle.setAttribute('aria-expanded',String(this.expanded));
+      toggle.title=this.expanded?t('收起共用调用段','Collapse shared calls'):t('查看共用调用段','Browse shared calls');
+      toggle.setAttribute('aria-label',toggle.title);
+      if (!this.expanded) {
+        call(0);
+        this.chain.append(toggle);
+        call(size-1);
+        return;
+      }
+      const end=Math.min(offset+result_page,size);
+      for (let i=offset;i<end;i++) call(i);
+      if (size>result_page) {
+        const back=button(t('上一页','Previous page'),()=>move(offset-result_page));
+        const next=button(t('下一页','Next page'),()=>move(end));
+        back.disabled=!offset;next.disabled=end===size;
+        this.chain.append(el('div','concurrency-origin-pages',back,(offset+1)+'–'+end+' / '+size,next));
+      }
+      this.chain.append(toggle);
     }
 
     select(at) {
       const match=this.matches[at];
       if (!match) return;
-      const {current,other,fn}=match,{panel}=this.pair,{t}=panel;
+      const {current,other}=match,{t}=this.pair.panel;
       this.unmark();
       this.at=at;
-      this.marked=[current,other];
+      this.heading.textContent=!current && !other?t('共用处理函数','Shared handler'):t('共同调用的函数','Shared callees');
+      this.marked=[current,other].filter(Boolean);
       for (const step of this.marked) step.node.classList.add('concurrency-join');
       this.walk.hidden=this.matches.length===1;
       this.prev.disabled=!at;this.next.disabled=at===this.matches.length-1;
       this.count.textContent=(at+1)+' / '+this.matches.length;
-      const source=(label,name,row)=>{
-        const node=button(el('small','',label),()=>{
-          if (this.pair.live() && this.links.contains(node)) panel.finder.origin.reveal(row,node);
-        },'concurrency-join-source');
-        node.append(el('code','',name),el('small','',position(row)));
-        node.title=label+' · '+name+' · '+row.path+' · '+position(row);
-        return node;
-      };
-      this.links.replaceChildren(
-        source(t('定义','Definition'),fn.name,fn),
-        source(t('当前调用点','Current call site'),current.caller.name,current.row),
-        source(t('对照调用点','Comparison call site'),other.caller.name,other.row));
+      this.calls();
+      this.refresh();
     }
   }
 

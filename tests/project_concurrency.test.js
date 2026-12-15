@@ -1054,6 +1054,14 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
         check(links()[index].classList.contains('concurrency-current') && panel.pinned===pin,'editor echo preserves comparison');
       };
       jump(0,fn('route'));jump(1,fn('process').calls[0]);jump(2,fn('interrupt').calls[0]);
+      const forks=()=>all('.concurrency-fork-source');
+      check(!q('.concurrency-shared-call') && forks().length===2 &&
+        forks()[0].textContent!==forks()[1].textContent,'different columns of update diverge immediately');
+      forks()[1].focus();key(forks()[1],'ArrowRight');
+      check(document.activeElement===forks()[1] && q('.concurrency-shared-call').textContent.includes('dispatch') &&
+        forks()[0].textContent.includes('post') && forks()[1].textContent.includes('wait'),
+        'after rejoining at update, keep the same outgoing side and show the next fork at dispatch');
+      key(forks()[1],'ArrowLeft');
       const stale=links()[2];
       stale.focus();key(stale,'ArrowRight');stale.click();
       check(links()[2]===document.activeElement && links()[0].textContent.includes('update') && sent.length===messages+3,
@@ -1070,6 +1078,75 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
       q('.concurrency-common-toggle').click();
       right('route-change').click();right('route-choice').click();
       check(joins.hidden && !marked().length && all('.concurrency-split').length===2,'identical incoming calls belong only in the prefix');
+    }});
+});
+
+test('shared handlers and calls identify the next distinct access without replacing either selected entry',browser_required,async t=>{
+  const model=view([file('src/events.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void signal(void) { k_sem_give(&done); k_sem_take(&done,K_NO_WAIT); k_sem_take(&done,K_NO_WAIT); }',
+    ...Array.from({length:9},(_,i)=>'void stage_'+i+'(void) { '+(i?'stage_'+(i-1):'signal')+'(); }'),
+    'void dispatch(void) { stage_8(); }',
+    'void entry(void) { dispatch(); }',
+    'K_THREAD_DEFINE(writer,1024,dispatch,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,dispatch,0,0);',
+    'IRQ_CONNECT(8,1,entry,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,row)=>sent.push(row)});
+      document.body.append(panel.root);if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const fn=name=>model.functions.find(row=>row.name===name);
+      const calls=()=>all('.concurrency-shared-call'),fork=()=>all('.concurrency-fork-source');
+      const right=()=>all('.concurrency-compare-side:last-child .concurrency-site-origin[data-kind=irq]');
+      const expand=()=>q('.concurrency-shared-calls [aria-expanded]');
+      q('.concurrency-site').click();
+      const pin=panel.pinned;
+      q('.concurrency-site-origin[data-kind=thread]').click();
+      q('.concurrency-compare').click();
+      right()[0].click();
+      const current=()=>all('.concurrency-site-origin[aria-pressed=true]').map(node=>node.textContent).join(' ');
+      const selection=current();
+      const jump=(button,row)=>{
+        check(button.getAttribute('aria-label').includes(row.path),'accessible file and position');
+        button.click();
+        check(sent.at(-1).id===row.id && sent.at(-1).preserveFocus,'exact source jump '+row.id);
+        panel.focus_file(row.uri,row.line,row.column);
+        check(panel.pinned===pin && selection===current() && button.classList.contains('concurrency-current'),
+          'source echo retains both registrations and the pin');
+      };
+      check(selection.includes('writer') && selection.includes('IRQ 7') &&
+        q('.concurrency-joins').textContent.includes(innerWidth<700?'共用处理函数':'Shared handler') &&
+        !q('.concurrency-common-step') && !q('.concurrency-split'),'registrations stay distinct');
+      jump(all('.concurrency-join-source')[2],model.interrupts.bindings[0]);
+      check(calls().length===2 && expand().textContent.includes('+8'),'bound the shared segment by default');
+      jump(calls()[0],fn('dispatch').calls[0]);
+      jump(calls()[1],fn('stage_0').calls[0]);
+      expand().click();
+      check(calls().length===6 && document.activeElement===calls()[0],'page only the shared calls');
+      q('.concurrency-shared-calls .concurrency-origin-pages button:last-child').click();
+      check(calls().length===4 && document.activeElement===calls()[0],'last page and focus');
+      jump(calls()[0],fn('stage_3').calls[0]);
+      const old=fork()[1],page=calls()[0];
+      jump(fork()[0],fn('signal').calls[0]);jump(old,fn('signal').calls[1]);
+      q('.concurrency-comparison .concurrency-footer .concurrency-walk button:last-child').click();
+      check(calls()[0]===page && all('.concurrency-fork-point').length===2,'update endpoints without reindexing the chain');
+      jump(fork()[1],fn('signal').calls[2]);
+      const before=sent.length;old.click();
+      check(sent.length===before && panel.root.scrollWidth<=panel.root.clientWidth+1,'ignore detached source links and fit the pane');
+      page.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      check(calls().length===2 && document.activeElement===expand(),'collapse only the shared segment');
+      right()[1].click();
+      const links=all('.concurrency-join-source');
+      check(links[1].textContent.includes('writer') && links[2].textContent.includes('entry') &&
+        calls().length===2 && all('.concurrency-join').length===1,'one path can enter the other handler by a direct call');
+      links[2].click();
+      check(sent.at(-1).id===fn('entry').calls[0].id,'follow the distinct incoming call');
+      right()[1].click();
+      check(!fork().length && !calls().length && !q('.concurrency-fork-point'),'clear the segment when one entry is deselected');
     }});
 });
 
