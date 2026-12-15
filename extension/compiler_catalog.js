@@ -304,7 +304,7 @@ function targetRules(script) {
       const test=targetCondition(args,lists);
       steps.push({command,guard:requiresArchitecture(test),...test});
     } else if (command==='set' || command==='unset') {
-      if (args[0]==='CMAKE_C_COMPILER_TARGET') direct=true;
+      if (literal(args[0])==='CMAKE_C_COMPILER_TARGET') direct=true;
       steps.push({command,args});
     } else if (command==='else' || command==='endif') steps.push({command});
   }
@@ -322,16 +322,28 @@ function readTargetRules(script) {
   return parsedScript(sdkTargetRules,script,targetRules);
 }
 
-function targetValue(word,facts,triple) {
-  const token=word.replace(/^"([^"]+)"$/,'$1')
-    .replace('${SOC_TOOLCHAIN_NAME}',facts.config?.get('CONFIG_SOC_TOOLCHAIN_NAME') || '?');
-  if (token==='${triple}') return triple;
-  if (/^[\w.-]+$/.test(token)) return token;
+// Expand only target identities from this image, never arbitrary CMake
+// variables. A compiler target is one path component, even when assembled
+// from several fields. Keep cached SDK programs independent of the build.
+function targetValue(word,facts,triple,shadowed) {
+  const pattern=literal(word);
+  if (pattern.length>512) return;
+  const token=pattern.replace(/\$\{(\w+)\}/g,(_,key)=>{
+    if (key==='triple') return triple || '?';
+    if (shadowed.has(key)) return '?';
+    if (key==='SOC_TOOLCHAIN_NAME') {
+      key='CONFIG_SOC_TOOLCHAIN_NAME';
+      if (shadowed.has(key)) return '?';
+    }
+    const value=key==='ARCH' ? facts.arch : targetFields.has(key) && facts.config?.get(key);
+    return typeof value==='string' && value.length<=255 && /^[\w.-]+$/.test(value) ? value : '?';
+  });
+  if (token.length<=255 && /^[\w.-]+$/.test(token) && token!=='.' && token!=='..') return token;
 }
 
 function targetSelection(rules, facts, variable) {
   if (!facts.arch) return {};
-  const branches=[], candidates=new Set();
+  const branches=[], candidates=new Set(), shadowed=new Set();
   let triple,supported=false;
   function branch(taken,step) {
     const matches=step.command==='else' ? true : condition(step,facts,triple);
@@ -349,14 +361,24 @@ function targetSelection(rules, facts, variable) {
       if (!previous) return {};
       branch(previous.taken,step);
     } else if (!branches.some(branch=>branch.active===false)) {
-      const [name,triplet,...extra]=step.args;
+      const [key,triplet,...extra]=step.args;
+      let name=literal(key);
+      if (name==='ARCH' || name==='SOC_TOOLCHAIN_NAME' || targetFields.has(name)) {
+        const alias=name==='SOC_TOOLCHAIN_NAME' && command==='set' && !extra.length &&
+          literal(triplet)==='${CONFIG_SOC_TOOLCHAIN_NAME}' && branches.every(branch=>branch.active);
+        if (alias) shadowed.delete(name);
+        else shadowed.add(name);
+        continue;
+      }
+      if (name==='CROSS_COMPILE_TARGET_${ARCH}' && !shadowed.has('ARCH'))
+        name='CROSS_COMPILE_TARGET_'+facts.arch;
       const helper=variable==='CMAKE_C_COMPILER_TARGET' && name==='triple';
       if (!helper && name!==variable) continue;
       // An architecture check around flags alone is not evidence of a
       // compiler target. A nested CPU choice may still await the first build.
       if (command==='set' && triplet && branches.some(item=>item.guarded)) supported=true;
       const known=command==='set' && typeof triplet==='string' && !extra.length && branches.every(branch=>branch.active);
-      const resolved=known ? targetValue(triplet,facts,triple) : undefined;
+      const resolved=known ? targetValue(triplet,facts,triple,shadowed) : undefined;
       if (helper) {
         triple=resolved;
         continue;

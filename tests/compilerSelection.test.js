@@ -627,6 +627,49 @@ test('SDK identity lists use immutable local membership and per-build facts for 
   assert.equal(catalog.sdk_triplet(gnu.replace('CONFIG_SOC_SERIES IN_LIST series','CONFIG_APP_TEXT IN_LIST series'),known),undefined);
 });
 
+test('vendor target templates use the current image for each parallel SDK lookup',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  await put(sdk,'cmake/zephyr/gnu/target.cmake',
+    'set("CROSS_COMPILE_TARGET_${ARCH}" "${ARCH}-${CONFIG_SOC_TOOLCHAIN_NAME}_zephyr-elf")');
+  await put(sdk,'cmake/zephyr/llvm/target.cmake',[
+    'if(ARCH STREQUAL xtensa)',
+    '  set(triple "${ARCH}-${CONFIG_SOC_SERIES}")',
+    '  set("CMAKE_C_COMPILER_TARGET" "${triple}-${CONFIG_SOC}-elf")',
+    'endif()'
+  ].join('\n'));
+  const names=['dsp_0','dsp-v1','audio.v2'];
+  for (const name of names) {
+    const target='xtensa-'+name+'_zephyr-elf';
+    await put(sdk,'gnu/'+target+'/bin/'+target+'-gcc'+exe,host_image);
+  }
+  const choices=async name=>{
+    const config=name ? new Map([['CONFIG_SOC_TOOLCHAIN_NAME',name],['CONFIG_SOC_SERIES','s1'],['CONFIG_SOC',name]]) : undefined;
+    const result=await catalog.sdk_catalog(sdk,base,{arch:'xtensa',config});
+    return result.options.map(option=>option.label);
+  };
+  const rows=await Promise.all([...names,undefined].map(choices));
+  assert.deepEqual(rows.pop(),['LLVM · Clang']);
+  assert.deepEqual(rows,names.map(name=>['GNU · xtensa-'+name+'_zephyr-elf','LLVM · Clang · xtensa-s1-'+name+'-elf']));
+});
+
+test('target substitutions reject missing, shadowed, computed and non-identity fields',()=>{
+  const facts={arch:'arm',config:new Map([['CONFIG_SOC','mcu'],['CONFIG_SOC_TOOLCHAIN_NAME','v2'],
+    ['CONFIG_APP_TEXT','private'],['CONFIG_BOARD_TARGET','example/soc/cpu']])};
+  const triplet=(template,prefix='')=>catalog.sdk_triplet(prefix+'\nset(CROSS_COMPILE_TARGET_arm '+template+')',facts);
+  assert.equal(triplet('${ARCH}-${SOC_TOOLCHAIN_NAME}-${CONFIG_SOC}'),'arm-v2-mcu');
+  const alias='set(SOC_TOOLCHAIN_NAME "${CONFIG_SOC_TOOLCHAIN_NAME}")';
+  assert.equal(triplet('${ARCH}-${SOC_TOOLCHAIN_NAME}',alias),'arm-v2');
+  assert.equal(triplet('${ARCH}-${SOC_TOOLCHAIN_NAME}','set(CONFIG_SOC_TOOLCHAIN_NAME other)\n'+alias),undefined);
+  assert.equal(triplet('${ARCH}-${SOC_TOOLCHAIN_NAME}','unset(SOC_TOOLCHAIN_NAME)'),undefined);
+  for (const token of ['${CONFIG_SOC_SERIES}','${CONFIG_APP_TEXT}','${CONFIG_BOARD_TARGET}',
+    '${UNKNOWN}','${CONFIG_${suffix}}','${triple}','$ENV{CC}','../gcc','..','.'])
+    assert.equal(triplet(token),undefined,token);
+  for (const prefix of ['set(CONFIG_SOC other)','unset(CONFIG_SOC)','if(CONFIG_SOC)\nset(CONFIG_SOC m)\nendif()'])
+    assert.equal(triplet('${ARCH}-${CONFIG_SOC}',prefix),undefined);
+  assert.equal(triplet('${ARCH}-${CONFIG_SOC}','if(CONFIG_OFF)\nset(CONFIG_SOC m)\nendif()'),'arm-mcu');
+});
+
 test('conditional SDK triplets remain unknown until their Kconfig conditions are known',()=>{
   const script='if(CONFIG_ISA_ARCV3)\nset(CROSS_COMPILE_TARGET_arc arc64-zephyr-elf)\nelse()\nset(CROSS_COMPILE_TARGET_arc arc-zephyr-elf)\nendif()';
   assert.equal(catalog.sdk_triplet(script,{arch:'arc'}),undefined);
