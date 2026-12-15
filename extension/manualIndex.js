@@ -234,9 +234,21 @@ function rstExamples(text) {
   return examples;
 }
 
-function containsWords(text,words) {
-  const lower=text.toLowerCase();
-  return words.every(word=>lower.includes(word));
+function exampleOffset(code,words,pattern) {
+  if (pattern) return code.search(pattern);
+  if (!words.length) return 0;
+  const lower=code.toLowerCase();
+  if (words.length===1) return lower.indexOf(words[0]);
+  if (!words.every(word=>lower.includes(word))) return -1;
+  // Use the phrase if present, otherwise the first query word, as in preview().
+  const phrase=lower.indexOf(words.join(' '));
+  return phrase<0 ? lower.indexOf(words[0]) : phrase;
+}
+
+function lineAt(body,offset,firstLine) {
+  if (offset<=0) return firstLine;
+  for (let pos=body.indexOf('\n');pos>=0 && pos<offset;pos=body.indexOf('\n',pos+1)) firstLine++;
+  return firstLine;
 }
 
 // Match and jump on original columns. Copy only the code after removing the
@@ -715,7 +727,7 @@ class ManualIndex {
   exampleHits(hits,terms,translated,exact) {
     const cached=this.exampleRankings.get(hits);
     if (cached) return cached;
-    const ids=[];
+    const ids=[],lines=[];
     const pattern=exact && matchPattern(terms[0],true);
     for (const id of hits.all) {
       const row=this.rows[id];
@@ -725,12 +737,17 @@ class ManualIndex {
       for (let i=0;i<blocks.length;i++) {
         const {from,to}=blocks[i];
         const code=row.body.slice(from,to);
-        if (pattern ? code.search(pattern)<0 : words.length && !containsWords(code,words)) continue;
+        const offset=exampleOffset(code,words,pattern);
+        if (offset<0) continue;
         ids.push(id+':'+i);
+        lines.push(lineAt(code,offset,row.line+blocks[i].first));
       }
     }
-    this.exampleRankings.set(hits,ids);
-    return ids;
+    // Four bytes per block keep the picker aligned with the first matching
+    // line without constructing previews when a filter changes.
+    const samples={ids,lines:Uint32Array.from(lines)};
+    this.exampleRankings.set(hits,samples);
+    return samples;
   }
 
   rowFor(id) {
@@ -797,7 +814,7 @@ class ManualIndex {
       tags.backlinks.set(symbol,hits.api.filter(id=>this.rows[id].links?.has(symbol)));
     const linked=tags?.backlinks.get(symbol) || [];
     const ranked = references ? linked : interrupts || dependency ? tags[scope] : byType ? typed : errors ? returned :
-      examples ? samples : hits[scope];
+      examples ? samples.ids : hits[scope];
     // Keep the original positions in the worker. Only the current page needs
     // them to reveal the same item when the reader clears the filter.
     const restricted = subset && this.resultIndices(ranked,subset);
@@ -805,7 +822,7 @@ class ManualIndex {
     const ids = restricted?.hits ?? ranked;
     const start = Math.max(0, Math.min(Math.ceil(ids.length / 20) - 1, pageNumber)) * 20;
     const counts = Object.fromEntries(Object.entries(hits).map(([key,list]) => [key,list.length]));
-    if (samples) counts.example=samples.length;
+    if (samples) counts.example=samples.ids.length;
     if (byType || typed.length) counts.type=typed.length;
     if (interrupts || tags?.isr.length) counts.isr=tags.isr.length;
     if (dependency || (option && tags?.dependency.length)) counts.dependency=tags.dependency.length;
@@ -858,7 +875,7 @@ class ManualIndex {
     });
     if (exactExample && !examples) {
       for (const item of items)
-        if (item.kind==='api' && item.title.toLowerCase()===term) item.exampleCount=samples.length;
+        if (item.kind==='api' && item.title.toLowerCase()===term) item.exampleCount=samples.ids.length;
     }
     const groupTitle=group && this.sources.get(within)?.groups?.get(group)?.title;
     const result = {counts, items, start, files:this.files, partial:this.partial,...(groupTitle && {groupTitle})};
@@ -867,7 +884,7 @@ class ManualIndex {
       result.originalRanks=Array.from(restricted.indices.subarray(start,start+items.length));
     }
     if (this.pages.size >= 24) this.pages.delete(this.pages.keys().next().value);
-    this.pageRankings.set(items,{ids,ranked});
+    this.pageRankings.set(items,{ids,ranked,lines:examples && samples.lines,original:restricted?.indices,code,symbol});
     this.pages.set(key,result);
     return result;
   }
@@ -890,8 +907,14 @@ class ManualIndex {
     for (let i=start;i<Math.min(start+12,total);i++) {
       const index=indices ? indices[i] : i;
       const hit=ids[index];
-      const {title,file,line,kind}=this.rowFor(hit.id ?? hit);
-      rows.push({at:index,title:title.slice(0,180),file,line,kind});
+      const row=this.rowFor(hit.id ?? hit);
+      const source=!edit && ranking.original ? ranking.original[index] : index;
+      let line=row.line;
+      if (ranking.lines) line=ranking.lines[source];
+      else if (request.kind==='type' && hit.type) line+=hit.type.delta;
+      else if (request.kind==='error') line=row.errors?.get(ranking.code)?.line ?? line;
+      else if (request.kind==='backlink') line=row.links?.get(ranking.symbol)?.line ?? line;
+      rows.push({at:index,title:row.title.slice(0,180),file:row.file,line,kind:row.kind});
     }
     const result={start,rows,total,filter};
     if (edit) result.edit=true;
@@ -1083,11 +1106,7 @@ class ManualIndex {
   preview(id,match,found,point,position,{focus,whole=false}={}) {
     const row=this.rowFor(id);
     const {kind,file,title,line,body,depth,block,section,group,errors,types,isr,dependencies}=row;
-    let location=line;
-    if (position) location+=position.line;
-    else if (kind!=='api' && found>0) {
-      for (let pos=body.indexOf('\n');pos>=0 && pos<found;pos=body.indexOf('\n',pos+1)) location++;
-    }
+    const location=position ? line+position.line : kind==='api' ? line : lineAt(body,found,line);
     if (point) point.column=position?.column ?? found-body.lastIndexOf('\n',found-1)-1;
     // Leave enough room on either side of the entire selected example.
     const expandable=row.markdown && !row.markdown.oversized && !block && !focus &&

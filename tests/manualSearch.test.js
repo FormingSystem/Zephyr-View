@@ -512,6 +512,7 @@ test('return-code lookup keeps exact documented labels, reasons and raw header p
   const result=index.search(scope);
   assert.deepEqual(result.items.map(row=>row.title),['k_mutex_lock','device']);
   assert.deepEqual(result.items.map(row=>[row.line,row.error.column]),[[10,11],[15,14]]);
+  assert.deepEqual(index.resultPage(scope,0).rows.map(row=>row.line),[10,15]);
   assert.equal(result.items[0].snippet,'-EBUSY Lock held by owner.');
   assert.equal(index.search({...scope,query:'-EBUSY 互斥锁'}).counts.error,1);
   assert.equal(index.search({...scope,query:'-EIO'}).items[0].line,12);
@@ -541,6 +542,7 @@ test('documented API backlinks distinguish case, retain original anchors and ret
   assert.equal(index.search({query:'send'}).counts.backlink,1);
   assert.equal(index.search({query:'send'}).items.find(row=>row.title==='send').backlinks,1);
   const item=index.search(input).items[0];
+  assert.equal(index.resultPage(input,0).rows[0].line,item.line);
   assert.deepEqual([item.title,item.line,item.linkRef],['caller',6,{name:'send',column:line.indexOf('send')}]);
   assert.equal(index.search({...input,query:'SEND'}).items[0].title,'upper');
   assert.equal(index.search({...input,query:'group_label'}).counts.backlink,0);
@@ -652,6 +654,7 @@ test('type uses match exact names inside documented signatures across headers, s
   const input={kind:'type',query:'k_mutex'};
   assert.equal(index.search({query:'k_mutex'}).counts.type,26);
   const page=index.search(input);
+  assert.equal(index.resultPage(input,0).rows[1].line,page.items[1].line);
   assert.deepEqual(page.items.slice(0,3).map(item=>item.title),['take','signal_wait','run_t']);
   for (const item of page.items.slice(0,3)) {
     assert.equal(item.typeRef.column,lines[item.line-1].indexOf('k_mutex'));
@@ -1012,6 +1015,23 @@ test('read a filtered ranking across pages and return to original positions with
   assert.ok(index.resultFilter.recent.size<=8);
   index.add('doc','beta2.rst','New\n===\nCPU idle');
   assert.equal(index.search(filtered).counts.doc,49);
+});
+
+test('example picker reports the hit, not the first line of a quoted block, across both ranks',()=>{
+  const index=new ManualIndex();
+  index.add('api','bus.h','/** Lock */ void take_bus(void);');
+  index.add('guide','locks.md','# Locks\n> ~~~c\n> take_bus();\n> ~~~\n\n'+
+    '> ~~~c\n> take_bus_later();\n> // setup\n> take_bus(); CONFIG_WAIT\n> ~~~');
+  const req={kind:'example',query:'take_bus'};
+  const narrow={...req,subset:'@CONFIG_WAIT'};
+  assert.deepEqual(index.search(req).items.map(item=>item.line),[3,9]);
+  assert.equal(index.search(narrow).items[0].line,9);
+  const phrase={kind:'example',query:'take_bus CONFIG_WAIT'};
+  assert.equal(index.resultPage(phrase,0).rows[0].line,index.search(phrase).items[0].line);
+  index.preview=()=>assert.fail('no additional preview');
+  assert.equal(index.resultPage(req,0,'@CONFIG_WAIT').rows[0].line,9);
+  assert.equal(index.resultPage(narrow,0).rows[0].line,9);
+  assert.deepEqual(index.resultPage(narrow,0,'',1,true).rows.map(item=>item.line),[3,9]);
 });
 
 test('result numbers refer to the selected example block or typed declaration',()=>{
