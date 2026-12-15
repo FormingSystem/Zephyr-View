@@ -35,37 +35,52 @@
 .pan-tools button,.pan-inspector button,.irq-binding button {background:transparent;color:var(--vscode-textLink-foreground,LinkText);border:1px solid transparent;border-radius:3px;cursor:pointer;padding:.2em .38em;}
 .pan-tools button:hover,.pan-inspector button:hover,.irq-binding button:hover {background:var(--vscode-list-hoverBackground);}
 .pan-viewport {height:clamp(240px,48vh,680px);}
-.pan-split {
-  display:flex;min-width:0;min-height:0;box-sizing:border-box;
-  background:var(--diagram-paper);border:1px solid var(--diagram-border);border-radius:5px;overflow:hidden;
+/* Keep a single reading path outside the transformed flowchart. */
+.pan-call-path {min-width:0;container-type:inline-size;color:var(--diagram-text);margin-bottom:.34rem;}
+.pan-call-path[hidden],.pan-call-path [hidden] {display:none;}
+.diagram-pane-expanded>.pan-call-path {flex:none;max-height:35%;overflow:auto;}
+.call-bar,.call-trail,.call-sites,.call-group {display:flex;align-items:center;gap:.3em;min-width:0;}
+.call-bar {padding:2px 0;}
+.call-trail {flex:1;overflow-x:auto;scrollbar-width:thin;padding:2px;gap:0;}
+.call-trail>* {flex:none;}
+.pan-call-path button {
+  color:var(--vscode-textLink-foreground,LinkText);background:transparent;cursor:pointer;
+  border:1px solid transparent;border-radius:4px;padding:.3em .48em;white-space:nowrap;
 }
-.pan-split .pan-section {display:flex;flex-direction:column;min-width:0;min-height:0;flex:1;}
-.pan-split .pan-section[hidden],.pan-divider[hidden] {display:none;}
-.pan-split .pan-section:last-child {order:-2;flex:0 0 clamp(252px,var(--call-size),65%);container-type:inline-size;}
-.pan-split .pan-section-heading {
-  position:static;display:flex;align-items:center;justify-content:space-between;gap:4px;
-  flex:none;height:32px;padding:0 10px;pointer-events:auto;white-space:nowrap;
+.pan-call-path button:disabled {opacity:.6;cursor:default;}
+.pan-call-path button:hover:enabled {background:var(--vscode-list-hoverBackground);}
+.pan-call-path button:focus-visible {outline:1px solid var(--diagram-accent);outline-offset:-2px;}
+#project-studio .pan-call-path :is(.call-level,.call-name,.call-site) {font-family:var(--vscode-editor-font-family,monospace);}
+.pan-call-path .call-level {
+  color:var(--diagram-text);border-color:var(--diagram-border);background:var(--diagram-paper);
+  overflow:hidden;text-overflow:ellipsis;max-width:min(36ch,75%);
 }
-.pan-section-title {min-width:0;overflow:hidden;text-overflow:ellipsis;}
-.pan-section-short {display:none;}
-@container (max-width: 280px) {
-  .pan-section-heading .pan-section-title {display:none;}
-  .pan-section-heading .pan-section-short {display:inline;}
+.pan-call-path :is([aria-current=step],[aria-expanded=true],[aria-pressed=true]) {
+  color:var(--diagram-text);border-color:var(--diagram-accent);background:color-mix(in srgb,var(--diagram-accent) 13%,var(--diagram-paper));
 }
-.pan-split .pan-section-heading .diagram-camera-tools {gap:1px;font-size:11px;font-weight:400;flex:none;}
-.pan-split .pan-section-heading button {min-width:18px;padding:1px 4px;}
-.pan-split .diagram-canvas {flex:1;min-height:0;border:0;border-radius:0;}
-.pan-divider {order:-1;flex:0 0 7px;cursor:col-resize;touch-action:none;display:grid;place-items:center;}
-.pan-divider::before {content:"";width:1px;height:100%;background:var(--diagram-border);}
-.pan-divider:is(:hover,:focus-visible,:active)::before {background:var(--diagram-accent);width:3px;}
-.pan-split.stacked {flex-direction:column;}
-.pan-split.stacked .pan-section:last-child {flex-basis:clamp(104px,var(--call-size),60%);}
-.pan-split.stacked .pan-divider {cursor:row-resize;}
-.pan-split.stacked .pan-divider::before {height:1px;width:100%;}
-.pan-split.stacked .pan-divider:is(:hover,:focus-visible,:active)::before {height:3px;}
-.pan-call-port .pan-node[data-linked=true] {
-  border-color:var(--diagram-accent);box-shadow:inset 3px 0 var(--diagram-accent);
-  background:color-mix(in srgb,var(--diagram-accent) 12%,var(--diagram-paper));
+.pan-call-path .call-level[aria-current=step] {box-shadow:inset 3px 0 var(--diagram-accent);padding-inline-start:.75em;}
+.call-entry {margin-right:.55em;color:var(--diagram-muted);}
+.call-link {
+  position:relative;text-align:center;font-size:.87em;padding:0 .9em .48em;line-height:1.25;color:var(--diagram-muted);
+  background:linear-gradient(currentColor,currentColor) center 80%/100% 1px no-repeat;
+}
+.call-link::before,.call-link::after {content:"";position:absolute;top:80%;transform:translateY(-50%);}
+.call-link::before {left:0;width:5px;height:5px;border-radius:50%;background:currentColor;}
+.call-link::after {right:0;border-block:4px solid transparent;border-left:6px solid currentColor;}
+.call-list {max-height:min(23vh,17rem);overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--diagram-border);}
+.call-group {flex-wrap:wrap;padding:.25em .1em;border-bottom:1px solid color-mix(in srgb,var(--diagram-border) 65%,transparent);}
+.call-name,.call-file {min-width:0;max-width:100%;overflow-wrap:anywhere;}
+.pan-call-path .call-name {white-space:normal;text-align:left;}
+.call-file {color:var(--diagram-muted);}
+.call-sites {flex-wrap:wrap;margin-inline-start:auto;}
+.pan-call-path .call-site {font-variant-numeric:tabular-nums;}
+.call-site[data-compile-state=inactive] {opacity:.5;text-decoration:line-through;}
+.call-site[data-compile-state=unknown] {text-decoration:underline dotted;}
+.call-prompt {color:var(--vscode-editorWarning-foreground,var(--diagram-irq));}
+@container (max-width: 620px) {
+  .call-bar {flex-wrap:wrap;}
+  .call-trail {order:-1;flex-basis:100%;}
+  .call-down {margin-inline-start:auto;}
 }
 .pan-scene {position:absolute;top:0;left:0;}
 .pan-scene .pan-node {position:absolute;display:flex;align-items:center;gap:8px;text-align:start;overflow:hidden;cursor:pointer;padding:0 9px;}
@@ -77,7 +92,6 @@
 .pan-node:is(.guard-runtime,.guard-preprocessor) .pan-text strong {white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;}
 .pan-node .diagram-guard {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;}
 .pan-text {min-width:0;display:grid;}
-.pan-section-heading {position:absolute;box-sizing:border-box;margin:0;padding:4px 0 6px;border-bottom:1px solid var(--diagram-border);font:600 13px/18px var(--vscode-font-family,system-ui);color:var(--diagram-text);pointer-events:none;}
 .pan-unreachable-label {position:absolute;text-align:center;color:var(--diagram-muted);font:12px/18px var(--vscode-font-family,system-ui);pointer-events:none;}
 .pan-disclosures {position:absolute;display:grid;align-content:start;z-index:1;}
 #project-studio .pan-disclosures .pan-disclosure {box-sizing:border-box;height:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 14px/18px var(--vscode-font-family,system-ui);padding:0;text-align:center;cursor:pointer;color:var(--vscode-textLink-foreground,LinkText);background:var(--diagram-paper);border:1px solid var(--diagram-border);border-radius:3px;}

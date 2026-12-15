@@ -678,7 +678,7 @@ test('function nodes, directed call edges and native source locations in compact
     file('app/probe.c',['void probe(void) { start_driver(10); }'])
   ];
   const {locations,...data}=build_project_flow(files);
-  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_panorama','project_function_graph','project_flow'],
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_call_path','project_call_navigation','project_panorama','project_function_graph','project_flow'],
     styles:['project_flow','project_panorama','project_diagram'],exercise,
     input:{...data,status:'ready',revision:42,mode:'application',scanned:files.length,parsed:1,reused:3}});
 });
@@ -734,7 +734,7 @@ test('a statement drills down across files and one Alt+Left restores that exact 
   const graphs=Object.fromEntries(model.functions.map(fn=>{
     const {file,row}=locations.get(fn.id);return [fn.id,function_flow(file.text,row)];
   }));
-  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_panorama','project_function_graph','project_flow'],
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_call_path','project_call_navigation','project_panorama','project_function_graph','project_flow'],
     styles:['project_flow','project_panorama','project_diagram'],input:{model:{...model,status:'ready',revision:1},graphs},
     exercise:({model,graphs})=>{
       const sent=[],flow=ZephyrProjectFlow.mount({t:(_,en)=>en,send:(op,request)=>sent.push([op,request])});
@@ -777,7 +777,7 @@ test('the application panorama opens and navigates the indexed function path in 
   }));
   const model={...flow,type:'projectFlow',status:'ready',mode:'database',revision:1,scanned:2,applicationUri:'vscode-remote://workspace/work/app'};
   await exercise_webview(t,{frameGraphs:true,scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','flowRoutePalette','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph',
     'project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['project_studio','project_flow','project_panorama','project_diagram'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
@@ -832,38 +832,45 @@ test('the application panorama opens and navigates the indexed function path in 
         fresh.id===main.id && fresh.revision===2,'multi-file application requests its entry flow on the panorama without an extra click');
       deliver(first);check(!canvas().querySelector('.pan-node'),'late prior-revision response cannot replace current path');
       deliver(fresh);
+      const path=q('.pan-path .pan-call-path');
       check(nodes().some(n=>n.dataset.control==='if') && nodes().some(n=>n.dataset.control==='while') &&
-        nodes().some(n=>n.classList.contains('fn') && n.textContent.includes('main')) &&
-        canvas().querySelector('.diagram-edge[data-kind="call"]') && !canvas().querySelector('.diagram-edge[data-kind="function-body"]'),
-        'the multi-file panorama shows source control flow alongside actual calls; the relationship tree creates no execution edge');
-      button(q('.pan-path'),'Locate project function').click();
-      framePanorama(q('.pan-path'));
-      check(canvas().querySelector('.pan-node.fn[aria-pressed="true"]')?.textContent.includes('main') &&
-        nodes().some(n=>n.classList.contains('fn') && n.textContent.includes('emit')),'locating the project side keeps the callee on the same canvas');
-      button(q('.pan-path .pan-selection'),'Open source').click();
+        path.querySelector('.call-level[aria-current=step]')?.dataset.fn===String(main.id) &&
+        !canvas().querySelector('.pan-node.fn,.diagram-edge[data-kind=call],.diagram-edge[data-kind="function-body"]'),
+        'the application path identifies main without mixing relationship edges into its execution flow');
+      path.querySelector('.call-down').click();
+      const group=path.querySelector('.call-group');
+      check(group.querySelector('.call-name').textContent.includes('emit') && group.querySelectorAll('.call-site').length===2,
+        'both calls to emit are available from the path');
+      level('Relationships').click();
+      framePanorama(relation);
+      const symbol=name=>[...relation.querySelectorAll('.pan-node.fn')].find(node=>node.textContent.includes(name));
+      symbol('main').click();
+      button(relation.querySelector('.pan-selection'),'Open source').click();
       check(messages.at(-1).op==='reveal' && messages.at(-1).id===main.id,'project symbol opens its definition using the project handle');
       const umlPage=q('.source-uml'),activeUml=()=>umlPage.querySelector('.uml-activity .pan-node[aria-pressed=true]');
       const returnToOrigin=()=>button(umlPage,'Return to panorama selection');
-      const graphPosition=()=>canvas().querySelector('.pan-scene').style.transform;
-      const callee=nodes().find(n=>n.classList.contains('fn') && n.textContent.includes('emit'));
-      // Inspect another function's UML without switching the current function body.
+      const graphPosition=()=>relation.querySelector('.pan-scene').style.transform;
+      const callee=symbol('emit');
+      // Open a different function's UML from the relationship view, preserving the selected symbol and camera.
       callee.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,button:2}));
       button(q('[role=menu]'),'Show details').click();
       const calleePosition=graphPosition(),calleeLabel=callee.getAttribute('aria-label');
-      button(q('.pan-path .pan-selection'),'Open UML activity diagram').click();
-      check(umlPage.checkVisibility() && latest().id===emit.id,'selected callee opens its own activity while the origin CFG belongs to main');
+      const calleeSelected=()=>relation.checkVisibility() &&
+        relation.querySelector('.pan-node.fn[aria-pressed=true]')?.getAttribute('aria-label')===calleeLabel;
+      button(relation.querySelector('.pan-selection'),'Open UML activity diagram').click();
+      check(umlPage.checkVisibility() && latest().id===emit.id,'selected callee opens its own activity');
       deliver(latest());
       check(umlPage.querySelector('.uml-activity .pan-caption').textContent.includes('emit') && activeUml(),'selected callee activity has its entry selected');
       alt('ArrowLeft');
-      check(canvas().checkVisibility() && nodes().find(n=>n.getAttribute('aria-pressed')==='true')?.getAttribute('aria-label')===calleeLabel,
-        'Alt+Left returns from UML to the selected callee in the main panorama');
+      check(calleeSelected(),'Alt+Left returns from UML to the selected callee in the relationship view');
       alt('ArrowRight');
       check(umlPage.checkVisibility() && umlPage.querySelector('.uml-activity .pan-caption').textContent.includes('emit'),
         'Alt+Right opens the same callee activity again');
       returnToOrigin().click();
-      check(canvas().checkVisibility() && q('.pan-path .pan-caption').textContent==='main' &&
-        nodes().find(n=>n.getAttribute('aria-pressed')==='true')?.getAttribute('aria-label')===calleeLabel &&
-        graphPosition()===calleePosition,'return restores the source function, selected callee and camera');
+      check(calleeSelected() && graphPosition()===calleePosition,'return restores the selected callee and camera');
+      symbol('main').click();
+      level('Control flow and relationships').click();
+      framePanorama(q('.pan-path'));
       const occurrence=nodes().find(n=>n.classList.contains('step') && n.textContent.includes('emit(2)'));
       occurrence.click();
       button(q('.project-views'),'UML design diagrams').click();

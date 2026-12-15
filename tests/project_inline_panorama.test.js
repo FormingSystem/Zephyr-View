@@ -9,6 +9,7 @@ const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 function application(sources={
     'main.c':['int main(int x) {','  if (x) {','    x = helper(1);','  } else {','    x = helper(2);','  }','  return x;','}'],
     'helper.c':['int helper(int n) {','  return leaf(n);','}'],
+    'errors.c':['int error_handler(int n) {','  return helper(n);','}'],
     'leaf.c':['int leaf(int n) {','  if (n) return helper(n-1);','  int result = 0;',
       '  if (result < 0) {} else {}','  switch(n) { case 0: return result; }',
       '  result = transform(result) + transform(n);','  return result;','}','int transform(int x) { return x + 1; }']
@@ -44,7 +45,17 @@ function exercise({model,graphs}) {
   const rows=(fn,step)=>within(canvas,'.flow-step[data-owner="'+fn.id+'"]'+(step===undefined?'':'[data-step="'+step+'"]'));
   const at=(fn,line)=>graphs[fn.id].nodes.find(n=>n.line===line && n.kind!=='start' && n.kind!=='end').id;
   const title=row=>row?.querySelector('strong')?.textContent;
-  const relationship=name=>within(canvas,'.pan-node.fn').find(n=>title(n)===name);
+  const path=page.querySelector('.pan-call-path');
+  const current=()=>path.querySelector('.call-level[aria-current=step]');
+  const showDown=()=>{
+    const down=path.querySelector('.call-down');
+    if (down.getAttribute('aria-expanded')!=='true') down.click();
+  };
+  function route(...functions) {
+    const levels=within(path,'.call-level[data-fn]');
+    return levels.length===functions.length && levels.every((level,i)=>level.dataset.fn===String(functions[i].id)) &&
+      current()===levels.at(-1);
+  }
   const callTool=path=>within(canvas,'.pan-disclosure').find(b=>b.dataset.key===JSON.stringify(path));
   const calls=main.calls.filter(c=>c.name==='helper'),sub=helper.calls.find(c=>c.name==='leaf'),recur=leaf.calls.find(c=>c.name==='helper');
   const first=[calls[0].id],second=[calls[1].id],deep=[...second,sub.id];
@@ -92,8 +103,8 @@ function exercise({model,graphs}) {
   check(condition.dataset.symbol==='decision' && center(yes)<center(condition) && center(condition)<center(no) &&
     top(yes)===top(no) && top(condition)<top(yes) && top(no)<top(after) && center(after)===center(condition),
     'the decision forks into parallel branches and the continuation returns to its centerline');
-  const hasSections=()=>within(canvas,'.pan-section-heading').map(h=>h.firstChild.textContent).join('|')==='Function flow|Function call relationships';
-  check(hasSections() && !canvas.querySelector('[data-kind="function-body"]'),'control flow and the call tree have independent headings and connections');
+  check(current()?.dataset.fn===String(main.id) && !canvas.querySelector('.pan-node.fn,[data-kind="function-body"]'),
+    'the path identifies the current function outside the control flow');
   check(callTool(first).title.includes('L3:9') && callTool(second).title.includes('L5:9'),'two source positions offered independently');
   const disclose=callTool(first);
   check(disclose.scrollWidth<=disclose.clientWidth && parseFloat(getComputedStyle(disclose).paddingLeft)===0,
@@ -134,9 +145,10 @@ function exercise({model,graphs}) {
   check(entry(helper).length===1 && entry(leaf).length===1 && callTool(first).getAttribute('aria-expanded')==='false' &&
     callTool(second).getAttribute('aria-expanded')==='true','collapsing an instance keeps its sibling and grandchild');
   button('Hide call relationships').click();fit();
-  check(!canvas.querySelector('.pan-node.fn,.diagram-edge[data-kind="function-body"]') && entry(leaf).length===1,'hide the relationship canvas while keeping the nested body');
+  check(!path.checkVisibility() && entry(leaf).length===1,'hiding the call path keeps the nested body');
   button('Show call relationships').click();fit();
-  check(relationship('main') && relationship('helper') && relationship('leaf') && entry(leaf).length===1,'restore related project symbols without closing the inline path');
+  check(path.checkVisibility() && current()?.dataset.fn===String(main.id) && entry(leaf).length===1,
+    'restoring the current path leaves the inline expansion intact');
   const block=within(canvas,'.pan-disclosure').find(b=>b.getAttribute('aria-expanded')==='true' && b.dataset.key.startsWith('block:[[],'));
   click(block,'root branch fold');fit();
   const folded=within(canvas,'.inline-fold');
@@ -145,25 +157,62 @@ function exercise({model,graphs}) {
     !callTool(first) && !callTool(second) && rows(main,at(main,7)).length===1,'fold the two arms while keeping the next source statement');
   click(folded[1],'reopen folded else');fit();
   check(callTool(second).getAttribute('aria-expanded')==='true' && entry(leaf).length===1,'reopening the block restores its chosen nested expansion');
-  click(relationship('helper'),'project-side helper');reply(helper);fit();
+  showDown();
+  const siteButton=site=>path.querySelector('.call-site[data-site="'+site.id+'"]');
+  const helperSites=calls.map(siteButton);
+  check(helperSites.every(site=>site?.checkVisibility()) && helperSites[0].closest('.call-group')===helperSites[1].closest('.call-group'),
+    'both root occurrences belong to the same helper group');
+  helperSites[1].click();
+  check(rows(main,at(main,5))[0]?.getAttribute('aria-pressed')==='true','clicking the second location selects the second caller statement');
+  siteButton(calls[1]).closest('.call-group').querySelector('.call-name').click();reply(helper);fit();
   check(page.querySelector('.pan-caption').textContent==='helper' && entry(main).length===0 && entry(helper).length===1 &&
-    relationship('main') && relationship('leaf') && hasSections() && !canvas.querySelector('.diagram-edge[data-kind="function-body"]'),
-    'single click on the project function opens its body with the caller and callee in the same panorama');
-  const leafSite=within(canvas,'.pan-node.site').find(n=>title(n)==='leaf');
-  click(leafSite,'leaf call site');
-  check(page.querySelector('.pan-flow-port [data-linked=true]')?.textContent.includes('leaf'),'selecting a call links its own source statement');
-  button('Enter callee · leaf').click();reply(leaf);fit();
-  check(page.querySelector('.pan-caption').textContent==='leaf' && entry(leaf).length===1 && relationship('helper'),
-    'clicking a resolved call occurrence opens its cross-file implementation while the caller remains visible');
+    route(main,helper) && !canvas.querySelector('.diagram-edge[data-kind="function-body"]'),
+    'the next level replaces the flow while keeping its exact origin');
+  check(path.querySelector('.call-down').getAttribute('aria-expanded')==='false','entering a function closes the call list');
+  showDown();siteButton(sub).click();
+  check(canvas.querySelector('.flow-step[aria-pressed=true]')?.textContent.includes('leaf'),'selecting a call links its own source statement');
+  within(page,'.pan-selection button').find(b=>b.textContent.startsWith('Enter callee · leaf')).click();reply(leaf);fit();
+  check(page.querySelector('.pan-caption').textContent==='leaf' && entry(leaf).length===1 &&
+    route(main,helper,leaf),'inspector navigation extends the same caller path');
+  check(within(path,'.call-link').map(link=>link.title).join('|')==='main.c · L5:9|helper.c · L2:10',
+    'each hop retains its caller file, line and exact column');
   button('Reading size').click();
   check(page.querySelector('.diagram-camera-tools output').textContent==='100%' && entry(leaf).length===1,
     'reading size restores full-scale text and shows the selected function entry');
   check(document.documentElement.scrollWidth<=innerWidth,'project shell contains the canvas on this screen width');
+  path.querySelector('.call-parent').click();
+  check(route(main,helper) && canvas.querySelector('.flow-step[aria-pressed=true]')?.textContent.includes('leaf'),
+    'one level back selects the statement that entered leaf');
+  showDown();
+  path.querySelector('.call-up').click();
+  check(path.querySelector('.call-down').getAttribute('aria-expanded')==='false' &&
+    path.querySelector('.call-up').getAttribute('aria-expanded')==='true','caller and callee lists are mutually exclusive');
+  check(siteButton(recur)?.checkVisibility() && calls.every(site=>siteButton(site)?.checkVisibility()) &&
+    siteButton(recur).closest('.call-group')!==siteButton(calls[0]).closest('.call-group'),
+    'the caller list distinguishes the recursive source from the two main occurrences');
+  path.querySelector('.call-level[data-fn="'+main.id+'"]').click();
+  check(route(main) && rows(main,at(main,5))[0]?.getAttribute('aria-pressed')==='true',
+    'the caller breadcrumb returns to the selected second invocation, not the first');
+  check(path.querySelector('.call-up').getAttribute('aria-expanded')==='false','changing levels closes the caller list');
+  showDown();
+  siteButton(calls[1]).click();
+  siteButton(calls[1]).closest('.call-group').querySelector('.call-name').click();
+  path.querySelector('.call-up').click();
+  const handler=model.functions.find(fn=>fn.name==='error_handler'),origin=handler.calls[0];
+  siteButton(origin).click();
+  check(route(handler,helper) && path.querySelector('.call-link').title==='errors.c · L2:10' &&
+    siteButton(origin).getAttribute('aria-pressed')==='true' && entry(helper).length===1,
+    'choosing another caller updates the origin without leaving the current function');
+  siteButton(origin).closest('.call-group').querySelector('.call-ascend').click();
+  check(messages.at(-1).op==='reveal' && messages.at(-1).id===origin.id,'ascending reveals the selected origin in the editor');
+  reply(handler);fit();
+  check(route(handler) && rows(handler,at(handler,2))[0]?.getAttribute('aria-pressed')==='true',
+    'ascending to the other caller selects its invocation after the flow loads');
 }
 
 function runStudio(t,input,exercise) {
   return exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','flowRoutePalette','project_inline_flow','project_panorama_modules',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
     'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram','flowRouteColors'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
@@ -173,47 +222,45 @@ function runStudio(t,input,exercise) {
 test('application studio opens nested per-site function bodies, folds branches, and retains project and native navigation',browser_required,t=>
   runStudio(t,application(),exercise));
 
-test('independent call and flow panes follow the exact occurrence, even on a shared source line',browser_required,t=>
-  runStudio(t,application({'main.c':['int main(int x) {',' printf("a"); printf("b");',' if (x) printf("yes");',' else printf("no");',' return x;','}']}),async ({model,graphs})=>{
+test('call path groups repeated calls and follows the exact occurrence, even on a shared source line',browser_required,t=>
+  runStudio(t,application({'main.c':['int main(int x) {',' printf("a"); printf("b");',' if (x) printf("yes");',' else printf("no");',' return x;','}']}),({model,graphs})=>{
     const check=(ok,why)=>{if (!ok) throw Error(why);};
     const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
     receive({type:'openProjectStudio',application:'Calls',trusted:true});receive(model);
-    const request=messages.findLast(m=>m.op==='controlFlow');
+    const request=messages.findLast(m=>m.op==='controlFlow'),main=model.functions.find(fn=>fn.id===request.id);
     receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
-    const page=document.querySelector('.pan-path'),split=page.querySelector('.pan-split');
-    const call=split.querySelector('.pan-call-port'),flow=split.querySelector('.pan-flow-port');
-    const divider=split.querySelector('[role=separator]');
-    const stacked=split.clientWidth<620;
-    const a=call.getBoundingClientRect(),b=flow.getBoundingClientRect();
-    check(stacked?a.bottom<b.top:a.right<b.left,'outline sits above a narrow flow or to its left');
-    const sites=()=>[...call.querySelectorAll('.pan-node')].filter(n=>n.textContent.includes('printf'));
-    const transform=port=>port.querySelector('.pan-scene').style.transform;
-    const before=transform(flow);
-    call.dispatchEvent(new WheelEvent('wheel',{deltaY:15,cancelable:true}));
-    check(transform(flow)===before,'panning calls preserves the control flow');
+    const page=document.querySelector('.pan-path'),flow=page.querySelector('.pan-viewport'),path=page.querySelector('.pan-call-path');
+    const down=()=>path.querySelector('.call-down');
+    const sites=()=>[...path.querySelectorAll('.call-site[data-site]')].filter(n=>n.checkVisibility());
+    const transform=()=>flow.querySelector('.pan-scene').style.transform;
+    check(path.parentElement===flow.parentElement && path.getBoundingClientRect().bottom<=flow.getBoundingClientRect().top,
+      'the path sits above the single flow canvas at both editor widths');
+    check(down().getAttribute('aria-expanded')==='false' && !sites().length,'the path starts compact');
+    const before=transform();
+    down().click();
+    check(transform()===before,'opening the call list preserves the control flow camera');
+    check(path.querySelectorAll('.call-group').length===1 && sites().length===4,'one printf group keeps four independent call sites');
+    const positions=['L2:2','L2:15','L3:9','L4:7'];
+    check(sites().every((item,i)=>item.dataset.site===String(main.calls[i].id) && item.textContent===positions[i]),
+      'source links are in code order with exact lines and columns');
     framePanorama(page);
-    check(sites().length===4,'four independent call sites');
     sites()[1].click();
-    const selected=flow.querySelector('[data-linked=true]');
-    check(selected?.textContent.includes('"b"') && flow.querySelectorAll('[data-linked]').length===1,'second call picks the second statement');
-    check(getComputedStyle(selected,'::before').backgroundColor!==getComputedStyle(flow.querySelector('[data-symbol=io]'),'::before').backgroundColor,'highlight reaches the IO symbol fill');
+    const selected=flow.querySelector('.flow-step[aria-pressed=true]');
+    check(selected?.textContent.includes('"b"') && flow.querySelectorAll('.flow-step[aria-pressed=true]').length===1,
+      'second call on the line selects the second statement');
+    check(messages.at(-1).op==='reveal' && messages.at(-1).id===main.calls[1].id,'opens the exact call in the editor');
+    check(getComputedStyle(selected,'::before').backgroundColor!==getComputedStyle(flow.querySelector('[data-symbol=io]'),'::before').backgroundColor,
+      'highlight reaches the IO symbol fill');
+    const selectedSite=()=>sites().filter(site=>site.getAttribute('aria-pressed')==='true');
+    check(selectedSite().length===1 && selectedSite()[0]===sites()[1],'navigation leaves the list open on the selected location');
     framePanorama(page);
     [...flow.querySelectorAll('.flow-step')].find(node=>node.textContent.includes('"no"')).click();
-    check(sites()[3].dataset.linked==='true' && call.querySelectorAll('[data-linked]').length===1,'else statement links only the fourth call');
-    const extent=()=>stacked?call.clientHeight:call.clientWidth;
-    const w=extent();
-    divider.dispatchEvent(new KeyboardEvent('keydown',{key:stacked?'ArrowDown':'ArrowRight',cancelable:true}));
-    check(extent()>w,'resizing the outline changes its viewport');
-    divider.dispatchEvent(new MouseEvent('dblclick'));
-    check(extent()===w,'double click restores the initial split');
-    split.style.width='480px';
-    await new Promise(resolve=>setTimeout(resolve,60));
-    check(split.classList.contains('stacked'),'resize switches to two rows');
-    for (const port of [call,flow]) {
-      const active=port.querySelector('[aria-pressed=true].pan-node,[data-linked=true]').getBoundingClientRect();
-      const area=port.getBoundingClientRect();
-      check(active.left>=area.left && active.right<=area.right && active.top>=area.top && active.bottom<=area.bottom,'selected and linked nodes remain visible');
-    }
+    check(selectedSite().length===1 && selectedSite()[0]===sites()[3],'else statement selects only the fourth call');
+    receive({type:'projectLocation',uri:main.uri,line:main.calls[0].line,column:main.calls[0].column});
+    check(selectedSite().length===1 && selectedSite()[0]===sites()[0] &&
+      flow.querySelector('.flow-step[aria-pressed=true]')?.textContent.includes('"a"'),'editor feedback selects the first occurrence by column');
+    down().click();
+    check(!sites().length && document.documentElement.scrollWidth<=innerWidth,'the list collapses without widening the editor');
   }));
 
 test('the flow canvas fills only its editor pane and restores the reading position',browser_required,t=>
@@ -231,7 +278,7 @@ test('the flow canvas fills only its editor pane and restores the reading positi
     const search=document.querySelector('.flow-tools input'),header=document.querySelector('.project-bar');
     const chosen=port.querySelector('.flow-step.decision');
     chosen.click();
-    page.querySelector('.pan-flow-port').dispatchEvent(new WheelEvent('wheel',{deltaY:70,cancelable:true}));
+    port.dispatchEvent(new WheelEvent('wheel',{deltaY:70,cancelable:true}));
     const transform=scene.style.transform;
     toggle.click();await settle();
     check(page.getBoundingClientRect().top===0 && bounds().height>before.height+100,'more vertical canvas fits inside the webview');
@@ -327,7 +374,8 @@ test('the panorama and UML activity show peer returns with private source links 
     button(q('.project-views'),'Project panorama').click();
     receive({...model,revision:model.revision+1,files:model.files.map(f=>({...f,applicationRoot:f.uri!==fn.uri}))});
     chooseTask();
-    check(button(q('.pan-path'),'Locate project function').hidden,'module function is outside application relationships');
+    check(q('.pan-path .pan-viewport .flow-step.start')?.dataset.owner===String(fn.id),
+      'a module function outside the application relationships still has its own flow');
     verify(q('.pan-path'));
   });
 });
@@ -409,10 +457,12 @@ test('public panorama switches build arms in place and mutes only the excluded c
       check(decision?.dataset.conditionState===condition && decision.textContent.includes(i===2?'Build condition unknown':condition),'diamond states the actual decision');
       const body=graphs[main.id];
       const step=line=>canvas.querySelector('.flow-step[data-owner="'+main.id+'"][data-step="'+body.nodes.find(n=>n.line===line).id+'"]');
+      const path=page.querySelector('.pan-call-path'),down=path.querySelector('.call-down');
+      if (down.getAttribute('aria-expanded')!=='true') down.click();
       for (const [index,line] of [3,5].entries()) {
         const state=i===2?'unknown':i===index?'active':'inactive';
         const node=step(line),arm=index===0?'yes':'no';
-        const site=all('.pan-node.site').find(n=>n.textContent.includes('L'+line+':'));
+        const site=path.querySelector('.call-site[data-site="'+main.calls.find(c=>c.line===line).id+'"]');
         const arrow=canvas.querySelector('.diagram-edge[data-arm='+arm+']');
         const expand=all('.pan-disclosure').find(n=>n.title.includes('L'+line+':'));
         for (const item of [node,site,arrow,expand?.parentElement]) {
@@ -425,7 +475,8 @@ test('public panorama switches build arms in place and mutes only the excluded c
         const expand=all('.pan-disclosure').find(n=>n.title.includes('L5:'));
         expand.click();reply(helper);fit();
         check(all('.flow-step.inlined').length>=3 && all('.flow-step.inlined').every(n=>n.dataset.compileState==='inactive' && opacity(n)<.7),'expanded callee inherits only this excluded occurrence');
-        check(all('.pan-node.fn').find(n=>n.textContent.includes('helper'))?.dataset.compileState===undefined,'shared definition stays available');
+        const shared=path.querySelector('.call-group .call-name');
+        check(shared?.textContent.includes('helper') && !shared.dataset.compileState && opacity(shared)===1,'shared definition stays available');
       }
     }
   });
@@ -462,7 +513,7 @@ test('watch startup keeps the continuing path straight past two early returns in
     receive({...request,type:'projectControlFlow',graph});
     const page=document.querySelector('.pan-path'),canvas=page.querySelector('.standard-flowchart');
     framePanorama(page);
-    check(page.querySelector('.pan-call-port .pan-node.fn'),'call relationships remain visible next to the chart');
+    check(page.querySelector('.call-level[aria-current=step]')?.dataset.fn===String(fn.id),'the current function is identified above the chart');
     const id=line=>graph.nodes.find(n=>n.line===line && !['start','end'].includes(n.kind)).id;
     const step=line=>canvas.querySelector('.flow-step[data-owner="'+fn.id+'"][data-step="'+id(line)+'"]');
     const guard=step(9),heading=guard.querySelector('strong'),shape=guard.getBoundingClientRect();

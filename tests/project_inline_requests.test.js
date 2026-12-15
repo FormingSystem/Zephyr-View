@@ -14,12 +14,11 @@ function element() {
 }
 global.ThreadStudioUI={el:element,button:element,toolIcon:()=>''};
 global.ZephyrProjectFunctionGraph={mount:()=>({root:element(),set_model(){},set_owner(){},follow(){}})};
-global.ZephyrProjectExecutionMap={keyForRelation:id=>'relation:'+id};
 global.ZephyrProjectPanorama={mount:options=>({...options,root:element(),info:element(),bookmark(){},
   clear(){this.data=undefined;},select(key){this.selected=key;},
   control(graph,fn){
     this.main=graph.entry;this.selected=graph.entry;
-    this.data={nodes:new Map([[ZephyrProjectExecutionMap.keyForRelation(fn.id),{row:fn}]]),edges:[]};
+    this.data={nodes:new Map([[graph.entry,{row:fn}]]),edges:[]};
   }})};
 require('../extension/media/threadStudio/project_flow');
 
@@ -106,7 +105,7 @@ test('cancelled, obsolete and unauthorized child requests cannot redraw an unrel
   view.receive_control(inFlight);assert.equal(calls.entries().length,0);
   view.receive_control(root);
   assert.equal(view.selected,fn.other.id);
-  assert.equal(view.control.selected,ZephyrProjectExecutionMap.keyForRelation(fn.other.id));
+  assert.equal(view.control.selected,view.control.main);
 });
 
 test('an expanded step reveals its own document and coordinates, keeps the caller focused, and rejects stale text',async()=>{

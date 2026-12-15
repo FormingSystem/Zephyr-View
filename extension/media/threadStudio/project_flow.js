@@ -11,7 +11,7 @@ globalThis.ZephyrProjectFlow=(()=>{
     let match;
     for (const node of nodes.values()) {
       const {row}=node;
-      if (!Number.isInteger(row.step) || node.relationKey!==undefined || node.inlineFold || node.compileState==='inactive' ||
+      if (!Number.isInteger(row.step) || node.inlineFold || node.compileState==='inactive' ||
           ['start','end'].includes(node.kind) || ['preprocessor','constexpr'].includes(node.control)) continue;
       if (file(row.uri)!==file(location.uri) || row.line>location.line || (row.endLine ?? row.line)<location.line) continue;
       if (match!==undefined) return; // DAP reports a line; multiple instructions or inline instances can share it.
@@ -127,8 +127,7 @@ globalThis.ZephyrProjectFlow=(()=>{
         details:(fn,mode)=>{
           if (mode==='flow' && this.inline) {
             this.bookmark();this.focus=undefined;
-            this.pendingRelation={id:fn.id,revision:this.model.revision};
-            this.choose(fn.id);this.restore_relation();
+            this.choose(fn.id);
             this.bookmark();
           } else {
             this.activate?.();this.open_function(fn.id,mode);
@@ -136,6 +135,7 @@ globalThis.ZephyrProjectFlow=(()=>{
         },
         reveal:(row,preserveFocus)=>Number.isInteger(row.step)?this.reveal_step(row,preserveFocus):this.reveal(row)});
       this.control.inlineCalls=new inline_calls(this);
+      this.control.pathNav=globalThis.ZephyrCallNavigation?.mount(this);
       this.control.checks=globalThis.ZephyrFlowChecks?.attach(this.control,(id,step)=>this.check_location(id,step));
       this.control.markPause=()=>this.mark_pause();
       this.calls=el('div','function-calls',...this.graph.root.children);
@@ -205,13 +205,6 @@ globalThis.ZephyrProjectFlow=(()=>{
     check_location(id,step) {
       if (this.model && this.by_id.has(id)) this.send('flowLocation',{revision:this.model.revision,id,step,preserveFocus:true});
     }
-    restore_relation() {
-      const pending=this.pendingRelation;
-      if (!pending || pending.id!==this.selected || pending.revision!==this.model?.revision || !this.control.data) return;
-      this.pendingRelation=undefined;
-      const key=ZephyrProjectExecutionMap.keyForRelation(pending.id);
-      if (this.control.data.nodes.has(key)) this.control.select(key,false,false);
-    }
     step_actions(row) {
       const fn=this.by_id.get(row.id);
       if (!fn || !Number.isInteger(row.endColumn)) return [];
@@ -224,8 +217,10 @@ globalThis.ZephyrProjectFlow=(()=>{
       const actions=sites.map(site=>{
         const suffix=' · '+site.name+' · L'+site.line+':'+(site.column+1);
         const target=site.direction==='call' && site.targets?.length===1 && this.by_id.get(site.targets[0]);
-        if (target) return [this.t('进入被调函数','Enter callee')+suffix,()=>{
+        const path=this.inline && this.control.pathNav;
+        if (target && (!path || path.canEnter(fn,site,target))) return [this.t('进入被调函数','Enter callee')+suffix,()=>{
           if (!select_step()) return;
+          if (path) return path.enter(target,site,row.inlinePath);
           this.focus=undefined;this.choose(target.id);
           if (this.control.data) this.control.select(this.control.main,true,false);
           this.bookmark();
@@ -257,11 +252,13 @@ globalThis.ZephyrProjectFlow=(()=>{
       const fn=this.by_id.get(this.selected);
       if (!fn || this.restoringStep) return;
       const owner=this.key(fn),inline=this.inline;
-      this.navigation.visit(JSON.stringify([inline?'application-path':'function-path',key]),()=>{
+      const route=inline && this.control.pathNav?.snapshot();
+      this.navigation.visit(JSON.stringify([inline?'application-path':'function-path',key,route]),()=>{
         const target=this.by_key.get(owner);
         if (!target) return false;
         if (inline) {
           if (this.activatePath?.(target)===false) return false;
+          this.control.pathNav?.restore(route);
         } else {
           this.activate?.();this.choose(target.id);this.set_mode('flow');
         }
@@ -280,9 +277,10 @@ globalThis.ZephyrProjectFlow=(()=>{
     present_path(host) {
       const relations=host?this.applicationGraph?.():undefined;
       const redraw=this.inline!==!!host || this.control.relations!==relations;
-      if (!!this.inline!==!!host) {this.control.inlineCalls.reset();this.pendingRelation=undefined;}
+      if (!!this.inline!==!!host) this.control.inlineCalls.reset();
       this.inline=!!host;
       this.control.relations=relations;
+      this.control.pathNav?.sync();
       const parent=host || this.graph.root;
       if (this.control.root.parentNode!==parent) parent.append(this.control.root);
       this.show_mode();
@@ -296,6 +294,7 @@ globalThis.ZephyrProjectFlow=(()=>{
       this.bookmark();
     }
     request_control() {
+      this.control.pathNav?.sync();
       if (!this.inline && this.mode!=='flow' && !this.needsControl?.()) return;
       if (!this.by_id.has(this.selected)) {
         this.control_request=undefined;this.control.clear(this.t('未识别到函数。','No indexed functions.'));return;
@@ -313,7 +312,7 @@ globalThis.ZephyrProjectFlow=(()=>{
     draw_control(graph,fn) {
       const restored=this.control.control(graph,fn,this.inline);
       this.control.checks?.set(fn,graph);
-      this.restore_relation();
+      this.control.pathNav?.ready();
       if (!graph?.nodes) this.control.info.append(button(this.t('打开函数源码','Open function source'),()=>this.reveal(fn)));
       return restored;
     }
@@ -336,10 +335,11 @@ globalThis.ZephyrProjectFlow=(()=>{
       if (!fn || !this.inline && this.graph.root.hidden || this.root.hidden) return;
       if ((this.inline || this.mode==='flow') && this.control.data) {this.control.bookmark();return;}
       if (this.inline) {
-        const owner=this.key(fn);
-        this.navigation.visit(JSON.stringify(['application-path',owner]),()=>{
+        const owner=this.key(fn),route=this.control.pathNav?.snapshot();
+        this.navigation.visit(JSON.stringify(['application-path',owner,route]),()=>{
           const target=this.by_key.get(owner);
-          return target?this.activatePath?.(target):false;
+          if (!target || this.activatePath?.(target)===false) return false;
+          this.control.pathNav?.restore(route);
         });
         return;
       }
@@ -357,7 +357,6 @@ globalThis.ZephyrProjectFlow=(()=>{
       if (!fn) return;
       if (navigate) this.bookmark();
       if (id!==this.selected) this.control.inlineCalls.reset();
-      if (this.pendingRelation?.id!==id) this.pendingRelation=undefined;
       this.selected=id;
       if (navigate) {this.focus=undefined;this.search.value='';this.onChoose?.(fn);this.reveal(fn);}
       this.graph.follow(undefined);this.draw_picker(true);this.graph.set_owner(fn);this.request_control();
@@ -422,6 +421,7 @@ globalThis.ZephyrProjectFlow=(()=>{
       const node=nearest && candidates.includes(selected) && selected.row.column===nearest.row.column?selected:
         nearest || (candidates.length===1 && candidates[0]);
       if (node && this.control.selected!==node.key) this.control.select(node.key,true,false);
+      if (node) this.control.pathNav?.follow(node,this.focus);
     }
     report_status(model) {
       const t=this.t;
@@ -443,7 +443,7 @@ globalThis.ZephyrProjectFlow=(()=>{
     update(message) {
       const old=this.by_id.get(this.selected);
       if (message.status!=='ready' || message.revision!==this.model?.revision) {
-        this.control.inlineCalls.reset();this.pendingRelation=undefined;
+        this.control.inlineCalls.reset();
       }
       if (message.status!=='ready') {
         const messages={restricted:this.t('请信任工作区后读取工程源码。','Trust the workspace to index project sources.'),
@@ -453,6 +453,7 @@ globalThis.ZephyrProjectFlow=(()=>{
         this.status.removeAttribute('title');
         if (old) this.restoreKey=this.key(old);
         this.model=undefined;this.selected=undefined;this.by_id.clear();this.by_key?.clear();
+        this.control.pathNav?.sync();
         this.graph.set_model([]);this.graph.set_owner(undefined);this.show_mode();
         this.search.disabled=true;this.functions.disabled=true;this.functions.replaceChildren();this.filterState.hidden=true;
         this.charts.clear();this.pendingStep=undefined;this.control_request=undefined;this.control.clear(this.status.textContent);return;

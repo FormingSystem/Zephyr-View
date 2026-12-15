@@ -7,7 +7,6 @@ const {function_flow}=require('../extension/source_control_flow');
 require('../extension/media/threadStudio/source_uml_model');
 require('../extension/media/threadStudio/project_inline_flow');
 require('../extension/media/threadStudio/project_panorama_layout');
-require('../extension/media/threadStudio/project_execution_map');
 const {compose,blockKey}=ZephyrProjectInlineFlow,t=(_,en)=>en;
 const contents={
   'main.c':['int main(int x) {',' if (x) { work(x); } else { work(-x); }',' x = work(1) + work(2);',
@@ -235,11 +234,8 @@ test('controller states distinguish missing, in-flight and failed definitions, a
   for (const p of rendered.layout.pairs.values()) {
     assert.ok(p.d.startsWith('M ') && p.box.x>=0 && p.box.x+p.box.w<=rendered.layout.w && p.box.y+p.box.h<=rendered.layout.h);
   }
-  const relation=ZephyrPanoramaModel(f.model,t),relLayout=ZephyrPanoramaLayout(relation,true,f.root.id);
-  const whole=ZephyrProjectExecutionMap.compose(relation,relLayout,rendered.data,rendered.layout,f.root.id,rendered.entry);
-  for (const [key,box] of rendered.layout.positions) assert.deepEqual(whole.layout.positions.get(key),box);
-  assert.ok(whole.layout.positions.has(ZephyrProjectExecutionMap.keyForRelation(f.root.id)));
-  assert.ok(whole.data.edges.every(e=>e.kind!=='function-body'));
+  assert.equal(rendered.layout.positions.size,rendered.data.nodes.size);
+  assert.ok(rendered.data.edges.every(e=>e.kind!=='function-body'));
 });
 
 function center(box) {return box.x+box.w/2;}

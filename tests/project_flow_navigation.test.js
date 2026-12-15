@@ -31,7 +31,7 @@ function sources(extra={}) {
 }
 
 test('flow and UML checks locate specific exits and expose compiler errors without a graph',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map',
+  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_navigation',
     'flowRoutePalette','project_inline_flow','project_panorama','project_function_graph','project_flow_checks','project_flow','source_uml_model','source_uml_view'],
     styles:['project_panorama','project_studio','project_flow','project_diagram'],input:sources({
       'probe.cpp':['int probe(bool ok) {','  if (ok) return 7;','}']
@@ -65,7 +65,7 @@ test('flow and UML checks locate specific exits and expose compiler errors witho
     }}));
 
 test('bare returns end their own branches, link exact source lines and resume the specific expanded caller',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map',
+  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_navigation',
     'flowRoutePalette','project_inline_flow','project_panorama','project_function_graph','project_flow','source_uml_model','source_uml_view'],
     styles:['project_panorama','project_studio','project_flow','project_diagram'],input:sources({
       'main.c':['int main(int x) {','  stop(x);','  stop(x);','  return x;','}'],
@@ -124,7 +124,7 @@ test('bare returns end their own branches, link exact source lines and resume th
     }}));
 
 test('flow reader follows the chosen path, inline call instances, source locations and UML activity',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_execution_map',
+  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_navigation',
     'flowRoutePalette','project_inline_flow','project_panorama','project_function_graph','project_flow','source_uml_model','source_uml_view'],
     styles:['project_panorama','project_flow','project_diagram'],input:sources(),exercise:({model,graphs})=>{
       const check=(value,why)=>{if (!value) throw Error(why);};
@@ -211,7 +211,7 @@ test('flow reader follows the chosen path, inline call instances, source locatio
 
 test('a delayed step cursor acknowledgement preserves the newer path, and a manual editor selection takes effect',browser_required,t=>
   exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_execution_map','flowRoutePalette','project_inline_flow','project_panorama_modules',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
     'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['project_panorama','project_flow','project_studio','project_diagram'],input:sources(),
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
@@ -236,4 +236,63 @@ test('a delayed step cursor acknowledgement preserves the newer path, and a manu
       if (at()!==String(recent.step)) throw Error('old source feedback replaced selection');
       follow(early);follow(recent,recent.stepRequest);
       if (at()!==String(early.step)) throw Error('manual editor selection superseded');
+    }}));
+
+test('a long call path retains its chosen origin through history and rejects obsolete source handles',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_call_path',
+    'project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama','project_function_graph','project_flow'],
+    styles:['project_panorama','project_studio','project_flow','project_diagram'],body:'<main id="project-studio"></main>',
+    input:sources({
+      'main.c':['int main(void) {','  alpha(1);','  alpha(2);','  return 0;','}'],
+      'walk.c':['void alpha(int x) { beta(); }','void beta(void) { gamma(); }','void gamma(void) { delta(); }',
+        'void delta(void) { omega(); }','void omega(void) { omega(); }']
+    }),exercise:({model,graphs})=>{
+      const check=(ok,message)=>{if (!ok) throw Error(message);};
+      const events=[],view=ZephyrProjectFlow.mount({t:(_zh,en)=>en,send:(op,args)=>events.push({op,...args})});
+      const host=document.querySelector('main');
+      view.applicationGraph=()=>model;
+      view.activatePath=fn=>{if (fn.id!==view.selected) view.choose(fn.id);};
+      host.append(view.root);view.present_path(host);view.update(model);
+      const q=selector=>host.querySelector('.pan-call-path '+selector);
+      const reply=()=>{
+        const request=events.findLast(e=>e.op==='controlFlow');
+        check(view.receive_control({...request,graph:graphs[request.id]}),'accept current response');
+      };
+      reply();
+      const origin=model.functions.find(fn=>fn.name==='main').calls[1];
+      q('.call-down').click();q('button.call-name').click();
+      check(!q('.call-prompt').hidden && view.selected===model.functions.find(fn=>fn.name==='main').id,
+        'a repeated destination requires a call site');
+      q('[data-site="'+origin.id+'"]').click();
+      for (const name of ['alpha','beta','gamma','delta','omega']) {
+        if (!q('.call-name')) q('.call-down').click();
+        const enter=q('button.call-name');
+        check(enter.textContent===name,'downstream '+name);
+        enter.click();reply();
+        check(q('[aria-current=step]').textContent===name,'active level '+name);
+      }
+      check(q('.call-more') && q('.call-link').textContent.startsWith('L'),'collapse only intermediate levels');
+      q('.call-more').click();
+      const levels=[...host.querySelectorAll('.call-level')];
+      check(levels.map(el=>el.textContent).join('/')==='main/alpha/beta/gamma/delta/omega','reveal the complete prefix');
+      check(document.documentElement.scrollWidth<=innerWidth,'a long path stays inside the editor');
+      q('.call-down').click();q('.call-name').click();
+      check(q('.call-file').textContent.includes('Recursive') && host.querySelectorAll('.call-level').length===6,
+        'self reference selects its occurrence without creating a second level');
+      q('.call-down').click();
+      q('.call-level').click();
+      check(events.at(-1).id===origin.id && view.control.data.nodes.get(view.control.selected).row.line===3,
+        'skip levels and return to the exact chosen call');
+      view.navigation.go(-1);
+      check(q('[aria-current=step]').textContent==='omega','restore the selected path via history');
+      q('.call-level').click();
+      check(events.at(-1).id===origin.id,'history preserves the exact invocation');
+      q('.call-down').click();
+      const stale=q('[data-site="'+origin.id+'"]');
+      view.update({status:'stale'});
+      check(host.querySelector('.pan-call-path').hidden,'no stale trail while refreshing');
+      view.update({...structuredClone(model),revision:10});reply();
+      const before=events.length;
+      stale.click();
+      check(events.length===before && q('.call-down').getAttribute('aria-expanded')==='false','discard obsolete call handles');
     }}));

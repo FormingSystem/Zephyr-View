@@ -95,7 +95,7 @@ html:has(.diagram-pane-expanded),body:has(.diagram-pane-expanded) {overflow:hidd
   display:flex;justify-content:center;text-align:center;color:var(--diagram-text);
   padding:4px 12px;border:1.5px solid var(--symbol-line);border-radius:0;background:var(--symbol-fill);
 }
-.standard-flowchart .standard-node:is(:hover,:focus-visible,[aria-pressed=true],[data-linked=true]) {
+.standard-flowchart .standard-node:is(:hover,:focus-visible,[aria-pressed=true]) {
   --symbol-line:var(--diagram-accent);
   --symbol-fill:var(--vscode-editor-inactiveSelectionBackground,color-mix(in srgb,var(--diagram-accent) 14%,var(--diagram-paper)));
 }

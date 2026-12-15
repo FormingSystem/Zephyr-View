@@ -333,7 +333,7 @@
         fn.calls.some(site=>site.id===row.id));
       if (owner) target={kind:'activity',id:owner.id,site:row};
     } else {
-      const key=node.relationKey ?? node.key;
+      const key=node.key;
       if (panorama.appGraph?.nodes.has(key) && ['irq','object','global','task'].includes(node.kind))
         target={kind:'communication',key};
     }
