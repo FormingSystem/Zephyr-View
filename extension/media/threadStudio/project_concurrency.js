@@ -61,13 +61,15 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     let nodes=0;
     function search(id) {
       const distances=new Map([[id,0]]);
-      const starts=[];
+      // A later path search needs distances, but must not replace the
+      // registration list shared by cards and handler filters.
+      const starts=memo.has(id)?undefined:[];
       for (const [next,depth] of distances) {
         if (!available(functions.get(next))) continue;
-        for (const entry of roots.get(next) || []) starts.push(entry);
+        if (starts) for (const entry of roots.get(next) || []) starts.push(entry);
         for (const caller of callers.get(next) || []) if (!distances.has(caller)) distances.set(caller,depth+1);
       }
-      memo.set(id,starts);
+      if (starts) memo.set(id,starts);
       return distances;
     }
     function owners(id) {
@@ -708,6 +710,25 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
   }
 
+  // Each registration has exactly one confirmed target here. Group by
+  // definition rather than name: static functions can share a spelling.
+  function registration_groups(finder,entries) {
+    finder.registrationGroups??=new WeakMap();
+    const cached=finder.registrationGroups.get(entries);
+    if (cached) return cached;
+    const counts={all:entries.length,thread:0,irq:0,main:0},groups=new Map();
+    for (const entry of entries) {
+      counts[origin_kind(entry)]++;
+      const id=entry.targets[0];
+      if (!groups.has(id)) groups.set(id,{fn:finder.panel.data.functions.get(id),entries:[],index:groups.size});
+      groups.get(id).entries.push(entry);
+    }
+    const handlers=groups.size>1 && groups.size<entries.length?[...groups.values()]:[];
+    const index={counts,handlers};
+    finder.registrationGroups.set(entries,index);
+    return index;
+  }
+
   // Search only the registrations attached to a pinned site or a comparison
   // group. Their normalized text is shared across both sides for this model.
   class entry_query {
@@ -720,18 +741,19 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.input.title=t('按线程、IRQ、处理函数、文件或 L12:3 筛选','Filter by thread, IRQ, handler, file or L12:3');
       this.input.setAttribute('aria-label',placeholder+' · '+this.input.title);
       this.kinds=el('div','concurrency-origin-types');
-      this.root=el('div','concurrency-entry-filter',this.input,this.kinds);
+      this.handlers=el('div','concurrency-by-handler');
+      this.root=el('div','concurrency-entry-filter',this.input,this.kinds,this.handlers);
       this.root.hidden=true;
-      this.update=kind=>{
+      this.update=(kind,group=this.group)=>{
         if (!finder.panel.info.contains(this.root) || this.root.hidden) return;
-        this.filter(kind);
+        this.filter(kind,group);
         refresh();
       };
       this.input.oninput=()=>this.update(this.kind);
       this.root.onkeydown=event=>{
         if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-        if (event.key==='Escape' && (this.input.value || this.kind!=='all')) {
-          this.input.value='';this.update('all');this.input.focus();
+        if (event.key==='Escape' && (this.input.value || this.kind!=='all' || this.group)) {
+          this.input.value='';this.update('all',null);this.input.focus();
         } else if (event.target===this.input && event.key==='ArrowDown') list.querySelector('button')?.focus();
         else if (event.target===this.input && event.key==='Enter') {
           const first=list.querySelector('button');
@@ -746,17 +768,74 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (entries!==this.entries) {
         this.entries=entries;this.matches=undefined;
         this.kinds.replaceChildren();
-        if (!this.root.hidden) this.types();
+        this.handlers.replaceChildren();
+        this.groups=this.markHandler=undefined;
+        if (!this.root.hidden) {
+          const {counts,handlers}=registration_groups(this.finder,entries);
+          this.types(counts);
+          if (handlers.length) this.by_handler(handlers);
+        }
       }
       this.input.value=this.root.hidden?'':saved?.query || '';
       const kind=[...this.kinds.children].some(node=>node.dataset.entryKind===saved?.kind)?saved.kind:'all';
-      this.filter(kind);
+      const group=saved?.handler && this.groups?.find(({fn})=>location_key(fn,'handler')===saved.handler);
+      this.filter(kind,group || null);
     }
 
-    types() {
+    by_handler(groups) {
       const {t}=this.finder.panel;
-      const counts={all:this.entries.length,thread:0,irq:0,main:0};
-      for (const entry of this.entries) counts[origin_kind(entry)]++;
+      this.groups=groups;
+      const label=t('按处理函数','By handler');
+      const heading=el('small','',label);
+      heading.title=t('数字为各函数的注册总数。筛选保留已选路径。','Counts include all registrations per handler. Filtering keeps the selected path.');
+      this.handlers.append(heading);
+      const caption=({fn,entries},full)=>fn.name+' · '+entries.length+(full?' · '+fn.path+' · '+position(fn):'');
+      if (groups.length>result_page) {
+        const all=t('全部处理函数','All handlers')+' · '+groups.length;
+        const pick=select(label,[['',all]],'',value=>{
+          if (this.handlers.contains(pick)) this.update(this.kind,groups[value] || null);
+        });
+        this.handlers.append(pick);
+        // Avoid creating hundreds of options whenever the selected site changes.
+        const option=group=>{
+          const node=el('option','',caption(group,true));
+          node.value=String(group.index);
+          return node;
+        };
+        let expanded=false;
+        pick.onpointerdown=pick.onfocus=()=>{
+          if (expanded) return;
+          const options=document.createDocumentFragment();
+          for (const group of groups) options.append(option(group));
+          pick.replaceChildren(pick.firstElementChild,options);
+          pick.value=String(this.group?.index ?? '');
+          expanded=true;
+        };
+        this.markHandler=group=>{
+          if (!expanded) {
+            pick.replaceChildren(pick.firstElementChild);
+            if (group) pick.append(option(group));
+          }
+          pick.value=String(group?.index ?? '');
+          pick.title=pick.selectedOptions[0].textContent;
+        };
+        return;
+      }
+      const buttons=groups.map(group=>{
+        const duplicate=groups.some(other=>other!==group && other.fn.name===group.fn.name);
+        const pick=button(caption(group,duplicate),()=>{
+          if (this.handlers.contains(pick)) this.update(this.kind,this.group===group?null:group);
+        },'concurrency-handler-choice');
+        pick.title=caption(group,true);
+        pick.setAttribute('aria-label',label+' · '+pick.title);
+        this.handlers.append(pick);
+        return pick;
+      });
+      this.markHandler=group=>buttons.forEach((node,i)=>node.setAttribute('aria-pressed',String(groups[i]===group)));
+    }
+
+    types(counts) {
+      const {t}=this.finder.panel;
       if (Object.values(counts).filter(Boolean).length<3) return;
       const labels={all:t('全部','All'),thread:t('线程','Threads'),irq:t('中断','IRQs'),main:'main'};
       for (const [kind,count] of Object.entries(counts)) {
@@ -777,23 +856,26 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return finder.entryText.get(entry);
     }
 
-    filter(kind) {
+    filter(kind,group) {
       const query=this.input.value.trim().toLowerCase();
-      if (this.matches && query===this.query && kind===this.kind) return;
+      if (this.matches && query===this.query && kind===this.kind && group===this.group) return;
+      if (!this.matches || group!==this.group) this.markHandler?.(group);
       const {exact,terms,accepts}=registration_terms(query);
-      const base=this.matches && !this.exact && this.kind===kind && query.startsWith(this.query)?this.matches:this.entries;
-      this.matches=!query && kind==='all'?this.entries:base.filter(entry=>{
+      const narrow=this.matches && this.group===group && !this.exact && this.kind===kind && query.startsWith(this.query);
+      const entries=group?.entries || this.entries,base=narrow?this.matches:entries;
+      this.matches=!query && kind==='all'?entries:base.filter(entry=>{
         if ((kind!=='all' && kind!==origin_kind(entry)) || !accepts(entry)) return false;
         if (!terms.length) return true;
         const text=this.text(entry);
         return terms.every(word=>text.includes(word));
       });
-      this.query=query;this.exact=exact;this.kind=kind;
+      this.query=query;this.exact=exact;this.kind=kind;this.group=group;
       for (const tag of this.kinds.children) tag.setAttribute('aria-pressed',String(tag.dataset.entryKind===kind));
     }
 
     snapshot() {
-      if (!this.root.hidden) return {query:this.input.value,kind:this.kind};
+      if (!this.root.hidden) return {query:this.input.value,kind:this.kind,
+        handler:this.group && location_key(this.group.fn,'handler')};
     }
   }
 

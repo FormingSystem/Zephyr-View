@@ -1817,6 +1817,119 @@ test('reuse the current pair of shared call sites across a long path and ignore 
     }});
 });
 
+test('group thread and IRQ registrations by exact handler without losing a pinned route',browser_required,async t=>{
+  const files=[file('src/main.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); k_sem_give(&done); }',
+    'void wait(void) { k_sem_take(&done,K_NO_WAIT); }',
+    'void dispatch(void) { post(); wait(); }',
+    'void poll(void) { dispatch(); }',
+    ...Array.from({length:48},(_,i)=>'K_THREAD_DEFINE(worker_'+i+',1024,poll,0,0,0,5,0,0);')
+  ].join('\n')),
+  ...['a','b'].map((name,i)=>file('src/'+name+'.c',[
+    'void dispatch(void);',
+    'static void wake(void) { dispatch(); }',
+    'K_THREAD_DEFINE(source_'+name+',1024,wake,0,0,0,5,0,0);',
+    'IRQ_CONNECT('+(i+7)+',1,wake,0,0);'
+  ].join('\n')))];
+  const model=view(files);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,msg)=>sent.push(msg)});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const right='.concurrency-compare-side:last-child ',shared='.concurrency-entry-comparison ';
+      const group=(name,scope='')=>all(scope+'.concurrency-handler-choice').find(n=>n.textContent.includes(name));
+      const entries=(scope='')=>all(scope+'.concurrency-site-origin');
+      const selected=scope=>q(scope+'.concurrency-route-entry').textContent;
+      const card=all('.concurrency-site').find(n=>n.textContent.includes('post'));
+      card.click();
+      const {current}=panel.finder.comparison,groups=current.filter.groups;
+      check(groups.length===3 && group('poll').textContent.includes('48') && group('src/b.c').textContent.includes('2'),
+        'homonymous local handlers remain distinct with counts for each exact definition');
+      group('poll').click();
+      check(current.filter.matches===groups[0].entries && !panel.finder.entryText && !panel.finder.rows,
+        'a handler selection reuses the registration bucket without a text or global search index');
+      entries()[0].click();
+      const call=q('.concurrency-route-call'),pin=panel.pinned;
+      group('src/a.c').click();
+      check(entries().length===2 && entries()[1].textContent.includes('IRQ 7') && q('.concurrency-route-call')===call,
+        'masking the selected registration keeps the pinned call path');
+      group('src/a.c').click();
+      check(entries().length===6 && entries()[0].getAttribute('aria-pressed')==='true','toggle back to all registrations');
+      q('.concurrency-compare-entries').click();
+      const rhs=panel.finder.comparison.entries.other,filtered=group('src/b.c',right);
+      filtered.click();q(right+'[data-entry-kind=irq]').click();
+      check(entries(right).length===1 && entries(right)[0].textContent.includes('IRQ 8') && selected(right).includes('IRQ 7'),
+        'handler and IRQ filters intersect, without switching the comparison path');
+      entries(right)[0].click();
+      check(selected(right).includes('IRQ 8') && q('.concurrency-route-call')===call && panel.pinned===pin && !sent.length,
+        'choosing a registration changes only the right path');
+      const input=q(right+'.concurrency-entry-search');
+      input.value='src/b.c IRQ 8';input.dispatchEvent(new Event('input'));
+      check(entries(right).length===1 && selected(right).includes('IRQ 8'),'combine text, type and exact handler');
+      const before=rhs.filter.groups;
+      q('.concurrency-next').click();
+      check(filtered===group('src/b.c',right) && rhs.filter.groups===before && filtered.getAttribute('aria-pressed')==='true',
+        'stepping between columns reuses the filter and group index');
+      q(right+'.concurrency-follow-entry').click();q('.concurrency-back-site').click();
+      check(group('src/b.c',right).getAttribute('aria-pressed')==='true' && selected(right).includes('IRQ 8') &&
+        entries(right).length===1 && input.value==='src/b.c IRQ 8','restore the exact handler filter and side');
+      input.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(entries(right).length===6 && !q(right+'.concurrency-handler-choice[aria-pressed=true]') && !input.value,
+        'escape clears all filters before leaving comparison');
+      q('.concurrency-compare').click();
+      q('[data-group=shared]').click();
+      group('src/a.c',shared).click();
+      const options=all(shared+'.concurrency-entry-option');
+      check(options.length===2 && panel.root.scrollWidth<=panel.root.clientWidth+1,'shared handler filter fits the narrow pane');
+      options[1].click();
+      const left='.concurrency-compare-side:first-child ';
+      check(selected(right).includes('IRQ 7') && selected(left).includes('IRQ 7'),'align both sides to the exact registration');
+      panel.choose(panel.selected,false);
+      all('.concurrency-site').find(n=>n.textContent.includes('post')).click();
+      check(current.filter.groups===groups,'the path search and object redraw share one registration index');
+    }});
+});
+
+test('large handler pickers materialize options only on demand and preserve filters across history',browser_required,async t=>{
+  const model=view([file('src/busy.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    ...Array.from({length:64},(_,i)=>'void handler_'+i+'(void) { post(); }\n'+
+      'K_THREAD_DEFINE(worker_'+i+',1024,handler_'+i+',0,0,0,5,0,0);'),
+    'IRQ_CONNECT(44,1,handler_63,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>en,send:()=>{}});
+      document.body.append(panel.root);panel.update(model);
+      const q=s=>panel.root.querySelector(s),picker=()=>q('.concurrency-by-handler select');
+      q('.concurrency-site').click();
+      const pick=picker(),filter=panel.finder.comparison.current.filter;
+      check(pick.options.length===1 && pick.title.includes('64'),'large groups start with a single option');
+      pick.focus();
+      check(pick.options.length===65 && pick.options[64].textContent.includes('handler_63 · 2 · src/busy.c'),
+        'focus exposes every distinct handler with its definition');
+      pick.value='63';pick.dispatchEvent(new Event('change'));
+      check(filter.matches.length===2 && filter.matches[0].name==='worker_63','select the last handler without paging');
+      const option=pick.options[64],restore=panel.bookmark(true);
+      pick.value='';pick.dispatchEvent(new Event('change'));
+      check(filter.matches.length===65 && pick.options[64]===option,'clear without rebuilding native options');
+      panel.update({...model,revision:9});restore();
+      const next=picker();
+      check(next!==pick && next.value==='63' && next.options.length===2,'restore only the selected option and placeholder');
+      pick.value='0';pick.dispatchEvent(new Event('change'));
+      next.focus();
+      check(next.options.length===65 && next.value==='63' && panel.root.scrollWidth<=panel.root.clientWidth+1,
+        'ignore detached input and retain the selected handler on first focus');
+    }});
+});
+
 test('large site and comparison entry lists filter by registration while keeping both static paths',browser_required,async t=>{
   const model=view([file('src/signals.c',[
     'K_SEM_DEFINE(done,0,1);',

@@ -260,6 +260,11 @@
   border-color:var(--diagram-accent);color:var(--diagram-text);
   background:color-mix(in srgb,var(--diagram-accent) 12%,var(--diagram-paper));
 }
+.concurrency-by-handler {display:flex;align-items:center;flex-wrap:wrap;flex-basis:100%;gap:.35rem;min-width:0;}
+.concurrency-by-handler:empty {display:none;}
+.concurrency-by-handler select {flex:1;min-width:0;width:0;}
+.concurrency-handler-choice {font-family:var(--vscode-editor-font-family,monospace);}
+.concurrency-handler-choice[aria-pressed=true]::after {content:" ×";}
 .project-concurrency .concurrency-site-origin {
   display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:.35em;padding:.24em .45em;
   border-color:var(--concurrency-border);border-inline-start:3px solid var(--diagram-io);
