@@ -88,8 +88,14 @@
 .call-results strong,.call-question strong,.call-position {font-family:var(--vscode-editor-font-family,monospace);}
 .call-position {color:var(--diagram-text);min-width:6ch;}
 .call-distance {margin-inline-start:auto;color:var(--diagram-muted);}
-.call-origin-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.4em;}
-.call-origin-row+.call-origin-row {border-top:1px solid var(--diagram-border);}
+.call-origin-row,.call-pin-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.4em;}
+.call-origin-row+.call-origin-row,.call-pin-row+.call-pin-row {border-top:1px solid var(--diagram-border);}
+.pan-call-path .call-restore {
+  display:grid;gap:.22em;white-space:normal;text-align:start;overflow-wrap:anywhere;
+  padding:.4em .55em;line-height:1.35;
+}
+.call-pin-detail {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--diagram-muted);}
+.call-restore[aria-pressed=true] {box-shadow:inset 3px 0 var(--diagram-accent);}
 .pan-call-path .call-compare {border-color:var(--diagram-border);}
 .call-comparison .call-apply {margin-inline-start:auto;}
 .call-prefix {min-width:0;}
@@ -135,7 +141,7 @@
   .call-bar:has(.call-level:nth-of-type(3)) .call-trail {order:-1;flex-basis:100%;}
   .call-down {margin-inline-start:auto;}
 }
-@container (max-width: 620px) {
+@container (max-width: 720px) {
   .call-bar {flex-wrap:wrap;}
   .call-trail {order:-1;flex-basis:100%;}
 }

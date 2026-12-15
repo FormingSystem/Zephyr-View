@@ -63,8 +63,12 @@ globalThis.ZephyrCallSources=(()=>{
 
     apply(path) {
       const {nav}=this;
+      const site=nav.selectedSite;
       nav.view.bookmark();
       nav.reset(path);
+      // A statement alone cannot identify which call in a compound expression was chosen.
+      const sites=nav.plot.data?.nodes.get(nav.plot.selected)?.row.sites;
+      if (sites?.length>1 && sites.includes(site)) nav.selectedSite=site;
       nav.view.bookmark();
       nav.root.querySelector('.call-up').focus({preventScroll:true});
     }
@@ -289,7 +293,7 @@ globalThis.ZephyrCallSources=(()=>{
         };
         append();
       };
-      if (rows.length>=6 || count>=10) {
+      if (this.query || rows.length>=6 || count>=10) {
         const search=el('input','call-filter');
         search.type='search';
         search.placeholder=t('筛选函数、路径或行列','Filter by function, path or location');

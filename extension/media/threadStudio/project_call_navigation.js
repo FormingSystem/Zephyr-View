@@ -3,7 +3,7 @@
 /** A reading path is an explicit choice of call sites, not the runtime stack. */
 globalThis.ZephyrCallNavigation=(()=>{
   const position=site=>'L'+site.line+':'+(site.column+1);
-  const identity=site=>site && JSON.stringify([site.uri,site.line,site.column,site.name,site.signature]);
+  const {identity}=ZephyrCallPath;
 
   class navigation {
     constructor(view) {
@@ -15,6 +15,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.states=new Map();
       this.sources=ZephyrCallSources.mount(this);
       this.work=ZephyrWorkLinks.mount(this);
+      this.pins=ZephyrPathPins.mount(this);
       this.root=el('nav','pan-call-path');
       this.root.hidden=true;
       this.root.setAttribute('aria-label',this.t('调用路径','Call path'));
@@ -31,6 +32,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (this.model!==model) {
         if (this.path.length) this.resume=this.snapshot();
         this.model=model;
+        this.pins.sync(model);
         this.states.clear();
         this.work.crossing=undefined;
         this.sources.cancel();
@@ -60,6 +62,8 @@ globalThis.ZephyrCallNavigation=(()=>{
 
     reset(path) {
       this.path=path;
+      this.pins.cancel();
+      this.pending=undefined;
       this.work.crossing=undefined;
       this.sources.cancel();
       this.expanded=false;
@@ -148,6 +152,7 @@ globalThis.ZephyrCallNavigation=(()=>{
     }
 
     ready() {
+      if (this.pins.pending) return this.pins.finish();
       if (!this.view.inline || !this.path.length) return;
       const site=this.pending;
       this.pending=undefined;
@@ -189,6 +194,7 @@ globalThis.ZephyrCallNavigation=(()=>{
 
     highlight() {
       if (!this.drawer) return;
+      if (this.drawer==='saved') return this.pins.highlight();
       const active=this.drawer==='up'?this.path.at(-1)?.via:this.selectedSite;
       for (const [site,button] of this.buttons) button.setAttribute('aria-pressed',String(site===active));
     }
@@ -231,13 +237,14 @@ globalThis.ZephyrCallNavigation=(()=>{
         sources.title=this.t('查看直接调用者或工作项异步来源','Inspect direct callers or asynchronous work sources');
       }
       bar.append(parent,sources,trail,
-        picker(this.t('下一层','Next level'),'down',down.length+jobs.length));
+        picker(this.t('下一层','Next level'),'down',down.length+jobs.length),
+        picker(this.t('已固定','Pinned'),'saved',this.pins.entries.size));
       this.root.replaceChildren(bar);
       if (this.work.crossing) this.root.append(this.work.context());
       this.buttons=new Map();
       if (this.drawer) {
         const callers=this.drawer==='up';
-        this.root.append(this.sources.draw(callers?up:down,callers,callers?[]:jobs));
+        this.root.append(this.drawer==='saved'?this.pins.draw():this.sources.draw(callers?up:down,callers,callers?[]:jobs));
         this.highlight();
       }
       trail.scrollLeft=trail.scrollWidth;

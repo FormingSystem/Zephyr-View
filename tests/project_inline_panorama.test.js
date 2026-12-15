@@ -212,7 +212,7 @@ function exercise({model,graphs}) {
 
 function runStudio(t,input,exercise) {
   return exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_path_pins','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
     'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram','flowRouteColors'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
@@ -1035,3 +1035,204 @@ test('comparison pages and filters call sites, keeps a single route as a preview
     check(messages.length===count && !path.querySelector('.call-comparison'),'refresh invalidates pending choices');
   });
 });
+
+test('pinned paths distinguish same-line callers, restore across targets, and refuse stale source positions',browser_required,t=>{
+  const files={'main.c':['int main(void) {','  run(1); run(2);','  return 0;','}'],'run.c':['void run(int x) { sink(x); }']};
+  const extra={'first.c':['void other(void) { missing(); }']};
+  const moved={'main.c':['int main(void) {','  run(1);  run(2);','  return 0;','}']};
+  return runStudio(t,[application(files),application({...extra,...files}),application({...extra,...files,...moved})],inputs=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    let input;
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:input.graphs[req.id]});
+    };
+    const load=(i,revision,app='file:///app')=>{
+      if (input) receive({type:'projectFlow',status:'loading'});
+      input=inputs[i];receive({...input.model,revision,applicationUri:app});answer();
+    };
+    receive({type:'openProjectStudio',application:'Pins',trusted:true});load(0,10);
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const click=selector=>{
+      const item=path.querySelector(selector);
+      check(item && !item.disabled,'missing control '+selector);item.click();
+    };
+    const main=()=>input.model.functions.find(f=>f.name==='main');
+    const rows=()=>[...path.querySelectorAll('.call-restore')];
+    const row=position=>rows().find(r=>r.querySelector('strong').textContent.includes(position));
+    const down=i=>{
+      click('.call-down');click('.call-site[data-site="'+main().calls[i].id+'"]');click('.call-name');
+    };
+    down(0);answer();
+    const events=messages.length;
+    click('.call-saved');click('.call-pin');
+    check(path.querySelector('.call-pin').textContent==='Update current position','new pin is current');
+    click('.call-pin');
+    const detached=rows()[0];
+    check(rows().length===1 && row('L2:3') && messages.length===events,'pinning twice updates in place without navigation');
+    click('.call-saved');click('.call-up');
+    click('.call-site[data-site="'+main().calls[1].id+'"]');
+    click('.call-saved');click('.call-pin');
+    check(rows().length===2 && row('L2:11') && row('L2:3'),'caller columns stay distinct');
+    check(path.scrollWidth<=path.clientWidth+1,'saved routes fit the pane');
+    row('L2:3').click();
+    check(!rows().length && path.querySelector('.call-link').textContent==='L2:3','direct restore closes the list');
+    dispatchEvent(new KeyboardEvent('keydown',{altKey:true,key:'ArrowLeft'}));
+    check(path.querySelector('.call-link').textContent==='L2:11','one back step restores the other route');
+    click('.call-parent');
+    const original=main().calls[1].id;
+    check(messages.at(-1).id===original,'ascend to exact second call');
+    click('.call-saved');click('.call-pin');
+    check(rows().length===3,'can also pin the caller at its current invocation');
+    row('L2:3').click();
+    click('.call-saved');rows().find(b=>b.querySelector('strong').textContent==='main').click();
+    check(messages.at(-1).op==='reveal' && messages.at(-1).id===original,'restore selected invocation across functions');
+    load(1,11);
+    check(main().calls[1].id!==original,'fixture renumbered the call handles');
+    click('.call-saved');detached.click();
+    check(rows().length===3 && !row('L2:11').disabled,'old controls are inert and source-matched routes remain available');
+    row('L2:11').click();
+    check(messages.at(-1).op==='controlFlow','request graph for the current revision');answer();
+    click('.call-parent');
+    check(messages.at(-1).revision===11 && messages.at(-1).id===main().calls[1].id,'restore uses the new call handle');
+    load(2,12);click('.call-saved');
+    check(row('L2:11').disabled && row('L2:11').textContent.includes('Path unavailable') && !row('L2:3').disabled,
+      'only the moved invocation becomes unavailable');
+    const before=messages.length;row('L2:11').click();
+    row('L2:11').closest('.call-pin-row').querySelector('.call-unpin').click();
+    check(messages.length===before && rows().length===2 && !row('L2:11'),'unpin removes just the stale route');
+    load(2,13,'file:///other');click('.call-saved');
+    check(!rows().length && path.querySelector('.call-saved').textContent==='Pinned 0','another application has no saved positions');
+  });
+});
+
+test('pinned flow restores the exact inline instance, camera, folded blocks and selected branch',browser_required,t=>
+  runStudio(t,application(),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    receive({type:'openProjectStudio',application:'Pins',trusted:true});receive(model);answer();
+    const main=model.functions.find(fn=>fn.name==='main'),helper=model.functions.find(fn=>fn.name==='helper');
+    const path=document.querySelector('.pan-path .pan-call-path'),page=path.parentNode;
+    const q=s=>page.querySelector(s),all=s=>[...page.querySelectorAll(s)];
+    const click=selector=>q(selector).click();
+    const fit=()=>framePanorama(page);
+    const pin=()=>{click('.call-saved');click('.call-pin');click('.call-saved');};
+    const show=i=>{click('.call-saved');all('.call-restore')[i].click();};
+    const expand=i=>all('.pan-disclosure').find(b=>b.dataset.key===JSON.stringify([main.calls[i].id])).click();
+    const fold=()=>all('.pan-disclosure').find(b=>b.dataset.key.startsWith('block:[[],')).click();
+    const helpers=()=>all('.flow-step[data-owner="'+helper.id+'"][data-step="'+graphs[helper.id].entry+'"]');
+    fit();expand(0);answer();fit();expand(1);fit();
+    const count=()=>messages.filter(m=>m.op==='controlFlow').length,requests=count();
+    check(helpers().length===2,'two expanded instances');
+    helpers()[0].click();pin();helpers()[1].click();
+    const scene=q('.pan-scene');
+    q('.pan-viewport').dispatchEvent(new WheelEvent('wheel',{deltaY:70,cancelable:true}));
+    const camera=scene.style.transform;
+    pin();fit();expand(0);fit();expand(1);fit();
+    const yes=q('.diagram-edge[data-arm="yes"]');
+    yes.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+    check(yes.getAttribute('aria-pressed')==='true','selected branch');pin();
+    fold();fit();check(all('.inline-fold').length===2,'branches folded');pin();
+    click('.call-saved');
+    const rows=all('.call-restore');
+    check(rows.length===4 && rows[2].textContent!==rows[3].textContent,'identical helper statements keep their parent positions');
+    rows[2].click();
+    check(scene.style.transform===camera,'saved zoom and pan return precisely');
+    fit();
+    check(helpers().length===2 && helpers()[1].getAttribute('aria-pressed')==='true','only the selected second instance becomes active');
+    check(messages.at(-1).op==='flowLocation' && messages.at(-1).id===helper.id,'editor follows the inline function');
+    show(1);fit();
+    check(q('.diagram-edge[data-arm="yes"][aria-pressed=true]') && !helpers().length,'wire selection restored without expansions');
+    click('.pan-step-next');
+    check(q('.flow-step[aria-pressed=true]').textContent.includes('helper(1)'),'next step takes the restored branch');
+    show(0);fit();
+    check(all('.inline-fold').length===2 && count()===requests,'restore fold state without extra graph requests');
+  }));
+
+test('pinning a call within a compound expression survives route changes, refolding and missing charts',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) { return score(); }'],
+    'calc.c':['int score(void) {','  if (ok) {','    return sample(1) + sample(2);','  }','  return 0;','}',
+      'int sample(int n) { return n; }']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=graph=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graph || graphs[req.id]});
+    };
+    const score=model.functions.find(fn=>fn.name==='score'),second=score.calls[1];
+    receive({type:'openProjectStudio',application:'Call sites',trusted:true});receive(model);answer();
+    receive({type:'projectLocation',uri:score.uri,line:3,column:second.column});answer();
+    const path=document.querySelector('.pan-path .pan-call-path'),page=path.parentNode;
+    const click=s=>path.querySelector(s).click();
+    const restore=()=>{click('.call-saved');click('.call-restore');};
+    click('.call-down');click('.call-site[data-site="'+second.id+'"]');
+    click('.call-up');click('.call-origins');click('.call-origin');
+    click('.call-saved');click('.call-pin');
+    check(path.querySelector('.call-restore').textContent.includes('L3:'+(second.column+1)),'exact call within one expression');
+    click('.call-saved');
+    const card=page.querySelector('.flow-step[aria-pressed=true]');
+    restore();
+    check(messages.at(-1).id===second.id && messages.at(-1).op==='reveal','precise source range restored');
+    check(card && card.isConnected,'unchanged layout preserves existing flow nodes');
+    const reload=(revision,graph)=>{
+      receive({type:'projectFlow',status:'loading'});receive({...model,revision});answer(graph);
+    };
+    reload(11);framePanorama(page);
+    [...page.querySelectorAll('.pan-disclosure')].find(el=>el.dataset.key.startsWith('block:[[],')).click();
+    framePanorama(page);
+    check(page.querySelector('.inline-fold'),'fixture has hidden the pinned expression');
+    restore();
+    check(messages.at(-1).op==='reveal' && messages.at(-1).id===second.id &&
+      page.querySelector('.flow-step[aria-pressed=true]')?.textContent.includes('sample(2)'),'reopen containing block after refresh');
+    reload(12,{issue:'compiler'});restore();
+    check(messages.at(-1).op==='reveal' && messages.at(-1).id===score.id,'a failed graph still opens the verified definition');
+    reload(13);restore();
+    check(messages.at(-1).id===second.id,'restoration is available after a successful new index');
+  }));
+
+test('pinned list stays searchable after removal and a later editor selection wins over a pending restore',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {','  calc();','  return 0;','}'],
+    'calc.c':['void calc(void) {','  x = 1;','  x = 2;','  x = 3;','  x = 4;','  x = 5;','  x = 6;','}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    const fn=name=>model.functions.find(f=>f.name===name);
+    const position=(name,line)=>receive({type:'projectLocation',uri:fn(name).uri,line,column:2});
+    receive({type:'openProjectStudio',application:'List',trusted:true});receive(model);answer();
+    position('calc',2);answer();
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const click=s=>path.querySelector(s).click();
+    const filter=value=>{
+      const search=path.querySelector('.call-filter');
+      check(search,'a filter can be cleared even when only five items remain');
+      search.value=value;search.dispatchEvent(new Event('input'));
+    };
+    const rows=()=>path.querySelectorAll('.call-restore');
+    click('.call-saved');
+    for (let line=2;line<=7;line++) {position('calc',line);click('.call-pin');}
+    check(rows().length===6,'pins follow live editor selection while list is open');
+    filter('L4:3');check(rows().length===1 && rows()[0].textContent.includes('x = 3'),'filter by pinned statement column');
+    click('.call-unpin');filter('');check(rows().length===5,'all remaining positions reappear');
+    click('.call-saved');position('main',2);
+    receive({type:'projectFlow',status:'loading'});receive({...model,revision:21});answer();
+    click('.call-saved');click('.call-restore');
+    check(messages.at(-1).op==='controlFlow' && messages.at(-1).id===fn('calc').id,'fresh graph requested');
+    position('calc',2);answer();
+    check(path.parentNode.querySelector('.flow-step[aria-pressed=true]')?.textContent.includes('x = 1'),
+      'a cursor move while waiting supersedes the requested pin');
+    receive({...model,applicationUri:'file:///another',revision:21});
+    check(messages.at(-1).op==='controlFlow' && messages.at(-1).id===fn('calc').id,'reused revision requests a new chart across applications');
+    answer();click('.call-saved');check(!rows().length,'pins do not cross applications even with identical revision numbers');
+  }));

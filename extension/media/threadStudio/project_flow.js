@@ -36,6 +36,12 @@ globalThis.ZephyrProjectFlow=(()=>{
         entries:this.entries().filter(entry=>entry.status==='ready').map(({path,fn,graph})=>({path:[...path],id:fn.id,graph}))});
       return bookmark;
     }
+    matches(bookmark) {
+      const saved=this.bookmarks.get(bookmark);
+      return saved && saved.selected===this.view.selected && saved.revision===this.view.model?.revision &&
+        saved.inline===!!this.view.inline && saved.entries.length===this.instances.size &&
+        saved.entries.every(({path,graph})=>this.get(path)?.graph===graph);
+    }
     restore(bookmark) {
       const saved=this.bookmarks.get(bookmark),{selected,model,inline}=this.view;
       if (!saved || saved.selected!==selected || saved.revision!==model?.revision || saved.inline!==!!inline) return false;
@@ -453,7 +459,8 @@ globalThis.ZephyrProjectFlow=(()=>{
 
     update(message) {
       const old=this.by_id.get(this.selected);
-      if (message.status!=='ready' || message.revision!==this.model?.revision) {
+      const changed=message.revision!==this.model?.revision || message.applicationUri!==this.model?.applicationUri;
+      if (message.status!=='ready' || changed) {
         this.control.inlineCalls.reset();
       }
       if (message.status!=='ready') {
@@ -470,7 +477,10 @@ globalThis.ZephyrProjectFlow=(()=>{
         this.charts.clear();this.pendingStep=undefined;this.control_request=undefined;this.control.clear(this.status.textContent);return;
       }
       const selection=this.graph.selection;
-      if (message.revision!==this.model?.revision) this.charts.clear();
+      if (changed) {
+        this.charts.clear();
+        this.control_request=undefined;
+      }
       this.model=message;this.by_id=new Map(message.functions.map(fn=>[fn.id,fn]));
       this.object_uses=new Map();
       for (const item of message.trackedObjects || []) for (const use of item.uses) if (use.owner!==undefined) {

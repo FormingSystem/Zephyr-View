@@ -365,6 +365,23 @@ globalThis.ZephyrProjectPanorama=(()=>{
           return actions;
         })];
     }
+    captureReading() {
+      return {
+        calls:this.inlineCalls?.snapshot?.(),blocks:[...this.collapsedBlocks],relationships:this.relationshipsVisible,
+        x:this.camera.x,y:this.camera.y,scale:this.camera.scale
+      };
+    }
+    restoreReading(reading) {
+      if (this.relationshipsVisible===reading.relationships && reading.blocks.length===this.collapsedBlocks.size &&
+        reading.blocks.every(key=>this.collapsedBlocks.has(key)) && this.inlineCalls?.matches?.(reading.calls)) return;
+      this.relationshipsVisible=reading.relationships;
+      this.collapsedBlocks=new Set(reading.blocks);
+      if (!this.inlineCalls?.restore?.(reading.calls)) this.arrange();
+    }
+    restoreCamera({x,y,scale}) {
+      Object.assign(this.camera,{x,y,scale,fitted:false});
+      this.camera.apply();
+    }
     bookmark() {
       if (this.modules?.mode==='overview') return this.modules.bookmark();
       const node=this.data.nodes.get(this.selected),edge=this.layout.pairs.get(this.edge);
@@ -372,16 +389,12 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const n=signature(node),a=edge && signature(this.data.nodes.get(edge.from)),b=edge && signature(this.data.nodes.get(edge.to)),k=edge?.kind;
       const context=this.context,label=edge?.links[0].detail,scope=this.scope,app=this.model?.applicationUri;
       const modules=this.modules,local=modules?.mode==='local',anchor=local && signature(modules.full.nodes.get(modules.anchor));
-      const savedGraph=this.blockGraph,reading=this.functionBody && this.relations && {
-        calls:this.inlineCalls?.snapshot?.(),blocks:[...this.collapsedBlocks],relationships:this.relationshipsVisible,
-        x:this.camera.x,y:this.camera.y,scale:this.camera.scale
-      };
+      const savedGraph=this.blockGraph,reading=this.functionBody && this.relations && this.captureReading();
       this.history?.visit(JSON.stringify([this.flow,context,scope,app,anchor,n,a,b,k,label]),()=>{
         if (!this.data || this.context!==context || this.model?.applicationUri!==app) return false;
         if (scope!==this.scope) this.set_scope(scope,false);
         if (reading && this.functionBody && this.relations && this.blockGraph===savedGraph) {
-          this.relationshipsVisible=reading.relationships;this.collapsedBlocks=new Set(reading.blocks);
-          if (!this.inlineCalls?.restore?.(reading.calls)) this.arrange();
+          this.restoreReading(reading);
         }
         const resolve=ref=>(modules?.full || this.data).groups.get(ref[0])?.nodes.find(item=>same(signature(item),ref));
         const chosen=n && resolve(n),from=a && resolve(a),to=b && resolve(b);
@@ -400,9 +413,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
           if (!pair) return false;
           this.center(from.key);this.selectEdge(pair);
         }
-        if (reading) {
-          Object.assign(this.camera,{x:reading.x,y:reading.y,scale:reading.scale,fitted:false});this.camera.apply();
-        }
+        if (reading) this.restoreCamera(reading);
       });
     }
     update(model) {
@@ -726,7 +737,9 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.camera.center(anchor);
     }
     selectEdge(pair,remember=true) {
-      this.selected=undefined;this.edge=pair.key;this.mark();this.inspect();
+      this.selected=undefined;this.edge=pair.key;
+      this.pathNav?.follow();
+      this.mark();this.inspect();
       if (remember) {this.bookmark();this.onPick?.(pair);}
     }
     paint(pane=this) {
@@ -1022,6 +1035,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       }
     }
     inspect() {
+      if (this.pathNav?.drawer==='saved') this.pathNav.highlight();
       this.checks?.refresh();
       this.flowSteps?.refresh();
       this.info.replaceChildren();const pair=this.layout.pairs.get(this.edge),n=this.data.nodes.get(this.selected);
