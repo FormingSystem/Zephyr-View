@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const {inspect_buffer}=require('../extension/liveSourceGraph');
 const {build_project_flow}=require('../extension/studio_project_flow');
 const {function_flow}=require('../extension/source_control_flow');
-const {outline,directions,peer_pages,neighborhood,message_index,message_owner,activity_step,activity_calls,call_message}=require('../extension/media/threadStudio/source_uml_model');
+const {outline,directions,peer_pages,neighborhood,message_index,message_owner,activity_step,activity_guard,activity_calls,call_message}=require('../extension/media/threadStudio/source_uml_model');
 const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
 function fixture(extraCalls=[],peerCount=32) {
@@ -624,6 +624,80 @@ test('UML activity jumps to one call on a busy wire and back to the original sta
     check(view.activityBack.hidden,'revision change drops stale return');
   },fixture(['  update_panel(ready());update_panel(4);',...Array.from({length:55},(_,i)=>'  helper_'+i+'();')])));
 
+test('UML message guards resolve lexical decisions, including for initializers and switch cases',()=>{
+  const {main,graph}=fixture(['  if (x) { for(int i=0;i<5;i++){switch(i){ case 1: case 2: update_panel(i);break; default: update_panel(38);}}}']);
+  const call=main.calls.at(-2);
+  const targets=call.guards.map(guard=>activity_guard(graph,call,guard));
+  assert.deepEqual(targets.map(({decision})=>decision.control),['if','for','switch']);
+  assert.ok(targets.every(hit=>hit.step===targets[0].step));
+  assert.notEqual(targets[1].decision.column,call.guards[1].column);
+  const changed={...call,guards:call.guards.map(item=>({...item}))};
+  changed.guards[0].branch='false';
+  assert.equal(activity_guard(graph,changed,changed.guards[0]),undefined);
+  const otherGraph={...graph,nodes:graph.nodes.map(n=>n.control==='switch'?{...n,column:n.column+1}:n)};
+  assert.equal(activity_guard(otherGraph,call,call.guards[2]),undefined);
+  assert.equal(activity_guard(graph,call,main.calls.at(-1).guards[2]),undefined);
+});
+
+test('UML checks a nested condition from the exact communication site, toggles statement and returns',
+  browser_required,t=>exercise_uml(t,({model,main,graph})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    const overview={model,selected:main.id,by_id:new Map([[main.id,main]]),charts:new Map(),
+      request_control(){},key:fn=>fn.name,choose(id){this.selected=id;},reveal(){}};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},
+      activate(kind){view.set_kind(kind);view.sync();},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);
+    view.communication.click();
+    const canvas=view.canvas(),nav=canvas.navigator,dir=nav.directory;
+    canvas.root.style.width='320px';
+    const grouped=[...canvas.layout.pairs.values()].find(p=>p.from===main.id && p.links.length===4);
+    canvas.selectEdge(grouped);
+    dir.trigger.click();
+    dir.query.value='update_panel';
+    dir.query.dispatchEvent(new Event('input'));
+    canvas.camera.zoom(.91);
+    const camera=()=>[canvas.camera.x,canvas.camera.y,canvas.camera.scale,dir.query.value,canvas.edge].join('|');
+    const frame=camera();
+    const opposite=canvas.info.querySelector('[data-message="3"]');
+    const [outer,inner]=opposite.querySelectorAll('.uml-guard-jump');
+    check(inner.title.includes('False') && inner.title.includes('L7:17'),'branch and column visible');
+    check(!opposite.querySelector('.uml-guard-jump.macro') && opposite.querySelector('.diagram-guard.macro'),'macros stay labels');
+    inner.click();
+    const activity=view.canvas();
+    check(view.kind==='activity' && !activity.data && view.guardJump.hidden,'wait for requested graph');
+    overview.charts.set(main.id,graph);view.sync();
+    const step=()=>activity.data.nodes.get(activity.selected);
+    check(step().kind==='decision' && step().column===16 && step().line===7,'inner decision, not earlier same-name test');
+    const arms=()=>activity.root.querySelectorAll('.diagram-edge.uml-traced');
+    check(arms().length===1 && arms()[0].dataset.arm==='no','show only the actual outgoing branch');
+    check(view.guardJump.textContent.includes('False') && view.guardJump.textContent.endsWith('L7:52'),'selected call destination');
+    activity.camera.zoom(1.21);
+    const scale=activity.camera.scale;
+    view.guardJump.click();
+    check(step().column===51 && step().line===7 && step().kind==='step','show message statement');
+    check(!arms().length,'no stale arm at the statement');
+    check(view.guardJump.textContent.endsWith('L7:17'),'switch back to decision');
+    view.guardJump.click();
+    check(step().column===16 && scale===activity.camera.scale,'retain reading scale');
+    view.messageBack.click();
+    check(camera()===frame && nav.messages.index===3 && document.activeElement===inner,'correct row and original guard focus');
+    check(canvas.info.scrollWidth<=canvas.info.clientWidth+1,'guard labels wrap');
+    outer.click();
+    check(step().line===7 && step().column===2 && view.guardJump.textContent.includes('True'),'outer decision');
+    check(arms().length===1 && arms()[0].dataset.arm==='yes','outer branch, not inner branch');
+    view.messageBack.click();
+    overview.charts.set(main.id,{...graph,nodes:graph.nodes.map(n=>n.column===16?{...n,column:17}:n)});
+    inner.click();
+    check(!step() && view.guardJump.hidden && view.feedback.textContent.includes('No matching activity decision'),'no stale guess');
+    view.messageBack.click();
+    nav.messages.activity.click();
+    check(step().column===51 && view.guardJump.hidden,'normal open still targets the statement');
+    view.messageBack.click();
+    canvas.select(main.id);
+    inner.click();
+    check(view.kind==='communication','detached control ignored');
+  },fixture(['  if (online) { if (ready()) update_panel(3); else update_panel(CONFIG_PANEL); }'])));
+
 test('UML communication opens the exact activity statement and returns without changing the message filter or camera',
   browser_required,t=>exercise_uml(t,({model,main,graph})=>{
     const check=(value,reason)=>{if (!value) throw Error(reason);};
@@ -909,7 +983,8 @@ test('UML message navigation preserves the exact occurrence through filters, ful
     toggle();
     check(index()==='2 / 2','home site restored separately');
     const first=get('.uml-message-list .pan-link');
-    first.querySelector('button').click();
+    const openSource=[...first.querySelectorAll('button')].find(button=>button.textContent==='Open source');
+    openSource.click();
     check(index()==='1 / 2' && !reveals.at(-1).preserve,'explicit open moves the cursor and activates source');
     first.nextElementSibling.querySelector('button:last-child').click();
     check(index()==='2 / 2' && locations.at(-1).row.line===6,'panorama receives the exact chosen occurrence');
@@ -917,7 +992,7 @@ test('UML message navigation preserves the exact occurrence through filters, ful
     canvas.selectEdge(single);
     check(!get('.uml-message-bar') && !!get('.pan-link'),'single messages retain the simple inspector');
     const opened=reveals.length;
-    first.querySelector('button').click();
+    openSource.click();
     check(reveals.length===opened,'detached message rows cannot jump');
   }));
 

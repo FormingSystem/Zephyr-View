@@ -91,6 +91,33 @@ globalThis.ZephyrSourceUml=(()=>{
       (line<node.endLine || line===node.endLine && column<node.endColumn));
   }
 
+  // Look up lexical owners, not graph predecessors: an early exit, a loop
+  // back edge or case fallthrough need not come from the enclosing decision.
+  const guardIndexes=new WeakMap();
+  function activity_guard(graph,site,guard) {
+    if (!guardIndexes.has(graph)) guardIndexes.set(graph,{
+      nodes:new Map(graph.nodes.map(n=>[n.id,n])),sites:new WeakMap()
+    });
+    const {nodes,sites}=guardIndexes.get(graph);
+    if (!sites.has(site)) sites.set(site,activity_step(graph,site));
+    const step=sites.get(site);
+    if (!step || !site.guards?.includes(guard)) return;
+    const scopes=(step.inlineScopes || []).filter(scope=>nodes.get(scope.owner)?.control!=='preprocessor');
+    const guards=site.guards.filter(item=>item.kind!=='preprocessor');
+    const scope=scopes[guards.indexOf(guard)];
+    if (!scope || scopes.length!==guards.length) return;
+    const decision=nodes.get(scope.owner);
+    if (decision?.kind!=='decision') return;
+    const arm=guard.branch==='true'?'yes':guard.branch==='false'?'no':guard.branch;
+    if (arm!==scope.arm && !(decision.control==='switch' && arm?.endsWith(' / '+scope.arm))) return;
+    // A for-loop test can start after its initializer, on another line.
+    // Only its own body scope and the same complete header justify that offset.
+    if (decision.line!==guard.line || decision.column!==guard.column) {
+      if (decision.control!=='for' || decision.header!==guard.label) return;
+    }
+    return {step,decision,arm};
+  }
+
   // The entry and exit span the function, not its call sites. Keep the
   // reverse lookup local to this function until the user opens communication.
   const callsByOwner=new WeakMap();
@@ -412,7 +439,7 @@ globalThis.ZephyrSourceUml=(()=>{
   }
 
   return {activity,communication,plantuml,outline,directions,peer_pages,neighborhood,location,source_order,message_index,
-    findRows,messageText,message_owner,activity_step,activity_calls,call_message};
+    findRows,messageText,message_owner,activity_step,activity_guard,activity_calls,call_message};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=globalThis.ZephyrSourceUml;
 

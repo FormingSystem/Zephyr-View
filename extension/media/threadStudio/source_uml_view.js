@@ -198,6 +198,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
   class message_reader {
     constructor(nav,openActivity) {
       this.nav=nav;
+      this.openActivity=openActivity;
       this.cache=new WeakMap();
       const {t}=nav;
       this.activity=button('',()=>{
@@ -250,6 +251,28 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.activity.title=[this.owner.name,this.site.path,location(this.site)].join(' · ');
       return true;
     }
+    messageRow(link) {
+      const {canvas,t}=this.nav;
+      const row=canvas.messageRow(link);
+      const guards=link.row.guards;
+      if (!guards?.length) return row;
+      const owner=ZephyrSourceUml.message_owner(canvas.data,link);
+      if (!owner) return row;
+      const badges=row.querySelectorAll('.diagram-guard');
+      guards.forEach((guard,i)=>{
+        // Directives and argument macros aren't executable decisions. A do
+        // loop tests its condition after the body, not at the do token.
+        if (!badges[i] || !['runtime','constexpr'].includes(guard.kind) || guard.label?.startsWith('do …') ||
+          !Number.isInteger(guard.line) || !Number.isInteger(guard.column)) return;
+        const jump=button(badges[i].textContent,()=>{
+          if (canvas.info.contains(jump)) this.openActivity(owner,link.row,guard,jump);
+        },badges[i].className+' uml-guard-jump');
+        jump.title=[t('定位活动图中的判断','Show decision in activity'),jump.textContent,location(guard)].join(' · ');
+        jump.setAttribute('aria-label',jump.title);
+        badges[i].replaceWith(jump);
+      });
+      return row;
+    }
     inspect() {
       const {canvas}=this.nav;
       const pair=canvas.layout?.pairs.get(canvas.edge);
@@ -259,7 +282,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
         const single=pair?.links[0];
         if (single && this.bindActivity(single)) {
           canvas.info.append(el('div','pan-selection',this.nav.title.root,this.activity),
-            canvas.messageRow(single));
+            this.messageRow(single));
           return true;
         }
         return;
@@ -313,7 +336,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const end=Math.min(start+pageSize,this.length);
       for (let i=start;i<end;i++) {
         const index=this.absolute(i);
-        const row=canvas.messageRow(ordered[index]);
+        const row=this.messageRow(ordered[index]);
         row.dataset.message=index;
         // Open source and locate in panorama must remember the exact same row.
         row.addEventListener('click',event=>{
@@ -392,14 +415,18 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.marked.clear();
       this.pairs=undefined;
     }
-    show(steps,item) {
+    trace(pairs) {
       this.clear();
-      if (!steps.length || !item) return;
-      const {up}=steps.at(-1);
-      this.pairs=[];
-      for (let i=steps.length-1;i>=0 && steps[i].up===up;i--) this.pairs.push(steps[i].pair);
+      if (!pairs.length) return;
+      this.pairs=pairs;
       this.observer.observe(this.canvas.scene,{childList:true});
       this.paint();
+    }
+    show(steps,item) {
+      if (!steps.length || !item) return this.clear();
+      const {up}=steps.at(-1),pairs=[];
+      for (let i=steps.length-1;i>=0 && steps[i].up===up;i--) pairs.push(steps[i].pair);
+      this.trace(pairs);
       if (this.pairs.length===1) return;
       const names=this.pairs.map(pair=>up?pair.to:pair.from);
       if (up) names.unshift(item.pair.from,item.pair.to);
@@ -1716,6 +1743,8 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.communication=button(t('应用通信图','Application communication'),()=>toggle('communication'));
       this.messageBack=button('',()=>this.return_message(),'uml-return-message');
       this.messageBack.hidden=true;
+      this.guardJump=button('',()=>this.toggle_guard(),'uml-guard-switch');
+      this.guardJump.hidden=true;
       this.activityBack=button('',()=>this.return_activity(),'uml-return-activity');
       this.activityBack.hidden=true;
       this.back=button(t('返回全景选择','Return to panorama selection'),()=>{
@@ -1804,14 +1833,15 @@ globalThis.ZephyrSourceUmlView=(()=>{
     clear_message() {
       if (this.pendingFocus===this.messageOrigin) this.pendingFocus=undefined;
       if (this.messageOrigin?.issue===this.feedback.textContent) this.feedback.textContent='';
-      this.messageOrigin=undefined;this.messageBack.hidden=true;
+      this.messageOrigin=undefined;this.messageBack.hidden=this.guardJump.hidden=true;
+      this.guardTrace?.clear();
     }
-    open_activity(fn,site) {
+    open_activity(fn,site,guard,trigger) {
       const {overview,t}=this,canvas=this.canvases.get('communication');
       if (this.kind!=='communication' || canvas.index!==overview.model || !overview.by_id.has(fn.id)) return;
-      if (sameSite(this.activityOrigin?.site,site)) return this.return_activity();
+      if (!guard && sameSite(this.activityOrigin?.site,site)) return this.return_activity();
       canvas.bookmark();
-      this.pendingFocus=this.messageOrigin={kind:'activity',id:fn.id,site,model:overview.model,
+      this.pendingFocus=this.messageOrigin={kind:'activity',id:fn.id,site,guard,trigger,model:overview.model,
         expanded:canvas.root.classList.contains('diagram-pane-expanded')};
       this.messageBack.textContent='↶ '+t('返回通信消息','Return to message')+' · '+location(site);
       this.messageBack.title=[fn.name,site.path,location(site)].join(' · ');
@@ -1829,8 +1859,49 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.messageBack.closest('.diagram-pane-expanded')?.querySelector('.diagram-pane-toggle').click();
       this.activate('communication');
       if (origin.expanded) canvas.root.querySelector('.diagram-pane-toggle').click();
-      const button=canvas.navigator.messages.activity;
+      const button=canvas.info.contains(origin.trigger)?origin.trigger:canvas.navigator.messages.activity;
       button.scrollIntoView({block:'nearest'});button.focus({preventScroll:true});
+    }
+    guard_target(canvas) {
+      const origin=this.messageOrigin;
+      if (!origin?.match || origin.graph!==canvas.graph || origin.model!==this.overview.model) return;
+      const {decision,step}=origin.match;
+      return canvas.selected===decision.id?step:decision;
+    }
+    show_guard(canvas) {
+      const target=this.guard_target(canvas);
+      this.guardJump.hidden=!target;
+      if (!target) return this.guardTrace.clear();
+      const {match,guard,site}=this.messageOrigin;
+      const atSite=target===match.step;
+      // Highlight only a known branch edge. A compound switch arm may
+      // be entered by fallthrough, so do not invent a unique route to it.
+      if (atSite) {
+        if (match.layout!==canvas.layout) {
+          const label=match.arm==='body'?'yes':match.arm;
+          match.layout=canvas.layout;
+          match.routes=[];
+          for (const pair of canvas.layout.pairs.values()) {
+            if (pair.from!==match.decision.id) continue;
+            const edge=pair.links[0];
+            const arm=edge.role==='case'?'case '+edge.label:edge.label;
+            if (arm===label && edge.role!=='unmatched') match.routes.push(pair);
+          }
+        }
+        this.guardTrace.trace(match.routes);
+      } else this.guardTrace.clear();
+      const branch=ZephyrProjectDiagram.branch_label(guard.branch,this.t);
+      const label=atSite?this.t('定位消息语句','Go to message statement'):this.t('定位判断','Go to decision');
+      this.guardJump.textContent=branch+' · '+label+' · '+location(atSite?site:target);
+      this.guardJump.title=guard.label+' · '+branch+' → '+match.step.name;
+    }
+    toggle_guard() {
+      if (this.kind!=='activity') return;
+      const canvas=this.canvas(),target=this.guard_target(canvas);
+      const box=target && canvas.layout?.positions.get(target.id);
+      if (!box) return;
+      canvas.camera.center(box,true);
+      canvas.select(target.id);
     }
     focus_target(canvas) {
       const target=this.pendingFocus;
@@ -1839,11 +1910,17 @@ globalThis.ZephyrSourceUmlView=(()=>{
       if (target.kind==='activity' && canvas.owner?.id!==target.id) return;
       let key=target.key ?? canvas.data.entry;
       if (target.site) {
-        const step=ZephyrSourceUml.activity_step(canvas.graph,target.site);
+        let step;
+        if (target.guard) {
+          target.graph=canvas.graph;
+          target.match=ZephyrSourceUml.activity_guard(canvas.graph,target.site,target.guard);
+          step=target.match?.decision;
+        } else step=ZephyrSourceUml.activity_step(canvas.graph,target.site);
         if (!step && target===this.messageOrigin) {
           canvas.selected=canvas.edge=undefined;
           canvas.mark();canvas.inspect();
-          target.issue=location(target.site)+' · '+this.t('没有对应的活动节点。','No matching activity node.');
+          target.issue=target.guard?location(target.guard)+' · '+this.t('没有对应的活动判断。','No matching activity decision.'):
+            location(target.site)+' · '+this.t('没有对应的活动节点。','No matching activity node.');
           this.feedback.textContent=target.issue;
           return;
         }
@@ -1872,10 +1949,16 @@ globalThis.ZephyrSourceUmlView=(()=>{
           else {this.overview.activate?.();this.overview.open_function(fn.id,mode);}
         }:undefined});
       if (canvas.locateSymbol) canvas.locateSymbol.hidden=true;
-      const navigator=new diagram_index(canvas,this.t,(fn,site)=>this.open_activity(fn,site));
-      canvas.caption.after(canvas.flow?this.messageBack:this.activityBack);
-      if (canvas.flow) canvas.stepActions=row=>this.call_actions(canvas,row);
-      canvas.selectionInspector=()=>navigator.inspect();
+      const navigator=new diagram_index(canvas,this.t,(...args)=>this.open_activity(...args));
+      if (canvas.flow) {
+        this.guardTrace=new message_trace(canvas);
+        canvas.caption.after(this.messageBack,this.guardJump);
+        canvas.stepActions=row=>this.call_actions(canvas,row);
+      } else canvas.caption.after(this.activityBack);
+      canvas.selectionInspector=()=>{
+        if (canvas.flow) this.show_guard(canvas);
+        return navigator.inspect();
+      };
       canvas.navigator=navigator;
       if (!canvas.flow) canvas.camera.controls.append(ZephyrProjectDiagram.paneToggle(canvas.root,canvas.camera,this.t));
       if (kind==='activity') canvas.checks=globalThis.ZephyrFlowChecks?.attach(canvas,(id,step)=>this.overview.check_location(id,step));

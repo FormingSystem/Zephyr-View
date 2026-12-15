@@ -125,8 +125,23 @@
   color:var(--diagram-text);border-block:1px solid var(--diagram-border);container-type:inline-size;
 }
 .source-uml .diagram-pane-expanded>.uml-index {max-height:32%;flex:none;}
-.source-uml .uml-activity .pan-selection>*,.source-uml .uml-return-activity {
+.source-uml .uml-activity .pan-selection>*,.source-uml .uml-return-activity,.source-uml .pan-tools .uml-guard-switch {
   min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:normal;
+}
+.source-uml .pan-tools .uml-guard-switch {border-color:var(--diagram-border);}
+.source-uml .pan-inspector .uml-guard-jump {
+  min-width:0;text-align:start;white-space:normal;padding:.12em .34em;
+  border-inline-start:2px solid currentColor;background:var(--vscode-badge-background,transparent);
+  color:var(--vscode-badge-foreground,var(--vscode-textLink-foreground,LinkText));
+}
+.source-uml .uml-guard-jump::before {content:"◇";margin-inline-end:.3em;}
+.source-uml .uml-guard-jump:is(:hover,:focus-visible) {text-decoration:underline;}
+.uml-activity .diagram-wires.has-selection .diagram-edge.uml-traced .diagram-ink {
+  stroke:var(--diagram-accent);stroke-width:3.4;opacity:1;
+}
+.uml-activity .uml-traced .diagram-branch-label {fill:var(--diagram-accent);}
+.uml-activity .diagram-canvas .pan-node.decision[aria-pressed=true]::before {
+  background:color-mix(in srgb,var(--diagram-accent) 15%,var(--diagram-paper));
 }
 .source-uml .uml-return-activity {color:var(--vscode-textLink-foreground,LinkText);border-color:var(--diagram-border);}
 .source-uml .uml-return-activity:hover {border-color:var(--diagram-accent);}
