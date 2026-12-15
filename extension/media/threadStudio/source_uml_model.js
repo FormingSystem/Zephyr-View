@@ -130,6 +130,16 @@ globalThis.ZephyrSourceUml=(()=>{
     if (row && row.uri===site.uri && row.line===site.line && row.column===site.column) return result;
   }
 
+  function findRows(rows,query) {
+    if (!query) return rows;
+    const tests=query.toLowerCase().split(/\s+/).map(term=>{
+      const at=/^l(\d+)(?::(\d+))?$/.exec(term);
+      if (!at) return item=>item.search.includes(term);
+      return ({row})=>row.line===Number(at[1]) && (!at[2] || row.column+1===Number(at[2]));
+    });
+    return rows.filter(item=>tests.every(test=>test(item)));
+  }
+
   // The same call can contribute several relationships. Index the actual
   // message object, not just its source position or the wire it belongs to.
   function message_index(data,layout,guards) {
@@ -157,15 +167,7 @@ globalThis.ZephyrSourceUml=(()=>{
       append(incoming,to,item);
       append(outgoing,from,item);
     }
-    function find(query,scope=rows) {
-      if (!query) return scope;
-      const tests=query.toLowerCase().split(/\s+/).map(term=>{
-        const at=/^l(\d+)(?::(\d+))?$/.exec(term);
-        if (!at) return item=>item.search.includes(term);
-        return ({row})=>row.line===Number(at[1]) && (!at[2] || row.column+1===Number(at[2]));
-      });
-      return scope.filter(item=>tests.every(test=>test(item)));
-    }
+    const find=(query,scope=rows)=>findRows(scope,query);
     // One directional scope has one fixed endpoint. Group the opposite
     // endpoint by identity, including same-name functions in different files.
     // Build only on traversal and let temporary query results be collected.
@@ -202,7 +204,7 @@ globalThis.ZephyrSourceUml=(()=>{
       const type=describe(node),file=node.row.path || '',at=location(node.row);
       const search=[node.name,file,at,type].join(' ').toLowerCase();
       types.set(type,(types.get(type) || 0)+1);
-      rows.push({node,type,file,at,search});
+      rows.push({node,row:node.row,type,file,at,search});
       relations.set(key,[]);
     }
     if (data.type==='activity') rows.sort((a,b)=>a.node.row.line-b.node.row.line || a.node.row.column-b.node.row.column);
@@ -215,7 +217,8 @@ globalThis.ZephyrSourceUml=(()=>{
     }
     const order={in:0,both:1,out:2};
     for (const links of relations.values()) links.sort((a,b)=>order[a.direction]-order[b.direction]);
-    return {rows,types,relations};
+    const find=(query,type)=>findRows(type?rows.filter(row=>row.type===type):rows,query);
+    return {rows,types,relations,find};
   }
 
   // Count distinct peers, not source sites or message kinds. Cache only links

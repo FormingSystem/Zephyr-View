@@ -300,6 +300,68 @@ test('activity call lookup includes nested calls and exact columns, including ob
   assert.equal(call_message(data,index,main.id,{...sites[0],uri:'another.c'}),undefined);
 });
 
+test('UML node pages follow the selected source and restore an independent filtered page and scroll',
+  browser_required,t=>exercise_uml(t,({model,main,graph})=>{
+    const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+    const overview={model,selected:main.id,by_id:new Map([[main.id,main]]),charts:new Map([[main.id,graph]]),
+      request_control(){},key:fn=>fn.name,reveal(){throw Error('browsing the index must not open source');}};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},
+      activate(kind){view.set_kind(kind);view.sync();},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);view.sync();
+    const canvas=view.canvas(),nav=canvas.navigator;
+    canvas.root.style.width='320px';
+    const enter=text=>{nav.query.value=text;nav.query.dispatchEvent(new Event('input'));};
+    const click=cls=>nav.panel.querySelector('.uml-node-'+cls).click();
+    const step=line=>graph.nodes.find(n=>n.line===line).id;
+    canvas.select(step(117),true);
+    nav.nodes.click();
+    const index=nav.index,layout=canvas.layout;
+    const selected=()=>nav.results.querySelector('[aria-pressed=true]');
+    const inView=()=>{
+      const box=selected().getBoundingClientRect(),port=nav.results.getBoundingClientRect();
+      return box.top>=port.top-1 && box.bottom<=port.bottom+1;
+    };
+    check(nav.items.size<=20 && selected().textContent.includes('L117:3') && inView(),'open directly on late selection');
+    click('prev');
+    check(!selected() && nav.items.size===20,'paging does not change the canvas');
+    click('locate');
+    check(selected() && inView(),'locate the off-page row');
+    canvas.select(step(9),true);
+    check(selected().textContent.includes('L9:3') && inView(),'canvas tracks another page');
+    enter('MAIN.C L11:3 update_panel');
+    check(nav.items.size===1 && nav.items.has(step(11)),'match exact line and column in arbitrary term order');
+    enter('update_panel L11:30');
+    check(!nav.items.size,'do not match a nearby column');
+    enter('update_panel');
+    nav.filter.value=index.rows.find(r=>r.node.key===step(11)).type;
+    nav.filter.dispatchEvent(new Event('change'));
+    click('next');
+    nav.results.scrollTop=99;
+    const where=()=>[...nav.items.keys(),nav.query.value,nav.filter.value,nav.results.scrollTop].join('|');
+    const page=where();
+    check(nav.results.scrollTop>0 && nav.filter.value,'nonempty type and scroll');
+    nav.links.click();nav.nodes.click();
+    check(where()===page && nav.index===index,'neighbor visit retains the node list');
+    nav.close();nav.nodes.click();
+    check(where()===page,'reopening restores the same list');
+    nav.close();
+    canvas.select(step(3),true);
+    nav.nodes.click();
+    const camera=()=>[canvas.camera.x,canvas.camera.y,canvas.camera.scale].join('|');
+    const before=camera();
+    check(!selected() && where()===page,'do not change filter when the selection is excluded');
+    click('locate');
+    check(!nav.query.value && !nav.filter.value && selected() && inView(),'temporary unfiltered list at selection');
+    click('locate');
+    check(where()===page && before===camera() && canvas.layout===layout,'restore filter without a camera jump or relayout');
+    check(nav.panel.scrollWidth<=nav.panel.clientWidth+1,'narrow paging controls');
+    nav.query.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(selected() && inView() && !nav.filter.value && !nav.query.value,'escape clears filter before closing');
+    enter('L55');
+    overview.model={...model,revision:2};view.sync();
+    check(!nav.query.value && nav.index!==index,'new revision drops stale search');
+  },fixture(Array.from({length:125},(_,i)=>'  update_panel('+i+');'))));
+
 test('UML activity jumps to one call on a busy wire and back to the original statement and camera',
   browser_required,t=>exercise_uml(t,({model,main,graph})=>{
     const check=(value,reason)=>{if (!value) throw Error(reason);};
@@ -914,8 +976,8 @@ test('UML drawers navigate offscreen participants, message evidence and activity
       nav.nodes.click();
       const index=nav.index;
       check(all('.uml-index-node').length===20,'bounded initial page');
-      get('.uml-index-more').click();
-      check(matching('on_event_30'),'more participants');
+      get('.uml-node-next').click();
+      check(matching('on_event_30') && all('.uml-index-node').length<=20,'bounded next participants page');
       enter('no such participant');
       check(get('.uml-index-empty'),'no matches');
       enter('DISPLAY.C L1:');

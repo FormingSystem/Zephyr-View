@@ -998,6 +998,115 @@ globalThis.ZephyrSourceUmlView=(()=>{
     }
   }
 
+  // Keep the last node search apart from the connections panel. Only the
+  // current page has DOM nodes, even when a jump lands at the end of a file.
+  class node_pages {
+    constructor(nav) {
+      this.nav=nav;
+      const {t}=nav;
+      this.prev=button('‹',()=>this.show(this.state.start-pageSize,0),'uml-node-prev');
+      this.next=button('›',()=>this.show(this.state.start+pageSize,0),'uml-node-next');
+      this.prev.title=t('上一页','Previous page');
+      this.next.title=t('下一页','Next page');
+      for (const b of [this.prev,this.next]) b.setAttribute('aria-label',b.title);
+      this.range=el('small');
+      this.locate=button('',()=>this.reveal(),'uml-node-locate');
+      this.bar=el('div','uml-node-pages',this.locate,this.prev,this.range,this.next);
+      this.bar.hidden=true;
+      nav.results.before(this.bar);
+    }
+    clear() {
+      this.all=this.state=this.back=undefined;
+      this.bar.hidden=true;
+    }
+    pause() {
+      if (this.state && this.nav.mode==='nodes') this.state.scroll=this.nav.results.scrollTop;
+      this.bar.hidden=true;
+    }
+    scope(query='',filter='') {
+      const rows=this.nav.index.find(query.trim(),filter),offsets=new Map();
+      rows.forEach(({node},i)=>offsets.set(node.key,i));
+      return {query,filter,rows,offsets,start:0,scroll:0};
+    }
+    reset() {
+      this.all??=this.scope();
+      this.state??={...this.all};
+      this.restore(this.state);
+    }
+    restore(state) {
+      this.state=state;
+      this.nav.query.value=state.query;
+      this.nav.filter.value=state.filter;
+      if (state.key!==this.selected() && state.offsets.has(this.selected())) this.focusPage();
+      else this.show(state.start,state.scroll);
+    }
+    search() {
+      const {query,filter}=this.nav;
+      this.back=undefined;
+      this.state=(query.value || filter.value)?this.scope(query.value,filter.value):{...this.all};
+      this.focusPage();
+    }
+    reveal() {
+      if (this.back) {
+        const saved=this.back;
+        this.back=undefined;
+        this.restore(saved);
+        return;
+      }
+      const {state}=this,key=this.selected();
+      if (!state.offsets.has(key)) {
+        state.scroll=this.nav.results.scrollTop;
+        this.back=state;
+        this.restore({...this.all});
+      } else this.focusPage();
+    }
+    selected() {
+      const {canvas,focusMode}=this.nav;
+      return canvas.selected ?? focusMode?.anchor;
+    }
+    focusPage() {
+      const index=this.state.offsets.get(this.selected()) ?? 0;
+      this.show(index-index%pageSize);
+    }
+    show(start,scroll) {
+      const {nav,state}=this;
+      const {rows}=state,end=Math.min(rows.length,start+pageSize);
+      state.start=start;
+      nav.status.textContent=String(rows.length);
+      nav.items=new Map();
+      nav.results.replaceChildren(...rows.slice(start,end).map(row=>nav.row(row)));
+      if (!rows.length) nav.results.append(el('small','uml-index-empty',nav.t('没有匹配项','No matches')));
+      this.prev.disabled=!start;
+      this.next.disabled=end===rows.length;
+      this.range.textContent=(start+1)+'–'+end;
+      this.prev.hidden=this.next.hidden=this.range.hidden=rows.length<=pageSize;
+      nav.results.scrollTop=scroll ?? 0;
+      this.mark(scroll===undefined);
+    }
+    mark(force=false) {
+      const {nav,state}=this,key=this.selected();
+      const moved=force || state.key!==key;
+      if (!force && moved && state.offsets.has(key) && !nav.items.has(key)) return this.focusPage();
+      state.key=key;
+      const index=state.offsets.get(key);
+      for (const [id,item] of nav.items) item.setAttribute('aria-pressed',String(id===key));
+      const current=this.all.rows[this.all.offsets.get(key)];
+      this.locate.hidden=!this.back && (!current || state.rows.length<=pageSize && index!==undefined);
+      this.bar.hidden=this.prev.hidden && this.locate.hidden;
+      if (this.back) this.locate.title=this.locate.textContent='↶ '+nav.t('返回筛选','Back to filter');
+      else if (current) {
+        this.locate.textContent='◎ '+nav.t('当前','Current')+' · '+current.at;
+        this.locate.title=[nav.t('在目录中定位当前节点','Locate selected node in list'),current.node.name,current.file,current.at].join(' · ');
+      }
+      const row=nav.items.get(key);
+      if (moved && row) {
+        const bounds=nav.results.getBoundingClientRect(),box=row.getBoundingClientRect();
+        if (box.top<bounds.top || box.bottom>bounds.bottom)
+          nav.results.scrollTop+=box.top-bounds.top-(bounds.height-box.height)/2;
+      }
+    }
+  }
+
   class diagram_index {
     constructor(canvas,t,openActivity) {
       this.canvas=canvas;this.t=t;
@@ -1031,12 +1140,17 @@ globalThis.ZephyrSourceUmlView=(()=>{
         }
         if (event.key==='Escape') {
           event.stopPropagation();
-          if (this.local() && this.query.value) {
+          if (this.mode==='nodes' && this.nodePages.back) {
+            event.preventDefault();this.nodePages.reveal();
+          } else if (this.mode==='nodes' && (this.query.value || this.filter.value)) {
+            event.preventDefault();this.query.value=this.filter.value='';this.nodePages.search();
+          } else if (this.local() && this.query.value) {
             event.preventDefault();this.query.value='';this.focusMode.search('');
           } else this.close();
         }
       });
       canvas.viewport.before(this.panel);
+      this.nodePages=new node_pages(this);
       if (!canvas.flow) this.directory=new message_directory(this);
       this.sync();
     }
@@ -1046,14 +1160,16 @@ globalThis.ZephyrSourceUmlView=(()=>{
     }
     toggle(mode) {
       if (this.mode===mode) return this.close();
+      this.nodePages.pause();
       if (this.local()) this.focusMode.search('');
       this.mode=mode;
-      if (mode!=='messages') this.reset();
+      this.items=undefined;
       this.sync();
       if (mode==='messages') this.directory.query.focus({preventScroll:true});
     }
     close() {
       const trigger=this.mode==='links'?this.links:this.mode==='messages'?this.directory.trigger:this.nodes;
+      this.nodePages.pause();
       if (this.local()) this.focusMode.search('');
       this.mode=undefined;
       this.results.replaceChildren();
@@ -1067,6 +1183,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.directory?.sync(layout);
       if (layout!==this.layout) {
         this.layout=layout;
+        this.nodePages.clear();
         this.index=this.anchor=this.items=undefined;
         this.results.replaceChildren();
       }
@@ -1080,6 +1197,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.scope=scope;
       const query=this.focusMode?.path.current?.query || '';
       if (query && this.mode!=='links') {
+        this.nodePages.pause();
         this.mode='links';this.items=undefined;
       }
       this.nodes.disabled=!layout?.positions.size;
@@ -1110,26 +1228,32 @@ globalThis.ZephyrSourceUmlView=(()=>{
         [option('',t('全部方向','All directions')),option('in',t('传入','Incoming')),option('out',t('发出','Outgoing'))]:
         [option('',t('全部类型','All types')),...[...this.index.types].map(([type,n])=>option(type,type+' · '+n))];
       this.filter.replaceChildren(...filters);
+      if (!neighbors) {
+        this.prompt(false);
+        return this.nodePages.reset();
+      }
       this.query.value=this.local()?this.focusMode.path.current.query || '':'';
       this.list();
     }
-    list() {
-      const neighbors=this.mode==='links';
-      const local=this.local();
-      const step=local && this.focusMode.path.current;
-      this.listQuery=step?.query || '';
+    prompt(local) {
       this.query.placeholder=local?this.t('筛选参与者、消息或行号','Filter peer, message or line'):
         this.t('搜索名称、路径或行号','Find name, path or line');
       this.query.setAttribute('aria-label',this.query.placeholder);
       this.filter.hidden=!!local;
+    }
+    list() {
+      if (this.mode==='nodes') return this.nodePages.search();
+      const local=this.local();
+      const step=local && this.focusMode.path.current;
+      this.listQuery=step?.query || '';
+      this.prompt(local);
       const filter=local?'':this.filter.value,q=this.query.value.trim().toLowerCase();
-      const directions=neighbors && !this.canvas.flow && this.anchor!==undefined &&
+      const directions=!this.canvas.flow && this.anchor!==undefined &&
         ZephyrSourceUml.directions(this.index,this.anchor);
       const links=directions?directions[local || filter || 'all']:this.index.relations.get(this.anchor) || [];
-      let rows=neighbors?links:this.index.rows;
+      let rows=links;
       if (local) rows=this.focusMode.rows;
       else if (q || filter && !directions) rows=rows.filter(item=>{
-        if (!neighbors) return (!filter || filter===item.type) && item.search.includes(q);
         if (filter && item.direction!==filter && item.direction!=='both') return false;
         return [item.peer.name,item.peer.row.path,location(item.peer.row)].join(' ').toLowerCase().includes(q);
       });
@@ -1137,7 +1261,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.results.replaceChildren();
       this.results.scrollTop=0;
       this.items=new Map();
-      if (neighbors && !local && this.anchor!==undefined) {
+      if (!local && this.anchor!==undefined) {
         const target=this.canvas.data.nodes.get(this.anchor);
         const incoming=directions?directions.counts.in:links.filter(link=>link.direction!=='out').length;
         const outgoing=directions?directions.counts.out:links.filter(link=>link.direction!=='in').length;
@@ -1148,7 +1272,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
         this.t('没有匹配项','No matches'):this.t('没有相邻关系','No connections')));
       const append=start=>{
         const end=Math.min(rows.length,Math.max(start+pageSize,step?.loaded || 0));
-        for (let i=start;i<end;i++) this.results.append(neighbors?this.connection(rows[i]):this.row(rows[i]));
+        for (let i=start;i<end;i++) this.results.append(this.connection(rows[i]));
         if (end<rows.length) {
           const more=button(this.t('显示更多','Show more')+' · '+(rows.length-end),()=>{more.remove();append(end);},'uml-index-more');
           this.results.append(more);
@@ -1159,8 +1283,8 @@ globalThis.ZephyrSourceUmlView=(()=>{
       if (step?.scroll) this.results.scrollTop=step.scroll;
     }
     mark() {
-      const key=this.mode==='links'?this.canvas.edge:this.canvas.selected;
-      for (const [id,item] of this.items) item.setAttribute('aria-pressed',String(id===key));
+      if (this.mode==='nodes') return this.nodePages.mark();
+      for (const [id,item] of this.items) item.setAttribute('aria-pressed',String(id===this.canvas.edge));
     }
     focus(node) {
       const {canvas}=this;
