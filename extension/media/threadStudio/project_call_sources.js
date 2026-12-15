@@ -173,7 +173,7 @@ globalThis.ZephyrCallSources=(()=>{
         if (!site) return;
         const direction=index>cursor?'next':'previous';
         activate(site);
-        // Selecting an upstream site can rebuild the entire drawer.
+        // Following an off-page site can replace the current occurrence batch.
         const item=nav.buttons.get(site);
         if (!item) return;
         const key=index===0?'next':index===sites.length-1?'previous':direction;

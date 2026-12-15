@@ -884,6 +884,57 @@ test('large caller and entry lists can be filtered beyond the initial page',brow
   });
 });
 
+test('selecting a later direct caller keeps both expanded lists and updates only the path',browser_required,t=>{
+  const workers=Array.from({length:31},(_,i)=>'void worker_'+String(i).padStart(2,'0')+'(void) { sink(); }');
+  return runStudio(t,application({
+    'sink.c':['void sink(void) { publish(); }'],
+    'workers.c':[...workers,'void worker_31(void) {',...Array(32).fill('  sink(); sink();'),'}'],
+    'main.c':['void start(void) { worker_31(); }','void run(void) { start(); }','int main(void) { run(); return 0; }']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const fn=name=>model.functions.find(row=>row.name===name),target=fn('sink'),worker=fn('worker_31');
+    receive({type:'openProjectStudio',application:'Workers',trusted:true});receive(model);
+    receive({type:'projectLocation',uri:target.uri,line:1,column:6});
+    const req=messages.findLast(m=>m.op==='controlFlow');
+    receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    const path=document.querySelector('.pan-path .pan-call-path'),before=messages.length;
+    const one=s=>path.querySelector(s),all=s=>[...path.querySelectorAll(s)];
+    one('.call-up').click();
+    const input=one('.call-filter');
+    input.value='worker_';input.dispatchEvent(new Event('input'));
+    one('.call-more-results').click();
+    const body=one('.call-results'),group=all('.call-group').at(-1);
+    check(all('.call-group').length===32 && group.querySelector('.call-name').textContent===worker.name,'later caller');
+    group.querySelector('.call-more-sites').click();
+    const sites=[...group.querySelectorAll('.call-site')],item=sites[29];
+    body.scrollTop+=item.getBoundingClientRect().top-body.getBoundingClientRect().top-body.clientHeight/2;
+    const first=worker.calls[0],line=first.line;
+    let reads=0;
+    Object.defineProperty(first,'line',{get(){reads++;return line;}});
+    const top=body.scrollTop;
+    item.click();
+    check(reads && sites.length===48 && item.isConnected && one('.call-filter')===input && all('.call-group').at(-1)===group,
+      'retain both result batches and the original query in place');
+    check(Math.abs(top-body.scrollTop)<2 && document.activeElement===item && one('.call-site[aria-pressed=true]')===item,
+      'select without promoting the group or jumping to the top');
+    const link=()=>all('.call-link').at(-1)?.textContent;
+    check(link()==='L47:11','show the second column in the updated path');
+    reads=0;
+    one('.call-more').click();
+    check(all('.call-level').length===5 && one('.call-results')===body,'expanding the trail does not collapse the callers');
+    sites[28].click();
+    check(!reads && all('.call-level').length===5 && link()==='L47:3' && one('.call-site[aria-pressed=true]')===sites[28],
+      'another column in the same caller retains the trail and reuses the line index');
+    group.querySelector('.call-site-next').click();
+    check(link()==='L47:11' && group.querySelector('.call-site-count').textContent==='30 / 64' &&
+      messages.length===before && !reads,'walk neighbouring calls locally without rescanning');
+    one('.call-parent').click();
+    check(messages.at(-1).op==='reveal' && messages.at(-1).id===worker.calls[29].id,
+      'up one level follows the latest exact call');
+  });
+});
+
 test('backtracking a draft restores paged entries, exact columns and focus without re-indexing the fork',browser_required,t=>{
   const jobs=Array.from({length:32},(_,i)=>'worker_'+String(i).padStart(2,'0'));
   const files={'sink.c':['void sink(void) { publish(); }'],'stage.c':['void stage(void) { sink(); sink(); }']};

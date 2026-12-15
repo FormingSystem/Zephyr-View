@@ -5,6 +5,24 @@ globalThis.ZephyrCallNavigation=(()=>{
   const position=site=>'L'+site.line+':'+(site.column+1);
   const {identity}=ZephyrCallPath;
 
+  // Call arrays belong to one index revision. Keep only the lines on which
+  // a particular callee needs a column to disambiguate its occurrences.
+  const duplicateLines=new WeakMap();
+  function linkLabel(calls,via) {
+    let repeated=duplicateLines.get(calls);
+    if (!repeated) {
+      const seen=new Set();
+      repeated=new Set();
+      for (const site of calls) {
+        const key=site.line+' '+site.name;
+        if (seen.has(key)) repeated.add(key);
+        else seen.add(key);
+      }
+      duplicateLines.set(calls,repeated);
+    }
+    return repeated.has(via.line+' '+via.name)?position(via):'L'+via.line;
+  }
+
   // Leave enough space for a decision and two ordinary calls. A narrow editor
   // temporarily constrains a custom width without forgetting it on return.
   function callDivider(root,t,reframe) {
@@ -385,7 +403,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       return toggle;
     }
 
-    render() {
+    render({trailOnly=false}={}) {
       const {el}=ThreadStudioUI;
       const current=this.path.at(-1);
       if (!current) return;
@@ -420,6 +438,16 @@ globalThis.ZephyrCallNavigation=(()=>{
         picker(this.t('已固定','Pinned'),'saved',this.pins.entries.size));
       const browsing=this.drawer==='up' || this.drawer==='down';
       if (browsing) bar.append(this.layoutButton());
+      // Changing a caller keeps the same target, list and subscriptions.
+      // Rebuilding the drawer would promote an off-page caller to the top
+      // and discard both the neighbouring groups and expanded occurrences.
+      if (trailOnly) {
+        this.root.querySelector('.call-bar').replaceWith(bar);
+        this.reframe();
+        this.highlight();
+        trail.scrollLeft=trail.scrollWidth;
+        return;
+      }
       this.root.classList.toggle('call-browsing',browsing);
       this.root.replaceChildren(bar);
       this.pins.preview=undefined;
@@ -452,15 +480,13 @@ globalThis.ZephyrCallNavigation=(()=>{
         if (last>3 && !this.expanded && i>0 && i<last-1) {
           if (i===1) trail.append(this.action('… '+(last-2)+this.t(' 层',' levels'),()=>{
             this.expanded=true;
-            this.render();
+            this.render({trailOnly:true});
             this.root.querySelector('.call-trail').scrollLeft=0;
           },'call-more'));
           continue;
         }
         if (via) {
-          // Repeated calls on one line must remain distinguishable after the picker closes.
-          const repeated=this.path[i-1].fn.calls.some(site=>site!==via && site.line===via.line && site.name===via.name);
-          const line=this.action(repeated?position(via):'L'+via.line,()=>this.backTo(i-1),'call-link');
+          const line=this.action(linkLabel(this.path[i-1].fn.calls,via),()=>this.backTo(i-1),'call-link');
           line.title=via.path+' · '+position(via);
           line.setAttribute('aria-label',this.path[i-1].fn.name+' → '+fn.name+' · '+line.title);
           this.annotate(line,via);
@@ -500,11 +526,13 @@ globalThis.ZephyrCallNavigation=(()=>{
         row.querySelector('.call-site')?.focus();
       };
       const origin=site=>{
+        if (!this.root.contains(row) || this.model!==this.view.model) return;
+        prompt.hidden=true;
         this.view.bookmark();
         this.leaveSinglePath();
+        if (this.path.at(-2)?.fn!==fn) this.expanded=false;
         this.path=[...this.callerPath(fn),{fn:this.view.by_id.get(this.view.selected),via:site}];
-        this.expanded=false;
-        this.render();
+        this.render({trailOnly:true});
         this.buttons.get(site)?.focus({preventScroll:true});
         this.view.bookmark();
       };
