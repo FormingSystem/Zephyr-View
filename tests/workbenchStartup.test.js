@@ -70,12 +70,12 @@ function setup(t) {
       if (state.captureError) throw Error('Unavailable build folder');
       await state.pending;
       return {folder,build,app,manifest:{projects:[]},tools:{},saved:{},target:{}};
-    },buildFiles:async()=>[]},
+    },buildFiles:async s=>state.files?.(s) ?? []},
     './workspaceLocations':{createDiscovery:()=>({apply:async()=>{},reset(){}})},
     './effectiveManifest':{createManifestResolver:()=>({resolve:async manifest=>manifest,clear(){}})},
-    './environment':{resolve:()=>({}),compiler_choices:async()=>[],variants:async()=>[]},
+    './environment':{resolve:()=>({}),compiler_choices:async(_,s)=>state.compiler?.(s) ?? [],variants:async()=>[]},
     './buildSetup':{
-      taskEnvironment:()=>({}),applyLastConfigureResult() {},variables:async()=>[],
+      taskEnvironment:()=>({}),applyLastConfigureResult() {},variables:async(_,s)=>state.variables?.(s) ?? [],
       describe:async (_,s)=>({app:s.app,readiness:{configure:[],build:[]},canBuild:true,
         plan:{executable:'cmake',configure:[],build:[]}})
     },
@@ -95,6 +95,53 @@ function setup(t) {
   state.resolve();
   return state;
 }
+
+test('build file inspection overlaps compiler discovery and publishes one coherent result',async t=>{
+  const host=setup(t);
+  await host.send('ready');
+  await host.send('goBuild');
+  const [panel]=host.panels;
+  const pending=new Map();
+  for (const name of ['files','compiler','variables'])
+    host[name]=s=>new Promise(finish=>pending.set(name,{s,finish}));
+  const load=panel.send({action:'ready'});
+  for(let i=0;i<15 && pending.size<3;i++) await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(pending.size,3);
+  assert.equal(new Set([...pending.values()].map(job=>job.s)).size,1);
+  pending.get('variables').finish(['defs']);
+  pending.get('files').finish([uri('/app/src.c')]);
+  for (let i=0;i<60 && !panel.messages.at(-1)?.targetProgress;i++)
+    await new Promise(resolve=>setTimeout(resolve,15));
+  assert.equal(panel.messages.at(-1).targetProgress,'compiler');
+  assert.ok(!panel.messages.some(m=>m.page==='build'));
+  pending.get('compiler').finish(['llvm']);
+  await load;
+  const built=panel.messages.filter(m=>m.page==='build');
+  assert.equal(built.length,1);
+  assert.deepEqual(built[0].files,['/app/src.c']);
+  assert.deepEqual(built[0].compilerChoices,['llvm']);
+  assert.deepEqual(built[0].buildVariables,['defs']);
+});
+
+test('late build discovery after switching pages cannot overwrite the visible page',async t=>{
+  const host=setup(t);
+  await host.send('ready');
+  await host.send('goBuild');
+  const [panel]=host.panels;
+  let release;
+  host.files=()=>new Promise(resolve=>{release=resolve;});
+  host.compiler=()=>['clang'];
+  const load=panel.send({action:'ready'});
+  for(let i=0;i<15 && !release;i++) await new Promise(resolve=>setImmediate(resolve));
+  await host.send('goWorkspace');
+  const result=panel.messages.at(-1);
+  assert.equal(result.page,'workspace');
+  assert.equal(result.compilerChoices,undefined);
+  release([]);
+  await load;
+  assert.equal(panel.messages.at(-1),result);
+  assert.deepEqual(host.selections,['watch']);
+});
 
 for (const [action,page] of [['goWorkspace','workspace'],['goModules','modules']]) {
   test(page+' refreshes coalesce and hidden tabs do not repeat environment or board discovery',async t=>{

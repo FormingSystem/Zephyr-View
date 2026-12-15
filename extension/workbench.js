@@ -202,16 +202,37 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     }
   }
 
+  // The build inputs are settled. File existence, optional runner metadata
+  // and compiler discovery all read the same target independently. Publish
+  // just one snapshot so the form never mixes different target revisions.
+  async function readBuildPage(s,current,progress) {
+    s.flashLoaded=flashScope===studio_scope(s);
+    let findingCompiler=Boolean(s.folder && vscode.workspace.isTrusted);
+    async function compilers() {
+      if (!findingCompiler) return;
+      try { return await environmentConfig.compiler_choices(context,s); }
+      finally { findingCompiler=false; }
+    }
+    const contents=Promise.all([
+      buildFiles(s),
+      s.flashLoaded ? flash.describe(s) : undefined,
+      s.folder ? setup.variables(context,s,method(s)) : undefined
+    ]).then(rows=>{
+      if (findingCompiler && current()) progress('compiler');
+      return rows;
+    });
+    const [rows,choices]=await Promise.all([contents,compilers()]);
+    [s.files,s.flash,s.buildVariables]=rows;
+    return choices;
+  }
+
   async function refreshVisible(version,current,progress) {
     const s = await prepare_target(['build','configuration'].includes(page),current,progress);
     if (!s || !current()) return;
     progress('contents');
-    s.files = page==='build' ? await buildFiles(s) : [];
-    if (!current()) return;
-    s.flashLoaded = page==='build' && flashScope===studio_scope(s);
-    if (s.flashLoaded) s.flash=await flash.describe(s);
-    if (!current()) return;
-    if(page==='build' && s.folder)s.buildVariables=await setup.variables(context,s,method(s));
+    s.files=[];
+    s.flashLoaded=false;
+    const compilerChoices=page==='build' ? await readBuildPage(s,current,progress) : undefined;
     if (!current()) return;
     if(page==='configuration'&&s.folder)s.inputs=await studio.inputs(s,[...openedInputs(s).values()]);
     if (!current()) return;
@@ -233,10 +254,6 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if (!current()) return;
     const show_toolchain = page === 'workspace' || page === 'build';
     const variables = show_toolchain ? environmentRows(s,s.folder ? setup.taskEnvironment(context,s) : s.environment) : [];
-    if (page === 'build' && s.folder && vscode.workspace.isTrusted) progress('compiler');
-    const compilerChoices = page === 'build' && s.folder && vscode.workspace.isTrusted
-      ? await environmentConfig.compiler_choices(context,s) : undefined;
-    if (!current()) return;
     snapshot = s;
     services.showSelection(editor,s,method(s));
     s.compilerChoices = compilerChoices;
