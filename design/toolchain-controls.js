@@ -13,6 +13,7 @@ function compiler_reason(model) {
     architecture: tr('当前板的架构尚未确认。配置工程后可读取实际编译器。', 'The board architecture is unconfirmed. Configure the target to see its actual compiler.'),
     sdk: tr('未发现适用于该目标的 SDK 编译器。请核对所选 SDK 和已安装的架构组件。', 'No matching SDK compiler was found. Check the SDK and its installed architecture components.'),
     unavailable: tr('本次未发现匹配的本机编译器。', 'No matching local compiler was found.'),
+    versions: tr('发现多个 SDK 版本。选择编译器并应用，可为当前应用和开发板指定 SDK 目录。','Multiple SDK installations found. Apply a compiler to pin its SDK directory for this application and board.'),
     unsupported: tr('请核对当前 Zephyr 版本支持的 SDK 版本与工具链。', 'Check which SDK versions and toolchains your Zephyr version supports.'),
     trust: tr('信任工作区后可检测本机编译器。', 'Trust the workspace to detect local compilers.')
   };

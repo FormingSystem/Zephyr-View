@@ -536,3 +536,48 @@ test('workspace variant discovery follows checkout rules and verified out-of-tre
   s.checkout=base;
   assert.deepEqual(await variants(),['armclang','cross-compile','host','zephyr']);
 });
+
+test('a shared SDK parent offers independent target pins and honors explicit project roots',async t=>{
+  const {root,sdk,s,context}=await fixture(t);
+  const second=path.join(root,'zephyr-sdk-1.2.0');
+  await put(second,'sdk_version','1.2.0');
+  await put(second,'cmake/Zephyr-sdkConfig.cmake','# package');
+  await put(second,'cmake/zephyr/llvm/target.cmake','if(ARCH STREQUAL "arm")\nset(triple arm-none-eabi)\nendif()');
+  const clang=await put(second,'llvm/bin/clang'+exe,host_image);
+  const options=()=>selection.compiler_choices(context,s);
+  const plan=(args=['-DKEEP=1'])=>selection.compiler_request(context,s,s.setup,args);
+  const initial=await options();
+  const rows=initial.options.filter(item=>item.source==='sdk');
+  assert.equal(rows.length,2);
+  assert.equal(initial.reason,'versions');
+  assert.equal(initial.recommendedId,undefined,'never implicitly choose a directory');
+  const llvm=rows.find(o=>o.sdkRoot===second);
+  assert.equal(llvm.path,clang);
+  assert.match(llvm.label,/zephyr-sdk-1\.2\.0/);
+  assert.equal(await selection.select_compiler(context,s,'sdk:llvm',initial.scope),false);
+  assert.equal(await selection.select_compiler(context,s,llvm.id,initial.scope),true);
+  assert.equal((await options()).options.find(o=>o.selected).path,clang);
+  assert.deepEqual(plan().args,['-DZEPHYR_TOOLCHAIN_VARIANT=zephyr/llvm',
+    '-DZEPHYR_SDK_INSTALL_DIR='+selection.cmake_prefix(second),'-DKEEP=1']);
+  const explicit=['-DZEPHYR_SDK_INSTALL_DIR:PATH='+sdk];
+  assert.deepEqual(plan(explicit).args,explicit,'a later project override wins');
+  s.environment.ZEPHYR_SDK_INSTALL_DIR=sdk;
+  assert.deepEqual(plan().args,['-DKEEP=1']);
+  s.environment.ZEPHYR_SDK_INSTALL_DIR=root;
+  s.setup.board='example//radio';
+  assert.deepEqual(plan().args,['-DKEEP=1']);
+  s.setup.board='example//cpu';
+  s.setup.cacheStatus='current';
+  s.target.generated=true;
+  s.target.cache=new Map([['Zephyr-sdk_DIR',path.join(second,'cmake')],['CMAKE_C_COMPILER',clang],
+    ['ZEPHYR_TOOLCHAIN_VARIANT','zephyr'],['TOOLCHAIN_VARIANT_COMPILER','llvm']]);
+  assert.equal(plan().conflict,false);
+  const configured=await options();
+  assert.equal(configured.options.filter(o=>o.source==='sdk').length,2,'keep alternatives after configure');
+  assert.equal(configured.recommendedId,llvm.id);
+  assert.ok(await selection.select_compiler(context,s,'auto',configured.scope));
+  assert.ok(plan().conflict,'unpinning a version needs a clean configure');
+  assert.deepEqual(plan().args,['-DKEEP=1']);
+  await fs.writeFile(clang,'absent');
+  assert.equal(await selection.select_compiler(context,s,llvm.id,initial.scope),false);
+});

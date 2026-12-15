@@ -6,8 +6,9 @@ const {parseDefinition} = require('./buildVariables');
 const {hasCurrentBuild} = require('./target');
 const {boardCatalogBase} = require('./boardCatalog');
 const {registered_sdk} = require('./sdkRegistry');
-const {board_facts,sdk_directory,sdk_catalog,cross_catalog,cross_prefix,executable} = require('./compiler_catalog');
+const {board_facts,sdk_directories,sdk_catalog,cross_catalog,cross_prefix,executable} = require('./compiler_catalog');
 
+const sdk_key = 'ZEPHYR_SDK_INSTALL_DIR';
 const variant_key = 'ZEPHYR_TOOLCHAIN_VARIANT';
 const prefix_key = 'CROSS_COMPILE';
 const family_key = 'TOOLCHAIN_VARIANT_COMPILER';
@@ -48,7 +49,10 @@ function signature(inputs) {
   }));
 }
 
-function effective_choice(record,inputs) {
+function effective_choice(record,inputs,s,defs) {
+  // A version pin belongs to the parent directory the user selected.
+  // A new root or explicit project definition must take precedence.
+  if (record?.sdkRoot && (defs.has(sdk_key) || record.sdk_hint!==s.environment?.[sdk_key])) return;
   return record?.variant && (record.signature || '[]')===signature(inputs) ? record : undefined;
 }
 
@@ -62,7 +66,7 @@ async function forget_changed_choices(context,s,args) {
     if(!record?.variant)continue;
     const board=record.target || JSON.parse(name.slice('compiler.v1:'.length))[2];
     const {replaced}=project_compiler_inputs(args,board);
-    if(!effective_choice(record,replaced))updates.push(context.workspaceState.update(name,undefined));
+    if(!effective_choice(record,replaced,s,compiler_definitions(args)))updates.push(context.workspaceState.update(name,undefined));
   }
   await Promise.all(updates);
 }
@@ -94,8 +98,8 @@ function matches_selection(cache, choice, environment={}) {
 function compiler_request(context,s,target,args) {
   const record=context.workspaceState.get(key(s,target));
   const {retained,replaced}=project_compiler_inputs(args,record?.target || target.board);
-  const choice=effective_choice(record,replaced);
   const defs=compiler_definitions(args);
+  const choice=effective_choice(record,replaced,s,defs);
   const explicit=replaced[0]?.slice(2);
   const cache=s.target.cache;
   const cached=target.cacheStatus==='current' && s.target.generated && cache.get(compiler_key);
@@ -116,6 +120,7 @@ function compiler_request(context,s,target,args) {
     return {args,conflict:Boolean(conflict)};
   }
   const additions=['-D'+variant_key+'='+record.variant];
+  if(record.sdkRoot)additions.push('-D'+sdk_key+'='+cmake_prefix(record.sdkRoot));
   if(record.prefix)additions.push('-D'+prefix_key+'='+cmake_prefix(record.prefix));
   const stale_files=record.previous_files && same_file(s.build.fsPath,record.previous_files.build) &&
     record.previous_files.inputs.some(([name,value])=>cache.get(name)===value);
@@ -165,6 +170,32 @@ function recommendation(options, variant, configured, env_prefix) {
   }
 }
 
+// Match every compatible package under an explicit parent, but never pick
+// an installation by filesystem order. Bound reads across large SDK stores.
+async function installed_compilers(s,env,base,defs,cache,facts,saved) {
+  const hint=defs.get(sdk_key) || env[sdk_key] || cache?.get(sdk_key);
+  const parent=Boolean(env[sdk_key] && !defs.has(sdk_key));
+  let roots=await sdk_directories(hint && path.resolve(s.setup.app,hint),cache?.get('Zephyr-sdk_DIR'),parent);
+  if (!roots.length && !hint) roots=await sdk_directories(await registered_sdk(base,s.tools?.cmake,env),undefined,false);
+  const multiple=roots.length>1 || Boolean(saved?.sdkRoot);
+  const options=[],triplets=new Set();
+  let incompatible=0;
+  for(let start=0;start<roots.length;start+=3) {
+    const batch=roots.slice(start,start+3);
+    const results=await Promise.all(batch.map(root=>sdk_catalog(root,base,facts)));
+    for(const [i,result] of results.entries()) {
+      if(result.reason==='unsupported')incompatible++;
+      if(result.triplet)triplets.add(result.triplet);
+      const sdkRoot=batch[i];
+      for(const row of result.options) {
+        options.push(multiple?{...row,sdkRoot,id:row.id+'@'+sdkRoot,label:path.basename(sdkRoot)+' · '+row.label}:row);
+      }
+    }
+  }
+  const reason=!roots.length?'sdk':incompatible===roots.length?'unsupported':multiple?'versions':undefined;
+  return {roots,options,multiple,reason,triplet:triplets.size===1?[...triplets][0]:undefined};
+}
+
 async function compiler_choices(context,s) {
   if(!s?.folder || !s.setup?.app || !s.build)return {mode:'other',reason:'selectBoard',options:[]};
   const env=s.environment || process.env;
@@ -174,8 +205,8 @@ async function compiler_choices(context,s) {
   const target=facts.target || record?.target || s.setup.board;
   const args=manual_args(s.setup.argsText);
   const {replaced}=project_compiler_inputs(args,target);
-  const saved=effective_choice(record,replaced);
   const defs=compiler_definitions(args);
+  const saved=effective_choice(record,replaced,s,defs);
   const requestedDefinitions=replaced.map(arg=>arg.slice(2)), requested=requestedDefinitions[0];
   const resetting=record?.reset_build && same_file(record.reset_build,s.build.fsPath);
   const variant=saved?.variant || defs.get(variant_key) || default_variant(s,resetting?undefined:cache);
@@ -188,19 +219,20 @@ async function compiler_choices(context,s) {
   if(!vscode.workspace.isTrusted)return {...result,reason:'trust'};
   if(!s.setup.board)return {...result,reason:'selectBoard'};
   const base=await boardCatalogBase(s,env);
-  const hint=defs.get('ZEPHYR_SDK_INSTALL_DIR') || env.ZEPHYR_SDK_INSTALL_DIR || cache?.get('ZEPHYR_SDK_INSTALL_DIR');
-  let sdk=await sdk_directory(hint && path.resolve(s.setup.app,hint),cache?.get('Zephyr-sdk_DIR'));
-  if (!sdk && !hint) sdk=await sdk_directory(await registered_sdk(base,s.tools?.cmake,env));
-  const {options,triplet,reason:sdk_reason}=await sdk_catalog(sdk,base,facts);
+  const {roots,options,triplet,multiple,reason:sdkReason}=await installed_compilers(s,env,base,defs,cache,facts,saved);
   const prefix=saved?.prefix || env[prefix_key] || cache?.get(prefix_key);
-  const external=await cross_catalog(s,env,prefix,sdk,triplet,facts);
+  const external=await cross_catalog(s,env,prefix,roots,triplet,facts);
   const choices=[...options,...external].map(row=>({...row,selected:row.id===saved?.id,
     compatibility:same_file(row.path,result.configured)?'configured':row.compatibility,
-    setting:variant_key+'='+row.variant+(row.prefix?' · '+prefix_key+'='+cmake_prefix(row.prefix):'')}));
-  const reason=requested && !saved?'explicit':!facts.arch?'architecture':result.mode==='sdk' && !sdk?'sdk':
-    result.mode==='sdk' && sdk_reason?sdk_reason:!choices.length?'unavailable':undefined;
+    setting:variant_key+'='+row.variant+(row.sdkRoot?' · '+sdk_key+'='+cmake_prefix(row.sdkRoot):'')+
+      (row.prefix?' · '+prefix_key+'='+cmake_prefix(row.prefix):'')}));
+  const reason=requested && !saved?'explicit':!facts.arch?'architecture':
+    result.mode==='sdk' && sdkReason && (sdkReason!=='versions' || (!saved && options.length))?sdkReason:
+    !choices.length?'unavailable':undefined;
+  const recommend=multiple && result.mode==='sdk' ? options.find(row=>same_file(row.path,result.configured))?.id :
+    recommendation(choices,variant,result.configured,prefix);
   return {...result,reason,architecture:facts.arch,architecture_source:facts.source,triplet,options:choices,
-    recommendedId:requested && !saved?undefined:recommendation(choices,variant,result.configured,prefix)};
+    recommendedId:requested && !saved?undefined:recommend};
 }
 
 function can_save(s, requested_scope, still_current) {
@@ -211,6 +243,7 @@ function can_save(s, requested_scope, still_current) {
 function save_choice(context,s,row,catalog) {
   const inputs=project_compiler_inputs(manual_args(s.setup.argsText),catalog.target).replaced;
   const record={id:row.id,variant:row.variant,prefix:row.prefix,path:row.path,target:catalog.target,signature:signature(inputs)};
+  if(row.sdkRoot)record.sdkRoot=row.sdkRoot;
   if(row.source==='sdk')record.sdk_hint=s.environment.ZEPHYR_SDK_INSTALL_DIR || '';
   if (catalog.configured) {
     const compiler_files=new Set(['CMAKE_TOOLCHAIN_FILE','CMAKE_CXX_COMPILER','CMAKE_ASM_COMPILER']);
@@ -230,7 +263,7 @@ async function select_compiler(context,s,id,requested_scope,still_current) {
     const old=context.workspaceState.get(key(s,s.setup));
     if(!old?.variant)return true;
     const inherited=default_variant(s,undefined);
-    const default_match=old && (old.variant===inherited || (inherited==='zephyr' && old.variant==='zephyr/gnu')) &&
+    const default_match=!old.sdkRoot && (old.variant===inherited || (inherited==='zephyr' && old.variant==='zephyr/gnu')) &&
       (!old.prefix || same_file(old.prefix,s.environment[prefix_key]));
     const reset=old?.variant && !default_match && catalog.configured && matches_selection(s.target.cache,old,s.environment);
     await context.workspaceState.update(key(s,s.setup),reset?{reset_build:s.build.fsPath,previous:old}:undefined);
