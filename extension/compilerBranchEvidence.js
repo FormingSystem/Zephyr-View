@@ -2,10 +2,25 @@
 
 const {execFile}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
-const {existsSync}=require('node:fs');
+const {existsSync,readFileSync,statSync}=require('node:fs');
 const path=require('node:path');
 const {command_args}=require('./sourceHeaderDiscovery');
 const {tokenize_controls}=require('./threadSource');
+
+// Zephyr SDK's Clang config selects the link runtime. Never forward a driver
+// config or assume a file with this name still contains only the link option.
+function link_only_config(compiler,file) {
+  if (!file || !path.isAbsolute(file)) return false;
+  const known=path.resolve(path.dirname(compiler),'../../cmake/zephyr/llvm/clang_compiler_rt.cfg');
+  if (path.relative(known,file)!=='') return false;
+  try {
+    const stat=statSync(file);
+    if (!stat.isFile() || stat.size>4096) return false;
+    const options=readFileSync(file,'utf8').split(/\r?\n/).map(line=>line.trim())
+      .filter(line=>line && !line.startsWith('#'));
+    return options.length===1 && options[0]==='--rtlib=compiler-rt';
+  } catch {return false;}
+}
 
 // Share the build's language and preprocessing flags without replaying its outputs.
 function preprocessing_command(entry) {
@@ -13,21 +28,27 @@ function preprocessing_command(entry) {
   const args=entry.arguments || command_args(entry.command,process.platform==='win32');
   if (!Array.isArray(args) || !args.every(arg=>typeof arg==='string')) return;
   const [compiler,...flags]=args,source=path.resolve(entry.directory,entry.file);
-  if (!compiler || !path.isAbsolute(compiler) ||
-      !/^(?:[\w.+-]+-)?(?:gcc|g\+\+|clang|clang\+\+)(?:-\d+(?:\.\d+)*)?(?:\.exe)?$/i.test(path.basename(compiler))) return;
+  if (!compiler || !path.isAbsolute(compiler)) return;
+  const driver=/^(?:[\w.+-]+-)?(gcc|g\+\+|clang|clang\+\+)(?:-\d+(?:\.\d+)*)?(?:\.exe)?$/i.exec(path.basename(compiler));
+  if (!driver) return;
   const cwd=path.dirname(source),keep=[];
   // GCC searches cwd first for a quoted include from stdin. Run in the
   // actual source directory and rebase command-line paths from the build cwd.
   // In particular a generated header in build/ must not shadow src/board.h.
   const rootPath=value=>path.resolve(entry.directory,value);
   const takesPath=/^(-isystem|-idirafter|-iquote|-imacros|-include|-isysroot|-I)(.*)$/;
-  const cxx=/\+\+(?:-\d+(?:\.\d+)*)?(?:\.exe)?$/i.test(compiler);
+  const clang=/^clang/i.test(driver[1]),cxx=driver[1].endsWith('++');
   const ext=path.extname(source);
   let input=false,language=ext==='.c' && !cxx?'c':/^(?:\.c|\.C|\.cc|\.cxx|\.cpp|\.c\+\+|\.cp)$/.test(ext)?'c++':undefined;
   for (let i=0;i<flags.length;i++) {
     const arg=flags[i];
     if (path.resolve(entry.directory,arg)===source) {input=true;continue;}
     if (['-c','-MD','-MMD','-MP'].includes(arg)) continue;
+    if (clang && /^-f(?:no-)?color-diagnostics$/.test(arg)) continue;
+    if (clang && (arg==='--config' || arg.startsWith('--config='))) {
+      if (!link_only_config(compiler,arg==='--config'?flags[++i]:arg.slice(9))) return;
+      continue;
+    }
     if (['-o','-MF','-MT','-MQ'].includes(arg)) {if (!flags[++i]) return;continue;}
     if (arg==='-x') {language=flags[++i];if (input || !['c','c++'].includes(language)) return;continue;}
     const location=takesPath.exec(arg);
@@ -51,6 +72,7 @@ function preprocessing_command(entry) {
       keep.push(arg);continue;
     }
     if (arg==='-Wold-style-definition' || arg==='-fcheck-new' || /^-[DU].+/.test(arg) ||
+        /^-f(?:no-lto|(?:no-)?omit-frame-pointer|no-builtin-[A-Za-z_]\w*)$/.test(arg) ||
         /^-(?:-target|std|march|mabi|mcpu|mtune|mcmodel|mfpu|mfloat-abi|mtls-dialect)=[\w./:\\=+,-]+$/.test(arg) ||
         /^-m(?:thumb|arm|little-endian|big-endian|32|64|no-[\w-]+|strict-align|general-regs-only)$/.test(arg) ||
         /^-m(?:fp16-format=(?:ieee|alternative|none)|tp=(?:soft|auto|cp15|tpidrurw|tpidruro|tpidrprw))$/.test(arg) ||
