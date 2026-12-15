@@ -218,6 +218,23 @@ function check_class_finder(check,t) {
   check(q('.uml-card .picked').dataset.umlMember==='int slot4999' && view.root.querySelectorAll('[data-uml-member]').length===5,
     'a deep field does not mount the entire project record');
   check(q('.uml-range').textContent==='4996–5000 / 5000','show the exact range for a large record');
+  const go=direction=>q('[data-member-page="'+direction+'"]').click();
+  const first=q('.uml-card');
+  q('[data-more]').click();
+  check(q('.uml-card')===first && q('[data-more]').textContent.includes('4993–5000 / 5000') &&
+    q('[data-member-page=next]').disabled && q('.uml-card .picked').dataset.umlMember==='int slot4999',
+    'expand at a deep selection and stop at the partial last page');
+  go('prev');
+  check(view.root.querySelectorAll('[data-uml-member]').length===12 && q('[data-uml-member]').dataset.umlMember==='int slot4980' &&
+    document.activeElement.dataset.memberPage==='prev','keep page control focus and bound rendered declarations');
+  check(q('.uml-member-pages').scrollWidth<=q('.uml-member-pages').clientWidth+1,'member pagination fits narrow diagrams');
+  show();query('slot12 L14');results()[0].click();
+  check(q('[data-more]').textContent.includes('13–24 / 5000') && q('.uml-card .picked').dataset.memberIndex==='12',
+    'finder synchronizes the open page with a distant field');
+  q('.uml-back').click();check(q('[data-more]').textContent.includes('4981–4992 / 5000'),'restore the browsed page independently');
+  go('next');
+  check(q('.uml-card .picked').dataset.memberIndex==='4999' && events.length===1,'the exact selected field survives browsing without opening source');
+  q('[data-more]').click();check(q('.uml-range').textContent==='4996–5000 / 5000','collapse around the selected field');
   q('.uml-back').click();check(!q('.uml-range') && q('[data-uml-member]').dataset.umlMember==='int slot0','return to compact view');
 
   const uri='file:///src/frame.cpp',editor=document.createElement('textarea');
@@ -230,9 +247,28 @@ function check_class_finder(check,t) {
   check(!view.follow_line(5004,uri) && q('.uml-card')===card && !q('.picked'),'ordinary code clears selection in place');
   check(document.activeElement===editor && events.length===1,'keep editor focus without sending a new line request');
 
+  const many={nodes:[large,nodes[1]],edges:[{from:'a',to:'bus',member:4999,label:'slot4999',line:5001,kind:'association'}]};
+  view.update(many,false,uri,4);
+  const neighbor=q('[data-owner="bus"]'),wire=q('button[data-uml-edge]');
+  q('[data-more]').click();
+  check(q('[data-member-page=prev]').disabled,'first member page has no previous page');
+  wire.click();
+  check(q('.uml-evidence').dataset.memberIndex==='4999' && q('.uml-hit.picked') && q('[data-more]').textContent.includes('4993–5000 / 5000'),
+    'clicking a relationship reveals its declaration even on a later member page');
+  go('prev');go('prev');
+  check(neighbor===q('[data-owner="bus"]') && wire===q('button[data-uml-edge]') && events.length===2,'reuse neighbors and labels during member browsing');
+  q('[data-uml-pivot="bus"]').click();
+  check(q('.uml-evidence').dataset.memberIndex==='4999','show the selected field at the other end of a pivot');
+  q('.uml-back').click();
+  check(q('[data-more]').textContent.includes('4969–4980 / 5000'),'back restores the prior browsed range');
+  editor.focus();
+  check(view.follow_line(2501,uri) && q('.uml-card .picked').dataset.memberIndex==='2499' &&
+    q('[data-more]').textContent.includes('2497–2508 / 5000') && document.activeElement===editor,
+    'source follows an open member page without focusing its controls');
+
   const linked={nodes:[{...nodes[0],members:[...members,{name:'Buffer *next',line:104}]},...nodes.slice(1)],
     edges:[...edges,{from:'a',to:'buffer',kind:'association',member:73,line:105,label:'next'}]};
-  view.update(linked,false,uri,4);
+  view.update(linked,false,uri,5);
   q('.uml-canvas').style.maxHeight='150px';
   const zoom=q('.uml-zoom output').textContent;
   check(!view.follow_line(4901,uri) && !q('.uml-finder'),'fresh revision drops the old file-line index');
@@ -259,7 +295,7 @@ function check_class_finder(check,t) {
   q('.uml-find-bar button').click();
   check(!view.follow_line(99,uri),'offer choices again');
   show();query('');check(results().some(row=>row.dataset.result==='type:a'),'editing the contextual filter searches the whole diagram');
-  view.update(linked,true,uri,4);
+  view.update(linked,true,uri,5);
   check(!view.follow_line(105,uri) && !q('.uml-finder') && q('.uml-find').disabled,'ignore stale declarations');
   editor.remove();view.dispose();view.root.remove();
 }
