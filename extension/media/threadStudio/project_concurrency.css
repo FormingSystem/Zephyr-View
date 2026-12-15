@@ -119,6 +119,17 @@
   border:1px solid var(--diagram-accent);background:color-mix(in srgb,var(--diagram-accent) 12%,var(--diagram-paper));
 }
 .concurrency-route button.concurrency-route-cancel::before {content:"↶";}
+.concurrency-route-branch {
+  display:inline-flex;min-width:0;max-width:100%;font-variant-numeric:tabular-nums;
+  background:var(--diagram-paper);border:1px solid var(--concurrency-border);border-radius:3px;
+}
+.concurrency-route-branch button {justify-content:center;border:0;padding:.25em .4em;}
+.concurrency-route-branch button:disabled {opacity:.5;cursor:default;text-decoration:none;}
+.concurrency-route-branch button:not(.concurrency-route-change) {min-width:1.65em;font-weight:bold;}
+.concurrency-route-branch .concurrency-route-change {
+  border-inline:1px solid var(--concurrency-border);border-radius:0;
+  background:color-mix(in srgb,var(--diagram-accent) 7%,var(--diagram-paper));
+}
 .concurrency-fold-body:not([hidden]) {display:contents;}
 .concurrency-route button.concurrency-fold-toggle {
   border-color:var(--diagram-io);font-size:.92em;font-variant-numeric:tabular-nums;

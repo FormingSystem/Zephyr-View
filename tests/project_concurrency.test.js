@@ -1721,7 +1721,19 @@ test('shared registrations align both access paths and expose the first differen
       old.click();
       check(document.activeElement===move() && move().textContent.includes(old.textContent.split(' / ')[1]),
         'the first split previews the opposite call column, independent of later shared callees');
+      const previous=q('.concurrency-route-prev'),next=q('.concurrency-route-next');
+      next.click();
+      check(previous.getClientRects().length && !move() && note().includes('route') &&
+        q('.concurrency-common-toggle').getAttribute('aria-expanded')==='true',
+        'stepping onto the same column keeps the branch controls available');
+      q('.concurrency-common-toggle').click();
+      previous.click();
+      check(note().includes('route'),'a hidden stepper cannot advance a collapsed path');
+      q('.concurrency-common-toggle').click();
+      previous.click();q('.concurrency-first-split').click();
+      check(note().includes('process') && move(),'a different call column replaces the common prefix');
       q('.concurrency-route-change').click();picks()[1].click();
+      q('.concurrency-common-toggle').click();
       old.click();
       check(!move() && !old.isConnected,'a changed call invalidates the previous pair and both shortcuts');
       check(split().length===2 && note().includes('route') && split().every(el=>el.textContent.includes('L4:')),
@@ -2054,6 +2066,67 @@ test('filter a large direct fork by exact column and align either side without s
     }});
 });
 
+test('step through adjacent call columns in place, preserving the peer and unresolved choices',browser_required,async t=>{
+  const model=view([file('src/notify.c',[
+    'K_SEM_DEFINE(ready,0,1);',
+    'void publish(void) { k_sem_give(&ready); }',
+    'void flush(void) { '+'publish(); '.repeat(12)+'}',
+    'void retry(void) { flush(); flush(); }',
+    'void direct(void) { flush(); }',
+    'void dispatch(void) { '+'direct(); '.repeat(48)+'retry(); }',
+    'K_THREAD_DEFINE(display,1024,dispatch,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,dispatch,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const history=ZephyrProjectDiagram.history(window);
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,row)=>sent.push(row),history});
+      document.body.append(panel.root);panel.update(model);
+      if (innerWidth<700) panel.root.style.width='260px';
+      const q=s=>panel.root.querySelector(s);
+      const side=i=>panel.root.querySelectorAll('.concurrency-compare-side')[i];
+      const control=(kind,i=0)=>side(i).querySelector('.concurrency-route-'+kind);
+      const key=(node,key)=>node.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      const calls=model.functions.find(fn=>fn.name==='dispatch').calls;
+      const column=i=>'L6:'+(calls[i].column+1);
+      q('.concurrency-site').click();q('.concurrency-compare-entries').click();
+      const pin=panel.pinned;
+      control('choice',1).click();control('choice',1).click();
+      control('choice').click();
+      const input=side(0).querySelector('.concurrency-route input');
+      input.value='L3';input.dispatchEvent(new Event('input'));
+      const peer=control('call',1),next=control('next'),change=control('change');
+      check(control('prev').disabled && change.textContent==='1/49' &&
+        next.getAttribute('aria-label').includes(column(1)),'precise neighbor, no wraparound');
+      const count=sent.length;
+      for (let i=1;i<=7;i++) next.click();
+      check(input.isConnected && input.value==='L3' && next===control('next') && control('call').textContent.includes(column(7)) &&
+        sent.length===count+7 && sent.at(-1).id===calls[7].id && sent.at(-1).preserveFocus,
+        'cross a page of calls without replacing the downstream picker or guessing its result');
+      control('choice').click();
+      const last=control('end'),step=control('change'),before=sent.length;
+      const route=panel.data.route;
+      panel.data.route=()=>{throw Error('unexpected path rebuild');};
+      next.click();
+      key(step,'Home');
+      check(control('prev').disabled && control('change').textContent==='1/49' && q('.concurrency-joins').textContent.includes('dispatch'),
+        'return to first call and refresh common-path markers');
+      key(step,'ArrowRight');
+      check(sent.length===before+2 && sent.at(-1).id===calls[1].id && control('end')===last && control('call',1)===peer &&
+        panel.pinned===pin && q('.concurrency-fork').textContent.includes(column(1)),'stale arrow inert, new split follows source column');
+      panel.data.route=route;
+      step.focus();key(step,'End');
+      check(control('choice') && !control('end') && sent.at(-1).id===calls.at(-1).id && control('next').disabled,
+        'changing definition stops at a new unresolved choice');
+      control('choice').click();
+      check(control('end') && side(0).querySelectorAll('.concurrency-route-change').length===3 &&
+        panel.root.scrollWidth<=panel.root.clientWidth+1,'restore the reachable suffix, no horizontal overflow');
+      history.go(-1);history.go(-1);
+      check(control('change').textContent==='2/49' && control('end') && panel.pinned===pin,'history restores exact source decisions');
+    }});
+});
+
 test('retain downstream calls by exact definition when revising an earlier fork or cancelling',browser_required,async t=>{
   const model=view([file('src/notify.c',[
     'K_SEM_DEFINE(frame_ready,0,1);',
@@ -2204,6 +2277,12 @@ test('fold long shared calls in both paths and keep each split and selected colu
         'changing a hidden branch after expansion restores every original control on the unaffected side');
       choose(0,0);
       check(toggles(0).length===1 && visible(middle),'a different repeated call column breaks the second common segment');
+      const next=controls(0,'route-next')[1];
+      next.click();
+      check(toggles(0).length===2 && toggles(0)[1].getAttribute('aria-expanded')==='true' &&
+        visible(next) && visible(middle),'a matching call must not hide the stepper inside the shared segment');
+      controls(0,'route-prev')[1].click();
+      check(toggles(0).length===1 && visible(middle),'step away without rebuilding the shared peer');
       q('.concurrency-compare-entries').click();
       const remaining=all('.concurrency-route-call');
       left[0].click();right[1].click();

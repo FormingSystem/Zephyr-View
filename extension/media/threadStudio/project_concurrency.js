@@ -684,7 +684,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       root.append(heading,line);
       if (entry.api!=='main') append(this.registration(entry));
       append(this.step(fn.name,fn,t('打开函数定义','Open function definition'),'handler'));
-      let fork=0,kept=0;
+      let fork=0,kept=0,depth=0;
       while (fn!==item.fn) {
         const sites=trace.options(fn);
         let site=sites[0];
@@ -693,61 +693,129 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           const index=fork++;
           const editing=edit?.index===index;
           const key=editing?undefined:this.picks[index];
-          site=key && finder.via_site(sites,key);
+          let at=key?finder.via_index(sites,key):-1;
           // A different branch can add or skip earlier decisions. Carry only
           // an exact still-reachable call in the same definition, never its rank.
           if (!edit && previous && index===this.picks.length && previous.has(fn)) {
             const saved=previous.get(fn);
-            if (sites.includes(saved)) {
-              site=saved;
-              this.picks.push(finder.via_key(site));
+            at=sites.indexOf(saved);
+            if (at>=0) {
+              this.picks.push(finder.via_key(saved));
               kept++;
             }
           }
-          if (!site) {
+          if (at<0) {
             const retain=editing?edit.choices:previous;
-            this.pending=new call_choices(this,fn,sites,choice=>this.choose(choice,index,retain),editing?edit:undefined);
+            this.pending=new call_choices(this,fn,sites,choice=>this.choose(choice,index,retain,depth),editing?edit:undefined);
             break;
           }
-          change=button(t('改选','Change')+' · '+sites.length,()=>{
-            if (!root.contains(change) || panel.finder!==finder) return;
-            this.revise(index,site,edit?.choices || this.via,previous);
-          },'concurrency-route-change');
-          change.title=change.textContent+' · '+fn.name+' → '+data.functions.get(site.targets[0]).name+' · '+position(site);
-          change.setAttribute('aria-label',change.title);
+          site=sites[at];
+          change=this.branch(fn,sites,at,index,depth,previous,edit);
         }
         const next=data.functions.get(site.targets[0]);
         if (this.onrender || change) this.via.set(fn,site);
         append(this.step(next.name,site,fn.name+' → '+next.name,'call'),site);
         if (change) line.append(change);
         fn=next;
+        depth++;
       }
       if (kept) heading.append(el('small','concurrency-note',' · '+t('已保留后续选择','Later choices kept')+' '+kept));
       if (!this.pending) append(this.endpoint(item),item.row);
+    }
+
+    branch(fn,sites,at,index,depth,previous,edit) {
+      const {finder,root}=this,{panel}=finder,{t}=panel;
+      const live=()=>panel.finder===finder && root.contains(group) && group.getClientRects().length;
+      const change=button('',()=>{
+        if (live()) this.revise(index,sites[at],edit?.choices || this.via,previous);
+      },'concurrency-route-change');
+      const prev=button('‹',()=>move(at-1),'concurrency-route-prev');
+      const next=button('›',()=>move(at+1),'concurrency-route-next');
+      const group=el('span','concurrency-route-branch',prev,change,next);
+      group.setAttribute('role','group');
+      group.setAttribute('aria-label',t('调用点','Call sites')+' · '+fn.name);
+      group.setAttribute('aria-keyshortcuts','ArrowLeft ArrowRight Home End');
+      const describe=(node,label,site)=>{
+        node.title=site?label+' · '+fn.name+' → '+panel.data.functions.get(site.targets[0]).name+' · '+position(site):label;
+        node.setAttribute('aria-label',node.title);
+        node.disabled=!site;
+      };
+      const update=()=>{
+        change.textContent=(at+1)+'/'+sites.length;
+        describe(change,t('改选','Change')+' · '+change.textContent,sites[at]);
+        describe(prev,t('上一调用点','Previous call site')+' ←',sites[at-1]);
+        describe(next,t('下一调用点','Next call site')+' →',sites[at+1]);
+      };
+      const move=to=>{
+        const row=sites[to];
+        if (!row || !live() || to===at) return;
+        if (edit || row.targets[0]!==sites[at].targets[0])
+          return this.choose(row,index,edit?.choices || this.via,depth,true);
+        // An adjacent call into the same definition changes one source
+        // column. Keep downstream controls, pending filters and the peer.
+        const child=panel.data.functions.get(row.targets[0]);
+        const node=this.step(child.name,row,fn.name+' → '+child.name,'call');
+        group.previousElementSibling.replaceWith(node);
+        this.picks=this.picks.slice();
+        this.picks[index]=finder.via_key(row);
+        this.via.set(fn,row);
+        at=to;
+        update();
+        if (this.onrender) {
+          // A new step list invalidates only the shared call comparison.
+          this.steps=this.steps.slice();
+          this.steps[depth]={row,node,caller:fn};
+          this.onrender();
+        }
+        finder.origin.reveal(row,node);
+        this.followBranch(group);
+        if (!this.preview) this.remember();
+      };
+      group.onkeydown=event=>{
+        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const to={ArrowLeft:at-1,ArrowRight:at+1,Home:0,End:sites.length-1}[event.key];
+        if (to===undefined) return;
+        event.preventDefault();event.stopPropagation();
+        move(to);
+      };
+      update();
+      return group;
+    }
+
+    // Stepping onto the other side's exact column can merge both paths.
+    // Keep the controls in sight so the next click can step past it.
+    followBranch(group) {
+      const folded=group.closest('.concurrency-fold-body[hidden]');
+      if (folded) folded.previousElementSibling.click();
+      else if (!group.getClientRects().length)
+        group.closest('.concurrency-folded')?.querySelector('.concurrency-common-toggle')?.click();
+      if (!group.contains(document.activeElement) || document.activeElement.disabled)
+        this.focusBranch(group.querySelector('.concurrency-route-change'));
+    }
+
+    focusBranch(node) {
+      (node.closest('.concurrency-fold-body[hidden]')?.previousElementSibling ||
+        (node.getClientRects().length?node:this.root.querySelector('.concurrency-split')))?.focus();
     }
 
     revise(index,site,choices,previous) {
       const edit={index,site,choices,cancel:()=>{
         if (this.finder.panel.finder!==this.finder || this.pending?.edit!==edit) return;
         this.render(previous);
-        const restored=this.root.querySelectorAll('.concurrency-route-change')[index];
-        (restored?.closest('.concurrency-fold-body[hidden]')?.previousElementSibling ||
-          (restored?.getClientRects().length?restored:this.root.querySelector('.concurrency-split')))?.focus();
+        this.focusBranch(this.root.querySelectorAll('.concurrency-route-change')[index]);
       }};
       this.render(previous,edit);
       (this.pending.search || this.pending.list.querySelector('[aria-current]'))?.focus();
     }
 
-    choose(site,index,previous) {
-      const depth=this.root.querySelectorAll('.concurrency-route-call').length;
+    choose(site,index,previous,depth,stepping=false) {
       const focused=this.root.contains(document.activeElement);
       this.picks=[...this.picks.slice(0,index),this.finder.via_key(site)];
       this.render(previous);
       const selected=this.root.querySelectorAll('.concurrency-route-call')[depth];
       this.finder.origin.reveal(site,selected);
-      if (focused) (this.pending?.search || this.pending?.list.firstElementChild ||
-        selected.closest('.concurrency-fold-body[hidden]')?.previousElementSibling ||
-        (selected.getClientRects().length?selected:this.root.querySelector('.concurrency-split')))?.focus();
+      if (stepping && !this.pending) this.followBranch(selected.nextElementSibling);
+      else if (focused) this.focusBranch(this.pending?.search || this.pending?.list.firstElementChild || selected);
       if (!this.preview) this.remember();
     }
   }
@@ -1285,7 +1353,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         other.title=label+' · '+there.caller.name+' → '+there.row.name+' · '+there.row.path+' · '+position(there.row);
         other.setAttribute('aria-label',other.title);
         const change=here.node.nextElementSibling;
-        const anchor=change?.classList.contains('concurrency-route-change')?change:here.node;
+        const anchor=change?.classList.contains('concurrency-route-branch')?change:here.node;
         anchor.after(context);
         other.focus({preventScroll:true});
         here.node.scrollIntoView({block:'center'});
@@ -2361,8 +2429,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     // Index only the portion of a large fork actually searched. Its index
     // expires with the underlying shortest-path cache, including on rebuild.
-    via_site(sites,key) {
-      if (sites.length<=result_page) return sites.find(site=>this.via_key(site)===key);
+    via_index(sites,key) {
+      if (sites.length<=result_page) return sites.findIndex(site=>this.via_key(site)===key);
       let index=this.viaSites.get(sites);
       if (!index) {
         index={byKey:new Map(),next:0};
@@ -2370,9 +2438,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
       while (!index.byKey.has(key) && index.next<sites.length) {
         const site=sites[index.next++],id=this.via_key(site);
-        if (!index.byKey.has(id)) index.byKey.set(id,site);
+        if (!index.byKey.has(id)) index.byKey.set(id,index.next-1);
       }
-      return index.byKey.get(key);
+      return index.byKey.get(key) ?? -1;
     }
 
     constructor(panel) {
