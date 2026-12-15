@@ -922,3 +922,116 @@ test('self-rescheduling work returns to the schedule site without a recursive st
     check(selected()?.includes('k_work_reschedule') && messages.at(-1).id===handler.calls[0].id,
       'back returns to the original site in the same function');
   }));
+
+test('compare direct and longer paths without moving the flow, then ascend to the exact chosen invocation',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {','  if (dirty) sync_now();','  else save_config();','  return 0;','}'],
+    'sync.c':['void sync_now(void) { commit_config(); }'],
+    'store.c':['void commit_config(void) {','  save_config(); save_config();','}',
+      'void save_config(void) {','  flush();','}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    const fn=name=>model.functions.find(f=>f.name===name);
+    const main=fn('main'),target=fn('save_config'),sync=fn('sync_now'),commit=fn('commit_config');
+    const [first,second]=commit.calls;
+    receive({type:'openProjectStudio',application:'Compare',trusted:true});receive(model);answer();
+    receive({type:'projectLocation',uri:target.uri,line:5,column:3});answer();
+    const path=document.querySelector('.pan-path .pan-call-path'),scene=path.parentNode.querySelector('.pan-scene');
+    const all=selector=>[...path.querySelectorAll(selector)];
+    const click=selector=>{
+      const item=path.querySelector(selector);
+      check(item && !item.disabled,'missing control '+selector);item.click();
+    };
+    const levels=()=>all('.call-level').map(el=>el.dataset.fn).join('/');
+    const short=[main.id,target.id].join('/'),long=[main.id,sync.id,commit.id,target.id].join('/');
+    const start=()=>{click('.call-up');click('.call-origins');};
+    const branches=()=>all('.call-branch').map(el=>el.dataset.site).join('/');
+    const branch=site=>click('.call-branch[data-site="'+site.id+'"]');
+    const events=messages.length,camera=scene.style.transform;
+    start();click('.call-origin');
+    check(levels()===short,'clicking the entry still applies the direct path');
+    start();click('.call-compare');
+    const visible=all('.call-branch');
+    check(branches()===[main.calls[1].id,main.calls[0].id].join('/'),'direct first, one row per call site, not one per suffix');
+    check(visible[0].textContent.includes('Direct') && visible[0].getAttribute('aria-pressed')==='true','current path visible');
+    check(visible[1].textContent.includes('if (dirty)') && visible[1].textContent.includes('Min. 3 calls') &&
+      visible[1].textContent.includes('commit_config') && visible[1].textContent.includes(target.name),
+      'guard and shortest suffix preview are visible');
+    check(path.scrollWidth<=path.clientWidth+1,'path comparison fits within the pane');
+    branch(main.calls[0]);
+    check(branches()===[first.id,second.id].join('/') && path.querySelector('.call-comparison').textContent.includes(sync.name),
+      'forced intermediate step appears in the draft, both positions remain selectable');
+    click('.call-prefix summary');
+    const steps=all('.call-prefix-steps li');
+    check(steps.length===2 && steps[0].textContent.includes('main.c') &&
+      steps[1].textContent.includes('sync.c') && steps[1].textContent.includes('L1:'+(sync.calls[0].column+1)),
+      'expand the draft to inspect the source positions of the forced steps');
+    check(messages.length===events && levels()===short,'expanding the draft never applies it');
+    click('.call-previous');
+    check(branches()===[main.calls[1].id,main.calls[0].id].join('/'),'backtracks to the decision');
+    branch(main.calls[0]);
+    path.querySelector('.call-branch').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(!path.querySelector('.call-list') && levels()===short,'cancel leaves the direct route alone');
+    start();click('.call-compare');branch(main.calls[0]);branch(second);
+    check(levels()===long && !path.querySelector('.call-list'),'apply the selected longer path');
+    check(all('.call-link').at(-1).textContent==='L2:'+(second.column+1),'same-line calls keep column in breadcrumb');
+    check(messages.length===events && scene.style.transform===camera,'comparing never fetches a new chart or moves the editor');
+    dispatchEvent(new KeyboardEvent('keydown',{altKey:true,key:'ArrowLeft'}));
+    check(levels()===short,'one history step undoes the whole comparison');
+    dispatchEvent(new KeyboardEvent('keydown',{altKey:true,key:'ArrowRight'}));
+    check(levels()===long,'forward restores the long route');
+    click('.call-parent');
+    check(messages.at(-1).op==='reveal' && messages.at(-1).id===second.id,'parent opens selected column');
+    answer();click('.call-down');
+    check(path.querySelector('.call-site[aria-pressed=true]')?.dataset.site===String(second.id),'correct selected site in flow');
+  }));
+
+test('comparison pages and filters call sites, keeps a single route as a preview, and drops stale choices',browser_required,t=>{
+  const lines=['int main(void) {','  sink();',...Array.from({length:29},(_,i)=>'  via_'+i+'();'),'  return 0;','}'];
+  const helpers=Array.from({length:29},(_,i)=>'void via_'+i+'(void) { sink();'+(i===28?' sink();':'')+' }');
+  return runStudio(t,application({'main.c':lines,'helpers.c':helpers,
+    'jobs.c':['void worker(void) { via_0(); }','K_THREAD_DEFINE(writer, 512, worker, 0, 0, 0, 3, 0, 0);'],
+    'sink.c':['void sink(void) { publish(); }']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const fn=name=>model.functions.find(f=>f.name===name),target=fn('sink');
+    receive({type:'openProjectStudio',application:'Many',trusted:true});receive(model);
+    receive({type:'projectLocation',uri:target.uri,line:1,column:6});
+    const req=messages.findLast(m=>m.op==='controlFlow');
+    receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const all=selector=>[...path.querySelectorAll(selector)],click=selector=>path.querySelector(selector).click();
+    const compare=name=>click('.call-compare[data-fn="'+fn(name).id+'"]');
+    const begin=()=>{click('.call-up');click('.call-origins');};
+    const events=messages.length;
+    begin();compare('worker');
+    check(path.querySelector('.call-comparison').textContent.includes('worker → via_0 → sink') &&
+      all('.call-level').length===1,'preview a unique route before applying');
+    click('.call-apply');
+    check(all('.call-level').length===3,'adopt the whole unique route');
+    begin();compare('main');
+    check(all('.call-branch').length===24 && path.querySelector('.call-more-results'),'bounded comparison list');
+    const filter=path.querySelector('.call-filter');
+    filter.value='via_28';filter.dispatchEvent(new Event('input'));
+    check(all('.call-branch').length===1 && all('.call-branch')[0].textContent.includes('via_28'),'search beyond first page');
+    click('.call-branch');
+    check(all('.call-branch').length===2,'only the selected suffix is expanded');
+    click('.call-previous');
+    check(path.querySelector('.call-filter').value==='via_28' && all('.call-branch').length===1,'filter survives backtracking');
+    click('.call-branch');click('.call-previous');click('.call-previous');
+    check(all('.call-compare').length===2,'back to both origins');
+    compare('main');
+    const stale=path.querySelector('.call-branch');
+    check(messages.length===events,'no extra graph requests');
+    receive({...model,revision:model.revision+1});
+    const count=messages.length;
+    stale.click();
+    check(messages.length===count && !path.querySelector('.call-comparison'),'refresh invalidates pending choices');
+  });
+});

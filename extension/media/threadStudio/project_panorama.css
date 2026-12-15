@@ -88,6 +88,27 @@
 .call-results strong,.call-question strong,.call-position {font-family:var(--vscode-editor-font-family,monospace);}
 .call-position {color:var(--diagram-text);min-width:6ch;}
 .call-distance {margin-inline-start:auto;color:var(--diagram-muted);}
+.call-origin-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.4em;}
+.call-origin-row+.call-origin-row {border-top:1px solid var(--diagram-border);}
+.pan-call-path .call-compare {border-color:var(--diagram-border);}
+.call-comparison .call-apply {margin-inline-start:auto;}
+.call-prefix {min-width:0;}
+.call-prefix[open] {flex-basis:100%;}
+.call-prefix summary {cursor:pointer;}
+.call-prefix summary:focus-visible {outline:1px solid var(--diagram-accent);}
+.call-prefix-steps {margin:.35em 0 0;padding-inline-start:1.8em;}
+.call-prefix-steps li {padding-block:.22em;}
+.call-prefix-steps small {margin-inline-start:.75em;}
+.call-preview {
+  font-family:var(--vscode-editor-font-family,monospace);
+  color:var(--diagram-text);overflow-wrap:anywhere;
+}
+.call-comparison~.call-results .call-branch {gap:.25em .5em;}
+.call-comparison~.call-results .call-distance {font-variant-numeric:tabular-nums;}
+@container (max-width: 430px) {
+  .call-origin-row {gap:.1em;}
+  .pan-call-path .call-compare {white-space:normal;max-width:10ch;overflow-wrap:anywhere;}
+}
 .call-warning {color:var(--vscode-editorWarning-foreground,var(--diagram-irq));}
 .call-list>.call-warning {display:block;padding:.4em .55em;}
 .call-empty {color:var(--diagram-muted);}

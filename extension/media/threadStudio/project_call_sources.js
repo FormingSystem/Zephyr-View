@@ -1,6 +1,6 @@
 'use strict';
 
-/** Inspect callers or choose a shortest synchronous route. The draft never
+/** Inspect callers or compare synchronous routes. The draft never
  * changes the selected function, chart, editor location or navigation history. */
 globalThis.ZephyrCallSources=(()=>{
   const pageSize=24;
@@ -23,8 +23,8 @@ globalThis.ZephyrCallSources=(()=>{
       this.query='';
     }
 
-    redraw() {
-      this.query='';
+    redraw(query='') {
+      this.query=query;
       this.nav.render();
       this.nav.root.querySelector('.call-list button:enabled')?.focus({preventScroll:true});
     }
@@ -32,6 +32,15 @@ globalThis.ZephyrCallSources=(()=>{
     start() {
       const {index,view,states}=this.nav;
       this.trace=index.origins(view.selected,states);
+      this.redraw();
+    }
+
+    compare(prefix) {
+      const choice=this.trace.compare(prefix);
+      const complete=choice.path.at(-1)?.fn.id===this.nav.view.selected;
+      // Opening the comparison is always a preview, even for a single path.
+      if (complete && this.choices.length && !choice.truncated) return this.apply(choice.path);
+      this.choices.push({...choice,compare:true,complete,query:this.query});
       this.redraw();
     }
 
@@ -43,12 +52,17 @@ globalThis.ZephyrCallSources=(()=>{
         if (groups.length!==1 || groups[0].sites.length!==1) {
           // Store only the prefix at each decision. Backtracking never issues
           // a new control-flow request or commits a partial path.
-          this.choices.push({path,groups});
+          this.choices.push({path,groups,query:this.query});
           this.redraw();
           return;
         }
         path.push({fn:groups[0].fn,via:groups[0].sites[0]});
       }
+      this.apply(path);
+    }
+
+    apply(path) {
+      const {nav}=this;
       nav.view.bookmark();
       nav.reset(path);
       nav.view.bookmark();
@@ -70,7 +84,7 @@ globalThis.ZephyrCallSources=(()=>{
           this.nav.work.sources(list,bar);
           return list;
         }
-        if (this.trace.truncated) list.append(el('small','call-warning',
+        if (this.trace.truncated || this.choices.at(-1)?.truncated) list.append(el('small','call-warning',
           t('已达搜索上限，仅列出部分静态路径。','Search limit reached. Only some static paths are shown.')));
         if (this.choices.length) this.drawChoices(list,bar);
         else this.drawRoots(list,bar);
@@ -111,8 +125,7 @@ globalThis.ZephyrCallSources=(()=>{
     drawRoots(list,bar) {
       const {el}=ThreadStudioUI,{t,trace,nav}=this;
       const n=trace.roots.length;
-      bar.append(el('span','',t(n+' 个入口函数 · 最短调用路径',
-        n+(n===1?' entry function':' entry functions')+' · Shortest paths')));
+      bar.append(el('span','',t(n+' 个入口函数',n+(n===1?' entry function':' entry functions'))));
       if (!n) {
         list.append(el('small','call-empty',t('未追溯到已绑定的入口。只沿直接调用查找，间接调用和异步触发需要单独核对。',
           'No bound entry found. Only direct calls are followed. Check indirect calls and asynchronous triggers separately.')));
@@ -124,51 +137,119 @@ globalThis.ZephyrCallSources=(()=>{
           const item=this.action('',()=>this.continue([{fn}]),'call-origin');
           item.dataset.fn=fn.id;
           item.setAttribute('aria-pressed',String(fn.id===nav.path[0].fn.id));
-          item.title=nav.view.label(fn);
+          item.title=nav.view.label(fn)+' · '+t('沿最短路径追溯','Follow a shortest path');
           const work=nav.index.workFor(fn.id,nav.states).length;
           const caption=work?label+' · '+fn.name:label===fn.name?fn.name:label+' → '+fn.name;
           if (work) item.append(el('span','work-tag',t('工作项','Work item')));
           item.append(el('strong','',caption),el('small','call-file',fn.path));
           this.badge(item,compileState);
-          item.append(el('span','call-distance',distance?t(distance+' 层',distance+(distance===1?' call':' calls')):
+          item.append(el('span','call-distance',distance?t('最短 '+distance+' 层','Shortest · '+distance+(distance===1?' call':' calls')):
             t('当前函数','Current function')));
-          return item;
+          if (!distance) return item;
+          const compare=this.action(t('比较路径','Compare paths'),()=>this.compare([{fn}]),'call-compare');
+          compare.dataset.fn=fn.id;
+          compare.title=t('从此入口逐段比较可达路径','Compare routes from this entry one branch at a time');
+          compare.setAttribute('aria-label',compare.textContent+' · '+caption);
+          return el('div','call-origin-row',item,compare);
         }
       })));
     }
 
     drawChoices(list,bar) {
       const {el}=ThreadStudioUI,{t,nav,trace}=this;
-      const {path,groups}=this.choices.at(-1);
-      const caller=path.at(-1).fn;
+      const choice=this.choices.at(-1);
+      const {path,groups,compare}=choice;
       const back=this.choices.length===1?t('重选入口','Change entry'):t('退回上次选择','Previous choice');
       bar.append(this.action(back,()=>{
-        this.choices.pop();
-        this.redraw();
+        this.redraw(this.choices.pop().query);
       },'call-previous'));
-      const summary=el('div','call-question',el('span','',t('选择调用位置','Choose call site')),
-        el('strong','',caller.name),el('small','call-file',caller.path));
-      summary.title=path.map(row=>row.fn.name).join(' → ');
-      list.append(summary);
-      const alternatives=groups.flatMap(group=>group.sites.map(site=>({group,site}))).sort(byLocation);
+      if (compare) {
+        this.drawComparison(list,choice);
+        if (!groups.length) return;
+      } else {
+        const caller=path.at(-1).fn;
+        const summary=el('div','call-question',el('span','',t('选择调用位置','Choose call site')),
+          el('strong','',caller.name),el('small','call-file',caller.path));
+        summary.title=path.map(row=>row.fn.name).join(' → ');
+        list.append(summary);
+      }
+      const alternatives=groups.flatMap(group=>group.sites.map(site=>({group,site})));
+      alternatives.sort(compare?(a,b)=>a.group.distance-b.group.distance || byLocation(a,b):byLocation);
       this.rows(list,alternatives.map(({group,site})=>{
         const guard=site.guards?.at(-1);
         const branch=guard?.branch==='true'?t('是','Yes'):guard?.branch==='false'?t('否','No'):'';
         const condition=[guard?.label,branch].filter(Boolean).join(' · ');
         return {
-          key:words(group.name,site.path,at(site),condition),
+          key:words(group.name,group.fn.path,site.path,at(site),condition),
           build:()=>{
-            const item=this.action('',()=>this.continue([...path,{fn:group.fn,via:site}]),'call-branch');
+            const item=this.action('',()=>{
+              const next=[...path,{fn:group.fn,via:site}];
+              if (compare) this.compare(next);
+              else this.continue(next);
+            },'call-branch');
             item.dataset.site=site.id;
             item.setAttribute('aria-pressed',String(nav.path.some(row=>row.via===site)));
             item.title=site.path+' · '+at(site)+' → '+nav.view.label(group.fn);
             item.append(el('span','call-position',at(site)),el('strong','',group.name));
+            if (compare) this.preview(item,group);
             if (condition) item.append(el('small','call-file',condition));
             this.badge(item,trace.state(site)==='unknown'?'unknown':group.compileState);
+            if (compare) item.append(el('span','call-distance',group.distance===1?t('直达','Direct'):
+              t('最少 '+group.distance+' 层','Min. '+group.distance+' calls')));
             return item;
           }
         };
       }));
+    }
+
+    drawComparison(list,{path,groups,complete,truncated}) {
+      const {el}=ThreadStudioUI,{t,nav,trace}=this;
+      const count=groups.reduce((n,group)=>n+group.sites.length,0);
+      const summary=el('div','call-question call-comparison');
+      const label=el('strong','',this.compact(path.map(row=>row.fn)));
+      if (path.length>1) {
+        const toggle=el('summary','',label);
+        toggle.title=t('查看已选路径的每个调用位置','Inspect each call site in this path');
+        const steps=el('ol','call-prefix-steps');
+        for (const [i,{fn,via}] of path.entries()) {
+          if (!via) continue;
+          const caller=path[i-1].fn;
+          steps.append(el('li','',el('strong','',caller.name+' → '+fn.name),
+            el('small','call-file',via.path+' · '+at(via))));
+        }
+        summary.append(el('details','call-prefix',toggle,steps));
+      } else if (path.length) summary.append(label);
+      if (path.some(({fn,via})=>trace.state(fn)==='unknown' || via && trace.state(via)==='unknown')) {
+        this.badge(summary,'unknown');
+      }
+      if (complete) {
+        summary.append(el('small','call-file',t('共 '+(path.length-1)+' 层','Calls · '+(path.length-1))));
+        summary.append(this.action(t('采用路径','Use path'),()=>this.apply(path),'call-apply'));
+      } else if (count) {
+        const target=nav.view.by_id.get(nav.view.selected);
+        summary.append(el('small','call-file',t(count+' 处调用可到达 ',count+(count===1?' call site to ':' call sites to '))+target.name));
+      } else if (!truncated) {
+        summary.append(el('small','call-empty',t('没有可继续的路径','No remaining path')));
+      }
+      list.append(summary);
+    }
+
+    compact(route) {
+      const names=route.map(fn=>fn.name);
+      if (names.length>4) names.splice(1,names.length-3,'…');
+      return names.join(' → ');
+    }
+
+    preview(item,group) {
+      if (group.distance===1) return;
+      const route=group.preview();
+      const target=this.nav.view.by_id.get(this.nav.view.selected);
+      const tail=route.slice(1);
+      if (route.at(-1)!==target) {
+        if (route.length+1<group.distance) tail.push({name:'…'});
+        tail.push(target);
+      }
+      item.append(ThreadStudioUI.el('span','call-preview','→ '+this.compact(tail)));
     }
 
     badge(item,state) {

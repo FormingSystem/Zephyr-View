@@ -257,7 +257,9 @@ globalThis.ZephyrCallNavigation=(()=>{
           continue;
         }
         if (via) {
-          const line=el('span','call-link','L'+via.line);
+          // Repeated calls on one line must remain distinguishable after the picker closes.
+          const repeated=this.path[i-1].fn.calls.some(site=>site!==via && site.line===via.line && site.name===via.name);
+          const line=el('span','call-link',repeated?position(via):'L'+via.line);
           line.title=via.path+' · '+position(via);
           this.annotate(line,via);
           trail.append(line);
