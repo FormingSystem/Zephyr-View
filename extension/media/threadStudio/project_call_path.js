@@ -13,42 +13,127 @@ globalThis.ZephyrCallPath=(()=>{
     return 'unresolved';
   }
 
+  function sourceOrder(a,b) {
+    return a.sites[0].line-b.sites[0].line || a.sites[0].column-b.sites[0].column;
+  }
+
+  function routeGroup(child,rows,status,state) {
+    const sites=[];
+    let active=false;
+    for (const site of rows) {
+      const value=state(site);
+      if (value!=='inactive') sites.push(site);
+      if (value==='active') active=true;
+    }
+    if (!sites.length) return;
+    const confirmed=active && status==='active' && child.compileState==='active';
+    return {fn:child.fn,name:child.fn.name,sites,compileState:confirmed?'active':'unknown'};
+  }
+
   // Walk once from the destination. Only links one level closer to it belong
   // to a shortest route. All alternatives at the same level settle together.
-  function shortestRoutes(target,up,state) {
+  function shortestRoutes(target,up,state,blocked,budget={sites:maxSites}) {
     const nodes=new Map();
     const targetState=state(target);
     if (targetState==='inactive') return {nodes,truncated:false};
     nodes.set(target.id,{fn:target,distance:0,compileState:targetState,groups:[]});
-    let inspected=0,truncated=false;
+    let truncated=false;
     // Map iteration visits newly appended nodes in breadth-first order.
     search: for (const child of nodes.values()) {
       const distance=child.distance+1;
       for (const caller of up(child.fn.id)) {
         const {fn}=caller;
-        inspected+=caller.sites.length;
-        if (inspected>maxSites) {truncated=true;break search;}
+        budget.sites-=caller.sites.length;
+        if (budget.sites<0) {truncated=true;break search;}
+        if (blocked?.has(fn.id)) continue;
         const known=nodes.get(fn.id);
         if (known && known.distance!==distance) continue;
         const status=state(fn);
         if (status==='inactive') continue;
-        const sites=[];
-        let active=false;
-        for (const site of caller.sites) {
-          const value=state(site);
-          if (value!=='inactive') sites.push(site);
-          if (value==='active') active=true;
-        }
-        if (!sites.length) continue;
+        const group=routeGroup(child,caller.sites,status,state);
+        if (!group) continue;
         if (distance>maxDepth || (!known && nodes.size>=maxFunctions)) {truncated=true;break search;}
         const parent=known || {fn,distance,compileState:'unknown',groups:[]};
         if (!known) nodes.set(fn.id,parent);
-        const confirmed=active && status==='active' && child.compileState==='active';
-        if (confirmed) parent.compileState='active';
-        parent.groups.push({fn:child.fn,name:child.fn.name,sites,compileState:confirmed?'active':'unknown'});
+        if (group.compileState==='active') parent.compileState='active';
+        parent.groups.push(group);
+        // Only comparison previews need the unambiguous part of the suffix.
+        if (blocked) parent.next=!known && group.sites.length===1?{fn:child.fn,next:child.next}:undefined;
       }
     }
     return {nodes,truncated};
+  }
+
+  // Keep only the local chain alive if a view saves this choice for later.
+  function preview({fn,next},truncated) {
+    return ()=>{
+      const result=[fn];
+      if (!truncated) for (let row=next;row;row=row.next) result.push(row.fn);
+      return result;
+    };
+  }
+
+  // Compare only the next choice. Removing the selected prefix in one reverse
+  // search rules out suffixes which lead back through the caller or its parents.
+  function compareRoutes(prefix,{target,nodes,truncated,up,down,state,contains}) {
+    const result={path:[],groups:[],truncated};
+    const root=prefix?.[0]?.fn;
+    if (!Array.isArray(prefix) || !root || !contains(root.id,root.id) || prefix[0].via) return result;
+    if (prefix.length>maxDepth+1) return {...result,truncated:true};
+    const visited=new Set(),budget={sites:maxSites};
+    let caller;
+    for (const row of prefix) {
+      const {fn,via}=row || {};
+      if (!fn || nodes.get(fn.id)?.fn!==fn || state(fn)==='inactive' ||
+        visited.has(fn.id) || caller===target) return result;
+      if (caller && (!via || state(via)==='inactive' ||
+        !up(fn.id).some(group=>group.fn===caller && group.sites.includes(via)))) return result;
+      visited.add(fn.id);
+      caller=fn;
+    }
+
+    const path=prefix.slice();
+    let inspected=0;
+    while (caller!==target) {
+      let candidates=[];
+      const status=state(caller);
+      for (const group of down(caller.id)) {
+        inspected+=group.sites.length;
+        if (inspected>maxSites) return {...result,path,truncated:true};
+        if (!group.fn || visited.has(group.fn.id) || !nodes.has(group.fn.id)) continue;
+        const edge=routeGroup(nodes.get(group.fn.id),group.sites,status,state);
+        if (edge) candidates.push(edge);
+      }
+      if (!candidates.length) return result.truncated?{...result,path}:result;
+      if (path.length>maxDepth) return {...result,path,truncated:true};
+
+      // A single possible successor needs no new search. For a choice the
+      // shortest route may change, so recalculate all suffixes together.
+      if (result.truncated || candidates.length>1 || candidates[0].sites.length>1) {
+        const search=shortestRoutes(target,up,state,visited,budget);
+        nodes=search.nodes;
+        const groups=[];
+        if (search.truncated) result.truncated=true;
+        for (const edge of candidates) {
+          const child=nodes.get(edge.fn.id);
+          if (!child) continue;
+          if (path.length+child.distance>maxDepth) {result.truncated=true;continue;}
+          const group=routeGroup(child,edge.sites,status,state);
+          groups.push({...group,distance:child.distance+1,preview:preview(child,search.truncated)});
+        }
+        if (!groups.length && !result.truncated) return result;
+        if (result.truncated || groups.length!==1 || groups[0].sites.length!==1) {
+          groups.sort((a,b)=>a.distance-b.distance || sourceOrder(a,b));
+          return {path,groups,truncated:result.truncated};
+        }
+        candidates=groups;
+      }
+      const next=candidates[0];
+      caller=next.fn;
+      path.push({fn:caller,via:next.sites[0]});
+      visited.add(caller.id);
+    }
+    return {...result,path};
   }
 
   // An origin can share a suffix with other origins. Expand only the selected
@@ -177,7 +262,7 @@ globalThis.ZephyrCallPath=(()=>{
       const found=[];
       for (const {fn,distance,compileState,groups} of nodes.values()) {
         // Reverse discovery order need not match source order in the caller.
-        if (groups.length>1) groups.sort((a,b)=>a.sites[0].line-b.sites[0].line || a.sites[0].column-b.sites[0].column);
+        if (groups.length>1) groups.sort(sourceOrder);
         if (!bindings.has(fn.id)) continue;
         const labels=new Set();
         let confirmed=false;
@@ -189,7 +274,9 @@ globalThis.ZephyrCallPath=(()=>{
         }
         if (labels.size) found.push({fn,label:[...labels].join(' · '),distance,compileState:confirmed?compileState:'unknown'});
       }
-      return {roots:found,truncated,state,...routePicker(nodes,found)};
+      const picker=routePicker(nodes,found);
+      const compare=prefix=>compareRoutes(prefix,{target:byId.get(id),nodes,truncated,up,down,state,contains:picker.contains});
+      return {roots:found,truncated,state,compare,...picker};
     }
 
     // A caller alone is insufficient when it calls the same function at two lines.

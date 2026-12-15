@@ -197,6 +197,99 @@ test('origins keep each bound entry once and offer only its shortest branches in
   assert.deepEqual(self.options(main.id,main.id),[]);
 });
 
+test('comparison auto-follows a unique prefix, keeping longer alternatives and distinct source sites',()=>{
+  const model=build_project_flow([file('compare.c',[
+    'int main(void) { run(); return 0; }',
+    'void run(void) { detour(); right(); sink(); left(); sink(); }',
+    'void left(void) { sink(); }',
+    'void right(void) { sink(); }',
+    'void detour(void) { branch(); }',
+    'void branch(void) { left(); right(); }',
+    'void sink(void) {}'
+  ])]);
+  const [main,run,left,right,detour,branch,sink]=model.functions;
+  const trace=ZephyrCallPath.index(model).origins(sink.id);
+  const prefix=Object.freeze([{fn:main}]);
+  const {path,groups,truncated}=trace.compare(prefix);
+  assert.equal(truncated,false);
+  assert.deepEqual(path,[{fn:main},{fn:run,via:main.calls[0]}]);
+  assert.equal(prefix.length,1);
+  assert.deepEqual(groups.map(row=>[row.name,row.distance]),[
+    ['sink',1],['right',2],['left',2],['detour',4]
+  ]);
+  assert.deepEqual(groups[0].sites,[run.calls[2],run.calls[4]]);
+  assert.notEqual(groups[0].sites[0].column,groups[0].sites[1].column);
+  assert.deepEqual(groups[0].preview(),[sink]);
+  assert.deepEqual(groups[1].preview(),[right,sink]);
+  assert.deepEqual(groups[3].preview(),[detour,branch]);
+  const longer=trace.compare([...path,{fn:detour,via:run.calls[0]}]);
+  assert.deepEqual(names(longer.path),['main','run','detour','branch']);
+  assert.deepEqual(names(longer.groups),['left','right']);
+  const complete=trace.compare([...longer.path,{fn:left,via:branch.calls[0]}]);
+  assert.deepEqual(complete.path.at(-1),{fn:sink,via:left.calls[0]});
+  assert.deepEqual(complete.groups,[]);
+  assert.deepEqual(names(trace.options(main.id,run.id)),['sink']);
+  assert.equal(trace.contains(main.id,detour.id),false);
+});
+
+test('comparison recomputes suffix distances without the prefix and never follows a cyclic dead end',()=>{
+  const model=build_project_flow([file('revisit.c',[
+    'int main(void) { run(); sink(); return 0; }',
+    'void run(void) { main(); run(); dead(); via(); sink(); }',
+    'void dead(void) { run(); }',
+    'void via(void) { main(); a(); }',
+    'void a(void) { b(); }',
+    'void b(void) { sink(); }',
+    'void sink(void) {}'
+  ])]);
+  const [main,run,dead,via,a,b,sink]=model.functions;
+  const trace=ZephyrCallPath.index(model).origins(sink.id);
+  const prefix=[{fn:main},{fn:run,via:main.calls[0]}];
+  const result=trace.compare(prefix);
+  assert.deepEqual(result.groups.map(row=>[row.name,row.distance]),[['sink',1],['via',4]]);
+  assert.deepEqual(result.groups[1].preview(),[via,a,b,sink]);
+  assert.deepEqual(names(trace.compare([...prefix,{fn:via,via:run.calls[3]}]).path),
+    ['main','run','via','a','b','sink']);
+  for (const invalid of [[],[{fn:run}], [...prefix,{fn:main,via:run.calls[0]}],
+    [...prefix,{fn:dead,via:run.calls[2]}], [...prefix,{fn:via,via:run.calls[2]}],
+    [...prefix,{fn:via,via:{...run.calls[3]}}]]) {
+    assert.deepEqual(trace.compare(invalid),{path:[],groups:[],truncated:false});
+  }
+});
+
+test('comparison keeps conditional evidence, stops at repeated calls and excludes unavailable code',()=>{
+  const model=build_project_flow([
+    file('conditional.c',[
+      'int main(void) { a(); b(); removed(); subscribe(); omitted(); return 0; }',
+      'void a(void) { sink(); sink(); sink(); }',
+      'void b(void) { sink(); }',
+      'void removed(void) { sink(); }',
+      'void sink(void) {}'
+    ]),
+    file('omitted.c',['void omitted(void) { sink(); }'],false)
+  ]);
+  const [main,a,b,removed,sink]=model.functions;
+  main.calls[3].callbackTargets=[sink.id];
+  const states=new Map([[removed,'inactive'],[a.calls[0],'inactive'],[a.calls[1],'unknown'],
+    [a.calls[2],'unknown'],[main.calls[1],'active']]);
+  const idx=ZephyrCallPath.index(model),trace=idx.origins(sink.id,states);
+  const result=trace.compare([{fn:main}]);
+  assert.deepEqual(result.groups.map(row=>[row.name,row.compileState]),[['a','unknown'],['b','active']]);
+  assert.deepEqual(result.groups[0].preview(),[a]);
+  assert.deepEqual(result.groups[1].preview(),[b,sink]);
+  const prefix=[{fn:main},{fn:a,via:main.calls[0]}];
+  const next=trace.compare(prefix);
+  assert.deepEqual(next.path,prefix);
+  assert.deepEqual(next.groups[0].sites,[a.calls[1],a.calls[2]]);
+  assert.deepEqual(trace.compare([...prefix,{fn:sink,via:a.calls[0]}]).path,[]);
+  assert.equal(trace.compare([...prefix,{fn:sink,via:a.calls[2]}]).path.at(-1).via,a.calls[2]);
+  states.set(a.calls[1],'inactive');
+  states.set(main.calls[1],'inactive');
+  const unique=idx.origins(sink.id,states).compare([{fn:main}]);
+  assert.deepEqual(unique.path,[...prefix,{fn:sink,via:a.calls[2]}]);
+  assert.deepEqual(unique.groups,[]);
+});
+
 test('fresh compile evidence filters sites before measuring distance and preserves undecided routes',()=>{
   const model=build_project_flow([file('build.c',[
     'int main(void) { sink(); sink(); fallback(); return 0; }',
@@ -280,6 +373,46 @@ test('a cyclic diamond graph is traversed by levels and repeated route choices r
     assert.deepEqual(result.options(0,81),[]);
   }
   assert.equal(checks,initial);
+  const comparison=result.compare([{fn:functions[0]}]);
+  assert.equal(comparison.truncated,false);
+  assert.deepEqual(comparison.groups.map(group=>group.distance),[41,41]);
+  const beforePreview=checks;
+  assert.ok(checks<initial*3,'a split should only require one extra reverse traversal');
+  for (const group of comparison.groups) assert.deepEqual(group.preview(),[group.fn]);
+  assert.equal(checks,beforePreview);
+});
+
+test('comparison bounds combined path depth, never auto-selects partial results and scans chains once',()=>{
+  const call=id=>({name:'f'+id,direction:'call',targets:[id]});
+  const functions=Array.from({length:65},(_,id)=>({id,name:'f'+id,calls:id?[call(id-1)]:[]}));
+  const entries=[{name:'worker',targets:[64]}];
+  const start=[{fn:functions[64]}];
+  let checks=0;
+  const trace=ZephyrCallPath.index({functions,entries}).origins(0,{get(){checks++;}});
+  checks=0;
+  const straight=trace.compare(start);
+  assert.equal(straight.truncated,false);
+  assert.equal(straight.path.length,65);
+  assert.equal(straight.path.at(-1).fn,functions[0]);
+  assert.ok(checks<4*64,'linear suffixes must not trigger one traversal per call');
+
+  const detour={id:65,name:'longer',calls:[call(63)]};
+  functions[64].calls.push(call(65));
+  const deep=ZephyrCallPath.index({functions:[...functions,detour],entries}).origins(0);
+  assert.equal(deep.truncated,false);
+  const limited=deep.compare(start);
+  assert.equal(limited.truncated,true);
+  assert.deepEqual(limited.path,start);
+  assert.deepEqual(limited.groups.map(row=>row.distance),[64]);
+  assert.equal(limited.groups[0].preview().length,64);
+
+  const [sink,caller]=functions;
+  const overflow={id:66,name:'huge',calls:Array(32768).fill(call(0))};
+  const partial=ZephyrCallPath.index({functions:[sink,caller,overflow],entries:[{name:'worker',targets:[1]}]}).origins(0);
+  const first=partial.compare([{fn:caller}]);
+  assert.equal(first.truncated,true);
+  assert.deepEqual(first.path,[{fn:caller}]);
+  assert.deepEqual(first.groups.map(row=>row.distance),[1]);
 });
 
 test('origin search reports depth, vertex and call-site cutoffs without manufacturing a partial group',()=>{
@@ -312,6 +445,10 @@ test('work registrations are handler entries while independent submitters retain
   const index=ZephyrCallPath.index(model);
   assert.deepEqual(names(index.path(write.id)),['save_work_fn','write_back']);
   assert.deepEqual(names(index.origins(write.id).roots),['save_work_fn']);
+  const trace=index.origins(write.id);
+  assert.deepEqual(trace.compare([{fn:main}]).path,[]);
+  assert.deepEqual(trace.compare([{fn:isr}]).path,[]);
+  assert.deepEqual(names(trace.compare([{fn:handler}]).path),['save_work_fn','write_back']);
   assert.deepEqual(index.up(handler.id),[]);
   assert.deepEqual(index.down(isr.id),[]);
   assert.equal(index.entry(isr.id),'IRQ 0');
