@@ -6,6 +6,7 @@ const {Worker} = require('node:worker_threads');
 const {randomBytes} = require('node:crypto');
 const {isZephyrSource,sameCheckout} = require('./checkout');
 const {ManualConfiguration,configurationSource,settingName} = require('./manualConfiguration');
+const {guideImage,openManualLink} = require('./manualMarkdownLinks');
 
 // File associations can make generated .config files open in C/C++ mode.
 // A configuration selection must never pass its value to the C text search.
@@ -122,7 +123,7 @@ function markup(api,media,webview,chinese) {
   const nonce = randomBytes(16).toString('hex');
   return '<!doctype html><html lang="'+(chinese?'zh-CN':'en')+'"><head><meta charset="utf-8">'+
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src '+webview.cspSource+
-    '; script-src \'nonce-'+nonce+'\'"><link rel="stylesheet" href="'+asset('manualSearch.css')+'"></head>'+
+    '; img-src '+webview.cspSource+'; script-src \'nonce-'+nonce+'\'"><link rel="stylesheet" href="'+asset('manualSearch.css')+'"></head>'+
     '<body><main></main><script nonce="'+nonce+'" src="'+asset('manualSearch.js')+'"></script></body></html>';
 }
 
@@ -134,6 +135,14 @@ function createManual(api,context,target) {
   const configuration = new ManualConfiguration(api,refreshSetting);
   let request = {query:'',kind:'all',page:0,sequence:0};
   const post = message => panel?.webview.postMessage(message);
+  // The worker owns link targets. The webview receives only their indices and
+  // displayable guide images, with null placeholders to preserve numbering.
+  function displayItem(item) {
+    if (!item.markdown) return item;
+    const {tokens,images}=item.markdown;
+    return {...item,markdown:{tokens,images:images.map(src=>
+      guideImage(api,panel.webview,context.extensionUri,item,src) ?? null)}};
+  }
   function refreshSetting() {
     if (!ready || !worker || (!settingName(request.query) && !section)) return;
     section = setting = undefined;
@@ -192,7 +201,7 @@ function createManual(api,context,target) {
         if (sequence!==request.sequence || !items.has(item.id)) return;
         if (section?.item.id===item.id) section=undefined;
         items.set(item.id,item);
-        post({...data,session});
+        post({...data,item:displayItem(item),session});
         return;
       }
       publishPage(active,data).catch(fail);
@@ -221,7 +230,27 @@ function createManual(api,context,target) {
     section = undefined;
     setting = row && {sequence:data.sequence,row};
     items = new Map(data.items.map(item=>[item.id,item]));
-    post({...data,...request,type:'results',session,setting:row});
+    post({...data,...request,items:data.items.map(displayItem),type:'results',session,setting:row});
+  }
+
+  async function openResource(message) {
+    const {id,index,at,sequence}=message;
+    const item=items.get(id),pending=pendingRefresh;
+    const current=()=>pending===pendingRefresh && message.session===session && sequence===request.sequence &&
+      items.get(id)===item && at===(item.point?.at ?? 0);
+    if (!item?.markdown || !current()) return;
+    await pending;
+    if (!current()) return;
+    const image=message.type==='manualImage';
+    const urls=image ? item.markdown.images : item.markdown.links;
+    const href=Number.isSafeInteger(index) && index>=0 ? urls[index] : undefined;
+    const allowed=href && (!image || guideImage(api,panel.webview,context.extensionUri,item,href));
+    if (allowed && await openManualLink(api,context.extensionUri,root,item,href,current)) return;
+    if (!current()) return;
+    const restricted=item.kind!=='guide' && !api.workspace.isTrusted;
+    return api.window.showWarningMessage(restricted
+      ? t('此链接只能在受信任的工作区中打开。','This link requires a trusted workspace.')
+      : t('无法打开此手册链接。目标不存在或不受支持。','Cannot open this manual link. The target is missing or unsupported.'));
   }
 
   async function compareSettings(item) {
@@ -252,6 +281,7 @@ function createManual(api,context,target) {
       return refresh(true);
     }
     if (!ready || !message) return;
+    if (message.type==='manualLink' || message.type==='manualImage') return openResource(message);
     if (message.type === 'reload') return refresh(true);
     if (message.type === 'search' && typeof message.query === 'string' &&
         ['all','api','doc','guide','example','error','type','isr','dependency','backlink'].includes(message.kind)) {
@@ -369,8 +399,9 @@ function createManual(api,context,target) {
     }
     fromDiagram = fromStudio;
     const media = api.Uri.joinPath(context.extensionUri,'media');
+    const guideMedia = api.Uri.joinPath(context.extensionUri,'guides','media');
     panel = api.window.createWebviewPanel('zephyrWorkbench.manual',t('Zephyr 手册','Zephyr manual'),
-      fromStudio ? beside : api.ViewColumn.Active,{enableScripts:true,localResourceRoots:[media],retainContextWhenHidden:true});
+      fromStudio ? beside : api.ViewColumn.Active,{enableScripts:true,localResourceRoots:[media,guideMedia],retainContextWhenHidden:true});
     const update = () => refresh().catch(fail);
     const listeners = [
       panel.webview.onDidReceiveMessage(message=>receive(message).catch(error=>{

@@ -630,6 +630,110 @@
     } else revealPoint();
   }
 
+  function exampleCard(item,example,index,refs) {
+    const group=el('div','manual-example');
+    const head=el('div','example-tools');
+    const copy=button(t('复制示例','Copy example'),()=>{
+      if (!current?.items.includes(item)) return;
+      host.postMessage({type:'copyExample',id:item.id,index,at:item.point?.at ?? 0,
+        session,sequence:current.sequence});
+    });
+    copy.dataset.index=index;
+    copy.disabled=current.loading;
+    copy.setAttribute('aria-live','polite');
+    head.append(el('small','',example.language || t('示例','Example')),copy);
+    const code=el('pre','');
+    renderPassage(code,item,example.code,example.active,refs,true);
+    group.append(head,code);
+    return group;
+  }
+
+  function manualAction(item,type,index,label) {
+    const control=button(label,()=>{
+      if (current?.items.includes(item)) host.postMessage({type,index,id:item.id,
+        session,sequence:current.sequence,at:item.point?.at ?? 0});
+    });
+    control.disabled=current.loading;
+    return control;
+  }
+
+  function manualImage(item,token,inLink) {
+    const src=item.markdown.images[token.index];
+    const alt=token.alt || t('插图','Illustration');
+    if (!src) return el('span','md-alt',alt);
+    const image=el('img','');
+    image.alt=alt;
+    image.loading='lazy';
+    image.decoding='async';
+    image.src=src;
+    if (inLink) return image;
+    const view=manualAction(item,'manualImage',token.index);
+    view.className='md-image';
+    view.title=t('打开大图','Open full-size image')+' · '+alt;
+    view.append(image);
+    return view;
+  }
+
+  function labelColumns(table) {
+    const labels=[...table.querySelectorAll('thead th')].map(cell=>cell.textContent);
+    for (const row of table.querySelectorAll('tbody tr')) {
+      for (const cell of row.cells) cell.dataset.label=labels[cell.cellIndex] || '';
+    }
+  }
+
+  function renderMarkdown(box,item) {
+    const body=el('div','manual-markdown');
+    const refs=new Set(item.references), noRefs=new Set();
+    const examples=new Map(item.examples?.map((sample,i)=>[sample.start,i]));
+    let parent=body, inLink=false;
+    for (const token of item.markdown.tokens) {
+      const {tag,nesting,index}=token;
+      if (nesting<0) {
+        if (tag==='a') inLink=false;
+        if (tag==='table') labelColumns(parent);
+        parent=parent.parentElement;
+      } else if (nesting>0) {
+        const node=tag==='a' ? manualAction(item,'manualLink',index) : el(tag,'');
+        if (tag==='a') {
+          node.className='md-link';
+          inLink=true;
+        }
+        if (token.start!==undefined) node.start=token.start;
+        if (token.align) node.dataset.align=token.align;
+        parent.append(node);
+        parent=node;
+      } else if (tag==='img') parent.append(manualImage(item,token,inLink));
+      else if (tag==='br' || tag==='hr') parent.append(el(tag,''));
+      else if (tag==='pre') {
+        const at=examples.get(token.start);
+        if (at===undefined) parent.append(el('pre','',token.text));
+        else parent.append(exampleCard(item,item.examples[at],at,refs));
+      } else {
+        const node=tag==='code' ? el('code','') : parent;
+        const offset=item.point?.offset-token.offset;
+        const active=offset+item.match.length<=token.text.length ? offset : undefined;
+        renderPassage(node,item,token.text,active,inLink ? noRefs : refs,true);
+        if (node!==parent) parent.append(node);
+      }
+    }
+    // The search runs on source, including image paths, link destinations,
+    // markup and escaped text which have no visible rendered equivalent.
+    const heading=body.firstElementChild;
+    if (item.point && !body.querySelector('.current-hit')) {
+      const at=item.point.offset;
+      const start=Math.max(0,at-65,item.preview.lastIndexOf('\n',at-1)+1);
+      const raw=item.preview.slice(start,at+item.match.length+65).split('\n')[0];
+      const context=el('div','md-source-hit');
+      renderPassage(context,item,raw,at-start,noRefs,true);
+      body.prepend(context);
+    }
+    if (heading?.matches('h1,h2,h3,h4,h5,h6')) {
+      heading.className='preview-title';
+      box.querySelector('.preview-title').replaceWith(heading);
+    }
+    box.append(body);
+  }
+
   function renderExamples(box,item) {
     const refs=new Set(item.references);
     let start=0;
@@ -647,20 +751,7 @@
     };
     for (const [index,example] of (item.examples || []).entries()) {
       paragraph(example.start);
-      const group=el('div','manual-example');
-      const head=el('div','example-tools');
-      const copy=button(t('复制示例','Copy example'),()=>{
-        if (!current?.items.includes(item)) return;
-        host.postMessage({type:'copyExample',id:item.id,index,at:item.point?.at ?? 0,
-          session,sequence:current.sequence});
-      });
-      copy.disabled=current.loading;
-      copy.setAttribute('aria-live','polite');
-      head.append(el('small','',example.language || t('示例','Example')),copy);
-      const code=el('pre','');
-      renderPassage(code,item,example.code,example.active,refs,true);
-      group.append(head,code);
-      box.append(group);
+      box.append(exampleCard(item,example,index,refs));
       start=example.end;
     }
     paragraph(item.preview.length);
@@ -670,7 +761,7 @@
     if (!current || data.session!==session || data.sequence!==current.sequence) return;
     const item=current.items.find(row=>row.id===data.id);
     if (!item || identity(item)!==selected || data.at!==(item.point?.at ?? 0)) return;
-    const copy=document.querySelectorAll('.example-tools button')[data.index];
+    const copy=[...document.querySelectorAll('.example-tools button')].find(node=>Number(node.dataset.index)===data.index);
     if (!copy) return;
     copy.textContent=data.ok ? t('已复制','Copied') : t('复制失败，重试','Copy failed, retry');
     clearTimeout(copy.resetTimer);
@@ -773,6 +864,7 @@
     if (item.settings?.length) box.append(sectionControl(item,previous));
     const formatted=item.kind==='api' && apiPreview(item);
     if (formatted) box.append(formatted);
+    else if (item.markdown) renderMarkdown(box,item);
     else renderExamples(box,item);
     return box;
   }

@@ -729,8 +729,11 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
   await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n\n.. code-block:: c\n\n    lock(a);\n');
   await write('doc/releases/old.rst','k_mutex_lock');
+  await write('doc/kernel/links.md','# Resources\n\nzvdoclink [first](https://example.org/one) ![remote](https://example.org/image.png)\n\n'+
+    'An ordinary paragraph.\n\n'.repeat(180)+'zvdoclink [second](https://example.org/two) ![local](other.png)\n');
   await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(struct k_mutex *lock);\n/** @retval -EPERM Wrong owner. */ int unlock(void);\n/** @} */\n/** @isr_ok\n * @kconfig_dep{CONFIG_FAST,CONFIG_OTHER}\n * @see k_mutex_lock()\n */ int other(void);');
   const opened=[], queue=[], listeners={}, copied=[];
+  const resources=[],warnings=[];
   const event=key=>cb=>{listeners[key]=cb;return {dispose(){delete listeners[key];}};};
   const panel={
     webview:{asWebviewUri:String,cspSource:'file:',onDidReceiveMessage:event('receive'),postMessage:data=>queue.push(data)},
@@ -738,8 +741,11 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   };
   const api={
     workspace:{isTrusted:true,onDidChangeWorkspaceFolders:event('workspace'),onDidSaveTextDocument:event('save')},
-    Uri:{file:String,joinPath:(base,...parts)=>path.join(base.fsPath || base,...parts)},ViewColumn:{Beside:2,Active:1},env:{language:'en',clipboard:{writeText:value=>copied.push(value)}},
-    window:{createWebviewPanel:(type,title,column)=>{panel.viewColumn=column;return panel;},showTextDocument:(file,options)=>opened.push({file,options})},
+    Uri:{file:String,parse:String,joinPath:(base,...parts)=>path.join(base.fsPath || base,...parts)},ViewColumn:{Beside:2,Active:1},
+    env:{language:'en',clipboard:{writeText:value=>copied.push(value)},openExternal:url=>{resources.push(url);return true;}},
+    commands:{executeCommand:(name,uri)=>resources.push({name,uri})},
+    window:{createWebviewPanel:(type,title,column,options)=>{panel.viewColumn=column;panel.options=options;return panel;},
+      showTextDocument:(file,options)=>opened.push({file,options}),showWarningMessage:message=>warnings.push(message)},
     Range:class {constructor(start,end){this.start=start;this.end=end;}},
     Position:class {constructor(line,character){this.line=line;this.character=character;}}
   };
@@ -1005,7 +1011,32 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await listeners.receive({...code,type:'open',file:'other.md'});
   assert.ok(opened.at(-1).file.endsWith('locks.rst'));
   assert.equal(opened.at(-1).options.selection.start.character,4);
+  await listeners.receive({type:'search',query:'zvdoclink',kind:'doc',page:0});
+  const links=await results(), entry=links.items[0];
+  const resourceLink={type:'manualLink',session:links.session,sequence:links.sequence,id:entry.id,index:0,at:0,
+    href:'https://example.org/forged'};
+  assert.deepEqual(entry.markdown.images,[null]);
+  assert.equal(entry.markdown.links,undefined);
+  await listeners.receive(resourceLink);
+  await listeners.receive({...resourceLink,type:'manualImage'});
+  assert.deepEqual(resources,['https://example.org/one']);
+  assert.match(warnings.pop(),/cannot open/i);
+  await listeners.receive({...resourceLink,type:'occurrence',at:1});
+  for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  const secondLink=queue.shift().item;
+  assert.equal(secondLink.point.at,1);
+  assert.deepEqual(secondLink.markdown.images,[null]);
+  assert.equal(secondLink.markdown.links,undefined);
+  await listeners.receive(resourceLink);
+  await listeners.receive({...resourceLink,at:1,sequence:links.sequence-1});
+  await listeners.receive({...resourceLink,at:1,session:links.session-1});
+  assert.equal(warnings.length,0,'stale resource requests have no side effects');
+  await listeners.receive({...resourceLink,at:1});
+  assert.deepEqual(resources,['https://example.org/one','https://example.org/two']);
   api.workspace.isTrusted=false;
+  await listeners.receive({...resourceLink,at:1});
+  assert.match(warnings.pop(),/trusted workspace/);
+  assert.equal(resources.length,2);
   await listeners.change();
   const local=await results();
   assert.equal(local.counts.doc,0);
@@ -1013,11 +1044,26 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   const guide=await results();
   assert.ok(guide.counts.guide>0);
   assert.equal(guide.counts.api,0);
+  assert.match(panel.webview.html,/img-src file:;/);
+  const extension=path.resolve(__dirname,'../extension');
+  assert.deepEqual(panel.options.localResourceRoots,[path.join(extension,'media'),path.join(extension,'guides/media')]);
+  await listeners.receive({type:'search',kind:'guide',query:'',within:'GETTING_STARTED.en.md',page:0});
+  const welcome=await results(),firstGuide=welcome.items[0];
+  const imageUri=firstGuide.markdown.images[0];
+  assert.equal(path.dirname(imageUri),path.join(extension,'guides/media'));
+  const guideAction={session:welcome.session,sequence:welcome.sequence,id:firstGuide.id,index:0,at:0};
+  await listeners.receive({...guideAction,type:'manualImage',src:'../wrong.png'});
+  assert.deepEqual(resources.at(-1),{name:'vscode.open',uri:imageUri});
+  await listeners.receive({...guideAction,type:'manualLink'});
+  assert.deepEqual(resources.at(-1),{name:'markdown.showPreview',uri:path.join(extension,'GETTING_STARTED.md')});
+  await listeners.receive({...guideAction,type:'manualImage',index:99});
+  assert.match(warnings.pop(),/cannot open/i);
+  assert.equal(resources.length,4);
   manual.dispose();
   assert.equal(listeners.change,undefined);
 });
 
-function exercise() {
+function exercise(markdown) {
   const check=(ok,msg)=>{if (!ok) throw Error(msg);};
   const send=data=>dispatchEvent(new MessageEvent('message',{data}));
   try {
@@ -1395,6 +1441,26 @@ function exercise() {
     check(document.querySelector('.declaration')?.textContent===signature,'back to original API');
     send({type:'index',session:5,root:'/other'});
     check(!document.querySelector('.preview') && document.querySelector('.bar button').hidden,'switch clears stale preview');
+    send({type:'query',kind:'guide',query:'CONFIG_LED',page:0});
+    send({...data,kind:'guide',query:'CONFIG_LED',session:5,sequence:37,items:[markdown.first],
+      counts:{all:1,guide:1,api:0,doc:0}});
+    if (!wide) document.querySelector('summary').click();
+    const body=document.querySelector('.manual-markdown');
+    check(body?.querySelector('blockquote strong')?.textContent==='Warning','blockquote emphasis');
+    check(body.querySelector('ol')?.start===3 && body.querySelector('ul em'),'ordered and nested lists');
+    check(body.querySelector('td')?.dataset.label==='Task','label columns on small screens');
+    check(body.querySelector('td code .current-hit')?.textContent==='CONFIG_LED','locate in inline code');
+    check(!body.querySelector('img,script,iframe') && body.querySelector('.md-alt')?.textContent==='preview',
+      'literal HTML and blocked remote images');
+    check(body.querySelector('pre')?.textContent==='if (a < b) print(&a);','code remains literal');
+    check(document.documentElement.scrollWidth<=innerWidth && body.scrollWidth<=body.clientWidth,'Markdown table fits');
+    body.querySelector('.md-link').click();
+    check(messages.at(-1).type==='manualLink' && messages.at(-1).index===0 && !messages.at(-1).href,'link by id');
+    body.querySelector('.example-tools button').click();
+    check(messages.at(-1).type==='copyExample' && messages.at(-1).index===0,'copy complete fence');
+    send({type:'occurrence',item:markdown.second,session:5,sequence:37});
+    check(document.querySelector('.md-source-hit .current-hit')?.textContent==='CONFIG_LED','hidden path lookup');
+    check(document.querySelectorAll('.preview .current-hit').length===1,'one active source match');
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
 }
@@ -1409,7 +1475,17 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
       {cspSource:'file:',asWebviewUri:file=>pathToFileURL(file).href},true);
     const nonce=html.match(/script nonce="([^"]+)"/)[1];
     const before='<script nonce="'+nonce+'">const messages=[];const acquireVsCodeApi=()=>({postMessage:m=>messages.push(m)});</script>';
-    const after='<script nonce="'+nonce+'">('+exercise.toString()+')();</script>';
+    const index=new ManualIndex();
+    index.add('guide','guide.md',[
+      '# Demo','','> **Warning**','','3. Start','   - *Step*','','| Task | Value |','| --- | --- |',
+      '| [Open](help.md) | \x60CONFIG_LED\x60 |','','![preview](https://example.org/CONFIG_LED.png)',
+      '<img src="invalid">','','~~~c','if (a < b) print(&a);','~~~'
+    ].join('\n'));
+    const first=index.search({kind:'guide',query:'CONFIG_LED'}).items[0];
+    const second=index.occurrence(first,1);
+    const display=item=>({...item,markdown:{tokens:item.markdown.tokens,images:[null]}});
+    const markdown=JSON.stringify({first:display(first),second:display(second)}).replaceAll('<','\\u003c');
+    const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));
     for (const width of [360,860]) {
       const {stdout}=await promisify(execFile)(chrome,['--headless','--disable-gpu','--no-first-run',

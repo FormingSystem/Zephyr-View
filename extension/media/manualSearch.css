@@ -182,3 +182,94 @@ footer {justify-content:center;margin-block:1em;}
   nav button,.bar button {padding-inline:.35em;}
 }
 @media (max-height:450px) {header {position:static;}}
+
+/* Markdown shares the manual's navigation and code cards, and follows the
+   reader column width even when the webview itself is wide. */
+.manual-markdown {
+  container-type:inline-size;
+  margin:.5em .4em 1.4em;
+  line-height:1.65;
+  overflow-wrap:anywhere;
+}
+.preview-tools :is(h1,h2,h3,h4,h5,h6).preview-title {
+  display:block;
+  margin:0;
+  font-size:1.12em;
+  line-height:1.4;
+}
+.manual-markdown p {margin:.7em 0;}
+.manual-markdown :is(ul,ol) {padding-inline-start:1.65em;margin:.5em 0;}
+.manual-markdown li+li {margin-top:.34em;}
+.manual-markdown li::marker {color:var(--vscode-descriptionForeground,GrayText);}
+.manual-markdown blockquote {
+  margin:.85em 0;
+  padding:.12em 1em;
+  border-inline-start:3px solid var(--vscode-textBlockQuote-border,var(--rule));
+  background:var(--vscode-textBlockQuote-background,rgba(128,128,128,.08));
+}
+.manual-markdown hr {border:none;border-top:1px solid var(--rule);margin:1em 0;}
+.manual-markdown code,.md-source-hit {
+  font: .96em/1.55 var(--vscode-editor-font-family,monospace);
+  background:var(--vscode-textCodeBlock-background,rgba(128,128,128,.12));
+  border-radius:3px;
+  padding:.1em .28em;
+}
+.manual-markdown code {color:var(--vscode-textPreformat-foreground,inherit);white-space:pre-wrap;}
+.md-source-hit {padding:.5em .7em;margin-bottom:.7em;}
+.md-link,.md-image {
+  max-width:100%;
+  padding:0;
+  text-align:start;
+  overflow-wrap:anywhere;
+  border:0;
+}
+.md-link {display:inline;text-decoration:underline;text-underline-offset:.18em;}
+.md-link:hover {color:var(--vscode-textLink-activeForeground,LinkText);}
+.md-image {display:block;cursor:zoom-in;}
+.manual-markdown img {
+  display:block;
+  max-width:100%;
+  height:auto;
+  border:1px solid var(--rule);
+  border-radius:4px;
+}
+.md-alt {color:var(--vscode-descriptionForeground,GrayText);font-style:italic;}
+.manual-markdown table {
+  width:100%;
+  table-layout:fixed;
+  margin:1em 0;
+  border-collapse:collapse;
+  line-height:1.55;
+}
+.manual-markdown :is(th,td) {
+  text-align:start;
+  vertical-align:top;
+  padding:.55em .72em;
+  border:1px solid var(--rule);
+}
+.manual-markdown th {background:var(--vscode-editorWidget-background,rgba(128,128,128,.12));}
+.manual-markdown [data-align="center"] {text-align:center;}
+.manual-markdown [data-align="right"] {text-align:right;}
+.manual-markdown tbody tr:hover {background:var(--vscode-list-hoverBackground,rgba(128,128,128,.06));}
+@container (max-width:32em) {
+  .manual-markdown :is(table,tbody,tr,td) {display:block;}
+  .manual-markdown thead:not(:has(.current-hit,button)) {
+    position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
+  }
+  .manual-markdown tbody tr {
+    padding:.35em .72em;
+    border:1px solid var(--rule);
+    margin-bottom:.72em;
+    border-radius:4px;
+  }
+  .manual-markdown tbody td {border:none;text-align:start;padding:.35em 0;}
+  .manual-markdown tbody td:first-child {font-weight:600;}
+  .manual-markdown tbody td:first-child:not(:only-child) {border-bottom:1px solid var(--rule);}
+  .manual-markdown td::before {
+    display:block;
+    content:attr(data-label);
+    color:var(--vscode-descriptionForeground,GrayText);
+    font-size:.92em;
+    font-weight:600;
+  }
+}
