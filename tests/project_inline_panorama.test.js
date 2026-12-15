@@ -212,7 +212,7 @@ function exercise({model,graphs}) {
 
 function runStudio(t,input,exercise) {
   return exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
     'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram','flowRouteColors'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
@@ -778,4 +778,147 @@ test('a heavily repeated call pages its locations and follows the editor outside
     const filter=path.querySelector('.call-filter');
     filter.value='L66:3';filter.dispatchEvent(new Event('input'));
     check(sites().length===1 && sites()[0].dataset.site===String(last.id),'filter selects exact location');
+  }));
+
+test('work submission and handler jumps cross an async boundary and return to the exact reading point',browser_required,t=>
+  runStudio(t,application({
+    'main.c':[
+      'static void save_work_fn(struct k_work *item) { commit_config(); }',
+      'static K_WORK_DEFINE(save_work,save_work_fn);',
+      'void key_isr(void) { k_work_submit(&save_work); k_work_submit(&save_work); }',
+      'int main(void) { IRQ_CONNECT(18,1,key_isr,0,0); k_work_submit(&save_work); return 0; }'
+    ],
+    'storage.c':['void commit_config(void) { save_config(); }','void save_config(void) {','  persist();','}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const request=messages.findLast(m=>m.op==='controlFlow');
+      receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    };
+    const fn=name=>model.functions.find(row=>row.name===name);
+    const target=fn('save_config'),isr=fn('key_isr'),handler=fn('save_work_fn');
+    receive({type:'openProjectStudio',application:'Work',trusted:true});receive(model);answer();
+    receive({type:'projectLocation',uri:target.uri,line:3,column:3});answer();
+    const path=document.querySelector('.pan-path .pan-call-path'),page=path.parentNode;
+    const all=selector=>[...path.querySelectorAll(selector)];
+    const click=selector=>{
+      const item=path.querySelector(selector);
+      check(item && !item.disabled,'missing control '+selector);item.click();
+    };
+    const levels=()=>all('.call-level').map(el=>el.dataset.fn).join('/');
+    const expected=[handler.id,fn('commit_config').id,target.id].join('/');
+    const scene=page.querySelector('.pan-scene');
+    page.querySelector('.pan-viewport').dispatchEvent(new WheelEvent('wheel',{deltaY:70,cancelable:true}));
+    const camera=scene.style.transform;
+    click('.call-up');click('.call-origins');
+    check(all('.call-origin').length===1 && all('.call-origin')[0].textContent.includes('save_work_fn'),
+      'only the work handler starts the synchronous path');
+    click('.call-origin');
+    check(levels()===expected,'handler path selected');
+    click('.call-up');click('.call-async');
+    const sites=all('.work-submit'),second=isr.calls[1];
+    check(sites.length===3 && sites[0].textContent.includes('IRQ 18') && sites[2].textContent.includes('main'),
+      'from the target function, both submitters are visible');
+    check(sites[1].textContent.includes('L3:'+(second.column+1)),'same-line submissions distinguished by columns');
+    click('.work-registration');
+    check(messages.at(-1).op==='reveal' && messages.at(-1).id===model.workItems[0].registrationId,'opens registration');
+    sites[1].click();
+    check(levels()===String(isr.id) && messages.at(-1).id===second.id,'submission opens without a fake caller');
+    answer();
+    click('.work-return');
+    check(levels()===expected && scene.style.transform===camera,'return to same call chain, pan and zoom');
+    check(page.querySelector('.flow-step[aria-pressed=true]')?.textContent.includes('persist') &&
+      messages.at(-1).op==='flowLocation' && messages.at(-1).id===target.id,'original statement restored');
+    click('.call-up');click('.call-async');click('.work-submit');click('.call-down');
+    const buttons=all('.work-handler');
+    check(buttons.length===2 && buttons[0].getAttribute('aria-pressed')==='true','active site highlighted');
+    buttons[1].click();
+    check(levels()===String(handler.id) && messages.at(-1).id===handler.id,'independent handler flow');
+    answer();
+    click('.work-return');
+    check(levels()===String(isr.id) && messages.at(-1).id===second.id,'back to the second submission');
+    click('.call-down');
+    check(all('.work-handler')[1].getAttribute('aria-pressed')==='true','specific submission retained');
+    click('.call-down');
+    const action=[...page.querySelectorAll('.pan-selection button')].find(b=>b.textContent.startsWith('Open handler'));
+    check(action?.textContent.includes('save_work_fn'),'submission inspector links directly to the handler');
+    action.click();
+    check(levels()===String(handler.id),'inspector uses the same async navigation');
+    const stale=path.querySelector('.work-return');
+    receive({...model,revision:model.revision+1,workItems:[]});
+    const count=messages.length;
+    stale.click();
+    check(!path.querySelector('.work-return') && messages.length===count,'refresh invalidates async return handles');
+  }));
+
+test('deferred work distinguishes dynamic registration, queue submission and unsubmitted objects',browser_required,t=>
+  runStudio(t,application({'work.c':[
+    'static void write_back(struct k_work *work) {}',
+    'static K_WORK_DEFINE(unused,write_back);',
+    'static struct k_work_delayable pending;',
+    'void configure(void) { k_work_init_delayable(&pending,write_back); }',
+    'int main(void) {',
+    ...Array.from({length:28},(_,i)=>'  k_work_schedule_for_queue(&queue,&pending,'+i+');'),
+    '  return 0;',
+    '}'
+  ]}),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    const [handler,configure,main]=model.functions;
+    receive({type:'openProjectStudio',application:'Delayed work',trusted:true});receive(model);answer();
+    receive({type:'projectLocation',uri:handler.uri,line:1,column:12});answer();
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const click=selector=>path.querySelector(selector).click();
+    click('.call-up');click('.call-async');
+    const regs=path.querySelectorAll('.work-registration');
+    check(regs.length===2 && regs[0].textContent.includes('No confirmed submission') &&
+      regs[1].textContent.includes('configure'),'same handler retains each distinct registration');
+    regs[1].click();
+    check(messages.at(-1).id===configure.calls[0].id,'dynamic registration opens init');
+    answer();click('.work-return');
+    click('.call-up');click('.call-async');
+    check(path.querySelectorAll('.work-submit').length<28,'first page only');
+    const filter=path.querySelector('.call-filter');
+    filter.value='L33:3';filter.dispatchEvent(new Event('input'));
+    const last=path.querySelector('.work-submit');
+    check(last?.textContent.includes('pending') && last.textContent.includes('k_work_schedule_for_queue'),
+      'filter reaches the actual work object on the last page');
+    last.click();answer();
+    check(messages.at(-1).id===main.calls.at(-1).id,'jump to last scheduling site');
+    click('.call-down');
+    check(path.querySelector('.work-handler[aria-pressed=true]')?.textContent.includes('L33:3'),
+      'the active submission is visible even outside the first page');
+    check(path.scrollWidth<=path.clientWidth+1,'work list fits in narrow workbench');
+  }));
+
+test('self-rescheduling work returns to the schedule site without a recursive stack frame',browser_required,t=>
+  runStudio(t,application({'retry.c':[
+    'static K_WORK_DELAYABLE_DEFINE(retry_job,retry);',
+    'static void retry(struct k_work *item) {',
+    '  k_work_reschedule(&retry_job,100);',
+    '}',
+    'int main(void) { return 0; }'
+  ]}),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    const [handler]=model.functions;
+    receive({type:'openProjectStudio',application:'Retry',trusted:true});receive(model);answer();
+    receive({type:'projectLocation',uri:handler.uri,line:3,column:3});answer();
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const click=selector=>path.querySelector(selector).click();
+    const selected=()=>path.parentNode.querySelector('.flow-step[aria-pressed=true]')?.textContent;
+    click('.call-down');click('.work-handler');
+    check(path.querySelectorAll('.call-level').length===1 && selected()?.includes('retry('),'handler entry selected');
+    click('.work-return');
+    check(selected()?.includes('k_work_reschedule') && messages.at(-1).id===handler.calls[0].id,
+      'back returns to the original site in the same function');
   }));

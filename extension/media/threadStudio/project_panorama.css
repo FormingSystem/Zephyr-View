@@ -100,6 +100,15 @@
 .pan-call-path [data-compile-state=inactive] {opacity:.5;text-decoration:line-through;}
 .pan-call-path [data-compile-state=unknown] {text-decoration:underline dotted;text-underline-offset:2px;}
 .call-prompt {color:var(--vscode-editorWarning-foreground,var(--diagram-irq));}
+.work-context,.pan-call-path :is(.work-registration,.work-submit,.work-handler) {
+  display:flex;align-items:center;flex-wrap:wrap;gap:.25em .65em;min-width:0;
+  width:100%;padding:.4em .55em;box-sizing:border-box;white-space:normal;text-align:left;overflow-wrap:anywhere;
+}
+.work-context,.pan-call-path .work-registration {background:var(--vscode-editor-inactiveSelectionBackground);}
+.work-tag {font-size:.9em;color:var(--diagram-io);font-weight:600;}
+.pan-call-path .work-submit {border-inline-start:2px solid var(--diagram-io);border-radius:0;}
+.pan-call-path .work-return {margin-inline-start:auto;white-space:normal;overflow-wrap:anywhere;}
+.pan-call-path .call-summary {overflow-wrap:anywhere;}
 @container (max-width: 820px) {
   .call-bar:has(.call-level:nth-of-type(3)) {flex-wrap:wrap;}
   .call-bar:has(.call-level:nth-of-type(3)) .call-trail {order:-1;flex-basis:100%;}

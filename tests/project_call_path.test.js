@@ -297,3 +297,41 @@ test('origin search reports depth, vertex and call-site cutoffs without manufact
   assert.equal(huge.truncated,true);
   assert.deepEqual(huge.roots,[]);
 });
+
+test('work registrations are handler entries while independent submitters retain their own paths',()=>{
+  const model=build_project_flow([file('work.c',[
+    'static void save_work_fn(struct k_work *item) { write_back(); }',
+    'static K_WORK_DEFINE(save_work,save_work_fn);',
+    'static struct k_work_delayable later;',
+    'void arm(void) { k_work_init_delayable(&later,save_work_fn); }',
+    'void key_isr(void) { k_work_submit(&save_work); k_work_schedule(&later,100); }',
+    'int main(void) { IRQ_CONNECT(0,1,key_isr,0,0); k_work_submit(&save_work); return 0; }',
+    'void write_back(void) {}'
+  ])]);
+  const [handler,arm,isr,main,write]=model.functions;
+  const index=ZephyrCallPath.index(model);
+  assert.deepEqual(names(index.path(write.id)),['save_work_fn','write_back']);
+  assert.deepEqual(names(index.origins(write.id).roots),['save_work_fn']);
+  assert.deepEqual(index.up(handler.id),[]);
+  assert.deepEqual(index.down(isr.id),[]);
+  assert.equal(index.entry(isr.id),'IRQ 0');
+  const [save,later]=index.workFor(handler.id);
+  assert.deepEqual(save.submissions.map(row=>row.owner),[isr,main]);
+  assert.equal(save.registration.site,model.objects[0]);
+  assert.equal(later.registration.owner,arm);
+  assert.equal(later.registration.site,arm.calls[0]);
+  assert.deepEqual(index.submittedFrom(isr.id).map(row=>row.work),[save,later]);
+  assert.equal(index.submittedFrom(main.id)[0].submission.site,main.calls.at(-1));
+  const states=new Map([[arm.calls[0],'inactive'],[isr.calls[0],'inactive']]);
+  assert.deepEqual(index.workFor(handler.id,states),[save]);
+  assert.deepEqual(index.submittedFrom(isr.id,states),[]);
+  assert.equal(index.origins(write.id,states).roots[0].label,'save_work');
+  states.set(save.object,'unknown');
+  assert.equal(index.origins(write.id,states).roots[0].compileState,'unknown');
+  states.set(handler,'inactive');
+  assert.deepEqual(index.origins(write.id,states).roots,[]);
+  assert.deepEqual(index.submittedFrom(main.id,states),[]);
+  const legacy=ZephyrCallPath.index({...model,workItems:undefined});
+  assert.deepEqual(legacy.origins(write.id).roots,[]);
+  assert.deepEqual(legacy.submittedFrom(main.id),[]);
+});

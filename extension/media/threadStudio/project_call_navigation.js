@@ -14,6 +14,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.path=[];
       this.states=new Map();
       this.sources=ZephyrCallSources.mount(this);
+      this.work=ZephyrWorkLinks.mount(this);
       this.root=el('nav','pan-call-path');
       this.root.hidden=true;
       this.root.setAttribute('aria-label',this.t('调用路径','Call path'));
@@ -31,6 +32,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         if (this.path.length) this.resume=this.snapshot();
         this.model=model;
         this.states.clear();
+        this.work.crossing=undefined;
         this.sources.cancel();
         this.index=this.pending=this.buttons=this.drawer=undefined;
         this.path=[];
@@ -58,6 +60,7 @@ globalThis.ZephyrCallNavigation=(()=>{
 
     reset(path) {
       this.path=path;
+      this.work.crossing=undefined;
       this.sources.cancel();
       this.expanded=false;
       this.drawer=this.selectedSite=undefined;
@@ -177,7 +180,8 @@ globalThis.ZephyrCallNavigation=(()=>{
         cursor.column<site.column+site.name.length);
       this.selectedSite=exact || (sites.includes(this.selectedSite)?this.selectedSite:sites.length===1?sites[0]:undefined);
       if (this.drawer==='down' && this.selectedSite && !this.sources.query && !this.buttons.has(this.selectedSite) &&
-        this.index.down(this.view.selected).some(group=>group.sites.includes(this.selectedSite))) {
+        (this.index.down(this.view.selected).some(group=>group.sites.includes(this.selectedSite)) ||
+          this.work.outgoing().some(job=>job.submission.site===this.selectedSite))) {
         this.render();
       }
       this.highlight();
@@ -207,7 +211,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       const {el}=ThreadStudioUI;
       const current=this.path.at(-1);
       if (!current) return;
-      const id=current.fn.id,up=this.index.up(id),down=this.index.down(id);
+      const id=current.fn.id,up=this.index.up(id),down=this.index.down(id),jobs=this.work.outgoing();
       const bar=el('div','call-bar');
       const parent=this.action(this.t('上一层','Up one level'),()=>{
         if (current.via) this.backTo(this.path.length-2);
@@ -221,13 +225,19 @@ globalThis.ZephyrCallNavigation=(()=>{
         return button;
       };
       const trail=this.trail();
-      bar.append(parent,picker(this.t('调用来源','Callers'),'up',up.length),trail,
-        picker(this.t('下一层','Next level'),'down',down.length));
+      const sources=picker(this.t('调用来源','Callers'),'up',up.length);
+      if (this.work.incoming().length) {
+        sources.append(el('small','work-tag',this.t(' · 异步',' · Async')));
+        sources.title=this.t('查看直接调用者或工作项异步来源','Inspect direct callers or asynchronous work sources');
+      }
+      bar.append(parent,sources,trail,
+        picker(this.t('下一层','Next level'),'down',down.length+jobs.length));
       this.root.replaceChildren(bar);
+      if (this.work.crossing) this.root.append(this.work.context());
       this.buttons=new Map();
       if (this.drawer) {
         const callers=this.drawer==='up';
-        this.root.append(this.sources.draw(callers?up:down,callers));
+        this.root.append(this.sources.draw(callers?up:down,callers,callers?[]:jobs));
         this.highlight();
       }
       trail.scrollLeft=trail.scrollWidth;

@@ -214,10 +214,10 @@ globalThis.ZephyrProjectFlow=(()=>{
         this.control.select(n.key);return true;
       };
       const sites=row.sites || [];
+      const path=this.inline && this.control.pathNav;
       const actions=sites.map(site=>{
         const suffix=' · '+site.name+' · L'+site.line+':'+(site.column+1);
         const target=site.direction==='call' && site.targets?.length===1 && this.by_id.get(site.targets[0]);
-        const path=this.inline && this.control.pathNav;
         if (target && (!path || path.canEnter(fn,site,target))) return [this.t('进入被调函数','Enter callee')+suffix,()=>{
           if (!select_step()) return;
           if (path) return path.enter(target,site,row.inlinePath);
@@ -232,6 +232,17 @@ globalThis.ZephyrProjectFlow=(()=>{
           if (select_step()) this.reveal(site);
         }];
       });
+      if (path && !path.root.hidden && !row.inlinePath?.length && sites.length) {
+        for (const {work,submission:{site}} of path.work.outgoing()) {
+          if (!sites.includes(site)) continue;
+          const location=sites.length>1?' · L'+site.line+':'+(site.column+1):'';
+          actions.push([this.t('进入处理函数','Open handler')+' · '+work.fn.name+' · '+work.object.name+location,()=>{
+            if (!select_step()) return;
+            path.locate(site);
+            path.work.visit(work);
+          }]);
+        }
+      }
       if (this.onTrack) {
         const touched=new Map();
         for (const [use,item] of this.object_uses.get(fn.id) || [])

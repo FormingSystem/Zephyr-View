@@ -71,10 +71,15 @@ globalThis.ZephyrCallPath=(()=>{
     return {contains,options};
   }
 
-  function index({functions=[],files=[],entries=[],interrupts={}}) {
+  function index({functions=[],files=[],entries=[],interrupts={},workItems=[],objects=[]}) {
     const byId=new Map(functions.map(fn=>[fn.id,fn]));
     const excluded=new Set(files.filter(file=>file.inBuild===false).map(file=>file.uri));
     const roots=new Map(),bindings=new Map(),incoming=new Map(),outgoing=new Map();
+    const handlers=new Map(),submitters=new Map(),workSites=new Map();
+    for (const {registrationId,submissions} of workItems) {
+      workSites.set(registrationId,undefined);
+      for (const id of submissions) workSites.set(id,undefined);
+    }
 
     function status(row,states) {
       if (!row || row.inBuild===false || excluded.has(row.uri)) return 'inactive';
@@ -88,12 +93,11 @@ globalThis.ZephyrCallPath=(()=>{
       if (fn && excluded.has(row.uri)===excluded.has(fn.uri)) return fn;
     }
 
-    function register(row,label) {
-      const fn=target(row);
+    function register(row,label,fn=target(row),work) {
       if (!fn || !label || excluded.has(fn.uri)) return;
       if (!bindings.has(fn.id)) bindings.set(fn.id,[]);
-      bindings.get(fn.id).push({row,label});
-      if (status(row)!=='active' || status(fn)!=='active') return;
+      bindings.get(fn.id).push({row,label,work});
+      if ((work?workState(work):status(row))!=='active' || status(fn)!=='active') return;
       if (!roots.has(fn.id)) roots.set(fn.id,new Set());
       roots.get(fn.id).add(label);
     }
@@ -107,6 +111,7 @@ globalThis.ZephyrCallPath=(()=>{
       if (!caller.calls?.length) continue;
       const groups=new Map();
       for (const site of caller.calls) {
+        if (workSites.has(site.id)) workSites.set(site.id,{site,owner:caller});
         // An object access or a registered callback is not a call into its endpoint.
         if (site.direction!=='call' && site.direction!=='indirect' && site.direction!=='unexpanded') continue;
         const fn=site.direction==='call' && !site.shadowed && site.lookup!==false?target(site):undefined;
@@ -125,6 +130,43 @@ globalThis.ZephyrCallPath=(()=>{
       if (groups.size) outgoing.set(caller.id,[...groups.values()]);
     }
 
+    // Registrations are entries. Submissions are cross-references only, never
+    // edges in the synchronous graph, even if an ISR is the only submitter.
+    function workState(work,states,submission) {
+      const {fn,object,registration}=work;
+      const rows=[fn,object,registration.site];
+      if (registration.owner) rows.push(registration.owner);
+      if (submission) rows.push(submission.owner,submission.site);
+      const values=rows.map(row=>status(row,states));
+      return values.includes('inactive')?'inactive':values.includes('unknown')?'unknown':'active';
+    }
+    if (workItems.length) {
+      const declarations=new Map(objects.map(object=>[object.id,object]));
+      for (const {objectId,handlerId,registrationId,submissions} of workItems) {
+        const object=declarations.get(objectId),fn=byId.get(handlerId);
+        const registration=registrationId===objectId?{site:object}:workSites.get(registrationId);
+        if (!object || !fn || !registration) continue;
+        const work={fn,object,registration,submissions:[]};
+        if (!handlers.has(handlerId)) handlers.set(handlerId,[]);
+        handlers.get(handlerId).push(work);
+        register(registration.site,object.name,fn,work);
+        for (const id of submissions) {
+          const submission=workSites.get(id);
+          if (!submission) continue;
+          const ownerId=submission.owner.id;
+          work.submissions.push(submission);
+          if (!submitters.has(ownerId)) submitters.set(ownerId,[]);
+          submitters.get(ownerId).push({work,submission});
+        }
+      }
+    }
+
+    for (const items of submitters.values()) items.sort((a,b)=>
+      a.submission.site.line-b.submission.site.line || a.submission.site.column-b.submission.site.column);
+    const workFor=(id,states)=>handlers.get(id)?.filter(work=>workState(work,states)!=='inactive') || empty;
+    const submittedFrom=(id,states)=>submitters.get(id)?.filter(({work,submission})=>
+      workState(work,states,submission)!=='inactive') || empty;
+
     const up=id=>incoming.get(id) || empty;
     const down=id=>outgoing.get(id) || empty;
     const entry=id=>roots.has(id)?[...roots.get(id)].join(' · '):undefined;
@@ -139,8 +181,8 @@ globalThis.ZephyrCallPath=(()=>{
         if (!bindings.has(fn.id)) continue;
         const labels=new Set();
         let confirmed=false;
-        for (const {row,label} of bindings.get(fn.id)) {
-          const binding=state(row);
+        for (const {row,label,work} of bindings.get(fn.id)) {
+          const binding=work?workState(work,states):state(row);
           if (binding==='inactive') continue;
           labels.add(label);
           if (binding==='active') confirmed=true;
@@ -169,7 +211,7 @@ globalThis.ZephyrCallPath=(()=>{
       return rows.reverse();
     }
 
-    return {up,down,entry,path,origins};
+    return {up,down,entry,path,origins,workFor,submittedFrom,workState};
   }
 
   return {index};

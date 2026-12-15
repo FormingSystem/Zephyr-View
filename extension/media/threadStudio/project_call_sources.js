@@ -17,6 +17,7 @@ globalThis.ZephyrCallSources=(()=>{
     }
 
     cancel() {
+      this.asyncSources=false;
       this.trace=undefined;
       this.choices=[];
       this.query='';
@@ -54,17 +55,21 @@ globalThis.ZephyrCallSources=(()=>{
       nav.root.querySelector('.call-up').focus({preventScroll:true});
     }
 
-    draw(groups,callers) {
+    draw(groups,callers,jobs) {
       const {el}=ThreadStudioUI,{t}=this;
       const list=el('section','call-list');
       const bar=el('div','call-summary');
       const count=groups.reduce((n,group)=>n+group.sites.length,0);
-      if (this.trace) {
+      if (this.trace || this.asyncSources) {
         list.append(bar);
         bar.append(this.action(t('直接调用者','Direct callers'),()=>{
           this.cancel();
           this.redraw();
         },'call-direct'));
+        if (this.asyncSources) {
+          this.nav.work.sources(list,bar);
+          return list;
+        }
         if (this.trace.truncated) list.append(el('small','call-warning',
           t('已达搜索上限，仅列出部分静态路径。','Search limit reached. Only some static paths are shown.')));
         if (this.choices.length) this.drawChoices(list,bar);
@@ -75,24 +80,31 @@ globalThis.ZephyrCallSources=(()=>{
       if (callers || count>=10 || groups.length>=6) {
         const total=t(count+' 处调用',count+(count===1?' call site':' call sites'));
         bar.append(el('span','',total));
-        if (callers) bar.append(this.action(t('追溯入口','Trace to entry'),()=>this.start(),'call-origins'));
+        if (callers) {
+          bar.append(this.action(t('追溯入口','Trace to entry'),()=>this.start(),'call-origins'));
+          if (this.nav.work.incoming().length) bar.append(this.action(t('异步来源','Async sources'),()=>{
+            this.asyncSources=true;
+            this.redraw();
+          },'call-async'));
+        }
         list.append(bar);
       }
-      if (!groups.length) {
+      if (!groups.length && !jobs.length) {
         list.append(el('small','call-empty',t('索引中没有直接调用者。','No direct callers in the index.')));
         return list;
       }
       const active=callers?this.nav.path.at(-1)?.via:this.nav.selectedSite;
-      if (active && groups.length>pageSize) {
-        const index=groups.findIndex(group=>group.sites.includes(active));
-        if (index>=pageSize) groups=[groups[index],...groups.slice(0,index),...groups.slice(index+1)];
-      }
       const rows=groups.map(group=>({
         key:words(group.name,group.fn?.path,group.sites[0].path),
         sites:group.sites,
         build:sites=>this.nav.group(sites===group.sites?group:{...group,sites},callers)
       }));
-      this.rows(list,rows,count);
+      const combined=jobs.map(job=>this.nav.work.destination(job)).concat(rows);
+      if (active && combined.length>pageSize) {
+        const selected=combined.findIndex(row=>row.sites.includes(active));
+        if (selected>=pageSize) combined.unshift(...combined.splice(selected,1));
+      }
+      this.rows(list,combined,count+jobs.length);
       return list;
     }
 
@@ -113,7 +125,9 @@ globalThis.ZephyrCallSources=(()=>{
           item.dataset.fn=fn.id;
           item.setAttribute('aria-pressed',String(fn.id===nav.path[0].fn.id));
           item.title=nav.view.label(fn);
-          const caption=label===fn.name?fn.name:label+' → '+fn.name;
+          const work=nav.index.workFor(fn.id,nav.states).length;
+          const caption=work?label+' · '+fn.name:label===fn.name?fn.name:label+' → '+fn.name;
+          if (work) item.append(el('span','work-tag',t('工作项','Work item')));
           item.append(el('strong','',caption),el('small','call-file',fn.path));
           this.badge(item,compileState);
           item.append(el('span','call-distance',distance?t(distance+' 层',distance+(distance===1?' call':' calls')):
