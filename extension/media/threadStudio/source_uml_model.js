@@ -73,6 +73,24 @@ globalThis.ZephyrSourceUml=(()=>{
   const source_order=({row:a},{row:b})=>
     (a.path || '').localeCompare(b.path || '') || a.line-b.line || (a.column??0)-(b.column??0);
 
+  // Incoming reads point *at* the executing function. An IRQ/entry binding
+  // also points at a function, but its declaration isn't in the handler.
+  function message_owner(data,{from,to,kind,row}) {
+    const source=data.nodes.get(from);
+    const owner=source?.kind==='fn'?source:
+      kind==='access' || kind==='io'?data.nodes.get(to):undefined;
+    if (owner?.kind!=='fn' || owner.row.uri!==row.uri || !Number.isInteger(row.column)) return;
+    if (owner.row.line<=row.line && row.line<=owner.row.end) return owner.row;
+  }
+
+  // Control-flow ranges end just after the last token. Two statements can
+  // share a line and the second can start exactly at the end of the first.
+  function activity_step(graph,{line,column}) {
+    return graph.nodes.find(node=>node.kind!=='start' && node.kind!=='end' &&
+      (node.line<line || node.line===line && node.column<=column) &&
+      (line<node.endLine || line===node.endLine && column<node.endColumn));
+  }
+
   // The same call can contribute several relationships. Index the actual
   // message object, not just its source position or the wire it belongs to.
   function message_index(data,layout,guards) {
@@ -347,7 +365,8 @@ globalThis.ZephyrSourceUml=(()=>{
     return ['@startuml','title '+literal(model.title),...body,'@enduml',''].join('\n');
   }
 
-  return {activity,communication,plantuml,outline,directions,peer_pages,neighborhood,location,source_order,message_index};
+  return {activity,communication,plantuml,outline,directions,peer_pages,neighborhood,location,source_order,message_index,
+    message_owner,activity_step};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=globalThis.ZephyrSourceUml;
 

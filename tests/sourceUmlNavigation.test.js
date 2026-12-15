@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const {inspect_buffer}=require('../extension/liveSourceGraph');
 const {build_project_flow}=require('../extension/studio_project_flow');
 const {function_flow}=require('../extension/source_control_flow');
-const {outline,directions,peer_pages,neighborhood,message_index}=require('../extension/media/threadStudio/source_uml_model');
+const {outline,directions,peer_pages,neighborhood,message_index,message_owner,activity_step}=require('../extension/media/threadStudio/source_uml_model');
 const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
 function fixture(extraCalls=[],peerCount=32) {
@@ -262,6 +262,76 @@ test('UML full communication stays on the reading point when a split shrinks or 
     check(camera.x-viewport.clientWidth/2===x && camera.y-viewport.clientHeight/2===y && camera.scale===.87,'manual reading point retained');
     check(canvas.layout===layout && dir.selected===selected,'does not relayout or select a different site');
   }));
+
+test('UML messages use the executing function for reads, not the object or a registered handler',()=>{
+  const fn={id:0,uri:'main.c',line:9,end:20},row={uri:fn.uri,line:11,column:4};
+  const data={nodes:new Map([[0,{kind:'fn',row:fn}],[1,{kind:'object'}],[2,{kind:'irq'}]])};
+  const owner=(from,to,kind,site=row)=>message_owner(data,{from,to,kind,row:site});
+  assert.equal(owner(0,1,'io'),fn);
+  assert.equal(owner(1,0,'io'),fn);
+  assert.equal(owner(1,0,'access'),fn);
+  assert.equal(owner(0,2,'irq'),fn);
+  assert.equal(owner(2,0,'irq'),undefined);
+  assert.equal(owner(1,0,'handle'),undefined);
+  assert.equal(owner(0,1,'call',{...row,uri:'other.c'}),undefined);
+  assert.equal(owner(0,1,'call',{...row,line:21}),undefined);
+  const {main,graph}=fixture(['  update_panel(3);update_panel(4);']);
+  assert.equal(activity_step(graph,main.calls.at(-1)).name,'update_panel(4);');
+  assert.equal(activity_step(graph,main.calls[1]).kind,'decision');
+  assert.equal(activity_step(graph,{line:6,column:0}),undefined);
+});
+
+test('UML communication opens the exact activity statement and returns without changing the message filter or camera',
+  browser_required,t=>exercise_uml(t,({model,main,graph})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    const overview={model,selected:-1,by_id:new Map([[main.id,main]]),charts:new Map(),
+      request_control(){},key:fn=>fn.name,choose(id){this.selected=id;},reveal(){}};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},
+      activate(kind){view.set_kind(kind);view.sync();},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);
+    view.communication.click();
+    const canvas=view.canvas(),{navigator:nav,camera,layout}=canvas,{directory:dir}=nav;
+    const pick=text=>{
+      dir.query.value=text;dir.query.dispatchEvent(new Event('input'));
+      dir.results.querySelector('.uml-site').click();
+    };
+    dir.trigger.click();
+    pick('main.c update_panel L7:19');
+    canvas.root.style.width='320px';nav.focusMode.resize();
+    const list=nav.messages.list;
+    const position=list.querySelector('[aria-current]').getBoundingClientRect();
+    check(position.bottom<=list.getBoundingClientRect().bottom+1,'selected row remains visible after wrapping');
+    camera.zoom(.87);
+    const here=()=>[camera.x,camera.y,camera.scale,dir.query.value,nav.messages.index,canvas.edge].join('|');
+    const initial=here(),open=()=>canvas.info.querySelector('.uml-show-activity').click();
+    check(nav.messages.index===3 && canvas.info.scrollWidth<=canvas.info.clientWidth+1,'exact fourth message on narrow pane');
+    open();
+    const activity=view.canvas();
+    check(overview.selected===main.id && !activity.data && !view.messageBack.hidden,'owner requested, chart loading');
+    overview.charts.set(main.id,graph);view.sync();
+    const step=()=>activity.data.nodes.get(activity.selected);
+    check(step().name==='update_panel(4);','touching ranges use exclusive end columns');
+    activity.select(graph.entry,true);
+    view.messageBack.click();
+    check(canvas===view.canvas() && canvas.layout===layout && here()===initial,'preserve message and drawing');
+    check(document.activeElement===nav.messages.activity,'restore keyboard focus');
+    pick('main.c ready L3');
+    open();
+    check(step().kind==='decision','single call inside a condition');
+    view.messageBack.click();
+    overview.charts.set(main.id,{...graph,nodes:graph.nodes.map(n=>n.kind==='decision'?{...n,endColumn:4}:n)});
+    open();
+    check(!step() && view.feedback.textContent.includes('No matching activity node'),'never highlight an unrelated statement');
+    view.messageBack.click();
+    check(!view.feedback.textContent,'matching notice is scoped to the linked activity');
+    overview.charts.set(main.id,{...graph,nodes:[],edges:[]});
+    open();view.messageBack.click();
+    check(view.kind==='communication' && view.messageBack.hidden,'return even without a usable chart');
+    overview.charts.delete(main.id);
+    open();
+    overview.model={...model,revision:2};view.sync();
+    check(view.messageBack.hidden && !view.pendingFocus,'drop stale target while waiting');
+  },fixture(['  update_panel(3);update_panel(4);'])));
 
 test('UML full message hops preview one direction, preserve duplicate sites and return to the exact reading position',
   browser_required,t=>exercise_uml(t,({model})=>{
