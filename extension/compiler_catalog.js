@@ -474,7 +474,7 @@ async function sdk_directories(hint,package_dir,all=true) {
   const recorded=package_dir && path.dirname(package_dir);
   // A CMake record outside the explicit search root cannot be selected.
   // Exclude it before any disk access, including when it points to a slow mount.
-  const preferred=recorded && recorded!==hint && (!hint || under(hint,recorded)) ? recorded : undefined;
+  const preferred=recorded && (!hint || (path.relative(hint,recorded) && under(hint,recorded))) ? recorded : undefined;
   return probeCompilerPath('sdk',JSON.stringify([hint,preferred,all]),()=>select_sdk(hint,preferred,all));
 }
 
@@ -484,7 +484,14 @@ async function select_sdk(hint,preferred,all) {
   if (await valid(hint)) return [hint];
   const matches=await valid(preferred)?[preferred]:[];
   if (!hint || (!all && matches.length)) return matches;
-  const dirs=(await candidateNames(hint,'packages')).map(name=>path.join(hint,name)).filter(dir=>dir!==preferred);
+  // CMake often records forward slashes or a different drive letter case.
+  // Use the picker spelling for stable selection IDs after configuration.
+  const dirs=[];
+  for (const name of await candidateNames(hint,'packages')) {
+    const dir=path.join(hint,name);
+    if (matches.length && !path.relative(dir,preferred)) matches[0]=dir;
+    else dirs.push(dir);
+  }
   // Only a unique installation may be inferred. Stop scheduling metadata
   // reads once a second valid package makes automatic selection ambiguous.
   const batchSize=4;

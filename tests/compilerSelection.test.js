@@ -817,6 +817,22 @@ test('parallel SDK discovery stops after ambiguity and preserves each CMake pack
   assert.equal(await catalog.sdk_directory(undefined,path.join(chosen[0],'cmake')),chosen[0]);
 });
 
+test('CMake spelling of the same SDK directory does not create an extra version',async t=>{
+  const {root,sdk,s,context}=await fixture(t);
+  const alias=process.platform==='win32' ? sdk.replaceAll('\\','/').replace(/^[A-Z]:/,d=>d.toLowerCase()) : sdk+'/.';
+  const recorded=alias+'/cmake';
+  assert.deepEqual(await catalog.sdk_directories(root,recorded),[sdk]);
+  s.setup.cacheStatus='current';
+  s.target.generated=true;
+  s.target.cache.set('Zephyr-sdk_DIR',recorded);
+  const choices=await selection.compiler_choices(context,s);
+  assert.deepEqual(choices.options.filter(row=>row.source==='sdk').map(row=>row.id),['sdk:gnu']);
+  const other=path.join(root,'zephyr-sdk-2');
+  await put(other,'sdk_version','2');
+  await put(other,'cmake/Zephyr-sdkConfig.cmake','# package');
+  assert.deepEqual(await catalog.sdk_directories(root,recorded),[sdk,other]);
+});
+
 test('a new SDK snapshot sees an incomplete installation, a late match and a second valid SDK immediately', async t => {
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'zephyr-sdk-install-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
@@ -1020,11 +1036,12 @@ test('a shared SDK parent offers independent target pins and honors explicit pro
   s.setup.board='example//cpu';
   s.setup.cacheStatus='current';
   s.target.generated=true;
-  s.target.cache=new Map([['Zephyr-sdk_DIR',path.join(second,'cmake')],['CMAKE_C_COMPILER',clang],
+  s.target.cache=new Map([['Zephyr-sdk_DIR',second.replaceAll('\\','/')+'/./cmake'],['CMAKE_C_COMPILER',clang],
     ['ZEPHYR_TOOLCHAIN_VARIANT','zephyr'],['TOOLCHAIN_VARIANT_COMPILER','llvm']]);
   assert.equal(plan().conflict,false);
   const configured=await options();
   assert.equal(configured.options.filter(o=>o.source==='sdk').length,2,'keep alternatives after configure');
+  assert.equal(configured.options.find(o=>o.selected)?.id,llvm.id,'retain the pin across CMake path spellings');
   assert.equal(configured.recommendedId,llvm.id);
   assert.ok(await selection.select_compiler(context,s,'auto',configured.scope));
   assert.ok(plan().conflict,'unpinning a version needs a clean configure');
