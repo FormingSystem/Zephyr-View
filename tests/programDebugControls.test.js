@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const {setImmediate: turn} = require('node:timers/promises');
 const {ThreadDebug} = require('../extension/threadDebug');
 const {ProgramDebugControls, launchBesideStudio} = require('../extension/programDebugControls');
+const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
 test('a Studio launch reserves one source group and reuses the existing split on relaunch', async () => {
   const studio={viewColumn:1}, source={viewColumn:2};
@@ -194,3 +195,139 @@ test('the studio inspector addresses the requested frame and scope, updates watc
   assert.equal(h.state().inspection.listing,undefined);
   assert.deepEqual(h.state().inspection.watches,[{expression:'counter',value:'7'}]);
 });
+
+function inspecting(t) {
+  const h=fixture(),a=h.connect('arm');
+  t.after(()=>{h.controls.dispose();h.runtime.dispose();});
+  // Webviews receive snapshots. Mutating an old model cannot publish a new value.
+  h.controls.send=state=>h.states.push(structuredClone(state));
+  a.results.stackTrace=()=>({stackFrames:[{id:4,name:'main'},{id:7,name:'caller'}]});
+  a.results.scopes=({frameId})=>({scopes:[{name:'Locals',variablesReference:frameId+10}]});
+  a.results.variables=({variablesReference})=>({variables:[{name:'counter',value:String(variablesReference-10)}]});
+  a.results.evaluate=({frameId,expression})=>({result:expression+'@'+frameId});
+  const act=(op,id)=>h.command(op,h.state().token,id);
+  const calls=op=>h.calls.filter(row=>row[1]===op).map(row=>row[2]);
+  return {...h,...a,act,calls};
+}
+
+test('opening the inspector while threads load starts one read, including on the next stop',async t=>{
+  const h=inspecting(t);
+  h.event('stopped',{threadId:4});
+  await h.act('inspect');await turn();
+  assert.equal(h.state().inspection?.frameId,4);
+  h.event('continued',{threadId:4});
+  h.event('stopped',{threadId:4});await turn();
+  const token=h.state().token;
+  assert.ok(!h.states.some(s=>s.token===token && s.frame && !s.inspection),'avoid prompting the webview for another inspect');
+  await h.act('inspect');
+  assert.equal(h.calls('scopes').length,2);
+  assert.equal(h.calls('variables').length,2);
+  await h.act('inspectClose');
+  assert.equal(h.state().inspection,undefined);
+  await h.act('inspect');
+  assert.equal(h.calls('scopes').length,3,'explicitly reopening reads fresh values');
+});
+
+test('watch edits only evaluate new expressions and delayed replies cannot replace a different frame',async t=>{
+  const h=inspecting(t);
+  h.event('stopped',{threadId:4});await turn();
+  await h.act('inspect');
+  await h.act('watchAdd','counter');await h.act('watchAdd',' total ');
+  await h.act('watchAdd','total');await h.act('watchRemove','counter');
+  assert.deepEqual(h.calls('evaluate').map(row=>row.expression),['counter','total']);
+  assert.deepEqual(h.state().inspection.watches,[{expression:'total',value:'total@4'}]);
+  let finish;
+  h.results.evaluate=({frameId})=>frameId===7?new Promise(resolve=>{finish=resolve;}):{result:'fresh'};
+  const pending=h.act('inspect',7);await turn();
+  assert.equal(h.state().inspection.variables[0].value,'7','locals arrive before a slow watch');
+  assert.deepEqual(h.state().inspection.watches,[{expression:'total',value:'…'}]);
+  await h.act('inspect',7);
+  assert.equal(h.calls('evaluate').length,3,'coalesce duplicate frame reads');
+  await h.act('inspect',4);
+  finish({result:'stale'});await pending;
+  assert.equal(h.state().inspection.frameId,4);
+  assert.equal(h.state().inspection.variables[0].value,'4');
+  assert.deepEqual(h.state().inspection.watches,[{expression:'total',value:'fresh'}]);
+});
+
+test('a successful write followed by a failed local refresh clears old values and refreshes watches',async t=>{
+  const h=inspecting(t);
+  h.tracker.onDidSendMessage({type:'response',command:'initialize',success:true,body:{
+    supportsSetVariable:true,supportsReadMemoryRequest:true}});
+  h.event('stopped',{threadId:4});await turn();
+  await h.act('inspect');await h.act('watchAdd','counter');
+  h.results.readMemory=()=>({address:'0x3000',data:'BA==',unreadableBytes:63});
+  await h.act('memory','0x3000');
+  assert.deepEqual(h.state().inspection.listing,['0x3000  04']);
+  h.results.setVariable=()=>({value:'9'});
+  h.results.variables=()=>{throw Error('Locals unavailable');};
+  h.results.evaluate=()=>({result:'9'});
+  await h.act('setValue',{name:'counter',value:'9'});
+  assert.equal(h.state().inspection.error,'Locals unavailable');
+  assert.equal(h.state().inspection.listing,undefined);
+  assert.equal(h.state().inspection.unreadableBytes,undefined);
+  assert.deepEqual(h.state().inspection.variables,[]);
+  assert.deepEqual(h.state().inspection.watches,[{expression:'counter',value:'9'}]);
+  assert.equal(h.state().inspection.busy,false);
+});
+
+test('watch values survive a scope error but never cross a closed inspector or a session change',async t=>{
+  const h=inspecting(t);
+  h.results.scopes=()=>({scopes:[{name:'Other',variablesReference:8},
+    {name:'Locals',presentationHint:'locals',variablesReference:14}]});
+  h.event('stopped',{threadId:4});await turn();
+  await h.act('inspect');await h.act('watchAdd','total');
+  assert.equal(h.state().inspection.path[0].name,'Locals');
+  h.results.scopes=()=>{throw Error('No symbols');};
+  await h.act('inspect',7);
+  assert.equal(h.state().inspection.error,'No symbols');
+  assert.deepEqual(h.state().inspection.variables,[]);
+  assert.deepEqual(h.state().inspection.watches,[{expression:'total',value:'total@7'}]);
+  let finish;
+  h.results.evaluate=()=>new Promise(resolve=>{finish=resolve;});
+  const pending=h.act('inspect',4);await turn();
+  await h.act('inspectClose');
+  finish({result:'stale'});await pending;
+  assert.equal(h.state().inspection,undefined);
+  h.results.evaluate=()=>({result:'live'});
+  await h.act('inspect',7);
+  assert.equal(h.state().inspection.watches[0].value,'live');
+  h.event('terminated');
+  const next=h.connect('replacement');
+  next.results.stackTrace=h.results.stackTrace;
+  next.results.scopes=()=>({scopes:[]});
+  next.event('stopped',{threadId:4});await turn();
+  assert.equal(h.state().inspection,undefined);
+  await h.act('inspect');
+  assert.deepEqual(h.state().inspection.watches,[]);
+});
+
+test('the open inspector shows locals before watches without requesting another read after a step',
+  browser_required,async t=>{
+    const h=inspecting(t);
+    h.event('stopped',{threadId:4});await turn();
+    const first=h.state();
+    await h.act('inspect');await h.act('watchAdd','total');
+    const initial=h.state();
+    let finish;
+    h.results.evaluate=()=>new Promise(resolve=>{finish=resolve;});
+    const index=h.states.length;
+    h.event('continued',{threadId:4});h.event('stopped',{threadId:4});await turn();
+    const loading=h.states.slice(index);
+    finish({result:'33'});await turn();
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{first,initial,loading,ready:h.state()},
+      exercise:({first,initial,loading,ready})=>{
+        const actions=[],root=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(first);root.querySelector('[data-debug-panel=inspector]').click();
+        bar.update(initial);
+        const text=()=>root.querySelector('.studio-inspector').innerText;
+        if (!text().includes('total = total@4')) throw Error(text());
+        for (const state of loading) bar.update(state);
+        if (!text().includes('counter') || !text().includes('total = …') || text().includes('total@4')) throw Error(text());
+        bar.update(ready);
+        if (!text().includes('total = 33')) throw Error(text());
+        if (actions.filter(a=>a.op==='inspect').length!==1) throw Error('duplicate inspection');
+      }});
+  });

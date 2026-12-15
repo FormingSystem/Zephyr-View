@@ -44,6 +44,7 @@ class ProgramDebugControls {
   refresh() {
     if (this.closed || !this.isVisible()) return;
     const state = this.state();
+    if (!state.active) this.inspecting=false;
     if (state.token !== this.location?.token) this.location = undefined;
     this.send({...state,...this.location?.data});
     const record = this.current(state.token);
@@ -99,16 +100,22 @@ class ProgramDebugControls {
       data.frame=data.frames[0];
       data.hasMore=page.length>0 && (Number.isSafeInteger(response?.totalFrames)
         ? data.frames.length<response.totalFrames : page.length===stack_page_size);
+      // The first inspector update includes the stack. Sending a bare frame
+      // first would ask the open webview to request the same inspection again.
+      if (this.inspecting && !previous.length && data.frame && !record.stopping)
+        return this.inspect_frame(record,lookup,data.frame.id);
       this.send({...this.state(),...data});
-      if (this.inspecting && !previous.length && data.frame) await this.inspect_frame(record,lookup,data.frame.id);
     } finally {lookup.loading=false;}
   }
 
   inspect_frame(record,location,id) {
     const frame=location.data.frames?.find(f=>f.id===id);
     if (!frame) return;
+    const shown=location.data.inspection;
+    if (this.inspecting && shown && shown.frameId===id) return;
     this.inspecting=true;
-    const current=()=>!this.closed && this.inspecting && this.location===location && this.current(location.token)===record;
+    const current=()=>!this.closed && this.inspecting && this.location===location && this.current(location.token)===record &&
+      !record.stopping && record.isStopped(location.data.thread.id);
     return this.inspector.open(record.session,frame,current,inspection=>{
       if (!current()) return;
       location.data.inspection=inspection;
@@ -135,9 +142,21 @@ class ProgramDebugControls {
     if (!record) return;
     if (op==='session') return this.runtime.request(this.folder,'session',id,token);
     const location = this.location;
-    if (op==='inspectClose') {this.inspecting=false;return;}
+    if (op==='inspectClose') {
+      this.inspecting=false;
+      if (location?.token===token && location.data.inspection) {
+        delete location.data.inspection;
+        this.send({...this.state(),...location.data});
+      }
+      return;
+    }
     if (record.phase!=='stopped' || record.stopping || location?.token!==token) return;
     if (op==='thread') return this.select_thread(record,location,id);
+    if (op==='inspect' && id===undefined && !location.data.frame) {
+      // A click during thread discovery or stack loading belongs to this stop.
+      this.inspecting=true;
+      return;
+    }
     const thread = location.data.thread;
     if (!thread || !record.isStopped(thread.id)) return;
     if (op==='inspect') return this.inspect_frame(record,location,id ?? location.data.frame?.id);

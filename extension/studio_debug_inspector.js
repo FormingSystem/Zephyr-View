@@ -14,14 +14,17 @@ class StudioDebugInspector {
     this.current=()=>this.model===model && current();
     this.publish=publish;
     await this.read(async valid=>{
-      const {scopes=[]}=await session.customRequest('scopes',{frameId:frame.id});
-      if (!valid()) return;
-      const scope=scopes.find(s=>s.presentationHint==='locals' || !s.expensive);
-      const path=scope ? [{name:scope.name,ref:scope.variablesReference}] : [];
-      const variables=path.length ? await this.variables(path) : [];
-      if (!valid()) return;
-      const watches=await this.read_watches(frame.id);
-      return {scopes,variables,path,watches};
+      try {
+        const {scopes=[]}=await session.customRequest('scopes',{frameId:frame.id});
+        if (!valid()) return;
+        const scope=scopes.find(s=>s.presentationHint==='locals') || scopes.find(s=>!s.expensive);
+        model.scopes=scopes;
+        if (scope) model.path=[{name:scope.name,ref:scope.variablesReference}];
+      } catch(error) {
+        if (!valid()) return;
+        model.error=error.message;
+      }
+      return this.refresh_values(model,valid);
     });
   }
 
@@ -30,13 +33,30 @@ class StudioDebugInspector {
     return variables;
   }
 
-  read_watches(frameId) {
-    return Promise.all([...this.watches].map(async expression=>{
-      try {
-        const {result}=await this.session.customRequest('evaluate',{expression,frameId,context:'watch'});
-        return {expression,value:result};
-      } catch (error) {return {expression,error:error.message};}
-    }));
+  async watch(expression,frameId) {
+    try {
+      const {result}=await this.session.customRequest('evaluate',{expression,frameId,context:'watch'});
+      return {expression,value:result};
+    } catch (error) {return {expression,error:error.message};}
+  }
+
+  async refresh_values(model,valid) {
+    let variables=[];
+    try {
+      if (model.path.length) variables=await this.variables(model.path);
+    } catch(error) {
+      if (!valid()) return;
+      model.error=error.message;
+    }
+    if (!valid()) return;
+    model.variables=variables;
+    if (!this.watches.size) return;
+    // Make locals readable even if one watch takes a long time. A failed
+    // locals request still permits independent watches on globals.
+    const expressions=[...this.watches];
+    model.watches=expressions.map(expression=>({expression,value:'…'}));
+    this.publish(model);
+    return {watches:await Promise.all(expressions.map(expression=>this.watch(expression,model.frameId)))};
   }
 
   async read(operation) {
@@ -68,17 +88,29 @@ class StudioDebugInspector {
     }
     if (op==='watchAdd' || op==='watchRemove') {
       if (typeof id!=='string' || !id.trim()) return;
-      if (op==='watchAdd') this.watches.add(id.trim());
-      else this.watches.delete(id);
-      return this.read(async()=>({watches:await this.read_watches(model.frameId)}));
+      const expression=id.trim();
+      if (op==='watchRemove') {
+        if (!this.watches.delete(expression)) return;
+        model.watches=model.watches.filter(row=>row.expression!==expression);
+        this.publish(model);
+        return;
+      }
+      if (this.watches.has(expression)) return;
+      this.watches.add(expression);
+      return this.read(async()=>({watches:[...model.watches,await this.watch(expression,model.frameId)]}));
     }
     if (op==='setValue' && capabilities.supportsSetVariable && typeof id?.value==='string' &&
         model.variables.some(row=>row.name===id.name) && model.path.length) {
       return this.read(async valid=>{
         await session.customRequest('setVariable',{variablesReference:model.path.at(-1).ref,name:id.name,value:id.value});
         if (!valid()) return;
-        const variables=await this.variables(model.path);
-        if (valid()) return {variables,watches:await this.read_watches(model.frameId)};
+        model.variables=[];
+        model.watches=[];
+        delete model.listing;
+        delete model.unreadableBytes;
+        delete model.listingKind;
+        this.publish(model);
+        return this.refresh_values(model,valid);
       });
     }
     const address=typeof id==='string' && (id.trim() || model.pc);
