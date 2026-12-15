@@ -819,6 +819,82 @@ test('shared registrations align both access paths and expose the first differen
     }});
 });
 
+test('large site and comparison entry lists filter by registration while keeping both static paths',browser_required,async t=>{
+  const model=view([file('src/signals.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void wait(void) { k_sem_take(&done,K_NO_WAIT); }',
+    'void dispatch(void) { post(); wait(); }',
+    ...Array.from({length:80},(_,i)=>'K_THREAD_DEFINE(worker_'+i+',1024,dispatch,0,0,0,5,0,0);'),
+    'IRQ_CONNECT(7,1,dispatch,0,0);',
+    'IRQ_CONNECT(70,1,dispatch,0,0);',
+    'K_THREAD_DEFINE(reader,1024,wait,0,0,0,5,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const history=ZephyrProjectDiagram.history(window),check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const sent=[],panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,history,send:(op,row)=>sent.push(row)});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const all=s=>[...panel.root.querySelectorAll(s)],q=s=>panel.root.querySelector(s);
+      const query=(input,text)=>{input.value=text;input.dispatchEvent(new Event('input'));};
+      const key=(node,key)=>node.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      const entries=()=>all('.concurrency-site-origin'),options=()=>all('.concurrency-entry-option');
+      const selected=()=>all('.concurrency-site-origin[aria-pressed=true]').map(node=>node.textContent);
+      const card=all('.concurrency-site').find(el=>el.textContent.includes('post'));
+      card.click();
+      const pin=panel.pinned,input=q('.concurrency-site-origins .concurrency-entry-search');
+      check(!panel.finder.entryText && entries().length===6,'entry text is lazy even on a large site');
+      const first=entries()[0];
+      q('[data-entry-kind=thread]').click();
+      check(first===entries()[0] && !panel.finder.entryText,'kind selection needs no string index or unchanged controls rebuilt');
+      query(input,'L1');check(!entries().length,'shorter line does not include L10');
+      query(input,'L10');check(entries().length===1,'longer exact line can recover entries');
+      query(input,'L10:2');check(!entries().length,'exact column');
+      query(input,'worker_79 dispatch signals.c L84:1');
+      check(entries().length===1 && !panel.finder.origin.origins && !panel.finder.rows,'search one site without a workspace index');
+      key(input,'Enter');
+      const path=q('.concurrency-route-end');
+      check(path && selected()[0].includes('worker_79') && !sent.length,'Enter previews a registration in place');
+      query(input,'no-such-entry');
+      const locate=all('.concurrency-site-origins .concurrency-origin-pages button')[2];
+      check(!entries().length && !locate.hidden && !locate.parentElement.hidden,'a hidden selection remains reachable');
+      locate.click();
+      check(path===q('.concurrency-route-end') && !input.value && document.activeElement.textContent.includes('worker_79'),
+        'locate clears only the masking filter and restores the selected page');
+      query(input,'worker_79');
+      q('.concurrency-compare').click();
+      const right=q('.concurrency-compare-side:last-child .concurrency-entry-search');
+      query(right,'reader');key(right,'Enter');
+      check(selected().length===2 && input.value==='worker_79' && right.value==='reader','each side has an independent filter');
+      q('[data-group=shared]').click();
+      const shared=q('.concurrency-entry-comparison .concurrency-entry-search');
+      const cache=panel.finder.entryText;
+      q('.concurrency-entry-comparison [data-entry-kind=irq]').click();
+      check(options().length===2,'narrow the shared group to interrupts');
+      query(shared,'IRQ 7');check(options().length===1 && options()[0].textContent.includes('IRQ 7 '),'IRQ 7 excludes 70');
+      query(shared,'IRQ 70 dispatch');
+      check(options().length===1 && options()[0].textContent.includes('IRQ 70'),'numeric query grows beyond previous filter');
+      key(shared,'Escape');
+      check(!shared.value && options().length===6 && document.activeElement===shared,'Escape resets the group filters before closing');
+      query(shared,'dispatch signals.c L86:1');key(shared,'ArrowDown');
+      check(options().length===1 && document.activeElement===options()[0],'keyboard focus follows filtered options');
+      options()[0].click();
+      check(!input.value && !right.value && selected().length===2 && selected().every(name=>name.includes('IRQ 70')) &&
+        all('.concurrency-split').length===2 && !sent.length,'a shared selection unmasks both matching pages and keeps both paths');
+      check(panel.finder.entryText===cache && card===q('.concurrency-site') && panel.pinned===pin,'reuse the entry index and diagram');
+      history.go(-1);
+      check(input.value==='worker_79' && right.value==='reader' && selected().length===2,'a single history step restores both filters');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'narrow view keeps both search fields in bounds');
+      q('.concurrency-origins').click();
+      const origins=q('.concurrency-origin-search');
+      query(origins,'reader k_sem_give');check(!q('.concurrency-origin'),'do not include another API on the object');
+      query(origins,'reader k_sem_take');check(q('.concurrency-origin').title.includes('k_sem_take'),'lookup an API and its caller');
+      query(origins,'k_sem_give IRQ 7');check(all('.concurrency-origin').length===1,'object and site share exact IRQ matching');
+    }});
+});
+
 test('shortest access paths preserve equal branches and stop at indirect and deferred work',browser_required,async t=>{
   const model=view([file('src/pipeline.c',[
     'K_SEM_DEFINE(done,0,1);',

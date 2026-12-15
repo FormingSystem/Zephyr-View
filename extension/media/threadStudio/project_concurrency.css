@@ -37,11 +37,11 @@
 .concurrency-origin-tools,.concurrency-origin-types,.concurrency-origin-pages {
   display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;
 }
-.concurrency-query .concurrency-find,.concurrency-origin-tools .concurrency-origin-search {
+.concurrency-query .concurrency-find,.concurrency-origin-tools .concurrency-origin-search,.concurrency-entry-filter .concurrency-entry-search {
   flex:1 1 9rem;min-width:0;max-width:100%;padding:.32em .55em;border:1px solid var(--vscode-input-border,var(--concurrency-border));
   background:var(--vscode-input-background,Canvas);color:var(--vscode-input-foreground,CanvasText);border-radius:3px;font:inherit;
 }
-.concurrency-find:focus-visible,.concurrency-origin-search:focus-visible {outline:1px solid var(--diagram-accent);}
+.concurrency-find:focus-visible,.concurrency-origin-search:focus-visible,.concurrency-entry-search:focus-visible {outline:1px solid var(--diagram-accent);}
 .concurrency-results[hidden],.concurrency-origin-tools[hidden],.concurrency-origin-types:empty {display:none;}
 .concurrency-results {padding-top:.35rem;display:grid;gap:.3rem;min-width:0;}
 .concurrency-finder :is(.concurrency-query button,.concurrency-directions button,.concurrency-origin-tools button) {
@@ -195,6 +195,13 @@
 }
 .concurrency-site-origins .concurrency-origin-pages[hidden],.concurrency-site-entries:empty {display:none;}
 .concurrency-site-entries {display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;min-width:0;}
+.concurrency-entry-filter {display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;flex-basis:100%;min-width:0;}
+.concurrency-entry-filter[hidden],.concurrency-entry-filter .concurrency-origin-types:empty {display:none;}
+.concurrency-entry-filter button {padding:.22em .45em;border-color:var(--concurrency-border);}
+.concurrency-entry-filter button[aria-pressed=true] {
+  border-color:var(--diagram-accent);color:var(--diagram-text);
+  background:color-mix(in srgb,var(--diagram-accent) 12%,var(--diagram-paper));
+}
 .project-concurrency .concurrency-site-origin {
   display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:.35em;padding:.24em .45em;
   border-color:var(--concurrency-border);border-inline-start:3px solid var(--diagram-io);

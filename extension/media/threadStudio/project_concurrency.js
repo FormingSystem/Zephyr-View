@@ -204,22 +204,35 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     for (const group of site_groups(obj)) {
       const {fn,calls,direction}=group;
       const entries=available(calls[0])?data.owners(fn.id):[];
-      const counts=new Map();
+      const counts=new Map(),apis=new Set();
       for (const call of calls) {
+        if (!call.trackKey || call.role==='api') apis.add(call.name);
         const kind=access_kind({call,direction});
         counts.set(kind,(counts.get(kind) || 0)+1);
       }
       for (const entry of entries.length?entries:[undefined]) {
         const key=entry?origin_key(entry):'?';
-        if (!origins.has(key)) origins.set(key,{key,entry,groups:[],functions:new Set(),counts:new Map()});
+        if (!origins.has(key)) origins.set(key,{key,entry,groups:[],functions:new Set(),counts:new Map(),apis:new Set()});
         const origin=origins.get(key);
         origin.groups.push(group);
         origin.functions.add(fn);
+        for (const name of apis) origin.apis.add(name);
         for (const [kind,n] of counts) origin.counts.set(kind,(origin.counts.get(kind) || 0)+n);
       }
     }
     obj.origins=origins;
     return origins;
+  }
+
+  // Registration coordinates and IRQ numbers are exact. Extending L1 to L10
+  // or IRQ 7 to IRQ 70 must search beyond the previous set of matches.
+  function registration_terms(query) {
+    const irq=query.match(/(?:^|\s)irq\s+(\d+)(?=\s|$)/);
+    const terms=(irq?query.replace(irq[0],' '):query).split(/\s+/).filter(Boolean);
+    const at=terms.find(word=>/^l\d+(?::\d+)?$/.test(word));
+    return {exact:!!(at || irq),terms,accepts:entry=>
+      (!at || entry && (at==='l'+entry.line || at===position(entry).toLowerCase())) &&
+      (!irq || origin_kind(entry)==='irq' && [entry.number,entry.vector].some(value=>String(value)===irq[1]))};
   }
 
   class origin_filter {
@@ -231,7 +244,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.controls=new Map();
       this.search=el('input','concurrency-origin-search');
       this.search.type='search';
-      this.search.placeholder=t('筛选来源：线程、中断、函数或文件','Filter origins by thread, IRQ, function or file');
+      this.search.placeholder=t('筛选来源：接口、线程、中断、函数或文件','Filter origins by API, thread, IRQ, function or file');
       this.search.setAttribute('aria-label',this.search.placeholder);
       this.search.oninput=()=>this.filter();
       this.search.onkeydown=event=>{
@@ -305,7 +318,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         const {entry}=origin;
         origin.kind=origin_kind(entry);
         counts[origin.kind]=(counts[origin.kind] || 0)+1;
-        origin.text??=[this.label(origin),entry?.api,entry?.path,entry && position(entry),
+        origin.text??=[this.label(origin),entry?.api,entry?.path,entry && position(entry),...origin.apis,
           ...[...origin.functions].map(fn=>fn.name+' '+fn.path)].join(' ').toLowerCase();
       }
       if (!counts[this.kind]) this.kind='all';
@@ -326,12 +339,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (!this.rows || this.finder.panel.finder!==this.finder) return;
       const query=this.search.value.toLowerCase().trim();
       if (!this.matches || this.query!==query || this.category!==this.kind) {
-        const words=query.split(/\s+/);
-        const at=words.find(word=>/^l\d+(?::\d+)?$/.test(word));
-        const base=this.matches && !this.at && this.category===this.kind && query.startsWith(this.query)?this.matches:this.rows;
+        const {exact,terms,accepts}=registration_terms(query);
+        const base=this.matches && !this.exact && this.category===this.kind && query.startsWith(this.query)?this.matches:this.rows;
         this.matches=base.filter(({kind,entry,text})=>(this.kind==='all' || kind===this.kind) &&
-          (!at || entry && (at==='l'+entry.line || at===position(entry).toLowerCase())) && words.every(word=>text.includes(word)));
-        this.query=query;this.category=this.kind;this.at=at;
+          accepts(entry) && terms.every(word=>text.includes(word)));
+        this.query=query;this.category=this.kind;this.exact=exact;
         for (const tag of this.types.children) tag.setAttribute('aria-pressed',String(tag.dataset.kind===this.kind));
       }
       this.page(offset);
@@ -359,7 +371,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           if (this.list.contains(row)) this.pick(this.selected===origin?undefined:origin);
         },'concurrency-origin');
         pick.setAttribute('aria-pressed',String(this.selected===origin));
-        pick.title=this.label(origin)+' · '+names.join(', ');
+        pick.title=[this.label(origin),names.join(', '),[...origin.apis].join(', ')].filter(Boolean).join(' · ');
         this.controls.set(origin,pick);
         const kinds=el('span','concurrency-origin-kinds');
         for (const [kind,count] of counts) {
@@ -549,6 +561,95 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
   }
 
+  // Search only the registrations attached to a pinned site or a comparison
+  // group. Their normalized text is shared across both sides for this model.
+  class entry_query {
+    constructor(finder,list,refresh,placeholder) {
+      const {t}=finder.panel;
+      this.finder=finder;
+      this.input=el('input','concurrency-entry-search');
+      this.input.type='search';
+      this.input.placeholder=placeholder;
+      this.input.title=t('按线程、IRQ、处理函数、文件或 L12:3 筛选','Filter by thread, IRQ, handler, file or L12:3');
+      this.input.setAttribute('aria-label',placeholder+' · '+this.input.title);
+      this.kinds=el('div','concurrency-origin-types');
+      this.root=el('div','concurrency-entry-filter',this.input,this.kinds);
+      this.root.hidden=true;
+      this.update=kind=>{
+        if (!finder.panel.info.contains(this.root) || this.root.hidden) return;
+        this.filter(kind);
+        refresh();
+      };
+      this.input.oninput=()=>this.update(this.kind);
+      this.root.onkeydown=event=>{
+        if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        if (event.key==='Escape' && (this.input.value || this.kind!=='all')) {
+          this.input.value='';this.update('all');this.input.focus();
+        } else if (event.target===this.input && event.key==='ArrowDown') list.querySelector('button')?.focus();
+        else if (event.target===this.input && event.key==='Enter') {
+          const first=list.querySelector('button');
+          if (first?.getAttribute('aria-pressed')!=='true') first?.click();
+        } else return;
+        event.preventDefault();event.stopPropagation();
+      };
+    }
+
+    show(entries=[],saved) {
+      this.root.hidden=entries.length<=result_page;
+      if (entries!==this.entries) {
+        this.entries=entries;this.matches=undefined;
+        this.kinds.replaceChildren();
+        if (!this.root.hidden) this.types();
+      }
+      this.input.value=this.root.hidden?'':saved?.query || '';
+      const kind=[...this.kinds.children].some(node=>node.dataset.entryKind===saved?.kind)?saved.kind:'all';
+      this.filter(kind);
+    }
+
+    types() {
+      const {t}=this.finder.panel;
+      const counts={all:this.entries.length,thread:0,irq:0,main:0};
+      for (const entry of this.entries) counts[origin_kind(entry)]++;
+      if (Object.values(counts).filter(Boolean).length<3) return;
+      const labels={all:t('全部','All'),thread:t('线程','Threads'),irq:t('中断','IRQs'),main:'main'};
+      for (const [kind,count] of Object.entries(counts)) {
+        if (!count) continue;
+        const tag=button(labels[kind]+' '+count,()=>this.update(kind));
+        tag.dataset.entryKind=kind;this.kinds.append(tag);
+      }
+    }
+
+    text(entry) {
+      const {finder}=this;
+      finder.entryText??=new WeakMap();
+      if (!finder.entryText.has(entry)) {
+        const fn=finder.panel.data.functions.get(entry.targets[0]);
+        const text=[finder.origin.label({entry}),entry.api,entry.path,position(entry),fn?.name,fn?.path];
+        finder.entryText.set(entry,text.join(' ').toLowerCase());
+      }
+      return finder.entryText.get(entry);
+    }
+
+    filter(kind) {
+      const query=this.input.value.trim().toLowerCase();
+      if (this.matches && query===this.query && kind===this.kind) return;
+      const {exact,terms,accepts}=registration_terms(query);
+      const base=this.matches && !this.exact && this.kind===kind && query.startsWith(this.query)?this.matches:this.entries;
+      this.matches=!query && kind==='all'?this.entries:base.filter(entry=>{
+        if ((kind!=='all' && kind!==origin_kind(entry)) || !accepts(entry)) return false;
+        if (!terms.length) return true;
+        const text=this.text(entry);
+        return terms.every(word=>text.includes(word));
+      });
+      this.query=query;this.exact=exact;this.kind=kind;
+      for (const tag of this.kinds.children) tag.setAttribute('aria-pressed',String(tag.dataset.entryKind===kind));
+    }
+
+    snapshot() {
+      if (!this.root.hidden) return {query:this.input.value,kind:this.kind};
+    }
+  }
+
   // Inverse of the object-wide filter. Keep one precise access fixed while
   // comparing its possible registrations, without building the search index.
   class site_origins {
@@ -557,18 +658,19 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.panel=panel;
       this.path=new access_path(finder,open || (item=>panel.reveal(item.row,true)),()=>panel.bookmark());
       this.list=el('div','concurrency-site-entries');
+      this.filter=new entry_query(finder,this.list,()=>this.page(0),
+        open?t('筛选对照访问入口','Filter comparison entries'):t('筛选当前访问入口','Filter current entries'));
       this.count=el('strong','');
       this.prev=button(t('上一页','Previous page'),()=>this.page(this.start-result_page));
       this.next=button(t('下一页','Next page'),()=>this.page(this.start+result_page));
       this.locate=button(t('定位已选入口','Locate selected entry'),()=>{
         if (!this.origin || !this.access) return;
-        const index=this.access.entries.indexOf(this.origin.entry);
-        this.page(index-index%result_page);
+        this.locate_entry(this.origin.entry);
         this.list.querySelector('[aria-pressed=true]')?.focus();
       });
       this.pager=el('div','concurrency-origin-pages',this.prev,this.next,this.locate);
       this.root=el('section','concurrency-site-origins',
-        el('div','concurrency-steps',this.count,this.pager),this.list,this.path.root);
+        el('div','concurrency-steps',this.count,this.pager),this.filter.root,this.list,this.path.root);
       this.root.onkeydown=event=>{
         if (event.key!=='Escape' || !this.origin || event.isComposing) return;
         event.preventDefault();event.stopPropagation();
@@ -580,21 +682,25 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     snapshot() {
       if (!this.access) return;
-      return {key:this.origin && origin_key(this.origin.entry),start:this.start,via:this.path.picks};
+      return {key:this.origin && origin_key(this.origin.entry),start:this.start,via:this.path.picks,filter:this.filter.snapshot()};
     }
 
     show(access,saved,row=access?.card.row) {
       if (!access) {
         this.access=this.origin=this.item=undefined;
+        this.visible=undefined;
+        this.filter.show();
         this.path.show(undefined);
         this.list.replaceChildren();
         return;
       }
       const {entries,fn}=access;
       if (this.access!==access || saved) {
+        if (this.access!==access) this.visible=undefined;
         this.access=access;
         const entry=saved?.key && entries.find(row=>origin_key(row)===saved.key);
         this.origin=entry?{entry}:undefined;
+        this.filter.show(entries,saved?.filter);
         this.page(saved?.start || 0);
       }
       if (entries.length) {
@@ -618,8 +724,13 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     // A shared choice is a single visit. Update each page in place and let
     // the pair record both paths together, keeping focus on the group.
     locate_entry(entry) {
-      const index=this.access.entries.indexOf(entry);
-      if (index<0) return;
+      let index=this.filter.matches.indexOf(entry);
+      if (index<0) {
+        index=this.access.entries.indexOf(entry);
+        if (index<0) return;
+        this.filter.show(this.access.entries);
+        this.start=undefined;
+      }
       const start=index-index%result_page;
       if (start!==this.start) this.page(start);
       if (entry!==this.origin?.entry) this.select(entry,this.list.children[index-start],false);
@@ -627,17 +738,25 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     page(start) {
       if (!this.access) return;
-      const {panel,access}=this,{t}=panel,{entries}=access;
+      const {panel,access}=this,{t}=panel,entries=this.filter.matches;
       const size=entries.length;
       this.start=start>=0 && start<size?start:0;
       const end=Math.min(this.start+result_page,size);
       const range=size>result_page?(this.start+1)+'–'+end+' / '+size:size;
-      this.count.textContent=size?t('此处入口','Entries at this site')+' · '+range:t('入口待确认','Unresolved entry');
-      this.pager.hidden=size<=result_page;
+      const matched=size!==access.entries.length && size<=result_page?size+' / '+access.entries.length:range;
+      this.count.textContent=access.entries.length?t('此处入口','Entries at this site')+' · '+matched:t('入口待确认','Unresolved entry');
+      this.prev.hidden=this.next.hidden=size<=result_page;
       this.prev.disabled=this.start===0;this.next.disabled=end===size;
-      this.list.replaceChildren();
       const visible=entries.slice(this.start,end);
       this.locate.hidden=!this.origin || visible.includes(this.origin.entry);
+      this.pager.hidden=this.prev.hidden && this.locate.hidden;
+      if (size && visible.length===this.visible?.length && visible.every((entry,i)=>entry===this.visible[i])) {
+        visible.forEach((entry,i)=>this.list.children[i].setAttribute('aria-pressed',String(entry===this.origin?.entry)));
+        return;
+      }
+      this.visible=visible;
+      this.list.replaceChildren();
+      if (!size && access.entries.length) this.list.append(el('small','concurrency-note',t('没有匹配的入口。','No matching entries.')));
       for (const entry of visible) {
         const kind=origin_kind(entry),name=entry.name || irq_name(entry);
         const label=kind==='thread'?t('线程','Thread')+' '+name:name;
@@ -658,12 +777,13 @@ globalThis.ZephyrProjectConcurrency=(()=>{
   // Both lists refer to the same indexed registrations. Comparing handlers
   // or visible names would merge distinct threads that run the same code.
   class origin_comparison {
-    constructor(pair) {
+    constructor(pair,finder) {
       this.pair=pair;
       this.tabs=el('div','concurrency-origin-types');
       this.list=el('div','concurrency-entry-options');
+      this.filter=new entry_query(finder,this.list,()=>this.page(0),finder.panel.t('筛选本组入口','Filter this group'));
       this.note=el('output','concurrency-note');
-      this.root=el('section','concurrency-entry-comparison',this.tabs,this.list,this.note);
+      this.root=el('section','concurrency-entry-comparison',this.tabs,this.filter.root,this.list,this.note);
       this.root.onkeydown=event=>{
         if (event.key!=='Escape' || !this.active || event.isComposing) return;
         event.preventDefault();event.stopPropagation();
@@ -692,6 +812,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     reset() {
       this.clear_marks();
+      this.filter.show();
       this.active=this.left=this.right=undefined;
       this.tabs.replaceChildren();this.list.replaceChildren();
     }
@@ -703,7 +824,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         this.active?.setAttribute('aria-expanded','false');
         this.active=tab;
         tab.setAttribute('aria-expanded','true');
-        this.page(entries,sides,0);
+        this.sides=sides;
+        this.filter.show(entries);
+        this.page(0);
       });
       tab.dataset.group=kind;tab.disabled=!entries.length;
       tab.setAttribute('aria-expanded','false');
@@ -711,21 +834,24 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     collapse() {
+      this.filter.show();
       this.list.replaceChildren();
       this.active.setAttribute('aria-expanded','false');
       this.active.focus();this.active=undefined;
     }
 
-    page(entries,sides,start) {
+    page(start) {
       const {panel}=this.pair,{t}=panel;
+      const entries=this.filter.matches;
       this.list.replaceChildren();
+      if (!entries.length) this.list.append(el('small','concurrency-note',t('没有匹配的入口。','No matching entries.')));
       const end=Math.min(start+result_page,entries.length);
       for (const entry of entries.slice(start,end)) {
         const name=panel.finder.origin.label({entry});
         const label=origin_kind(entry)==='thread'?t('线程','Thread')+' '+name:name;
         const pick=button(el('code','',label),()=>{
           if (!this.pair.live() || !this.list.contains(pick)) return;
-          for (const side of sides) side.locate_entry(entry);
+          for (const side of this.sides) side.locate_entry(entry);
           this.collapse();panel.bookmark();
         },'concurrency-entry-option');
         pick.dataset.origin=origin_kind(entry);
@@ -734,7 +860,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
       if (entries.length<=result_page) return;
       const move=offset=>{
-        this.page(entries,sides,offset);
+        this.page(offset);
         this.list.firstElementChild.focus();
       };
       const prev=button(t('上一页','Previous page'),()=>move(start-result_page));
@@ -795,7 +921,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.next=button(t('下一处对照','Next comparison'),()=>this.move(this.at+1));
       this.left=el('div','concurrency-compare-side');
       this.right=el('div','concurrency-compare-side');
-      this.origins=new origin_comparison(this);
+      this.origins=new origin_comparison(this,finder);
       this.current.path.onrender=()=>this.origins.compare();
       this.root=el('section','concurrency-comparison',
         el('div','concurrency-footer',this.tags,el('div','concurrency-walk',this.prev,this.counter,this.next)),
@@ -1573,7 +1699,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (menu && item.access?.entries.length>result_page) {
         actions.push([this.t('查看此处入口','Show entries at this site')+' · '+item.access.entries.length,()=>{
           this.inspect(item.key);
-          this.info.querySelector('.concurrency-site-origin')?.focus();
+          comparison.current.filter.input.focus();
         }]);
       } else if (item.access && (menu || item.access.entries.length===1)) {
         for (const entry of item.access.entries) {
