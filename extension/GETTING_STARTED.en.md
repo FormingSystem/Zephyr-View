@@ -43,6 +43,10 @@ A value of `n` means **Disabled**. **Not listed in this build** means the file h
 
 If a preview mentions both `CONFIG_SERIAL` and `CONFIG_UART_CONSOLE`, choose **Section settings** to check them together. For a shortened preview, choose **Excerpt settings**. Opening the list reads the build values. Each setting appears once, in order of first mention, with its enabled or disabled state, numeric value or **Not listed** status. Strings show **Set** and sensitive entries show **Value hidden**. Select a name to look it up or a line number to open the generated `.config`. Press `Esc` in the list to close it. Going back to an expanded list reads the values again.
 
+When the same term appears several times in a section, use `↑` and `↓` in the preview to move between matches. Select the counter to return to the current match. **Open file** selects that text in the editor. With focus on these buttons, use `Home` and `End` to reach the first and last matches. API results still open the declaration.
+
+Choose **Copy example** to copy a complete code block with its internal indentation. If the excerpt is cut short or the block format is unclear, open the original file. Even when VS Code associates `.config` with C or C++, looking up a configuration line uses only the setting name.
+
 Choose **← Back** or **→ Forward**, or press `Alt+←` or `Alt+→`, to restore a query, category and reading position. The manual keeps up to 24 steps, including lookups from the editor, concurrency diagram and preview links. Typing a query counts as one step.
 
 When you open the manual, Zephyr View indexes the selected local Zephyr checkout. It covers `.rst` and `.md` files in `doc/` and selected API declarations with documentation comments in `include/zephyr/`. It skips directories such as `releases`, `images` and `build`. Without a valid local checkout or in an untrusted workspace, search covers only the bundled user guide.
