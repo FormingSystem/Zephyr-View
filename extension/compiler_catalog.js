@@ -100,36 +100,56 @@ async function board_facts(s, env) {
   } catch {return {};}
 }
 
+// Interpret only the literal tests used by the SDK. Unknown CMake conditions
+// stay unknown, so an unconfigured board cannot silently inherit a fallback.
 function condition(expression, facts) {
-  if (!/^CONFIG_\w+$/.test(expression)) return undefined;
-  if (facts.config) return facts.config.get(expression) === 'y';
-  // After Zephyr's arm/arm64 architecture split the board metadata distinguishes the two.
-  if (facts.split_arm && expression === 'CONFIG_ARM64') return facts.arch === 'arm64';
+  const target=/^(?:ARCH|"\$\{ARCH\}"|\$\{ARCH\})\s+STREQUAL\s+(?:"([\w-]+)"|([\w-]+))$/i.exec(expression);
+  if (target) return facts.arch===(target[1] || target[2]);
+  const test=/^(NOT\s+)?(DEFINED\s+)?(CONFIG_\w+)$/.exec(expression);
+  if (!test) return;
+  const [,negative,defined,flag]=test;
+  let enabled;
+  if (facts.config) enabled=defined ? facts.config.has(flag) : facts.config.get(flag)==='y';
+  else if (!defined && facts.split_arm && flag==='CONFIG_ARM64') enabled=facts.arch==='arm64';
+  if (enabled!==undefined) return negative ? !enabled : enabled;
 }
 
-/** Read literal SDK triplet assignments; unresolved branches and SoC substitutions stay unknown. */
-function sdk_triplet(script, facts) {
+// Each branch remembers whether a preceding arm of this same if-chain won.
+// Keep nested decisions separate, including inactive outer branches.
+function nextBranch(taken, matches) {
+  if (taken===true) return {taken:true,active:false};
+  if (taken===false) return {taken:matches,active:matches};
+  return {taken:matches===true ? true : undefined,active:matches===false ? false : undefined};
+}
+
+function literalTarget(script, facts, variable) {
   if (!facts.arch) return;
-  const branch = [], candidates = new Set();
-  const statements = script.replace(/#[^\n]*/g,'').matchAll(/\b(if|elseif|else|endif|set)\s*\(\s*([^()]*)\)/gi);
+  const branches=[], candidates=new Set();
+  const statements=script.replace(/#[^\n]*/g,'').matchAll(/\b(if|elseif|else|endif|set)\s*\(\s*([^()]*)\)/gi);
   for (const [,keyword,raw] of statements) {
-    const command = keyword.toLowerCase(), value = raw.trim();
-    if (command === 'if') branch.push(condition(value,facts));
-    else if (command === 'endif') branch.pop();
-    else if (command === 'elseif') branch[branch.length-1] = undefined;
-    else if (command === 'else') {
-      const before = branch.pop();
-      branch.push(before === undefined ? undefined : !before);
-    } else if (!branch.includes(false)) {
-      const [variable,triplet] = value.split(/\s+/);
-      if (variable !== 'CROSS_COMPILE_TARGET_'+facts.arch || !triplet) continue;
-      if (branch.includes(undefined)) return;
-      const resolved = triplet.replace('${SOC_TOOLCHAIN_NAME}',facts.config?.get('CONFIG_SOC_TOOLCHAIN_NAME') || '?');
+    const command=keyword.toLowerCase(), value=raw.trim();
+    if (command==='if') branches.push(nextBranch(false,condition(value,facts)));
+    else if (command==='endif') {
+      if (!branches.pop()) return;
+    } else if (command==='elseif' || command==='else') {
+      const previous=branches.pop();
+      if (!previous) return;
+      branches.push(nextBranch(previous.taken,command==='else' ? true : condition(value,facts)));
+    } else if (command==='set' && !branches.some(branch=>branch.active===false)) {
+      const [name,triplet,...extra]=value.split(/\s+/);
+      if (name!==variable) continue;
+      if (!triplet || extra.length || branches.some(branch=>branch.active===undefined)) return;
+      const resolved=triplet.replace(/^"([^"]+)"$/,'$1')
+        .replace('${SOC_TOOLCHAIN_NAME}',facts.config?.get('CONFIG_SOC_TOOLCHAIN_NAME') || '?');
       if (!/^[\w.-]+$/.test(resolved)) return;
       candidates.add(resolved);
     }
   }
-  return candidates.size === 1 ? [...candidates][0] : undefined;
+  return !branches.length && candidates.size===1 ? [...candidates][0] : undefined;
+}
+
+function sdk_triplet(script, facts) {
+  return literalTarget(script,facts,'CROSS_COMPILE_TARGET_'+facts.arch);
 }
 
 function compare_versions(left,right) {
@@ -207,7 +227,7 @@ async function sdk_metadata(sdk, base) {
   const tests=llvm.replace(/#[^\n]*/g,'').matchAll(
     /\b(?:if|elseif)\s*\(\s*(?:ARCH|"\$\{ARCH\}"|\$\{ARCH\})\s+STREQUAL\s+(?:"([\w-]+)"|([\w-]+))\s*\)/gi);
   const architectures = new Set([...tests].map(([,quoted,bare])=>quoted || bare));
-  return {families, modern:Boolean(modern), script, split_arm:Boolean(arm64), architectures};
+  return {families, modern:Boolean(modern), script, split_arm:Boolean(arm64), architectures, llvm};
 }
 
 function probe_path(file) {
@@ -236,8 +256,12 @@ async function sdk_catalog(sdk, base, facts) {
   const [gnu,llvm] = await Promise.all([probe_image(gcc),probe_image(clang)]);
   if (gnu) options.push({id:'sdk:gnu',family:'gnu',label:'GNU · '+triplet,path:gcc,
     source:'sdk',compatibility:'sdk',variant:families?'zephyr/gnu':'zephyr'});
-  if (llvm) options.push({id:'sdk:llvm',family:'llvm',label:'LLVM · Clang',path:clang,
-    source:'sdk',compatibility:'sdk',variant:'zephyr/llvm'});
+  if (llvm) {
+    const target=literalTarget(metadata.llvm,facts,'triple');
+    const label=target ? 'LLVM · Clang · '+target : 'LLVM · Clang';
+    options.push({id:'sdk:llvm',family:'llvm',label,path:clang,
+      source:'sdk',compatibility:'sdk',variant:'zephyr/llvm'});
+  }
   return {options,triplet};
 }
 
