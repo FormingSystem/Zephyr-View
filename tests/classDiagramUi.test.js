@@ -221,7 +221,7 @@ function check_class_finder(check,t) {
   const go=direction=>q('[data-member-page="'+direction+'"]').click();
   const first=q('.uml-card');
   q('[data-more]').click();
-  check(q('.uml-card')===first && q('[data-more]').textContent.includes('4993–5000 / 5000') &&
+  check(q('.uml-card')===first && q('.uml-member-find').textContent.includes('4993–5000 / 5000') &&
     q('[data-member-page=next]').disabled && q('.uml-card .picked').dataset.umlMember==='int slot4999',
     'expand at a deep selection and stop at the partial last page');
   go('prev');
@@ -229,9 +229,9 @@ function check_class_finder(check,t) {
     document.activeElement.dataset.memberPage==='prev','keep page control focus and bound rendered declarations');
   check(q('.uml-member-pages').scrollWidth<=q('.uml-member-pages').clientWidth+1,'member pagination fits narrow diagrams');
   show();query('slot12 L14');results()[0].click();
-  check(q('[data-more]').textContent.includes('13–24 / 5000') && q('.uml-card .picked').dataset.memberIndex==='12',
+  check(q('.uml-member-find').textContent.includes('13–24 / 5000') && q('.uml-card .picked').dataset.memberIndex==='12',
     'finder synchronizes the open page with a distant field');
-  q('.uml-back').click();check(q('[data-more]').textContent.includes('4981–4992 / 5000'),'restore the browsed page independently');
+  q('.uml-back').click();check(q('.uml-member-find').textContent.includes('4981–4992 / 5000'),'restore the browsed page independently');
   go('next');
   check(q('.uml-card .picked').dataset.memberIndex==='4999' && events.length===1,'the exact selected field survives browsing without opening source');
   q('[data-more]').click();check(q('.uml-range').textContent==='4996–5000 / 5000','collapse around the selected field');
@@ -253,17 +253,17 @@ function check_class_finder(check,t) {
   q('[data-more]').click();
   check(q('[data-member-page=prev]').disabled,'first member page has no previous page');
   wire.click();
-  check(q('.uml-evidence').dataset.memberIndex==='4999' && q('.uml-hit.picked') && q('[data-more]').textContent.includes('4993–5000 / 5000'),
+  check(q('.uml-evidence').dataset.memberIndex==='4999' && q('.uml-hit.picked') && q('.uml-member-find').textContent.includes('4993–5000 / 5000'),
     'clicking a relationship reveals its declaration even on a later member page');
   go('prev');go('prev');
   check(neighbor===q('[data-owner="bus"]') && wire===q('button[data-uml-edge]') && events.length===2,'reuse neighbors and labels during member browsing');
   q('[data-uml-pivot="bus"]').click();
   check(q('.uml-evidence').dataset.memberIndex==='4999','show the selected field at the other end of a pivot');
   q('.uml-back').click();
-  check(q('[data-more]').textContent.includes('4969–4980 / 5000'),'back restores the prior browsed range');
+  check(q('.uml-member-find').textContent.includes('4969–4980 / 5000'),'back restores the prior browsed range');
   editor.focus();
   check(view.follow_line(2501,uri) && q('.uml-card .picked').dataset.memberIndex==='2499' &&
-    q('[data-more]').textContent.includes('2497–2508 / 5000') && document.activeElement===editor,
+    q('.uml-member-find').textContent.includes('2497–2508 / 5000') && document.activeElement===editor,
     'source follows an open member page without focusing its controls');
 
   const linked={nodes:[{...nodes[0],members:[...members,{name:'Buffer *next',line:104}]},...nodes.slice(1)],
@@ -297,6 +297,60 @@ function check_class_finder(check,t) {
   show();query('');check(results().some(row=>row.dataset.result==='type:a'),'editing the contextual filter searches the whole diagram');
   view.update(linked,true,uri,5);
   check(!view.follow_line(105,uri) && !q('.uml-finder') && q('.uml-find').disabled,'ignore stale declarations');
+
+  const record={...large,id:'b',name:'RegisterFile',members:large.members.slice()};
+  record.members[4888]={name:'struct Screen *active, *backup',line:4890};
+  const local={nodes:[large,record,nodes[1]],edges:[
+    ...['active','backup'].map(label=>({from:'b',to:'a',label,kind:'association',line:4891,member:4888})),
+    {from:'b',to:'bus',label:'device',kind:'association',line:4999,member:4997}
+  ]};
+  view.update(local,false,uri,6);view.visit('a');
+  const member=s=>q('[data-owner="b"] '+s);
+  const searchMembers=()=>member('.uml-member-find').click();
+  const filterMembers=value=>{
+    const input=q('.uml-member-dialog input');
+    input.value=value;input.dispatchEvent(new Event('input'));
+  };
+  const choices=()=>[...view.root.querySelectorAll('.uml-member-dialog .uml-find-results button')];
+  const selectedWire=q('button[data-uml-edge="1"]'),focus=q('.uml-focus'),count=events.length;
+  member('[data-more]').click();searchMembers();
+  check(q('.uml-member-dialog[open]') && choices().length===10 && view.index.memberLists.size===1 && !view.index.rows,
+    'index only the requested card and mount one page');
+  const cache=view.index.memberLists.get('b');
+  const seek=q('.uml-member-seek');
+  check(!seek.hidden && seek.max==='501','count all candidate links for the mouse shortcut');
+  seek.value=seek.max;seek.dispatchEvent(new Event('input'));
+  check(choices().length===1 && choices()[0].textContent.includes('#5000') && member('[data-member-index="0"]'),
+    'jump to the last result page without changing the card');
+  filterMembers('#5001');check(!choices().length,'out-of-bounds number stays empty');
+  filterMembers('#0');check(!choices().length,'member numbering starts at one');
+  filterMembers('slot4999 L5001');
+  check(seek.hidden && choices().length===1 && choices()[0].textContent.includes('#5000'),'exclude identical names in the neighboring card');
+  choices()[0].click();
+  check(member('.picked').dataset.memberIndex==='4999' && q('.uml-focus')===focus && view.focus==='a' &&
+    selectedWire===q('button[data-uml-edge="1"]'),'seek on the neighbor without moving the focus or replacing its wire');
+  searchMembers();
+  check(q('.uml-member-dialog input').value==='slot4999 L5001' && choices()[0].hasAttribute('aria-current') &&
+    cache===view.index.memberLists.get('b'),'reopen a cached member search at the chosen field');
+  filterMembers('#4889');check(choices().length===2,'keep separate relationship choices under a shared number');
+  filterMembers('#4889 backup L4891');check(choices().length===1 && choices()[0].dataset.result==='edge:1','match the exact declarator');
+  choices()[0].click();
+  check(member('.uml-evidence').dataset.memberIndex==='4888' && selectedWire.classList.contains('picked') && events.length===count,
+    'highlight the chosen field and wire without opening an editor');
+  member('[data-member-page=prev]').click();searchMembers();
+  filterMembers('missing');q('.uml-member-current').click();
+  check(q('.uml-member-dialog [aria-current]').dataset.result==='edge:1','recover the selection after browsing another page');
+  q('.uml-member-dialog .uml-find-bar button:last-child').click();
+  check(!member('.uml-evidence'),'closing the search leaves the displayed member range alone');
+  q('.uml-back').click();
+  check(member('.picked').dataset.memberIndex==='4999','back restores the previous range and selected field');
+  searchMembers();filterMembers('#4998');choices()[0].click();
+  check(view.focus==='b' && q('.uml-hit.picked').dataset.umlEdge==='2','reveal an off-screen relationship on the declaring card');
+  show();choose('members');query('backup L4891');
+  check(q('.uml-finder[open] .uml-find-results button').dataset.result==='edge:1','reuse local declarations in global search');
+  q('.uml-finder[open] .uml-find-bar button').click();searchMembers();
+  view.update(local,true,uri,6);
+  check(!q('.uml-member-dialog') && member('.uml-member-find').disabled,'close and disable stale member lookups');
   editor.remove();view.dispose();view.root.remove();
 }
 

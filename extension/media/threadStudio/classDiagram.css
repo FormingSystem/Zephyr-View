@@ -46,8 +46,14 @@
 /* Wrap the field on narrow splits. The whole caption opens the picker. */
 .uml-path-choice span:first-child {overflow-wrap:anywhere; max-height:5.6em; overflow:auto; line-height:1.4;}
 .uml-path-choice :is(select,.uml-path-open) {position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; font:inherit;}
-.uml-path-current {margin-inline-start:auto; color:var(--uml-action);}
-.uml-path-dialog .uml-find-bar {flex-wrap:wrap;}
+.uml-path-current,.uml-member-current {margin-inline-start:auto; color:var(--uml-action);}
+:is(.uml-path-dialog,.uml-member-dialog) .uml-find-bar {flex-wrap:wrap;}
+.uml-member-dialog strong {overflow-wrap:anywhere;}
+.uml-member-dialog > .uml-find-bar:first-child {display:grid; grid-template-columns:minmax(0,1fr) auto auto;}
+.uml-member-dialog.uml-member-paged {height:min(85vh,39rem);}
+.uml-member-paged .uml-find-results {flex:1;}
+.uml-member-dialog input.uml-member-seek {flex:1; width:0; padding:0; border:0; background:none; accent-color:var(--uml-action); cursor:pointer;}
+.uml-member-dialog output {font-variant-numeric:tabular-nums;}
 .uml-path-choice:focus-within {outline:1px solid var(--vscode-focusBorder,currentColor); outline-offset:-1px;}
 .uml-path button {flex:none; padding:.35em .45em; color:var(--uml-action);}
 .uml-path button:disabled {opacity:.45;}
@@ -87,8 +93,10 @@
 .uml-conditional {display:inline; margin-inline-start:.35em; color:var(--vscode-editorWarning-foreground);}
 .uml-card button[data-more] {color:var(--uml-action); font-size:.92em;}
 .uml-card .uml-range {padding:.25em .75em; font-variant-numeric:tabular-nums;}
-.uml-member-pages {display:grid; grid-template-columns:1.75em minmax(0,1fr) 1.75em; border-bottom:1px solid var(--uml-border);}
+.uml-member-pages {display:grid; grid-template-columns:1.75em minmax(0,1fr) 1.75em 1.75em; border-bottom:1px solid var(--uml-border);}
 .uml-workspace .uml-member-pages button {padding:.35em .15em; text-align:center; color:var(--uml-action); font-variant-numeric:tabular-nums; outline-offset:-2px;}
+.uml-member-pages .uml-member-find {text-decoration:underline dotted; text-underline-offset:.2em;}
+.uml-member-pages [data-more] {border-inline-start:1px solid var(--uml-border);}
 .uml-member-pages button:disabled {opacity:.4; cursor:default;}
 .uml-member-pages button:hover:enabled {background:var(--vscode-list-hoverBackground);}
 .uml-lane {display:flex; flex-direction:column; align-items:center; align-self:center; padding:10px 26px; grid-column:2; gap:12px; pointer-events:none;}
