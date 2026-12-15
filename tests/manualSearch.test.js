@@ -417,6 +417,47 @@ test('example picker counts distinct co-occurring blocks, reuses their ranks and
   assert.equal(index.search(filtered).counts.example,0);
 });
 
+test('going back to an example query reuses its name index within a bounded reading history',()=>{
+  const index=new ManualIndex();
+  index.add('doc','board.md','# Board\n'+Array.from({length:80},(_,i)=>
+    '~~~c\ninit(); CONFIG_CORE CONFIG_PORT_'+(i%2)+' '+(i%2?'wake':'sleep')+' '+(i%3?'pin':'adc')+'\n~~~\n').join(''));
+  const request=query=>({query,kind:'example'});
+  const open=query=>index.resultPage(request(query),0,'@CONFIG_CORE');
+  assert.equal(open('init').total,80);
+  const original=index.exampleFilter;
+  assert.equal(original.cost,240);
+  for (const query of ['wake','pin','sleep']) open(query);
+  const rowFor=index.rowFor.bind(index);
+  let reads=0;
+  index.rowFor=id=>{reads++;return rowFor(id);};
+  assert.equal(open('init').total,80);
+  assert.equal(reads,12,'only fetch visible picker rows');
+  assert.equal(index.exampleFilter,original);
+  open('adc');
+  assert.equal(index.exampleFilters.size,4);
+  assert.ok(index.exampleFilters.has(original.ids),'recent visit promoted');
+  assert.equal([...index.exampleFilters.values()].some(set=>set.byBlock.length===40 &&
+    set.byName.has('CONFIG_PORT_1')),false,'oldest ranking dropped');
+  index.add('doc','other.md','# New\n~~~c\ninit(); CONFIG_CORE\n~~~');
+  assert.equal(index.exampleFilters.size,0);
+  assert.equal(open('init').total,81);
+  assert.notEqual(index.exampleFilter,original);
+});
+
+test('a single dense example ranking releases inactive name indexes',()=>{
+  const index=new ManualIndex();
+  const names=Array.from({length:220},(_,i)=>'CONFIG_KEY_'+i).join(' ');
+  index.add('doc','dense.md','# Demo\n'+('~~~c\nstart(); '+names+'\n~~~\n').repeat(300)+'~~~c\nstop();\n~~~\n'.repeat(2));
+  const open=query=>index.resultPage({query,kind:'example'},0);
+  open('stop');
+  open('start');
+  assert.ok(index.exampleFilter.cost>65536);
+  assert.equal(index.exampleFilters.size,1);
+  open('stop');
+  assert.equal(index.exampleFilters.size,1);
+  assert.equal(index.exampleFilter.cost,2);
+});
+
 test('edit applied filters using original ranks and reuse the posting lists even across pages',()=>{
   const index=new ManualIndex();
   index.add('doc','gpio.md','# Calls\n'+Array.from({length:120},(_,i)=>

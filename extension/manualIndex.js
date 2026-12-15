@@ -483,6 +483,7 @@ class ManualIndex {
     this.signatureHits=new WeakMap();
     this.annotationHits=new WeakMap();
     this.exampleRankings=new WeakMap();
+    this.exampleFilters=new Map();
     this.contents = {all:[], api:[], doc:[], guide:[]};
     this.sources = new Map();
     this.symbols = new Set();
@@ -551,6 +552,7 @@ class ManualIndex {
     this.contexts.clear();
     this.annotationHits.delete(this.contents);
     this.exampleRankings.delete(this.contents);
+    this.exampleFilters.clear();
     this.active=this.resultFilter=this.exampleFilter=undefined;
     this.declarations=undefined;
   }
@@ -986,10 +988,30 @@ class ManualIndex {
   }
 
   // Build this only when the reader asks to narrow a set of examples.
-  // Keep one ranked set. Index both directions so that narrowing the
-  // suggestions only visits distinct names in the surviving blocks.
+  // Back/forward visits share the ranking's identity. Retain at most four
+  // rankings and 64K blocks plus name occurrences across those rankings.
+  // A larger active index stands alone until the next query.
   exampleCompanions(ids) {
     if (this.exampleFilter?.ids===ids) return this.exampleFilter;
+    const recent=this.exampleFilters;
+    let entry=recent.get(ids);
+    if (entry) recent.delete(ids);
+    else {
+      entry=this.indexExampleNames(ids);
+      let cost=entry.cost;
+      for (const previous of recent.values()) cost+=previous.cost;
+      while (recent.size && (recent.size>=4 || cost>65536)) {
+        const oldest=recent.keys().next().value;
+        cost-=recent.get(oldest).cost;
+        recent.delete(oldest);
+      }
+    }
+    recent.set(ids,entry);
+    this.exampleFilter=entry;
+    return entry;
+  }
+
+  indexExampleNames(ids) {
     const byName=new Map(),byBlock=[];
     for (const [i,id] of ids.entries()) {
       const names=[];
@@ -1006,13 +1028,14 @@ class ManualIndex {
       }
     }
     const suggestions=[];
+    let cost=ids.length;
     for (const [name,{indices}] of byName) {
+      cost+=indices.length;
       if (indices.length===ids.length) continue;
       suggestions.push({name,count:indices.length});
     }
     suggestions.sort((a,b)=>b.count-a.count);
-    this.exampleFilter={ids,byName,byBlock,suggestions:suggestions.slice(0,5),recent:new Map()};
-    return this.exampleFilter;
+    return {ids,byName,byBlock,cost,suggestions:suggestions.slice(0,5),recent:new Map()};
   }
 
   resultIndices(ids,filter) {
