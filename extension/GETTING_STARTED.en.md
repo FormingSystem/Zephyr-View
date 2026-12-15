@@ -73,6 +73,8 @@ When a section has multiple matches, click the list icon beside the match arrows
 
 Use words from the same source line to filter across all pages. Enter `L98` to restrict results to line 98, or `L98:41 FIFO` to find a match at column 41 of that line when the line contains `FIFO`. Lines and columns start at 1. Clear the filter to show all matches in the section.
 
+Suppose 3 of 12 matches in the section share a line with `FIFO`. Enter `FIFO` and choose **Show only 3 matches**. Use `↑` and `↓` to visit those three matches or `Home` and `End` to reach the first and last. The current match stays selected if it qualifies. Otherwise you start at the first match. Reopen the list to change the filter or press `Esc` to cancel an edit. Choose **×** beside the filter to restore all matches at the same file position.
+
 Choose **Find in results** beside the result count to filter the current category by title and file path. For example, search for `k_` under API, then enter `kernel.h k_mutex`. Enter `#401` to find item 401 in the original results. Select a result to jump across pages without changing the query or category. Press `Esc` to cancel.
 
 For lists of more than 12 results or section matches, drag the slider to preview the range. Release it to jump straight to that page. Choose **↩** to return to the item you are reading. The button disappears if the filter excludes that item. With a row focused, use `Page Up` and `Page Down` to turn pages or `↑` and `↓` to move one row at a time across pages.

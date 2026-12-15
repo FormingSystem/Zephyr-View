@@ -60,6 +60,8 @@ When at least two other locations are available, open **Diagram history** with t
 
 To see which types reference the current type, choose the page number or the **Links** count below the diagram. In **Find adjacent relationships**, select **Incoming**. Use **Outgoing** for types referenced by this type or **Self** for self-references. Only directions with matches appear. Filter by field name or a line such as `L42`. Select a result to highlight its field and connector while keeping the same type in focus.
 
+Select one of several matching links. Use **Previous relationship** and **Next relationship** below the diagram to cycle across groups. Select the count to reopen the filtered list. Choosing a connector or an unambiguous field on the diagram updates the position. Choose **×** to end relationship navigation and restore group paging with the current link highlighted.
+
 To share the diagram, choose **Export PlantUML…** and save a `.puml` file. It contains the resolved types and relationships for the current file. If PlantUML is installed, choose **Preview with PlantUML** after saving to use its configured local or server renderer. The built-in view and export both work offline. [PlantUML extension guide](https://marketplace.visualstudio.com/items?itemName=jebbs.plantuml)
 
 ## Trace a pipeline, a sequence and a control-flow branch
@@ -164,7 +166,7 @@ To find which entry points can call the current function synchronously, open **C
 Suppose `main` and the work handler `save_work_fn` both reach `save_config` through the call in `commit_config` at `storage.c L8:9`. Paths merge only where every remaining call site matches. “2 entries” at the junction means two entry functions on the current filtered page use that section. Each page holds up to 24 entries. Call frequency requires runtime measurement. The work handler is a separate entry. The map omits the asynchronous submission.
 
 - Hover over an entry or focus it with the keyboard to highlight its path to the target. Select the entry name to use that path and keep the target and viewport in place.
-- Select a file, line and column to start a walkthrough. On a shared section, the walkthrough follows only the known path from that call to the target, leaving the entry unspecified. Choose **Back to position** to resume reading.
+- Select a file, line and column to start a walkthrough. On a shared section, the walkthrough follows only the known path from that call to the target, leaving the entry unspecified. Choose **Back to entry map** to return to the target statement and call site with the same filter, page and expanded segments. Trace the entries again if the build information has changed.
 - For equally short paths or multiple call sites, select the entry under **Needs confirmation · Choose call site**, then choose by line and column. Use **Change entry** or **Previous choice** to try another route.
 
 In **Choose call site** or **Compare paths**, filter by function, argument, condition, file and source position together. For example, `emit READY_OFF L3` finds calls to `emit` containing `READY_OFF` on line 3. For multiple calls on that line, use `L3:34` to specify a column.
@@ -288,6 +290,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
 
    In **Compare accesses**, revisit up to 16 recent comparison sites with their entry, filters, page and path intact. A new thread or interrupt filter takes precedence. Ending the comparison clears these choices.
 
+   Switch between a thread and an interrupt at the same access site, then switch back to return to the exact call line and column. Each side remembers choices for up to 16 recent handlers. Registrations of the same handler share its path.
+
    To see where the paths first diverge, choose **Shared entries** and select a thread or IRQ to trace its paths to both accesses. Each registration has its own entry even when several threads or IRQs share a handler. If there are several possible calls, select a line and column on each side to highlight the first difference. Selecting an entry under **Current only** or **Comparison only** updates just that side. If either entry is unresolved, Studio cannot tell whether the two sites share an entry.
 
    If the entry selected on one side can also reach the other access, choose **Use current entry for both** or **Use comparison entry for both**. The editor stays in place. Matching calls before the first difference appear once under **Shared path**. Select a step to open its source. Choose **Expand both paths** to see any omitted steps and use **Change** to select a different call site on either side. Choose **Merge shared path** to collapse them again.
@@ -404,6 +408,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
    While **Reading watches** is visible, you can switch frames or reveal the source. Only results for the inspected frame appear. Wait for the refresh to finish before editing variables.
 
    During one pause, **Previous frame**, **Next frame** and the frame list can reuse recently read locals for the same thread. Watches are evaluated again for the selected frame. Writing a variable, switching threads or resuming execution invalidates the saved values.
+
+   In narrow panes, long variable names and pointer values can appear on separate lines. When you choose **Edit** or jump to a change, Studio scrolls the name and value below the filter bar together if space permits. The input or current value takes priority in a short pane.
 
    Use **Previous frame** and **Next frame** to move through loaded frames in numerical order. Click the file and line to see the inspected frame in the editor with the inspector open. Choose **Reveal pause location** on the toolbar to see the source for frame `#0`.
 

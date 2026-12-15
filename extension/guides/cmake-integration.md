@@ -51,6 +51,8 @@
   如果厂商在 `generic.cmake` 中用 `set()` 声明编译器列表，再用 `TOOLCHAIN_VARIANT_COMPILER IN_LIST` 判断，工具链选择器也会列出这些家族。可以用 `list(APPEND …)` 或 `list(PREPEND …)` 加入固定名称。动态值或条件修改过的列表需要由 CMake 在配置时确认。候选名称只说明工程声明了支持，实际编译器以配置结果为准。
 
   对于用 `ARCH IN_LIST` 选择目标的 SDK，扩展按每个判断位置的架构列表和当前构建的 Kconfig 条件解析目标。后面追加的架构只影响后续判断。若列表依赖动态变量，请先配置工程，再核对实际目标。
+
+  工具链选择器也能识别 `MATCHES` 中首尾锚定的固定名称，例如 `^riscv$`，以及括号中的候选名称，例如 `^(llvm|gnu|armclang)$`。架构匹配也可与 Kconfig 条件组合。动态表达式和带通配符的规则仍需通过 CMake 配置确认。
 - **仅为当前应用和板使用 Clang。** 若只有 LLVM 适用，看到「采用 LLVM / Clang」可直接点击。GNU 和 LLVM 都可用时，选中 LLVM 并点「应用」。保留「自动」时，推荐项不会覆盖工程选择。配置后，若能从 SDK 规则和当前构建的 `.config` 确认目标，编译器列表会显示类似 `LLVM · Clang · armv7m-none-eabi` 的名称。条件不明时只显示 `LLVM · Clang`。列表优先采用 SDK 在 `CMAKE_C_COMPILER_TARGET` 中明确设置的 C 目标，包括通过 `triple` 传入的目标。 如果 SDK 用 `OR` 并列多个架构名，扩展会逐一识别，再根据当前构建的配置判断架构分支内的 `AND` 和 `OR` 条件。
 - **并存多个版本。** 将工作区的 `ZEPHYR_SDK_INSTALL_DIR` 指向多个 `zephyr-sdk-*` 子目录的共同父目录。按子目录名区分同名编译器，选中一项并应用，构建命令会带入具体 SDK 目录和工具链。若工程已用 `-DZEPHYR_SDK_INSTALL_DIR` 指定目录，优先使用工程指定的位置。
 - **切换后验证。** 要恢复原工程参数，选「自动」并应用。切换工具链或 SDK 后，使用新构建目录，或确认当前应用与目标后点「清除配置」。重新配置，核对 `CMakeCache.txt` 中的 `CMAKE_C_COMPILER` 和 `compile_commands.json` 中当前源文件的命令。
