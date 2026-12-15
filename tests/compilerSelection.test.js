@@ -700,6 +700,41 @@ test('an interrupted SDK metadata read fails all waiters and the next scan retri
   assert.equal(attempts,2);
 });
 
+test('warm SDK pickers reuse valid image headers but recheck versions, access and explicit selections', async t=>{
+  const {sdk,base,gcc}=await fixture(t);
+  const clang=await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const scan=async()=>(await catalog.sdk_catalog(sdk,base,{arch:'arm',config:new Map()})).options.map(row=>row.path);
+  const open=fs.open, access=fs.access;
+  const reads=[];
+  let denied=false,failOnce=true;
+  t.mock.method(fs,'open',async(file,...args)=>{
+    reads.push(file);
+    if (file===clang && failOnce) {failOnce=false; throw Error('busy');}
+    return open(file,...args);
+  });
+  t.mock.method(fs,'access',async(file,...args)=>{
+    if (denied && file===gcc) throw Error('permission changed');
+    return access(file,...args);
+  });
+  assert.deepEqual(await scan(),[gcc]);
+  assert.deepEqual(await scan(),[gcc,clang]);
+  assert.deepEqual(await scan(),[gcc,clang]);
+  assert.equal(reads.length,3);
+  denied=true;
+  assert.deepEqual(await scan(),[clang]);
+  denied=false;
+  assert.equal(await catalog.executable(gcc),true);
+  assert.equal(reads.length,4,'manual selection reads the file directly');
+  await fs.writeFile(gcc,Buffer.alloc(host_image.length));
+  const later=new Date(Date.now()+5000);
+  await fs.utimes(gcc,later,later);
+  assert.deepEqual(await scan(),[clang]);
+  assert.equal(reads.length,5,'same-length replacement has a different version');
+  clearToolchainDiscovery();
+  assert.deepEqual(await scan(),[clang]);
+  assert.equal(reads.length,7);
+});
+
 test('a warm compiler scan observes a replaced or removed binary and a different search path', async t => {
   const {s,context,cross,root} = await fixture(t);
   const paths = async () => (await selection.compiler_choices(context,s)).options.map(row=>row.path);
@@ -728,7 +763,7 @@ test('overlapping compiler scans bound directory probes and share I/O without sh
   const stat=fs.stat,open=fs.open;
   let active=0,peak=0,dirs=0,images=0;
   t.mock.method(fs,'stat',async (file,options)=>{
-    if (!options?.bigint) return stat(file,options);
+    if (!options?.bigint || file===gcc) return stat(file,options);
     dirs++;
     peak=Math.max(peak,++active);
     try {return await stat(file,options);}

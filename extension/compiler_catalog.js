@@ -6,7 +6,7 @@ const {hostBinDirectories} = require('./hostExecutables');
 const {readBoards} = require('./boardCatalog');
 const {platformTarget, readPlatformArchitectures} = require('./platformArchitecture');
 const {hasCurrentBuild} = require('./target');
-const {compilerDirectories,toolchainDeclarations,buildArchitectures,sdkTargetRules,probeCompilerPath} = require('./toolchainDiscoveryCache');
+const {compilerDirectories,compilerImages,toolchainDeclarations,buildArchitectures,sdkTargetRules,probeCompilerPath} = require('./toolchainDiscoveryCache');
 
 const unavailable = error=>['ENOENT','ENOTDIR','EACCES','EPERM','EISDIR'].includes(error.code);
 
@@ -40,22 +40,32 @@ async function declaration(file) {
   return toolchainDeclarations.read(key,()=>text(source),Boolean);
 }
 
-/** SDK/package searches never execute workspace binaries. Select the current host's executable. */
-async function executable(file) {
+// Reading four bytes distinguishes the host format without running a compiler.
+async function hostFormat(file) {
+  const handle=await fs.open(file,'r');
+  try {
+    const header=Buffer.alloc(4);
+    await handle.read(header,0,4,0);
+    if (process.platform==='win32') return header.toString('ascii',0,2)==='MZ';
+    if (header.toString('ascii',0,2)==='#!') return true;
+    if (process.platform==='darwin')
+      return [0xfeedface,0xcefaedfe,0xfeedfacf,0xcffaedfe,0xcafebabe,0xbebafeca,0xcafebabf,0xbfbafeca].includes(header.readUInt32BE());
+    return header.equals(Buffer.from([0x7f,0x45,0x4c,0x46]));
+  } finally {await handle.close();}
+}
+
+// Always recheck access and file identity, even on a warm picker. Only
+// discovery may reuse a successful format check for this exact version.
+async function executable(file, cache) {
   if (process.platform === 'win32' ? !/\.exe$/i.test(file) : /\.exe$/i.test(file)) return false;
   try {
-    await fs.access(file, fs.constants.X_OK);
-    if (!(await fs.stat(file)).isFile()) return false;
-    const handle = await fs.open(file,'r');
-    try {
-      const header=Buffer.alloc(4);
-      await handle.read(header,0,4,0);
-      if (process.platform==='win32') return header.toString('ascii',0,2)==='MZ';
-      if (header.toString('ascii',0,2)==='#!') return true;
-      if (process.platform==='darwin')
-        return [0xfeedface,0xcefaedfe,0xfeedfacf,0xcffaedfe,0xcafebabe,0xbebafeca,0xcafebabf,0xbfbafeca].includes(header.readUInt32BE());
-      return header.equals(Buffer.from([0x7f,0x45,0x4c,0x46]));
-    } finally {await handle.close();}
+    const access=()=>fs.access(file,fs.constants.X_OK | fs.constants.R_OK);
+    if (cache) await probeCompilerPath('image-access',probe_path(file),access);
+    else await access();
+    const version=await metadataVersion(file);
+    if (!version) return false;
+    if (!cache) return await hostFormat(file);
+    return await cache.read(version.key,()=>hostFormat(file),Boolean);
   } catch {return false;}
 }
 
@@ -347,7 +357,7 @@ function probe_path(file) {
 }
 
 function probe_image(file) {
-  return file && probeCompilerPath('image',probe_path(file),()=>executable(file));
+  return file && executable(file,compilerImages);
 }
 
 async function sdk_catalog(sdk, base, facts) {
