@@ -46,6 +46,32 @@ test('late Markdown hits preserve complete blocks, source columns and language-s
   assert.equal(cut.clipped,true);
 });
 
+test('long Markdown lists keep complete steps, nested content and displayed numbering in a late excerpt',()=>{
+  for (const ordered of [true,false]) {
+    const index=new ManualIndex();
+    const steps=Array.from({length:75},(_,i)=>{
+      const marker=ordered ? (i===0 ? '4.' : '1.') : '-';
+      return marker+' Step_'+i+' '+('details '.repeat(24))+'\n\n   - Inner **item_'+i+'**\n   - [end_'+i+'](guide.md)';
+    });
+    const body='# Procedure\n\n'+steps.join('\n\n');
+    index.add('doc','doc/steps.md',body);
+    const hit=index.search({kind:'doc',query:'item_52'}).items[0];
+    assert.ok(hit.markdown && hit.clipped && hit.preview.length<=8192);
+    const first=Number(hit.preview.match(/Step_(\d+)/)[1]);
+    assert.ok(first>0 && first<=52);
+    const list=hit.markdown.tokens[0];
+    assert.equal(list.tag,ordered?'ol':'ul');
+    assert.equal(list.start,ordered ? 4+first : undefined);
+    assert.ok(hit.preview.includes(steps[52]));
+    assert.equal(hit.markdown.tokens.find(token=>token.text==='item_52').offset,hit.point.offset);
+    assert.equal(hit.line,body.slice(0,body.indexOf('item_52')).split('\n').length);
+    const full=index.occurrence(hit,0,true);
+    assert.equal(full.markdown.links.length,steps.length);
+    assert.equal(full.line,hit.line);
+    assert.equal(full.point.column,hit.point.column);
+  }
+});
+
 test('Markdown tables keep distinct matches and literal HTML never becomes a webview tag',()=>{
   const index=new ManualIndex();
   index.add('doc','doc/table.md',[

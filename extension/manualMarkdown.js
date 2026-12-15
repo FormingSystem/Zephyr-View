@@ -3,6 +3,7 @@
 // Loaded only by the handbook worker. HTML from a checkout is always text.
 const MarkdownIt = require('markdown-it');
 const md = new MarkdownIt({html:false, linkify:false, maxNesting:32});
+const groupLimit=8192;
 const containers = new Set([
   'p','h1','h2','h3','h4','h5','h6','blockquote','ol','ul','li',
   'table','thead','tbody','tr','th','td','em','strong','s','a'
@@ -29,7 +30,17 @@ function indexMarkdown(text, fallback, emit) {
     ranges=[];
   }
 
+  let longList;
   for (const [i,token] of tokens.entries()) {
+    // Markdown numbers consecutive ordered items from the first marker.
+    // A later item can be written as "1." even when it displays as step 20.
+    if (longList && token.level===1 && token.type==='list_item_open') {
+      const [first,last]=token.map;
+      const number=longList.ordered ? longList.next++ : undefined;
+      ranges.push({start:starts[first]-starts[line],end:(starts[last] ?? source.length)-starts[line],
+        grouped:true,number});
+    }
+    if (!token.level) longList=undefined;
     if (token.level || !token.map) continue;
     const [first,last]=token.map;
     if (token.type==='heading_open') {
@@ -40,8 +51,13 @@ function indexMarkdown(text, fallback, emit) {
       depth=Number(token.tag[1])-1;
       line=first;
     }
-    const grouped=token.tag==='ol' || token.tag==='ul' || token.tag==='table';
-    ranges.push({start:starts[first]-starts[line], end:(starts[last] ?? source.length)-starts[line], grouped});
+    const list=token.tag==='ol' || token.tag==='ul';
+    const start=starts[first]-starts[line],end=(starts[last] ?? source.length)-starts[line];
+    if (list && end-start>groupLimit) {
+      // Split only at top-level items. Keep nested steps, code and paragraphs
+      // with their parent even if they contain blank lines.
+      longList={ordered:token.tag==='ol',next:Number(token.attrGet('start') ?? 1)};
+    } else ranges.push({start,end,grouped:list || token.tag==='table'});
   }
   flush(source.length);
 }
@@ -53,17 +69,19 @@ function windowFor(row, found, limit) {
   if (body.length<=limit) return [0,body.length];
   const i=ranges.findIndex(block=>block.end>found);
   if (i<0 || ranges[i].start>Math.max(found,0)) return;
-  let {start:begin,end}=ranges[i];
+  let {start:begin,end,number}=ranges[i];
   // A bounded expansion keeps long numbered procedures and tables together.
-  if (ranges[i].grouped || (!i && ranges[1]?.grouped)) limit=8192;
+  if (ranges[i].grouped || (!i && ranges[1]?.grouped)) limit=groupLimit;
   if (end-begin>limit) return;
-  for (let j=i-1;j>=0 && found-ranges[j].start<=600 && end-ranges[j].start<=limit;j--)
+  for (let j=i-1;j>=0 && found-ranges[j].start<=600 && end-ranges[j].start<=limit;j--) {
     begin=ranges[j].start;
+    number=ranges[j].number;
+  }
   for (let j=i+1;j<ranges.length && ranges[j].end-begin<=limit;j++)
     end=ranges[j].end;
   // Keep the ordinary excerpt if the only fitting block is a heading.
   if (!begin && end===ranges[0].end && ranges.length>1) return;
-  return [begin,Math.min(end,body.length)];
+  return [begin,Math.min(end,body.length),number];
 }
 
 function renderTokens(source,references) {
@@ -146,12 +164,13 @@ const recent=new Map();
 function markdownWindow(row,found,limit) {
   const bounds=windowFor(row,found,limit);
   if (!bounds) return;
-  const [begin,end]=bounds;
+  const [begin,end,number]=bounds;
   const cached=recent.get(row);
   if (cached?.begin===begin && cached.preview.length===end-begin) return cached;
   const preview=row.body.slice(begin,end);
   const markdown=renderTokens(preview,row.markdown.references);
   if (!markdown?.tokens.length) return;
+  if (number!==undefined && markdown.tokens[0].tag==='ol') markdown.tokens[0].start=number;
   const result={begin,preview,markdown,summary:summaryText(markdown.tokens)};
   if (recent.size>=20) recent.delete(recent.keys().next().value);
   recent.set(row,result);
