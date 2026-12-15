@@ -59,6 +59,10 @@ function exercise(graph) {
   const uri='file:///project/src/main.c',file={uri,current:4,version:4,graph,name:'main.c',displayPath:'src/main.c'};
   receive({type:'projectSource',source:file,trusted:true});
   const input=q('.project-file-tools input');
+  const fileBar=q('.project-file-bar'),tools=q('.project-file-tools'),heading=q('.project-file-heading');
+  check(fileBar.scrollWidth<=fileBar.clientWidth && (innerWidth>=720 ?
+    tools.getBoundingClientRect().right<=heading.getBoundingClientRect().left :
+    tools.getBoundingClientRect().bottom<=heading.getBoundingClientRect().top),'responsive file and source controls');
   input.focus();const before=last();input.value='smn';input.dispatchEvent(new Event('input'));
   const query=last();check(query.query==='smn' && query.op==='list','filter over the project');
   const page=(request,label)=>receive({type:'projectChoices',request,offset:0,total:1,files:[{label,uri}]});

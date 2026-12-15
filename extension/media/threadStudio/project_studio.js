@@ -285,7 +285,8 @@
     onExportClassDiagram:()=>source('exportClassDiagram',root_fields())});
   let file,cursor,serial=0,started=false,scope;
   const root=document.getElementById('project-studio');
-  root.replaceChildren(header,meter,feedback,picker.root,current_file,tabs,notice,definitions,overview.root,trace.root,concurrency.root,file_pane);
+  const fileBar=el('div','project-file-bar',picker.root,current_file);
+  root.replaceChildren(header,meter,feedback,fileBar,tabs,notice,definitions,overview.root,trace.root,concurrency.root,file_pane);
   select(host.getState()?.scope || 'project');set_file({});
 
   function render_level() {
