@@ -5,6 +5,7 @@ globalThis.ZephyrClassDiagram = (() => {
   const ns='http://www.w3.org/2000/svg';
   const perPage=4;
   const compactMembers=5;
+  const historyLimit=32;
 
   function svg(tag,attrs) {
     const item=document.createElementNS(ns,tag);
@@ -12,24 +13,37 @@ globalThis.ZephyrClassDiagram = (() => {
     return item;
   }
 
-  function neighborGroups(diagram,focus) {
-    const groups=new Map();
-    diagram.edges.forEach((edge,index)=>{
-      if (edge.from!==focus && edge.to!==focus) return;
-      const other=edge.from===focus ? edge.to : edge.from;
-      if (!groups.has(other)) groups.set(other,[]);
-      groups.get(other).push({edge,index});
-    });
-    return [...groups.entries()];
-  }
-
-  function initialType(diagram) {
-    const counts=new Map();
-    for (const {from,to} of diagram.edges) {
-      counts.set(from,(counts.get(from)||0)+1);
-      if (from!==to) counts.set(to,(counts.get(to)||0)+1);
+  // Both ends share an edge identity. Preserve declaration order in both directions.
+  function indexDiagram(diagram) {
+    const nodes=new Map(),groups=new Map(),names=new Set(),duplicates=new Set();
+    for (const node of diagram.nodes) {
+      nodes.set(node.id,node);
+      groups.set(node.id,new Map());
+      if (names.has(node.name)) duplicates.add(node.name);
+      names.add(node.name);
     }
-    return diagram.nodes.reduce((best,node)=>(counts.get(best.id)||0)>=(counts.get(node.id)||0) ? best : node).id;
+    const append=(id,other,relation)=>{
+      const neighbors=groups.get(id);
+      if (!neighbors.has(other)) neighbors.set(other,[]);
+      neighbors.get(other).push(relation);
+    };
+    diagram.edges.forEach((edge,index)=>{
+      const {from,to}=edge;
+      if (!nodes.has(from) || !nodes.has(to)) return;
+      const relation={edge,index};
+      append(from,to,relation);
+      if (from!==to) append(to,from,relation);
+    });
+    let initial,largest=-1;
+    for (const [id,neighbors] of groups) {
+      const entries=[...neighbors];
+      const total=entries.reduce((n,[,links])=>n+links.length,0);
+      if (total>largest) {initial=id;largest=total;}
+      groups.set(id,entries);
+    }
+    const labels=new Map(diagram.nodes.map(n=>[n.id,duplicates.has(n.name)?
+      n.name+' · '+(n.file?n.file.split('/').pop()+' ':'')+'L'+n.line:n.name]));
+    return {nodes,groups,labels,initial};
   }
 
   function marker(id,kind,ink,paper) {
@@ -45,6 +59,7 @@ globalThis.ZephyrClassDiagram = (() => {
     constructor({t,onLine,onExportClassDiagram}) {
       this.t=t;this.onLine=onLine;this.export=onExportClassDiagram;this.scale=1;this.page=0;
       this.openCards=new Set();this.connections=[];
+      this.back=[];this.forward=[];
       this.toolbar=el('div','uml-tools');this.grid=el('div','uml-layout');
       this.canvas=el('div','uml-canvas',this.grid);this.canvas.tabIndex=0;
       this.canvas.setAttribute('aria-label',t('类图画布','Class diagram canvas'));
@@ -84,23 +99,60 @@ globalThis.ZephyrClassDiagram = (() => {
     update(diagram,stale,uri,version) {
       if (!diagram.nodes.length) {
         this.diagram=diagram;this.focus=undefined;this.connections=[];this.selected=undefined;this.openCards.clear();
+        this.index=undefined;this.picker=undefined;this.back=[];this.forward=[];
         this.toolbar.replaceChildren();this.foot.replaceChildren();
         this.grid.classList.add('empty');
         this.grid.replaceChildren(el('p','',this.t('当前文件没有可绘制的类型定义。','No type definitions to diagram in this file.')));
         return;
       }
       this.grid.classList.remove('empty');
-      if (this.uri!==uri || this.version!==version || !diagram.nodes.some(n=>n.id===this.focus)) {
-        const previous=this.uri===uri && this.diagram?.nodes.find(n=>n.id===this.focus);
+      const changed=this.uri!==uri || this.version!==version;
+      const previous=this.uri===uri && this.index?.nodes.get(this.focus);
+      if (changed || this.diagram!==diagram) {
+        this.index=indexDiagram(diagram);
+        this.picker=select(this.t('聚焦类型','Focus type'),this.index.labels,this.focus,id=>this.visit(id));
+      }
+      if (changed || !this.index.nodes.has(this.focus)) {
+        this.back=[];this.forward=[];
         const matches=previous?diagram.nodes.filter(n=>n.kind===previous.kind && n.name===previous.name && n.file===previous.file):[];
         if (matches.length===1) this.focus=matches[0].id;
         else {
-          this.focus=initialType(diagram);this.page=0;this.scale=1;
+          this.focus=this.index.initial;this.page=0;this.scale=1;
           this.canvas.scrollTo(0,0);
         }
         this.selected=undefined;this.openCards.clear();
       }
       this.uri=uri;this.version=version;this.diagram=diagram;this.stale=stale;this.render();
+    }
+
+    remember(stack) {
+      const {focus,page,selected,scale,canvas}=this;
+      stack.push({focus,page,selected,scale,openCards:new Set(this.openCards),left:canvas.scrollLeft,top:canvas.scrollTop});
+      if (stack.length>historyLimit) stack.shift();
+    }
+
+    visit(id,viaCard=false) {
+      if (id===this.focus || !this.index.nodes.has(id)) return;
+      this.remember(this.back);this.forward=[];
+      const groups=this.index.groups.get(id);
+      const from=viaCard?groups.findIndex(([other])=>other===this.focus):-1;
+      const links=groups[from]?.[1] || [];
+      const selected=links.find(({index})=>'edge:'+index===this.selected) || (links.length===1?links[0]:undefined);
+      this.focus=id;this.page=from<0?0:Math.floor(from/perPage);
+      this.selected=selected?'edge:'+selected.index:undefined;
+      this.render();this.canvas.scrollTo(0,0);
+      this.picker.focus({preventScroll:true});
+    }
+
+    revisit(from) {
+      const item=from.pop();
+      if (!item || !this.index.nodes.has(item.focus)) return;
+      this.remember(from===this.back?this.forward:this.back);
+      const {left,top,...state}=item;
+      Object.assign(this,state);
+      this.render();this.canvas.scrollTo(left,top);
+      const action=this.toolbar.querySelector(from===this.back?'.uml-back':'.uml-forward');
+      (action.disabled?this.picker:action).focus({preventScroll:true});
     }
 
     action(iconName,title,click) {
@@ -109,11 +161,18 @@ globalThis.ZephyrClassDiagram = (() => {
 
     controls(groups) {
       const t=this.t;
-      const picker=select(t('聚焦类型','Focus type'),this.diagram.nodes.map(n=>[n.id,n.name]),this.focus,id=>{
-        this.focus=id;this.page=0;this.selected=undefined;this.canvas.scrollTo(0,0);this.render();
-        this.toolbar.querySelector('select').focus();
-      });
+      const picker=this.picker;
+      picker.value=this.focus;
       picker.dataset.umlFocus='';
+      const step=(name,icon,title,from)=>{
+        const next=this.index.labels.get(from.at(-1)?.focus);
+        const item=this.action(icon,next?title+' · '+next:title,()=>this.revisit(from));
+        item.className=name;item.disabled=!next;
+        return item;
+      };
+      const history=el('div','uml-type-nav',
+        step('uml-back','chevron-left',t('返回上一个类型','Back to previous type'),this.back),
+        step('uml-forward','chevron-right',t('前进到下一个类型','Forward to next type'),this.forward),picker);
       const fit=this.action('target',t('定位当前类型','Center current type'),()=>{
         this.zoom(1);
         this.canvas.scrollTo(0,0);
@@ -122,7 +181,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const tools=el('div','uml-zoom',
         this.action('zoom-out',t('缩小','Zoom out'),()=>this.zoom(this.scale-.15)),this.percent,
         this.action('zoom-in',t('放大','Zoom in'),()=>this.zoom(this.scale+.15)),fit);
-      const children=[picker,tools];
+      const children=[history,tools];
       if (this.export) {
         const item=button(t('导出 PlantUML…','Export PlantUML…'),()=>{if (!this.stale) this.export();});
         item.dataset.command='export-class-diagram';item.disabled=this.stale;children.push(item);
@@ -201,7 +260,14 @@ globalThis.ZephyrClassDiagram = (() => {
         title.title+=' · '+filename;
       }
       title.prepend(sub);
-      const card=el('article','uml-card',title);
+      const heading=el('div','uml-heading',title);
+      if (node.id!==this.focus) {
+        const pivot=this.action('type-hierarchy',this.t('聚焦此类型','Focus this type')+' · '+this.index.labels.get(node.id),
+          ()=>this.visit(node.id,true));
+        pivot.dataset.umlPivot=node.id;
+        heading.append(pivot);
+      }
+      const card=el('article','uml-card',heading);
       card.dataset.owner=node.id;
       card.classList.toggle('uml-focus',node.id===this.focus);
       const members=node.members||[], expanded=this.openCards.has(node.id);
@@ -222,7 +288,8 @@ globalThis.ZephyrClassDiagram = (() => {
     groupRow([other,relations],row,focusCard,nodes) {
       const self=other===this.focus;
       const target=self?focusCard:this.card(nodes.get(other));
-      const lane=el('div','uml-lane');lane.style.gridRow=String(row);
+      const lane=el('div','uml-lane');lane.style.setProperty('--uml-row',String(row));
+      lane.classList.toggle('uml-self',self);
       for (const {edge,index} of relations) {
         const key='edge:'+index, name=edge.label || nodes.get(edge.to).name;
         const label=this.link(name,'Edge',String(index),edge.line,key,edge.conditional);
@@ -234,18 +301,18 @@ globalThis.ZephyrClassDiagram = (() => {
         this.connections.push({edge,index,label,focusCard,target,self,order:lane.children.length-1,total:relations.length});
       }
       this.grid.append(lane);
-      if (!self) {target.style.gridRow=String(row);this.grid.append(target);}
+      if (!self) {target.style.setProperty('--uml-row',String(row));this.grid.append(target);}
     }
 
     render() {
       const active=this.grid.contains(document.activeElement) && document.activeElement.dataset.pick;
-      const diagram=this.diagram,nodes=new Map(diagram.nodes.map(n=>[n.id,n]));
-      const groups=neighborGroups(diagram,this.focus);
+      const {nodes}=this.index;
+      const groups=this.index.groups.get(this.focus);
       this.controls(groups);
       this.grid.replaceChildren();this.connections=[];
       const focus=this.card(nodes.get(this.focus));this.grid.append(focus);
       const visible=groups.slice(this.page*perPage,(this.page+1)*perPage);
-      focus.style.gridRow='1 / span '+Math.max(1,visible.length);
+      focus.style.setProperty('--uml-rows',String(Math.max(1,visible.length)));
       this.grid.classList.toggle('uml-single',!visible.length);
       visible.forEach((group,index)=>this.groupRow(group,index+1,focus,nodes));
       this.wires=svg('svg',{'class':'uml-wires','aria-hidden':'true'});
@@ -257,18 +324,24 @@ globalThis.ZephyrClassDiagram = (() => {
       if (!this.wires?.isConnected || !this.connections.length) return;
       const rect=this.grid.getBoundingClientRect(),scale=this.scale;
       if (!rect.width) return;
+      const stacked=getComputedStyle(this.grid).getPropertyValue('--uml-stacked').trim()==='1';
+      const sizes=new Map();
       const dims=element=>{
+        if (sizes.has(element)) return sizes.get(element);
         const box=element.getBoundingClientRect();
-        return {x:(box.left-rect.left)/scale,y:(box.top-rect.top)/scale,w:box.width/scale,h:box.height/scale};
+        const size={x:(box.left-rect.left)/scale,y:(box.top-rect.top)/scale,w:box.width/scale,h:box.height/scale};
+        sizes.set(element,size);
+        return size;
       };
       const defs=svg('defs',{});
       const ink='context-stroke',paper='var(--vscode-editor-background,Canvas)';
       for (const kind of ['composition','inheritance','association']) defs.append(marker(this.diagramId+kind,kind,ink,paper));
-      this.wires.replaceChildren(defs);
-      this.connections.forEach((connection,i)=>this.wire(connection,dims,i));
+      const paths=document.createDocumentFragment();
+      this.connections.forEach((connection,i)=>this.wire(connection,dims,i,stacked,paths));
+      this.wires.replaceChildren(defs,paths);
     }
 
-    wire({edge,index,label,focusCard,target,self,order,total},dims,slot) {
+    wire({edge,index,label,focusCard,target,self,order,total},dims,slot,stacked,paths) {
       const a=dims(focusCard),b=dims(target),mid=dims(label);
       const sy=a.y+10+(a.h-20)*(slot+1)/(this.connections.length+1);
       const ey=self?Math.min(a.y+a.h-3,sy+12):b.y+10+(b.h-20)*(order+1)/(total+1);
@@ -277,8 +350,23 @@ globalThis.ZephyrClassDiagram = (() => {
       const lane=(this.connections.length-slot)/(this.connections.length+1);
       const turn=lx+(mid.x-lx)*(.18+.64*lane);
       const other=self?mid.x+mid.w+16:mid.x+mid.w+(rx-mid.x-mid.w)*(.2+.6*(order+1)/(total+1));
-      const points=self?[[lx,sy],[turn,sy],[turn,cy],[other,cy],[other,ey],[lx,ey]]:
-        [[lx,sy],[turn,sy],[turn,cy],[other,cy],[other,ey],[rx,ey]];
+      let points;
+      if (stacked) {
+        // Space the diamonds along the bottom before narrowing into the left gutter.
+        const count=this.connections.length,track=count-slot-1;
+        const bottom=a.y+a.h, bend=bottom+13+18*lane;
+        const x=a.x+5+18*track/Math.max(1,count-1);
+        const port=count<3?x:a.x+5+track*Math.min(14,(a.w-36)/count);
+        points=[[port,bottom],[port,bend],[x,bend],[x,cy]];
+        if (self) {
+          // A self-loop returns outside the other cards.
+          const right=lx+4+4*lane;
+          points.push([right,cy],[right,bottom+12],[lx-10,bottom+12],[lx-10,bottom]);
+        } else points.push([other,cy],[other,ey],[rx,ey]);
+      } else {
+        points=self?[[lx,sy],[turn,sy],[turn,cy],[other,cy],[other,ey],[lx,ey]]:
+          [[lx,sy],[turn,sy],[turn,cy],[other,cy],[other,ey],[rx,ey]];
+      }
       if (edge.from!==this.focus) points.reverse();
       const d=points.map(([x,y],i)=>(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)).join(' ');
       const path=svg('path',{d,'class':'uml-wire'+(edge.conditional?' conditional':'')});
@@ -287,7 +375,7 @@ globalThis.ZephyrClassDiagram = (() => {
       hit.classList.toggle('picked',this.selected==='edge:'+index);
       const title=svg('title',{});title.textContent=label.title;hit.append(title);
       if (!this.stale) hit.addEventListener('click',()=>this.pick('edge:'+index,edge.line));
-      this.wires.append(path,hit);
+      paths.append(path,hit);
     }
   }
 

@@ -11,13 +11,16 @@
 .ps-relations>.uml-workspace {flex:1; min-height:0;}
 .uml-tools,.uml-footer,.uml-zoom {display:flex; align-items:center; flex-wrap:wrap; gap:5px;}
 .uml-tools {padding:0 0 .55rem;}
+.uml-type-nav {display:flex; align-items:center; min-width:0; max-width:100%; gap:2px;}
+.uml-type-nav button {flex:none;}
+.uml-type-nav button:disabled {opacity:.45; cursor:default;}
 .uml-tools select {max-width:min(100%,24em); min-width:0; padding:.28em .5em; font:inherit; background:var(--vscode-dropdown-background); color:var(--vscode-dropdown-foreground); border:1px solid var(--uml-border); border-radius:4px;}
 .uml-tools button,.uml-footer button {padding:.26em .48em;}
 .uml-zoom {margin-inline-start:auto; flex-wrap:nowrap; gap:1px;}
 .uml-zoom output {font-variant-numeric:tabular-nums; text-align:center; min-width:3em; color:var(--vscode-descriptionForeground);}
 .uml-footer {justify-content:center; padding:.3rem;}
 .uml-footer[hidden] {display:none;}
-.uml-canvas {position:relative; overflow:auto; min-height:0; max-height:75vh; border:1px solid var(--uml-border); border-radius:5px; outline-offset:-2px;
+.uml-canvas {position:relative; container-type:inline-size; overflow:auto; min-height:0; max-height:75vh; border:1px solid var(--uml-border); border-radius:5px; outline-offset:-2px;
   background-color:var(--vscode-editor-background); cursor:grab;}
 .ps-relations .uml-canvas {flex:1; max-height:none;}
 .uml-canvas.dragging {cursor:grabbing; user-select:none;}
@@ -32,9 +35,12 @@
 .uml-wire:has(+ .uml-hit:is(:hover,.picked)) {stroke:var(--uml-action);stroke-width:3;}
 .uml-card {align-self:center; grid-column:3; z-index:1; overflow:hidden; display:flex; flex-direction:column; min-width:0;
   border:1px solid var(--uml-border); border-radius:5px; background:var(--vscode-editor-background);}
-.uml-card.uml-focus {grid-column:1; align-self:start; border-color:var(--uml-action);}
+.uml-layout :is(.uml-card,.uml-lane) {grid-row:var(--uml-row);}
+.uml-card.uml-focus {grid-column:1; grid-row:1 / span var(--uml-rows); align-self:start; border-color:var(--uml-action);}
 .uml-workspace .uml-card button {display:block; border-radius:0; width:100%; min-width:0; text-align:start; padding:.32em .7em; white-space:normal; overflow-wrap:anywhere; line-height:1.4;}
-.uml-card button[data-uml-type] {color:var(--uml-ink); font-weight:650; background:var(--vscode-sideBar-background,var(--vscode-editor-background)); border-bottom:1px solid var(--uml-border); padding:.5em .7em;}
+.uml-heading {display:flex; align-items:stretch; background:var(--vscode-sideBar-background,var(--vscode-editor-background)); border-bottom:1px solid var(--uml-border);}
+.uml-card button[data-uml-type] {color:var(--uml-ink); font-weight:650; padding:.5em .7em; flex:1;}
+.uml-workspace .uml-heading button[data-uml-pivot] {width:2.25em; flex:none; padding:.25em; color:var(--uml-action); text-align:center; border-left:1px solid var(--uml-border); outline-offset:-2px;}
 .uml-card button[data-uml-member] {font: .95em/1.45 var(--vscode-editor-font-family,monospace);}
 .uml-stereotype {display:block; font:500 .82em var(--vscode-font-family); color:var(--vscode-descriptionForeground); margin-bottom:.15em;}
 .uml-origin {margin-inline-start:.6em; color:var(--vscode-textLink-foreground); overflow-wrap:anywhere;}
@@ -48,4 +54,13 @@
 .uml-card button.uml-evidence {box-shadow:inset 2px 0 var(--uml-action);}
 .uml-workspace button[data-pick]:focus-visible {outline:2px solid var(--vscode-focusBorder); outline-offset:-2px;}
 @media (max-width:700px) {.uml-layout {padding:12px;} .uml-tools {gap:2px;} .uml-tools select {max-width:min(100%,17em);}}
+@container (width < 660px) {
+  .uml-layout:not(.uml-single,.empty) {--uml-stacked:1; min-width:260px; grid-template-columns:minmax(116px,.8fr) minmax(0,1fr); padding:12px; row-gap:32px;}
+  .uml-layout .uml-card.uml-focus {grid-area:1 / 1 / 2 / -1;}
+  .uml-layout .uml-card:not(.uml-focus) {grid-column:2; grid-row:calc(var(--uml-row) + 1);}
+  .uml-layout .uml-lane {grid-column:1; grid-row:calc(var(--uml-row) + 1); padding:4px 14px 4px 28px;}
+  .uml-layout .uml-lane.uml-self {grid-column:1 / -1;}
+  .uml-lane button[data-uml-edge] {padding-inline:3px;}
+  .uml-kind {font-size:.82em;}
+}
 @media (forced-colors:active) {.uml-workspace {--uml-wire:CanvasText;--uml-border:CanvasText;--uml-action:LinkText;}}
