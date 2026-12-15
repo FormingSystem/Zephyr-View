@@ -202,6 +202,31 @@ function exerciseBuild() {
     check(commands.at(-1).action==='refresh' && progress.checkVisibility(),'retry a page switch');
     deliver({...target,version:4,page:'build'});
     check(!get('.workbench-refresh'),'remove status once updated');
+    // Simulate a taller diagnostics panel on the return trip. Restoring the
+    // old pixel offset alone would hide the environment section.
+    const workspace=setupViews.workspace;
+    setupViews.workspace=s=>'<div style="height:'+s.extra+'px"></div><div id="environment" style="height:1100px"></div>';
+    globalThis.probeControls={enter(){}};
+    const visit=(page,extra)=>deliver({...target,page,version:5,...extra});
+    section('arguments').open=true;
+    window.scrollTo(0,document.body.scrollHeight);
+    const saved=window.scrollY;
+    check(saved>0,'long build view scrolls');
+    visit('workspace',{extra:440});
+    check(window.scrollY===0,'first workspace visit starts at top');
+    window.scrollTo(0,465);
+    const offset=get('#environment').getBoundingClientRect().top;
+    visit('build');
+    check(section('arguments').open && Math.abs(window.scrollY-saved)<=1,'restore build section after workspace');
+    visit('workspace',{extra:645});
+    check(Math.abs(get('#environment').getBoundingClientRect().top-offset)<=1,'restore the visible workspace section');
+    visit('build',{app:'/src/other'});
+    check(window.scrollY===0 && !section('arguments').open,'fresh app has a separate reading position');
+    visit('build');
+    check(Math.abs(window.scrollY-saved)<=1,'restore original build independently of new target');
+    visit('workspace',{folder:'/other',extra:500});
+    check(window.scrollY===0,'do not share position with a different folder');
+    setupViews.workspace=workspace;
     parent.postMessage({width:innerWidth,ok:true},'*');
   } catch (error) {parent.postMessage({width:innerWidth,error:error.message},'*');}
 }

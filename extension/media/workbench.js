@@ -21,6 +21,40 @@
   }
 
   const navigation_bar = document.querySelector('header nav');
+  // Keep coordinates, never detached form elements. A section may move when
+  // a diagnostics panel appears or the user resizes the split editor.
+  const positions=new Map();
+  function viewKey(view) {
+    if (view?.page==='build') return build_target_key(view);
+    if (view?.page==='workspace') return 'workspace:'+view.folder;
+  }
+  function rememberPosition(view) {
+    const key=viewKey(view);
+    if (!key) return;
+    positions.delete(key);
+    const top=window.scrollY;
+    if (!top) return;
+    const line=navigation_bar.parentElement.getBoundingClientRect().bottom+1;
+    const position={top};
+    const sections=view.page==='build' ? '#build-flash,[data-build-section]' : '#environment,#west-workspace';
+    for (const section of document.querySelectorAll(sections)) {
+      const rect=section.getBoundingClientRect();
+      if (rect.bottom<=line || rect.top>=innerHeight) continue;
+      position.selector=section.id ? '#'+CSS.escape(section.id) :
+        '[data-build-section="'+CSS.escape(section.dataset.buildSection)+'"]';
+      position.offset=rect.top-line;
+      break;
+    }
+    if (positions.size>=24) positions.delete(positions.keys().next().value);
+    positions.set(key,position);
+  }
+  function restorePosition(view) {
+    const position=positions.get(viewKey(view));
+    const anchor=position?.selector && document.querySelector(position.selector);
+    const top=anchor ? window.scrollY+anchor.getBoundingClientRect().top-
+      navigation_bar.parentElement.getBoundingClientRect().bottom-1-position.offset : position?.top;
+    window.scrollTo(0,top ?? 0);
+  }
   const stages={
     target:['读取工程和目标','Reading project and target'],
     manifest:['解析模块清单','Resolving module manifest'],
@@ -102,12 +136,13 @@
       threads = threadScope = undefined;
     }
     const previous = state;
+    rememberPosition(previous);
     if (previous?.page === 'build') build_screen.capture();
     if (studioArgumentDrafts.get(data.app) === data.argsText) studioArgumentDrafts.delete(data.app);
     targetPicker.close();
     state = data;
     displayModuleState(data);
-    if (previous?.page !== data.page) requestAnimationFrame(() => window.scrollTo(0, 0));
+    if (previous?.page !== data.page && !viewKey(data)) window.scrollTo(0,0);
     model.method = data.method;
     model.env.offline = stored().offline !== false;
     navigation(data);
@@ -116,6 +151,7 @@
     if (data.page === 'threads') return openThreads(data);
     if (data.page === 'build') {
       build_screen.render($('#main'), data);
+      restorePosition(data);
       if (data.pickBoard) {
         const trigger=document.querySelector('[data-act="target:search:board"]');
         if (trigger && !trigger.disabled) targetPicker.show('board',trigger);
@@ -125,6 +161,7 @@
     }
     if (data.page === 'workspace') {
       $('#main').innerHTML = setupViews.workspace(data);
+      if (!data.openProbes) restorePosition(data);
       probeControls.enter(data);
     }
   });
