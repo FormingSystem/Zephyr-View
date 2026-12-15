@@ -11,37 +11,27 @@ const aliases = new Map(Object.entries({
 }));
 
 function parseGuide(file, text, emit) {
+  const fallback=path.basename(file,path.extname(file));
+  if (file.endsWith('.md')) return require('./manualMarkdown').indexMarkdown(text,fallback,emit);
+
   const lines = text.split(/\r?\n/);
-  const rst = file.endsWith('.rst');
   const levels = new Map();
-  let title = path.basename(file, path.extname(file)), start = 0, depth = 0, fence;
+  let title = fallback, start = 0, depth = 0;
   function flush(end) {
     if (end <= start) return;
     const body = lines.slice(start, end).join('\n');
-    if (!body.trim() || (rst && !start && !body.replace(/^\s*\.\. _.*:\s*$/gm, '').trim())) return;
+    if (!body.trim() || (!start && !body.replace(/^\s*\.\. _.*:\s*$/gm, '').trim())) return;
     emit({title, body, line:start + 1, depth});
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const marker = !rst && line.match(/^ {0,3}(\x60{3,}|~{3,})/);
-    if (marker) {
-      if (!fence) fence = marker[1];
-      else if (marker[1].startsWith(fence)) fence = undefined;
-      continue;
-    }
-    if (fence) continue;
-    const heading = rst
-      ? (/^\S/.test(line) && /^([=~^*#"+_-])\1{2,}\s*$/.test(lines[i+1] || '') && line.trim())
-      : line.match(/^#{1,6}\s+(.+)/)?.[1];
-    if (!heading) continue;
+    if (!/^\S/.test(line) || !/^([=~^*#"+_-])\1{2,}\s*$/.test(lines[i+1] || '')) continue;
     flush(i);
     // RST assigns levels in order of first use of each underline style.
-    if (rst) {
-      const style=lines[i+1][0];
-      if (!levels.has(style)) levels.set(style,levels.size);
-      depth=levels.get(style);
-    } else depth=line.search(/\s/)-1;
-    title = heading;
+    const style=lines[i+1][0];
+    if (!levels.has(style)) levels.set(style,levels.size);
+    depth=levels.get(style);
+    title = line.trim();
     start = i;
   }
   flush(lines.length);
@@ -455,14 +445,14 @@ class ManualIndex {
     this.pages.clear();
     this.annotationHits.delete(this.contents);
     this.lastExamples=this.active=undefined;
-    const emit = ({title, line, body, depth, errors, types, isr, dependencies, links}) => {
+    const emit = ({title, line, body, depth, markdown, errors, types, isr, dependencies, links}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
       if (kind === 'api') this.addSymbol(title,links);
       const name = normalize(title);
       const chapter = kind === 'doc' && path.basename(file,path.extname(file)).replace(/[_-]/g,' ') === name;
       this.contents.all.push(this.rows.length);
       this.contents[kind].push(this.rows.length);
-      this.rows.push({kind, file, title, line, body, depth, name, chapter, errors, types, isr, dependencies, links, search:(file+'\n'+body).toLowerCase()});
+      this.rows.push({kind, file, title, line, body, depth, name, chapter, markdown, errors, types, isr, dependencies, links, search:(file+'\n'+body).toLowerCase()});
       return this.rows.length-start-1;
     };
     let groups;
@@ -776,15 +766,17 @@ class ManualIndex {
   }
 
   preview(id,match,found,point,position) {
-    const {kind,file,title,line,body,depth,block,section,group,errors,types,isr,dependencies}=this.rowFor(id);
+    const row=this.rowFor(id);
+    const {kind,file,title,line,body,depth,block,section,group,errors,types,isr,dependencies}=row;
     let location=line;
     if (position) location+=position.line;
     else if (kind!=='api' && found>0) {
       for (let pos=body.indexOf('\n');pos>=0 && pos<found;pos=body.indexOf('\n',pos+1)) location++;
     }
     if (point) point.column=position?.column ?? found-body.lastIndexOf('\n',found-1)-1;
-    const begin = block ? 0 : Math.max(0,found-600);
-    const preview = body.slice(begin,begin+previewLimit);
+    const formatted = !block && row.markdown && require('./manualMarkdown').markdownWindow(row,found,previewLimit);
+    const begin = formatted?.begin ?? (block ? 0 : Math.max(0,found-600));
+    const preview = formatted?.preview ?? body.slice(begin,begin+previewLimit);
     const references = new Set(), settings = new Set();
     for (const token of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
       const name=token[0], at=begin+token.index;
@@ -796,13 +788,15 @@ class ManualIndex {
     }
     const complete = !begin && body.length === preview.length;
     const examples=kind==='api' ? [] : block ? [blockPreview(body,block,point ? found : undefined)]
-      : codeExamples(preview,file.endsWith('.rst'),begin,
+      : codeExamples(preview,file.endsWith('.rst'),formatted ? 0 : begin,
       begin+preview.length===body.length,found-begin);
     const declaration = kind === 'api' && complete ? preview.indexOf('\n\n') : -1;
     // A cut-off parameter or return-code list must not look authoritative.
     const summary = declaration > 0 && found <= declaration
       ? excerpt(body.slice(declaration+2),0).replace(/@(a|p|c)\s+(?=\w)/g,'') : '';
     const source=this.sources.get(file);
+    const prose=formatted?.summary;
+    const snippet=prose ? excerpt(prose,prose.toLowerCase().indexOf(match)) : summary || excerpt(body,found);
     return {id, kind, file, title:title.slice(0,180), line:location, match,
       ...(group && {group}),
       ...(kind==='api' && this.backlinks.has(title) && {backlinks:this.backlinks.get(title)}),
@@ -812,8 +806,9 @@ class ManualIndex {
       ...(errors && {errorCodes:[...errors.keys()]}),
       ...(source.count>1 && {outline:{index:(section ?? id)-source.start,total:source.count,depth}}),
       ...(point && {point:{firstLine:location,...point,offset:found-begin}}),
-      snippet:summary || excerpt(body,found),preview,references:[...references],
+      snippet,preview,references:[...references],
       ...(settings.size && {settings:[...settings]}),
+      ...(formatted && {markdown:formatted.markdown}),
       ...(examples.length && {examples}),
       ...(declaration>0 && {declaration}),...(!complete && {clipped:true})};
   }
