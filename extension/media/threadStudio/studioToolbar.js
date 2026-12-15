@@ -9,34 +9,106 @@ globalThis.ZephyrStudioToolbar = (() => {
     return group;
   }
 
-  class runtime_stack_view {
-    constructor(t,send,close) {
-      this.t=t;this.send=send;this.close=close;
-      this.panel=el('section','studio-stack studio-stack-content');
+  class RuntimeStack {
+    constructor(t,send,close,inspect) {
+      this.t=t;this.send=send;this.close=close;this.inspect=inspect;
+      this.threadSlot=el('div','studio-stack-thread');
+      this.search=el('input');this.search.type='search';
+      this.search.placeholder=t('函数、文件、#层级或 L行号','Function, file, #2 or L15');
+      this.search.setAttribute('aria-label',t('筛选已加载栈帧','Filter loaded frames'));
+      this.search.title=this.search.placeholder+' · main.c #2 L15';
+      this.matches=el('span');this.matches.setAttribute('role','status');
+      this.clear=button(t('清除','Clear'),()=>this.clearFilter());
+      this.clear.title=t('清除筛选','Clear filter')+' · Esc';
+      this.search.addEventListener('input',()=>this.filter(true));
+      this.search.addEventListener('keydown',event=>{
+        if (event.key==='Escape' && !event.isComposing && this.search.value) {
+          event.stopPropagation();event.preventDefault();this.clearFilter();
+        }
+      });
+      this.tools=el('div','studio-stack-tools',this.threadSlot,
+        el('div','studio-inspector-input',this.search,this.matches,this.clear));
+      this.list=el('ol','studio-stack-frames');
+      this.more=button(t('更多栈帧','More frames'),()=>send('moreFrames',undefined,this.threadId));
+      this.notice=el('small');this.notice.setAttribute('role','status');
+      this.panel=el('section','studio-stack studio-stack-content',this.tools,this.list,this.notice,this.more);
+      this.rows=[];
+    }
+    clearFilter() {
+      this.search.value='';this.filter(true);this.search.focus();
+    }
+    filter(resetScroll) {
+      const terms=this.search.value.toLowerCase().replaceAll('\\','/').split(/\s+/).filter(Boolean);
+      const checks=terms.map(term=>{
+        if (/^#\d+$/.test(term)) return row=>row.depth===term;
+        if (/^l\d+$/.test(term)) return row=>row.line===term;
+        return row=>row.text.includes(term);
+      });
+      let count=0;
+      for (const row of this.rows) {
+        const hidden=!checks.every(matches=>matches(row));
+        if (!hidden) count++;
+        if (row.node.hidden!==hidden) row.node.hidden=hidden;
+      }
+      this.matches.textContent=count+' / '+this.rows.length+(this.hasMore ? '+' : '');
+      this.clear.hidden=!this.search.value;
+      this.notice.textContent=this.status || (count ? '' : this.rows.length ?
+        this.t('已加载的栈帧中没有匹配项','No match in loaded frames') : this.t('没有可用栈帧','No frames available'));
+      this.notice.hidden=!this.notice.textContent;
+      if (resetScroll) this.panel.scrollTop=0;
+    }
+    addFrame(frame,index) {
+      const {t}=this;
+      const source=button('',()=>{
+        if (!source.isConnected || this.panel.hidden) return;
+        this.close();this.send('frame',frame.id,this.threadId);
+      });
+      const inspect=button(t('检查','Inspect'),()=>{
+        if (inspect.isConnected && !this.panel.hidden) this.inspect(frame.id,inspect);
+      },'studio-inspect-frame');
+      const depth='#'+index;
+      const file=frame.path?.split(/[\\/]/).pop() || frame.sourceName;
+      source.dataset.frame=String(frame.id);
+      source.append(el('b','',frame.name),el('small','',file && frame.line>0 ?
+        file+':'+frame.line : t('无源码位置','No source location')));
+      source.title=[frame.name,frame.path || file].filter(Boolean).join('\n');
+      inspect.title=t('检查栈帧','Inspect frame')+' '+depth+' '+frame.name;
+      inspect.setAttribute('aria-label',inspect.title);
+      inspect.disabled=!this.enabled || !Number.isSafeInteger(frame.id);
+      source.disabled=inspect.disabled || !(frame.path || frame.sourceReference>0) || !(frame.line>0);
+      const node=el('li','',el('span','studio-frame-index',depth),source,inspect);
+      const text=[frame.name,frame.path,file].join('\n').replaceAll('\\','/').toLowerCase();
+      this.rows.push({node,depth,line:'l'+frame.line,text});
+      this.list.append(node);
     }
     update(state,trusted) {
-      const {t,panel}=this;
-      panel.replaceChildren();
-      const threads=state.threads || [];
-      if (threads.length>1) panel.append(select(t('已暂停线程','Stopped thread'),threads.map(({id,name})=>[id,name]),
-        state.thread?.id,id=>this.send('thread',Number(id))));
-      else if (state.thread) panel.append(el('strong','',state.thread.name));
-      const list=el('ol','studio-stack-frames');
-      for (const [index,frame] of (state.frames || []).entries()) {
-        const item=button('',()=>{
-          this.close();this.send('frame',frame.id,state.thread.id);
-        });
-        item.dataset.frame=String(frame.id);
-        const file=frame.path?.split(/[\\/]/).pop() || frame.sourceName;
-        item.append(el('b','',frame.name),el('small','',file ? file+':'+frame.line : t('无源码位置','No source location')));
-        item.title=frame.path || frame.name;
-        item.disabled=!trusted || !Number.isSafeInteger(frame.id) || !(frame.path || frame.sourceReference>0) || !(frame.line>0);
-        list.append(el('li','',el('span','studio-frame-index','#'+index),item));
+      const {t}=this, threadId=state.thread?.id, enabled=trusted && !state.stopping;
+      // Frames are append-only within one stopped thread. Discard handles
+      // across stops, but keep the current rows while inspecting a caller.
+      const frames=state.frames || [];
+      if (frames.length<this.rows.length || state.token!==this.token || state.sessionId!==this.session ||
+          threadId!==this.threadId || this.enabled!==enabled) {
+        this.token=state.token;this.session=state.sessionId;this.threadId=threadId;this.enabled=enabled;
+        this.search.value='';
+        this.list.replaceChildren();this.rows=[];
+        this.threadSlot.replaceChildren();
+        this.panel.scrollTop=0;
       }
-      if (list.children.length) panel.append(list);
-      if (state.hasMore && !state.loadingStack) panel.append(button(t('更多栈帧','More frames'),()=>this.send('moreFrames',undefined,state.thread.id)));
-      if (state.stackError || state.loadingStack || !list.children.length)
-        panel.append(el('small','',state.stackError || (state.loadingStack ? t('读取调用栈…','Reading stack…') : t('没有可用栈帧','No frames available'))));
+      if (this.panel.hidden) return;
+      const threads=state.threads || [];
+      if (state.thread && !this.threadSlot.firstChild) {
+        const control=threads.length>1 ? select(t('已暂停线程','Stopped thread'),threads.map(({id,name})=>[id,name]),
+          threadId,id=>this.send('thread',Number(id))) : el('strong','',state.thread.name);
+        control.title=state.thread.name;
+        control.disabled=!enabled;
+        this.threadSlot.append(control);
+      }
+      for (let i=this.rows.length;i<frames.length;i++) this.addFrame(frames[i],i);
+      this.hasMore=state.hasMore;
+      this.more.hidden=!this.hasMore || state.loadingStack;
+      this.more.disabled=!enabled;
+      this.status=state.stackError || (state.loadingStack ? t('读取调用栈…','Reading stack…') : '');
+      this.filter(false);
     }
   }
 
@@ -161,7 +233,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       },'studio-follow-path');
       this.pathBar=el('div','studio-path-bar',this.trail,this.follow);
       this.followNotice=el('small');this.followNotice.setAttribute('role','status');
-      this.tools=el('div','studio-value-tools',searchBar,this.changes,this.pathBar,this.followNotice);
+      this.filters=el('div','studio-value-tools',searchBar,this.changes,this.pathBar,this.followNotice);
+      this.tools=el('div','studio-inspector-header',this.filters);
       this.watch=el('input');this.watch.placeholder=t('监视表达式','Watch expression');this.watch.setAttribute('aria-label',this.watch.placeholder);
       this.watchForm=el('form','studio-inspector-input',this.watch,el('button','',t('添加监视','Add watch')));
       this.watchForm.addEventListener('submit',e=>{
@@ -376,9 +449,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.token=state.token;this.frameId=model?.frameId;
       this.session=state.sessionId;
       if (thread!==undefined) this.thread=thread;
-      this.tools.hidden=!model || !trusted;
+      this.filters.hidden=!model || !trusted;
       this.inputs.disabled=!trusted || !model || model.busy || state.stopping;
-      this.frameSlot.replaceChildren();
       this.changes.hidden=true;
       this.memory.hidden=!caps.supportsReadMemoryRequest;this.assembly.hidden=!caps.supportsDisassembleRequest;
       this.addressRow.hidden=this.memory.hidden && this.assembly.hidden;
@@ -386,22 +458,27 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.message.textContent=model?.error || (model?.busy ? t('正在读取…','Reading…') :
         model?.unreadableBytes ? t('无法读取的字节数','Unreadable bytes')+' · '+model.unreadableBytes : '');
       if (!model) {
+        this.frameSlot.replaceChildren();
         this.trail.replaceChildren();
         if (!this.panel.hidden && state.frame && this.waiting!==state.token) {
           this.waiting=state.token;send('inspect');
         }
         return;
       }
-      const frames=(state.frames || []).map((frame,index)=>[frame.id,'#'+index+' '+frame.name]);
       const restore=this.showPath(model);
-      this.frameSlot.append(select(t('检查栈帧','Inspect frame'),frames,model.frameId,id=>send('inspect',Number(id))));
+      const frames=state.frames || [];
+      if (!reuse || this.frameSlot.firstChild?.length!==frames.length) {
+        const options=frames.map((frame,index)=>[frame.id,'#'+index+' '+frame.name]);
+        this.frameSlot.replaceChildren(select(t('检查栈帧','Inspect frame'),options,model.frameId,
+          id=>send('inspect',Number(id),thread)));
+      }
       if (!reuse) this.variableChanges=this.renderVariables(model);
       const changed=this.variableChanges+this.renderWatches(model.watches);
       if (model.previousLine===undefined) this.onlyChanges=false;
       const comparable=model.previousLine!==undefined && (changed || this.onlyChanges);
       this.changes.hidden=!comparable;
       this.summary.textContent=comparable ? t('上一步 L','Previous step L')+model.previousLine+' · '+changed+t(' 项变化',' changed') : '';
-      this.tools.hidden=!trusted || (!this.rows.length && model.busy);
+      this.filters.hidden=!trusted || (!this.rows.length && model.busy);
       this.filterChanges(Boolean(this.onlyChanges),refocus);
       if (visit) this.revealWatch(visit.expression,visit.quick,visit);
       if (restore) {
@@ -495,8 +572,13 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.sessionSlot=el('span','studio-sessions');this.label=el('span','studio-debug-state');
       this.label.setAttribute('role','status');
       this.steps=command_group(t('单步','Stepping'),this.buttons.next,this.buttons.stepIn,this.buttons.stepOut,this.buttons.frame);
-      this.stack=new runtime_stack_view(t,(...args)=>this.dispatch(...args),()=>this.close_panel());
+      this.stack=new RuntimeStack(t,(...args)=>this.dispatch(...args),()=>this.close_panel(),
+        (id,control)=>this.inspectCaller(id,control));
       this.inspector=new DebugInspector(t,(...args)=>this.dispatch(...args));
+      this.backToStack=button(t('‹ 返回调用栈','‹ Back to stack'),()=>this.set_panel('stack'),'studio-back-stack');
+      this.backToStack.title=this.backToStack.textContent+' · Esc';
+      this.backToStack.setAttribute('aria-keyshortcuts','Escape');
+      this.inspector.tools.prepend(this.backToStack);
       this.panelButtons={};
       this.panels=el('div','studio-debug-panels',this.stack.panel,this.inspector.panel);
       for (const [key,name] of [['stack',t('调用栈','Call stack')],['inspector',t('检查状态','Inspect state')]]) {
@@ -506,7 +588,12 @@ globalThis.ZephyrStudioToolbar = (() => {
         toggle.dataset.debugPanel=key;toggle.setAttribute('aria-controls',panel.id);
         this.panelButtons[key]=toggle;
       }
-      this.panels.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();this.close_panel();}});
+      this.panels.addEventListener('keydown',event=>{
+        if (event.key!=='Escape' || event.isComposing) return;
+        event.preventDefault();
+        if (this.returnFrame) this.set_panel('stack');
+        else this.close_panel();
+      });
       this.root=el('div','studio-debug',this.sessionSlot,this.label,this.start,this.buttons.continue,this.buttons.pause,this.buttons.stop,
         this.steps,...Object.values(this.panelButtons));
       this.update({});
@@ -514,14 +601,36 @@ globalThis.ZephyrStudioToolbar = (() => {
     close_panel() {
       this.panelButtons[this.openPanel]?.focus();this.set_panel(undefined);
     }
-    set_panel(key) {
+    inspectCaller(id,control) {
+      this.returnFrame={control,scroll:this.stack.panel.scrollTop};
+      this.set_panel('inspector',id);
+      this.inspector.panel.scrollTop=0;
+      this.backToStack.focus({preventScroll:true});
+    }
+    set_panel(key,frameId) {
       const previous=this.openPanel;
+      const target=this.returnFrame;
+      if (key!=='inspector') this.returnFrame=undefined;
       this.openPanel=key;
       this.render_panels();
-      if (key==='inspector') {this.inspector.waiting=this.state.token;this.dispatch('inspect');}
-      else if (previous==='inspector') this.dispatch('inspectClose');
+      if (key==='inspector') {
+        this.inspector.waiting=this.state.token;
+        this.dispatch('inspect',frameId,this.state.thread?.id);
+      } else if (previous==='inspector') this.dispatch('inspectClose');
+      if (key==='stack') {
+        this.stack.update(this.state,this.trusted);
+        if (target?.control.isConnected) {
+          this.stack.panel.scrollTop=target.scroll;
+          target.control.focus({preventScroll:true});
+          // A split may have changed width while the inspector was open.
+          const rect=target.control.getBoundingClientRect();
+          if (rect.top<this.stack.tools.getBoundingClientRect().bottom || rect.bottom>this.stack.panel.getBoundingClientRect().bottom)
+            revealRow(this.stack.panel,this.stack.tools,target.control);
+        }
+      }
     }
     render_panels() {
+      this.backToStack.hidden=!this.returnFrame;
       for (const [key,toggle] of Object.entries(this.panelButtons)) {
         const open=Boolean(this.state.paused && this.openPanel===key);
         toggle.hidden=!this.state.paused;toggle.setAttribute('aria-expanded',String(open));
@@ -540,6 +649,10 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (!state.active || !state.paused && this.openPanel==='stack') this.openPanel=undefined;
       this.render_panels();
       this.stack.update(state,this.trusted);
+      if (this.returnFrame && !this.returnFrame.control.isConnected) {
+        this.returnFrame=undefined;
+        this.backToStack.hidden=true;
+      }
       this.inspector.update(state,this.trusted);
       const active=Boolean(state.active),stopped=Boolean(state.paused || state.phase==='stopped');
       const starting=state.phase==='starting';

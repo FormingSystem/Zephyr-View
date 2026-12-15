@@ -1,6 +1,22 @@
-.studio-value-tools {
+.studio-inspector-header,.studio-stack-tools {
   position:sticky;top:-.65rem;z-index:1;display:flex;align-items:center;flex-wrap:wrap;
   gap:.2rem .8rem;padding:.3rem 0;background:var(--vscode-editorWidget-background,var(--vscode-editor-background));
+}
+.studio-inspector-header:not(:has(> :not([hidden]))) {display:none;}
+.studio-value-tools {display:flex;align-items:center;flex-wrap:wrap;gap:.2rem .8rem;flex:1 1 18rem;min-width:0;}
+.studio-stack-thread {min-width:0;max-width:100%;}
+.studio-stack-thread strong {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.studio-stack-thread select {max-width:100%;}
+.studio-stack-tools .studio-inspector-input {min-width:0;flex:1 1 20rem;}
+.studio-stack-tools [role=status] {color:var(--vscode-descriptionForeground);font-variant-numeric:tabular-nums;}
+.studio-stack > small {display:block;overflow-wrap:anywhere;margin-block:.3em;}
+#commands .studio-stack-frames .studio-inspect-frame {flex:none;}
+#commands :is(.studio-inspect-frame,.studio-stack-tools button,.studio-back-stack):enabled {color:var(--vscode-textLink-foreground,LinkText);}
+.studio-stack li:focus-within {background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);}
+.studio-stack-frames li:first-child .studio-frame-index {color:var(--vscode-debugIcon-startForeground,var(--vscode-textLink-foreground));font-weight:700;}
+.studio-stack {container-type:inline-size;}
+@container (min-width:34rem) {
+  .studio-stack-frames [data-frame] {grid-template-columns:3fr 2fr;gap:1em;align-items:baseline;}
 }
 .studio-value-tools .studio-inspector-input {min-width:0;flex:1 1 21rem;}
 .studio-value-tools [role=status] {color:var(--vscode-descriptionForeground);font-variant-numeric:tabular-nums;}
@@ -40,7 +56,7 @@
 }
 .studio-inspector .studio-debug-values {grid-template-columns:clamp(6rem,22%,14rem) minmax(0,1fr);}
 .studio-inspector code {font:var(--vscode-editor-font-size,1em) var(--vscode-editor-font-family,Consolas,monospace);}
-.studio-inspector .studio-inspector-input input {
+.studio-stack-content .studio-inspector-input input {
   color:var(--vscode-input-foreground,inherit);background:var(--vscode-input-background,Field);
   padding:.3em .5em;border:1px solid var(--vscode-input-border,transparent);
 }

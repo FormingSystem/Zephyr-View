@@ -170,6 +170,8 @@ class ProgramDebugControls {
     }
     if (record.phase!=='stopped' || record.stopping || location?.token!==token) return;
     if (op==='thread') return this.select_thread(record,location,id);
+    // A frame ID can be reused when selecting another thread at the same stop.
+    if (op==='inspect' && threadId!==undefined && threadId!==location.data.thread?.id) return;
     if (op==='inspect' && id===undefined && !location.data.frame) {
       // A click during thread discovery or stack loading belongs to this stop.
       this.inspecting=true;

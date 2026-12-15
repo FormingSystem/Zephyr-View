@@ -86,6 +86,15 @@ async function followRealMember(h,waitLine,target) {
     assert.deepEqual(next.path.map(item=>item.name),['Locals','packet','fields','1']);
     const field=next.variables.find(row=>row.name==='value');
     assert.deepEqual([field.previous,field.value],['20','21']);
+    const caller=state.frames.find(frame=>frame.name==='main');
+    assert.ok(caller);
+    await act('inspect',caller.id);
+    const parent=await ready();
+    assert.equal(parent.frameId,caller.id);
+    assert.equal(parent.variables.find(row=>row.name==='seed').value,'35');
+    assert.equal(state.frame.name,'transform');
+    await act('inspectClose');
+    assert.equal(state.inspection,undefined);
   } finally {controls.dispose();}
 }
 
@@ -100,6 +109,7 @@ test('ARM GDB and QEMU expose the top line, follow a local array member across a
     const input=await fs.readFile(fixtureFile,'utf8');
     await fs.writeFile(source,input.replace('volatile uint32_t gate;','volatile uint32_t gate;\nstatic volatile uint32_t *watch_target;')
       .replace('    gate = 0;','    gate = 0;\n    watch_target = &observed;')
+      .replace('    transform(35);','    volatile uint32_t seed = 35;\n    transform(seed);')
       .replace('    observed = result;',[
         '    volatile uint32_t *local_target = watch_target;',
         '    struct sample { int value; };',

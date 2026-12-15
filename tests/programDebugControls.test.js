@@ -110,6 +110,77 @@ test('the runtime stack distinguishes recursive frames, selected threads, contin
   h.controls.dispose();
 });
 
+test('inspect a caller once and ignore an old selection when another thread reuses the same handle',async t=>{
+  const h=inspecting(t);
+  h.results.threads=()=>({threads:[{id:4,name:'sensor'},{id:7,name:'idle'}]});
+  h.event('stopped',{threadId:4,allThreadsStopped:true});await turn();
+  const request={op:'inspect',threadId:4,token:h.state().token,id:7};
+  await h.controls.handle(request);
+  assert.equal(h.state().inspection.frameId,7);
+  await h.act('inspectClose');
+  await h.act('thread',7);
+  await h.controls.handle(request);
+  assert.equal(h.state().inspection,undefined);
+  assert.deepEqual(h.calls('scopes'),[{frameId:7}]);
+  await h.controls.handle({...request,threadId:7});
+  assert.equal(h.state().inspection.frameId,7);
+  assert.equal(h.calls('scopes').length,2);
+});
+
+test('filter loaded frames, inspect an exact recursion depth and return to its row without a second request',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const root=document.getElementById('commands'),actions=[];
+      const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,action)=>actions.push(action));
+      const frames=Array.from({length:34},(_,index)=>({id:100+index,name:'recursive_read',line:index+1,
+        path:index===33 ? undefined : 'D:\\project\\src\\sample.cpp'}));
+      const first={active:true,paused:true,token:'s1',sessionId:'A',thread:{id:7,name:'sensor'},frame:frames[0],
+        frames:frames.slice(0,32),hasMore:true};
+      const next={...first,frames,hasMore:false};
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      const q=s=>root.querySelector(s),stack=q('.studio-stack'),search=q('.studio-stack input');
+      const visible=()=>stack.querySelectorAll('li:not([hidden])');
+      const query=value=>{search.value=value;search.dispatchEvent(new Event('input'));};
+      const escape=node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      bar.trust(true);bar.update(first);
+      check(!stack.querySelector('li'),'no hidden stack rendering');
+      q('[data-debug-panel=stack]').click();
+      const source=q('[data-frame="112"]');
+      query('READ src/sample #12 L13');
+      check(visible().length===1 && visible()[0].contains(source),'function, path, absolute depth and line');
+      query('L1');check(visible().length===1 && visible()[0].contains(q('[data-frame="100"]')),'exact line');
+      query('#32');check(!visible().length && stack.innerText.includes('0 / 32+') && !actions.length,'loaded rows only');
+      stack.querySelector(':scope > button').click();
+      check(actions.at(-1).op==='moreFrames' && actions.at(-1).threadId===7,'explicit page request');
+      bar.update({...first,loadingStack:true});bar.update(next);
+      check(visible().length===1 && source.isConnected && search.value==='#32','appended rows inherit query');
+      query('#33');check(q('[data-frame="133"]').disabled && !visible()[0].querySelector('.studio-inspect-frame').disabled,
+        'even a frame without sources can have locals');
+      escape(search);check(!search.value && !stack.hidden,'first escape clears');
+      query('recursive');stack.scrollTop=source.parentNode.offsetTop-stack.offsetTop-115;
+      const scroll=stack.scrollTop,inspect=source.parentNode.querySelector('.studio-inspect-frame');
+      inspect.click();
+      const op=actions.at(-1);
+      check(scroll>0 && op.op==='inspect' && op.id===112 && op.threadId===7 && op.token==='s1','direct frame inspection');
+      const back=q('.studio-back-stack');
+      check(back.checkVisibility() && document.activeElement===back,'can return while waiting');
+      const inspection={frameId:112,viewId:3,path:[],scopes:[],variables:[],watches:[]};
+      bar.update({...next,inspection});
+      const chooser=q('.studio-inspector select');
+      bar.update({...next,inspection:{...inspection,watches:[{expression:'i',value:'4'}]}});
+      check(chooser.value==='112' && chooser.isConnected && source.isConnected,'watch updates reuse both frame controls');
+      back.click();bar.update(next);
+      check(stack.scrollTop===scroll && document.activeElement===inspect && search.value==='recursive','exact stack return');
+      check(actions.map(x=>x.op).join()==='moreFrames,inspect,inspectClose','no source jump or extra requests');
+      inspect.click();escape(back);check(!stack.hidden && document.activeElement===inspect,'keyboard return');
+      bar.update({...next,thread:{id:8,name:'other'}});
+      inspect.click();
+      check(!source.isConnected && !search.value && actions.at(-1).op==='inspectClose','thread change invalidates handles');
+      q('.studio-inspect-frame').click();
+      bar.update({active:true,sessionId:'A',token:'s2',paused:false});bar.update({...next,token:'s3',inspection});
+      check(!back.checkVisibility() && !stack.querySelector('li'),'no stale return after resume');
+    }}));
+
 test('a debugger-owned source uses its session reference; only the latest frame click at that stop may finish',async()=>{
   const h=fixture(),a=h.connect('gdb'),pending=[];
   a.results.stackTrace=()=>({stackFrames:[
