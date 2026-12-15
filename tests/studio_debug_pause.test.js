@@ -77,6 +77,14 @@ async function followRealMember(h,waitLine,targets) {
     await act('memoryVariable',{frameId:root.frameId,viewId:root.viewId,index:pointer,request:1});
     assert.equal(BigInt(preview.address),BigInt(root.variables[pointer].memoryReference));
     assert.match(preview.hex,/^00000000[\da-f]{24}$/);
+    const base=preview;
+    const variable={frameId:root.frameId,viewId:root.viewId,index:pointer};
+    await act('memoryVariable',{...variable,request:2,offset:16});
+    assert.equal(BigInt(preview.address),BigInt(base.address)+16n);
+    assert.equal(preview.hex.length,32);
+    await act('memoryVariable',{...variable,request:3,offset:0});
+    assert.equal(preview.cached,true);
+    assert.equal(preview.hex,base.hex);
     assert.equal(state.inspection,root);
     for (const name of ['packet','fields','1']) {
       const {viewId,frameId,variables}=await ready();

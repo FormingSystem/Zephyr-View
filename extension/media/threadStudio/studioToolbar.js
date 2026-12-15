@@ -884,35 +884,67 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.box.remove();
       this.toggle.setAttribute('aria-expanded','false');
       if (restore) this.toggle.focus({preventScroll:true});
-      this.cell=this.box=this.toggle=undefined;
+      this.cell=this.box=this.toggle=this.output=this.navigation=this.origin=undefined;
     }
     open(toggle,index) {
-      const {t,send,thread,model,inputs,panel}=this.inspector;
+      const {t,inputs}=this.inspector;
       if (!toggle.isConnected || inputs.disabled) return;
       if (this.toggle===toggle) return this.close(true);
       this.close();
       this.toggle=toggle;
       this.index=index;
       this.cell=toggle.closest('dd');
-      this.box=el('div','studio-memory-preview',t('读取内存…','Reading memory…'));
-      this.box.setAttribute('role','status');
+      this.output=el('div','studio-memory-output');
+      this.output.setAttribute('role','status');
+      this.navigation=el('div','studio-memory-nav');
+      const action=(label,title,move)=>{
+        const item=button(label,()=>{if (item.isConnected && !this.busy) move();});
+        item.title=title;item.setAttribute('aria-label',title);
+        this.navigation.append(item);
+        return item;
+      };
+      action('−16',t('前 16 字节','Previous 16 bytes'),()=>this.read(this.offset-16));
+      this.origin=action(t('原址','Base'),t('回到变量原址','Return to variable address'),()=>{
+        if (this.offset) this.read(0);
+      });
+      action('+16',t('后 16 字节','Next 16 bytes'),()=>this.read(this.offset+16));
+      action(t('刷新','Refresh'),t('清空预览缓存并重新读取','Clear preview cache and reread'),()=>this.read(this.offset,true));
+      this.box=el('div','studio-memory-preview',this.navigation,this.output);
       this.cell.append(this.box);
       toggle.setAttribute('aria-expanded','true');
+      this.read();
+    }
+    read(offset,refresh=false) {
+      const {t,send,thread,model,panel}=this.inspector;
+      this.offset=offset ?? 0;
+      this.busy=true;
+      this.navigation.setAttribute('aria-busy','true');
+      this.output.textContent=t('读取内存…','Reading memory…');
       this.top=panel.scrollTop;
-      send('memoryVariable',{frameId:model.frameId,viewId:model.viewId,index,request:++this.request},thread);
+      const id={frameId:model.frameId,viewId:model.viewId,index:this.index,request:++this.request};
+      if (offset!==undefined) id.offset=offset;
+      if (refresh) id.refresh=true;
+      send('memoryVariable',id,thread);
     }
     update({token,sessionId,threadId,memoryPreview}) {
       const {token:stop,session,thread,model,t,panel,tools}=this.inspector;
       const {frameId,viewId,index,request,address,hex,error,stale}=memoryPreview;
       if (!this.cell || token!==stop || sessionId!==session || threadId!==thread ||
           frameId!==model?.frameId || viewId!==model.viewId || index!==this.index || request!==this.request) return;
-      if (stale) this.box.textContent=t('变量已失效，请重新检查','Variable expired. Inspect again.');
-      else if (!hex) this.box.textContent=error || t('无法读取内存','Memory unavailable');
+      this.busy=false;
+      this.navigation.setAttribute('aria-busy','false');
+      this.origin.setAttribute('aria-disabled',String(!this.offset));
+      if (stale) {
+        this.navigation.remove();
+        this.output.textContent=t('变量已失效，请重新检查','Variable expired. Inspect again.');
+      } else if (!hex) this.output.textContent=error || t('无法读取内存','Memory unavailable');
       else {
         const bytes=hex.match(/../g);
-        this.box.replaceChildren(el('small','',address+' · '+bytes.length+' / 16 '+t('字节','bytes')));
+        const relative=this.offset ? ' ('+(this.offset>0?'+':'')+this.offset+')' : '';
+        const cached=memoryPreview.cached ? t(' · 缓存',' · Cached') : '';
+        this.output.replaceChildren(el('small','',address+relative+' · '+bytes.length+' / 16 '+t('字节','bytes')+cached));
         for (let i=0;i<bytes.length;i+=8)
-          this.box.append(el('code','',bytes.slice(i,i+8).join(' ')));
+          this.output.append(el('code','',bytes.slice(i,i+8).join(' ')));
       }
       // An adapter may reply after the reader moved to a different row.
       if (document.activeElement===this.toggle && !panel.hidden && panel.scrollTop===this.top &&

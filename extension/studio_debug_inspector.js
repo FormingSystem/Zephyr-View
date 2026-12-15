@@ -152,6 +152,7 @@ class StudioDebugInspector {
 
   release(keepSample=false) {
     this.roots.clear();
+    this.memoryPages=undefined;
     this.frame=this.baseline=this.back=undefined;
     this.model=this.current=this.publish=this.cache=this.version=undefined;
     if (!keepSample) this.sample=undefined;
@@ -452,8 +453,8 @@ class StudioDebugInspector {
     }
   }
 
-  // A preview is a single explicit read. It must not lock the inspector,
-  // poll the target, or publish the whole variable table on completion.
+  // Cache only explicitly visited pages. A new preview, refresh or variable
+  // view starts a fresh window, even for the same opaque adapter handle.
   async previewMemory(id) {
     const {model,current,candidateVersion}=this;
     if (!current?.() || !id || id.frameId!==model.frameId || id.viewId!==model.viewId ||
@@ -462,19 +463,34 @@ class StudioDebugInspector {
     // displayed value, evaluate the name or accept an address from the UI.
     const memoryReference=model.variables[id.index]?.memoryReference;
     if (typeof memoryReference!=='string' || !memoryReference) return;
-    const {frameId,viewId,index,request}=id;
+    const {frameId,viewId,index,request,offset=0}=id;
+    if (!Number.isSafeInteger(offset) || offset%16!==0) return;
     const reply={frameId,viewId,index,request};
     if (model.busy || candidateVersion!==this.version()) return {...reply,stale:true};
+    const prior=this.memoryPages;
+    if (!prior || id.offset===undefined || id.refresh || prior.viewId!==viewId ||
+        prior.index!==index || prior.memoryReference!==memoryReference)
+      this.memoryPages={viewId,index,memoryReference,pages:new Map()};
+    const {pages}=this.memoryPages;
+    const cached=pages.get(offset);
+    if (cached) {
+      retain(pages,offset,cached,()=>1);
+      return {...reply,...cached,cached:true};
+    }
     let result;
     try {
-      const {address,data}=await this.session.customRequest('readMemory',{memoryReference,count:16});
+      const args={memoryReference,count:16};
+      if (offset) args.offset=offset;
+      const {address,data}=await this.session.customRequest('readMemory',args);
       const bytes=Buffer.from(data || '','base64').subarray(0,16);
       result={address,hex:bytes.toString('hex')};
     } catch (error) {
       result={error:String(error.message || error)};
     }
     if (!current() || model.viewId!==viewId) return;
-    return candidateVersion===this.version() ? {...reply,...result} : {...reply,stale:true};
+    if (candidateVersion!==this.version()) return {...reply,stale:true};
+    if (result.hex) retain(pages,offset,result,()=>1);
+    return {...reply,...result};
   }
 
   async act(op,id,capabilities) {

@@ -78,6 +78,12 @@
   border-inline-start:2px solid var(--vscode-focusBorder,Highlight);
 }
 .studio-memory-preview small {color:var(--vscode-descriptionForeground);}
+.studio-memory-nav {display:flex;flex-wrap:wrap;align-items:center;gap:.2em;}
+#commands .studio-memory-nav button {padding:.2em .4em;color:var(--vscode-textLink-foreground,LinkText);}
+#commands .studio-memory-nav button[aria-disabled=true],#commands .studio-memory-nav[aria-busy=true] button {
+  opacity:.55;cursor:default;
+}
+.studio-memory-output {min-height:3lh;}
 .studio-memory-preview code {display:block;font-variant-numeric:tabular-nums;}
 #commands .studio-peek-memory[aria-expanded=true] {
   color:var(--vscode-textLink-foreground,LinkText);background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);

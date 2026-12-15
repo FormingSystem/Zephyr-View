@@ -1113,6 +1113,37 @@ test('a variable preview reads only its adapter handle, without locking or repub
   assert.equal(h.calls('readMemory').length,3);
 });
 
+test('a variable retains eight visited memory pages until refresh, reopen or write',async t=>{
+  const h=inspecting(t);
+  h.results.variables=()=>({variables:[{name:'buffer',value:'0x2020',memoryReference:'opaque:buffer'}]});
+  h.event('stopped',{threadId:4});await turn();await h.act('inspect');
+  const {token,inspection:{frameId,viewId}}=h.state();
+  h.event('capabilities',{capabilities:{supportsReadMemoryRequest:true}});
+  let request=0;
+  const read=async(offset,refresh=false)=>{
+    const id={frameId,viewId,index:0,request:++request,offset,refresh};
+    await h.controls.handle({op:'memoryVariable',token,threadId:4,id});
+    return h.state().memoryPreview;
+  };
+  h.results.readMemory=()=>({address:'0x2020',data:'AQ=='});
+  for (const invalid of [-1,'16',NaN,Number.MAX_SAFE_INTEGER+1]) await read(invalid);
+  assert.equal(h.calls('readMemory').length,0);
+  await read();
+  for (let i=1;i<8;i++) await read(i*16);
+  assert.equal((await read(0)).cached,true);
+  await read(-16);
+  assert.deepEqual(h.calls('readMemory').at(-1),{memoryReference:'opaque:buffer',offset:-16,count:16});
+  assert.equal((await read(0)).cached,true);
+  assert.equal((await read(16)).cached,undefined);
+  assert.equal(h.calls('readMemory').length,10);
+  await read(16,true);
+  await read(0);
+  await read();
+  assert.equal(h.calls('readMemory').length,13);
+  h.tracker.onDidSendMessage({type:'response',command:'writeMemory',success:true});
+  assert.equal((await read(0)).stale,true);
+});
+
 test('memory stays inline with its filtered variable, rejects late replies and closes without extra reads',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',
@@ -1143,7 +1174,7 @@ test('memory stays inline with its filtered variable, rejects late replies and c
       const reply=(id,change={})=>bar.update({token:state.token,sessionId:'A',threadId:9,
         memoryPreview:{...id,address:'0x20000000',hex:'deadbeef',...change}});
       reply(first.id);
-      expect(box().textContent==='Reading memory…','ignore cancelled');
+      expect(box().querySelector('[role=status]').textContent==='Reading memory…','ignore cancelled');
       search.focus();
       reply(actions.at(-1).id);
       expect(box().textContent.includes('4 / 16 bytes') && box().textContent.includes('de ad be ef'),'partial result');
@@ -1151,9 +1182,22 @@ test('memory stays inline with its filtered variable, rejects late replies and c
       toggle.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
       expect(!box() && document.activeElement===toggle && !panel.hidden && search.value==='local','return to variable');
       toggle.click();reply(actions.at(-1).id,{hex:'',error:'unmapped'});
-      expect(box().textContent==='unmapped','local error');
+      expect(box().textContent.includes('unmapped'),'local error');
+      const [previous,base,next,refresh]=box().querySelectorAll('button');
+      previous.click();next.click();
+      expect(actions.at(-1).id.offset===-16,'one request at a time');
+      reply(actions.at(-1).id);
+      base.click();
+      expect(actions.at(-1).id.offset===0,'return to base');
+      reply(actions.at(-1).id,{cached:true});
+      expect(box().textContent.includes('Cached'),'distinguish cached bytes');
+      next.click();reply(actions.at(-1).id);
+      refresh.click();
+      expect(actions.at(-1).id.offset===16 && actions.at(-1).id.refresh,'refresh at current offset');
+      reply(actions.at(-1).id,{stale:true});
+      expect(!box().querySelector('button'),'stale handle has no more actions');
       search.value='number';search.dispatchEvent(new Event('input'));
-      expect(!box() && toggle.getAttribute('aria-expanded')==='false' && actions.length===4,'filter closes without reading');
+      expect(!box() && toggle.getAttribute('aria-expanded')==='false' && actions.length===8,'filter closes without reading');
     }}));
 
 test('narrow variable rows keep the identifier, address and actions readable through filtering and editing',
