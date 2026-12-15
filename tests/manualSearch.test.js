@@ -1962,7 +1962,7 @@ function exercise(markdown) {
     check(body.querySelector('td code .current-hit')?.textContent==='CONFIG_LED','locate in inline code');
     check(!body.querySelector('img,script,iframe') && body.querySelector('.md-alt')?.textContent==='preview',
       'literal HTML and blocked remote images');
-    check(body.querySelector('pre')?.textContent==='if (a < b) print(&a);','code remains literal');
+    check(body.querySelector('li .manual-example pre')?.textContent==='if (a < b) print(&a);','copy nested code without list indentation');
     check(document.documentElement.scrollWidth<=innerWidth && body.scrollWidth<=body.clientWidth,'Markdown table fits');
     body.querySelector('.md-link').click();
     check(messages.at(-1).type==='manualLink' && messages.at(-1).index===0 && !messages.at(-1).href,'link by id');
@@ -2043,7 +2043,7 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     index.add('guide','guide.md',[
       '# Demo','','> **Warning**','','3. Start','   - *Step*','','| Task | Value |','| --- | --- |',
       '| [Open](help.md) | \x60CONFIG_LED\x60 |','','![preview](https://example.org/CONFIG_LED.png)',
-      '<img src="invalid">','','~~~c','if (a < b) print(&a);','~~~'
+      '<img src="invalid">','','1.  Try the code','','    ~~~c title="test.c"','    if (a < b) print(&a);','    ~~~'
     ].join('\n'));
     const first=index.search({kind:'guide',query:'CONFIG_LED'}).items[0];
     const second=index.occurrence(first,1);

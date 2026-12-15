@@ -40,20 +40,50 @@ function tableSlices(tokens,index,starts,base,end) {
   return {slices,first,rows,oversized:i-index+1>tokenLimit};
 }
 
+// Reuse the parser's list and fence boundaries. Only offer copying if the
+// logical code maps back to complete source lines without tab expansion.
+function fencedExample(token,source,starts,line,limit) {
+  const [opening,last]=token.map;
+  const first=opening+1, closing=last-1, base=starts[line];
+  if (closing<=first || starts[closing]-starts[first]-1>limit) return;
+  const info=token.info.trim();
+  const language=/^([\w.+-]*)(?:\s+(?:[\w-]+=.+|\{.*\}))?$/.exec(info)?.[1]
+    ?? /^\{\s*\.([\w+-]+)(?:\s+[^}]*)?\}$/.exec(info)?.[1];
+  if (language===undefined) return;
+  // An unclosed fence consumes its last source line as content.
+  const lines=token.content.replace(/\n$/,'').split('\n');
+  if (lines.length!==closing-first) return;
+  const prefixes=[];
+  for (const [i,text] of lines.entries()) {
+    const raw=source.slice(starts[first+i],starts[first+i+1]-1);
+    const n=raw.length-text.length;
+    if (!raw.endsWith(text) || !/^\s*$/.test(raw.slice(0,n))) return;
+    prefixes.push(n);
+  }
+  while (lines.length && !lines.at(-1).trim()) lines.pop();
+  if (!lines.length) return;
+  const indent=prefixes[0];
+  return {start:starts[opening]-base,end:(starts[last] ?? source.length)-base,
+    from:starts[first]-base,to:starts[first+lines.length]-1-base,first:first-line,language,indent,
+    ...(prefixes.some(n=>n!==indent) && {prefixes})};
+}
+
 // The block pass knows about fences, Setext headings and reference definitions
 // outside the current section. Do not retain a whole parser tree in the index.
-function indexMarkdown(text, fallback, emit) {
+function indexMarkdown(text, fallback, emit, exampleLimit) {
   const source = text.replace(/\r\n?/g,'\n');
   const starts = lineOffsets(source);
   const tokens = [], env = {};
   md.block.parse(source,md,env,tokens);
-  let title=fallback, depth=0, line=0, ranges=[];
+  let title=fallback, depth=0, line=0, ranges=[], examples=[];
 
   function flush(end) {
     const body=source.slice(starts[line],end).replace(/\n$/,'');
+    if (examples.length) examples.at(-1).end=Math.min(examples.at(-1).end,body.length);
     const oversized=ranges.some(range=>range.table?.oversized);
-    if (body.trim()) emit({title,depth,line:line+1,body,markdown:{ranges,references:env.references,oversized}});
+    if (body.trim()) emit({title,depth,line:line+1,body,markdown:{ranges,references:env.references,oversized,examples}});
     ranges=[];
+    examples=[];
   }
 
   let longList;
@@ -67,6 +97,10 @@ function indexMarkdown(text, fallback, emit) {
         grouped:true,number});
     }
     if (!token.level) longList=undefined;
+    if (token.type==='fence') {
+      const block=fencedExample(token,source,starts,line,exampleLimit);
+      if (block) examples.push(block);
+    }
     if (token.level || !token.map) continue;
     const [first,last]=token.map;
     if (token.type==='heading_open') {

@@ -46,6 +46,40 @@ test('late Markdown hits preserve complete blocks, source columns and language-s
   assert.equal(cut.clipped,true);
 });
 
+test('example search and copying follow Markdown list indentation, not a second fence parser',()=>{
+  const index=new ManualIndex();
+  index.add('api','kernel.h','/** Acquire */ int lock(void);');
+  const lines=['# Intro','','## Operations','','1.  Take the lock','','    ~~~c title="driver.c"',
+    '    if (ready) {','        lock();','','        lock();','    }','    ~~~',
+    '', '2.  Release it','','    ~~~{.c #release}','    unlock();','    ~~~','','## End'];
+  index.add('doc','steps.md',lines.join('\r\n'));
+  const result=index.search({kind:'example',query:'lock'});
+  assert.equal(result.counts.example,1);
+  const first=result.items[0];
+  assert.equal(first.examples[0].code,'if (ready) {\n    lock();\n\n    lock();\n}');
+  assert.equal(first.point.total,2);
+  const context=index.occurrence(first,1,true);
+  const sample=context.examples[context.currentExample];
+  assert.equal(sample.active,sample.code.lastIndexOf('lock'));
+  assert.equal(context.line,11);
+  assert.equal(context.point.column,8);
+  assert.equal(context.examples[1].language,'c');
+  assert.equal(context.examples[1].code,'unlock();');
+  assert.deepEqual(context.examples.map(example=>example.start),
+    context.markdown.tokens.filter(token=>token.tag==='pre').map(token=>token.start));
+  assert.deepEqual(index.occurrence(first,1).examples[0].code,sample.code);
+});
+
+test('search ignores apparent fences inside indented literals, missing closes and unsupported metadata',()=>{
+  const index=new ManualIndex();
+  index.add('doc','steps.md',['# Cases','','    ~~~c','    quoted();','    ~~~','',
+    '~~~c extra','other();','~~~','','~~~c {linenums="1"}','real();','~~~',
+    '','~~~~c','partial();','~~~'].join('\n'));
+  const hits=index.search({kind:'example'});
+  assert.deepEqual(hits.items.map(item=>item.examples[0].code),['real();']);
+  assert.equal(index.search({query:'partial'}).items[0].examples.length,1);
+});
+
 test('long Markdown lists keep complete steps, nested content and displayed numbering in a late excerpt',()=>{
   for (const ordered of [true,false]) {
     const index=new ManualIndex();

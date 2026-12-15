@@ -12,7 +12,7 @@ const aliases = new Map(Object.entries({
 
 function parseGuide(file, text, emit) {
   const fallback=path.basename(file,path.extname(file));
-  if (file.endsWith('.md')) return require('./manualMarkdown').indexMarkdown(text,fallback,emit);
+  if (file.endsWith('.md')) return require('./manualMarkdown').indexMarkdown(text,fallback,emit,previewLimit);
 
   const lines = text.split(/\r?\n/);
   const levels = new Map();
@@ -185,45 +185,32 @@ function matchPattern(term,exact) {
   return new RegExp(pattern,'gi');
 }
 
-// Promote only complete top-level examples. Options, incomplete fences and
-// fragments clipped mid-block stay visible as literal documentation.
 const previewLimit=3400;
 // An explicit request may load one long Markdown section, never a whole
 // result page of them. Larger sections remain available in the source editor.
 const sectionLimit=64*1024;
-function exampleRanges(text,rst,begin=0,atEnd=true) {
+// Directive options, incomplete blocks and oversized examples stay readable
+// as prose but must not become partial copyable examples.
+function rstExamples(text) {
   const examples=[];
-  if (rst ? !text.includes('.. code-block::') : begin || !/^ {0,3}(?:\x60{3}|~{3})/m.test(text)) return examples;
+  if (!text.includes('.. code-block::')) return examples;
   const lines=[...text.matchAll(/^.*$/gm)];
   for (let i=0;i<lines.length;i++) {
-    const heading=lines[i][0];
-    const directive=rst ? /^\.\. code-block::[ \t]+([\w.+-]+)\s*$/.exec(heading) :
-      /^ {0,3}(\x60{3,}|~{3,})[ \t]*(.*?)\s*$/.exec(heading);
-    if (!directive || (i===0 && begin)) continue;
+    const directive=/^\.\. code-block::[ \t]+([\w.+-]+)\s*$/.exec(lines[i][0]);
+    if (!directive || lines[i+1]?.[0].trim()!=='') continue;
     const start=lines[i].index;
-    let first=i+1,last=first,indent=0;
-    if (rst) {
-      if (lines[first]?.[0].trim()!=='') continue;
-      while (first<lines.length && !lines[first][0].trim()) first++;
-      indent=lines[first]?.[0].match(/^ +/)?.[0].length;
-      if (!indent) continue;
-      last=first;
-      while (last<lines.length && (!lines[last][0].trim() || lines[last][0].startsWith(' '.repeat(indent)))) last++;
-      if ((last===lines.length && !atEnd) || /^\s/.test(lines[last]?.[0] || '')) continue;
-      i=last-1;
-    } else {
-      const fence=directive[1];
-      const closing=new RegExp('^ {0,3}'+fence[0]+'{'+fence.length+',}\\s*$');
-      while (last<lines.length && !closing.test(lines[last][0])) last++;
-      if (last===lines.length || (last===lines.length-1 && !atEnd)) break;
-      i=last;
-      if (!/^[\w.+-]*$/.test(directive[2])) continue;
-    }
-    const end=lines[i+1]?.index ?? text.length;
+    let first=i+2;
+    while (first<lines.length && !lines[first][0].trim()) first++;
+    const indent=lines[first]?.[0].match(/^ +/)?.[0].length;
+    if (!indent) continue;
+    let last=first;
+    while (last<lines.length && (!lines[last][0].trim() || lines[last][0].startsWith(' '.repeat(indent)))) last++;
+    if (/^\s/.test(lines[last]?.[0] || '')) continue;
+    i=last-1;
+    const end=lines[last]?.index ?? text.length;
     while (last>first && !lines[last-1][0].trim()) last--;
-    if (last===first) continue;
-    const from=lines[first].index, to=lines[last-1].index+lines[last-1][0].length;
-    if (to-from<=previewLimit) examples.push({start,end,from,to,first,indent,language:directive.at(-1)});
+    const from=lines[first].index,to=lines[last-1].index+lines[last-1][0].length;
+    if (to-from<=previewLimit) examples.push({start,end,from,to,first,indent,language:directive[1]});
   }
   return examples;
 }
@@ -233,26 +220,26 @@ function containsWords(text,words) {
   return words.every(word=>lower.includes(word));
 }
 
-// The source selection includes RST indentation. The copy and highlight
-// inside the code card use columns after the directive's indent is removed.
-function blockPreview(body,{language,indent},offset) {
-  const lines=body.split('\n');
-  let active=offset;
-  if (offset!==undefined) {
-    let start=0;
-    for (const line of lines) {
-      active-=Math.min(indent,line.length);
-      start+=line.length+1;
-      if (offset<start) break;
-    }
-  }
-  return {start:0,end:body.length,language,active,code:lines.map(text=>text.slice(indent)).join('\n')};
+// Match and jump on original columns. Copy only the code after removing the
+// RST directive or Markdown list indentation, including short blank lines.
+function blockPreview(body,{language,indent,prefixes},offset) {
+  let active=offset,start=0;
+  const code=body.split('\n').map((text,i)=>{
+    const prefix=Math.min(text.length,prefixes?.[i] ?? indent);
+    if (offset>=start) active-=prefix;
+    start+=text.length+1;
+    return text.slice(prefix);
+  }).join('\n');
+  return {start:0,end:body.length,language,active,code};
 }
 
-function codeExamples(text,rst,begin,atEnd,offset) {
+function codeExamples(blocks,text,begin,offset) {
   const examples=[];
-  for (const block of exampleRanges(text,rst,begin,atEnd)) {
-    const {start,end,from,to}=block;
+  for (const block of blocks) {
+    if (block.start<begin) continue;
+    if (block.end>begin+text.length) break;
+    const start=block.start-begin,end=block.end-begin;
+    const from=block.from-begin,to=block.to-begin;
     const inside=offset>=start && offset<end;
     // Preserve a match on the directive or the closing fence itself.
     if (inside && (offset<from || offset>=to)) continue;
@@ -682,6 +669,15 @@ class ManualIndex {
 
   // Keep only block boundaries per immutable section. Resolve them against
   // the current row ID so edits above a chapter cannot shift a code jump.
+  examplesFor(row) {
+    let blocks=this.blocks.get(row);
+    if (!blocks) {
+      blocks=row.markdown?.examples ?? rstExamples(row.body);
+      this.blocks.set(row,blocks);
+    }
+    return blocks;
+  }
+
   exampleHits(hits,terms,translated,exact) {
     if (this.lastExamples?.hits===hits) return this.lastExamples.ids;
     const ids=[];
@@ -689,12 +685,8 @@ class ManualIndex {
     for (const id of hits.all) {
       const row=this.rows[id];
       if (row.kind==='api') continue;
-      let blocks=this.blocks.get(row);
-      if (!blocks) {
-        blocks=exampleRanges(row.body,row.file.endsWith('.rst'));
-        this.blocks.set(row,blocks);
-      }
       const words=row.kind==='guide' ? terms : translated;
+      const blocks=this.examplesFor(row);
       for (let i=0;i<blocks.length;i++) {
         const {from,to}=blocks[i];
         const code=row.body.slice(from,to);
@@ -981,8 +973,7 @@ class ManualIndex {
     }
     const complete = !begin && body.length === preview.length;
     const examples=kind==='api' ? [] : block ? [blockPreview(body,block,point ? found : undefined)]
-      : codeExamples(preview,file.endsWith('.rst'),formatted ? 0 : begin,
-      begin+preview.length===body.length,point ? found-begin : -1);
+      : codeExamples(this.examplesFor(row),preview,begin,point ? found-begin : -1);
     // Use the code itself, not the prose's capped list of links. Include
     // the query and keep distinct spellings in first-mention order.
     for (const sample of examples) {
