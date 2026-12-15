@@ -83,6 +83,11 @@
 .call-summary>:last-child {margin-inline-start:auto;}
 .call-question,.call-empty {display:flex;padding:.45em .55em;overflow-wrap:anywhere;}
 .call-question {background:var(--vscode-editor-inactiveSelectionBackground);border-radius:3px;}
+.pan-call-path .call-find-selected:not([hidden]) {
+  display:block;width:100%;padding:.35em .5em;text-align:left;
+  color:var(--vscode-textLink-foreground,LinkText);border-inline-start:3px solid var(--diagram-accent);
+  background:var(--vscode-editor-inactiveSelectionBackground);
+}
 .call-list .call-filter {
   width:100%;box-sizing:border-box;padding:.32em .5em;border:1px solid var(--vscode-input-border,var(--diagram-border));
   color:var(--vscode-input-foreground,var(--diagram-text));background:var(--vscode-input-background,var(--diagram-paper));

@@ -569,6 +569,20 @@ globalThis.ZephyrCallSources=(()=>{
           render(true);
         });
         list.append(search);
+        if (list.classList.contains('call-direct-list')) {
+          const reveal=this.action('',()=>{
+            const site=nav.drawer==='up' ? nav.path.at(-1)?.via : nav.selectedSite;
+            if (!site || reveal.hidden) return;
+            // Rebuild from the selected site, even when its group was beyond
+            // the first page. Leave the source cursor and flow camera alone.
+            this.query='';
+            nav.render();
+            nav.buttons.get(site)?.focus({preventScroll:true});
+          },'call-find-selected');
+          reveal.title=t('清除筛选并定位到已选调用','Clear filter and reveal the selected call');
+          reveal.hidden=true;
+          list.append(reveal);
+        }
       }
       list.append(body);
       render();

@@ -913,6 +913,16 @@ test('switch between function groups and source order without moving the editor 
     q('.call-order-source').click();
     filter('not_in_source');
     check(!q('.call-site-controls') && !!q('.call-empty'),'clear old controls when no matches remain');
+    const reveal=q('.call-find-selected');
+    check(!reveal.hidden && reveal.textContent.includes('L'+calls[4].line+':'),'selected site outside the results is recoverable');
+    receive({type:'projectLocation',uri:calls[64].uri,line:calls[64].line,column:calls[64].column});
+    check(q('.call-filter').value==='not_in_source' && reveal.textContent.includes('L'+calls[64].line+':'),
+      'follow the current editor site without overwriting the search');
+    const untouched=messages.length,pose=camera();
+    reveal.click();
+    check(selected(64) && document.activeElement===active() && q('.call-filter').value==='' &&
+      q('.call-find-selected').hidden && messages.length===untouched && camera()===pose,
+      'return to the selected batch without a source jump');
     filter('L2');
     check(all('.call-site').length===3,'line-only filter works across callees');
     all('.call-enter-site')[1].click();

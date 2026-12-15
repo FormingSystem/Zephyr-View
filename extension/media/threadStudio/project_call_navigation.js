@@ -290,11 +290,15 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.selectedSite=exact || (sites.includes(this.selectedSite)?this.selectedSite:sites.length===1?sites[0]:undefined);
       if (this.drawer==='down' && this.selectedSite && !this.sources.query && !this.buttons.has(this.selectedSite) &&
         ![...this.groups].some(group=>group.has(this.selectedSite)) &&
-        (this.index.down(this.view.selected).some(group=>group.sites.includes(this.selectedSite)) ||
-          this.work.outgoing().some(job=>job.submission.site===this.selectedSite))) {
+        this.listedSite(this.selectedSite)) {
         this.render();
       }
       this.highlight();
+    }
+
+    listedSite(site) {
+      return this.index.down(this.view.selected).some(group=>group.sites.includes(site)) ||
+        this.work.outgoing().some(job=>job.submission.site===site);
     }
 
     highlight() {
@@ -307,6 +311,12 @@ globalThis.ZephyrCallNavigation=(()=>{
         if (button.getAttribute('aria-pressed')!==selected) button.setAttribute('aria-pressed',selected);
       }
       const item=this.buttons.get(active);
+      const reveal=this.root.querySelector('.call-find-selected');
+      if (reveal) {
+        reveal.hidden=!active || !!item || !this.sources.query.trim() ||
+          (this.drawer==='down' && !this.listedSite(active));
+        if (!reveal.hidden) reveal.textContent=this.t('定位已选调用','Show selected call')+' · '+position(active);
+      }
       const list=item?.closest('.call-direct-list');
       if (!list?.isConnected || list.querySelector('.call-filter:focus')) return;
       // Follow the editor inside the drawer without scrolling the flow canvas.
