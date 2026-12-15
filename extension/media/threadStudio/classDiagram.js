@@ -65,6 +65,7 @@ globalThis.ZephyrClassDiagram = (() => {
   // Build only on first use. A field and its resolved link share a result,
   // but two declarators on the same line must still lead to different wires.
   function findRows({index,uri,terms,t}) {
+    if (index.rows) return index.rows;
     const rows=[];
     for (const node of index.nodes.values()) {
       const focus=node.id,file=node.file || uri || '',source=fileName(file);
@@ -96,7 +97,25 @@ globalThis.ZephyrClassDiagram = (() => {
       }
       for (const {item,link} of other) add(item,link);
     }
+    index.rows=rows;
     return rows;
+  }
+
+  // The search list already pairs a declaration with its wire and page. Keep
+  // references to those rows, including both ends of multiline declarations.
+  function sourceIndex(view) {
+    const files=new Map();
+    for (const row of findRows(view)) {
+      if (!files.has(row.file)) files.set(row.file,new Map());
+      const lines=files.get(row.file);
+      const add=line=>{
+        if (!lines.has(line)) lines.set(line,[]);
+        lines.get(line).push(row);
+      };
+      add(row.start);
+      if (row.start!==row.line) add(row.line);
+    }
+    return files;
   }
 
   function finder(view) {
@@ -114,7 +133,7 @@ globalThis.ZephyrClassDiagram = (() => {
       search,kinds,results,el('div','uml-find-bar',prev,count,next));
     dialog.setAttribute('aria-label',title);
     view.root.append(dialog);
-    let kind='all',page=0,matches=entries;
+    let kind='all',page=0,matches=entries,scope,previous;
     function show(number) {
       page=number;
       const start=page*resultPage,end=Math.min(matches.length,start+resultPage);
@@ -135,22 +154,23 @@ globalThis.ZephyrClassDiagram = (() => {
       if (!buttons.length) results.append(el('small','',t('没有匹配项','No matches')));
       results.scrollTop=0;
     }
-    function filter() {
+    function filter(number=0) {
       const words=search.value.toLowerCase().match(/\S+/g)?.map(word=>/^l\d+$/.test(word)?Number(word.slice(1)):word) || [];
-      matches=entries.filter(row=>(kind==='all' || row.kind===kind || (kind==='members' && row.member!==undefined)) &&
+      matches=(scope?.rows || entries).filter(row=>(kind==='all' || row.kind===kind || (kind==='members' && row.member!==undefined)) &&
         words.every(word=>typeof word==='number'?word===row.start || word===row.line:row.text.includes(word)));
-      show(0);
+      show(number);
+    }
+    function selectKind(id,number) {
+      kind=id;
+      for (const item of kinds.children) item.setAttribute('aria-pressed',String(item.dataset.kind===id));
+      filter(number);
     }
     for (const [id,label] of [['all',t('全部','All')],['types',t('类型','Types')],
       ['members',t('成员','Members')],['relations',t('关系','Relationships')]]) {
-      const tab=button(label,()=>{
-        kind=id;
-        for (const item of kinds.children) item.setAttribute('aria-pressed',String(item===tab));
-        filter();
-      });
+      const tab=button(label,()=>selectKind(id));
       tab.dataset.kind=id;tab.setAttribute('aria-pressed',String(id===kind));kinds.append(tab);
     }
-    search.oninput=filter;
+    search.oninput=()=>{scope=undefined;previous=undefined;filter();};
     search.onkeydown=event=>{
       if (event.isComposing) return;
       const first=results.querySelector('button');
@@ -158,8 +178,17 @@ globalThis.ZephyrClassDiagram = (() => {
       if (event.key==='ArrowDown' && first) {event.preventDefault();first.focus();}
     };
     return {
-      open(){
-        show(page);dialog.showModal();search.focus();search.select();
+      open(ambiguous){
+        if (ambiguous) {
+          previous??={value:search.value,kind,page};
+          scope=ambiguous;
+          search.value='L'+scope.line;
+          selectKind('all');
+        } else if (scope) {
+          scope=undefined;search.value=previous.value;
+          selectKind(previous.kind,previous.page);previous=undefined;
+        } else show(page);
+        dialog.showModal();search.focus();search.select();
         results.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
       },
       dispose(){dialog.close();dialog.remove();}
@@ -212,6 +241,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const changed=this.uri!==uri || this.version!==version;
       if (changed || stale || this.diagram!==diagram || !diagram.nodes.length) {
         this.finder?.dispose();this.finder=undefined;
+        this.ambiguous=undefined;
       }
       if (!diagram.nodes.length) {
         this.diagram=diagram;this.focus=undefined;this.connections=[];this.selected=undefined;this.openCards.clear();
@@ -270,7 +300,7 @@ globalThis.ZephyrClassDiagram = (() => {
       (action.disabled?this.picker:action).focus({preventScroll:true});
     }
 
-    locate(row,kind) {
+    reveal(row) {
       const page=row.page ?? (row.focus===this.focus?this.page:0);
       if (row.focus!==this.focus || row.key!==this.selected || page!==this.page) {
         this.remember(this.back);this.forward=[];
@@ -279,6 +309,10 @@ globalThis.ZephyrClassDiagram = (() => {
       if (row.member>=compactMembers && this.index.nodes.get(row.focus).members.length<=autoExpandLimit)
         this.openCards.add(row.focus);
       this.render();
+    }
+
+    locate(row,kind) {
+      this.reveal(row);
       const target=(kind==='members' && this.grid.querySelector('.uml-evidence')) || this.grid.querySelector('button.picked');
       target?.focus({preventScroll:true});
       target?.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -301,11 +335,11 @@ globalThis.ZephyrClassDiagram = (() => {
         item.className=name;item.disabled=!next;
         return item;
       };
-      const find=button(t('查找','Find'),()=>{
+      const find=button('',()=>{
         this.finder??=finder(this);
-        this.finder.open();
+        this.finder.open(this.ambiguous);
       },'uml-find');
-      find.title=t('在类图中查找','Find in class diagram');
+      this.find=find;this.showCandidates();
       find.setAttribute('aria-haspopup','dialog');find.disabled=this.stale;
       const history=el('div','uml-type-nav',
         step('uml-back','chevron-left',t('返回上一个类型','Back to previous type'),this.back),
@@ -341,6 +375,7 @@ globalThis.ZephyrClassDiagram = (() => {
 
     pick(key,line,file) {
       if (this.stale) return;
+      if (this.ambiguous) this.showCandidates();
       this.selected=key;
       this.highlight();
       this.onLine(line,file);
@@ -374,15 +409,47 @@ globalThis.ZephyrClassDiagram = (() => {
       return item;
     }
 
-    /** 只同步当前类图中有精确文件和行号的证据，不重新导航源码。 */
+    showCandidates(rows,line) {
+      const t=this.t;
+      this.ambiguous=rows?{rows,line}:undefined;
+      this.find.textContent=t('查找','Find')+(rows?' · '+rows.length:'');
+      this.find.title=rows?t('选择同一行的声明','Choose a declaration on this line')+' · L'+line:
+        t('在类图中查找','Find in class diagram');
+    }
+
+    // Never open source again or move editor focus in response to a cursor.
     follow_line(line,file) {
-      const candidates=[...this.grid.querySelectorAll('button[data-pick]')]
-        .filter(item=>item.dataset.sourceFile===file && Number(item.dataset.line)===line);
-      const chosen=candidates.find(item=>item.dataset.pick===this.selected) || (candidates.length===1?candidates[0]:undefined);
-      this.selected=chosen?.dataset.pick;
-      this.highlight();
-      chosen?.scrollIntoView({block:'nearest',inline:'nearest'});
-      return Boolean(chosen);
+      if (!this.index || this.stale) return false;
+      this.index.lines??=sourceIndex(this);
+      const rows=this.index.lines.get(file)?.get(line);
+      const row=rows?.length===1?rows[0]:rows?.find(item=>item.key===this.selected);
+      if (!row) {
+        if (this.ambiguous?.rows!==rows) this.showCandidates(rows,line);
+        if (this.selected) {this.selected=undefined;this.highlight();}
+        return false;
+      }
+      if (this.ambiguous) this.showCandidates();
+      const visible=key=>this.grid.querySelector('button[data-pick="'+CSS.escape(key)+'"]');
+      const member=row.member===undefined?undefined:row.focus+':member:'+row.member;
+      if (!visible(row.key) || (member && !visible(member))) this.reveal(row);
+      else if (row.key!==this.selected) {this.selected=row.key;this.highlight();}
+      this.revealInCanvas(visible(row.key),member && visible(member));
+      return true;
+    }
+
+    // Keep the line label and the declaring field together if they fit. Pan
+    // just the canvas, never the enclosing webview or source pane.
+    revealInCanvas(label,field) {
+      const canvas=this.canvas;
+      if (!canvas.clientWidth || !canvas.clientHeight) return;
+      const box=canvas.getBoundingClientRect(),wire=label.getBoundingClientRect();
+      const target=field?.getBoundingClientRect() || wire;
+      const delta=(start,end,size)=>{
+        const first=Math.min(target[start],wire[start]),last=Math.max(target[end],wire[end]);
+        const left=last-first<=size?first:target[start],right=last-first<=size?last:target[end];
+        return Math.min(0,left-box[start])+Math.max(0,right-box[start]-size);
+      };
+      canvas.scrollBy(delta('left','right',canvas.clientWidth),delta('top','bottom',canvas.clientHeight));
     }
 
     // A project graph has no preview cap. Keep large records compact around

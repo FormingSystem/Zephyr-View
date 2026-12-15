@@ -219,7 +219,49 @@ function check_class_finder(check,t) {
     'a deep field does not mount the entire project record');
   check(q('.uml-range').textContent==='4996–5000 / 5000','show the exact range for a large record');
   q('.uml-back').click();check(!q('.uml-range') && q('[data-uml-member]').dataset.umlMember==='int slot0','return to compact view');
-  view.dispose();view.root.remove();
+
+  const uri='file:///src/frame.cpp',editor=document.createElement('textarea');
+  document.body.append(editor);editor.focus();
+  check(view.follow_line(4901,uri) && q('.uml-card .picked').dataset.umlMember==='int slot4899','source reveals an unmounted field');
+  const card=q('.uml-card'),history=view.back.length;
+  check(view.root.querySelectorAll('[data-uml-member]').length===5,'keep only a compact member window');
+  for (let i=0;i<20;i++) check(view.follow_line(4901,uri),'repeated cursor');
+  check(view.follow_line(4902,uri) && q('.uml-card')===card && view.back.length===history,'nearby cursor moves reuse the card');
+  check(!view.follow_line(5004,uri) && q('.uml-card')===card && !q('.picked'),'ordinary code clears selection in place');
+  check(document.activeElement===editor && events.length===1,'keep editor focus without sending a new line request');
+
+  const linked={nodes:[{...nodes[0],members:[...members,{name:'Buffer *next',line:104}]},...nodes.slice(1)],
+    edges:[...edges,{from:'a',to:'buffer',kind:'association',member:73,line:105,label:'next'}]};
+  view.update(linked,false,uri,4);
+  q('.uml-canvas').style.maxHeight='150px';
+  const zoom=q('.uml-zoom output').textContent;
+  check(!view.follow_line(4901,uri) && !q('.uml-finder'),'fresh revision drops the old file-line index');
+  check(view.follow_line(105,uri) && q('.uml-hit.picked').dataset.umlEdge==='6','editor selects a relationship on the second page');
+  check(q('.uml-evidence').dataset.line==='104' && document.activeElement===editor,'reveal the multiline member without focusing its button');
+  check(q('.uml-evidence').getBoundingClientRect().bottom<=q('.uml-canvas').getBoundingClientRect().bottom+1,
+    'source moves the canvas down to the declaring member');
+  check(!q('.uml-finder') && view.follow_line(104,uri) && view.back.length===1,'same declaration has one history entry');
+  q('.uml-back').click();
+  check(!q('[data-uml-edge="6"]') && q('[data-more]').getAttribute('aria-expanded')==='false' &&
+    q('.uml-zoom output').textContent===zoom,'return to the compact first page at reading scale');
+  show();choose('members');query('data');q('.uml-finder .uml-find-bar:last-child button:last-child').click();
+  q('.uml-find-bar button').click();
+  check(!view.follow_line(99,uri) && !q('.picked') && q('.uml-find').textContent===t('查找','Find')+' · 2','same-line choices are never guessed');
+  show();
+  check(results().length===2 && results().every(row=>row.title.includes('frame.cpp')),'exclude a header declaration on that same line');
+  results()[1].click();
+  check(view.follow_line(100,uri) && q('.uml-hit.picked').dataset.umlEdge==='5','preserve the exact choice on a cursor echo');
+  check(view.follow_line(100,nodes.at(-1).file) && q('[data-uml-focus]').value==='h' &&
+    q('.uml-card .picked').dataset.umlMember==='int data71','exact header URI selects a different type and member');
+  show();
+  check(q('.uml-finder input').value==='data' && q('.uml-finder output').textContent.startsWith('11–20') &&
+    q('[data-kind=members]').getAttribute('aria-pressed')==='true','line choices preserve the previous class search');
+  q('.uml-find-bar button').click();
+  check(!view.follow_line(99,uri),'offer choices again');
+  show();query('');check(results().some(row=>row.dataset.result==='type:a'),'editing the contextual filter searches the whole diagram');
+  view.update(linked,true,uri,4);
+  check(!view.follow_line(105,uri) && !q('.uml-finder') && q('.uml-find').disabled,'ignore stale declarations');
+  editor.remove();view.dispose();view.root.remove();
 }
 
 async function exercise() {
