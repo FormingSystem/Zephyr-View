@@ -470,3 +470,34 @@ test('a new SDK snapshot sees an incomplete installation, a late match and a sec
   assert.equal(await catalog.sdk_directory(root,path.join(ordered[0],'cmake')),last);
   assert.equal(await catalog.sdk_directory(last,path.join(ordered[0],'cmake')),last);
 });
+
+test('an LLVM-only SDK can be applied explicitly, with no GNU or architecture substitution',async t=>{
+  const {context,s,sdk,gcc}=await fixture(t);
+  await fs.unlink(gcc);
+  const clang=await put(sdk,'llvm/bin/clang'+exe,host_image);
+  await put(sdk,'cmake/zephyr/llvm/target.cmake',[
+    '# if("${ARCH}" STREQUAL "riscv")','if(ARCH STREQUAL arm)','set(triple arm-none-eabi)',
+    'elseif("${ARCH}" STREQUAL "arm64")','set(triple aarch64-none-elf)','endif()'
+  ].join('\n'));
+  const choices=await selection.compiler_choices(context,s);
+  assert.equal(choices.recommendedId,'sdk:llvm');
+  assert.equal(choices.options.find(o=>o.id===choices.recommendedId).path,clang);
+  const args=['-DKEEP=1'];
+  const plan=()=>selection.compiler_request(context,s,s.setup,args);
+  assert.deepEqual(plan().args,args,'automatic leaves the project untouched');
+  s.environment.ZEPHYR_TOOLCHAIN_VARIANT='zephyr/gnu';
+  assert.equal((await selection.compiler_choices(context,s)).recommendedId,undefined);
+  delete s.environment.ZEPHYR_TOOLCHAIN_VARIANT;
+  s.setup.board='example//radio';
+  assert.equal((await selection.compiler_choices(context,s)).recommendedId,undefined);
+  s.setup.board='example//cpu';
+  assert.equal(await selection.select_compiler(context,s,'sdk:llvm',choices.scope),true);
+  assert.deepEqual(plan().args,['-DZEPHYR_TOOLCHAIN_VARIANT=zephyr/llvm',...args]);
+  s.setup.cacheStatus='current';
+  s.target.generated=true;
+  s.target.cache=new Map([['CMAKE_C_COMPILER',gcc],['ZEPHYR_TOOLCHAIN_VARIANT','zephyr'],['TOOLCHAIN_VARIANT_COMPILER','gnu']]);
+  assert.equal(plan().conflict,true);
+  s.target.cache.set('CMAKE_C_COMPILER',clang);
+  s.target.cache.set('TOOLCHAIN_VARIANT_COMPILER','llvm');
+  assert.equal(plan().conflict,false);
+});

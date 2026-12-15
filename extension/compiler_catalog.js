@@ -124,15 +124,21 @@ async function sdk_metadata(sdk, base) {
     text(path.join(sdk,'cmake','Zephyr-sdkConfigVersion.cmake'))
   ]);
   if (incompatible_sdk(host_tools,version_script,version.trim())) return {reason:'unsupported'};
-  const families = host_tools.includes('TOOLCHAIN_VARIANT_COMPILER') && integration.includes('TOOLCHAIN_VARIANT_COMPILER');
+  const rules = integration.replace(/#[^\n]*/g,'');
+  const families = host_tools.replace(/#[^\n]*/g,'').includes('TOOLCHAIN_VARIANT_COMPILER') &&
+    rules.includes('TOOLCHAIN_VARIANT_COMPILER');
   const sdk_cmake = path.join(sdk,'cmake','zephyr');
   const [modern,llvm,arm64] = await Promise.all([
     text(path.join(sdk_cmake,'gnu','target.cmake')),
-    families && integration.includes('/llvm/generic.cmake') ? text(path.join(sdk_cmake,'llvm','target.cmake')) : '',
+    families && rules.includes('/llvm/generic.cmake') ? text(path.join(sdk_cmake,'llvm','target.cmake')) : '',
     text(path.join(base,'arch','arm64','Kconfig'))
   ]);
   const script = modern || await text(path.join(sdk_cmake,'target.cmake'));
-  const architectures = [...llvm.matchAll(/(?:if|elseif)\s*\(\s*"?\$\{ARCH\}"?\s+STREQUAL\s+"([\w-]+)"/gi)].map(match=>match[1]);
+  // Only a literal architecture test is evidence. Do not infer support
+  // from unrelated CONFIG_* tests or commented-out targets.
+  const tests=llvm.replace(/#[^\n]*/g,'').matchAll(
+    /\b(?:if|elseif)\s*\(\s*(?:ARCH|"\$\{ARCH\}"|\$\{ARCH\})\s+STREQUAL\s+(?:"([\w-]+)"|([\w-]+))\s*\)/gi);
+  const architectures = new Set([...tests].map(([,quoted,bare])=>quoted || bare));
   return {families, modern:Boolean(modern), script, split_arm:Boolean(arm64), architectures};
 }
 
@@ -158,7 +164,7 @@ async function sdk_catalog(sdk, base, facts) {
   const extension = process.platform === 'win32' ? '.exe' : '';
   const options = [];
   const gcc = triplet && path.join(sdk,modern?'gnu':'',triplet,'bin',triplet+'-gcc'+extension);
-  const clang = architectures.includes(facts.arch) && path.join(sdk,'llvm','bin','clang'+extension);
+  const clang = architectures.has(facts.arch) && path.join(sdk,'llvm','bin','clang'+extension);
   const [gnu,llvm] = await Promise.all([probe_image(gcc),probe_image(clang)]);
   if (gnu) options.push({id:'sdk:gnu',family:'gnu',label:'GNU · '+triplet,path:gcc,
     source:'sdk',compatibility:'sdk',variant:families?'zephyr/gnu':'zephyr'});

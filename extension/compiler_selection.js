@@ -144,7 +144,15 @@ function default_variant(s, cache) {
 }
 
 function recommendation(options, variant, configured, env_prefix) {
-  if(mode(variant)==='sdk')return options.find(row=>row.source==='sdk' && row.family===(variant.split('/')[1] || 'gnu'))?.id;
+  if(mode(variant)==='sdk') {
+    const family=variant.split('/')[1];
+    const sdk=options.filter(row=>row.source==='sdk');
+    if(family)return sdk.find(row=>row.family===family)?.id;
+    // A recommendation is not a configure override. The user can explicitly
+    // apply Clang even when the checkout's implicit default is GCC.
+    return (sdk.find(row=>same_file(row.path,configured)) || sdk.find(row=>row.family==='gnu') ||
+      (sdk.length===1 ? sdk[0] : undefined))?.id;
+  }
   if(mode(variant)==='cross'){
     if(env_prefix){
       const matching=options.filter(row=>row.prefix && (path.isAbsolute(env_prefix) ? same_file(row.prefix,env_prefix) :

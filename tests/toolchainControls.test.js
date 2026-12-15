@@ -124,3 +124,21 @@ test('compiler paths and root labels use forward slashes while selection and rem
   assert.equal(roots.split('<code>C:/工具/boards</code>').length-1,1);
   assert.ok(roots.includes('data-remove-board-root="'+root+'"'));
 });
+
+test('an LLVM recommendation offers a scoped action without overriding explicit or busy builds',()=>{
+  const {compiler_selection,listeners}=controls();
+  const submitted=[];
+  const picker=new compiler_selection((scope,id)=>submitted.push([scope,id]));
+  const llvm={id:'sdk:llvm',source:'sdk',family:'llvm',label:'LLVM',path:'/sdk/llvm/bin/clang',compatibility:'sdk'};
+  const model={scope:'example',mode:'sdk',variant:'zephyr',recommendedId:llvm.id,options:[llvm]};
+  const render=(fields={},busy=false)=>picker.render({trusted:true,folder:'app',compilerChoices:{...model,...fields},busy});
+  assert.match(render({},true),/data-use-sdk="sdk:llvm" disabled/);
+  assert.doesNotMatch(render({requested:'ZEPHYR_TOOLCHAIN_VARIANT=armclang'}),/data-use-sdk/);
+  assert.doesNotMatch(render({variant:'zephyr\/llvm'}),/data-use-sdk/);
+  assert.match(render(),/data-use-sdk="sdk:llvm">Use LLVM/);
+  const click=id=>listeners.click({target:{closest:key=>key==='[data-use-sdk]'?{dataset:{useSdk:id}}:null}});
+  click('sdk:gnu');
+  assert.deepEqual(submitted,[]);
+  click('sdk:llvm');
+  assert.deepEqual(submitted,[['example','sdk:llvm']]);
+});

@@ -75,6 +75,9 @@ class compiler_selection {
       if (event.target.matches('[data-compiler-options]')) this.change(event.target.closest('[data-compiler-form]'));
     });
     document.addEventListener('click', event => {
+      const use = event.target.closest('[data-use-sdk]');
+      if (use && !use.disabled && use.dataset.useSdk===this.model?.recommendedId)
+        return this.apply(this.model.scope,use.dataset.useSdk);
       const external = event.target.closest('[data-target-compiler]');
       if (external && !external.disabled) return this.manual(this.model.scope, external.dataset.targetCompiler);
       const button = event.target.closest('[data-apply-compiler]');
@@ -92,6 +95,7 @@ class compiler_selection {
     const choice = saved !== undefined && available(saved) ? saved : current;
     if (choice === current || !available(saved)) this.drafts.delete(model.scope);
     const disabled = !state.trusted || !state.folder || state.busy || !model.scope || model.reason==='selectBoard';
+    this.disabled = disabled;
     const option = (id, label) => '<option value="'+esc(id)+'"'+(id===choice?' selected':'')+'>'+esc(label)+'</option>';
     const choices = option('auto',tr('自动 · 采用工程或 Zephyr 的选择','Automatic · use project or Zephyr selection'))+
       (current === '' ? '<option value="" disabled'+(choice===''?' selected':'')+'>'+tr('已保存的选择当前不可用','Saved selection currently unavailable')+'</option>' : '')+
@@ -135,6 +139,12 @@ class compiler_selection {
     const matches = candidate.compatibility==='configured' && model.configured;
     const reading = matches ? compiler_reading(model.configured,confirmed,[cacheSource,status,source].filter(Boolean).join(' · ')) :
       configured+compiler_reading(candidate.path,status,source);
+    if (auto && !model.overridden && !matches && candidate.source==='sdk' &&
+        model.variant==='zephyr' && candidate.family==='llvm') {
+      return reading+'<small>'+tr('此目标可用 LLVM，自动模式仍由 Zephyr 选择。','LLVM is available for this target. Automatic leaves the choice to Zephyr.')+
+        '</small><button type="button" data-use-sdk="'+esc(candidate.id)+'"'+(this.disabled?' disabled':'')+'>'+
+        tr('采用 LLVM / Clang','Use LLVM / Clang')+'</button>';
+    }
     const hint = auto && this.model.mode==='cross' && candidate.compatibility==='architecture' ?
       tr('若尚未指定外部前缀，请选中该候选并应用。','If no external prefix is set, select and apply this candidate.') : '';
     const detail = auto ? hint : candidate.setting;
