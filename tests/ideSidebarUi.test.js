@@ -38,6 +38,14 @@ function exercise() {
     deliver(project);
     const clear = button('clearConfiguration');
     check(clear.disabled && button('configure').nextElementSibling===clear, 'clear beside Configure requires an owned configuration');
+    const config=button('configure'),build=button('build'),debug=button('debug');
+    const top=node=>node.getBoundingClientRect().top;
+    if (innerWidth===310) {
+      check(top(config)===top(clear) && top(build)===top(debug) && top(config)<top(build),'keep action pairs on two rows');
+    }
+    if (innerWidth===390) check(top(config)===top(debug),'short Chinese labels fit one row');
+    if (innerWidth===164) check(top(config)<top(clear) && top(build)<top(debug),'very narrow panels stack whole labels');
+    check([config,clear,build,debug].every(b=>b.clientHeight<40 && b.clientHeight>=24),'legible single-line action labels');
     deliver({...project,clearScope:'alpha:target'});
     clear.click();
     check(messages.at(-1).action==='clearConfiguration' && messages.at(-1).id==='alpha:target','reset uses displayed target');
@@ -163,7 +171,7 @@ test('sidebar displays narrow and wide target panels, inline workspace selection
   { skip: !chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable' }, async t => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'zephyr-ide-sidebar-'));
     t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }));
-    const frames = [['zh-cn', 390], ['en', 164]];
+    const frames = [['zh-cn', 390], ['en', 164], ['en', 310]];
     for (const [lang] of frames) await fs.writeFile(path.join(dir, lang + '.html'), fixture(lang, lang === 'en'));
     await fs.writeFile(path.join(dir, 'theme.css'),
       '.vscode-dark{--vscode-sideBar-background:#242424;--vscode-sideBar-foreground:#eee}');
@@ -175,5 +183,5 @@ test('sidebar displays narrow and wide target panels, inline workspace selection
       '--headless', '--disable-gpu', '--no-first-run', '--disable-extensions', '--user-data-dir=' + path.join(dir, 'profile'),
       '--virtual-time-budget=3000', '--dump-dom', pathToFileURL(runner).href
     ], { windowsHide: true, timeout: 30000, maxBuffer: 1024 * 1024 });
-    assert.equal(stdout.match(/data-results="([^"]+)"/)?.[1], 'pass;pass');
+    assert.equal(stdout.match(/data-results="([^"]+)"/)?.[1], 'pass;pass;pass');
   });

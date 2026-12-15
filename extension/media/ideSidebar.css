@@ -69,14 +69,35 @@ select {
   background: var(--vscode-dropdown-background, Field);
   color: var(--vscode-dropdown-foreground, FieldText);
 }
-.target { margin-top: 1em; }
+.target { margin-top: 1em; container-type: inline-size; }
 .launch-field { margin-bottom: .6em; }
 .launch-field label { font-size: .92em; color: var(--vscode-descriptionForeground, currentColor); }
 .facts { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: .24em .65em; margin: .35em 0 .7em; }
 .facts dd, .path, .extra-facts dd { overflow-wrap: anywhere; }
 .facts dd { font-weight: 500; }
-.actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.25em), 1fr)); gap: .35em; }
-.actions button { padding: .28em .22em; }
+/* Keep configure/clear and build/debug together. Reserve space for the
+   translated labels even when a launch or a debug session changes. */
+.actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35em; }
+.actions button { min-height: 2.15em; padding: .28em .35em; text-wrap: balance; }
+@container (min-width: 11em) {
+  .actions:lang(zh) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 16em) {
+  #ide-session .actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 18em) {
+  .target > .actions:lang(en) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); }
+}
+@container (min-width: 22em) {
+  .target .actions:lang(zh) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (min-width: 30em) {
+  #ide-session .actions:lang(en) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (min-width: 33em) {
+  .target > .actions:lang(en) { grid-template-columns: 1fr 1.55fr .8fr 1.3fr; }
+}
+#ide-session [data-action="pause"] { grid-column: 1 / -1; }
 .state { margin-top: .5em; }
 
 details { border-top: 1px solid var(--rule); }
