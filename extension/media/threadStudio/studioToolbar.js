@@ -312,8 +312,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.focusPeer(peer.expression);
     }
     focusPeer(expression) {
-      const row=[...this.list.children].find(item=>item.firstChild.textContent===expression);
-      const target=row && !row.disabled?row:this.together;
+      const row=[...this.list.querySelectorAll('.studio-pair-watch')].find(item=>item.firstChild.textContent===expression);
+      const peer=row || this.list.querySelector('.studio-pair-steady');
+      const target=peer && !peer.disabled?peer:this.together;
       target.focus({preventScroll:true});
       return target;
     }
@@ -504,30 +505,66 @@ globalThis.ZephyrStudioToolbar = (() => {
       else if (this.stops.contains(focused) || (this.timeline.contains(focused) && focused.disabled))
         this.together.focus({preventScroll:true});
       this.stops.replaceChildren(this.site(index+1,false,true),'→',this.site(index,false,true));
-      const changed=[],rest=[];
-      const value=row=>row?el('code','',row.value):el('small','',inspector.t('未记录','Not recorded'));
+      const changed=[],missing=[],steady=[];
       for (const [peer,rows] of this.aligned) {
-        const before=rows[index+1],after=rows[index];
-        const delta=before && after?.changed;
-        const values=el('span','studio-pair-values',value(before),'→',value(after));
-        if (delta && before.value===after.value) {
-          values.lastChild.append(el('small','',inspector.t('（变化在省略部分）',' (change in omitted text)')));
-        }
-        const row=button(el('code','',peer.expression),()=>this.reviewPair(peer,before,after,row),'studio-pair-watch');
-        row.append(values);
-        row.disabled=!before || !after;
-        row.title=row.disabled ? inspector.t('这两个停点的记录不完整','Both stops must be recorded') :
-          inspector.t('在历史中查看这两个停点','Show this pair in watch history')+' · '+peer.expression;
-        if (delta) row.classList.add('studio-value-change');
-        if (peer===pin) changed.unshift(row);
-        else (delta?changed:rest).push(row);
+        const pair={peer,before:rows[index+1],after:rows[index]};
+        if (peer===pin) changed.unshift(pair);
+        else if (!pair.before || !pair.after) missing.push(pair);
+        else (pair.after.changed?changed:steady).push(pair);
       }
-      this.list.replaceChildren(...changed,...rest);
+      this.list.replaceChildren(...changed.concat(missing).map(pair=>this.pairRow(pair)));
+      this.appendSteady(steady);
       inspector.panel.scrollTop=0;
-      if (focused?.classList.contains('studio-pair-watch')) {
-        const target=this.focusPeer(focused.firstChild.textContent);
+      if (focused?.matches('.studio-pair-watch,.studio-pair-steady')) {
+        const target=this.focusPeer(focused.querySelector('code')?.textContent);
         if (target!==this.together) revealRow(inspector.panel,this.title,target);
       }
+    }
+    pairRow({peer,before,after}) {
+      const {t}=this.inspector;
+      const value=row=>row?el('code','',row.value):el('small','',t('未记录','Not recorded'));
+      const values=el('span','studio-pair-values',value(before),'→',value(after));
+      const row=button(el('code','',peer.expression),()=>this.reviewPair(peer,before,after,row),'studio-pair-watch');
+      row.append(values);
+      row.disabled=!before || !after;
+      row.title=row.disabled ? t('这两个停点的记录不完整','Both stops must be recorded') :
+        t('在历史中查看这两个停点','Show this pair in watch history')+' · '+peer.expression;
+      if (before && after?.changed) {
+        row.classList.add('studio-value-change');
+        if (before.value===after.value)
+          values.lastChild.append(el('small','',t('（变化在省略部分）',' (change in omitted text)')));
+      }
+      return row;
+    }
+    appendSteady(pairs) {
+      if (!pairs.length) return;
+      if (pairs.length<4 && this.showSteady===undefined) {
+        this.list.append(...pairs.map(pair=>this.pairRow(pair)));
+        return;
+      }
+      const {t,panel}=this.inspector;
+      const toggle=button(t('本步未变 ','Unchanged this step ')+pairs.length,()=>{
+        if (!toggle.isConnected || this.root.hidden || this.timeline.hidden) return;
+        this.showSteady=toggle.getAttribute('aria-expanded')!=='true';
+        display(this.showSteady);
+        revealRow(panel,this.title,toggle);
+      },'studio-pair-steady');
+      toggle.title=t('仅包括两个停点都记录到值且未变化的其他监视',
+        'Other watches with unchanged values recorded at both stops');
+      // Keep only this pair's expanded rows. A folded group does not build
+      // value cells while stepping, and its controls stay out of tab order.
+      let rows;
+      const display=expanded=>{
+        toggle.setAttribute('aria-expanded',String(expanded));
+        if (expanded) {
+          rows??=pairs.map(pair=>this.pairRow(pair));
+          this.list.append(...rows);
+        } else {
+          for (const row of rows || []) row.remove();
+        }
+      };
+      this.list.append(toggle);
+      display(this.showSteady===true);
     }
     site(index,changed,compact=false) {
       const {inspector,review}=this,{t}=inspector;
@@ -558,6 +595,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (!this.pin) return;
       const {history}=this.pin;
       this.pin=this.latest=this.selected=this.review=undefined;
+      this.showSteady=undefined;
       this.comparing=false;
       this.timeline.hidden=true;
       this.clearPairs();

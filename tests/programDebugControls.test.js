@@ -1056,6 +1056,67 @@ test('paired pins match exact stops across loop iterations, late pins and gaps w
       }});
   });
 
+test('a large watch comparison folds only verified unchanged peers, preserving focus and the local choice',
+  browser_required,async t=>{
+    const h=await pausedCounter(t),prefix='v'.repeat(300);
+    h.results.evaluate=({expression})=>{
+      if (expression==='count * 2') return {result:'4'};
+      if (expression==='gap' && h.line===21) return {result:'<unavailable>'};
+      if (expression==='moving') return {result:prefix+(h.line<22?'a':'b')};
+      if (expression==='s3' && h.line===23) return {result:'12'};
+      return {result:'11'};
+    };
+    for (const name of ['s0','s1','s2','s3','moving','gap']) await h.act('watchAdd',name);
+    const ready=h.state(),steps=[];
+    for (let i=0;i<3;i++) {await h.step();steps.push(h.state());}
+    await h.step({command:'continue'});
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial:h.initial,ready,steps,interrupted:h.state()},
+      exercise:({initial,ready,steps,interrupted})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        bar.update(ready);
+        const {panel,history}=bar.inspector;
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(0,320));};
+        const toggle=()=>history.list.querySelector('.studio-pair-steady');
+        const rows=()=>[...history.list.querySelectorAll('.studio-pair-watch')];
+        const names=()=>rows().map(row=>row.firstChild.textContent).join();
+        const key=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+        const open=()=>{panel.querySelector('.studio-history-button').click();history.together.click();};
+        panel.style.width='min(100%,300px)';
+        for (const pin of panel.querySelectorAll('.studio-pin-watch')) pin.click();
+        bar.update(steps[0]);bar.update(steps[1]);open();
+        expect(names()==='count * 2,moving,gap' && rows().at(-1).disabled &&
+          toggle().textContent==='Unchanged this step 4' && toggle().getAttribute('aria-expanded')==='false',
+          'keep the stable anchor, clipped change and missing peer visible');
+        toggle().click();
+        const cached=rows()[3];
+        expect(cached.firstChild.textContent==='s0' && rows().length===7,'expand on demand');
+        toggle().click();cached.click();
+        expect(!cached.isConnected && !history.review,'hidden rows cannot receive focus or drill into stale history');
+        toggle().click();
+        expect(cached===rows()[3],'reuse the same pair without rebuilding steady rows');
+        cached.click();history.back.click();
+        expect(document.activeElement===rows()[3] && rows().length===7,'restore an expanded peer on return');
+        toggle().click();
+        const stale=toggle();
+        rows()[1].focus();key('ArrowLeft');
+        expect(names()==='count * 2,gap' && document.activeElement===toggle() && toggle().textContent.endsWith('5'),
+          'move focus to the group if the focused peer becomes steady');
+        key('ArrowRight');stale.click();
+        expect(names()==='count * 2,moving,gap' && document.activeElement===toggle(),'ignore obsolete toggles');
+        toggle().click();bar.update(steps[2]);
+        expect(names()==='count * 2,s3,s0,s1,s2,moving,gap' && toggle().getAttribute('aria-expanded')==='true',
+          'preserve the manual choice on step, recomputing membership by stop');
+        history.back.click();open();
+        expect(names()==='count * 2,s3' && panel.scrollWidth<=panel.clientWidth,'new visit starts compact');
+        const last=toggle();
+        bar.update(interrupted);last.click();
+        expect(!rows().length && !toggle() && actions.length===1,'no extra debug requests and no stale rows after resume');
+      }});
+  });
+
 test('pinned watch overview retains complete-value changes within the stop limit at narrow widths',
   browser_required,async t=>{
     const h=await pausedCounter(t),prefix='X'.repeat(320);

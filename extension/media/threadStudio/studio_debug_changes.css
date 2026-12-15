@@ -109,6 +109,13 @@
 }
 .studio-pair-watch:enabled > code {color:var(--vscode-textLink-foreground,LinkText);}
 .studio-pair-watch:enabled > code::after {content:'\00a0›';font-weight:bold;}
+#commands .studio-stop-list .studio-pair-steady {
+  display:flex;align-items:center;text-align:start;gap:.4em;width:100%;padding:.35em .5em;
+  border-radius:0;border-block-end-color:var(--vscode-panel-border,#64767955);
+  color:var(--vscode-textLink-foreground,LinkText);background:var(--vscode-sideBarSectionHeader-background,#78888812);
+}
+.studio-pair-steady::before {content:'▸';width:1em;text-align:center;}
+.studio-pair-steady[aria-expanded=true]::before {content:'▾';}
 #commands .studio-stop-list .studio-pair-stop {
   box-shadow:inset 3px 0 var(--vscode-focusBorder,Highlight);
   background:color-mix(in srgb,var(--vscode-focusBorder,#3794ff) 16%,transparent);
@@ -135,7 +142,7 @@
 }
 #commands .studio-watch-history .studio-inspector-header > button,
 .studio-stop-list button > span:not(.studio-pair-values) {color:var(--vscode-textLink-foreground,LinkText);}
-#commands .studio-stop-list button:where(:not(.studio-pair-watch)) {
+#commands .studio-stop-list button:where(:not(.studio-pair-watch,.studio-pair-steady)) {
   display:grid;grid-template-columns:3.5em minmax(4em,max-content) minmax(0,1fr);
   gap:.6em;align-items:baseline;text-align:start;width:100%;font-variant-numeric:tabular-nums;
   border-radius:0;border-block-end-color:var(--vscode-panel-border,#64767955);
