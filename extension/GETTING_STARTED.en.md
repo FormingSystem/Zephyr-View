@@ -45,13 +45,15 @@ If a preview mentions both `CONFIG_SERIAL` and `CONFIG_UART_CONSOLE`, choose **S
 
 When the same term appears several times in a section, use `↑` and `↓` in the preview to move between matches. Select the counter to return to the current match. **Open file** selects that text in the editor. With focus on these buttons, use `Home` and `End` to reach the first and last matches. API results still open the declaration.
 
+To explore related sections after finding `k_mutex_lock`, choose **Contents** in a document preview or **Header APIs** in an API preview. These buttons appear for files with multiple indexed entries. Sections or declarations appear in source order. Type to search just that file, press `Esc` to clear the filter, or choose **Back to results** to restore the original category, page and match. With focus on a result heading, use `↑` and `↓` to move across pages.
+
 Choose **Copy example** to copy a complete code block with its internal indentation. If the excerpt is cut short or the block format is unclear, open the original file. Even when VS Code associates `.config` with C or C++, looking up a configuration line uses only the setting name.
 
 Choose **← Back** or **→ Forward**, or press `Alt+←` or `Alt+→`, to restore a query, category and reading position. The manual keeps up to 24 steps, including lookups from the editor, concurrency diagram and preview links. Typing a query counts as one step.
 
 When you open the manual, Zephyr View indexes the selected local Zephyr checkout. It covers `.rst` and `.md` files in `doc/` and selected API declarations with documentation comments in `include/zephyr/`. It skips directories such as `releases`, `images` and `build`. Without a valid local checkout or in an untrusted workspace, search covers only the bundled user guide.
 
-As you type or revisit recent pages, the manual reuses matching results for shorter query prefixes and cached pages when possible. While the manual is open, saving an indexed Zephyr document or header in VS Code normally rereads just that file. Switching checkouts, saving a new eligible file or exceeding an indexing limit triggers a rebuild. Choose **Reindex** after external edits. Closing the manual tab releases the cached index.
+As you type or revisit recent pages, the manual reuses matching results for shorter query prefixes and cached pages when possible. While the manual is open, saving an indexed Zephyr document or header in VS Code normally rereads just that file. If you open the same checkout through a directory junction or symlink, the manual also recognizes document saves through the other path. Switching checkouts, saving a new eligible file or exceeding an indexing limit triggers a rebuild. Choose **Reindex** after external edits. Closing the manual tab releases the cached index.
 
 ## Build your first image
 
