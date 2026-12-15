@@ -9,7 +9,7 @@ const {function_flow}=require('../extension/source_control_flow');
 function project(name) {
   const uri=path=>({scheme:'file',path,toString:()=>'file://'+path,with:({path})=>uri(path)});
   const path='main.c',text=['K_SEM_DEFINE(first, 0, 1);','K_SEM_DEFINE(second, 0, 1);','int '+name+';',
-    'int main(void) {',' k_sem_take(&first,K_FOREVER);',' k_sem_give(&second);',' return '+name+';', '}'].join('\n');
+    'int main(void) {',' k_sem_take(&first,K_FOREVER);',' k_sem_give(&second);',' return '+name+' + '+name+';', '}'].join('\n');
   const graph=inspect_buffer(path,text).graph;
   graph.object_index=index_object_file(text,graph,path);
   const {locations,...model}=build_project_flow([{path,text,uri:uri('/app/main.c'),graph,applicationRoot:true,inBuild:true}]);
@@ -77,6 +77,17 @@ function exercise([{model:initial},{model:updated},{model:renamed,control}]) {
   check(q('.trace-body').checkVisibility() && last('objectFocus').revision===7,'back resolves the object against the newest model');
   window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',altKey:true}));
   check(q('.concurrency-object').checkVisibility() && selected()==='count','forward restores the requested object');
+  q('.concurrency-site').click();
+  const current=()=>q('.concurrency-occurrence[aria-current]')?.textContent;
+  check(current()==='L7:9' && !button('.concurrency-inspector','Look up API'),'tracked data reads are not API calls');
+  q('.concurrency-next').click();
+  check(current()==='L7:17' && last('objectLocation').revision===7,'walk to the second tracked read in the refreshed graph');
+  tab('Project panorama');tab('Concurrency');
+  check(current()==='L7:17','temporarily hiding the pane preserves the selected occurrence');
+  window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true}));
+  check(current()==='L7:9','back walks individual accesses inside a tracked object');
+  window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',altKey:true}));
+  check(current()==='L7:17','forward restores the exact read, not only the function group');
   const picker=q('.concurrency-select select');
   picker.value=[...picker.options].find(option=>option.text.startsWith('second ·')).value;
   picker.dispatchEvent(new Event('change'));

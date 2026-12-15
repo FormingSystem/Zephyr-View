@@ -11,6 +11,27 @@ globalThis.ZephyrProjectConcurrency=(()=>{
   const available=row=>row && row.inBuild!==false && (row.compileState?row.compileState==='active':!row.conditional);
   const direct=call=>available(call) && call.direction==='call' && call.lookup!==false && !call.shadowed && call.targets?.length===1;
   const entry_page=24;
+  const site_page=12;
+
+  // Group only inside one object, keeping opposite lanes and conditional
+  // evidence separate. The diagram reuses this ordering on history restores.
+  function site_groups(obj) {
+    if (obj.groups) return obj.groups;
+    const byFunction=new Map(),groups=[];
+    for (const {fn,call,direction} of obj.sites) {
+      if (!byFunction.has(fn)) byFunction.set(fn,new Map());
+      const lanes=byFunction.get(fn);
+      const key=JSON.stringify([direction,call.compileState,!!call.conditional,available(call)]);
+      if (!lanes.has(key)) {
+        const group={fn,direction,calls:[]};
+        lanes.set(key,group);groups.push(group);
+      }
+      lanes.get(key).calls.push(call);
+    }
+    for (const {calls} of groups) calls.sort((a,b)=>a.line-b.line || a.column-b.column);
+    obj.groups=groups;
+    return groups;
+  }
 
   /** Follow only uniquely resolved direct calls. A reachable site is a source candidate for an entry. */
   function entry_paths(entries,functions) {
@@ -50,6 +71,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
   function access_index(functions) {
     const byFunction=new Map(),cache=new Map();
     function add(obj,site) {
+      obj.groups=undefined;
       obj.sites.push(site);
       if (!available(site.call)) return;
       if (!byFunction.has(site.fn)) byFunction.set(site.fn,[]);
@@ -189,7 +211,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     update(model) {
       this.source_nodes.clear();this.model=model;
-      this.picker=this.entryRows=this.entryList=this.expandedEntry=this.activeCall=undefined;
+      this.picker=this.entryRows=this.entryList=this.expandedEntry=this.activeCall=this.siteIndex=undefined;
       this.entrySearch=this.entryFilter=this.entryCount=undefined;
       this.currentEntries=new Set();
       this.accessButtons=new Map();
@@ -359,17 +381,19 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     choose(key,remember=true) {
       if (!this.has_item(key)) return;
       if (remember && this.selected) this.bookmark();
-      this.picker.value=this.selected=key;this.pinned=undefined;
+      this.picker.value=this.selected=key;this.pinned=this.occurrence=undefined;
       this.camera.x=this.camera.y=0;this.camera.scale=1;this.camera.fitted=false;this.camera.apply();
       this.draw_diagram();this.highlight();if (remember) this.bookmark();
     }
 
     bookmark() {
-      const item=this.selected,pin=this.pinned;
+      const item=this.selected,pin=this.pinned,occurrence=this.occurrence;
       const {x,y,scale,fitted}=this.camera;
-      this.history?.visit(JSON.stringify(['concurrency',item,pin]),()=>{
+      this.history?.visit(JSON.stringify(['concurrency',item,pin,occurrence]),()=>{
         if (!this.has_item(item)) return false;
-        this.activate?.();this.choose(item,false);if (pin) this.inspect(pin,false);
+        this.activate?.();
+        if (!pin || item!==this.selected) this.choose(item,false);
+        if (pin && !this.inspect(pin,false,occurrence)) return false;
         Object.assign(this.camera,{x,y,scale,fitted});
         if (fitted) this.camera.fit();else this.camera.apply();
         return true;
@@ -399,18 +423,24 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const key=location_key(row,style);
       const node=button(codeLabel('strong','',label,row.path,kind),()=>this.inspect(key),'diagram-node '+style);
       node.setAttribute('aria-pressed','false');
-      if (detail) node.append(el('small','',detail));
+      if (detail) node.append(el('small','concurrency-operation',detail));
       if (row.conditional) node.append(el('small','',this.t('条件编译','Conditional')));
       const item={key,node,row,label,detail,actions,model:this.model};
       node.dataset.tip=[label,detail,location_label(row)].filter(Boolean).join('\n');
-      node.setAttribute('aria-label',node.dataset.tip);node.ondblclick=()=>this.reveal(row);
+      node.setAttribute('aria-label',node.dataset.tip);
+      node.ondblclick=()=>{if (this.model===item.model) this.reveal(item.row);};
       D.actions(node,()=>[[this.t('查看详情','Show details'),()=>this.inspect(key)],...this.actions(item)]);
       this.cards.set(key,item);this.source_nodes.set(node,row);return item;
     }
 
     actions(item) {
-      const actions=[[this.t('打开源码','Open source'),()=>this.reveal(item.row)],...item.actions];
-      return actions.map(([label,act])=>[label,()=>{if (this.model===item.model) act();}]);
+      const {row}=item;
+      const actions=[[this.t('打开源码','Open source'),()=>this.reveal(row)]];
+      if (row.object && Number.isInteger(row.id) && !row.trackKey)
+        actions.push([this.t('查手册','Look up API'),()=>this.send('manual',{revision:this.model.revision,id:row.id})]);
+      return [...actions,...item.actions].map(([label,act])=>[label,()=>{
+        if (this.model===item.model && item.row===row) act();
+      }]);
     }
 
     connect(from,to,row,kind,detail) {
@@ -418,7 +448,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const label=D.endpoints(from.label,to.label,kind);
       const actions=[[this.t('定位起点','Go to source node'),()=>this.focus_card(from)],
         [this.t('定位终点','Go to destination node'),()=>this.focus_card(to)]];
-      this.links.set(key,{key,from,to,row,kind,label,detail,actions,model:this.model});
+      const link={key,from,to,row,kind,label,detail,actions,model:this.model};
+      this.links.set(key,link);
+      return link;
     }
 
     focus_card(card) {
@@ -429,9 +461,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     locate_access(obj,call,remember=true) {
       if (remember) this.bookmark();
       if (obj.key!==this.selected) this.choose(obj.key,false);
-      const card=this.cards.get(location_key(call,'concurrency-site'));
-      if (!card) return;
-      this.inspect(card.key,false);
+      const site=this.siteIndex.get(call);
+      if (!site) return;
+      const {card,index}=site;
+      this.inspect(card.key,false,index);
       const box=item=>{
         const b=this.bounds(item);
         return {x:b.left,y:b.top,w:b.width,h:b.height};
@@ -449,8 +482,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
     }
 
-    operation(site) {
-      const {t}=this,{call,fn}=site;
+    operation({fn,calls}) {
+      const {t}=this,call=calls[0];
       const starts=available(call)?this.data.owners(fn.id):[];
       for (const entry of starts) this.currentEntries.add(entry);
       const roots=starts.filter(root=>root.name!==fn.name);
@@ -458,10 +491,16 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const names=roots.map(row=>row.name || irq_name(row));
       roots.forEach((row,i)=>actions.push([t('打开入口','Open entry')+' · '+names[i],()=>this.reveal(row)]));
       const item=this.card(call,fn.name,call.name,'concurrency-site',actions,'function');
+      if (calls.length>1) {
+        item.node.prepend(el('span','concurrency-repeat','×'+calls.length));
+        item.node.dataset.tip+=' · '+t(calls.length+' 处访问',calls.length+' accesses');
+      }
       item.node.append(el('small','concurrency-position',position(call)));
       const summary=names.slice(0,3).join(', ')+(names.length>3?' +'+(names.length-3):'');
       if (names.length) item.node.append(el('small','concurrency-path',t('入口','Entry')+' · '+summary));
       if (names.length) item.node.dataset.tip+='\n'+t('入口','Entry')+' · '+names.join(', ');
+      item.node.setAttribute('aria-label',item.node.dataset.tip);
+      calls.forEach((row,index)=>this.siteIndex.set(row,{card:item,index}));
       return item;
     }
 
@@ -478,10 +517,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const left=obj.general?t('写入或引用','Writes or references'):mutex?t('释放锁','Release'):sem?t('给出信号量','Give'):t('发送或访问','Send or access');
       const right=obj.general?t('读取','Reads'):mutex?t('获取锁','Acquire'):sem?t('获取信号量','Take'):t('读取或等待','Read or wait');
       const senders=[],receivers=[];
-      for (const site of obj.sites) {
-        const endpoint=this.operation(site),inbound=site.direction==='in';
-        (inbound?receivers:senders).push(endpoint);
-        this.connect(inbound?center:endpoint,inbound?endpoint:center,site.call,'io',site.call.name);
+      for (const group of site_groups(obj)) {
+        const card=this.operation(group),inbound=group.direction==='in';
+        (inbound?receivers:senders).push(card);
+        const link=this.connect(inbound?center:card,inbound?card:center,card.row,'io',card.detail);
+        card.access=link.access={card,link,calls:group.calls,index:0};
       }
       if (obj.sites.length) this.diagram.append(el('div','concurrency-lanes',this.lane(left,senders),center.node,this.lane(right,receivers)));
       else this.diagram.append(center.node,el('p','concurrency-note',t('已找到对象声明，当前索引中没有匹配的访问点。','Declaration found. No matching access site was indexed.')));
@@ -516,11 +556,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     draw_diagram() {
       for (const node of this.source_nodes.keys()) if (this.diagram.contains(node)) this.source_nodes.delete(node);
       this.close_tip();this.diagram.replaceChildren();this.info.replaceChildren();this.cards=new Map();this.links=new Map();
-      this.currentEntries.clear();
+      this.currentEntries.clear();this.siteIndex=new Map();
       const obj=this.data.objects.get(this.selected),irq=this.data.interrupts.get(this.selected);
       if (obj) this.draw_object(obj);else if (irq) this.draw_irq(irq);
       if (!obj) this.relatedOnly=false;
-      this.draw_wires();if (!this.inspect(this.pinned,false)) this.pinned=undefined;
+      this.draw_wires();
+      if (!this.inspect(this.pinned,false,this.occurrence)) this.pinned=this.occurrence=undefined;
       if (this.entryList) this.list_entries();
     }
 
@@ -587,10 +628,63 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
     }
 
-    inspect(key,remember=true) {
+    // A card and its wire share a source occurrence. Keep the graph in place
+    // while switching calls, including calls on the same source line.
+    select_access(access,place) {
+      const {calls,card,link}=access;
+      const index=typeof place==='string'?calls.findIndex(row=>location_key(row,'site')===place):place;
+      const row=calls[index];
+      if (!row) return false;
+      access.index=index;
+      card.row=link.row=row;card.detail=link.detail=row.name;
+      this.source_nodes.set(card.node,row);
+      if (this.activeCall) card.node.classList.toggle('concurrency-current',this.activeCall===row);
+      card.node.querySelector('.concurrency-operation').textContent=row.name;
+      card.node.querySelector('.concurrency-position').textContent=position(row);
+      const location=row.path+' · '+position(row);
+      const owners=card.node.querySelector('.concurrency-path')?.textContent;
+      card.node.dataset.tip=[card.label,row.name+' · '+(index+1)+'/'+calls.length,location,owners].filter(Boolean).join('\n');
+      card.node.setAttribute('aria-label',card.node.dataset.tip);
+      if (link.node) {
+        link.node.dataset.tip=[link.label,row.name,location].join('\n');
+        link.node.setAttribute('aria-label',link.node.dataset.tip);
+      }
+      return true;
+    }
+
+    access_list(item) {
+      const {t}=this,{calls,index}=item.access;
+      const list=el('section','concurrency-occurrences');
+      const label=t('访问位置','Access sites');
+      list.setAttribute('aria-label',label);
+      const jump=(text,i,kind)=>{
+        const row=calls[i];
+        const control=button(text,()=>{
+          if (!this.info.contains(list) || !row || !this.inspect(item.key,true,i)) return;
+          this.reveal(row);
+          this.info.querySelector('.concurrency-occurrences [aria-current]')?.focus({preventScroll:true});
+        },'concurrency-'+kind);
+        control.disabled=!row;
+        if (row) control.title=row.name+' · '+row.path+' · '+position(row);
+        if (i===index) control.setAttribute('aria-current','location');
+        return control;
+      };
+      const start=Math.floor(index/site_page)*site_page,end=Math.min(calls.length,start+site_page);
+      const choices=el('div','concurrency-occurrence-list');
+      if (start) choices.append(jump('‹ '+t('上页','Previous page'),start-site_page,'page'));
+      for (let i=start;i<end;i++) choices.append(jump(position(calls[i]),i,'occurrence'));
+      if (end<calls.length) choices.append(jump(t('下页','Next page')+' ›',end,'page'));
+      list.append(el('div','concurrency-steps',el('strong','',label+' · '+(index+1)+'/'+calls.length),
+        jump(t('上一处','Previous'),index-1,'prev'),jump(t('下一处','Next'),index+1,'next')),choices);
+      return list;
+    }
+
+    inspect(key,remember=true,place) {
       const item=this.cards.get(key) || this.links.get(key);
       if (!item) return false;
       if (remember && !this.pinned) this.bookmark();
+      if (item.access && place!==undefined && !this.select_access(item.access,place)) return false;
+      this.occurrence=item.access?location_key(item.row,'site'):undefined;
       this.pinned=key;
       for (const p of this.cards.values()) {
         p.node.setAttribute('aria-pressed',String(key===p.key));
@@ -607,6 +701,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         controls.push(el('details','concurrency-more-actions',el('summary','',this.t('更多入口','More entries')+' · '+rest.length),...rest));
       }
       this.info.replaceChildren(el('strong','',item.label),el('span','',item.detail),el('small','',item.row.path+' · '+position(item.row)),...controls);
+      if (item.access?.calls.length>1) this.info.append(this.access_list(item));
       this.mark_accesses();
       if (remember) this.bookmark();
       return true;
@@ -624,11 +719,21 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.cursor={uri,line,column};
       if (this.model?.status!=='ready') return;
       const matches=this.data.lines.get(JSON.stringify([uri,line])) || [];
-      const match=matches.filter(row=>row.column<=column).sort((a,b)=>b.column-a.column)[0] || matches[0];
-      const changed=this.activeCall!==match?.row || this.selected!==match?.key;
+      const current=(this.cards?.get(this.pinned) || this.links?.get(this.pinned))?.row;
+      let match;
+      for (const candidate of matches) {
+        if (candidate.column>column) continue;
+        if (!match || candidate.column>match.column || candidate.column===match.column && candidate.row===current)
+          match=candidate;
+      }
+      match??=matches[0];
+      const switching=match && match.key!==this.selected;
+      const changed=switching || (this.activeCall!==match?.row && current!==match?.row);
       this.activeCall=match?.row;
-      if (match && match.key!==this.selected) this.choose(match.key,false);
-      if (changed && match && this.data.objects.has(match.key) && this.cards.has(location_key(match.row,'concurrency-site')))
+      if (switching) this.choose(match.key,false);
+      // Editor notifications echo jumps from the diagram. Keep a selected wire
+      // or write lane when its call is already the exact source occurrence.
+      if (changed && match && this.data.objects.has(match.key) && this.siteIndex?.has(match.row))
         this.locate_access(this.data.objects.get(match.key),match.row,false);
       this.highlight();
     }

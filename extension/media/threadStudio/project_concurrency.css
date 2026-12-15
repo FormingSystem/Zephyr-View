@@ -73,6 +73,13 @@
 .concurrency-diagram .diagram-node.concurrency-current {border-color:var(--diagram-accent);}
 .concurrency-diagram .diagram-node strong {font-family:var(--vscode-editor-font-family,monospace);font-weight:600;overflow-wrap:anywhere;}
 .concurrency-diagram .diagram-node small {color:var(--diagram-muted);font-size:.88em;overflow-wrap:anywhere;}
+.concurrency-site:has(.concurrency-repeat) {grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:.35em;}
+.concurrency-site .concurrency-repeat {
+  grid-column:2;grid-row:1;padding:.1em .42em;border-radius:1em;font-weight:600;font-variant-numeric:tabular-nums;
+  color:var(--vscode-badge-foreground,var(--diagram-text));
+  background:var(--vscode-badge-background,color-mix(in srgb,var(--diagram-accent) 15%,var(--diagram-paper)));
+}
+.concurrency-site:has(.concurrency-repeat) small {grid-column:1/-1;}
 .concurrency-object,.concurrency-handler {align-self:center;}
 .concurrency-lanes>.concurrency-object,.concurrency-lanes>.concurrency-handler {margin-block-start:1.35rem;}
 .concurrency-diagram .diagram-node::before {content:"";position:absolute;inset:.44rem auto .44rem 0;width:3px;background:var(--diagram-muted);}
@@ -81,6 +88,21 @@
 .concurrency-inspector {display:flex;align-items:baseline;flex-wrap:wrap;gap:.35rem .65rem;min-width:0;overflow-wrap:anywhere;}
 .concurrency-inspector:empty {display:none;}
 .concurrency-inspector small {color:var(--diagram-muted);}
+.concurrency-occurrences {
+  flex:1 0 100%;display:grid;min-width:0;gap:.3rem;padding-top:.4rem;
+  border-top:1px solid var(--concurrency-border);font-variant-numeric:tabular-nums;
+}
+.concurrency-steps,.concurrency-occurrence-list {display:flex;gap:.3rem;align-items:center;flex-wrap:wrap;min-width:0;}
+.concurrency-steps strong {margin-inline-end:auto;font-size:.92em;}
+.project-concurrency .concurrency-occurrences button {padding:.22em .48em;}
+.project-concurrency .concurrency-occurrences button:disabled {cursor:default;opacity:.55;text-decoration:none;}
+.concurrency-occurrences .concurrency-occurrence {
+  border-color:var(--concurrency-border);font-family:var(--vscode-editor-font-family,monospace);
+}
+.concurrency-occurrences .concurrency-occurrence[aria-current] {
+  border-color:var(--diagram-accent);font-weight:600;color:var(--diagram-text);
+  background:color-mix(in srgb,var(--diagram-accent) 14%,var(--diagram-paper));
+}
 .concurrency-wires {inset:0;}
 
 .concurrency-diagnostic {padding:.28rem .45rem;border-inline-start:2px solid var(--vscode-editorWarning-foreground,DarkOrange);}

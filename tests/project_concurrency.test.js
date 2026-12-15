@@ -172,7 +172,10 @@ test('thread groups filter by registration and follow exact calls without rebuil
       const [first,second]=calls;
       actions[1].click();
       check(sent.at(-1).id===second.id && actions[1].getAttribute('aria-pressed')==='true','jump to the second occurrence');
-      check(q('.concurrency-site')===diagram && diagram.getAttribute('aria-pressed')==='false','no graph redraw while filtering and navigating');
+      check(q('.concurrency-site')===diagram && diagram.getAttribute('aria-pressed')==='true' &&
+        all('.concurrency-site').length===1 && all('.diagram-edge').length===1 && q('.concurrency-repeat').textContent==='×2',
+        'one card and one wire survive filtering and navigation across both sites');
+      check(q('.concurrency-occurrence[aria-current]').textContent==='L3:'+(second.column+1),'the registration opens its exact access');
       panel.focus_file(first.uri,first.line,first.column);
       check(all('.concurrency-site.concurrency-current').length===1 && q('.concurrency-current')===diagram,'highlight only the exact source column');
       check(actions[0].getAttribute('aria-pressed')==='true','follow the editor selection');
@@ -181,6 +184,90 @@ test('thread groups filter by registration and follow exact calls without rebuil
       const before=sent.length;
       actions[1].click();
       check(sent.length===before && !q('.concurrency-access'),'discard stale site actions on refresh');
+    }});
+});
+
+test('grouped calls walk by source order and share the exact occurrence with wires, history and manual lookup',browser_required,async t=>{
+  const model=view([file('src/flush.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void flush(void) {',
+    ...Array(14).fill('  k_sem_give(&done); k_sem_give(&done);'),
+    '  k_sem_take(&done, K_NO_WAIT);',
+    '}',
+    'K_THREAD_DEFINE(worker,1024,flush,0,0,0,5,0,0);'
+  ].join('\n'))]);
+  model.functions[0].calls.reverse();
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const sent=[],history=ZephyrProjectDiagram.history(window);
+      const panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,history,send:(op,x)=>sent.push({op,...x})});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const calls=model.functions[0].calls.slice().reverse();
+      const position=i=>'L'+calls[i].line+':'+(calls[i].column+1);
+      const current=()=>q('.concurrency-occurrence[aria-current]')?.textContent;
+      const manual=()=>all('.concurrency-inspector button').find(b=>b.textContent==='Look up API');
+      const card=q('.concurrency-site');
+      check(all('.concurrency-site').length===2 && all('.diagram-edge').length===2 &&
+        card.textContent.includes('×28') && all('.concurrency-site')[1].textContent.includes('k_sem_take'),'one give group and a separate take');
+      const filter=q('.concurrency-search');
+      filter.value='worker';filter.dispatchEvent(new Event('input'));q('.concurrency-filter').click();
+      card.click();
+      check(q('.concurrency-prev').disabled && current()===position(0) && all('.concurrency-occurrence').length===12,'sorted and bounded initial page');
+      q('.concurrency-next').click();
+      check(current()===position(1) && sent.at(-1).op==='reveal' && sent.at(-1).id===calls[1].id,'walk to the second column');
+      manual().click();
+      check(sent.at(-1).op==='manual' && sent.at(-1).id===calls[1].id && sent.at(-1).revision===7,'look up the actual call, not the first in the card');
+      history.go(-1);
+      check(current()===position(0) && card===q('.concurrency-site'),'back reuses the card');
+      history.go(1);
+      check(current()===position(1) && filter.value==='worker' && q('.concurrency-filter').getAttribute('aria-pressed')==='true','history preserves search and scope');
+      q('.concurrency-page').click();
+      check(current()===position(12) && sent.at(-1).id===calls[12].id,'jump a page');
+      q('.concurrency-prev').click();
+      check(current()===position(11),'single step across the page boundary');
+      panel.focus_file(calls[27].uri,calls[27].line,calls[27].column);
+      check(current()===position(27) && q('.concurrency-next').disabled && all('.concurrency-occurrence').length===4,'cursor reveals the final page');
+      const edge=all('.diagram-edge').find(edge=>edge.dataset.tip.includes('k_sem_give'));
+      edge.querySelector('.diagram-hit').dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+      check(current()===position(27) && edge.getAttribute('aria-pressed')==='true','wire retains the selected occurrence');
+      q('.concurrency-prev').click();manual().click();
+      panel.focus_file(calls[26].uri,calls[26].line,calls[26].column);
+      check(sent.at(-1).id===calls[26].id && edge.getAttribute('aria-pressed')==='true','a wire can step and request an exact API');
+      card.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+      check(sent.at(-1).op==='reveal' && sent.at(-1).id===calls[26].id,'the card always opens the wire selection');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'group navigation fits the pane');
+      const stale=manual(),step=q('.concurrency-next'),before=sent.length;
+      panel.update({...model,revision:8});stale.click();step.click();
+      check(sent.length===before,'an old action cannot reveal or look up a call under a new revision');
+    }});
+});
+
+test('a tracked read-modify-write retains both lanes and the selected operation on editor echo',browser_required,async t=>{
+  const source='int count;\nint main(void) { count++; count++; return 0; }';
+  const row=file('main.c',source);
+  row.object_index=index_object_file(source,row.graph,row.path);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_concurrency'],
+    styles:['project_concurrency','project_diagram'],input:view([row]),exercise:model=>{
+      const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const sent=[],panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,send:(op,x)=>sent.push({op,...x})});
+      document.body.append(panel.root);
+      panel.update(model);
+      const item=model.trackedObjects.find(o=>o.name==='count');
+      panel.focus_object(item);
+      const [write,read]=panel.root.querySelectorAll('.concurrency-site');
+      check(write.textContent.includes('Write') && read.textContent.includes('Read') &&
+        panel.root.querySelectorAll('.concurrency-repeat').length===2,'do not merge opposite directions in one function');
+      write.click();
+      panel.root.querySelector('.concurrency-next').click();
+      const message=sent.at(-1),use=item.uses[message.use];
+      check(message.op==='objectLocation' && message.key===item.key && use.role==='readwrite','use the original tracked occurrence');
+      panel.focus_file(use.uri,use.line,use.column);
+      check(write.getAttribute('aria-pressed')==='true' && read.getAttribute('aria-pressed')==='false','the editor cannot silently switch to the read side');
+      check(!panel.info.textContent.includes('Look up API'),'no manual action for a tracked variable');
     }});
 });
 
