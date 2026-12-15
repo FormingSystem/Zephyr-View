@@ -6,6 +6,7 @@ const singleBoards = new ProbeCache(16, 5000);
 const registeredSdks = new ProbeCache(4, 5000);
 const westModuleDiscovery = new ProbeCache(16, 5000);
 const compilerDirectories = new ProbeCache(128, 5000);
+const platformDescriptors = new ProbeCache(128, 5000);
 const compilerProbes = new ProbeCache(128, 0);
 
 // Share only unfinished I/O. A subsequent refresh must see a newly created
@@ -15,7 +16,9 @@ function probeCompilerPath(kind, file, load) {
 }
 
 function clearToolchainDiscovery() {
-  for (const cache of [singleBoards, registeredSdks, compilerDirectories, compilerProbes, westModuleDiscovery]) cache.clear();
+  const caches = [singleBoards, registeredSdks, compilerDirectories, compilerProbes, westModuleDiscovery, platformDescriptors];
+  for (const cache of caches) cache.clear();
 }
 
-module.exports = {singleBoards, registeredSdks, compilerDirectories, probeCompilerPath, westModuleDiscovery, clearToolchainDiscovery};
+module.exports = {singleBoards, registeredSdks, compilerDirectories, probeCompilerPath, westModuleDiscovery,
+  platformDescriptors, clearToolchainDiscovery};
