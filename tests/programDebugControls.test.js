@@ -769,6 +769,56 @@ test('filter variables and watches locally, combine with changes and keep the qu
       }});
   });
 
+test('combine value terms and local or watch groups without losing scroll or leaking caller filters',
+  browser_required,async t=>{
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:await changedRows(t),
+      exercise:({initial,pending,ready,next})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        const {panel,search,filter,values,watchForm,clear,jump}=bar.inspector;
+        const query=text=>{search.value=text;search.dispatchEvent(new Event('input'));};
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(0,200));};
+        const group=kind=>panel.querySelector('[data-values="'+kind+'"]');
+        const active=kind=>group(kind).getAttribute('aria-pressed')==='true';
+        bar.update(pending);
+        query('SAMPLE_40   int 62 61');
+        expect(group('variables').textContent==='Variables 1' && panel.innerText.includes('61 → 62'),'combine name, type, old and new');
+        query('count');filter.click();group('watches').click();
+        expect(values.hidden && !watchForm.hidden && active('watches') && jump.visible.length===0,'pending values have no deltas');
+        const table=values.querySelector('dl');
+        bar.update(ready);
+        expect(table.isConnected && jump.visible.length===2 && group('variables').textContent==='Variables 1' &&
+          group('watches').textContent==='Watches 2' && panel.innerText.includes('2 changed'),'late watches');
+        jump.next.click();
+        expect(document.activeElement.classList.contains('studio-watch-row'),'step through watches only');
+        group('variables').click();
+        expect(!values.hidden && watchForm.hidden && jump.visible.length===1 && !jump.current,'step through locals only');
+        query('count * 44');
+        expect(panel.innerText.includes('No matches') && group('watches').textContent==='Watches 1','other group count');
+        group('watches').click();
+        expect(panel.innerText.includes('42 → 44'),'matching expression');
+        bar.update(next);
+        expect(active('watches') && search.value==='count * 44' && panel.innerText.includes('44 → 46'),'step with fresh values');
+        search.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        expect(active('all') && clear.hidden && !watchForm.hidden && !values.hidden && !search.value,'complete reset');
+        group('variables').click();panel.scrollTop=800;
+        const scroll=panel.scrollTop;
+        group('watches').click();expect(panel.scrollTop===0,'watches start at top');
+        group('variables').click();expect(scroll>0 && panel.scrollTop===scroll,'original position');
+        expect(!table.isConnected && panel.scrollWidth<=panel.clientWidth && actions.length===1,'local filtering and step invalidation');
+        query('count');
+        const caller={...next,inspection:{...next.inspection,frameId:next.frames[1].id}};
+        bar.update(caller);
+        expect(!search.value && active('all'),'caller starts unfiltered');
+        group('watches').click();query('something');
+        bar.update({active:true,sessionId:next.sessionId,token:'running'});
+        bar.update({...next,token:'fresh'});
+        expect(!search.value && active('all'),'return to frame zero after running clears caller filters');
+      }});
+  });
+
 async function packetTree(t,size=40) {
   const h=inspecting(t);
   const child=(name,ref)=>({name,value:'{…}',variablesReference:ref});
@@ -1056,13 +1106,17 @@ test('inspector breadcrumbs restore each level’s filter, scroll and keyboard f
         bar.update(packet);
         expect(!search.value && !bar.inspector.onlyChanges && panel.innerText.includes('samples'),'clear parent filters');
         expand(1).click();bar.update(samples);query('[');
+        const group=kind=>panel.querySelector('[data-values="'+kind+'"]');
+        group('variables').click();
         expand(24).scrollIntoView({block:'center'});const top=panel.scrollTop;
         expect(top>0,'scroll fixture');
         expand(24).click();bar.update(item);
-        expect(!search.value && panel.scrollTop===0 && panel.innerText.includes('humidity'),'clear in child');
+        expect(!search.value && panel.scrollTop===0 && panel.innerText.includes('humidity') &&
+          group('all').getAttribute('aria-pressed')==='true','clear in child');
         expect(trail.querySelector('[aria-current=location]').textContent==='[24]','current');
         query('temp');trail.querySelectorAll('button')[2].click();bar.update(returned);
-        expect(search.value==='[' && Math.abs(panel.scrollTop-top)<2 && document.activeElement===expand(24),'restore array');
+        expect(search.value==='[' && Math.abs(panel.scrollTop-top)<2 && document.activeElement===expand(24) &&
+          group('variables').getAttribute('aria-pressed')==='true','restore array');
         expand(24).click();bar.update(revisited);
         expect(search.value==='temp' && !panel.innerText.includes('humidity'),'restore member');
         expect(panel.scrollWidth<=panel.clientWidth,'narrow layout');

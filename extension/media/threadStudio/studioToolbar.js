@@ -210,21 +210,34 @@ globalThis.ZephyrStudioToolbar = (() => {
         event.preventDefault();event.stopPropagation();this.endWatchVisit(true);
       });
       this.summary=el('span');this.summary.setAttribute('role','status');
-      this.filter=button(t('仅看变化','Changes only'),()=>this.filterChanges(!this.onlyChanges));
+      this.filter=button(t('仅看变化','Changes only'),()=>this.applyFilter(!this.onlyChanges));
       this.jump=new ChangeNavigator(t);
       this.changes=el('div','studio-step-changes',this.summary,this.filter,this.jump.root);
       this.search=el('input');this.search.type='search';
-      this.search.placeholder=t('筛选变量和监视：名称、类型或值','Filter variables and watches by name, type or value');
+      this.search.placeholder=t('名称、类型、值，用空格组合','Name, type, value · combine with spaces');
       this.search.setAttribute('aria-label',this.search.placeholder);
+      this.search.title=t('组合查找名称、类型、前值和现值，如 count int 42',
+        'Combine name, type, previous and current values, e.g. count int 42');
       this.matches=el('span');this.matches.setAttribute('role','status');
       this.clear=button(t('清除筛选','Clear filters'),()=>this.clearFilters());
-      this.search.addEventListener('input',()=>this.filterChanges(this.onlyChanges));
+      this.search.addEventListener('input',()=>this.applyFilter(this.onlyChanges));
       this.search.addEventListener('keydown',event=>{
-        if (event.key==='Escape' && !event.isComposing && (this.search.value || this.onlyChanges)) {
+        if (event.key==='Escape' && !event.isComposing && !this.clear.hidden) {
           event.preventDefault();event.stopPropagation();this.clearFilters();
         }
       });
       const searchBar=el('div','studio-inspector-input',this.search,this.matches,this.clear);
+      this.group='all';
+      this.offsets=new Map();
+      this.groups=el('div','studio-value-groups');
+      this.groups.setAttribute('role','group');
+      this.groups.setAttribute('aria-label',t('显示范围','Show values'));
+      for (const [group,name] of [['all',t('全部','All')],['variables',t('变量','Variables')],['watches',t('监视','Watches')]]) {
+        const control=button(name,()=>this.showGroup(group));
+        control.dataset.values=group;
+        control.append(el('span'));
+        this.groups.append(control);
+      }
       this.locations=new Map();
       this.trail=el('nav','studio-variable-path');
       this.trail.setAttribute('aria-label',t('变量路径','Variable path'));
@@ -233,7 +246,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       },'studio-follow-path');
       this.pathBar=el('div','studio-path-bar',this.trail,this.follow);
       this.followNotice=el('small');this.followNotice.setAttribute('role','status');
-      this.filters=el('div','studio-value-tools',searchBar,this.changes,this.pathBar,this.followNotice);
+      this.filters=el('div','studio-value-tools',searchBar,this.groups,this.changes,this.pathBar,this.followNotice);
       this.tools=el('div','studio-inspector-header',this.filters);
       this.watch=el('input');this.watch.placeholder=t('监视表达式','Watch expression');this.watch.setAttribute('aria-label',this.watch.placeholder);
       this.watchForm=el('form','studio-inspector-input',this.watch,el('button','',t('添加监视','Add watch')));
@@ -259,7 +272,27 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.jump.attach(this.panel,this.tools);
     }
     clearFilters() {
-      this.search.value='';this.filterChanges(false);this.search.focus();
+      this.search.value='';this.group='all';this.applyFilter(false);this.search.focus();
+    }
+    applyFilter(changes) {
+      this.offsets.clear();
+      this.filterChanges(changes);
+      this.panel.scrollTop=0;
+    }
+    showGroup(group) {
+      if (group===this.group) return;
+      this.offsets.set(this.group,this.watchVisit?.top ?? this.panel.scrollTop);
+      this.group=group;
+      this.filterChanges(this.onlyChanges);
+      this.panel.scrollTop=this.offsets.get(group) || 0;
+    }
+    currentFilters() {
+      return {query:this.search.value,changes:this.onlyChanges,group:this.group,top:this.panel.scrollTop};
+    }
+    restoreFilters(saved) {
+      this.search.value=saved?.query || '';
+      this.onlyChanges=Boolean(saved?.changes);
+      this.group=saved?.group || 'all';
     }
     labelWatch(expression,added) {
       const quick=this.watchButtons.get(expression);
@@ -299,7 +332,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (!this.model || this.model.busy || model.viewId!==this.model.viewId) return;
       if (key) {
         this.locations.delete(key);
-        this.locations.set(key,{query:this.search.value,changes:this.onlyChanges,top:this.panel.scrollTop,
+        this.locations.set(key,{...this.currentFilters(),
           expanded:op==='expand' ? index : undefined});
         if (this.locations.size>32) this.locations.delete(this.locations.keys().next().value);
       }
@@ -356,28 +389,24 @@ globalThis.ZephyrStudioToolbar = (() => {
           if (level) this.locations.set(JSON.stringify(model.path.slice(0,index+1)),
             {...level,expanded:model.path[index+1].index});
         }
-        this.search.value=prior.query;
-        this.onlyChanges=prior.changes;
+        this.restoreFilters(prior);
         return {top:prior.top,automatic:true};
       }
       const saved=this.locations.get(key);
-      this.search.value=saved?.query || '';
-      this.onlyChanges=Boolean(saved?.changes);
+      this.restoreFilters(saved);
       return saved || {top:0};
     }
     resetPath(reset) {
       if (reset) this.pendingPath=undefined;
       else if (this.followView) {
         const {viewId,path}=this.followView;
-        this.pendingPath={viewId,query:this.search.value,changes:this.onlyChanges,top:this.panel.scrollTop,
+        this.pendingPath={viewId,...this.currentFilters(),
           levels:path.slice(1).map((_,i)=>this.locations.get(JSON.stringify(path.slice(0,i+1))))};
       }
       this.followView=this.followRequest=undefined;
       // Until revalidated, fall back to the scope's own filter.
       if (this.locationKey!==this.scopeKey) {
-        const root=this.locations.get(this.scopeKey);
-        this.search.value=root?.query || '';
-        this.onlyChanges=Boolean(root?.changes);
+        this.restoreFilters(this.locations.get(this.scopeKey));
       }
       this.locations.clear();
       this.locationKey=this.scopeKey=undefined;
@@ -388,26 +417,62 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (item.changed) this.jump.index(item,row);
       this.rows.push(item);
     }
+    filterRows(start,end,terms,exclude=false) {
+      const changed=[];
+      let count=0;
+      for (let i=start;i<end;i++) {
+        const row=this.rows[i];
+        const matches=(!this.onlyChanges || row.changed) && terms.every(term=>row.text.includes(term));
+        if (matches) count++;
+        const hidden=exclude || !matches;
+        if (row.changed && !hidden) row.index=changed.push(row)-1;
+        for (const node of row.nodes) if (node.hidden!==hidden) node.hidden=hidden;
+      }
+      return {count,changed};
+    }
+    updateGroups(locals,watches) {
+      const groups={
+        all:{count:locals.count+watches.count,total:this.rows.length,changes:this.variableChanges+this.watchChanges},
+        variables:{count:locals.count,total:this.model.variables.length,changes:this.variableChanges},
+        watches:{count:watches.count,total:this.watched.size,changes:this.watchChanges}
+      };
+      for (const control of this.groups.children) {
+        const key=control.dataset.values;
+        control.setAttribute('aria-pressed',String(key===this.group));
+        control.lastChild.textContent=' '+groups[key].count;
+      }
+      const {count,total,changes}=groups[this.group];
+      const line=this.model.previousLine;
+      this.changes.hidden=line===undefined || !(groups.all.changes || this.onlyChanges);
+      this.summary.textContent=this.changes.hidden ? '' : this.t('上一步 L','Previous step L')+line+
+        ' · '+changes+this.t(' 项变化',' changed');
+      this.values.hidden=this.group==='watches';
+      this.watchForm.hidden=this.group==='variables';
+      this.clear.hidden=!this.onlyChanges && !this.search.value && this.group==='all';
+      this.matches.textContent=!count && (this.onlyChanges || this.search.value.trim()) ?
+        this.t('无匹配项','No matches') : count+' / '+total;
+    }
     filterChanges(enabled,refocus=false) {
       this.endWatchVisit(false);
       this.onlyChanges=enabled;
       this.filter.setAttribute('aria-pressed',String(enabled));
       const query=this.search.value.trim().toLowerCase();
-      let count=0,selected;
-      this.jump.visible=[];
-      for (const row of this.rows) {
-        const {nodes,changed,text}=row;
-        const hidden=(enabled && !changed) || !text.includes(query);
-        if (!hidden) count++;
-        if (changed && !hidden) {
-          row.index=this.jump.visible.push(row)-1;
-          if (row.key===this.jump.current?.key) selected=row;
-        }
-        for (const node of nodes) if (node.hidden!==hidden) node.hidden=hidden;
-      }
+      const terms=query ? query.split(/\s+/) : [];
+      const size=this.model.variables.length;
+      // Watch replies reuse the variable table. Keep only its last filter
+      // result so switching groups does not visit thousands of local cells.
+      if (this.localMatches?.query!==query || this.localMatches.enabled!==enabled)
+        this.localMatches={query,enabled,...this.filterRows(0,size,terms)};
+      const locals=this.localMatches;
+      const watches=this.filterRows(size,this.rows.length,terms,this.group==='variables');
+      this.updateGroups(locals,watches);
+      const variables=this.values.hidden ? [] : locals.changed;
+      for (const row of watches.changed) row.index+=variables.length;
+      this.jump.visible=variables.concat(watches.changed);
+      const {current,visible}=this.jump;
+      const selected=current && visible[current.index]!==current ?
+        watches.changed.find(row=>row.key===current.key) : current;
       this.jump.select(selected,refocus);
-      this.clear.hidden=!enabled && !this.search.value;
-      this.matches.textContent=!count && (query || enabled) ? this.t('无匹配项','No matches') : count+' / '+this.rows.length;
     }
     display(row,prefix='') {
       const value=row.error ?? row.value;
@@ -425,7 +490,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       const {t,send}=this, model=state.inspection, caps=state.capabilities || {};
       const thread=state.thread?.id;
       const changedFrame=state.token===this.token && this.frameId!==undefined && model && model.frameId!==this.frameId;
-      const reset=!trusted || !state.active || state.sessionId!==this.session || (state.paused && this.panel.hidden) ||
+      const leavingCaller=state.token!==this.token && this.inspectingCaller;
+      const reset=!trusted || !state.active || state.sessionId!==this.session || (state.paused && this.panel.hidden) || leavingCaller ||
         changedFrame || (thread!==undefined && thread!==this.thread);
       // The host changes viewId whenever the variable rows or path change.
       // Watches can arrive later or be edited without replacing that table.
@@ -437,6 +503,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (!reuse) {
         this.jump.reset();
         this.endWatchVisit(false);
+        this.localMatches=undefined;
+        this.offsets.clear();
         this.rows=[];
         this.values.replaceChildren();this.watchRows.replaceChildren();
         this.watchButtons.clear();this.watched.clear();
@@ -445,7 +513,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.editable=caps.supportsSetVariable;
       const refocus=this.jump.current?.cell===document.activeElement;
       if (reset || !model || state.token!==this.token) this.resetPath(reset);
-      if (reset) {this.search.value='';this.onlyChanges=false;}
+      if (reset) this.restoreFilters();
+      this.inspectingCaller=Boolean(model && state.frame && model.frameId!==state.frame.id);
       this.token=state.token;this.frameId=model?.frameId;
       this.session=state.sessionId;
       if (thread!==undefined) this.thread=thread;
@@ -473,11 +542,8 @@ globalThis.ZephyrStudioToolbar = (() => {
           id=>send('inspect',Number(id),thread)));
       }
       if (!reuse) this.variableChanges=this.renderVariables(model);
-      const changed=this.variableChanges+this.renderWatches(model.watches);
+      this.watchChanges=this.renderWatches(model.watches);
       if (model.previousLine===undefined) this.onlyChanges=false;
-      const comparable=model.previousLine!==undefined && (changed || this.onlyChanges);
-      this.changes.hidden=!comparable;
-      this.summary.textContent=comparable ? t('上一步 L','Previous step L')+model.previousLine+' · '+changed+t(' 项变化',' changed') : '';
       this.filters.hidden=!trusted || (!this.rows.length && model.busy);
       this.filterChanges(Boolean(this.onlyChanges),refocus);
       if (visit) this.revealWatch(visit.expression,visit.quick,visit);

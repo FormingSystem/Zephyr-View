@@ -14,12 +14,20 @@
 #commands :is(.studio-inspect-frame,.studio-stack-tools button,.studio-back-stack):enabled {color:var(--vscode-textLink-foreground,LinkText);}
 .studio-stack li:focus-within {background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);}
 .studio-stack-frames li:first-child .studio-frame-index {color:var(--vscode-debugIcon-startForeground,var(--vscode-textLink-foreground));font-weight:700;}
-.studio-stack {container-type:inline-size;}
+.studio-stack-content {container-type:inline-size;}
 @container (min-width:34rem) {
   .studio-stack-frames [data-frame] {grid-template-columns:3fr 2fr;gap:1em;align-items:baseline;}
 }
 .studio-value-tools .studio-inspector-input {min-width:0;flex:1 1 21rem;}
 .studio-value-tools [role=status] {color:var(--vscode-descriptionForeground);font-variant-numeric:tabular-nums;}
+.studio-value-groups {display:flex;flex-wrap:wrap;min-width:0;gap:.15rem;}
+.studio-value-groups span {font-variant-numeric:tabular-nums;}
+#commands .studio-value-groups button {white-space:nowrap;padding:.16em .4em;}
+#commands .studio-value-groups [aria-pressed=true]:enabled {
+  background:var(--vscode-button-secondaryBackground,#3794ff22);
+  color:var(--vscode-button-secondaryForeground,var(--vscode-editor-foreground));
+  box-shadow:inset 0 -2px var(--vscode-focusBorder,Highlight);
+}
 .studio-path-bar {flex:1 1 100%;min-width:0;display:flex;align-items:center;gap:.5em;}
 .studio-follow-path {flex:none;}
 .studio-variable-path {
@@ -49,7 +57,16 @@
 .studio-change-nav output {display:block;min-width:3em;text-align:center;}
 #commands .studio-change-nav button {padding-inline:.4em;}
 #commands .studio-change-nav button:disabled {color:var(--vscode-disabledForeground,GrayText);}
-.studio-inspector:has(.studio-step-changes:not([hidden])) {max-height:min(22rem,max(33dvh,14rem),65dvh);}
+.studio-inspector.studio-stack-content {max-height:min(22rem,max(33dvh,14rem),65dvh);}
+@container (max-width:32rem) {
+  .studio-step-changes {column-gap:.25rem;}
+  #commands .studio-step-changes button {padding:.15em .3em;}
+  .studio-change-nav output {min-width:2.4em;}
+  .studio-inspector-header {padding-block:.15rem;row-gap:.1rem;}
+}
+@media (max-width:40rem) {
+  .studio-inspector.studio-stack-content {max-height:min(23rem,max(42dvh,20rem),70dvh);}
+}
 #commands :is(.studio-step-changes button,.studio-follow-path)[aria-pressed=true] {
   background:var(--vscode-button-secondaryBackground,Highlight);
   color:var(--vscode-button-secondaryForeground,HighlightText);
