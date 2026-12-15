@@ -19,17 +19,25 @@ function fileVersion(file,info) {
   return JSON.stringify([file,...[info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].map(String)]);
 }
 
-// Share small SDK and checkout declarations between the environment picker
-// and the per-board compiler list. Always recheck the file version. Project
-// configuration, package validation and executable probes stay live.
-async function declaration(file) {
+// Several SDKs use one checkout and several views read one generated config.
+// Share only the pending stat: a later probe must see file replacement even
+// while a slow read of the preceding version is still in flight.
+function metadataVersion(file) {
   const source=probe_path(file);
-  let info;
-  try {info=await fs.stat(source,{bigint:true});}
-  catch (error) {if (unavailable(error)) return ''; throw error;}
-  if (!info.isFile()) return '';
-  if (info.size>64n*1024n) return text(source);
-  return toolchainDeclarations.read(fileVersion(source,info),()=>text(source),Boolean);
+  return probeCompilerPath('metadata-stat',source,async()=>{
+    let info;
+    try {info=await fs.stat(source,{bigint:true});}
+    catch (error) {if (unavailable(error)) return; throw error;}
+    if (info.isFile()) return {source,key:fileVersion(source,info),size:info.size};
+  });
+}
+
+async function declaration(file) {
+  const version=await metadataVersion(file);
+  if (!version) return '';
+  const {source,key,size}=version;
+  if (size>64n*1024n) return probeCompilerPath('large-declaration',key,()=>text(source));
+  return toolchainDeclarations.read(key,()=>text(source),Boolean);
 }
 
 /** SDK/package searches never execute workspace binaries. Select the current host's executable. */
@@ -60,13 +68,11 @@ async function platform_architecture(record, board) {
 // Only the three target fields and flag states are needed for SDK
 // selection. Keep unrelated application values out of the shared cache.
 async function buildFacts(file) {
-  let info;
-  try {info=await fs.stat(file,{bigint:true});}
-  catch (error) {if (unavailable(error)) return; throw error;}
-  if (!info.isFile() || !info.size) return;
-  const key=fileVersion(probe_path(file),info);
+  const version=await metadataVersion(file);
+  if (!version?.size) return;
+  const {source,key,size}=version;
   return buildArchitectures.read(key,async()=>{
-    const output=await text(file);
+    const output=await text(source);
     const selected=new Map();
     for (const [,name,raw] of output.matchAll(/^(CONFIG_\w+)=(.*)$/gm)) {
       const value=raw.trim();
@@ -78,7 +84,7 @@ async function buildFacts(file) {
     if (!arch) return;
     const config=Object.freeze({get:name=>selected.get(name),has:name=>selected.has(name)});
     return Object.freeze({arch,source:'.config',config,target:selected.get('CONFIG_BOARD_TARGET')});
-  },value=>Boolean(value) && info.size<=4n*1024n*1024n);
+  },value=>Boolean(value) && size<=4n*1024n*1024n);
 }
 
 async function board_facts(s, env) {

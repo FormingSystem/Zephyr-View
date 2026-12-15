@@ -290,8 +290,12 @@ test('SDK views share target flags until the generated configuration changes',as
     'CONFIG_SOC_TOOLCHAIN_NAME="dsp"','CONFIG_64BIT=y','CONFIG_APP_TEXT="private"'
   ].join('\r\n');
   const file=await put(s.target.buildDir.fsPath,'zephyr/.config',image('arm'));
-  const read=fs.readFile;
-  let reads=0;
+  const read=fs.readFile,stat=fs.stat;
+  let reads=0,checks=0;
+  t.mock.method(fs,'stat',(path,...args)=>{
+    if (path===file) checks++;
+    return stat(path,...args);
+  });
   t.mock.method(fs,'readFile',(path,...args)=>{
     if (path===file) reads++;
     return read(path,...args);
@@ -304,7 +308,9 @@ test('SDK views share target flags until the generated configuration changes',as
   assert.equal(first.config.get('CONFIG_64BIT'),'y');
   assert.equal(first.config.get('CONFIG_APP_TEXT'),'');
   assert.equal(first,second);
+  assert.equal(checks,1,'simultaneous readers share one configuration version check');
   assert.equal(await scan(),first);
+  assert.equal(checks,2,'the next refresh checks for edits immediately');
   assert.equal(reads,1);
   clearToolchainDiscovery();
   assert.equal((await scan()).arch,'arm');
@@ -510,6 +516,50 @@ test('concurrent SDK catalogs share scripts and image checks while preserving ta
   await fs.unlink(clang);
   assert.deepEqual((await scan()).options,[],'a fresh scan rechecks removal and replacement');
   assert.equal(reads,7,'unchanged declarations survive a refresh even though executables are checked again');
+});
+
+test('parallel SDKs share checkout version probes but a new version wins during a slow content read',async t=>{
+  const {root,base,sdk}=await fixture(t);
+  const dirs=[sdk,path.join(root,'second'),path.join(root,'third')];
+  await Promise.all(dirs.slice(1).map(dir=>fs.cp(sdk,dir,{recursive:true})));
+  const script=path.join(base,'cmake/toolchain/zephyr/generic.cmake');
+  const host=path.join(base,'cmake/modules/FindHostTools.cmake');
+  const checked=[],stat=fs.stat,read=fs.readFile;
+  t.mock.method(fs,'stat',(file,...args)=>{
+    if (file===script || file===host) checked.push(file);
+    return stat(file,...args);
+  });
+  const scan=dir=>catalog.sdk_catalog(dir,base,{arch:'arm',config:new Map()});
+  const batch=()=>Promise.all(dirs.map(scan));
+  const first=await batch();
+  assert.deepEqual(first.map(result=>result.options[0].variant),['zephyr/gnu','zephyr/gnu','zephyr/gnu']);
+  assert.deepEqual(checked,[script,host]);
+  assert.deepEqual(await batch(),first);
+  assert.deepEqual(checked,[script,host,script,host]);
+
+  let release,started,largeReads=0;
+  const ready=new Promise(resolve=>{started=resolve;});
+  const pending=new Promise(resolve=>{release=resolve;});
+  await fs.writeFile(host,'find_package(Zephyr-sdk 2.0)');
+  t.mock.method(fs,'readFile',async(file,...args)=>{
+    const value=await read(file,...args);
+    if (file===script) largeReads++;
+    if (file===host && value.includes('2.0')) {started();await pending;}
+    return value;
+  });
+  const old=scan(sdk);
+  await ready;
+  await put(root,'replacement','find_package(Zephyr-sdk 1.0)');
+  await fs.rename(path.join(root,'replacement'),host);
+  try {assert.equal((await scan(dirs[1])).options[0].variant,'zephyr');}
+  finally {release();}
+  assert.equal((await old).reason,'unsupported');
+  largeReads=0;
+  await fs.appendFile(script,'\n#'+'x'.repeat(65536));
+  await batch();
+  assert.equal(largeReads,1,'an oversized declaration is read once per parallel batch');
+  await batch();
+  assert.equal(largeReads,2,'a completed oversized read is not retained');
 });
 
 test('checkout, package and compiler views share only current declarations across SDK refreshes',async t=>{
