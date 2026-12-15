@@ -4,6 +4,7 @@
  * changes the selected function, chart, editor location or navigation history. */
 globalThis.ZephyrCallSources=(()=>{
   const pageSize=24;
+  const traceLimit=4;
   const at=site=>'L'+site.line+':'+(site.column+1);
   const byLocation=(a,b)=>a.site.line-b.site.line || a.site.column-b.site.column;
   const words=(...parts)=>parts.join(' ').toLowerCase();
@@ -17,7 +18,24 @@ globalThis.ZephyrCallSources=(()=>{
       this.positions=new WeakMap();
       this.sequences=new WeakMap();
       this.sourceOrder=false;
+      this.traces=new Map();
       this.cancel();
+    }
+
+    reset() {
+      this.nav.states.clear();
+      this.traces.clear();
+      this.cancel();
+    }
+
+    recordState(site,state) {
+      const {states}=this.nav;
+      const prior=states.get(site) || site.compileState || (site.conditional?'unknown':'active');
+      states.set(site,state);
+      if (prior===state) return;
+      // A late build result can change a shortest route, even through another caller.
+      this.traces.clear();
+      if (this.trace) this.cancel();
     }
 
     cancel() {
@@ -36,7 +54,12 @@ globalThis.ZephyrCallSources=(()=>{
 
     start() {
       const {index,view,states}=this.nav;
-      this.trace=index.origins(view.selected,states);
+      // Cache reverse searches only. A fresh visit has its own choices, query and page.
+      const id=view.selected;
+      this.trace=this.traces.get(id) || index.origins(id,states);
+      this.traces.delete(id);
+      this.traces.set(id,this.trace);
+      if (this.traces.size>traceLimit) this.traces.delete(this.traces.keys().next().value);
       this.redraw();
     }
 

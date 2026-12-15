@@ -38,10 +38,9 @@ globalThis.ZephyrCallNavigation=(()=>{
         if (this.path.length) this.resume=this.snapshot();
         this.model=model;
         this.pins.sync(model);
-        this.states.clear();
+        this.sources.reset();
         this.groups.clear();
         this.work.crossing=undefined;
-        this.sources.cancel();
         this.index=this.pending=this.buttons=this.drawer=undefined;
         this.path=[];
         this.root.replaceChildren();

@@ -541,7 +541,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
           compileState:item.compileState,conditionState:item.conditionState,buildEvidence:graph.buildEvidence,
           name:item.kind==='end'?this.t('出口','Exit'):item.header || item.name,row,file:group,detail:detail.join('\n')};
         if (item.compileState && this.pathNav) {
-          for (const site of row.sites) this.pathNav.states.set(site,item.compileState);
+          for (const site of row.sites) this.pathNav.sources.recordState(site,item.compileState);
         }
         group.nodes.push(n);nodes.set(n.key,n);
       }

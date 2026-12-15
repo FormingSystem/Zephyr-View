@@ -5,6 +5,7 @@ const assert=require('node:assert/strict');
 const {inspect_buffer}=require('../extension/liveSourceGraph');
 const {build_project_flow}=require('../extension/studio_project_flow');
 require('../extension/media/threadStudio/project_call_path');
+require('../extension/media/threadStudio/project_call_sources');
 
 function file(path,source,inBuild=true) {
   const uri=name=>({scheme:'file',path:name,toString:()=>'file://'+name,with:({path})=>uri(path)});
@@ -433,6 +434,45 @@ test('origins keep each bound entry once and offer only its shortest branches in
   assert.equal(self.roots[0].distance,0);
   assert.equal(self.contains(main.id,main.id),true);
   assert.deepEqual(self.options(main.id,main.id),[]);
+});
+
+test('reopening entry traces reuses four searches but never stale build evidence or draft choices',()=>{
+  const site={direction:'call',name:'sink',line:8,column:3,targets:[0],conditional:true};
+  const functions=Array.from({length:5},(_,id)=>({id,name:id?'task'+id:'sink',calls:id===1?[site]:[]}));
+  const entries=[{name:'worker',targets:[1]}];
+  const nav={action(){},view:{},states:new Map(),index:ZephyrCallPath.index({functions,entries})};
+  const sources=ZephyrCallSources.mount(nav);
+  sources.redraw=()=>{};
+  const open=id=>{
+    sources.cancel();
+    nav.view.selected=id;
+    sources.start();
+    return sources.trace;
+  };
+  const initial=open(0),second=open(1);
+  assert.equal(initial.roots[0].compileState,'unknown');
+  open(2);
+  open(3);
+  sources.query='task';
+  sources.mapPage=1;
+  sources.choices.push({});
+  assert.equal(open(0),initial);
+  assert.deepEqual([sources.query,sources.mapPage,sources.choices],['',undefined,[]]);
+  open(4);
+  assert.equal(open(0),initial);
+  assert.notEqual(open(1),second);
+  sources.recordState(site,'active');
+  const confirmed=open(0);
+  assert.equal(confirmed.roots[0].compileState,'active');
+  sources.recordState(site,'active');
+  assert.equal(open(0),confirmed);
+  sources.recordState(site,'inactive');
+  assert.equal(sources.trace,undefined);
+  assert.deepEqual(open(0).roots,[]);
+  sources.reset();
+  nav.index=ZephyrCallPath.index({functions,entries});
+  assert.equal(open(0).roots[0].compileState,'unknown');
+  assert.notEqual(sources.trace,initial);
 });
 
 test('entry maps share exact suffixes and count only requested origins, including the target',()=>{
