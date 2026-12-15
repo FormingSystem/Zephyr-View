@@ -305,6 +305,73 @@ test('SDK version constraints and recorded SDK family remain visible to discover
   assert.ok(!incompatible.options.some(row=>row.source==='sdk'));
 });
 
+test('concurrent SDK catalogs share scripts and image checks while preserving target configurations and paths',async t=>{
+  const {sdk,base,gcc}=await fixture(t);
+  const alias=process.platform==='win32'?sdk.replace(/^[A-Z]:/,drive=>drive.toLowerCase()):sdk+'/.';
+  const wide=await put(sdk,'gnu/aarch64-zephyr-elf/bin/aarch64-zephyr-elf-gcc'+exe,host_image);
+  const clang=await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const read=fs.readFile,open=fs.open;
+  let reads=0,images=0,active=0,peak=0;
+  t.mock.method(fs,'readFile',async (...args)=>{
+    reads++;peak=Math.max(peak,++active);
+    try {return await read(...args);}
+    finally {active--;}
+  });
+  t.mock.method(fs,'open',(...args)=>{images++;return open(...args);});
+  const scan=(root=sdk,config=new Map(),arch='arm')=>catalog.sdk_catalog(root,base,{arch,config});
+  const wider=new Map([['CONFIG_ARM64','y']]);
+  const [first,second,third,other]=await Promise.all([scan(),scan(alias),scan(sdk,wider),scan(sdk,undefined,'riscv')]);
+  assert.deepEqual(first.options.map(row=>row.path),[gcc,clang]);
+  assert.deepEqual(second.options.map(row=>row.path),[gcc,clang].map(file=>path.join(alias,path.relative(sdk,file))));
+  assert.deepEqual(third.options.map(row=>row.path),[wide,clang]);
+  assert.deepEqual(other.options,[]);
+  assert.equal(reads,7,'one checkout and SDK metadata snapshot');
+  assert.equal(images,3,'each distinct image header once');
+  assert.equal(peak,3,'parallelize the three independent files within each stage');
+  await fs.writeFile(gcc,'invalid');
+  await fs.unlink(clang);
+  assert.deepEqual((await scan()).options,[],'a fresh scan rechecks removal and replacement');
+  assert.equal(reads,14);
+});
+
+test('SDK gates are independent per checkout and installation and refresh without masking legacy targets',async t=>{
+  const {sdk,base,root}=await fixture(t);
+  const other=path.join(root,'older zephyr'),legacy=path.join(root,'legacy sdk');
+  await put(other,'cmake/toolchain/zephyr/generic.cmake','# old integration');
+  const host=await put(other,'cmake/modules/FindHostTools.cmake','find_package(Zephyr-sdk 0.15...<0.18)');
+  await put(legacy,'sdk_version','0.16');
+  await put(legacy,'cmake/zephyr/target.cmake','set(CROSS_COMPILE_TARGET_arm old-arm)');
+  const compiler=await put(legacy,'old-arm/bin/old-arm-gcc'+exe,host_image);
+  const scan=(dir,checkout)=>catalog.sdk_catalog(dir,checkout,{arch:'arm',config:new Map()});
+  const [modern,unsupported,old]=await Promise.all([scan(sdk,base),scan(sdk,other),scan(legacy,other)]);
+  assert.equal(modern.options[0].variant,'zephyr/gnu');
+  assert.deepEqual(unsupported,{options:[],reason:'unsupported'});
+  assert.equal(old.options[0].path,compiler);
+  assert.equal(old.options[0].variant,'zephyr');
+  await fs.writeFile(host,'find_package(Zephyr-sdk 1.0)');
+  const read=fs.readFile,files=[];
+  t.mock.method(fs,'readFile',(...args)=>{files.push(args[0]);return read(...args);});
+  assert.equal((await scan(legacy,other)).reason,'unsupported');
+  assert.ok(!files.some(name=>name.endsWith('target.cmake')),'stop before probing incompatible compilers');
+  assert.equal((await scan(sdk,other)).options[0].variant,'zephyr');
+  assert.ok(!files.some(name=>name.includes(path.sep+'llvm'+path.sep)),'checkout did not opt into LLVM');
+});
+
+test('an interrupted SDK metadata read fails all waiters and the next scan retries',async t=>{
+  const {sdk,base,gcc}=await fixture(t);
+  const read=fs.readFile;
+  let attempts=0;
+  t.mock.method(fs,'readFile',async (file,...args)=>{
+    if (file.endsWith('generic.cmake') && ++attempts===1) throw Object.assign(Error('offline mount'),{code:'EIO'});
+    return read(file,...args);
+  });
+  const scan=()=>catalog.sdk_catalog(sdk,base,{arch:'arm'});
+  const results=await Promise.allSettled([scan(),scan()]);
+  assert.deepEqual(results.map(result=>result.reason?.code),['EIO','EIO']);
+  assert.equal((await scan()).options[0].path,gcc);
+  assert.equal(attempts,2);
+});
+
 test('a warm compiler scan observes a replaced or removed binary and a different search path', async t => {
   const {s,context,cross,root} = await fixture(t);
   const paths = async () => (await selection.compiler_choices(context,s)).options.map(row=>row.path);

@@ -113,33 +113,57 @@ function incompatible_sdk(host_tools,version_script,installed) {
     (maximum!==undefined && (exclusive==='<'?upper>=0:upper>0));
 }
 
+// A checkout determines which SDK versions and compiler families it can use.
+// Resolve these gates before touching optional toolchains on a slow mount.
+async function sdk_metadata(sdk, base) {
+  const integration = await text(path.join(base,'cmake','toolchain','zephyr','generic.cmake'));
+  if (!integration) return;
+  const [host_tools,version,version_script] = await Promise.all([
+    text(path.join(base,'cmake','modules','FindHostTools.cmake')),
+    text(path.join(sdk,'sdk_version')),
+    text(path.join(sdk,'cmake','Zephyr-sdkConfigVersion.cmake'))
+  ]);
+  if (incompatible_sdk(host_tools,version_script,version.trim())) return {reason:'unsupported'};
+  const families = host_tools.includes('TOOLCHAIN_VARIANT_COMPILER') && integration.includes('TOOLCHAIN_VARIANT_COMPILER');
+  const sdk_cmake = path.join(sdk,'cmake','zephyr');
+  const [modern,llvm,arm64] = await Promise.all([
+    text(path.join(sdk_cmake,'gnu','target.cmake')),
+    families && integration.includes('/llvm/generic.cmake') ? text(path.join(sdk_cmake,'llvm','target.cmake')) : '',
+    text(path.join(base,'arch','arm64','Kconfig'))
+  ]);
+  const script = modern || await text(path.join(sdk_cmake,'target.cmake'));
+  const architectures = [...llvm.matchAll(/(?:if|elseif)\s*\(\s*"?\$\{ARCH\}"?\s+STREQUAL\s+"([\w-]+)"/gi)].map(match=>match[1]);
+  return {families, modern:Boolean(modern), script, split_arm:Boolean(arm64), architectures};
+}
+
+function probe_path(file) {
+  const absolute = path.resolve(file);
+  return process.platform === 'win32' ? absolute.replace(/^[a-z]:/,drive=>drive.toUpperCase()) : absolute;
+}
+
+function probe_image(file) {
+  return file && probeCompilerPath('image',probe_path(file),()=>executable(file));
+}
+
 async function sdk_catalog(sdk, base, facts) {
   if (!sdk || !facts.arch || !base) return {options:[]};
-  const integration = await text(path.join(base,'cmake','toolchain','zephyr','generic.cmake'));
-  if (!integration) return {options:[]};
-  const sdk_cmake = path.join(sdk,'cmake','zephyr');
-  const modern = await text(path.join(sdk_cmake,'gnu','target.cmake'));
-  const script = modern || await text(path.join(sdk_cmake,'target.cmake'));
-  const host_tools = await text(path.join(base,'cmake','modules','FindHostTools.cmake'));
-  const [version,version_script]=await Promise.all([text(path.join(sdk,'sdk_version')),text(path.join(sdk,'cmake','Zephyr-sdkConfigVersion.cmake'))]);
-  if(incompatible_sdk(host_tools,version_script,version.trim()))return {options:[],reason:'unsupported'};
-  const families = host_tools.includes('TOOLCHAIN_VARIANT_COMPILER') && integration.includes('TOOLCHAIN_VARIANT_COMPILER');
-  const split_arm = Boolean(await text(path.join(base,'arch','arm64','Kconfig')));
+  // Only coalesce unfinished I/O. Even two simultaneous builds for the
+  // same board can choose different triplets through Kconfig.
+  const key = JSON.stringify([probe_path(sdk),probe_path(base)]);
+  const metadata = await probeCompilerPath('sdk-metadata',key,()=>sdk_metadata(sdk,base));
+  if (!metadata) return {options:[]};
+  if (metadata.reason) return {options:[],reason:metadata.reason};
+  const {families,modern,script,split_arm,architectures} = metadata;
   const triplet = sdk_triplet(script,{...facts,split_arm});
   const extension = process.platform === 'win32' ? '.exe' : '';
   const options = [];
-  if (triplet) {
-    const file = path.join(sdk,modern?'gnu':'',triplet,'bin',triplet+'-gcc'+extension);
-    if (await executable(file)) options.push({id:'sdk:gnu',family:'gnu',label:'GNU · '+triplet,path:file,
-      source:'sdk',compatibility:'sdk',variant:families?'zephyr/gnu':'zephyr'});
-  }
-  if (families && integration.includes('/llvm/generic.cmake')) {
-    const llvm = await text(path.join(sdk_cmake,'llvm','target.cmake'));
-    const architectures = [...llvm.matchAll(/(?:if|elseif)\s*\(\s*"?\$\{ARCH\}"?\s+STREQUAL\s+"([\w-]+)"/gi)].map(match=>match[1]);
-    const file = path.join(sdk,'llvm','bin','clang'+extension);
-    if (architectures.includes(facts.arch) && await executable(file))
-      options.push({id:'sdk:llvm',family:'llvm',label:'LLVM · Clang',path:file,source:'sdk',compatibility:'sdk',variant:'zephyr/llvm'});
-  }
+  const gcc = triplet && path.join(sdk,modern?'gnu':'',triplet,'bin',triplet+'-gcc'+extension);
+  const clang = architectures.includes(facts.arch) && path.join(sdk,'llvm','bin','clang'+extension);
+  const [gnu,llvm] = await Promise.all([probe_image(gcc),probe_image(clang)]);
+  if (gnu) options.push({id:'sdk:gnu',family:'gnu',label:'GNU · '+triplet,path:gcc,
+    source:'sdk',compatibility:'sdk',variant:families?'zephyr/gnu':'zephyr'});
+  if (llvm) options.push({id:'sdk:llvm',family:'llvm',label:'LLVM · Clang',path:clang,
+    source:'sdk',compatibility:'sdk',variant:'zephyr/llvm'});
   return {options,triplet};
 }
 
@@ -189,7 +213,7 @@ async function cross_catalog(s, env, prefix, sdk, triplet, facts) {
     for (const name of await candidateNames(dir)) {
       const file = path.join(dir,name), value = cross_prefix(file);
       if (in_sdk && path.relative(value,prefix)) continue;
-      if (!await probeCompilerPath('image',file,()=>executable(file))) continue;
+      if (!await probe_image(file)) continue;
       const machine = name.split('-')[0];
       const matches = machine === (triplet?.split('-')[0] || facts.arch);
       items.push({id:'cross:'+path.normalize(file),family:'gnu',source:prefix && path.normalize(value)===path.normalize(prefix)?'prefix':'path',
