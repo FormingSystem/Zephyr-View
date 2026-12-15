@@ -349,6 +349,47 @@ function check_class_finder(check,t) {
   show();choose('members');query('backup L4891');
   check(q('.uml-finder[open] .uml-find-results button').dataset.result==='edge:1','reuse local declarations in global search');
   q('.uml-finder[open] .uml-find-bar button').click();searchMembers();
+  filterMembers('slot');choices()[0].click();
+  check(view.root.querySelectorAll('.uml-member-hit').length>1,'highlight visible member matches');
+  const step=dir=>q('[data-match-step="'+dir+'"]').click();
+  view.canvas.style.height='180px';
+  for (let i=0;i<11;i++) step(1);
+  const control=member('.uml-member-walk').getBoundingClientRect();
+  const fieldBox=member('.picked').getBoundingClientRect(),area=view.canvas.getBoundingClientRect();
+  check(control.top>=area.top-1 && control.bottom<=fieldBox.top+1 && fieldBox.bottom<=area.bottom+1,
+    'keep both the current field and the controls visible in a short split');
+  view.canvas.style.height='';
+  searchMembers();q('.uml-member-current').click();
+  const linksOnly=()=>q('.uml-linked-only');
+  linksOnly().click();
+  check(choices().length===3 && linksOnly().getAttribute('aria-pressed')==='true','skip ordinary fields and keep parallel links');
+  filterMembers('#1');check(!choices().length,'the member number must not bypass the link filter');
+  filterMembers('');
+  const beforeWalk=view.back.length;
+  choices()[0].click();
+  const sameMatches=view.memberMatch.rows;
+  check(q('.uml-hit.picked').dataset.umlEdge==='0' && member('.uml-member-walk output').textContent.includes('1 / 3'),
+    'start a filtered walk at the first declaration');
+  const sameWire=q('button[data-uml-edge="1"]');
+  step(1);
+  check(sameWire===q('button[data-uml-edge="1"]') && sameWire.classList.contains('picked') &&
+    q('.uml-hit.picked').dataset.umlEdge==='1','change links on a shared field without replacing its card');
+  step(1);
+  check(member('.uml-evidence').dataset.memberIndex==='4997' && q('.uml-hit.picked').dataset.umlEdge==='2',
+    'follow the link across field pages');
+  step(1);step(-1);
+  check(view.memberMatch.rows===sameMatches && view.memberMatch.at===2 && events.length===count &&
+    view.back.length===beforeWalk+1,'wrap both ways with one history entry, cached results and no source jumps');
+  q('.uml-back').click();searchMembers();
+  check(!view.memberMatch.linked && q('.uml-member-dialog input').value==='slot',
+    'back restores the previous field filter');
+  q('.uml-member-dialog .uml-find-bar button:last-child').click();q('.uml-forward').click();searchMembers();
+  check(linksOnly().getAttribute('aria-pressed')==='true' && q('.uml-member-dialog [aria-current]').dataset.result==='edge:2',
+    'forward restores the relationship filter and last match');
+  q('.uml-member-dialog .uml-find-bar button:last-child').click();q('.uml-member-walk button:last-child').click();
+  check(!q('.uml-member-walk') && !q('.uml-member-hit') && q('.uml-hit.picked').dataset.umlEdge==='2',
+    'finish the walk without losing the selected line');
+  searchMembers();
   view.update(local,true,uri,6);
   check(!q('.uml-member-dialog') && member('.uml-member-find').disabled,'close and disable stale member lookups');
   editor.remove();view.dispose();view.root.remove();
