@@ -105,6 +105,23 @@ function documentedErrors(raw,line,column) {
   return errors.size ? errors : undefined;
 }
 
+// Lexical references in a documented prototype, never inferred aliases.
+// Keep offsets in the original signature, including line breaks and tabs.
+function signatureTypes(signature,owner,column) {
+  if (signature.startsWith('#') || !signature.includes('(')) return;
+  const types=[];
+  for (const token of signature.matchAll(/\b(?:struct|enum|union)\s+([A-Za-z_]\w*)\b|\b([A-Za-z_]\w*_t)\b/g)) {
+    const name=token[1] || token[2];
+    if (name===owner || name.length>120 || types.some(type=>type.name===name)) continue;
+    const offset=token.index+token[0].length-name.length;
+    const prefix=signature.slice(0,offset);
+    const lines=prefix.split('\n');
+    types.push({name,key:name.toLowerCase(),tag:token[1] && token[0].split(/\s/)[0],offset,delta:lines.length-1,
+      column:lines.at(-1).length+(lines.length===1 ? column : 0)});
+  }
+  return types.length ? types : undefined;
+}
+
 // Documentation anchors only. Type resolution and definition lookup remain
 // with the C/C++ providers. Never treat a function call as an API declaration.
 function parseHeader(text, emit) {
@@ -133,7 +150,8 @@ function parseHeader(text, emit) {
     }
     while (offset < position) if (text[offset++] === '\n') {line++;lineStart=offset;}
     const comment = match[1].replace(/^\s*\* ?/gm, '').replace(/@brief\s+/, '').trim();
-    scope.record(emit({title:name, line, errors, body:signature.replace(/\s*\{$/, '') + '\n\n' + comment}));
+    const types=signatureTypes(signature,name,position-lineStart);
+    scope.record(emit({title:name, line, errors, types, body:signature.replace(/\s*\{$/, '') + '\n\n' + comment}));
   }
   return scope.groups;
 }
@@ -337,6 +355,7 @@ class ManualIndex {
     this.cache = new Map();
     this.pages = new Map();
     this.blocks = new WeakMap();
+    this.signatureHits=new WeakMap();
     this.contents = {all:[], api:[], doc:[], guide:[]};
     this.sources = new Map();
     this.symbols = new Set();
@@ -398,14 +417,14 @@ class ManualIndex {
     this.cache.clear();
     this.pages.clear();
     this.lastExamples=this.active=undefined;
-    const emit = ({title, line, body, depth, errors}) => {
+    const emit = ({title, line, body, depth, errors, types}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
       if (kind === 'api') this.addSymbol(title);
       const name = normalize(title);
       const chapter = kind === 'doc' && path.basename(file,path.extname(file)).replace(/[_-]/g,' ') === name;
       this.contents.all.push(this.rows.length);
       this.contents[kind].push(this.rows.length);
-      this.rows.push({kind, file, title, line, body, depth, name, chapter, errors, search:(file+'\n'+body).toLowerCase()});
+      this.rows.push({kind, file, title, line, body, depth, name, chapter, errors, types, search:(file+'\n'+body).toLowerCase()});
       return this.rows.length-start-1;
     };
     let groups;
@@ -490,6 +509,9 @@ class ManualIndex {
     const translated = terms.map(term=>aliases.get(term) || term);
     const hits = {all:[], api:[], doc:[], guide:[]};
     const buckets = Array.from({length:8}, () => []);
+    const tagged=/^(struct|union|enum)$/.test(terms[0]);
+    const typeName=tagged ? terms[1] : terms[0];
+    const typed=[];
     const original = terms.join(' '), english = translated.join(' ');
     // Prefer an explanatory cross-reference in a Zephyr chapter to a
     // mention in a code sample. Sphinx roles are part of the RST source.
@@ -518,6 +540,8 @@ class ManualIndex {
         row.name === phrase ? 2 : setting && row.kind==='doc' && setting.test(row.search) ? 3 :
         row.name.startsWith(phrase) ? 3 : row.name.includes(phrase) ? 4 :
         words.every(word => row.name.includes(word)) ? 5 : row.search.includes(phrase) ? 6 : 7;
+      const type=row.types?.find(ref=>ref.key===typeName && (!tagged || ref.tag===terms[0]));
+      if (type) typed.push({id,type});
       ids.push(id);
       buckets[score].push(id);
     }
@@ -525,6 +549,8 @@ class ManualIndex {
       hits.all.push(id);
       hits[this.rows[id].kind].push(id);
     }
+    // All pages and tabs for this query share the same source-ordered hits.
+    if (typed.length) this.signatureHits.set(hits,typed);
     if (this.cache.size >= 24) this.cache.delete(this.cache.keys().next().value);
     this.cache.set(query, {hits,translated,ids:Uint32Array.from(ids)});
     return hits;
@@ -587,7 +613,8 @@ class ManualIndex {
     const translated = terms.map(word => aliases.get(word) || word);
     const examples=kind==='example' && within===undefined;
     const errors=kind==='error' && within===undefined;
-    const scope = (examples || errors || Object.hasOwn(this.contents,kind)) ? kind : 'all';
+    const byType=kind==='type' && within===undefined;
+    const scope = (examples || byType || errors || Object.hasOwn(this.contents,kind)) ? kind : 'all';
     const pageNumber = Math.max(0,Math.trunc(page) || 0);
     // A cached page can outlive its ranking. Check before computing either
     // the file subset or a fresh global ranking.
@@ -605,13 +632,25 @@ class ManualIndex {
     const code=within===undefined && /^-?e[a-z][a-z0-9_]+$/.test(terms[0] || '')
       ? '-'+terms[0].replace(/^-/,'').toUpperCase() : undefined;
     const returned=code ? hits.api.filter(id=>this.rows[id].errors?.has(code)) : [];
-    const ids = errors ? returned : examples ? this.exampleHits(hits,terms,translated,exactExample) : hits[scope];
+    const typed=this.signatureHits.get(hits) || [];
+    const ids = byType ? typed : errors ? returned : examples ? this.exampleHits(hits,terms,translated,exactExample) : hits[scope];
     const start = Math.max(0, Math.min(Math.ceil(ids.length / 20) - 1, pageNumber)) * 20;
     const counts = Object.fromEntries(Object.entries(hits).map(([key,list]) => [key,list.length]));
     if (examples) counts.example=ids.length;
+    if (byType || typed.length) counts.type=typed.length;
     if (errors || returned.length) counts.error=returned.length;
-    const items = ids.slice(start, start+20).map(id => {
-      const {kind,body} = this.rowFor(id);
+    const items = ids.slice(start, start+20).map(hit => {
+      if (byType) {
+        const {id,type}=hit;
+        const {body,line}=this.rows[id];
+        const preview=this.preview(id,type.name,type.offset);
+        preview.line=line+type.delta;
+        preview.typeRef={name:type.name,column:type.column};
+        preview.snippet=excerpt(body.slice(0,body.indexOf('\n\n')),type.offset);
+        return preview;
+      }
+      const id=hit;
+      const {kind,body}=this.rowFor(id);
       if (errors) {
         const error=this.rows[id].errors.get(code);
         const preview=this.preview(id,code,0);
@@ -665,7 +704,7 @@ class ManualIndex {
   }
 
   preview(id,match,found,point,position) {
-    const {kind,file,title,line,body,depth,block,section,group,errors}=this.rowFor(id);
+    const {kind,file,title,line,body,depth,block,section,group,errors,types}=this.rowFor(id);
     let location=line;
     if (position) location+=position.line;
     else if (kind!=='api' && found>0) {
@@ -694,6 +733,7 @@ class ManualIndex {
     const source=this.sources.get(file);
     return {id, kind, file, title:title.slice(0,180), line:location, match,
       ...(group && {group}),
+      ...(types && {signatureTypes:types.map(type=>type.name)}),
       ...(errors && {errorCodes:[...errors.keys()]}),
       ...(source.count>1 && {outline:{index:(section ?? id)-source.start,total:source.count,depth}}),
       ...(point && {point:{firstLine:location,...point,offset:found-begin}}),

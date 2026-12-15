@@ -42,7 +42,7 @@
   setting.hidden=true;
   setting.setAttribute('role','status');
   const examples = el('div','examples');
-  const kinds = {all:t('全部','All'),doc:t('Zephyr 文档','Zephyr docs'),api:'API',guide:t('插件手册','User guide'),example:t('代码示例','Examples'),error:t('错误码','Error codes')};
+  const kinds = {all:t('全部','All'),doc:t('Zephyr 文档','Zephyr docs'),api:'API',guide:t('插件手册','User guide'),example:t('代码示例','Examples'),error:t('错误码','Error codes'),type:t('类型引用','Type uses')};
   let kind = 'all', page = 0, timer, current, session, openFirst = false;
   const filters = new Map();
   for (const [key,label] of Object.entries(kinds)) {
@@ -53,6 +53,7 @@
       search();
     });
     if (key==='example') tab.title=t('只查文档和手册中的完整代码块','Search complete code blocks in docs and guides');
+    if (key==='type') tab.title=t('在接口签名中查找结构体、枚举、联合体和 _t 名称','Search prototypes for struct, enum, union and _t names');
     if (key==='error') tab.title=t('只看文档明确列出该返回值的接口','Only APIs documenting this exact return code');
     filters.set(key,tab);
     tabs.append(tab);
@@ -117,7 +118,7 @@
 
   function selectTab() {
     for (const [key,tab] of filters) tab.setAttribute('aria-pressed',String(kind===key));
-    filters.get('error').hidden=kind!=='error';
+    for (const key of ['error','type']) filters.get(key).hidden=kind!==key;
     matches.classList.toggle('file-list',!!within);
     tabs.hidden=!!within;
     examples.hidden=!!within || !!input.value;
@@ -127,6 +128,7 @@
     fileName.title=group ? within+' · '+group : within || '';
     if (!current) fileCount.textContent='';
     input.placeholder=group ? t('在同组接口中查找','Find in this API group') : within ? t('在此文件中查找','Find in this file')
+      : kind==='type' ? t('类型名，可加关键词，如 k_mutex wait','Type and optional keywords, e.g. k_mutex wait')
       : kind==='error' ? t('输入错误码，可加关键词，如 -EAGAIN mutex','Error code and optional terms, e.g. -EAGAIN mutex')
       : kind==='example' ? t('在示例中查找','Find in examples') : globalPrompt;
     input.setAttribute('aria-label',input.placeholder);
@@ -252,21 +254,12 @@
     showIndex((peers || item.outline).index);
     input.focus({preventScroll:true});
   }
-  function findExamples(item) {
-    if (current?.loading || !current?.items.includes(item)) return;
-    remember();
-    within=group=undefined;
-    input.value=item.title;
-    kind='example';
-    showIndex(0);
-    input.focus({preventScroll:true});
-  }
-  function findError(item,label) {
+  function lookup(item,filter,label) {
     if (current?.loading || !current?.items.includes(item)) return;
     remember();
     within=group=undefined;
     input.value=label;
-    kind='error';
+    kind=filter;
     showIndex(0);
     input.focus({preventScroll:true});
   }
@@ -319,7 +312,11 @@
     const lower = text.toLowerCase();
     let begin = 0;
     for (let count=0;count<64;count++) {
-      const index = lower.indexOf(term,begin);
+      let index = lower.indexOf(term,begin);
+      if (kind==='type') {
+        while (index>=0 && (/\w/.test(lower[index-1] || '') || /\w/.test(lower[index+term.length] || '')))
+          index=lower.indexOf(term,index+term.length);
+      }
       if (index<0) break;
       node.append(text.slice(begin,index),el('mark','',text.slice(index,index+term.length)));
       begin=index+term.length;
@@ -433,7 +430,7 @@
         }
         const term=el('dt','');
         if (tag==='retval' && item.errorCodes?.includes(label) && item.error?.code!==label && !current.loading) {
-          const find=button(label,()=>findError(item,label));
+          const find=button(label,()=>lookup(item,'error',label));
           find.className='api-reference find-error';
           find.title=t('查看哪些接口会返回','Find APIs returning')+' '+label;
           term.append(find);
@@ -675,7 +672,7 @@
     jump.setAttribute('aria-label',jump.textContent+' · '+item.file+' · L'+item.line);
     tools.append(el('strong','preview-title',item.title),jump);
     if (item.point?.total>1 && !current.loading) tools.append(matchTools(item));
-    const address=item.file+' · L'+item.line+(item.point ? ':'+(item.point.column+1) : '');
+    const address=item.file+' · L'+item.line+(item.typeRef ? ':'+(item.typeRef.column+1) : item.point ? ':'+(item.point.column+1) : '');
     const source=el('div','source');
     source.append(el('small','address',address));
     if (item.group && !group && !current.loading) {
@@ -693,12 +690,24 @@
       source.append(browseFile);
     }
     if (item.kind==='api' && !current.loading && item.title.length<=input.maxLength) {
-      const find=button(t('查示例','Find examples'),()=>findExamples(item));
+      const find=button(t('查示例','Find examples'),()=>lookup(item,'example',item.title));
       find.className='find-examples';
       find.title=t('查看完整代码示例','Browse complete examples')+' · '+item.title;
       source.append(find);
     }
     box.append(tools,source);
+    const types=item.signatureTypes?.filter(name=>name!==item.typeRef?.name);
+    if (types?.length && !current.loading) {
+      const links=el('div','signature-types');
+      links.append(el('small','',t('按类型查接口','APIs by type')));
+      for (const name of types) {
+        const find=button(name,()=>lookup(item,'type',name));
+        find.className='api-reference';
+        find.title=t('查找签名中使用该类型的接口','Find APIs using this type in their signature')+' · '+name;
+        links.append(find);
+      }
+      box.append(links);
+    }
     if (item.error) {
       const note=el('div','return-reason');
       note.append(el('strong','',item.error.code),' ',item.snippet.slice(item.error.code.length).trim());
@@ -824,7 +833,7 @@
     }
     progress.hidden = !data.loading;
     const total = data.counts[kind];
-    filters.get('error').hidden=kind!=='error' && !data.counts.error;
+    for (const key of ['error','type']) filters.get(key).hidden=kind!==key && !data.counts[key];
     if (group) fileName.textContent=data.groupTitle || group;
     if (within) fileCount.textContent=input.value ? t(total+' 项匹配',total+' matches') : t(total+' 项',total+' entries');
     for (const [key,tab] of filters) {
@@ -837,6 +846,8 @@
       ? t('组内没有匹配的接口。可清空搜索框或返回原来的结果。','No matching APIs in this group. Clear the search or go back.')
       : within
       ? t('本文件内没有匹配项。清空搜索框查看目录，或返回原来的结果。','No matches in this file. Clear the search to browse it, or go back to the results.')
+      : kind==='type'
+      ? t('签名中没有匹配的类型。试试 k_mutex，或切换到「全部」查找正文。','No matching types in signatures. Try k_mutex or choose All to search the text.')
       : kind==='error'
       ? t('没有接口明确列出此返回值。试试 -EAGAIN 或切换到「全部」查找正文。','No matching documented return values. Try -EAGAIN or choose All to search the text.')
       : kind==='example'

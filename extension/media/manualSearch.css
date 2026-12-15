@@ -59,6 +59,8 @@ small,.context,.empty {font-size:.95em;color:var(--vscode-descriptionForeground,
 .outline button,.source button {flex-shrink:0;}
 .source {flex-wrap:wrap;margin:0 .45em .85em;}
 .source .address {flex:1 1 16em;min-width:0;}
+.signature-types {display:flex;flex-wrap:wrap;align-items:baseline;gap:.25em .7em;margin:0 .45em .8em;}
+.signature-types button {font-family:var(--vscode-editor-font-family,monospace);overflow-wrap:anywhere;min-width:0;}
 .source button:first-of-type {margin-inline-start:auto;}
 .browse-group {font-weight:600;}
 .file-list .hit summary {padding:.5em .45em;}
@@ -104,7 +106,7 @@ mark.current-hit {
 .reader {display:none;}
 .api-reference {display:inline;padding:0;border:0;text-decoration:underline;text-underline-offset:.18em;}
 .api-body {margin:.25em .4em 1.2em;line-height:1.55;container-type:inline-size;}
-.api-body .declaration {margin:0 0 .85em;border-left:3px solid var(--vscode-textLink-foreground,LinkText);}
+.api-body .declaration {white-space:normal;margin:0 0 .85em;border-left:3px solid var(--vscode-textLink-foreground,LinkText);}
 .api-body h3 {font-size:1em;margin:1.15em 0 .35em;}
 .api-body p {margin:.55em 0;}
 .api-body .section-warning,.api-body .section-deprecated {color:var(--vscode-editorWarning-foreground,inherit);}

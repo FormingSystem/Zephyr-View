@@ -254,6 +254,41 @@ test('return-code lookup keeps exact documented labels, reasons and raw header p
   assert.equal(index.search({...scope,query:'EIO'}).items[0].line,2);
 });
 
+test('type uses match exact names inside documented signatures across headers, saves and pages',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-types-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
+  const index=new ManualIndex();
+  const lines=[
+    '/** Object. */ struct k_mutex { int x; };',
+    '/** Mentions struct k_mutex. */ void unrelated(void);',
+    '/** Longer name. */ void other(struct k_mutex_info *info);',
+    '/** Macro. */ #define LOCK(o) ((struct k_mutex *)o)',
+    '/** Same line. */  int take(struct k_mutex *a, struct k_mutex *b);',
+    '/** Wait on a signal. */','int signal_wait(struct signal *s,','\tstruct k_mutex *lock, k_timeout_t delay);',
+    '/** Callback. */ typedef void (*run_t)(struct k_mutex *lock);',
+    '/** Mode. */ enum state inspect(union frame *buf);'
+  ];
+  index.add('api','first.h',lines.join('\r\n'));
+  index.add('api','second.h',Array.from({length:23},(_,i)=>'/** API */ int lock'+i+'(struct k_mutex *p);').join('\n'));
+  const input={kind:'type',query:'k_mutex'};
+  assert.equal(index.search({query:'k_mutex'}).counts.type,26);
+  const page=index.search(input);
+  assert.deepEqual(page.items.slice(0,3).map(item=>item.title),['take','signal_wait','run_t']);
+  for (const item of page.items.slice(0,3)) {
+    assert.equal(item.typeRef.column,lines[item.line-1].indexOf('k_mutex'));
+  }
+  assert.deepEqual(page.items[1].signatureTypes,['signal','k_mutex','k_timeout_t']);
+  assert.equal(index.search({...input,query:'struct k_mutex signal_wait'}).items[0].line,8);
+  for (const query of ['k_timeout_t','state','frame']) assert.equal(index.search({...input,query}).counts.type,1);
+  assert.equal(index.search({...input,query:'run_t'}).counts.type,0);
+  assert.equal(index.search({...input,page:1}).items.length,6);
+  await fs.writeFile(path.join(root,'first.h'),'/** Changed. */ int take(struct new_lock *a);');
+  assert.ok(await index.updateFile(root,'first.h'));
+  assert.equal(index.search(input).counts.type,23);
+  assert.equal(index.search(input).items[0].id,1);
+  assert.equal(index.search({...input,query:'new_lock'}).counts.type,1);
+});
+
 test('full phrases locate the matching line and Chinese terms prefer the relevant chapter',()=>{
   const index=new ManualIndex();
   index.add('guide','guide.md','# Activity\nActivity diagrams\n\nShow Activity nodes here.');
@@ -584,7 +619,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
   await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n\n.. code-block:: c\n\n    lock(a);\n');
   await write('doc/releases/old.rst','k_mutex_lock');
-  await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(void);\n/** @retval -EPERM Wrong owner. */ int unlock(void);\n/** @} */\n/** Other. */ int other(void);');
+  await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(struct k_mutex *lock);\n/** @retval -EPERM Wrong owner. */ int unlock(void);\n/** @} */\n/** Other. */ int other(void);');
   const opened=[], queue=[], listeners={}, copied=[];
   const event=key=>cb=>{listeners[key]=cb;return {dispose(){delete listeners[key];}};};
   const panel={
@@ -641,6 +676,12 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await listeners.receive({type:'search',query:'',kind:'api',page:0,within:initial.items[0].file,group:'mutex_apis'});
   const group=await results();
   assert.equal(group.groupTitle,'Mutex APIs');
+  await listeners.receive({type:'search',kind:'type',query:'k_mutex',page:0});
+  const typed=await results();
+  assert.equal(typed.counts.type,1);
+  await listeners.receive({type:'open',id:typed.items[0].id,session:typed.session,sequence:typed.sequence,column:0});
+  const used=opened.pop().options.selection;
+  assert.deepEqual([used.start.line,used.start.character,used.end.character],[1,24,31]);
   await listeners.receive({type:'search',kind:'error',query:'-EPERM',page:0});
   const denied=await results();
   assert.equal(denied.items[0].title,'unlock');
@@ -963,6 +1004,16 @@ function exercise() {
       'return codes keep links');
     check(document.querySelector('.section-warning') && !document.querySelector('bad_tag'),'warning is text only');
     check(document.documentElement.scrollWidth<=innerWidth,'API tables fit the split');
+    showApi({...formatted,signatureTypes:['k_mutex','k_timeout_t']},10);
+    document.querySelector('.signature-types button').click();
+    check(messages.at(-1).kind==='type' && messages.at(-1).query==='k_mutex','follow type from prototype');
+    send({...data,query:'k_mutex',kind:'type',counts:{...data.counts,type:1},
+      items:[{...formatted,match:'k_mutex',signatureTypes:['k_mutex','k_timeout_t'],typeRef:{name:'k_mutex',column:3},line:21}]});
+    check(!document.querySelector('summary strong mark'),'type search does not mark a prefix inside a function name');
+    check(document.querySelector('.signature-types button')?.textContent==='k_timeout_t' &&
+      document.querySelector('.source .address').textContent.endsWith('L21:4'),'show precise type location and other types');
+    document.querySelector('.bar button').click();
+    check(messages.at(-1).query==='k_mutex_lock','return to original prototype');
     showApi({...formatted,errorCodes:['-EBUSY']},10);
     document.querySelector('.find-error').click();
     check(messages.at(-1).kind==='error' && messages.at(-1).query==='-EBUSY','follow an exact return code');
