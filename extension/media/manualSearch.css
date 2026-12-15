@@ -40,6 +40,23 @@ details[open] .where {display:none;}
 .address {display:block;margin:0 .45em .85em;font-family:var(--vscode-editor-font-family,monospace);}
 .reader {display:none;}
 .api-reference {display:inline;padding:0;border:0;text-decoration:underline;text-underline-offset:.18em;}
+.api-body {margin:.25em .4em 1.2em;line-height:1.55;container-type:inline-size;}
+.api-body .declaration {margin:0 0 .85em;border-left:3px solid var(--vscode-textLink-foreground,LinkText);}
+.api-body h3 {font-size:1em;margin:1.15em 0 .35em;}
+.api-body p {margin:.55em 0;}
+.api-body .section-warning,.api-body .section-deprecated {color:var(--vscode-editorWarning-foreground,inherit);}
+.api-fields {display:grid;grid-template-columns:fit-content(35%) minmax(0,1fr);margin:0;}
+.api-fields dt,.api-fields dd {padding:.45em .2em;margin:0;border-top:1px solid var(--rule);}
+.api-fields dt {padding-right:1.1em;color:var(--vscode-symbolIcon-variableForeground,var(--vscode-editor-foreground));font-family:var(--vscode-editor-font-family,monospace);}
+.api-fields dd p:first-child {margin-top:0;}
+.api-fields dd p:last-child {margin-bottom:0;}
+.direction {display:block;font-size:.92em;}
+@container (max-width:22em) {
+  .api-fields {display:block;}
+  .api-fields dt {padding-bottom:.12em;}
+  .direction {display:inline;margin-left:.65em;}
+  .api-fields dd {border:0;padding-top:0;}
+}
 .api-reference:hover {color:var(--vscode-textLink-activeForeground,LinkText);}
 summary {scroll-margin-block-start:12em;}
 @media (min-width:820px) and (min-height:450px) {

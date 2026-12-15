@@ -238,8 +238,14 @@ class ManualIndex {
         if (name !== title && this.symbols.has(name)) references.add(name);
         if (references.size === 16) break;
       }
+      const complete = !begin && body.length === preview.length;
+      const declaration = kind === 'api' && complete ? preview.indexOf('\n\n') : -1;
+      // A cut-off parameter or return-code list must not look authoritative.
+      const summary = declaration > 0 && found <= declaration
+        ? excerpt(body.slice(declaration+2),0).replace(/@(a|p|c)\s+(?=\w)/g,'') : '';
       return {id, kind, file, title:title.slice(0,180), line:location, match,
-        snippet:excerpt(body,found),preview,references:[...references]};
+        snippet:summary || excerpt(body,found),preview,references:[...references],
+        ...(declaration>0 && {declaration}),...(!complete && {clipped:true})};
     });
     const result = {counts, items, start, files:this.files, partial:this.partial};
     if (this.pages.size >= 24) this.pages.delete(this.pages.keys().next().value);

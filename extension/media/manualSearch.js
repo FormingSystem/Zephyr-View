@@ -171,11 +171,88 @@
   }
 
   function previewText(item) {
-    if (item.kind==='api') return item.preview.replace(/@(a|p|c)\s+(?=\w)/g,'');
+    if (item.kind==='api') return item.preview;
     return item.preview
       .replace(/^([=~^*#"+_-])\1{2,}\s*$/gm,'')
       .replace(/:[\w:]+:\x60([^\x60]+)\x60/g,'$1')
       .replace(/^\s*#{1,6}\s+(.+)$/gm,'$1');
+  }
+
+  function referenceText(node,source,item,refs) {
+    let start=0;
+    for (const match of source.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
+      const name=match[0];
+      if (!refs.delete(name)) continue;
+      highlight(node,source.slice(start,match.index),item.match);
+      const link=button(name,()=>follow(name));
+      link.className='api-reference';
+      link.title=t('查阅接口','Look up API')+' · '+name;
+      node.append(link);
+      start=match.index+name.length;
+    }
+    highlight(node,source.slice(start),item.match);
+  }
+
+  // Preserve unsupported blocks, including tagged lines inside code samples.
+  function apiSections(comment) {
+    const sections=[{tag:'description',lines:[]}];
+    for (const line of comment.split('\n')) {
+      const tag=line.match(/^\s*[@\\](\w+)\b(.*)$/);
+      if (!tag) {
+        if (/^\s*(?:[-*+] |[0-9]+\. )/.test(line)) return;
+        sections.at(-1).lines.push(line);
+        continue;
+      }
+      const [,name,tail]=tag;
+      if (name==='param' || name==='retval') {
+        const pair=tail.trim().match(/^(?:\[(in|out|in\s*,\s*out)\]\s*)?(\S+)(.*)$/i);
+        if (!pair) return;
+        sections.push({tag:name,direction:pair[1],label:pair[2],lines:[pair[3]]});
+      } else if (['return','returns','note','warning','see','since','deprecated'].includes(name)) {
+        sections.push({tag:name==='returns'?'return':name,lines:[tail]});
+      } else return;
+    }
+    return sections;
+  }
+
+  function apiPreview(item) {
+    if (!item.declaration || item.clipped) return;
+    const sections=apiSections(item.preview.slice(item.declaration+2));
+    if (!sections) return;
+    const body=el('div','api-body');
+    const refs=new Set(item.references);
+    const signature=el('pre','declaration');
+    referenceText(signature,item.preview.slice(0,item.declaration),item,refs);
+    body.append(signature);
+    const labels={
+      param:t('参数','Parameters'),retval:t('返回值','Return values'),return:t('返回值','Returns'),
+      note:t('注意','Note'),warning:t('警告','Warning'),see:t('另请参阅','See also'),
+      since:t('起始版本','Since'),deprecated:t('已弃用','Deprecated')
+    };
+    let last,list;
+    for (const {tag,label,direction,lines} of sections) {
+      if (tag!==last && labels[tag]) body.append(el('h3','section-'+tag,labels[tag]));
+      let block=body;
+      if (label) {
+        if (tag!==last) {
+          list=el('dl','api-fields');
+          body.append(list);
+        }
+        const term=el('dt','');
+        highlight(term,label,item.match);
+        if (direction) term.append(el('small','direction',direction));
+        block=el('dd','');
+        list.append(term,block);
+      }
+      last=tag;
+      for (const text of lines.join('\n').trim().split(/\n\s*\n/)) {
+        if (!text) continue;
+        const paragraph=el('p','');
+        referenceText(paragraph,text.replace(/[@\\](a|p|c)\s+(?=\w)/g,'').replace(/\s+/g,' '),item,refs);
+        block.append(paragraph);
+      }
+    }
+    return body;
   }
 
   function previewOf(item) {
@@ -185,22 +262,14 @@
     jump.setAttribute('aria-label',jump.textContent+' · '+item.file+' · L'+item.line);
     tools.append(el('strong','preview-title',item.title),jump);
     box.append(tools,el('small','address',item.file+' · L'+item.line));
-    const preview=el('pre','');
-    const source=previewText(item);
-    const refs=new Set(item.references);
-    let start=0;
-    for (const match of source.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
-      const name=match[0];
-      if (!refs.delete(name)) continue;
-      highlight(preview,source.slice(start,match.index),item.match);
-      const link=button(name,()=>follow(name));
-      link.className='api-reference';
-      link.title=t('查阅接口','Look up API')+' · '+name;
-      preview.append(link);
-      start=match.index+name.length;
+    if (item.clipped) box.append(el('small','address',t('仅显示匹配片段，打开原文查看完整内容。','Excerpt only. Open the file for the full text.')));
+    const formatted=item.kind==='api' && apiPreview(item);
+    if (formatted) box.append(formatted);
+    else {
+      const preview=el('pre','');
+      referenceText(preview,previewText(item),item,new Set(item.references));
+      box.append(preview);
     }
-    highlight(preview,source.slice(start),item.match);
-    box.append(preview);
     return box;
   }
 

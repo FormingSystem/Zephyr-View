@@ -51,6 +51,22 @@ test('callback declarations use their typedef and API lookups prioritize explana
   assert.deepEqual(list[2].references,['k_mutex_lock']);
 });
 
+test('API previews use the complete signature and flag excerpts cut inside a description',()=>{
+  const index=new ManualIndex();
+  index.add('api','include/zephyr/locks.h',[
+    '/** Lock @a mutex. */','int k_mutex_lock(struct k_mutex *mutex,','                 k_timeout_t timeout);',
+    '/** '+ 'description '.repeat(400)+'needle */','void k_long(void);'
+  ].join('\n'));
+  const lock=index.search({query:'k_mutex_lock'}).items[0];
+  assert.equal(lock.snippet,'Lock mutex.');
+  assert.equal(lock.preview.slice(0,lock.declaration),'int k_mutex_lock(struct k_mutex *mutex,\n                 k_timeout_t timeout);');
+  for (const query of ['needle','k_long']) {
+    const cut=index.search({query}).items[0];
+    assert.equal(cut.clipped,true);
+    assert.equal(cut.declaration,undefined);
+  }
+});
+
 test('full phrases locate the matching line and Chinese terms prefer the relevant chapter',()=>{
   const index=new ManualIndex();
   index.add('guide','guide.md','# Activity\nActivity diagrams\n\nShow Activity nodes here.');
@@ -332,6 +348,30 @@ function exercise() {
     send({...list,sequence:8});
     check(current()==='Using a mutex','mouse back returns to the article');
     check(document.documentElement.scrollWidth<=innerWidth,'no horizontal overflow');
+    const signature='int k_mutex_lock(struct k_mutex *mutex);';
+    const formatted={...item,declaration:signature.length,references:['K_FOREVER'],
+      preview:[signature,'','Lock @a mutex.','@param[in,out] mutex Address of the','    mutex object.',
+        '@retval 0 Success.','@retval -EBUSY Try K_FOREVER.','@warning <bad_tag>'].join('\n')};
+    const showApi=(entry,sequence)=>{
+      send({type:'query',query:'k_mutex_lock',kind:'all',page:0});
+      send({...data,sequence,items:[entry]});
+      if (!document.querySelector('.preview')) document.querySelector('summary').click();
+    };
+    showApi(formatted,9);
+    check(document.querySelector('.declaration')?.textContent===signature,'readable declaration');
+    const fields=document.querySelectorAll('dl.api-fields');
+    check(fields.length===2 && fields[0].querySelector('dd').textContent==='Address of the mutex object.' &&
+      fields[0].querySelector('.direction').textContent==='in,out','parameter direction and continuation');
+    check(fields[1].querySelectorAll('dt').length===2 && fields[1].querySelector('button').textContent==='K_FOREVER',
+      'return codes keep links');
+    check(document.querySelector('.section-warning') && !document.querySelector('bad_tag'),'warning is text only');
+    check(document.documentElement.scrollWidth<=innerWidth,'API tables fit the split');
+    showApi({...formatted,preview:formatted.preview+'\n@code\n@param fake\n@endcode'},10);
+    check(!document.querySelector('dl') && document.querySelector('.preview pre').textContent.includes('@param fake'),
+      'do not turn an example into parameter documentation');
+    showApi({...formatted,clipped:true},11);
+    check(!document.querySelector('dl') && document.querySelector('.preview').textContent.includes('仅显示匹配片段'),
+      'truncation stays explicit');
     send({type:'index',session:5,root:'/other'});
     check(!document.querySelector('.preview') && document.querySelector('.bar button').hidden,'switch clears stale preview');
     document.documentElement.dataset.result='pass';
