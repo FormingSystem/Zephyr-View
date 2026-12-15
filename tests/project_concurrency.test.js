@@ -2061,6 +2061,13 @@ test('filter a large direct fork by exact column and align either side without s
       side(0,'.concurrency-route-change').click();
       options(1)[0].click();
       check(!!align(0),'the new comparison supplies its own call');
+      search(input(0),'L101:3');
+      const prior=sent.length;
+      q('.concurrency-swap-accesses').click();
+      check(input(1)?.value==='L101:3' && options(1).length===1 && side(1,'.concurrency-route-cancel') &&
+        !input(0) && sent.length===prior,'the unfinished change follows its own access across lanes');
+      q('.concurrency-swap-accesses').click();
+      check(input(0)?.value==='L101:3' && align(0) && sent.length===prior,'return without losing the draft or peer');
       q('.concurrency-compare').click();
       check(!q('.concurrency-route-align') && panel.pinned===pin,'closing removes the shortcut on the pinned side');
     }});
@@ -2110,6 +2117,76 @@ test('distinguish and search same-line concurrent calls by arguments and decisio
       check(sent.at(-1).id===calls.at(-2).id && step('call').textContent.includes('publish(TX_47)') &&
         step('call').textContent.includes(cn?'真':'True') && step('choice',1)===peer[0] &&
         panel.root.scrollWidth<=panel.root.clientWidth+1,'change call column and keep the peer in view');
+    }});
+});
+
+test('transfer pending filters and exact pages with entries while keeping cancelled edits out of history',browser_required,async t=>{
+  const model=view([file('src/events.c',[
+    'K_SEM_DEFINE(available,0,1);',
+    'void send_event(int channel) { k_sem_give(&available); }',
+    'void dispatch(void) {',
+    ...Array.from({length:48},(_,i)=>'  if (ready_'+i+') send_event(TX_'+i+'); else send_event(RX_'+i+');'),
+    '}',
+    'K_THREAD_DEFINE(display,1024,dispatch,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,dispatch,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const history=ZephyrProjectDiagram.history(window);
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,row)=>sent.push(row),history});
+      document.body.append(panel.root);panel.update(model);
+      if (innerWidth<700) panel.root.style.width='260px';
+      const q=s=>panel.root.querySelector(s);
+      const route=i=>panel.root.querySelectorAll('.concurrency-compare-side .concurrency-route')[i];
+      const field=i=>route(i).querySelector('input');
+      const step=(i,kind)=>route(i).querySelector('.concurrency-route-'+kind);
+      const find=(i,text)=>{field(i).value=text;field(i).dispatchEvent(new Event('input'));};
+      const swap=()=>q('.concurrency-swap-entries').click();
+      const forward=i=>route(i).querySelector('.concurrency-origin-pages button:last-child').click();
+      const selected=i=>route(i).querySelector('[aria-current=true]');
+      const calls=model.functions.find(fn=>fn.name==='dispatch').calls;
+      q('.concurrency-site').click();q('.concurrency-compare-entries').click();
+      const count=sent.length,pin=panel.pinned;
+      find(0,'TX_');forward(0);forward(0);
+      find(1,'RX_');forward(1);
+      const stale=step(0,'choice'),pending=panel.finder.comparison.current.path.pending;
+      const hits=pending.matches;
+      swap();
+      stale.click();
+      check(field(0).value==='RX_' && step(0,'choice').textContent.includes('RX_6') &&
+        field(1).value==='TX_' && step(1,'choice').textContent.includes('TX_12') && sent.length===count,
+        'entry swaps carry pages and filters with no editor traffic, discarded buttons are inert');
+      check(panel.finder.comparison.entries.other.path.pending.matches===hits,'reuse filtered sites on the new side');
+      step(1,'choice').click();
+      check(sent.length===count+1 && sent.at(-1).id===calls[24].id && step(0,'align'),'choose the original source column');
+      step(1,'change').click();
+      check(field(1).value==='TX_' && selected(1).textContent.includes('TX_12'),'reopen the confirmed filtered page');
+      const old=step(1,'locate');
+      find(1,'missing');
+      swap();old.click();
+      check(field(0).value==='missing' && !step(0,'choice') && step(0,'cancel') && field(1).value==='RX_',
+        'a no-match draft survives without affecting the other side');
+      const peer=step(1,'choice');
+      step(0,'locate').click();
+      check(!field(0).value && selected(0)===document.activeElement && selected(0).textContent.includes('TX_12') &&
+        peer===step(1,'choice') && sent.length===count+1,'locate the original without adopting it');
+      step(0,'cancel').click();step(0,'change').click();
+      check(field(0).value==='TX_' && selected(0).textContent.includes('TX_12'),'cancel cannot overwrite a confirmed filter');
+      forward(0);
+      check(!selected(0),'move off the selected page');
+      step(0,'locate').click();
+      check(field(0).value==='TX_' && selected(0)===document.activeElement,'keep a compatible filter when returning');
+      step(0,'cancel').click();step(0,'next').click();step(0,'change').click();
+      check(!field(0).value && selected(0).textContent.includes('RX_12') && sent.at(-1).id===calls[25].id &&
+        panel.pinned===pin && panel.root.scrollWidth<=panel.root.clientWidth+1,'stepping outside the subset drops the old filter');
+      const picker=panel.finder.comparison.current.path.pending;
+      for (let i=0;i<8;i++) find(0,'ready_'+i);
+      check(panel.finder.viaFilters.get(picker.sites).size===4,'only four recent filters per settled fork');
+      history.go(-1);
+      check(!step(0,'cancel') && step(0,'call').textContent.includes('TX_12'),'history opens the confirmed choice only');
+      step(0,'change').click();
+      check(field(0).value==='TX_' && selected(0).textContent.includes('TX_12'),'old selections keep their filters');
     }});
 });
 

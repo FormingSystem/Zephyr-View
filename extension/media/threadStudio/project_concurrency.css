@@ -124,6 +124,8 @@
 .concurrency-route button.concurrency-route-choice[aria-current] {
   border:1px solid var(--diagram-accent);background:color-mix(in srgb,var(--diagram-accent) 12%,var(--diagram-paper));
 }
+.concurrency-route button.concurrency-route-locate {font-size:.92em;overflow-wrap:anywhere;text-align:start;}
+.concurrency-route button.concurrency-route-locate::before {content:"◎";}
 .concurrency-route button.concurrency-route-cancel::before {content:"↶";}
 .concurrency-route-branch {
   display:inline-flex;min-width:0;max-width:100%;font-variant-numeric:tabular-nums;

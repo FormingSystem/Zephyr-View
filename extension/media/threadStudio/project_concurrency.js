@@ -16,6 +16,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
   const entry_page=24;
   const site_page=12;
   const result_page=6;
+  const maxSitesPerTarget=4096;
 
   // Group only inside one object, keeping opposite lanes and conditional
   // evidence separate. The diagram reuses this ordering on history restores.
@@ -57,7 +58,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
     // Drawing the owner list must not fill the route cache. Only retain
     // destinations actually walked, within both a target and a node budget.
-    const recent=new Map(),maxTargets=8,maxNodes=16384,maxSitesPerTarget=4096;
+    const recent=new Map(),maxTargets=8,maxNodes=16384;
     let nodes=0;
     function search(id) {
       const distances=new Map([[id,0]]);
@@ -510,7 +511,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
   }
 
   class call_choices {
-    constructor(path,fn,sites,choose,edit) {
+    constructor(path,fn,sites,choose,edit,draft) {
       const {t}=path.finder.panel;
       Object.assign(this,{path,fn,sites,choose,edit});
       this.list=el('div','concurrency-route-line');
@@ -519,8 +520,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (edit) {
         const name=this.named(edit.site).name;
         const label=t('原调用点','Previous call')+' · '+name+' · '+position(edit.site);
-        const previous=el('small','concurrency-note',label);
-        previous.title=call_label(name,edit.site)+'\n'+edit.site.path+' · '+position(edit.site);
+        const previous=sites.length>result_page?
+          button(label,()=>this.locate(),'concurrency-route-locate'):el('small','concurrency-note',label);
+        const source=call_label(name,edit.site)+'\n'+edit.site.path+' · '+position(edit.site);
+        previous.title=sites.length>result_page?t('定位原调用点','Locate previous call')+' · '+source:source;
         this.header.append(previous,button(t('取消改选','Cancel change'),edit.cancel,'concurrency-route-cancel'));
       }
       path.root.append(this.header,this.list);
@@ -529,6 +532,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         this.search.type='search';
         this.search.placeholder=t('函数、实参、条件、文件或 L12:3','Function, argument, condition, file or L12:3');
         this.search.setAttribute('aria-label',t('筛选调用点','Filter call sites')+' · '+fn.name);
+        this.search.value=draft?.value ?? path.finder.viaQueries.get(path.picks)?.get(fn) ?? '';
         this.search.oninput=()=>this.filter();
         this.search.onkeydown=event=>{
           if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -544,20 +548,30 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         this.pager=el('div','concurrency-origin-pages',this.prev,this.next);
         this.header.after(el('div','concurrency-entry-filter',this.search,this.count,this.pager));
       }
-      this.filter();
+      this.filter(draft?.start);
+    }
+
+    // The label in the edit header is a local jump, never a new choice.
+    locate() {
+      if (this.path.pending!==this || !this.path.root.isConnected) return;
+      const at=this.matches.indexOf(this.edit.site);
+      if (at<0) {this.search.value='';this.filter();}
+      else if (at<this.start || at>=this.start+result_page) this.page(at-at%result_page);
+      this.list.querySelector('[aria-current]')?.focus();
     }
 
     named(site) {
       return this.path.finder.panel.data.functions.get(site.targets[0]);
     }
 
-    filter() {
+    filter(start) {
       const query=this.search?.value.trim().toLowerCase() || '';
       if (this.query===query) return;
       const {exact,terms,accepts}=registration_terms(query);
       const base=this.matches && !this.exact && query.startsWith(this.query)?this.matches:this.sites;
-      const {viaText}=this.path.finder;
-      this.matches=!query?this.sites:base.filter(site=>{
+      const {viaText,viaFilters}=this.path.finder;
+      const recent=viaFilters.get(this.sites);
+      this.matches=!query?this.sites:recent?.get(query) || base.filter(site=>{
         if (!accepts(site)) return false;
         if (!viaText.has(site)) {
           const child=this.named(site);
@@ -567,8 +581,17 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         const text=viaText.get(site);
         return terms.every(term=>text.includes(term));
       });
+      // Share only the last four subsets of this exact fork. Their lifetime
+      // follows the bounded route cache, not the navigation history.
+      if (query && this.sites.length<=maxSitesPerTarget) {
+        const cache=recent || new Map();
+        cache.delete(query);
+        cache.set(query,this.matches);
+        if (cache.size>4) cache.delete(cache.keys().next().value);
+        if (!recent) viaFilters.set(this.sites,cache);
+      }
       this.exact=exact;this.query=query;
-      const index=!query && this.edit?this.sites.indexOf(this.edit.site):0;
+      const index=this.edit && start===undefined ? Math.max(0,this.matches.indexOf(this.edit.site)) : start || 0;
       this.page(index-index%result_page);
     }
 
@@ -615,12 +638,17 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       };
     }
 
-    show(origin,item,preview=false,picks) {
+    show(origin,item,preview=false,picks,draft) {
       if (!picks && this.origin===origin && this.item===item && this.preview===preview) return;
       const previous=this.origin?.entry,entry=origin?.entry,before=this.item,choices=this.picks;
       if (picks) this.picks=picks;
       else if (previous!==entry || this.item?.fn!==item?.fn) this.picks=[];
       this.origin=origin;this.item=item;this.preview=preview;
+      if (draft?.edit) {
+        const {index,site,choices}=draft.edit;
+        return this.revise(index,site,choices,draft.previous,draft);
+      }
+      if (draft) return this.render(draft.previous,undefined,draft);
       // Registrations sharing a handler differ only at the first step. An
       // occurrence in the same function changes just the final source link.
       if (this.onrender && this.line && entry && previous.targets[0]===entry.targets[0] &&
@@ -667,16 +695,16 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return node;
     }
 
-    render(previous,edit) {
+    render(previous,edit,draft) {
       this.steps=[];
       this.via=new Map();
       this.pending=undefined;
       this.line=undefined;
-      this.draw(previous,edit);
+      this.draw(previous,edit,draft);
       this.onrender?.();
     }
 
-    draw(previous,edit) {
+    draw(previous,edit,draft) {
       const {origin,item,finder,root}=this,{panel}=finder,{t,data}=panel;
       root.replaceChildren();
       if (!origin || !item) return;
@@ -722,7 +750,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           }
           if (at<0) {
             const retain=editing?edit.choices:previous;
-            this.pending=new call_choices(this,fn,sites,choice=>this.choose(choice,index,retain,depth),editing?edit:undefined);
+            this.pending=new call_choices(this,fn,sites,choice=>this.choose(choice,index,retain,depth),editing?edit:undefined,draft);
+            this.pending.previous=previous;
             break;
           }
           site=sites[at];
@@ -766,14 +795,15 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         const row=sites[to];
         if (!row || !live() || to===at) return;
         if (edit || row.targets[0]!==sites[at].targets[0])
-          return this.choose(row,index,edit?.choices || this.via,depth,true);
+          return this.choose(row,index,edit?.choices || this.via,depth,fn);
         // An adjacent call into the same definition changes one source
         // column. Keep downstream controls, pending filters and the peer.
         const child=panel.data.functions.get(row.targets[0]);
         const node=this.step(child.name,row,fn.name+' → '+child.name,'call');
         group.previousElementSibling.replaceWith(node);
-        this.picks=this.picks.slice();
-        this.picks[index]=finder.via_key(row);
+        const picks=this.picks.slice();
+        picks[index]=finder.via_key(row);
+        this.updatePicks(picks,fn);
         this.via.set(fn,row);
         at=to;
         update();
@@ -814,23 +844,42 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         (node.getClientRects().length?node:this.root.querySelector('.concurrency-split')))?.focus();
     }
 
-    revise(index,site,choices,previous) {
+    // Keep only confirmed filters with the corresponding path. Each new
+    // decision gets its own record so cancelling or going back stays local.
+    updatePicks(picks,fn,query) {
+      const {viaQueries}=this.finder;
+      const saved=viaQueries.get(this.picks);
+      if (saved || query) {
+        const next=new Map(saved);
+        next.delete(fn);
+        if (query) next.set(fn,query);
+        if (next.size>8) next.delete(next.keys().next().value);
+        if (next.size) viaQueries.set(picks,next);
+      }
+      this.picks=picks;
+    }
+
+    revise(index,site,choices,previous,draft) {
       const edit={index,site,choices,cancel:()=>{
         if (this.finder.panel.finder!==this.finder || this.pending?.edit!==edit) return;
         this.render(previous);
         this.focusBranch(this.root.querySelectorAll('.concurrency-route-change')[index]);
       }};
-      this.render(previous,edit);
+      this.render(previous,edit,draft);
+      if (draft) return;
       (this.pending.search || this.pending.list.querySelector('[aria-current]'))?.focus();
     }
 
-    choose(site,index,previous,depth,stepping=false) {
+    choose(site,index,previous,depth,stepFrom) {
       const focused=this.root.contains(document.activeElement);
-      this.picks=[...this.picks.slice(0,index),this.finder.via_key(site)];
+      const pending=this.pending;
+      const query=!stepFrom && pending?.query && pending.matches.includes(site)?pending.search.value:undefined;
+      const picks=[...this.picks.slice(0,index),this.finder.via_key(site)];
+      this.updatePicks(picks,stepFrom || pending.fn,query);
       this.render(previous);
       const selected=this.root.querySelectorAll('.concurrency-route-call')[depth];
       this.finder.origin.reveal(site,selected);
-      if (stepping && !this.pending) this.followBranch(selected.nextElementSibling);
+      if (stepFrom && !this.pending) this.followBranch(selected.nextElementSibling);
       else if (focused) this.focusBranch(this.pending?.search || this.pending?.list.firstElementChild || selected);
       if (!this.preview) this.remember();
     }
@@ -1044,6 +1093,17 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return {key:this.origin && origin_key(this.origin.entry),start:this.start,via:this.path.picks,filter:this.filter.snapshot()};
     }
 
+    // Swap live drafts, including an unfinished re-selection, only between
+    // the two visible sides. History retains confirmed locations alone.
+    transfer() {
+      const saved=this.snapshot(),pending=this.path.pending;
+      if (!saved || !pending) return saved;
+      const {edit,previous,start,search}=pending;
+      const draft={previous,start,value:search?.value};
+      if (edit) draft.edit={index:edit.index,site:edit.site,choices:edit.choices};
+      return {...saved,draft};
+    }
+
     set_entry(entry) {
       this.origin=entry?{entry}:undefined;
       this.follow.hidden=!entry;
@@ -1075,7 +1135,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
       if (entries.length) {
         if (this.item?.row!==row) this.item={fn,row};
-        this.path.show(this.origin,this.item,false,saved?.via);
+        this.path.show(this.origin,this.item,false,saved?.via,saved?.draft);
       } else this.path.show(undefined);
     }
 
@@ -1837,7 +1897,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.note=el('small','concurrency-note');
       this.swap=button(t('交换入口','Swap entries'),()=>{
         if (!this.live() || !this.active) return;
-        const left=current.snapshot(),right=this.other.snapshot();
+        const left=current.transfer(),right=this.other.transfer();
         this.active=false;
         current.show(current.access,right);
         current.locate_entry(current.origin.entry);
@@ -2030,8 +2090,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
       const swap=!saved && access && this.peer?.row===access.card.row;
       const before=swap?this.primary:this.peer;
-      const other=swap?this.current.snapshot():saved?.other;
-      this.current.show(access,swap?this.other.snapshot():saved?.current);
+      const other=swap?this.current.transfer():saved?.other;
+      this.current.show(access,swap?this.other.transfer():saved?.current);
       if (!access) return this.close();
       const restoreEntries=saved?.kind==='entries' && this.current.origin &&
         access.entries.some(entry=>origin_key(entry)===saved.other?.key);
@@ -2436,6 +2496,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     // source key and searchable text only within this model.
     viaKeys=new WeakMap();
     viaText=new WeakMap();
+    viaQueries=new WeakMap();
+    viaFilters=new WeakMap();
     viaSites=new WeakMap();
 
     via_key(site) {
