@@ -404,6 +404,74 @@ function check_class_finder(check,t) {
   editor.remove();view.dispose();view.root.remove();
 }
 
+function check_adjacent_picker(check,t) {
+  const jumps=[],view=ZephyrClassDiagram.mount({t,onLine:(...args)=>jumps.push(args)});
+  const q=s=>view.root.querySelector(s),source='file:///hub.h';
+  document.body.append(view.root);
+  const nodes=Array.from({length:26},(_,i)=>({
+    id:'n'+i,name:i?'Type'+i:'Hub',kind:'struct',line:i+1,members:[],file:'file:///owner'+i+'.h'
+  }));
+  const edges=[],graph={nodes,edges};
+  function link(from,to,label,line) {
+    const owner=nodes[from];
+    const member=owner.members.push({name:'struct '+nodes[to].name+' *'+label,line})-1;
+    edges.push({from:owner.id,to:nodes[to].id,label,line,member,kind:'association'});
+  }
+  for (let i=1;i<26;i++) link(0,i,'device'+i,30+i);
+  nodes[24].members=Array.from({length:5000},(_,i)=>({name:'int item'+i,line:100+i}));
+  link(24,0,'active',5101);link(24,0,'backup',5101);link(0,0,'loop',62);
+  for (let i=1;i<=7;i++) for(let j=8;j<=13;j++) link(i,j,'test'+j,5500+j);
+  view.update(graph,false,source,1);
+  const open=()=>q('.uml-adjacent-find').click(),dialog=()=>q('.uml-adjacent-dialog');
+  const rows=()=>dialog().querySelectorAll('.uml-find-results button');
+  const select=kind=>dialog().querySelector('[data-kind="'+kind+'"]').click();
+  const filter=s=>{const field=dialog().querySelector('input');field.value=s;field.dispatchEvent(new Event('input'));};
+  const close=()=>dialog().querySelector('.uml-find-bar button').click();
+  check(!view.index.adjacent && q('.uml-adjacent-find').textContent==='1 / 7','relationship index stays lazy');
+  open();
+  check(dialog().open && rows().length===10 && dialog().scrollWidth<=dialog().clientWidth+1 &&
+    dialog().querySelector('.uml-member-seek').max==='3','page only one bounded group of adjacent hits');
+  const cached=view.index.adjacent.get('n0');
+  select('incoming');check(rows().length===2,'separate reverse links from forward and self links');
+  filter('owner24.h L5101 #6');
+  check(rows().length===2 && rows()[1].textContent.includes('Type24.backup → Hub'),'search by owner, same line and exact group');
+  filter('#1');check(rows().length===0,'a group filter intersects the direction');
+  filter('backup');rows()[0].click();
+  check(!dialog() && view.focus==='n0' && view.page===5 && q('.uml-hit.picked').dataset.umlEdge==='26' &&
+    q('.uml-evidence').dataset.memberIndex==='5001' && q('.uml-evidence').closest('.uml-card').dataset.owner==='n24',
+    'jump directly to the owner on a distant page without changing the focus type');
+  const wire=q('button[data-uml-edge="25"]'),center=q('.uml-focus');
+  open();
+  check(view.index.adjacent.get('n0')===cached && dialog().querySelector('input').value==='backup' &&
+    rows()[0].hasAttribute('aria-current') && dialog().querySelector('[data-kind=incoming]').getAttribute('aria-pressed')==='true',
+    'reuse the local index and resume the chosen search');
+  filter('active');rows()[0].click();
+  check(q('.uml-focus')===center && q('button[data-uml-edge="25"]')===wire && wire.classList.contains('picked'),
+    'reuse cards and the exact parallel wire when the group stays visible');
+  q('.uml-back').click();open();
+  check(dialog().querySelector('input').value==='backup','history restores the chosen adjacency filter');
+  filter('');select('self');check(rows().length===1,'show a self link once');rows()[0].click();
+  check(view.page===6 && q('.uml-hit.picked').dataset.umlEdge==='27','jump to a loop');
+  open();select('outgoing');filter('device23 L53');rows()[0].click();
+  check(view.focus==='n0' && q('.uml-focus .uml-evidence').dataset.memberIndex==='22' && !view.index.memberLists &&
+    !view.index.rows && !view.index.lines && !jumps.length,'show an offscreen forward field without global indexing or source jumps');
+  for (let i=1;i<=7;i++) {view.visit('n'+i);open();close();}
+  check(view.index.adjacent.size===6 && !view.index.adjacent.has('n0'),'evict older local indexes across types');
+  open();view.update(graph,true,source,1);
+  check(!dialog() && q('.uml-adjacent-find').disabled,'invalidate open relationship searches on stale code');
+  view.update(graph,false,source,2);
+  check(!view.index.adjacent,'discard adjacency rows on a new source revision');
+  for (let i=26;i<539;i++) {
+    nodes.push({id:'n'+i,name:'Peer'+i,kind:'struct',line:i+8000,members:[]});
+    for (let j=0;j<4;j++) link(i,0,'field'+j,9000+i*4+j);
+  }
+  view.update(graph,false,source,3);view.visit('n0');open();
+  check(rows().length===10 && !view.index.adjacent.has('n0') && !view.index.rows,
+    'show oversized hubs a page at a time without retaining more than 2048 relationship rows');
+  close();
+  view.dispose();view.root.remove();
+}
+
 function check_type_path(check,t) {
   const jumps=[],view=ZephyrClassDiagram.mount({t,onLine:(...args)=>jumps.push(args)});
   const q=s=>view.root.querySelector(s),source='file:///nodes.h';
@@ -619,6 +687,7 @@ async function exercise() {
     check(q('.uml-layout.empty') && !q('[data-uml-member]'),'empty source');
     q('[data-mode="signals"]').click();check(!q('.uml-workspace'),'switch away');
     check_class_finder(check,t);
+    check_adjacent_picker(check,t);
     check_type_path(check,t);
     await check_header_navigation(check,t);
     result.ok=true;
@@ -638,7 +707,7 @@ test('UML canvas links declarations and directional edges to source at narrow an
     for (const theme of themes) {
       const page='<!doctype html><html data-theme="'+theme+'"><meta charset="utf-8">'+styles+
         '<style>html{--vscode-font-size:14px;--vscode-font-family:sans-serif;--vscode-editor-background:'+(theme==='dark'?'#222':'#fff')+'}</style>'+
-        '<body><nav></nav><main></main>'+scripts+'<script>'+check_header_navigation.toString()+';'+check_class_finder.toString()+';'+check_type_path.toString()+';('+exercise.toString()+')()</script></body></html>';
+        '<body><nav></nav><main></main>'+scripts+'<script>'+check_header_navigation.toString()+';'+check_class_finder.toString()+';'+check_adjacent_picker.toString()+';'+check_type_path.toString()+';('+exercise.toString()+')()</script></body></html>';
       await fs.writeFile(path.join(dir,theme+'.html'),page);
     }
     const frames=themes.flatMap(theme=>widths.map(width=>'<iframe width="'+width+'" height="680" src="'+theme+'.html"></iframe>'));

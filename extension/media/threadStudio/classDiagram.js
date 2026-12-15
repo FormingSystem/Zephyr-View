@@ -9,6 +9,8 @@ globalThis.ZephyrClassDiagram = (() => {
   const memberPageSize=12;
   const historyLimit=32;
   const resultPage=10;
+  const adjacentCacheSize=6;
+  const adjacentCacheRows=2048;
 
   function svg(tag,attrs) {
     const item=document.createElementNS(ns,tag);
@@ -238,19 +240,61 @@ globalThis.ZephyrClassDiagram = (() => {
     rows[position].entry.scrollIntoView({block:'center'});
   }
 
-  function finder(view,{route,members}={}) {
+  // A reverse reference belongs to the neighboring type. Index its field
+  // directly from the edge instead of walking every declaration in that type.
+  function adjacentRows({focus,index,uri,terms,t}) {
+    const cache=index.adjacent??=new Map();
+    if (cache.has(focus)) {
+      const saved=cache.get(focus);
+      cache.delete(focus);cache.set(focus,saved);
+      return saved;
+    }
+    const entries=[],counts={incoming:0,outgoing:0,self:0};
+    index.groups.get(focus).forEach(([,links],group)=>{
+      const page=Math.floor(group/perPage);
+      for (const {edge,index:id} of links) {
+        const owner=index.nodes.get(edge.from);
+        const member=owner.members?.[edge.member];
+        const file=owner.file || uri,line=edge.line ?? member?.line ?? owner.line;
+        const kind=edge.from===edge.to?'self':edge.from===focus?'outgoing':'incoming';
+        const name=index.labels.get(edge.from)+(edge.label?'.'+edge.label:'')+' → '+index.labels.get(edge.to);
+        const detail=['#'+(page+1),terms[edge.kind],edge.conditional?t('条件','Conditional'):'',
+          fileName(file),'L'+line].filter(Boolean).join(' · ');
+        const text=[name,detail,member?.name,fileName(index.nodes.get(edge.to).file)].join(' ').toLowerCase();
+        entries.push({focus,page,kind,key:'edge:'+id,edge,name,detail,file,line,start:member?.line,text});
+        counts[kind]++;
+      }
+    });
+    const result={focus,entries,counts};
+    if (entries.length<=adjacentCacheRows) {
+      cache.set(focus,result);
+      let total=0;
+      for (const item of cache.values()) total+=item.entries.length;
+      while (cache.size>adjacentCacheSize || total>adjacentCacheRows) {
+        const oldest=cache.keys().next().value;
+        total-=cache.get(oldest).entries.length;
+        cache.delete(oldest);
+      }
+    }
+    return result;
+  }
+
+  function finder(view,{route,members,adjacent}={}) {
     const {t,index}=view;
-    const entries=route?Array.from(route.choices.keys(),id=>index.byEdge[id]):members?.entries || findRows(view);
-    const title=members?t('查找成员','Find member')+' · '+index.labels.get(members.node.id):
+    const local=members || adjacent;
+    const entries=route?Array.from(route.choices.keys(),id=>index.byEdge[id]):local?.entries || findRows(view);
+    const title=adjacent?t('查找相邻关系','Find adjacent relationships')+' · '+index.labels.get(adjacent.focus):
+      members?t('查找成员','Find member')+' · '+index.labels.get(members.node.id):
       route?t('在类型路径中查找','Find in type path'):t('在类图中查找','Find in class diagram');
     function dismiss() {
       dialog.close();
-      if (members) dialog.remove();
+      if (local) dialog.remove();
     }
     const close=button(t('关闭','Close'),dismiss);
     const search=el('input','');
     search.type='search';
-    search.placeholder=members?t('名称、#123 或 L42','Name, #123 or L42'):
+    search.placeholder=adjacent?t('类型、字段、文件、#组号或 L42','Type, field, file, #group or L42'):
+      members?t('名称、#123 或 L42','Name, #123 or L42'):
       route?t('类型、字段、文件、#3 或 L42','Type, field, file, #3 or L42'):t('名称、文件或 L42','Name, file or L42');
     search.setAttribute('aria-label',search.placeholder);
     const kinds=el('div','uml-find-kinds'),results=el('div','uml-find-results');
@@ -264,7 +308,8 @@ globalThis.ZephyrClassDiagram = (() => {
     let seek,linkToggle,linked=Boolean(saved?.linked);
     dialog.setAttribute('aria-label',title);
     if (route) dialog.classList.add('uml-path-dialog');
-    if (members) dialog.classList.add('uml-member-dialog');
+    if (local) dialog.classList.add('uml-member-dialog');
+    if (adjacent) dialog.classList.add('uml-adjacent-dialog');
     view.root.append(dialog);
     let kind='all',page=0,matches=entries,scope,previous;
     function typeRow(row,choice) {
@@ -298,6 +343,7 @@ globalThis.ZephyrClassDiagram = (() => {
           if (!dialog.open) return;
           dismiss();
           if (route) view.pathStep(route.choices.get(row.edgeIndex),row.edgeIndex);
+          else if (adjacent) view.locateAdjacent(row,kind,search.value.trim());
           else if (members) {
             const query=search.value.trim();
             const match=query || linked?{id:members.node.id,query,linked,rows:matches,at:start+i}:undefined;
@@ -317,6 +363,10 @@ globalThis.ZephyrClassDiagram = (() => {
     function filter(number=0,follow=false,current=false) {
       let candidates=linked?members.links:scope?.rows || entries;
       const words=(search.value.toLowerCase().match(/\S+/g) || []).map(word=>{
+        if (adjacent && /^#\d+$/.test(word)) {
+          const group=Number(word.slice(1))-1;
+          return row=>row.page===group;
+        }
         if (members && /^#\d+$/.test(word)) {
           const member=Number(word.slice(1))-1,offsets=members.offsets;
           candidates=offsets[member+1]===undefined?[]:entries.slice(offsets[member],offsets[member+1]);
@@ -335,7 +385,11 @@ globalThis.ZephyrClassDiagram = (() => {
       matches=kind==='all' && !words.length?candidates:candidates.filter(row=>
         (kind==='all' || row.kind===kind || (kind==='members' && row.member!==undefined)) && words.every(test=>test(row)));
       if (route) view.path.query=search.value;
-      if (members && follow) {
+      if (adjacent && follow) {
+        const position=matches.findIndex(row=>row.page===view.page && row.key===view.selected);
+        const anchor=position<0?matches.findIndex(row=>row.page===view.page):position;
+        number=Math.floor(Math.max(0,anchor)/resultPage);
+      } else if (members && follow) {
         const {node,offsets}=members,start=view.openCards.get(node.id) || 0;
         const selected=view.memberIndex(node);
         const anchor=selected!==undefined && (current || view.memberPage(selected)===start)?selected:start;
@@ -358,10 +412,10 @@ globalThis.ZephyrClassDiagram = (() => {
     function revealCurrent() {
       results.querySelector('[aria-current]')?.scrollIntoView({block:route?'center':'nearest'});
     }
-    function selectKind(id,number) {
+    function selectKind(id,number,follow=false) {
       kind=id;
       for (const item of kinds.children) item.setAttribute('aria-pressed',String(item.dataset.kind===id));
-      filter(number);
+      filter(number,follow);
     }
     function setLinked(value) {
       linked=value;
@@ -382,20 +436,24 @@ globalThis.ZephyrClassDiagram = (() => {
       } else {
         kinds.remove();close.before(current);
       }
-      if (members) {
-        seek=el('input','uml-member-seek');
-        seek.type='range';seek.min='1';
-        seek.title=t('跳到成员页','Jump to member page');
-        seek.setAttribute('aria-label',seek.title);
-        seek.oninput=()=>show(seek.valueAsNumber-1);
-        count.before(seek);
-      }
     } else {
-      for (const [id,label] of [['all',t('全部','All')],['types',t('类型','Types')],
-        ['members',t('成员','Members')],['relations',t('关系','Relationships')]]) {
+      const categories=adjacent?[['incoming',t('传入','Incoming')],['outgoing',t('传出','Outgoing')],['self',t('自身','Self')]]:
+        [['types',t('类型','Types')],['members',t('成员','Members')],['relations',t('关系','Relationships')]];
+      for (const [id,label] of [['all',t('全部','All')],...categories]) {
+        if (adjacent && id!=='all' && !adjacent.counts[id]) continue;
         const tab=button(label,()=>selectKind(id));
+        if (adjacent) tab.textContent+=' · '+(adjacent.counts[id] || entries.length);
         tab.dataset.kind=id;tab.setAttribute('aria-pressed',String(id===kind));kinds.append(tab);
       }
+      if (adjacent && kinds.childElementCount<=2) kinds.remove();
+    }
+    if (local) {
+      seek=el('input','uml-member-seek');
+      seek.type='range';seek.min='1';
+      seek.title=adjacent?t('跳到关系页','Jump to relationship page'):t('跳到成员页','Jump to member page');
+      seek.setAttribute('aria-label',seek.title);
+      seek.oninput=()=>show(seek.valueAsNumber-1);
+      count.before(seek);
     }
     search.oninput=()=>{scope=undefined;previous=undefined;filter();};
     search.onkeydown=event=>{
@@ -406,7 +464,12 @@ globalThis.ZephyrClassDiagram = (() => {
     };
     return {
       open(ambiguous){
-        if (saved && saved.rows[saved.at].key===view.selected &&
+        if (adjacent) {
+          const last=view.adjacentFilter;
+          const resume=last && last.key===view.selected && last.page===view.page;
+          search.value=resume?last.query:'';
+          selectKind(resume?last.kind:'all',0,true);
+        } else if (saved && saved.rows[saved.at].key===view.selected &&
             view.openCards.get(saved.id)===view.memberPage(saved.rows[saved.at].member)) {
           search.value=saved.query;
           matches=saved.rows;
@@ -424,7 +487,10 @@ globalThis.ZephyrClassDiagram = (() => {
           selectKind(previous.kind,previous.page);previous=undefined;
         } else show(page);
         dialog.showModal();search.focus();search.select();
-        if (members) dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+        if (local) dialog.addEventListener('close',()=>{
+          dialog.remove();
+          if (view.localPicker===this) view.localPicker=undefined;
+        },{once:true});
         revealCurrent();
       },
       dispose(){dialog.close();dialog.remove();}
@@ -509,7 +575,7 @@ globalThis.ZephyrClassDiagram = (() => {
       this.bindCanvas();
     }
 
-    dispose() { this.closeHistory();this.endPath();this.finder?.dispose();this.memberPicker?.dispose();this.resize.disconnect(); }
+    dispose() { this.closeHistory();this.endPath();this.finder?.dispose();this.localPicker?.dispose();this.resize.disconnect(); }
 
     closeHistory() {
       if (!this.historyDialog) return;
@@ -548,11 +614,11 @@ globalThis.ZephyrClassDiagram = (() => {
       if (changed || stale || this.diagram!==diagram || !diagram.nodes.length) {
         this.closeHistory();
         this.finder?.dispose();this.finder=undefined;
-        this.memberPicker?.dispose();this.memberPicker=undefined;
+        this.localPicker?.dispose();this.localPicker=undefined;
         this.ambiguous=undefined;
         this.endPath();
-        this.memberMatch=undefined;
-        for (const item of [...this.back,...this.forward]) item.path=item.memberMatch=undefined;
+        this.memberMatch=this.adjacentFilter=undefined;
+        for (const item of [...this.back,...this.forward]) item.path=item.memberMatch=item.adjacentFilter=undefined;
       }
       if (!diagram.nodes.length) {
         this.diagram=diagram;this.focus=undefined;this.connections=[];this.selected=undefined;this.openCards.clear();
@@ -587,9 +653,10 @@ globalThis.ZephyrClassDiagram = (() => {
 
     remember(stack) {
       this.closeHistory();
-      const {focus,page,selected,scale,canvas,path,memberMatch}=this;
-      stack.push({focus,page,selected,scale,path,memberMatch,openCards:new Map(this.openCards),left:canvas.scrollLeft,top:canvas.scrollTop});
+      const {focus,page,selected,scale,canvas,path,memberMatch,adjacentFilter}=this;
+      stack.push({focus,page,selected,scale,path,memberMatch,adjacentFilter,openCards:new Map(this.openCards),left:canvas.scrollLeft,top:canvas.scrollTop});
       if (stack.length>historyLimit) stack.shift();
+      this.adjacentFilter=undefined;
       this.clearMemberMatch();
       this.endPath();
     }
@@ -663,10 +730,34 @@ globalThis.ZephyrClassDiagram = (() => {
     }
 
     findMember(node) {
-      this.memberPicker?.dispose();
       if (!this.index.memberLists?.has(node.id)) findRows(this,node);
-      this.memberPicker=finder(this,{members:this.index.memberLists.get(node.id)});
-      this.memberPicker.open();
+      this.openLocal({members:this.index.memberLists.get(node.id)});
+    }
+
+    openLocal(options) {
+      this.localPicker?.dispose();
+      this.localPicker=finder(this,options);
+      this.localPicker.open();
+    }
+
+    locateAdjacent({focus,key,page,edge},kind,query) {
+      if (this.stale || focus!==this.focus) return;
+      const moved=this.page!==page;
+      if (moved || this.selected!==key || this.path || this.memberMatch) {
+        this.remember(this.back);this.forward=[];
+      }
+      this.adjacentFilter={key,page,kind,query};
+      this.page=page;this.selected=key;
+      if (moved) {
+        if (edge.member!==undefined) this.followMemberPage(edge.from,edge.member,true);
+        this.render();
+      } else {
+        this.revealField(edge,true);
+        this.controls(this.index.groups.get(focus));this.highlight();
+      }
+      const label=this.grid.querySelector('button[data-uml-edge].picked');
+      label.focus({preventScroll:true});
+      this.revealInCanvas(label,this.grid.querySelector('.uml-evidence'));
     }
 
     clearMemberMatch() {
@@ -829,16 +920,35 @@ globalThis.ZephyrClassDiagram = (() => {
       const last=Math.max(0,Math.ceil(groups.length/perPage)-1);
       this.page=Math.min(this.page,last);
       const notes=[];
+      const total=last?undefined:groups.reduce((n,[,links])=>n+links.length,0);
+      if (last || total>resultPage) {
+        const text=last?(this.page+1)+' / '+(last+1):t('关系','Links')+' · '+total;
+        const find=button(text,()=>this.openLocal({adjacent:adjacentRows(this)}),'uml-adjacent-find');
+        find.title=t('查找相邻关系','Find adjacent relationships');
+        find.setAttribute('aria-label',find.title+' · '+text);
+        find.setAttribute('aria-haspopup','dialog');find.disabled=this.stale;
+        notes.push(find);
+      }
       if (last) {
         const move=by=>{this.endPath();this.page+=by;this.canvas.scrollTo(0,0);this.render();this.foot.querySelector('button:enabled')?.focus();};
         const prev=this.action('chevron-left',t('上一组关系','Previous relationships'),()=>move(-1));prev.disabled=!this.page;
         const next=this.action('chevron-right',t('下一组关系','Next relationships'),()=>move(1));next.disabled=this.page===last;
-        notes.push(prev,el('span','',(this.page+1)+' / '+(last+1)),next);
+        notes.unshift(prev);notes.push(next);
       }
       const omitted=Object.values(this.diagram.omitted||{}).some(Boolean);
       if (omitted) notes.push(el('small','',t('已达到分析数量上限。','Diagram analysis limit reached.')));
       if (this.diagram.ambiguous) notes.push(el('small','',t('未连线的歧义引用','Ambiguous references without edges')+' · '+this.diagram.ambiguous));
       this.foot.replaceChildren(...notes);this.foot.hidden=!notes.length;
+    }
+
+    revealField(edge,expand=false) {
+      if (edge?.member===undefined) return;
+      const owner=this.index.nodes.get(edge.from);
+      const card=this.grid.querySelector('[data-owner="'+CSS.escape(owner.id)+'"]');
+      if (card && (expand || owner.members?.length>autoExpandLimit) && !card.querySelector('[data-member-index="'+edge.member+'"]')) {
+        this.followMemberPage(owner.id,edge.member,expand);
+        this.members(card,owner);this.drawWires();
+      }
     }
 
     pick(key,line,file) {
@@ -848,14 +958,7 @@ globalThis.ZephyrClassDiagram = (() => {
       if (match && key===match.focus+':member:'+match.member) key=match.key;
       this.selected=key;
       const edge=key.startsWith('edge:')?this.diagram.edges[Number(key.slice(5))]:undefined;
-      if (edge?.member!==undefined) {
-        const owner=this.index.nodes.get(edge.from);
-        const card=this.grid.querySelector('[data-owner="'+CSS.escape(owner.id)+'"]');
-        if (card && owner.members?.length>autoExpandLimit && !card.querySelector('[data-member-index="'+edge.member+'"]')) {
-          this.followMemberPage(owner.id,edge.member);
-          this.members(card,owner);this.drawWires();
-        }
-      }
+      this.revealField(edge);
       this.highlight();
       this.onLine(line,file);
     }

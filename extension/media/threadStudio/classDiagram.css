@@ -102,7 +102,8 @@
 .uml-card .uml-range {padding:.25em .75em; font-variant-numeric:tabular-nums;}
 :is(.uml-member-pages,.uml-member-walk) {display:grid; grid-template-columns:1.75em minmax(0,1fr) 1.75em 1.75em; border-bottom:1px solid var(--uml-border);}
 .uml-workspace :is(.uml-member-pages,.uml-member-walk) button {padding:.35em .15em; text-align:center; color:var(--uml-action); font-variant-numeric:tabular-nums; outline-offset:-2px;}
-.uml-member-pages .uml-member-find {text-decoration:underline dotted; text-underline-offset:.2em;}
+.uml-member-pages .uml-member-find,.uml-footer .uml-adjacent-find {text-decoration:underline dotted; text-underline-offset:.2em;}
+.uml-footer .uml-adjacent-find {color:var(--uml-action); font-variant-numeric:tabular-nums;}
 .uml-member-pages [data-more] {border-inline-start:1px solid var(--uml-border);}
 .uml-member-pages button:disabled {opacity:.4; cursor:default;}
 :is(.uml-member-pages,.uml-member-walk) button:hover:enabled {background:var(--vscode-list-hoverBackground);}
