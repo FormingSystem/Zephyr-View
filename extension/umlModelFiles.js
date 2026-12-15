@@ -92,16 +92,48 @@ function file_name(value,canvas,folder,t) {
   return name;
 }
 
+class DiagramConflict extends Error {
+  constructor(uri,canOpen,t) {
+    super(t('文件已存在。请更改文件名或打开已有图。','This file already exists. Change its name or open the existing diagram.'));
+    this.uri=uri;
+    this.canOpen=canOpen;
+  }
+
+  // Read once on conflict, even for a remote folder with many numbered files.
+  // A suggestion never reserves the name. Creating it still uses write_new.
+  async suggest(vscode) {
+    const name=path.basename(this.uri.path),ext=path.extname(name);
+    const stem=name.slice(0,-ext.length);
+    let entries;
+    try {entries=await vscode.workspace.fs.readDirectory(vscode.Uri.joinPath(this.uri,'..'));}
+    catch {return;} // A provider may allow opening a known file but not listing its parent.
+    const taken=new Set(entries.map(([entry])=>entry.toLowerCase()));
+    taken.add(name.toLowerCase());
+    const numbered=/^(.+)-[1-9]\d*$/.exec(stem);
+    const base=numbered && taken.has((numbered[1]+ext).toLowerCase())?numbered[1]:stem;
+    for (let i=2;;i++) {
+      const next=base+'-'+i+ext;
+      if (!taken.has(next.toLowerCase())) return next;
+    }
+  }
+}
+
 /** An exclusive create also protects the target if another process wins after the stat check. */
 async function write_new(vscode,uri,source,t) {
-  const existing=await vscode.workspace.fs.stat(uri).catch(()=>undefined);
-  if (existing) throw Error(t('文件已存在。请更改文件名或打开已有图。','This file already exists. Change its name or open the existing diagram.'));
+  const check=async()=>{
+    const existing=await vscode.workspace.fs.stat(uri).catch(()=>undefined);
+    if (existing) throw new DiagramConflict(uri,Boolean(existing.type & vscode.FileType.File),t);
+  };
+  await check();
   const edit=new vscode.WorkspaceEdit();
   edit.createFile(uri,{overwrite:false,contents:Buffer.from(source,'utf8')});
   const message=t('无法新建图文件。请选择可写目录和未使用的文件名。',
     'Could not create the diagram. Choose a writable folder and an unused filename.');
   const created=await vscode.workspace.applyEdit(edit).then(Boolean,()=>false);
-  if (!created) throw Error(message);
+  if (!created) {
+    await check();
+    throw Error(message);
+  }
 }
 
 async function create_diagram(vscode,base,form,t) {
@@ -122,4 +154,4 @@ async function create_diagram(vscode,base,form,t) {
   return uri;
 }
 
-module.exports={browse_folder,open_existing,create_diagram,folder_text,write_new,open_diagram};
+module.exports={browse_folder,open_existing,create_diagram,folder_text,write_new,open_diagram,DiagramConflict};

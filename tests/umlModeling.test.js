@@ -75,6 +75,32 @@ test('UML source actions use the form workspace and refuse unavailable or invali
   assert.equal(h.calls.length,2);
 });
 
+test('a UML conflict can open only the original URI once, even across a panel visibility change',async()=>{
+  const h=fixture();h.show();
+  const [panel]=h.panels;
+  h.vscode.FileType.File=1;
+  h.workspace.fs.stat=async file=>({type:file.path===h.file.path?1:2});
+  let finish;
+  const started=new Promise(resolve=>{
+    h.workspace.fs.readDirectory=()=>new Promise(done=>{finish=done;resolve();});
+  });
+  const pending=panel.receive({action:'create',folder:'',name:'sequence',template:'sequence'});
+  await started;
+  await panel.change_visibility(false);await panel.change_visibility(true);
+  assert.equal(panel.messages.length,0,'do not deliver a partial result before the suggestion is ready');
+  finish([['sequence.puml',1]]);
+  await pending;
+  assert.deepEqual(panel.messages.at(-1).conflict,{suggestion:'sequence-2.puml',canOpen:true});
+  assert.equal(h.window.activeTextEditor,undefined);
+  await panel.receive({action:'openConflict',name:'wrong.puml',folder:'/other'});
+  assert.equal(h.window.activeTextEditor.document.uri.path,h.file.path);
+  assert.ok(panel.messages.at(-1).ok);
+  h.window.activeTextEditor=undefined;
+  await panel.receive({action:'openConflict'});
+  assert.equal(h.window.activeTextEditor,undefined);
+  assert.equal(panel.messages.at(-1).ok,false);
+});
+
 test('canceling the native open dialog leaves the form available for another action',async()=>{
   const h=fixture();h.show();
   let dialogs=0;

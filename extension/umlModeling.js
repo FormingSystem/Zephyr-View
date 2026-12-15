@@ -2,7 +2,7 @@
 
 const {uml_templates}=require('./umlTemplates');
 const {modeling_html}=require('./umlModelingView');
-const {browse_folder,create_diagram,folder_text,open_existing}=require('./umlModelFiles');
+const {browse_folder,create_diagram,folder_text,open_existing,open_diagram,DiagramConflict}=require('./umlModelFiles');
 const {preview_model}=require('./plantumlPreview');
 
 function form_context(folder,t) {
@@ -39,7 +39,7 @@ class modeling_panels {
 
   connect(panel,folder) {
     const {t}=this, view=panel.webview;
-    let busy=false, disposed=false, pending;
+    let busy=false, disposed=false, pending, conflict;
     panel.onDidDispose(()=>{disposed=true;});
     // 新建或打开文件会切走编辑器；返回表单时再交付操作结果。
     const deliver=async()=>{
@@ -54,12 +54,22 @@ class modeling_panels {
         await view.postMessage(form_context(folder,t));
         return deliver();
       }
-      if (busy || !['browseFolder','open','create','analyzeSource'].includes(message?.action)) return;
+      if (busy || !['browseFolder','open','openConflict','create','analyzeSource'].includes(message?.action)) return;
       busy=true;
+      const existing=conflict;
+      conflict=undefined;
       try {
-        pending=await this.perform(folder,message);
+        pending=await this.perform(folder,message,existing);
       } catch (error) {
-        pending={type:'result',ok:false,message:error.message || t('文件操作失败。','File operation failed.')};
+        const result={type:'result',ok:false,message:error.message || t('文件操作失败。','File operation failed.')};
+        if (message.action==='create' && error instanceof DiagramConflict) {
+          const suggestion=await error.suggest(this.vscode);
+          if (error.canOpen) conflict=error.uri;
+          result.message=error.canOpen?t('同名图文件已存在。','A diagram with this name already exists.'):
+            t('此名称已被占用，请选择其他文件名。','This name is in use. Choose a different filename.');
+          result.conflict={suggestion,canOpen:error.canOpen};
+        }
+        pending=result;
       } finally {
         busy=false;
       }
@@ -67,7 +77,7 @@ class modeling_panels {
     });
   }
 
-  async perform(folder,message) {
+  async perform(folder,message,existing) {
     const {vscode,t}=this;
     if (message.action==='analyzeSource') {
       if (!folder) throw Error(t('请先打开 Zephyr 应用工作区。','Open a Zephyr application workspace first.'));
@@ -76,7 +86,12 @@ class modeling_panels {
       await vscode.commands.executeCommand('zephyrWorkbench.openProgrammingStudio',folder,{sourceUml:message.kind});
       return {type:'result',ok:true,message:''};
     }
-    if (message.action==='browseFolder') {
+    if (message.action==='openConflict') {
+      // The host retains the exact local or remote URI for one retry.
+      if (!existing) throw Error(t('请重新检查文件名。','Check the filename again.'));
+      await open_diagram(vscode,existing,false,t);
+      return {type:'result',ok:true,message:t('已打开','Opened')+' · '+folder_text(existing)};
+    } else if (message.action==='browseFolder') {
       const chosen=await browse_folder(vscode,folder,message.folder,t);
       if (chosen) return {type:'folder',value:folder_text(chosen)};
     } else {

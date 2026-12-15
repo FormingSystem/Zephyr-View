@@ -73,6 +73,10 @@ form { display: grid; gap: .65rem; padding: .8rem 1rem 1rem; }
 .path-input { display: flex; gap: .5rem; }
 .path-input button { flex: none; }
 .field input { font-family: var(--vscode-editor-font-family, monospace); }
+#uml-conflict { grid-column: -2 / -1; display: flex; flex-wrap: wrap; gap: .45em; margin-top: .35em; }
+#uml-conflict button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+#use-suggestion { background: var(--tint); border-color: var(--accent); text-align: start; }
+#use-suggestion:hover { background: var(--hover); }
 .preview { display: flex; width: fit-content; align-items: center; gap: .45em; cursor: pointer; }
 .preview input { margin: 0; accent-color: var(--accent); }
 footer {

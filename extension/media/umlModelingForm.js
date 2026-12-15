@@ -5,12 +5,13 @@
   const form=by_id('uml-destination'), catalog=by_id('uml-catalog');
   const folder=by_id('uml-folder'), name=by_id('uml-name'), search=by_id('uml-search');
   const preview=by_id('uml-preview'), status=by_id('uml-status'), create=by_id('create-model');
+  const conflict=by_id('uml-conflict'), useName=by_id('use-suggestion'), openConflict=by_id('open-conflict');
   const zh=document.documentElement.lang.startsWith('zh');
   const t=(chinese,english)=>zh ? chinese : english;
   const canvas={id:'umlet',group:'canvas',title:t('UMLet 画布','UMLet canvas'),alias:'UMLet UXF',
     description:t('拖放图元并连接它们，保存为可编辑画布。','Drag shapes and connect them on an editable canvas.')};
   const namespace='http://www.w3.org/2000/svg';
-  let templates=[], selected, root, busy=false;
+  let templates=[], selected, root, pending, suggestion, busy=false;
   const extension=id=>id==='umlet' ? '.uxf' : '.puml';
 
   function save_draft() {
@@ -91,6 +92,7 @@
   }
 
   function clear_error() {
+    conflict.hidden=true;suggestion=undefined;
     status.textContent='';status.removeAttribute('data-error');
     for (const input of [folder,name]) input.removeAttribute('aria-invalid');
   }
@@ -102,8 +104,31 @@
 
   function request(payload) {
     if (busy || !selected) return;
+    pending=payload;
     clear_error();save_draft();set_busy(true);host.postMessage(payload);
   }
+
+  function show_conflict(data) {
+    name.setAttribute('aria-invalid','true');
+    suggestion=data.suggestion;
+    useName.hidden=!suggestion;
+    useName.textContent=suggestion?t('使用 ','Use ')+suggestion:'';
+    openConflict.hidden=!data.canOpen;
+    conflict.hidden=useName.hidden && openConflict.hidden;
+    const target=conflict.hidden?name:useName.hidden?openConflict:useName;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:'center'});
+  }
+
+  useName.onclick=()=>{
+    if (!suggestion || busy) return;
+    name.value=suggestion;
+    clear_error();update_create();save_draft();
+    name.focus();
+  };
+  openConflict.onclick=()=>{
+    if (!conflict.hidden && !openConflict.hidden) request({action:'openConflict'});
+  };
 
   form.addEventListener('submit',event=>{
     event.preventDefault();
@@ -122,11 +147,25 @@
   });
   search.addEventListener('input',()=>{filter_catalog();save_draft();});
   by_id('clear-search').onclick=()=>{search.value='';filter_catalog();save_draft();search.focus();};
-  form.addEventListener('input',()=>{clear_error();update_create();save_draft();});
+  form.addEventListener('input',event=>{
+    if (event.target!==preview) clear_error();
+    update_create();save_draft();
+  });
   window.addEventListener('message',({data})=>{
-    if (data.type==='context') context(data);
-    else if (data.type==='folder') {folder.value=data.value;set_busy(false);save_draft();}
-    else if (data.type==='result') {set_busy(false);status.textContent=data.message;status.dataset.error=String(!data.ok);}
+    if (data.type==='context') return context(data);
+    if (data.type!=='folder' && data.type!=='result') return;
+    const submitted=pending;
+    pending=undefined;
+    set_busy(false);
+    if (data.type==='folder') {
+      if (submitted?.folder===folder.value) {folder.value=data.value;save_draft();}
+      return;
+    }
+    // The fields remain editable while a remote provider checks the name.
+    if (data.conflict && (submitted?.action!=='create' || submitted.name!==name.value ||
+      submitted.folder!==folder.value || submitted.template!==selected.id)) return;
+    status.textContent=data.message;status.dataset.error=String(!data.ok);
+    if (data.conflict) show_conflict(data.conflict);
   });
   host.postMessage({action:'ready'});
 })();

@@ -58,7 +58,13 @@ function destination(t) {
         <div class="path-input"><input id="uml-folder" type="text" spellcheck="false" required
           placeholder="${t('选择目录，或输入绝对路径、工作区相对路径','Choose a folder, or enter an absolute or workspace-relative path')}">
           <button id="browse-folder" type="button" disabled>${icon('folder')}${t('浏览…','Browse…')}</button></div></div>
-      <div class="field"><label for="uml-name">${t('文件名','File name')}</label><input id="uml-name" type="text" required spellcheck="false"></div>
+      <div class="field"><label for="uml-name">${t('文件名','File name')}</label>
+        <input id="uml-name" type="text" required spellcheck="false" aria-describedby="uml-status">
+        <div id="uml-conflict" hidden>
+          <button id="use-suggestion" type="button" title="${t('填入建议名称，点击“创建图”后保存。','Fill in the suggested name. Choose Create diagram to save.')}"></button>
+          <button id="open-conflict" type="button">${icon('folder')}${t('打开已有图','Open existing diagram')}</button>
+        </div>
+      </div>
       <label class="preview" id="preview-option"><input id="uml-preview" type="checkbox"> ${t('创建后预览','Preview after creating')}</label>
     </form></section>
     <footer><p id="uml-status" role="status" aria-live="polite"></p>

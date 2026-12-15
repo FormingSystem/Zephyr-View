@@ -3,7 +3,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const path=require('node:path').posix;
-const {create_diagram,open_existing,browse_folder,folder_text}=require('../extension/umlModelFiles');
+const {create_diagram,open_existing,browse_folder,folder_text,DiagramConflict}=require('../extension/umlModelFiles');
 const {application_origin,export_source_uml,origin_at,origin_function}=require('../extension/studioSourceUml');
 const {inspect_buffer}=require('../extension/liveSourceGraph');
 const {build_project_flow}=require('../extension/studio_project_flow');
@@ -30,7 +30,7 @@ function fixture() {
   const mkdir=uri=>directories.add(uri.toString());
   mkdir(base);
   const vscode={
-    Uri,FileType:{Directory:2},WorkspaceEdit:class {createFile(uri,options){Object.assign(this,{uri,options});}},
+    Uri,FileType:{File:1,Directory:2},WorkspaceEdit:class {createFile(uri,options){Object.assign(this,{uri,options});}},
     workspace:{
       isTrusted:true,fs:{async stat(uri) {
         const key=uri.toString();
@@ -135,6 +135,44 @@ test('creating from the form writes a fresh template and opens the same file in 
   assert.equal(h.files.get(uri.toString()),'my edits');
 });
 
+test('UML duplicate suggestions scan the remote parent once and keep creation exclusive',async()=>{
+  const h=fixture(),folder=new Uri('vscode-remote','ssh-remote+board','/project/design maps');
+  h.mkdir(folder);
+  const form={name:'pump.Main.PlantUML'};
+  const original=await h.create(form,folder),source=h.files.get(original.toString());
+  let reads=0;
+  h.vscode.workspace.fs.readDirectory=async parent=>{
+    assert.equal(parent.toString(),folder.toString());
+    reads++;
+    return [[form.name,1],['pump.Main-2.PLANTUML',1],['pump.Main-3.PlantUML',2],['pump.Main-5.PlantUML',1]];
+  };
+  const error=await h.create(form,folder).catch(e=>e);
+  assert.ok(error instanceof DiagramConflict && error.canOpen);
+  assert.equal(error.uri.toString(),original.toString());
+  assert.equal(await error.suggest(h.vscode),'pump.Main-4.PlantUML');
+  assert.equal(reads,1);
+  assert.equal(h.files.size,1);
+  const candidate=await h.create({name:'pump.Main-4.PlantUML'},folder);
+  assert.equal(reads,1,'ordinary creation never scans the directory');
+  assert.equal(h.files.get(original.toString()),source);
+  const retry=await h.create({name:path.basename(candidate.path)},folder).catch(e=>e);
+  assert.equal(await retry.suggest(h.vscode),'pump.Main-6.PlantUML','continue numbering, including the colliding file');
+  h.vscode.workspace.fs.readDirectory=async()=>{throw Error('directory listing denied');};
+  assert.equal(await retry.suggest(h.vscode),undefined);
+  assert.ok(retry.canOpen,'opening still available without a directory listing');
+});
+
+test('a conflicting UMLet directory permits a renamed canvas but cannot be opened as a file',async()=>{
+  const h=fixture();
+  h.mkdir(Uri.joinPath(h.base,'canvas.uxf'));
+  h.vscode.workspace.fs.readDirectory=async()=>[['canvas.uxf',2]];
+  const error=await h.create({template:'umlet',name:'canvas'}).catch(e=>e);
+  assert.ok(error instanceof DiagramConflict);
+  assert.equal(error.canOpen,false);
+  assert.equal(await error.suggest(h.vscode),'canvas-2.uxf');
+  assert.equal(h.files.size,0);
+});
+
 test('diagram names and templates are validated before any write',async()=>{
   const h=fixture();
   for (const name of ['','..','../plan','a/b.puml','b\\c','model.svg','a.uxf','.puml']) {
@@ -153,6 +191,7 @@ test('racing creations can only write the first selected template',async()=>{
   const [first,second]=await Promise.allSettled([h.create({template:'sequence'}),h.create({template:'class'})]);
   assert.equal(first.status,'fulfilled');
   assert.equal(second.status,'rejected');
+  assert.ok(second.reason instanceof DiagramConflict);
   assert.equal(h.files.size,1);
   assert.match(h.files.get(first.value.toString()),/participant/);
 });
