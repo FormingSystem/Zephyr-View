@@ -2012,7 +2012,34 @@ function exercise(markdown) {
     names[2].click();
     check(messages.length===countBefore && document.querySelectorAll('.example-name.is-inspected').length===2,
       'reopen on a repeated name without another request');
+    const locate=document.querySelector('.example-locate');
+    const located=()=>document.querySelector('.example-name.is-located[aria-current=true]');
+    locate.click();
+    const [beforeUse,numberUse,nextUse,returnToApi]=document.querySelectorAll('.example-walk button');
+    check(located()===names[2] && numberUse.textContent==='2 / 2','start from the exact name clicked');
+    nextUse.click();
+    check(located()===names[0] && !names[2].matches('.is-located'),'wrap at end of local matches');
+    beforeUse.click();
+    check(located()===names[2] && numberUse.textContent==='2 / 2','previous occurrence wraps too');
+    key(numberUse,'Home');
+    check(located()===names[0],'jump to first occurrence');
+    returnToApi.click();
+    check(!located() && !document.querySelector('.example-walk') && document.activeElement===locate &&
+      !locate.closest('.example-signature').hidden,'return directly to declaration');
+    locate.click();
+    check(located()===names[0],'remember the last viewed occurrence');
+    key(document.activeElement,'End');
+    check(located()===names[2],'jump to last occurrence');
+    key(document.activeElement,'Escape');
+    check(document.activeElement===locate && !located() && messages.length===countBefore &&
+      names[0].querySelector('.current-hit'),'keep the original query and avoid host traffic');
+    locate.click();
     names[1].click();
+    check(!located() && !document.querySelector('.example-walk') && !locate.closest('.example-signature').hidden,
+      'inspecting a different name stops walking');
+    locate.click();
+    check(located()===names[1] && document.querySelector('.example-walk button').hidden,'single occurrence');
+    key(document.activeElement,'Escape');
     check(messages.at(-1).name==='mutex_init' && messages.at(-1).type==='exampleApi' &&
       names[1].matches('.is-inspected') && !names[2].matches('.is-inspected'),'inspect a different name in the card');
     send({...messages.at(-1),declaration:{...declaration,signature:'void mutex_init(int a);'}});

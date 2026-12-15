@@ -749,7 +749,10 @@
   }
 
   function revealPoint() {
-    const mark=document.querySelector('.preview .current-hit') || document.querySelector('.is-current-example');
+    revealMark(document.querySelector('.preview .current-hit') || document.querySelector('.is-current-example'));
+  }
+
+  function revealMark(mark) {
     if (!mark) return;
     const top=document.querySelector('.preview-tools').getBoundingClientRect().bottom;
     const bottom=wide.matches ? reader.getBoundingClientRect().bottom : innerHeight;
@@ -1063,6 +1066,71 @@
     if (control) openApis(item,position.index,control,control.closest('.manual-example'),position);
   }
 
+  // Keep the source links local to the rendered example. Walking them must not
+  // change the document search cursor or request a new excerpt from the index.
+  const exampleLinks=new WeakMap();
+  function linksByName(card) {
+    if (exampleLinks.has(card)) return exampleLinks.get(card);
+    const groups=new Map();
+    for (const link of card.querySelectorAll('.example-name')) {
+      const name=link.textContent;
+      if (!groups.has(name)) groups.set(name,[]);
+      groups.get(name).push(link);
+    }
+    exampleLinks.set(card,groups);
+    return groups;
+  }
+
+  function walkExample(card,links,start,onMove,onBack) {
+    const bar=el('div','example-walk');
+    const name=el('code','',links[0].textContent);
+    name.title=name.textContent;
+    const up=button('↑',()=>move(at-1));
+    const count=button('',()=>move(at));
+    const down=button('↓',()=>move(at+1));
+    const back=button(t('返回声明','Back to declaration'),onBack);
+    up.title=t('上一处引用','Previous occurrence');
+    down.title=t('下一处引用','Next occurrence');
+    for (const arrow of [up,down]) {
+      arrow.setAttribute('aria-label',arrow.title);
+      arrow.hidden=links.length<2;
+    }
+    count.title=t('定位当前引用','Locate current occurrence');
+    count.setAttribute('aria-live','polite');
+    back.title=back.textContent+' (Esc)';
+    bar.append(name,up,count,down,back);
+    let at=start;
+    function clear() {
+      links[at].classList.remove('is-located');
+      links[at].removeAttribute('aria-current');
+    }
+    function move(index) {
+      clear();
+      at=(index+links.length)%links.length;
+      onMove(at);
+      count.textContent=(at+1)+' / '+links.length;
+      links[at].classList.add('is-located');
+      links[at].setAttribute('aria-current','true');
+      revealMark(links[at]);
+    }
+    bar.addEventListener('keydown',event=>{
+      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      switch (event.key) {
+        case 'ArrowUp': move(at-1); break;
+        case 'ArrowDown': move(at+1); break;
+        case 'Home': move(0); break;
+        case 'End': move(links.length-1); break;
+        case 'Escape': onBack(); break;
+        default: return;
+      }
+      event.preventDefault();
+    });
+    card.closest('.preview').querySelector('.preview-tools').append(bar);
+    move(start);
+    count.focus({preventScroll:true});
+    return ()=>{clear();bar.remove();};
+  }
+
   function openApis(item,index,toggle,card,position) {
     const names=item.examples[index].apis;
     const panel=el('div','example-signature');
@@ -1088,9 +1156,32 @@
     const other=button('',()=>select(picker.value,(choice+1)%names[picker.selectedIndex].total));
     other.title=t('下一处同名声明','Next declaration of the same name');
     let choice,declaration;
-    const links=card.querySelectorAll('.example-name');
+    const groups=linksByName(card);
+    let links=[],use=0,endWalk;
+    const locate=button('',()=>{
+      panel.hidden=true;
+      endWalk=walkExample(card,links,use,at=>use=at,()=>{
+        stopWalking();
+        locate.focus({preventScroll:true});
+        panel.scrollIntoView({block:'nearest'});
+        revealMark(locate);
+      });
+    });
+    locate.className='example-locate';
+    function stopWalking() {
+      endWalk?.();
+      endWalk=undefined;
+      panel.hidden=false;
+    }
     function mark(name) {
-      for (const link of links) link.classList.toggle('is-inspected',link.textContent===name);
+      const next=groups.get(name) || [];
+      if (next===links) return;
+      for (const link of links) link.classList.remove('is-inspected');
+      links=next;
+      for (const link of links) link.classList.add('is-inspected');
+      use=Math.max(0,links.findIndex(link=>link.querySelector('.current-hit')));
+      locate.hidden=!links.length;
+      locate.textContent=t('在示例中定位','Find in example')+' · '+links.length;
     }
     function render(row) {
       declaration=row;
@@ -1112,6 +1203,7 @@
         at:item.point?.at ?? 0,inSection:item.inSection,name,choice});
     }
     function close() {
+      stopWalking();
       mark();
       toggle.setAttribute('aria-expanded','false');
       panel.remove();
@@ -1125,13 +1217,15 @@
       toggle.focus();
     };
     panel.addEventListener('keydown',escape);
-    panel.append(picker,other,signature,source);
+    panel.append(picker,other,signature,locate,source);
     card.querySelector('.example-tools').after(panel);
     toggle.setAttribute('aria-expanded','true');
-    apiPanel={item,toggle,close,inspect(name) {
+    apiPanel={item,toggle,close,inspect(name,link) {
+      stopWalking();
       if (picker.value!==name) select(name,0);
+      use=Math.max(0,links.indexOf(link));
       panel.scrollIntoView({block:'nearest'});
-    },position:()=>({index,name:picker.value,choice}),receive(data) {
+    },position:()=>({index,name:picker.value,choice,use}),receive(data) {
       if (data.session!==session || data.sequence!==current?.sequence || data.id!==item.id ||
           data.index!==index || data.at!==(item.point?.at ?? 0) || data.inSection!==item.inSection ||
           data.name!==picker.value || data.choice!==choice) return;
@@ -1140,6 +1234,7 @@
       render(data.declaration);
     }};
     select(initial.name,saved ? position.choice : 0);
+    if (saved && Number.isInteger(position.use) && links[position.use]) use=position.use;
   }
 
   function exampleCard(item,example,index,refs) {
@@ -1185,7 +1280,7 @@
               apiPanel?.close();
               openApis(item,index,toggle,group,{name,choice:0});
             }
-            apiPanel.inspect(name);
+            apiPanel.inspect(name,link);
           });
           link.className='example-name';
           link.title=t('就地查看声明','Inspect declaration here')+' · '+name;
