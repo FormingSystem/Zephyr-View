@@ -1434,6 +1434,22 @@ function exercise(markdown) {
     key(document.activeElement,'ArrowDown');
     send({...local,sequence:31});
     check(current()==='Last section' && document.activeElement.matches('summary'),'next page starts at following item');
+    const walk=document.querySelector('.result-walk');
+    const [prevItem,locateItem,nextItem]=walk.children;
+    check(nextItem.disabled && locateItem.textContent==='章节 21 / 21','outline position spans pages');
+    prevItem.click();
+    check(walk.hidden && messages.at(-1).page===0 && messages.at(-1).within===within,'cross page in the same outline');
+    send(initialPage);
+    check(current()==='Topic 19' && document.activeElement===prevItem,'resume browsing across pages');
+    const requests=messages.length;
+    key(prevItem,'Home');
+    check(prevItem.disabled && document.activeElement===locateItem && current()==='Topic 0','Home goes to the first section');
+    key(locateItem,'ArrowRight');
+    check(current()==='Topic 1' && messages.length===requests,'use local rows without another worker request');
+    key(nextItem,'End');
+    check(messages.at(-1).page===1,'End requests last page');
+    send({...local,sequence:32});
+    check(current()==='Last section' && document.activeElement===locateItem,'last boundary focus');
     input.value='lock';
     input.dispatchEvent(new Event('input'));
     key(input,'Escape');
@@ -1478,6 +1494,7 @@ function exercise(markdown) {
       items:[{...doc,id:'8:0',match:'k_mutex_lock',preview:'k_mutex_lock(a);',
         examples:[{start:0,end:16,active:0,language:'c',code:'k_mutex_lock(a);'}]}]};
     send(examplePage);
+    check(walk.hidden,'omit navigation for a single result');
     check(document.querySelector('.manual-example .current-hit')?.textContent==='k_mutex_lock','automatically show first complete example');
     check(document.querySelector('nav button[aria-pressed=true]').textContent==='代码示例 1','block count');
     check(document.documentElement.scrollWidth<=innerWidth,'example tab fits');
@@ -1497,6 +1514,15 @@ function exercise(markdown) {
     check(document.documentElement.scrollWidth<=innerWidth,'context toolbar fits');
     document.querySelector('.example-tools button').click();
     check(messages.at(-1).inSection,'expanded copy has the correct scope');
+    const another={...shownExample,id:'8:1',line:88};
+    send({...examplePage,items:[expandedSample,another],counts:{...examplePage.counts,example:2}});
+    nextItem.click();
+    check(messages.at(-1).inSection && messages.at(-1).id==='8:1','carry context to the next example');
+    send({type:'occurrence',item:{...expandedSample,id:'8:1',line:88},session:4,sequence:34});
+    check(locateItem.textContent==='示例 2 / 2' && document.activeElement===locateItem,'second example with same title');
+    check(document.querySelector('.example-context').getAttribute('aria-expanded')==='true','keep expanded mode');
+    prevItem.click();
+    check(locateItem.textContent==='示例 1 / 2' && document.querySelector('.is-current-example'),'revisit cached example');
     document.querySelector('.example-context').click();
     check(messages.at(-1).inSection===false,'request code only');
     send({type:'occurrence',item:shownExample,session:4,sequence:34});

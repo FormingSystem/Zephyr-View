@@ -53,7 +53,16 @@ small,.context,.empty {font-size:.95em;color:var(--vscode-descriptionForeground,
 }
 .examples button,.source button,.outline button {border-color:var(--rule);padding:.16em .48em;}
 .outline,.source {display:flex;align-items:center;gap:.35em .7em;}
-.outline {margin-bottom:.35em;}
+.status-line {display:flex;align-items:center;flex-wrap:wrap;gap:.25em .6em;}
+.outline {flex:1 1 20em;min-width:0;}
+.result-walk {
+  display:flex;align-items:stretch;margin-inline-start:auto;border:1px solid var(--rule);
+  border-radius:5px;font-variant-numeric:tabular-nums;
+}
+.result-walk button {padding:.12em .45em;line-height:1.4;min-width:1.9em;}
+.result-walk button:nth-child(2) {padding-inline:.25em;color:inherit;font-size:.94em;white-space:nowrap;}
+.result-walk button:not(:nth-child(2)) {font-weight:600;}
+.result-walk button:disabled {opacity:.38;}
 .outline strong {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .outline span {color:var(--vscode-descriptionForeground,GrayText);font-variant-numeric:tabular-nums;}
 .outline button,.source button {flex-shrink:0;}

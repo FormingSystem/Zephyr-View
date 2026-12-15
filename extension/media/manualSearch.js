@@ -72,8 +72,28 @@
   const back=button('←',()=>navigate(history,future));
   const forward=button('→',()=>navigate(future,history));
   back.hidden=forward.hidden=true;
+  const statusLine=el('div','status-line');
+  const walk=el('div','result-walk');
+  const prior=button('‹',()=>stepResult(-1));
+  const position=button('',()=>stepResult(0));
+  const following=button('›',()=>stepResult(1));
+  walk.hidden=true;
+  walk.setAttribute('role','group');
+  walk.setAttribute('aria-label',t('浏览结果','Browse results'));
+  position.setAttribute('aria-live','polite');
+  walk.append(prior,position,following);
+  walk.addEventListener('keydown',event=>{
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.key==='ArrowLeft') prior.click();
+    else if (event.key==='ArrowRight') following.click();
+    else if (event.key==='Home') stepResult(-1,0);
+    else if (event.key==='End' && current) stepResult(1,current.counts[kind]-1);
+    else return;
+    event.preventDefault();
+  });
   bar.append(back,forward,input,reload);
-  header.append(bar,tabs,outline,examples,status,progress);
+  statusLine.append(status,outline,walk);
+  header.append(bar,tabs,examples,statusLine,progress);
   selectTab();
   matches.append(results,pages);
   workspace.append(matches,reader);
@@ -109,6 +129,7 @@
   }
 
   function clearPage() {
+    walk.hidden=true;
     displaySetting();
     comparison=selected=restore=pendingPoint=undefined;
     automatic=true;
@@ -155,6 +176,7 @@
   input.addEventListener('input',event=>{
     // A typing session, including IME composition, is one navigation.
     if (!editing) rememberSearch();
+    walk.hidden=true;
     editing=true;
     openFirst = false;
     current = undefined;
@@ -249,6 +271,51 @@
   function showIndex(index,focus=false) {
     search(Math.floor(index/pageSize));
     restore={index,focus};
+  }
+  // Result navigation stays within the current query. In particular, paging
+  // through examples must not fill Back with intermediate result pages.
+  function updateWalk(row) {
+    const total=current?.counts[kind];
+    walk.hidden=!current || current.loading || !(total>1) || !current.items.length;
+    if (walk.hidden) return;
+    const index=row ? current.start+Number(row.dataset.index) : undefined;
+    const name=kind==='example' ? t('示例','Example') : within && !input.value
+      ? (kind==='api' ? t('接口','API') : t('章节','Section')) : t('结果','Result');
+    position.textContent=name+' '+(row ? index+1 : '–')+' / '+total;
+    position.title=row ? t('定位当前项','Locate current item') : t('预览本页首项','Preview first item on this page');
+    prior.disabled=row ? index===0 : !current.start;
+    following.disabled=index===total-1;
+    for (const [control,offset,label] of [[prior,-1,t('上一项','Previous item')],[following,1,t('下一项','Next item')]]) {
+      const adjacent=current.items[row ? index-current.start+offset : offset===1 ? 0 : -1];
+      control.title=label+(adjacent ? ' · '+adjacent.title+' · L'+adjacent.line : '');
+      control.setAttribute('aria-label',control.title);
+    }
+  }
+  function stepResult(delta,target) {
+    if (!current || current.loading || walk.hidden) return;
+    const item=selectedItem();
+    const index=target ?? current.start+(item ? current.items.indexOf(item)+delta : Math.min(0,delta));
+    if (index<0 || index>=current.counts[kind]) return;
+    const inSection=kind==='example' && Boolean(pendingPoint?.inSection ?? item?.inSection);
+    const control=delta<0 ? prior : delta>0 ? following : position;
+    const row=results.children[index-current.start];
+    if (!row) {
+      showIndex(index);
+      restore.walk={control,inSection};
+      return;
+    }
+    if (!row.open) selectResult(row,true);
+    else row.querySelector('summary').scrollIntoView({block:wide.matches?'nearest':'start'});
+    finishWalk(control,inSection);
+  }
+  function finishWalk(control,inSection) {
+    const item=selectedItem();
+    if (!item) return;
+    (control.disabled ? position : control).focus({preventScroll:true});
+    if (kind==='example' && Boolean(item.inSection)!==inSection)
+      requestPoint(item,item.point?.at ?? 0,undefined,inSection);
+    else if (document.querySelector('.preview .current-hit,.is-current-example')) revealPoint();
+    else if (wide.matches) reader.scrollTop=0;
   }
   function browse(item,peers) {
     if (!current?.items.includes(item) || current.loading) return;
@@ -886,6 +953,7 @@
 
   function selectResult(row,scroll=false) {
     pendingPoint=undefined;
+    updateWalk(row);
     if (scroll) {automatic=false;editing=false;}
     // Restore a comparison only after the worker supplies the right excerpt.
     const previous=restore?.section && !restore.at && !restore.inSection
@@ -963,6 +1031,7 @@
     results.replaceChildren(...rows);
     selectResult(row,!!target);
     if (target && previous.focus) target.querySelector('summary').focus({preventScroll:true});
+    if (target && previous.walk && !data.loading) finishWalk(previous.walk.control,previous.walk.inSection);
     if (key && key===selected) {
       if ((previous?.at || previous?.inSection) && !data.loading)
         requestPoint(data.items[Number(row.dataset.index)],previous.at ?? 0,previous,previous.inSection);
@@ -1066,6 +1135,7 @@
       location.title=location.textContent;
       status.textContent=t('正在读取手册…','Reading manuals…');
     } else if (data.type==='updating' && data.session===session) {
+      walk.hidden=true;
       if (current) restore=bookmark();
       if (comparison) {
         comparison.body.textContent=t('正在读取配置…','Reading settings…');
