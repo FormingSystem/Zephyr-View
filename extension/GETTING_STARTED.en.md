@@ -6,7 +6,7 @@ Start with a supported board and build one working image. Then add a module, cha
 
 Select **Zephyr View** in the Activity Bar. The sidebar reads the current project and target while keeping your editor in place. Select **Open Build** to detect the build environment and choose the application, board, build method and toolchain. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. These pages share one editor tab. In an empty window, select **Open folder…** in the sidebar.
 
-When a page takes time to load, look below the toolbar for the current step, such as “Finding target compilers”. If loading fails, choose **Retry**. A hidden workbench waits until it is visible to refresh the environment. You can still start a build directly from the sidebar.
+When a page takes time to load, look below the toolbar for the current step, such as “Finding target compilers”. If loading fails, choose **Retry**. A hidden workbench waits until it is visible to refresh the environment. You can still start a build directly from the sidebar. The workbench remembers where you were reading in **Build** and **Workspace**. After changing the application, board, build directory or build method, return to the previous target to resume reading its expanded sections.
 
 ![Build form opened from the sidebar](guides/media/workbench-native-build-zh.png)
 
@@ -34,6 +34,8 @@ Press `F1` in VS Code and run **Zephyr View: Copy Tutorial Examples…**. Choose
 Choose **Search Zephyr manual** in the sidebar or search for **Search Zephyr Manual** in the Command Palette. In a C/C++ editor, you can also select `k_mutex_lock`, right-click and choose **Search Zephyr Manual**. Try searching for `mutex`, `互斥锁` or `UML`. Filter by **Zephyr docs**, **API** or **User guide**.
 
 When space allows, the manual shows results on the left and a preview on the right. In narrow or short panes the preview opens below the selected result. Press `↓` in the search box to enter the list, then use `↑` and `↓` to preview results. Choose **Open file** or press `Enter` on an expanded result to open the matching line beside the manual. Pressing `Enter` in the search box opens the first result on the page.
+
+When searching long Markdown tables, the preview keeps the column headings and shows the range of data rows on screen. Narrow panes show a label above each cell. **Open file** takes you to the matching line and column in the source.
 
 An API preview shows the declaration separately from the parameters and return values in its Doxygen comment. Unsupported or truncated comments appear as plain text. Follow a linked API name in the preview to look it up.
 
@@ -80,6 +82,8 @@ Use **‹** and **›** below the search field to step through results across pa
 You can also select **Examples** directly. Each result is one complete code block from the documentation or user guide. All search terms must occur in that block. A full indexed API name or `CONFIG_*` name matches whole identifiers only. Text matches can include comments. Use **All** to find blocks that exceed the preview limit, have no closing fence or use unsupported options.
 
 In the first `k_mutex_lock` example, choose **API · 2** above the code. Use the dropdown to compare the declarations of `k_mutex_lock` and `K_FOREVER`. The count covers distinct identifiers matching indexed API or macro names with the same case, including mentions in comments. For multiple declarations of a name, choose **1 / 2 ›** to cycle through them. Select the header and line number to read that declaration’s documentation, then choose **Back** to return to the example.
+
+You can also click a name with a dotted underline in the code. Select `K_FOREVER` to inspect the macro, then `k_mutex_lock` to switch back to the function. Matching names in that example are highlighted together. Press `Esc` to close the declaration.
 
 Choose **Copy example** to copy a complete code block with its internal indentation. If the excerpt is cut short or the block format is unclear, open the original file. Even when VS Code associates `.config` with C or C++, looking up a configuration line uses only the setting name.
 

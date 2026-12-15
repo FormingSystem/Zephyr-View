@@ -31,7 +31,7 @@
 
 ## 切换 GNU、LLVM 和 SDK 版本
 
-- **查看工作区支持的方案。** 打开「工作区 → 环境搭建 → 源码与工具链」的 `ZEPHYR_TOOLCHAIN_VARIANT`。扩展从当前 Zephyr 源码或环境变量 `TOOLCHAIN_ROOT` 指定目录下的 `cmake/toolchain/<name>/generic.cmake` 读取方案。依源码版本，列表可能包含 `host/llvm`、`zephyr/llvm` 或外部工具链。要确认本机是否有匹配的编译器，选板后查看「构建 → 目标编译器」。 扩展可识别写在 `STREQUAL` 任一侧的编译器名称。例如，供应商的 `generic.cmake` 中写有 `if("llvm" STREQUAL TOOLCHAIN_VARIANT_COMPILER)` 时，支持这类选择的工作区会列出对应的 `/llvm` 选项。
+- **查看工作区支持的方案。** 打开「工作区 → 环境搭建 → 源码与工具链」的 `ZEPHYR_TOOLCHAIN_VARIANT`。扩展从当前 Zephyr 源码或环境变量 `TOOLCHAIN_ROOT` 指定目录下的 `cmake/toolchain/<name>/generic.cmake` 读取方案。依源码版本，列表可能包含 `host/llvm`、`zephyr/llvm` 或外部工具链。要确认本机是否有匹配的编译器，选板后查看「构建 → 目标编译器」。 扩展可识别写在 `STREQUAL` 任一侧的编译器名称。例如，供应商的 `generic.cmake` 中写有 `if("llvm" STREQUAL TOOLCHAIN_VARIANT_COMPILER)` 时，支持这类选择的工作区会列出对应的 `/llvm` 选项。可以跨行书写比较条件，也可用括号组合多个条件。列表只收录明确写出的正向比较名称，跳过否定条件、示例字符串和动态名称。
 - **指定工具链目录。** 选择 `armclang` 或 `iar` 后，在下方的 `ARMCLANG_TOOLCHAIN_PATH` 或 `IAR_TOOLCHAIN_PATH` 点**配置**选择目录，也可以点**输入路径…**。独立的 `host/llvm` 使用 `LLVM_TOOLCHAIN_PATH`，`zephyr/llvm` 使用 `ZEPHYR_SDK_INSTALL_DIR`。只有使用自定义工具链集成时才需要设置 `TOOLCHAIN_ROOT`，选择包含 `cmake/toolchain` 的根目录。这些设置仅对当前工作区文件夹生效。切换方案后，展开**其他方案的已保存目录**，点**恢复继承**可撤销旧目录设置。重新配置后在构建页核对实际使用的编译器。
 - **核对配置输入。** 在**构建**页展开**目标编译器**，查看当前工具链所用的目录变量。点**配置工作区目录…**选择路径。如果工程用 `-D` 指定了这个目录，点**编辑参数**查看该定义。当目录与当前目标的上次配置不一致时，先核对两条路径。配置完成后，以 CMake 记录的编译器为准。
 - **核对混合语言工程。** 在**目标编译器**中对照当前镜像的 C、C++ 和 ASM 编译器。共用同一路径的语言列在一起。若工程参数中的编译器绝对路径与已生成的构建目录冲突，点**核对 CMAKE_CXX_COMPILER** 等按钮，直接选中草稿里最后一次指定的值。确认需要更换编译器时，选择新构建目录再配置。
