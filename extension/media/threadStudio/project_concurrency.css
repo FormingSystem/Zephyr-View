@@ -384,6 +384,17 @@
 .concurrency-compare-title {min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:.25em .55em;}
 .concurrency-compare-title code {min-width:0;font-family:var(--vscode-editor-font-family,monospace);}
 .concurrency-compare-title button {padding:.15em 0;}
+.concurrency-graph-sites {
+  flex:1 0 100%;display:flex;flex-wrap:wrap;gap:.35em .55em;align-items:center;
+  min-width:0;font-variant-numeric:tabular-nums;
+}
+.concurrency-graph-sites button[aria-pressed] {padding:.22em .45em;border-color:var(--diagram-accent);}
+.concurrency-graph-sites button:nth-child(2) {border-color:var(--diagram-irq);border-style:dashed;}
+.concurrency-graph-sites button[aria-pressed=true] {
+  background:var(--vscode-list-activeSelectionBackground,var(--diagram-accent));
+  color:var(--vscode-list-activeSelectionForeground,Canvas);
+}
+.concurrency-return-pair {margin-inline-start:auto;}
 .concurrency-diagram .diagram-node.concurrency-compared,.concurrency-occurrences .concurrency-occurrence.concurrency-compared {
   outline:2px dashed var(--diagram-irq);outline-offset:-2px;
 }

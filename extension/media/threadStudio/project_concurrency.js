@@ -1996,6 +1996,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     unmark() {
+      this.graphBar?.remove();
+      this.graphBar=undefined;
       if (this.marker) {
         const {panel,marker}=this,{card,link}=marker;
         card.node.classList.remove('concurrency-compared');
@@ -2051,10 +2053,52 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (active) panel.reveal(row,true);else this.jump();
       });
       jump.title=active?t('打开源码','Open source'):t('选为当前访问并打开源码','Select this access and open source');
-      const heading=el('div','concurrency-compare-title',el('strong','',label),badge,el('code','',access.fn.name+' · '+row.name),jump);
+      const locate=button(t('在图中定位','Locate in graph'),()=>{
+        if (this.live() && this.root.contains(locate)) this.preview(item,locate);
+      },'concurrency-locate-access');
+      locate.setAttribute('aria-label',locate.textContent+' · '+label+' · '+position(row));
+      const heading=el('div','concurrency-compare-title',el('strong','',label),badge,el('code','',access.fn.name+' · '+row.name),jump,locate);
       if (!available(row)) heading.append(el('small','',t('编译条件未生效或待确认','Inactive or unresolved build condition')));
       if (!active && this.combined(item)) heading.append(el('small','',t('同一处读写','Same read-modify-write')));
       return heading;
+    }
+
+    // This is a camera preview. Inspecting a card instead would exchange
+    // the two accesses, discard draft filters and reselect every wire.
+    preview(item,origin) {
+      const {panel,primary,peer}=this,{camera,t}=panel;
+      this.graphBar?.querySelector('.concurrency-return-pair').click();
+      const {x,y,scale,fitted}=camera;
+      const bar=this.graphBar=el('div','concurrency-graph-sites');
+      const live=()=>this.live() && panel.info.contains(bar);
+      const select=(target,other,label)=>{
+        const {access,row}=target;
+        const pick=button(label+' · '+position(row),()=>{
+          if (!live()) return;
+          for (const node of [current,comparison]) node.setAttribute('aria-pressed',String(node===pick));
+          const first=panel.card_box(access.card);
+          const second=other.access===access?first:panel.card_box(other.access.card);
+          camera.scale=1;
+          camera.centerPair(first,second);
+          pick.focus({preventScroll:true});
+          bar.scrollIntoView({block:'end'});
+        });
+        pick.title=access.fn.name+' · '+row.name+' · '+row.path+' · '+position(row);
+        return pick;
+      };
+      const current=select(primary,peer,t('当前','Current')),comparison=select(peer,primary,t('对照','Compare'));
+      const back=button(t('返回对照','Back to comparison'),()=>{
+        if (!live()) return;
+        bar.remove();this.graphBar=undefined;
+        Object.assign(camera,{x,y,scale,fitted});
+        if (fitted) camera.fit();else camera.apply();
+        origin.focus({preventScroll:true});origin.scrollIntoView({block:'nearest'});
+      },'concurrency-return-pair');
+      bar.append(current,comparison);
+      if (primary.access===peer.access) bar.append(el('small','',t('同一张卡片','Same card')));
+      bar.append(back);
+      panel.info.prepend(bar);
+      (item===primary?current:comparison).click();
     }
 
     jump() {
@@ -2718,6 +2762,13 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.diagram=el('div','concurrency-diagram');
       this.viewport=el('div','diagram-detail-viewport',this.diagram);
       this.viewport.setAttribute('aria-label',t('并发关系画布','Concurrency graph'));
+      this.objects.addEventListener('keydown',event=>{
+        if (event.key!=='Escape' || event.isComposing) return;
+        const bar=this.finder?.comparison.graphBar;
+        if (!bar || !(bar.contains(event.target) || this.viewport.contains(event.target))) return;
+        event.preventDefault();event.stopPropagation();
+        bar.querySelector('.concurrency-return-pair').click();
+      });
       this.info=el('section','concurrency-inspector');this.info.setAttribute('aria-label',t('选中项详情','Selection details'));
       this.camera=D.camera(this.viewport,this.diagram,t,()=>({w:this.diagram.offsetWidth,h:this.diagram.offsetHeight}),undefined,()=>{
         const link=this.links?.get(this.pinned);
@@ -3105,9 +3156,13 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return link;
     }
 
-    focus_card(card,remember=true) {
+    card_box(card) {
       const b=this.bounds(card.node);
-      this.camera.center({x:b.left,y:b.top,w:b.width,h:b.height});this.inspect(card.key,remember);
+      return {x:b.left,y:b.top,w:b.width,h:b.height};
+    }
+
+    focus_card(card,remember=true) {
+      this.camera.center(this.card_box(card));this.inspect(card.key,remember);
     }
 
     locate_access(obj,call,remember=true) {

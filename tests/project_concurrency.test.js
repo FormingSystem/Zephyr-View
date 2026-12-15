@@ -1503,6 +1503,59 @@ test('walk filtered comparison sites across pages and keep the exact IRQ, column
     }});
 });
 
+test('preview both compared cards without changing the pin, editor or filtered route',browser_required,async t=>{
+  const model=view([file('src/signal.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); k_sem_give(&done); }',
+    ...Array.from({length:80},(_,i)=>'void read_'+i+'(void) { k_sem_take(&done,K_FOREVER); }'),
+    'IRQ_CONNECT(7,1,read_79,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?en:zh,send:op=>sent.push(op)});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),pair=panel.finder.comparison;
+      q('.concurrency-site').click();pair.toggle.click();
+      pair.choose.click();
+      const field=q('.concurrency-peer-picker input');
+      field.value='IRQ 7';field.dispatchEvent(new Event('input'));q('.concurrency-peer-picker .concurrency-match').click();
+      const locate=()=>pair.right.querySelector('.concurrency-locate-access');
+      const trigger=locate(),pin=panel.pinned,scope=pair.scope,marker=pair.marker,route=pair.other.root.firstElementChild;
+      const {camera,viewport}=panel;
+      Object.assign(camera,{x:-125,y:101,scale:1.35});camera.apply();
+      const centered=card=>{
+        const box=card.node.getBoundingClientRect(),port=viewport.getBoundingClientRect();
+        return Math.abs(box.top+box.height/2-port.top-port.height/2)<2 && camera.scale===1;
+      };
+      const unrelated=q('.concurrency-side:last-child .concurrency-site');
+      unrelated.getBoundingClientRect=()=>{throw Error('unrelated card measured');};
+      trigger.click();
+      const bar=q('.concurrency-graph-sites'),first=bar.firstElementChild;
+      check(centered(marker.card) && document.activeElement===first.nextElementSibling &&
+        first.nextElementSibling.textContent.includes('L82:'),'locate the last comparison at reading size');
+      first.click();
+      check(centered(pair.primary.access.card) && first.getAttribute('aria-pressed')==='true' &&
+        panel.root.scrollWidth<=panel.root.clientWidth+1,'switch to current without measuring the lane');
+      viewport.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Escape'}));
+      check(!bar.isConnected && document.activeElement===trigger && camera.scale===1.35 && camera.x===-125 && camera.y===101 &&
+        !sent.length && scope===pair.scope && pin===panel.pinned && marker===pair.marker &&
+        route===pair.other.root.firstElementChild,'return to the original inspector and camera without rebuilding');
+      trigger.click();q('.concurrency-return-pair').click();
+      check(document.activeElement===trigger && camera.scale===1.35,'return by mouse');
+      q('.concurrency-clear-peer').click();pair.tags.querySelector('[data-kind=give]').click();
+      trigger.click();first.click();
+      check(!q('.concurrency-graph-sites') && camera.scale===1.35,'detached controls are inert');
+      locate().click();
+      check(q('.concurrency-graph-sites small') && pair.primary.access===pair.peer.access &&
+        pair.peer.index!==pair.primary.index,'different occurrences can belong to the same card');
+      pair.toggle.click();
+      check(!q('.concurrency-graph-sites') && !sent.length,'ending comparison releases the preview');
+    }});
+});
+
 test('shared registrations align both access paths and expose the first different call site, not a schedule',browser_required,async t=>{
   const model=view([file('src/signals.c',[
     'K_SEM_DEFINE(done,0,1);',
