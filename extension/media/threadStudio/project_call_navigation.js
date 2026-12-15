@@ -96,7 +96,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         this.sources.reset();
         this.groups.clear();
         this.work.crossing=undefined;
-        this.index=this.pending=this.buttons=this.drawer=undefined;
+        this.index=this.pending=this.pendingList=this.buttons=this.drawer=undefined;
         this.path=[];
         this.root.replaceChildren();
       }
@@ -123,7 +123,7 @@ globalThis.ZephyrCallNavigation=(()=>{
     reset(path) {
       this.path=path;
       this.pins.cancel();
-      this.pending=undefined;
+      this.pending=this.pendingList=undefined;
       this.work.crossing=undefined;
       this.sources.cancel();
       this.expanded=false;
@@ -189,7 +189,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       return this.index?.down(owner.id).some(group=>group.fn===target && group.sites.includes(site));
     }
 
-    enter(target,site,inlinePath=[]) {
+    enter(target,site,inlinePath=[],reading) {
       const path=this.path.slice();
       for (const id of inlinePath) {
         const via=path.at(-1).fn.calls.find(call=>call.id===id);
@@ -201,7 +201,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.leaveSinglePath();
       const repeated=path.findIndex(row=>row.fn===target);
       if (repeated!==-1) return this.go(path.slice(0,repeated+1),path[repeated+1]?.via || site);
-      this.go([...path,{fn:target,via:site}]);
+      this.go([...path,{fn:target,via:site,reading}]);
     }
 
     backTo(index) {
@@ -209,8 +209,18 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (via) {
         // Capture before shortening the trail. If the source cannot be matched
         // yet, ordinary upstream navigation must still work.
-        if (!this.pins.walk && ZephyrCallWalk.start(this.pins,undefined,'left',index+1)) return;
-        this.go(this.path.slice(0,index+1),via);
+        const prefix=this.path.slice(0,index+1);
+        const reading=!this.pins.walk?.pin && this.path[index+1].reading;
+        const walking=!this.pins.walk && ZephyrCallWalk.start(this.pins,undefined,'left',index+1);
+        if (!walking) this.go(prefix,via);
+        // A walk resolves fresh steps. Keep outer reading positions only
+        // while the same caller chain is still selected.
+        else if (prefix.length===this.path.length && prefix.every(({fn,via},i)=>
+          this.path[i].fn===fn && this.path[i].via===via)) this.path=prefix;
+        if (reading) {
+          if (this.pending===via) this.pendingList=reading;
+          else this.sources.resume(via,reading);
+        }
       } else {
         this.plot.readFromEntry();
         this.view.reveal(this.path[index].fn);
@@ -229,12 +239,13 @@ globalThis.ZephyrCallNavigation=(()=>{
     ready() {
       if (this.pins.pending) return this.pins.finish();
       if (!this.view.inline || !this.path.length) return;
-      const site=this.pending;
-      this.pending=undefined;
+      const site=this.pending,reading=this.pendingList;
+      this.pending=this.pendingList=undefined;
       if (this.pins.walk && !this.pins.walk.routes()) return this.pins.walk.end(true);
       if (site) this.locate(site);
       else this.follow(this.plot.data?.nodes.get(this.plot.selected));
       if (this.drawer) this.render();
+      else if (site && reading) this.sources.resume(site,reading);
     }
 
     // For one walk or a selected call in the list, use only the other
@@ -317,12 +328,12 @@ globalThis.ZephyrCallNavigation=(()=>{
           (this.drawer==='down' && !this.listedSite(active));
         if (!reveal.hidden) reveal.textContent=this.t('定位已选调用','Show selected call')+' · '+position(active);
       }
-      const list=item?.closest('.call-direct-list');
+      const list=item?.closest('.call-direct-list .call-results');
       if (!list?.isConnected || list.querySelector(':is(.call-filter,.call-file-scope):focus')) return;
       // Follow the editor inside the drawer without scrolling the flow canvas.
       const area=list.getBoundingClientRect(),box=item.getBoundingClientRect();
       const header=item.closest('.call-group')?.querySelector('.call-site-header');
-      const top=area.top+(header?.offsetHeight || list.querySelector('.call-summary')?.offsetHeight || 0);
+      const top=area.top+(header?.offsetHeight || 0);
       if (box.bottom>area.bottom) list.scrollTop+=box.bottom-area.bottom;
       else if (box.top<top) list.scrollTop-=top-box.top;
     }
@@ -335,6 +346,7 @@ globalThis.ZephyrCallNavigation=(()=>{
     }
 
     toggle(direction) {
+      this.pendingList=undefined;
       this.sources.cancel();
       this.drawer=this.drawer===direction?undefined:direction;
       this.render();
@@ -503,7 +515,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       const open=site=>{
         if (recursive) return this.openSite(site);
         if (callers) return origin(site);
-        this.enter(fn,site);
+        this.sources.enter(fn,site);
       };
       const label=fn?this.action(name,()=>select(open),'call-name'):el('span','call-name',name);
       const description=recursive?this.t('递归调用','Recursive call'):fn?fn.path:this.reason(reason,sites[0]);

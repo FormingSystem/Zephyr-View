@@ -309,7 +309,11 @@
 .call-file {color:var(--diagram-muted);}
 .call-sites {flex-wrap:wrap;margin-inline-start:auto;}
 .pan-call-path .call-site {font-variant-numeric:tabular-nums;}
-.call-direct-list:has(.call-occurrences) {max-height:min(32vh,22rem);}
+/* Scroll only the matches so the active query and scope stay visible. */
+.call-direct-list {display:flex;flex-direction:column;max-height:min(32vh,22rem);}
+.call-direct-list>:not(.call-results) {flex:none;}
+.call-direct-list>.call-results {overflow:auto;min-height:min(4em,100%);overscroll-behavior:contain;}
+.call-direct-list>.call-summary {position:static;}
 .call-site-header {
   display:flex;align-items:center;flex:1 1 100%;gap:.35em;min-width:0;
   position:sticky;top:0;z-index:1;background:var(--diagram-paper);
@@ -328,7 +332,6 @@
 .call-site-controls {display:flex;align-items:center;margin-inline-start:auto;gap:.25em;flex:none;}
 .call-site-count {color:var(--diagram-muted);font-variant-numeric:tabular-nums;}
 .call-site-controls button {border-color:var(--diagram-border);padding:.18em .45em;}
-.call-direct-list:has(.call-site-header)>.call-summary {position:static;}
 @container (max-width:34em) {
   .call-site-header .call-file {display:none;}
   .call-site-header .call-prompt {flex-basis:100%;}

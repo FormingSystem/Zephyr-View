@@ -251,6 +251,33 @@ globalThis.ZephyrCallSources=(()=>{
       return result;
     }
 
+    // A filter belongs to the exact descent, never to another invocation
+    // of the same callee. Store only the reading position, not the list DOM.
+    enter(fn,site) {
+      const item=this.nav.buttons.get(site);
+      const list=item?.closest('.call-direct-list .call-results');
+      const reading=list && this.query.trim() ? {
+        query:this.query,sourceOrder:this.sourceOrder,
+        offset:item.getBoundingClientRect().top-list.getBoundingClientRect().top
+      } : undefined;
+      this.nav.enter(fn,site,[],reading);
+    }
+
+    resume(site,reading) {
+      const {nav}=this;
+      if (nav.drawer || nav.root.hidden || nav.selectedSite!==site || !nav.listedSite(site)) return;
+      this.query=reading.query;
+      this.sourceOrder=reading.sourceOrder;
+      nav.drawer='down';
+      nav.render();
+      const item=nav.buttons.get(site);
+      if (!item) return;
+      const list=item.closest('.call-results');
+      list.scrollTop+=item.getBoundingClientRect().top-list.getBoundingClientRect().top-reading.offset;
+      nav.highlight();
+      item.focus({preventScroll:true});
+    }
+
     // Only sort synchronous source locations. The separate work links are
     // cross-references, and must not turn a submission into a handler call.
     sequence(groups,rows,header) {
@@ -270,7 +297,7 @@ globalThis.ZephyrCallSources=(()=>{
       const makeSite=(site,index)=>{
         const row=el('div','call-ordered-row'),{fn,reason}=bySite.targets.get(site);
         const item=nav.siteButton(site,index,true,activate);
-        const enter=this.action(fn?'→':'?',()=>{if (fn) nav.enter(fn,site);},'call-enter-site');
+        const enter=this.action(fn?'→':'?',()=>{if (fn) this.enter(fn,site);},'call-enter-site');
         enter.disabled=!fn;
         enter.title=fn ? t('进入函数','Enter function')+' · '+nav.view.label(fn) : nav.reason(reason,site);
         enter.setAttribute('aria-label',enter.title+' · '+at(site));

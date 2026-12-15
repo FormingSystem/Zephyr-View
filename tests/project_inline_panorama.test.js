@@ -951,6 +951,9 @@ test('switch between function groups and source order without moving the editor 
     check(selected(65) && q('.call-enter-site:last-child:disabled') && all('.call-site').length<=24,'unresolved external has no entry');
     const list=q('.call-direct-list');
     const box=active().getBoundingClientRect();
+    const filterBox=q('.call-filter').getBoundingClientRect();
+    check(filterBox.top>=q('.call-summary').getBoundingClientRect().bottom-1 && box.top>=filterBox.bottom-1,
+      'scrolling to later calls keeps the filter visible above results');
     check(box.bottom<=list.getBoundingClientRect().bottom+1 && box.top>=q('.call-summary').getBoundingClientRect().bottom-1,
       'cross-page selection stays inside the visible list');
     receive({type:'projectLocation',uri:calls[3].uri,line:calls[3].line,column:calls[3].column});
@@ -979,6 +982,29 @@ test('switch between function groups and source order without moving the editor 
     all('.call-enter-site')[1].click();
     check(messages.findLast(m=>m.op==='controlFlow').id===model.functions.find(fn=>fn.name==='log_state').id,
       'enter the confirmed target without reusing the previous selection');
+    const child=messages.findLast(m=>m.op==='controlFlow');
+    receive({...child,type:'projectControlFlow',graph:graphs[child.id]});
+    const sent=messages.length;
+    q('.call-parent').click();
+    check(q('.call-filter')?.value==='L2' && all('.call-site').length===3 && selected(1) &&
+      document.activeElement===active(),'return to the exact same-line call and filtered source order');
+    check(messages.slice(sent).length===1 && messages.at(-1).id===calls[1].id,
+      'restoring the list does not reopen source twice or reparse the caller');
+    q('.call-down').click();
+    check(q('.call-walk-return'),'closing the restored list reveals the return to the child');
+    q('.call-down').click();
+    check(!q('.call-filter').value,'reopening manually starts with a clean filter');
+    q('.call-order-function').click();
+    filter('emit');
+    const emit=all('.call-site')[3];
+    emit.click();
+    emit.closest('.call-group').querySelector('.call-name').click();
+    const next=messages.findLast(m=>m.op==='controlFlow');
+    receive({...next,type:'projectControlFlow',graph:graphs[next.id]});
+    q('.call-parent').click();
+    check(q('.call-filter')?.value==='emit' && q('.call-order-function[aria-pressed=true]') &&
+      active()?.dataset.site===emit.dataset.site && document.activeElement===active(),
+      'restore the function group and keep focus on the chosen call');
   }));
 
 test('a heavily repeated call pages its locations and follows the editor outside the first batch',browser_required,t=>
