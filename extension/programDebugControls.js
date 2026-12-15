@@ -3,7 +3,28 @@
 // Control only the adapter associated with the design's workspace and suspension token.
 const {isDebugMotion}=require('./threadDebug');
 const stack_page_size = 32;
+const retainedFrames = 8 * stack_page_size;
 const {StudioDebugInspector}=require('./studio_debug_inspector');
+
+// Keep only the preceding thread's stack pages, never its inspection or an
+// old lookup object whose in-flight replies could become current again.
+function swapStoppedStack(record,lookup,next) {
+  const {thread,frames,hasMore,stackError}=lookup.data;
+  if (!record.all || record.resumed.size || lookup.record!==record || lookup.valueVersion!==record.valueVersion ||
+      lookup.loading || stackError || !frames?.length || frames.length>retainedFrames || !record.isStopped(thread.id)) return;
+  const ids=new Set();
+  for (const {id} of frames) {
+    if (!Number.isSafeInteger(id) || ids.has(id)) return;
+    ids.add(id);
+  }
+  const saved=lookup.previousStack;
+  next.previousStack={threadId:thread.id,frames,hasMore};
+  // Some adapters recycle frame handles across threads even at one stop.
+  // Ask the adapter again before allowing a handle to address a scope.
+  if (saved?.threadId!==next.data.thread.id || saved.frames.some(frame=>ids.has(frame.id))) return;
+  Object.assign(next.data,{frames:saved.frames,frame:saved.frames[0],hasMore:saved.hasMore});
+  return true;
+}
 
 // Frame handles and the executing instruction change on every step. Compare
 // frame zero only when its source and every caller's return site are known.
@@ -93,8 +114,14 @@ class ProgramDebugControls {
     const {threads}=lookup.data;
     const thread=threads?.find(item=>item.id===id);
     if (!thread || !record.isStopped(id)) return;
+    if (lookup.data.thread===thread && !lookup.data.stackError) return;
     record.lastThreadId=id;
-    const selected=this.location={token:lookup.token,data:{threads,thread}};
+    const selected=this.location={token:lookup.token,record,valueVersion:record.valueVersion,data:{threads,thread}};
+    if (swapStoppedStack(record,lookup,selected)) {
+      if (this.inspecting) return this.inspect_frame(record,selected,selected.data.frame.id);
+      this.send({...this.state(),...selected.data,restoredStack:true});
+      return;
+    }
     return this.read_stack(record,selected).catch(error=>this.failed(selected,error));
   }
 

@@ -110,10 +110,16 @@ globalThis.ZephyrStudioToolbar = (() => {
       // Frames are append-only within one stopped thread. Discard handles
       // across stops, but keep the current rows while inspecting a caller.
       const frames=state.frames || [];
-      if (frames.length<this.rows.length || state.token!==this.token || state.sessionId!==this.session ||
-          threadId!==this.threadId || this.enabled!==enabled) {
+      const sameStop=state.token===this.token && state.sessionId===this.session && this.enabled===enabled;
+      let restore,focusThread=false;
+      if (!sameStop || frames.length<this.rows.length || threadId!==this.threadId) {
+        // Restore presentation only when the host confirms the same stack pages.
+        const switching=sameStop && threadId!==this.threadId && !this.panel.hidden;
+        if (switching && state.restoredStack && this.previousThread?.id===threadId) restore=this.previousThread;
+        this.previousThread=switching ? {id:this.threadId,query:this.search.value,scroll:this.panel.scrollTop} : undefined;
+        focusThread=switching && this.threadSlot.contains(document.activeElement);
         this.token=state.token;this.session=state.sessionId;this.threadId=threadId;this.enabled=enabled;
-        this.search.value='';
+        this.search.value=restore?.query || '';
         this.list.replaceChildren();this.rows=[];this.filtered=undefined;
         this.threadSlot.replaceChildren();
         this.panel.scrollTop=0;
@@ -126,6 +132,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         control.title=state.thread.name;
         control.disabled=!enabled;
         this.threadSlot.append(control);
+        if (focusThread) control.focus({preventScroll:true});
       }
       for (let i=this.rows.length;i<frames.length;i++) this.addFrame(frames[i],i);
       this.hasMore=state.hasMore;
@@ -133,6 +140,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.more.disabled=!enabled;
       this.status=state.stackError || (state.loadingStack ? t('读取调用栈…','Reading stack…') : '');
       this.filter(false);
+      if (restore) this.panel.scrollTop=restore.scroll;
     }
   }
 

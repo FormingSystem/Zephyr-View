@@ -110,6 +110,62 @@ test('the runtime stack distinguishes recursive frames, selected threads, contin
   h.controls.dispose();
 });
 
+test('switching two halted threads restores loaded stack pages until a write, new stop or invalidation',async t=>{
+  const h=fixture(),a=h.connect('gdb'),requests=[];
+  t.after(()=>h.controls.dispose());
+  a.results.threads=()=>({threads:[{id:4,name:'sensor'},{id:7,name:'worker'}]});
+  a.results.stackTrace=({threadId,startFrame,levels})=>{
+    requests.push([threadId,startFrame]);
+    return {totalFrames:80,stackFrames:Array.from({length:Math.min(levels,80-startFrame)},(_,i)=>({
+      id:threadId*100+startFrame+i,name:'worker',line:startFrame+i+1,source:{path:'worker.c'}}))};
+  };
+  const choose=id=>h.command('thread',h.state().token,id);
+  const more=()=>h.controls.handle({op:'moreFrames',threadId:4,token:h.state().token});
+  const stop=()=>a.event('stopped',{threadId:4,allThreadsStopped:true});
+  stop();await turn();await more();
+  await choose(7);await choose(4);
+  assert.equal(h.state().restoredStack,true);
+  assert.equal(h.state().frames[63].id,463);
+  assert.equal(h.state().hasMore,true);
+  await more();await choose(7);await choose(4);
+  assert.equal(h.state().frames.length,80);
+  assert.equal(h.state().hasMore,false);
+  assert.deepEqual(requests,[[4,0],[4,32],[7,0],[4,64]]);
+  a.tracker.onDidSendMessage({type:'response',command:'setVariable',success:true});
+  await choose(7);assert.equal(h.state().restoredStack,undefined);
+  await choose(4);assert.equal(h.state().frames.length,32);
+  a.event('invalidated',{areas:['stacks']});await turn();await choose(7);
+  a.event('continued',{allThreadsContinued:true});stop();await turn();await choose(7);
+  assert.deepEqual(requests.slice(4),[[7,0],[4,0],[4,0],[7,0],[4,0],[7,0]]);
+});
+
+test('thread switches re-read ambiguous, partial, oversized and pending stacks and ignore stale replies',async t=>{
+  const h=fixture(),a=h.connect('gdb');
+  t.after(()=>h.controls.dispose());
+  a.results.threads=()=>({threads:[{id:4},{id:7},{id:9}]});
+  const choose=id=>h.command('thread',h.state().token,id);
+  const run=async response=>{
+    a.results.stackTrace=response;
+    a.event('stopped',{threadId:4,allThreadsStopped:true});await turn();
+    await choose(7);await choose(4);
+    assert.equal(h.state().restoredStack,undefined);
+  };
+  await run(()=>({stackFrames:[{id:0}]}));
+  await run(({threadId})=>({stackFrames:Array.from({length:257},(_,i)=>({id:threadId*1000+i}))}));
+  a.results.stackTrace=({threadId})=>({stackFrames:[{id:threadId}]});
+  a.event('continued',{threadId:9,allThreadsContinued:false});await turn();
+  await choose(7);await choose(4);
+  assert.equal(h.state().restoredStack,undefined);
+  a.event('stopped',{threadId:4,allThreadsStopped:true});await turn();
+  let resolve;
+  a.results.stackTrace=({threadId})=>threadId===7?new Promise(done=>{resolve=done;}):{stackFrames:[{id:42}]};
+  const pending=choose(7);
+  await choose(4);
+  resolve({stackFrames:[{id:99}]});await pending;
+  assert.equal(h.state().frames[0].id,42);
+  assert.equal(h.state().thread.id,4);
+});
+
 test('inspect a caller once and ignore an old selection when another thread reuses the same handle',async t=>{
   const h=inspecting(t);
   h.results.threads=()=>({threads:[{id:4,name:'sensor'},{id:7,name:'idle'}]});
@@ -179,6 +235,40 @@ test('filter loaded frames, inspect an exact recursion depth and return to its r
       q('.studio-inspect-frame').click();
       bar.update({active:true,sessionId:'A',token:'s2',paused:false});bar.update({...next,token:'s3',inspection});
       check(!back.checkVisibility() && !stack.querySelector('li'),'no stale return after resume');
+    }}));
+
+test('only a confirmed stack return restores that thread’s search, scroll and selector focus',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const root=document.getElementById('commands'),actions=[];
+      const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,action)=>actions.push(action));
+      const threads=[{id:4,name:'worker'},{id:7,name:'idle'}];
+      const show=(index,count,restoredStack=false,token='s1')=>bar.update({active:true,paused:true,sessionId:'gdb',token,
+        threads,thread:threads[index],restoredStack,frames:Array.from({length:count},(_,i)=>({
+          id:index*100+i,name:i%2?'relay':'receive',path:'src/io.c',line:i+1}))});
+      bar.trust(true);show(0,64);
+      root.querySelector('[data-debug-panel=stack]').click();
+      const stack=root.querySelector('.studio-stack'),input=stack.querySelector('input');
+      const type=value=>{input.value=value;input.dispatchEvent(new Event('input'));};
+      const check=(ok,why)=>{if(!ok)throw Error(why);};
+      const choose=index=>{
+        const picker=stack.querySelector('select');
+        picker.focus();picker.value=String(threads[index].id);picker.dispatchEvent(new Event('change'));
+        check(actions.at(-1).op==='thread' && actions.at(-1).id===threads[index].id,'select thread');
+      };
+      type('relay');stack.scrollTop=180;
+      choose(1);show(1,0);show(1,32);
+      check(!input.value && !stack.scrollTop,'a fresh stack starts with no filter');
+      type('#10');choose(0);show(0,64,true);
+      check(input.value==='relay' && stack.scrollTop===180 && stack.querySelectorAll('li:not([hidden])').length===32,
+        'filtered pages and scroll restored');
+      check(document.activeElement===stack.querySelector('select'),'thread selector retains keyboard focus');
+      choose(1);show(1,32,true);
+      check(input.value==='#10' && stack.querySelectorAll('li:not([hidden])').length===1,'other filter restored independently');
+      choose(0);show(0,32);
+      check(!input.value && !stack.scrollTop,'a new read discards the old filter');
+      show(1,32,true,'s2');
+      check(!input.value && actions.length===4,'no old filter or request at another stop');
     }}));
 
 test('the stack toolbar reveals the inspected frame in context without replacing the filtered entry point',
