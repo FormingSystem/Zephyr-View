@@ -83,6 +83,7 @@ class ManualIndex {
   constructor() {
     this.rows = [];
     this.cache = new Map();
+    this.pages = new Map();
     this.contents = {all:[], api:[], doc:[], guide:[]};
     this.sources = new Map();
     this.symbols = new Set();
@@ -97,6 +98,7 @@ class ManualIndex {
     this.files++;
     this.bytes += bytes;
     this.cache.clear();
+    this.pages.clear();
     const emit = ({title, line, body}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
       if (kind === 'api') this.symbols.add(title);
@@ -126,6 +128,7 @@ class ManualIndex {
     update.add(source.kind,file,await fs.readFile(resolved,'utf8'));
     if (update.partial || this.rows.length-source.count+update.rows.length > rowLimit) return false;
     this.cache.clear();
+    this.pages.clear();
     if (source.kind === 'api') {
       // A symbol may occur in more than one conditional declaration.
       this.symbols.clear();
@@ -158,7 +161,8 @@ class ManualIndex {
 
   rank(query) {
     if (!query) return this.contents;
-    if (this.cache.has(query)) return this.cache.get(query);
+    const cached = this.cache.get(query);
+    if (cached) return cached.hits;
     const terms = query.split(' ').filter(Boolean).slice(0, 12);
     const translated = terms.map(term=>aliases.get(term) || term);
     const hits = {all:[], api:[], doc:[], guide:[]};
@@ -167,7 +171,16 @@ class ManualIndex {
     // Prefer an explanatory cross-reference in a Zephyr chapter to a
     // mention in a code sample. Sphinx roles are part of the RST source.
     const roles = ['func','macro','type','struct','enum'].map(role=>':c:'+role+':\x60'+english+'\x60');
-    for (const [id, row] of this.rows.entries()) {
+    // Reuse the narrowest safe prefix, in file order, never in the old
+    // ranking order. Completing a Chinese alias can change the entire word.
+    let candidates = this.contents.all;
+    for (const [prefix,entry] of this.cache) {
+      if (entry.ids.length < candidates.length && query.startsWith(prefix) &&
+          entry.translated.every((word,i)=>translated[i]?.startsWith(word))) candidates = entry.ids;
+    }
+    const ids = [];
+    for (const id of candidates) {
+      const row = this.rows[id];
       const words = row.kind === 'guide' ? terms : translated;
       if (!words.every(word => row.search.includes(word) || row.name.includes(word))) continue;
       const phrase = row.kind === 'guide' ? original : english;
@@ -177,6 +190,7 @@ class ManualIndex {
         row.kind === 'doc' && roles.some(role=>row.search.includes(role)) ? 1 :
         row.name === phrase ? 2 : row.name.startsWith(phrase) ? 3 : row.name.includes(phrase) ? 4 :
         words.every(word => row.name.includes(word)) ? 5 : row.search.includes(phrase) ? 6 : 7;
+      ids.push(id);
       buckets[score].push(id);
     }
     for (const bucket of buckets) for (const id of bucket) {
@@ -184,16 +198,26 @@ class ManualIndex {
       hits[this.rows[id].kind].push(id);
     }
     if (this.cache.size >= 24) this.cache.delete(this.cache.keys().next().value);
-    this.cache.set(query, hits);
+    this.cache.set(query, {hits,translated,ids:Uint32Array.from(ids)});
     return hits;
   }
 
   search({query = '', kind = 'all', page = 0} = {}) {
     const term = normalize(query.slice(0, 120));
     const hits = this.rank(term);
-    const ids = Object.hasOwn(hits, kind) ? hits[kind] : hits.all;
-    const counts = Object.fromEntries(Object.entries(hits).map(([key,list]) => [key,list.length]));
+    const scope = Object.hasOwn(hits, kind) ? kind : 'all';
+    const ids = hits[scope];
     const start = Math.max(0, Math.min(Math.ceil(ids.length / 20) - 1, Math.trunc(page) || 0)) * 20;
+    // Only retain small pages of excerpts in this checkout's worker. The
+    // envelope (sequence, loading and session) is always fresh on delivery.
+    const key = JSON.stringify([term,scope,start]);
+    const cached = this.pages.get(key);
+    if (cached) {
+      this.pages.delete(key);
+      this.pages.set(key,cached);
+      return cached.partial===this.partial ? cached : {...cached,partial:this.partial};
+    }
+    const counts = Object.fromEntries(Object.entries(hits).map(([key,list]) => [key,list.length]));
     const terms = term.split(' ').slice(0,12);
     const translated = terms.map(word => aliases.get(word) || word);
     const items = ids.slice(start, start+20).map(id => {
@@ -217,7 +241,10 @@ class ManualIndex {
       return {id, kind, file, title:title.slice(0,180), line:location, match,
         snippet:excerpt(body,found),preview,references:[...references]};
     });
-    return {counts, items, start, files:this.files, partial:this.partial};
+    const result = {counts, items, start, files:this.files, partial:this.partial};
+    if (this.pages.size >= 24) this.pages.delete(this.pages.keys().next().value);
+    this.pages.set(key,result);
+    return result;
   }
 }
 

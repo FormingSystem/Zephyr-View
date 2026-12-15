@@ -80,6 +80,35 @@ test('cached pages share one ranking and adding a new document invalidates it', 
   assert.ok(index.cache.size<=24);
 });
 
+test('extending a query keeps source order and honors aliases without revisiting unrelated rows',()=>{
+  const index=new ManualIndex();
+  index.add('doc','first.rst','Other\n=====\nUse k_mutex_lock');
+  index.add('doc','later.rst','k_mutex\n=======\nUse k_mutex_lock');
+  index.add('doc','last.rst','Mutexes\n=======\nMutex management');
+  index.add('guide','zh.md','# 互斥锁');
+  const prefix=index.search({query:'k_mutex'});
+  assert.equal(prefix.items[0].file,'later.rst');
+  let reads=0;
+  const unrelated=index.rows[2];
+  Object.defineProperty(index.rows,2,{get(){reads++;return unrelated;}});
+  const page=index.search({query:'k_mutex_l'});
+  assert.equal(reads,0);
+  assert.deepEqual(page.items.map(item=>item.file),['first.rst','later.rst']);
+  assert.equal(index.search({query:'K_MUTEX_L()'}),page);
+  index.partial=true;
+  assert.ok(index.search({query:'k_mutex_l'}).partial,'late indexing warnings survive a page hit');
+  assert.equal(index.search({query:'互斥'}).counts.doc,0);
+  assert.equal(index.search({query:'互斥锁'}).counts.doc,3,'translated term no longer extends the old literal');
+  assert.equal(index.search({query:'互斥锁'}).counts.guide,1);
+  assert.equal(index.search({query:'互斥锁定'}).counts.doc,0);
+  assert.equal(index.search({query:'k_mutex lock'}).counts.doc,2);
+  for (let i=0;i<40;i++) index.search({query:'new '+i});
+  assert.ok(index.pages.size<=24);
+  index.add('doc','extra.rst','Extra\n=====\nk_mutex_lock');
+  assert.equal(index.pages.size,0);
+  assert.equal(index.search({query:'k_mutex_l'}).counts.doc,3);
+});
+
 test('a saved chapter reuses untouched rows, including when sections move and IDs shift',async t=>{
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'zv-manual-save-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
