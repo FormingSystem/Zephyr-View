@@ -409,7 +409,8 @@ globalThis.ZephyrCallNavigation=(()=>{
           item.append(el('span','call-position',position(site)),el('span','call-expression',expression));
           if (guards.length) {
             const label=el('span','call-condition',guards.at(-1));
-            label.dataset.branch=site.guards.at(-1).branch;
+            const color=this.plot.data?.callRoutes?.get(site);
+            if (color!==undefined) label.dataset.flowRoute=color;
             item.append(label);
           }
         }

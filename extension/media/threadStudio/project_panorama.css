@@ -305,10 +305,8 @@
 .call-occurrences .call-expression {color:var(--diagram-text);}
 .call-occurrences .call-condition {
   max-width:100%;justify-self:start;color:var(--diagram-muted);font-size:.94em;
-  border-inline-start:2px solid var(--diagram-border);padding-inline-start:.5em;
+  border-inline-start:2px solid var(--flow-route-color,var(--diagram-border));padding-inline-start:.5em;
 }
-.call-condition[data-branch=true] {border-color:var(--diagram-io);}
-.call-condition[data-branch=false] {border-color:var(--diagram-irq);}
 .call-occurrences .call-site[aria-pressed=true] {box-shadow:inset 3px 0 var(--diagram-accent);}
 .call-occurrences .call-site[aria-pressed=true] :is(.call-expression,.call-condition) {
   white-space:normal;overflow-wrap:anywhere;

@@ -292,6 +292,13 @@ test('call path groups repeated calls and follows the exact occurrence, even on 
     filter('');
     check(messages.length===unchanged && before===transform(),'filtering never moves the chart or source');
     framePanorama(page);
+    for (const [index,arm] of [[2,'yes'],[3,'no']]) {
+      const label=sites()[index].querySelector('.call-condition');
+      const edge=flow.querySelector('.diagram-edge[data-arm='+arm+']');
+      check(edge && label.dataset.flowRoute===edge.dataset.flowRoute &&
+        getComputedStyle(label).borderInlineStartColor===getComputedStyle(edge.querySelector('.diagram-ink')).stroke,
+        'call site shares the actual '+arm+' route color');
+    }
     sites()[1].click();
     const selected=flow.querySelector('.flow-step[aria-pressed=true]');
     check(selected?.textContent.includes('"b"') && flow.querySelectorAll('.flow-step[aria-pressed=true]').length===1,

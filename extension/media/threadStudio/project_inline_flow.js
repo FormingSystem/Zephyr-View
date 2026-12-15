@@ -75,7 +75,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
 
   function compose({root,graphs,functions,expanded=new Set(),collapsedBlocks=new Set(),calls,projectGraph}) {
     const nodes=new Map(),groups=new Map(),edges=[],requests=new Set(),projected=new Map();
-    const data={nodes,groups,edges,handoffs:()=>[]};
+    const data={nodes,groups,edges,callRoutes:new Map(),handoffs:()=>[]};
 
     function add(node) {
       const {uri}=node.file;
@@ -139,6 +139,12 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
       for (const source of ordered) {
         const trail=source.inlineScopes || [],row={...source.row,id:fn.id,step:source.key,inlinePath:path};
         const compileState=inside(callerState,source.compileState);
+        // The call drawer describes the root only. Keep its colors when a
+        // branch is folded, even if the same callee also occurs inline.
+        if (!path.length && row.sites?.length) {
+          const color=routes.nodes.get(source.key);
+          for (const site of row.sites) data.callRoutes.set(site,color);
+        }
         const hidden=trail.findIndex(s=>collapsedBlocks.has(blockKey(path,s.owner)));
         if (hidden>=0) {
           const {owner,arm}=trail[hidden],key=foldKey(path,owner,arm);
