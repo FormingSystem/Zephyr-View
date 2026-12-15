@@ -1366,9 +1366,14 @@
       source.append(browseFile);
     }
     if (item.kind==='api' && !current.loading && item.title.length<=input.maxLength) {
-      const find=button(t('查示例','Find examples'),()=>lookup(item,'example',item.title));
+      const count=item.exampleCount;
+      const label=count===0 ? t('未收录示例','No indexed examples') :
+        t('查示例','Find examples')+(count===undefined ? '' : ' · '+count);
+      const find=button(label,()=>lookup(item,'example',item.title));
       find.className='find-examples';
-      find.title=t('查看完整代码示例','Browse complete examples')+' · '+item.title;
+      find.disabled=count===0;
+      find.title=(count===0 ? t('当前索引没有匹配的完整代码块','No matching complete code block in this index') :
+        t('查看完整代码示例','Browse complete examples'))+' · '+item.title;
       source.append(find);
       if (item.backlinks) {
         const related=button(t('引用此 API','Referenced by')+' · '+item.backlinks,()=>lookup(item,'backlink',item.title));

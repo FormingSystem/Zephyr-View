@@ -413,6 +413,7 @@ class ManualIndex {
     this.blocks = new WeakMap();
     this.signatureHits=new WeakMap();
     this.annotationHits=new WeakMap();
+    this.exampleRankings=new WeakMap();
     this.contents = {all:[], api:[], doc:[], guide:[]};
     this.sources = new Map();
     this.symbols = new Set();
@@ -480,7 +481,8 @@ class ManualIndex {
     this.fileHits.clear();
     this.contexts.clear();
     this.annotationHits.delete(this.contents);
-    this.lastExamples=this.active=this.resultFilter=undefined;
+    this.exampleRankings.delete(this.contents);
+    this.active=this.resultFilter=undefined;
     this.declarations=undefined;
   }
 
@@ -679,7 +681,8 @@ class ManualIndex {
   }
 
   exampleHits(hits,terms,translated,exact) {
-    if (this.lastExamples?.hits===hits) return this.lastExamples.ids;
+    const cached=this.exampleRankings.get(hits);
+    if (cached) return cached;
     const ids=[];
     const pattern=exact && matchPattern(terms[0],true);
     for (const id of hits.all) {
@@ -694,7 +697,7 @@ class ManualIndex {
         ids.push(id+':'+i);
       }
     }
-    this.lastExamples={hits,ids};
+    this.exampleRankings.set(hits,ids);
     return ids;
   }
 
@@ -733,7 +736,11 @@ class ManualIndex {
       : reuseReading(this.fileHits,JSON.stringify([within,group,term]),()=>
           this.inFile(within,this.sources.get(within)?.kind==='guide' ? terms : translated,group));
     const setting=settingPattern(term);
-    const exactExample=examples && /^\w+$/.test(term) && (!!setting || hits.api.some(id=>this.rows[id].name===term));
+    // Only a complete identifier earns a count in other tabs. Broad text
+    // searches still wait until the user explicitly asks for code blocks.
+    const exactExample=within===undefined && /^\w+$/.test(term) &&
+      (!!setting || hits.api.some(id=>this.rows[id].name===term));
+    const samples=(examples || exactExample) ? this.exampleHits(hits,terms,translated,exactExample) : undefined;
     const code=within===undefined && /^-?e[a-z][a-z0-9_]+$/.test(terms[0] || '')
       ? '-'+terms[0].replace(/^-/,'').toUpperCase() : undefined;
     const returned=code ? hits.api.filter(id=>this.rows[id].errors?.has(code)) : [];
@@ -758,7 +765,7 @@ class ManualIndex {
       tags.backlinks.set(symbol,hits.api.filter(id=>this.rows[id].links?.has(symbol)));
     const linked=tags?.backlinks.get(symbol) || [];
     const ranked = references ? linked : interrupts || dependency ? tags[scope] : byType ? typed : errors ? returned :
-      examples ? this.exampleHits(hits,terms,translated,exactExample) : hits[scope];
+      examples ? samples : hits[scope];
     // Keep the original positions in the worker. Only the current page needs
     // them to reveal the same item when the reader clears the filter.
     const restricted = subset && this.resultIndices(ranked,subset);
@@ -766,7 +773,7 @@ class ManualIndex {
     const ids = restricted?.hits ?? ranked;
     const start = Math.max(0, Math.min(Math.ceil(ids.length / 20) - 1, pageNumber)) * 20;
     const counts = Object.fromEntries(Object.entries(hits).map(([key,list]) => [key,list.length]));
-    if (examples) counts.example=ids.length;
+    if (samples) counts.example=samples.length;
     if (byType || typed.length) counts.type=typed.length;
     if (interrupts || tags?.isr.length) counts.isr=tags.isr.length;
     if (dependency || (option && tags?.dependency.length)) counts.dependency=tags.dependency.length;
@@ -817,6 +824,10 @@ class ManualIndex {
       while (re.test(body)) total++;
       return this.preview(id,match,first.index,{at:0,total,exact});
     });
+    if (exactExample && !examples) {
+      for (const item of items)
+        if (item.kind==='api' && item.title.toLowerCase()===term) item.exampleCount=samples.length;
+    }
     const groupTitle=group && this.sources.get(within)?.groups?.get(group)?.title;
     const result = {counts, items, start, files:this.files, partial:this.partial,...(groupTitle && {groupTitle})};
     if (restricted) {

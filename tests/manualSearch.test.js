@@ -20,7 +20,7 @@ test('guide search keeps code fences, native line numbers and stable API ranking
     '/** @brief Define a mutex. */','#define K_MUTEX_DEFINE(name) {}',
     '/** @brief no declaration. */','k_mutex_lock(&m, 0);'].join('\r\n'));
   const result = index.search({query:'K_MUTEX_LOCK()'});
-  assert.deepEqual(result.counts,{all:3,api:1,guide:1,doc:1});
+  assert.deepEqual(result.counts,{all:3,api:1,guide:1,doc:1,example:1});
   assert.equal(result.items[0].title,'k_mutex_lock');
   assert.equal(result.items[0].line,2);
   const doc = result.items.find(row=>row.kind==='doc');
@@ -286,6 +286,38 @@ test('example searches return complete blocks with original line and column, not
   assert.equal(index.search({kind:'example',query:'lock(b) if'}).counts.example,1);
   assert.equal(index.search({kind:'example',query:'if lock(c)'}).counts.example,0,'terms must share a block');
   assert.equal(index.search(query),result);
+});
+
+test('exact searches share code block counts with other tabs, page filters and revisits',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-examples-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const index=new ManualIndex();
+  index.add('api','driver.h','/** Open */ int bus_open(void);\n/** Close */ int bus_close(void);');
+  index.add('doc','a.md','# Open\n~~~c\nbus_open(); bus_open(); CONFIG_BUS;\n~~~');
+  index.add('doc','b.md','# Another\n~~~c\nbus_open(); bus_close_later(); CONFIG_BUS_LOG;\n~~~');
+  let visits=0;
+  const read=index.examplesFor.bind(index);
+  index.examplesFor=row=>{visits++;return read(row);};
+  const api={kind:'api',query:'bus_open()'};
+  assert.equal(index.search({...api,query:'bus_'}).counts.example,undefined);
+  assert.equal(visits,0);
+  const first=index.search(api);
+  assert.equal(first.counts.example,2);
+  assert.equal(first.items[0].exampleCount,2);
+  assert.equal(index.search({...api,within:'driver.h'}).counts.example,undefined);
+  assert.equal(index.search({query:'CONFIG_BUS',kind:'api'}).counts.example,1);
+  assert.equal(index.search({...api,query:'bus_close'}).items[0].exampleCount,0);
+  const previous=visits;
+  const examples={query:'BUS_OPEN',kind:'example'};
+  const subset=index.search({...examples,subset:'b.md'});
+  assert.equal(subset.counts.example,1);
+  assert.equal(subset.originalCount,2);
+  assert.equal(index.search(examples).counts.example,2);
+  assert.equal(visits,previous,'reuse the ranked blocks after other searches');
+  await fs.writeFile(path.join(root,'a.md'),'# Changed\n~~~c\nother();\n~~~');
+  assert.ok(await index.updateFile(root,'a.md'));
+  assert.equal(index.search(api).items[0].exampleCount,1);
+  assert.equal(index.search(examples).items[0].file,'b.md');
 });
 
 test('example pages reuse unchanged chapter ranges after row shifts and replace edited code',async t=>{
@@ -1860,7 +1892,10 @@ function exercise(markdown) {
     send(peers);
     check(current()==='k_mutex_init','restore peer selection');
     key(input,'Escape');
-    send({...data,items:[grouped],sequence:36});
+    send({...data,items:[{...grouped,exampleCount:0}],sequence:36});
+    check(document.querySelector('.find-examples').disabled,'avoid opening an empty example search');
+    send({...data,items:[{...grouped,exampleCount:1}],sequence:36});
+    check(document.querySelector('.find-examples').textContent==='查示例 · 1','show matching blocks on API');
     document.querySelector('.find-examples').click();
     check(messages.at(-1).kind==='example' && !messages.at(-1).within,'example lookup by symbol');
     const examplePage={...chapter,kind:'example',sequence:34,counts:{...chapter.counts,example:1},
