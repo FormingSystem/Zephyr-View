@@ -89,6 +89,8 @@ To find two names in the same code block, search for `k_mutex_lock` and choose *
 
 To combine filters, click **+** next to each name. The count shows how many blocks match all the filters. Choose **Show only … results** to apply them. You can combine file and API names in the search box, as in `zms @K_FOREVER @k_mutex_unlock`. Type part of the last name and choose a suggestion to complete it.
 
+After applying a filter, choose **Edit filter** to preview another combination. With several terms, choose **×** on one term to remove just that term. Use the button at the bottom to apply the change or press `Esc` to cancel. If the example still matches, you keep your reading position. The list shows the first matching line in each code block.
+
 When you narrow the list, a result that still matches stays open at the same occurrence, including its section context and any open API declaration in the example. If the filter excludes it, the first matching result opens.
 
 In the first `k_mutex_lock` example, choose **API · 2** above the code. Use the dropdown to compare the declarations of `k_mutex_lock` and `K_FOREVER`. The count covers distinct identifiers matching indexed API or macro names with the same case, including mentions in comments. For multiple declarations of a name, choose **1 / 2 ›** to cycle through them. Select the header and line number to read that declaration’s documentation, then choose **Back** to return to the example.
