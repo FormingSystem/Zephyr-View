@@ -44,6 +44,11 @@ function build_issue_row(key, state) {
   const configure = build_needs_configure(key);
   const available = (!configure || !build_prerequisites(state, 'configure').length) && (state.trusted || ['folder', 'trust'].includes(key));
   let remedy = available ? b(tr(action_cn, action_en), 'build-fix:'+key, 'plain', '', state.busy) : '';
+  if (available && key === 'compilerDirectory' && state.compilerChoices?.changedCompilers?.length) {
+    for (const name of state.compilerChoices.changedCompilers) {
+      remedy += b(tr('核对 ','Review ')+name,'build-fix:definition-'+name,'plain','',state.busy);
+    }
+  }
   if (available && key === 'ninja') {
     const tool = state.buildVariables?.rows?.find(row => row.name === 'CMAKE_MAKE_PROGRAM');
     if (tool?.planned?.source === '-D') remedy=b(tr('编辑 CMAKE_MAKE_PROGRAM', 'Edit CMAKE_MAKE_PROGRAM'), 'build-fix:arguments', 'plain', '', state.busy);
@@ -56,7 +61,21 @@ function build_issue_row(key, state) {
   return '<li>'+esc(message)+remedy+(missing ? '<ul>'+missing+'</ul>' : '')+'</li>';
 }
 
+// Use the live draft. The last -D wins, including typed cache definitions.
+function reveal_definition(root, name) {
+  const field = reveal_build_control(root.querySelector('#build-arguments'));
+  if (!field) return;
+  let start, end;
+  for (const entry of field.value.matchAll(/^[ \t]*(?:-D)?([a-zA-Z_][\w.+-]*)(?::\w+)?[ \t]*=(.*)$/gm)) {
+    if (entry[1] !== name) continue;
+    end = entry.index + entry[0].length;
+    start = end - entry[2].length;
+  }
+  if (start !== undefined) field.setSelectionRange(start, end);
+}
+
 function build_recovery(key, root) {
+  if (key.startsWith('definition-')) return reveal_definition(root, key.slice('definition-'.length));
   if (key==='systemSource') return send('environment','ZEPHYR_BASE');
   if (key.startsWith('files-')) {
     const row = root.querySelector('[data-file-group="'+key.slice(6)+'"]');

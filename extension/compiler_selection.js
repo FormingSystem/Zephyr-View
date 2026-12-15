@@ -3,7 +3,7 @@
 const path = require('node:path');
 const vscode = require('vscode');
 const {toolchainDirectory}=require('./environmentValues');
-const {parseDefinition} = require('./buildVariables');
+const {compilerLanguages, toolPaths, sameToolPath, displayedValue, parseDefinition} = require('./buildVariables');
 const {hasCurrentBuild} = require('./target');
 const {boardCatalogBase} = require('./boardCatalog');
 const {registered_sdk} = require('./sdkRegistry');
@@ -18,8 +18,7 @@ const same_file = (left,right) => Boolean(left && right && !path.relative(left,r
 const cmake_prefix = value => process.platform==='win32' && typeof value==='string' ? value.replaceAll('\\','/') : value;
 const key = (s,target) => 'compiler.v1:'+JSON.stringify([s.folder.uri.toString(),path.normalize(target.app),target.board]);
 const scope = s => JSON.stringify([key(s,s.setup),s.build.fsPath]);
-const compiler_inputs = new Set([variant_key,prefix_key,family_key,compiler_key,
-  'CMAKE_CXX_COMPILER','CMAKE_ASM_COMPILER','CMAKE_TOOLCHAIN_FILE']);
+const compiler_inputs = new Set([variant_key,prefix_key,family_key,...Object.keys(compilerLanguages),'CMAKE_TOOLCHAIN_FILE']);
 
 function compiler_definitions(args) {
   return new Map(args.map(parseDefinition).filter(Boolean).map(entry=>[entry.name,entry.value]));
@@ -95,6 +94,31 @@ function matches_selection(cache, choice, environment={}) {
   return same_file(actual,choice.path);
 }
 
+// Group only equivalent executable paths recorded by this image. A shared
+// basename or an SDK recommendation is not evidence of a shared driver.
+function recorded_compilers(cache) {
+  const groups=[];
+  for (const [name,language] of Object.entries(compilerLanguages)) {
+    const file=cache.get(name);
+    if (!file || /(^|-)NOTFOUND$/.test(file) || displayedValue(name,file).hidden) continue;
+    let group=groups.find(item=>sameToolPath(item.file,file));
+    if (!group) {
+      group={file,languages:[]};
+      groups.push(group);
+    }
+    group.languages.push(language);
+  }
+  return groups;
+}
+
+function changed_compilers(cache,defs) {
+  return Object.keys(compilerLanguages).filter(name=>{
+    const requested=defs.get(name), recorded=cache.get(name);
+    return requested && path.isAbsolute(requested) && recorded && path.isAbsolute(recorded) &&
+      !sameToolPath(requested,recorded);
+  });
+}
+
 /** Add official CMake inputs to both build modes. A previously generated compiler cannot be changed in-place. */
 function compiler_request(context,s,target,args) {
   const record=context.workspaceState.get(key(s,target));
@@ -103,18 +127,17 @@ function compiler_request(context,s,target,args) {
   const choice=effective_choice(record,replaced,s,defs);
   const explicit=replaced[0]?.slice(2);
   const cache=s.target.cache;
-  const cached=target.cacheStatus==='current' && s.target.generated && cache.get(compiler_key);
+  const generated=target.cacheStatus==='current' && s.target.generated;
+  const cached=generated && cache.get(compiler_key);
   if (!choice && (!record?.reset_build || explicit)) {
     const variant=defs.get(variant_key) || s.saved?.[variant_key] || s.environment?.[variant_key];
     const prefix=defs.get(prefix_key) || s.saved?.[prefix_key] || s.environment?.[prefix_key];
-    const cc=defs.get(compiler_key);
     const toolchain=defs.get('CMAKE_TOOLCHAIN_FILE');
     const changed=(variant && !variant_matches(cache,variant)) ||
       (defs.has(family_key) && cache.get(family_key)!==defs.get(family_key)) ||
-      (toolchain && cache.get('CMAKE_TOOLCHAIN_FILE')!==toolchain) ||
-      (cc && path.isAbsolute(cc) && !same_file(cc,cached)) ||
+      (toolchain && !sameToolPath(cache.get('CMAKE_TOOLCHAIN_FILE'),toolchain)) ||
       (variant==='cross-compile' && prefix && path.isAbsolute(prefix) && !same_file(prefix,cross_prefix(cached || '')));
-    return {args,explicit,conflict:Boolean(cached && changed)};
+    return {args,explicit,conflict:Boolean((cached && changed) || (generated && changed_compilers(cache,defs).length))};
   }
   if (record.reset_build) {
     const conflict=cached && same_file(s.build.fsPath,record.reset_build) && matches_selection(s.target.cache,record.previous,s.environment);
@@ -135,6 +158,7 @@ function definition_matches(cache,entry,types) {
   if(entry.name===prefix_key && path.isAbsolute(entry.value))return same_file(cache.get(prefix_key),entry.value);
   const cached=cache.get(entry.name);
   if (cached===entry.value) return true;
+  if (toolPaths.has(entry.name)) return sameToolPath(cached,entry.value);
   if (cached===undefined || (entry.type ?? types?.get(entry.name))!=='BOOL') return false;
   // CMake may write TRUE to a BOOL entry passed as ON. String and path entries retain literal spelling.
   const truthy=/^(1|ON|YES|TRUE|Y)$/i, falsy=/^(0|OFF|NO|FALSE|N|IGNORE|NOTFOUND|)$/i;
@@ -212,12 +236,17 @@ async function compiler_choices(context,s) {
   const resetting=record?.reset_build && same_file(record.reset_build,s.build.fsPath);
   const variant=saved?.variant || defs.get(variant_key) || default_variant(s,resetting?undefined:cache);
   const result={scope:scope(s),target,mode:mode(variant),variant,requested,requestedDefinitions,overridden:Boolean(saved),options:[]};
-  const recorded=s.setup.cacheStatus==='current' && s.target.cache.get(compiler_key);
-  if(recorded && !/(^|-)NOTFOUND$/.test(recorded)) {
-    if(cache)result.configured=recorded;
-    else result.incompleteCompiler=recorded;
-  }
   if(!vscode.workspace.isTrusted)return {...result,reason:'trust'};
+  if(s.setup.cacheStatus==='current') {
+    result.drivers=recorded_compilers(s.target.cache);
+    result.incomplete=!cache;
+    const recorded=result.drivers.find(item=>item.languages.includes('C'))?.file;
+    if (recorded) {
+      if(cache)result.configured=recorded;
+      else result.incompleteCompiler=recorded;
+    }
+    if (!saved && s.target.generated) result.changedCompilers=changed_compilers(s.target.cache,defs);
+  }
   if(!s.setup.board)return {...result,reason:'selectBoard'};
   result.directoryKey=toolchainDirectory(variant);
   const base=await boardCatalogBase(s,env);

@@ -309,3 +309,27 @@ test('vendor directories compare the planned input with the current target only'
     assert.equal(hidden.matches,undefined);
   }
 });
+
+test('language changes respect the selected image and equivalent tool paths keep incremental builds ready',async()=>{
+  const driver=path.join(app,'toolchain','driver');
+  const same=app+'/toolchain/bin/../driver';
+  const other=path.join(app,'another','driver');
+  const records=['C','CXX','ASM'].map(lang=>'CMAKE_'+lang+'_COMPILER:FILEPATH='+driver);
+  const options={cache:[cache,...records,'IAR_TOOLCHAIN_PATH:PATH='+app].join('\n'),generated:true};
+  for (const method of ['CMake','west']) {
+    const run=(args,changes)=>inspect({...options,method,args,...changes});
+    const current=await run('CMAKE_CXX_COMPILER:FILEPATH='+same+'\nIAR_TOOLCHAIN_PATH:PATH='+app+'/./');
+    assert.equal(current.rows.CMAKE_ASM_COMPILER.configured.value,driver);
+    assert.equal(current.canBuild,true,JSON.stringify(current.readiness));
+    for (const language of ['C','CXX','ASM']) {
+      const arg='CMAKE_'+language+'_COMPILER:FILEPATH='+other;
+      const changed=await run(arg);
+      assert.ok(changed.readiness.configure.includes('compilerDirectory'));
+      assert.equal(changed.canBuild,false);
+      assert.ok(!(await run(arg,{generated:false})).readiness.configure.includes('compilerDirectory'));
+      assert.ok(!(await run(arg,{board:'other'})).readiness.configure.includes('compilerDirectory'));
+    }
+    const relative=await run('CMAKE_CXX_COMPILER=clang++');
+    assert.ok(!relative.readiness.configure.includes('compilerDirectory'));
+  }
+});

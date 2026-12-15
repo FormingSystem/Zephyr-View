@@ -94,7 +94,7 @@ function compiler_directory(state, model, disabled) {
     matches ? tr('目录与上次配置一致','Directory matches the last configuration') : '';
   const hint = toolchain_directory_hint(field || {name:key});
   const action = (label, id) => b(label, id, 'plain', '', disabled);
-  const actions = explicit ? action(tr('编辑参数','Edit definitions'), 'build-fix:arguments') :
+  const actions = explicit ? action(tr('编辑参数','Edit definitions'), 'build-fix:definition-'+key) :
     action(tr('配置工作区目录…','Configure workspace directory…'), 'setup:edit:'+key)+
     action(tr('输入路径…','Enter path…'), 'setup:path:'+key)+
     (state.overrides?.includes(key) ? action(tr('恢复继承','Inherit'), 'setup:inherit:'+key) : '');
@@ -173,14 +173,19 @@ class compiler_selection {
     const candidate = !(auto && model.requested) && model.options.find(option => option.id === (auto ? model.recommendedId : id));
     const cacheSource = 'CMakeCache.txt · CMAKE_C_COMPILER';
     const confirmed = tr('CMake 已选用','Configured by CMake');
-    const configured = compiler_reading(model.configured, confirmed, cacheSource) ||
-      compiler_reading(model.incompleteCompiler, tr('缓存记录，尚未完成配置','Cache entry from incomplete configuration'), cacheSource);
+    const incomplete = tr('缓存记录，尚未完成配置','Cache entry from incomplete configuration');
+    const status = auto ? tr('自动推荐','Local recommendation') : candidate?.selected ? tr('当前目标已选','Selected for this target') : tr('待应用','Pending selection');
+    const source = candidate && candidate_source(candidate);
+    const matches = candidate?.compatibility==='configured' && model.configured;
+    const evidence = matches ? [status,source].filter(Boolean) : [];
+    const configured = model.drivers?.length ? model.drivers.map(({file,languages})=>{
+      const info = [languages.join(' / '),'CMakeCache.txt'];
+      if (languages.includes('C')) info.push(...evidence);
+      return compiler_reading(file,model.incomplete ? incomplete : confirmed,info.join(' · '));
+    }).join('') : compiler_reading(model.configured,confirmed,[cacheSource,...evidence].join(' · ')) ||
+      compiler_reading(model.incompleteCompiler,incomplete,cacheSource);
     if (!candidate) return configured || (model.reason ? '' : '<small>'+tr('完成配置后将显示 CMake 选用的编译器。','Configure to see the compiler selected by CMake.')+'</small>');
-    const status = auto ? tr('自动推荐','Local recommendation') : candidate.selected ? tr('当前目标已选','Selected for this target') : tr('待应用','Pending selection');
-    const source = candidate_source(candidate);
-    const matches = candidate.compatibility==='configured' && model.configured;
-    const reading = matches ? compiler_reading(model.configured,confirmed,[cacheSource,status,source].filter(Boolean).join(' · ')) :
-      configured+compiler_reading(candidate.path,status,source);
+    const reading = matches ? configured : configured+compiler_reading(candidate.path,status,source);
     if (auto && !model.overridden && !matches && candidate.source==='sdk' &&
         model.variant==='zephyr' && candidate.family==='llvm') {
       return reading+'<small>'+tr('此目标可用 LLVM，自动模式仍由 Zephyr 选择。','LLVM is available for this target. Automatic leaves the choice to Zephyr.')+

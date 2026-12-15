@@ -14,7 +14,14 @@ const environmentKeys = [
   'ZEPHYR_MODULES', 'EXTRA_ZEPHYR_MODULES'
 ];
 
-const cacheKeys = [...environmentKeys, 'Zephyr-sdk_DIR', 'CMAKE_C_COMPILER', 'CMAKE_CXX_COMPILER',
+const compilerLanguages = Object.freeze({CMAKE_C_COMPILER:'C', CMAKE_CXX_COMPILER:'C++', CMAKE_ASM_COMPILER:'ASM'});
+const toolPaths = new Set([...Object.keys(compilerLanguages), ...toolchainDirectories, 'CMAKE_TOOLCHAIN_FILE', 'ZEPHYR_SDK_INSTALL_DIR']);
+
+function sameToolPath(left, right) {
+  return left === right || Boolean(left && right && path.isAbsolute(left) && path.isAbsolute(right) && !path.relative(left, right));
+}
+
+const cacheKeys = [...environmentKeys, 'Zephyr-sdk_DIR', ...Object.keys(compilerLanguages),
   'CMAKE_MAKE_PROGRAM', 'WEST_PYTHON', 'BOARD_DIR', 'SOC_FULL_DIR'];
 
 function parseDefinition(argument) {
@@ -123,12 +130,11 @@ function buildVariables(snapshot, method, environment, westGenerator) {
     const planned = input && displayedValue(name, input.value, input.source, input.type);
     const row = {name, planned, configured};
     if (toolchainDirectories.includes(name) && planned?.value !== undefined && configured?.value !== undefined) {
-      const a = planned.value, b = configured.value;
-      row.matches = a === b || (path.isAbsolute(a) && path.isAbsolute(b) && !path.relative(a, b));
+      row.matches = sameToolPath(planned.value, configured.value);
     }
     rows.push(row);
   }
   return {status, rows};
 }
 
-module.exports = {displayedValue, hasCurrentBuild, buildVariables, cacheSourceConflict, cacheStatus, parseDefinition, previewPlan};
+module.exports = {compilerLanguages, toolPaths, sameToolPath, displayedValue, hasCurrentBuild, buildVariables, cacheSourceConflict, cacheStatus, parseDefinition, previewPlan};

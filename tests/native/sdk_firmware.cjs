@@ -71,7 +71,7 @@ async function boot(qemu,image,options) {
   return 'SDK check 42';
 }
 
-async function verifyBuild(build,app,selected,options,singleThread) {
+async function verifyBuild(build,app,selected,options,singleThread,context,s) {
   const {cache}=cacheEntries(await fs.readFile(path.join(build,'CMakeCache.txt'),'utf8'));
   const sdk=options.env.ZEPHYR_SDK_INSTALL_DIR;
   const relative=file=>path.relative(sdk,file).split(path.sep).join('/');
@@ -83,6 +83,16 @@ async function verifyBuild(build,app,selected,options,singleThread) {
   assert.equal(path.relative(selected.path,c),'');
   const expectedCpp=c.replace(/(gcc|clang)(?=\.exe$|$)/,selected.family==='gnu'?'g++':'clang++');
   assert.equal(path.relative(expectedCpp,cpp),'');
+  const readback=await selection.compiler_choices(context,{...s,
+    setup:{...s.setup,cacheStatus:'current'},target:{...s.target,cache,generated:true}});
+  const drivers=readback.drivers.map(({file,languages})=>({file:relative(file),languages}));
+  for (const [language,key] of [['C','C'],['C++','CXX'],['ASM','ASM']]) {
+    const recorded=cache.get('CMAKE_'+key+'_COMPILER');
+    const groups=drivers.filter(group=>group.languages.includes(language));
+    if (!recorded || recorded.endsWith('-NOTFOUND')) assert.equal(groups.length,0);
+    else assert.deepEqual(groups.map(group=>group.file),[relative(recorded)]);
+  }
+  assert.equal(new Set(drivers.map(driver=>driver.file)).size,drivers.length);
   if(singleThread) {
     assert.ok(cache.get('CMAKE_EXE_LINKER_FLAGS').includes(lldFlag));
     const ninja=await fs.readFile(path.join(build,'build.ninja'),'utf8');
@@ -113,7 +123,7 @@ async function verifyBuild(build,app,selected,options,singleThread) {
     version,cache:{ZEPHYR_TOOLCHAIN_VARIANT:cache.get('ZEPHYR_TOOLCHAIN_VARIANT'),
       TOOLCHAIN_VARIANT_COMPILER:cache.get('TOOLCHAIN_VARIANT_COMPILER'),CMAKE_C_COMPILER:relative(c),CMAKE_CXX_COMPILER:relative(cpp)},
     linkerFlags:singleThread?cache.get('CMAKE_EXE_LINKER_FLAGS'):undefined,
-    compileCommands,elf:{machine:'ARM',bytes:elf.length,entry:'0x'+elf.readUInt32LE(24).toString(16)},
+    compileCommands,drivers,elf:{machine:'ARM',bytes:elf.length,entry:'0x'+elf.readUInt32LE(24).toString(16)},
     qemu:qemu?await boot(qemu,image,options):undefined
   };
 }
@@ -156,7 +166,7 @@ async function buildFamily(work,env,tools,modules,family) {
       throw error;
     }
   }
-  return {family,argument,...await verifyBuild(build,app,selected,options,singleThread)};
+  return {family,argument,...await verifyBuild(build,app,selected,options,singleThread,context,s)};
 }
 
 async function main() {

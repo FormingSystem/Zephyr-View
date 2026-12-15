@@ -85,6 +85,20 @@ function exerciseReadiness(check,get,base) {
   check(!get('.build-lld-hint'),'no linker hint for unrelated failures');
   hit('#build-flash [data-act="build-fix:terminal"]','showTerminal');
   hit('#build-flash [data-act="build-run:build"]','build');
+  const compilerKey='CMAKE_CXX_COMPILER';
+  const args=compilerKey+'=/old\nOTHER=1\n  -D'+compilerKey+':FILEPATH=/other/clang++\nEND=1';
+  show({readiness:{configure:['compilerDirectory'],build:['compilerDirectory']},argsText:args,
+    compilerChoices:{scope:'app',options:[],changedCompilers:[compilerKey]}});
+  const review=get('.build-feedback [data-act="build-fix:definition-'+compilerKey+'"]');
+  check(review.checkVisibility() && review.textContent.includes(compilerKey),'show which compiler changed');
+  review.click();
+  check(document.activeElement.id==='build-arguments' && document.activeElement.value===args,'inspect unchanged compiler definitions');
+  const field=document.activeElement;
+  check(field.value.slice(field.selectionStart,field.selectionEnd)==='/other/clang++','select only last value');
+  field.value=compilerKey+'=/unapplied path';
+  review.click();
+  check(field.value.slice(field.selectionStart,field.selectionEnd)==='/unapplied path','review the current draft');
+  check(document.documentElement.scrollWidth<=innerWidth,'language remedy fits the viewport');
   show({trusted:false});hit('#build-flash [data-act="build-fix:trust"]','manageTrust');
   show({folder:undefined});hit('#build-flash [data-act="build-fix:folder"]','folder');
 }
@@ -170,7 +184,7 @@ function exerciseBuild() {
     check(commands.at(-1).action==='environment' && commands.at(-1).id.typed && commands.at(-1).id.name===name,'edit vendor path');
     row.planned.source='-D';
     refresh();
-    section('compiler').querySelector('[data-act="build-fix:arguments"]').click();
+    section('compiler').querySelector('[data-act="build-fix:definition-'+name+'"]').click();
     check(document.activeElement.id==='build-arguments','vendor definition jumps to arguments');
     parent.postMessage({width:innerWidth,ok:true},'*');
   } catch (error) {parent.postMessage({width:innerWidth,error:error.message},'*');}

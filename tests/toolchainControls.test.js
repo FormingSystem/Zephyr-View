@@ -175,7 +175,21 @@ test('the target toolchain card offers controls for the actual input source', ()
   row.planned={source:'-D',hidden:true};
   delete row.matches;
   const explicit = picker.render(state);
-  assert.match(explicit,/Value hidden.*build-fix:arguments/);
+  assert.match(explicit,/Value hidden.*build-fix:definition-IAR_TOOLCHAIN_PATH/);
   assert.doesNotMatch(explicit,/setup:|private/);
   assert.doesNotMatch(picker.render({...state,trusted:false}),/IAR_TOOLCHAIN_PATH/);
+});
+
+test('shared C and ASM driver is shown once, retaining the distinct C++ compiler and status',()=>{
+  const picker=new (controls().compiler_selection)();
+  const shared={file:'/sdk/bin/clang',languages:['C','ASM']};
+  const other={file:'/other/bin/clang',languages:['C++']};
+  const model={scope:'project',drivers:[shared,other],configured:shared.file,recommendedId:'llvm',
+    options:[{id:'llvm',label:'SDK LLVM',path:shared.file,compatibility:'configured',source:'sdk'}]};
+  const render=()=>picker.render({trusted:true,folder:'app',compilerChoices:model});
+  assert.equal(render().split('/sdk/bin/clang').length,2);
+  assert.match(render(),/C \/ ASM · CMakeCache.txt · Local recommendation.*C\+\+ · CMakeCache.txt.*\/other\/bin\/clang/);
+  Object.assign(model,{drivers:[other],incomplete:true,configured:undefined,options:[]});
+  assert.match(render(),/incomplete configuration · C\+\+ .*\/other\/bin\/clang/);
+  assert.doesNotMatch(render(),/Configured by CMake/);
 });

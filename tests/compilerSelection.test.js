@@ -935,3 +935,27 @@ test('the effective target variant selects its directory without replacing the S
     assert.equal(choices.recommendedId,undefined);
   }
 });
+
+test('language drivers are grouped by recorded path and scoped to the current image', async t=>{
+  const {s,context,gcc,root}=await fixture(t);
+  const other=path.join(root,'other',path.basename(gcc));
+  const cache=s.target.cache;
+  cache.set('CMAKE_C_COMPILER',gcc);
+  cache.set('CMAKE_ASM_COMPILER',gcc.replaceAll('\\','/'));
+  cache.set('CMAKE_CXX_COMPILER',other);
+  s.setup.cacheStatus='current';
+  s.setup.argsText='CMAKE_CXX_COMPILER:FILEPATH='+gcc;
+  const model=()=>selection.compiler_choices(context,s);
+  const incomplete=await model();
+  assert.equal(incomplete.incomplete,true);
+  assert.equal(incomplete.changedCompilers,undefined);
+  s.target.generated=true;
+  const current=await model();
+  assert.deepEqual(current.drivers,[{file:gcc,languages:['C','ASM']},{file:other,languages:['C++']}]);
+  assert.deepEqual(current.changedCompilers,['CMAKE_CXX_COMPILER']);
+  cache.set('CMAKE_CXX_COMPILER','CMAKE_CXX_COMPILER-NOTFOUND');
+  cache.set('CMAKE_ASM_COMPILER','https://user@example.org/driver');
+  assert.deepEqual((await model()).drivers,[{file:gcc,languages:['C']}]);
+  s.setup.cacheStatus='conflict';
+  assert.equal((await model()).drivers,undefined);
+});
