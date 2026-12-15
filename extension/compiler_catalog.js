@@ -124,6 +124,16 @@ function testedArchitecture(expression) {
   if (literal) return literal[1] || literal[2];
 }
 
+// Recognize complete literal matches only. Never compile an SDK expression
+// as a regular expression. Without the group, ^arm|arm64$ also accepts armv7.
+function fixedMatches(word) {
+  const pattern=literal(word);
+  if (!pattern.startsWith('^') || !pattern.endsWith('$')) return;
+  const body=pattern.slice(1,-1);
+  const names=body.startsWith('(') && body.endsWith(')') ? body.slice(1,-1).split('|') : [body];
+  if (names.every(name=>/^[\w-]+$/.test(name))) return names;
+}
+
 function* conditionTerms(args) {
   let start=0;
   for (let i=0;i<=args.length;i++) {
@@ -145,11 +155,12 @@ function targetCondition(args,lists) {
     if (negative) words.shift();
     let test;
     if (words.length===1 && Array.isArray(words[0])) test=targetCondition(words[0],lists);
-    else if (words.length===3 && words[1]==='IN_LIST' && typeof words[0]==='string' &&
-             archReference.test(words[0]) && lists?.has(words[2])) {
+    else if (words.length===3 && (words[1]==='IN_LIST' || words[1]==='MATCHES') &&
+             typeof words[0]==='string' && archReference.test(words[0])) {
       // Snapshot the list at the test. Later APPENDs must not change
       // an earlier branch, even when several targets share this program.
-      test={names:[...lists.get(words[2])]};
+      const names=words[1]==='IN_LIST' ? lists?.get(words[2]) : fixedMatches(words[2]);
+      test=names ? {names:[...names]} : {};
     } else if (!words.some(Array.isArray)) {
       const expression=words.join(' ');
       const arch=testedArchitecture(expression);
@@ -380,7 +391,7 @@ function* compilerTests(args) {
   for (const {words} of conditionTerms(args)) {
     if (words.length===1 && Array.isArray(words[0])) yield* compilerTests(words[0]);
     else if (words.length===3 && !words.some(Array.isArray) &&
-             (words[1]==='STREQUAL' || words[1]==='IN_LIST')) yield words;
+             (words[1]==='STREQUAL' || words[1]==='IN_LIST' || words[1]==='MATCHES')) yield words;
   }
 }
 
@@ -433,8 +444,10 @@ function integrationRules(script) {
     }
     if (command!=='if' && command!=='elseif') continue;
     for (const [left,operator,right] of compilerTests(args)) {
-      if (operator==='IN_LIST') {
-        if (selector.test(left)) for (const family of lists.get(right) || []) families.add(family);
+      if (operator==='IN_LIST' || operator==='MATCHES') {
+        if (!selector.test(left)) continue;
+        const names=operator==='IN_LIST' ? lists.get(right) : fixedMatches(right);
+        for (const family of names || []) families.add(family);
         continue;
       }
       if (selector.test(left)===selector.test(right)) continue;

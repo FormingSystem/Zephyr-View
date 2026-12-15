@@ -1133,6 +1133,56 @@ test('vendor family discovery follows balanced condition groups and skips negate
   assert.deepEqual(await variants(),['vendor'],'do not infer a family from a partial command during a save');
 });
 
+test('fixed MATCHES choices gate compiler families and per-build architecture targets',async t=>{
+  const {base,root,sdk}=await fixture(t);
+  const generic=[
+    'if(DEFINED SDK AND ("${TOOLCHAIN_VARIANT_COMPILER}" MATCHES "^(llvm|gnu|armclang)$"))',
+    '  include(${SDK}/${TOOLCHAIN_VARIANT_COMPILER}/generic.cmake)',
+    'elseif(TOOLCHAIN_VARIANT_COMPILER MATCHES ^dsp-v2$)',
+    'endif()'
+  ].join('\n');
+  const file=await put(root,'cmake/toolchain/vendor/generic.cmake',generic);
+  const variants=()=>catalog.toolchain_variants(base,root);
+  assert.deepEqual(await variants(),['vendor','vendor/armclang','vendor/dsp-v2','vendor/gnu','vendor/llvm']);
+  await fs.writeFile(file,generic.replace('llvm|gnu|armclang','iar'));
+  assert.deepEqual(await variants(),['vendor','vendor/dsp-v2','vendor/iar']);
+  await put(base,'cmake/toolchain/zephyr/generic.cmake',generic);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const targets=[
+    'if(("${ARCH}" MATCHES "^(arm|arm64)$") AND CONFIG_FAST)',
+    '  set(CMAKE_C_COMPILER_TARGET arm-fast)',
+    'elseif(ARCH MATCHES ^riscv$)',
+    '  set(CMAKE_C_COMPILER_TARGET riscv-vendor)',
+    'endif()'
+  ].join('\n');
+  await put(sdk,'cmake/zephyr/llvm/target.cmake',targets);
+  const config=new Map([['CONFIG_FAST','y']]);
+  const target=async(arch,config)=>(await catalog.sdk_catalog(sdk,base,{arch,config}))
+    .options.find(option=>option.family==='llvm')?.label;
+  assert.deepEqual(await Promise.all([target('arm',config),target('arm64',config),target('arm'),
+    target('arm',new Map()),target('armv7',config),target('riscv')]),
+    ['LLVM · Clang · arm-fast','LLVM · Clang · arm-fast',undefined,undefined,undefined,'LLVM · Clang · riscv-vendor']);
+  const gnu=targets.replaceAll('CMAKE_C_COMPILER_TARGET','CROSS_COMPILE_TARGET_arm');
+  assert.equal(catalog.sdk_triplet(gnu,{arch:'arm',config}),'arm-fast');
+  assert.equal(catalog.sdk_triplet(gnu,{arch:'arm',config:new Map()}),undefined);
+});
+
+test('open-ended or dynamic MATCHES stay unknown, including in a fallback branch',async t=>{
+  const {base,root}=await fixture(t);
+  const generic=[];
+  for (const pattern of ['arm','^arm','arm$','^arm|arm64$','^(arm|)$','^(arm|${OTHER})$',
+    '^arm.*$','^arm.v7$','^arm[0-9]$','^arm(v7)?$','^((arm|arm64)+)+$','^arm($']) {
+    generic.push('if(TOOLCHAIN_VARIANT_COMPILER MATCHES "'+pattern+'")','endif()');
+    const rules=['if(ARCH MATCHES "'+pattern+'")','  set(CROSS_COMPILE_TARGET_arm guess)',
+      'else()','  set(CROSS_COMPILE_TARGET_arm fallback)','endif()'].join('\n');
+    assert.equal(catalog.sdk_triplet(rules,{arch:'arm'}),undefined,pattern);
+  }
+  generic.push('if(NOT (TOOLCHAIN_VARIANT_COMPILER MATCHES "^(gnu|llvm)$"))',
+    'elseif("^dsp$" MATCHES TOOLCHAIN_VARIANT_COMPILER)','endif()');
+  await put(root,'cmake/toolchain/vendor/generic.cmake',generic.join('\n'));
+  assert.deepEqual(await catalog.toolchain_variants(base,root),['vendor']);
+});
+
 test('vendor IN_LIST gates follow literal declarations, compound tests and checkout edits',async t=>{
   const {base,root,sdk}=await fixture(t);
   const file='cmake/toolchain/vendor/generic.cmake';
