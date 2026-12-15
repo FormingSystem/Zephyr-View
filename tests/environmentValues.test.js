@@ -34,3 +34,27 @@ test('unset, empty and cache-only values remain distinct and belong to the selec
     assert.equal(rows(status, cache, env).get('BOARD').cached, undefined);
   }
 });
+
+test('only the selected vendor path and previous workspace choices get directory controls', () => {
+  const paths = {
+    armclang:'ARMCLANG', arcmwdt:'ARCMWDT', iar:'IAR', gnuarmemb:'GNUARMEMB', 'host/llvm':'LLVM',
+    oneApi:'ONEAPI', hexagon:'HEXAGON', tricore:'TRICORE', xc32:'XC32', xcc:'XTENSA', 'xt-clang':'XTENSA', 'cross-compile':'CROSS_COMPILE'
+  };
+  for (const [variant, prefix] of Object.entries(paths)) {
+    const key = prefix + '_TOOLCHAIN_PATH';
+    const env = hostEnvironment({ZEPHYR_TOOLCHAIN_VARIANT:variant, [key.toLowerCase()]:'C:\\Vendor SDK'},'win32');
+    const fields = rows('current', [['ZEPHYR_TOOLCHAIN_VARIANT','host'], [key,'c:/Vendor SDK']],env);
+    assert.deepEqual([...fields.values()].filter(f=>f.toolchainDirectory).map(f=>f.name), [key]);
+    assert.equal(fields.get(key).matches,true);
+  }
+  const env = {ZEPHYR_TOOLCHAIN_VARIANT:'zephyr/llvm',IAR_TOOLCHAIN_PATH:'C:/iar',OTHER_TOOLCHAIN_PATH:'private'};
+  const fields = rows('current', [], env, {IAR_TOOLCHAIN_PATH:'override'});
+  assert.equal(fields.get('IAR_TOOLCHAIN_PATH').toolchainDirectory,'saved');
+  assert.ok(!fields.has('LLVM_TOOLCHAIN_PATH') && !fields.has('OTHER_TOOLCHAIN_PATH'));
+  const cache = [['ZEPHYR_TOOLCHAIN_VARIANT','host'],['TOOLCHAIN_VARIANT_COMPILER','llvm']];
+  assert.equal(rows('current',cache,{}).get('LLVM_TOOLCHAIN_PATH').toolchainDirectory,'active');
+  assert.equal(rows('conflict',cache,{}).has('LLVM_TOOLCHAIN_PATH'),false);
+  const one = rows('absent',[],{ZEPHYR_TOOLCHAIN_VARIANT:'oneApi',ONEAPI_ROOT:'local'});
+  assert.equal(one.get('ONEAPI_TOOLCHAIN_PATH').oneApiRootSet,true);
+  assert.equal(one.has('ONEAPI_ROOT'),false);
+});

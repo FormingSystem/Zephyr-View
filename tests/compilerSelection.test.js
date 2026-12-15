@@ -66,7 +66,7 @@ async function fixture(t) {
   const s={folder:{uri:uri(root)},build,setup:{app,board:'example//cpu',cacheStatus:'absent',argsText:''},
     target:{cache:new Map()},tools:{},manifest:{},board_record:{name:'example',socs:['soc'],directories:[board]},
     environment:{ZEPHYR_SDK_INSTALL_DIR:root,ZEPHYR_BASE:base,PATH:path.dirname(cross)}};
-  const values=new Map(),context={workspaceState:{keys:()=>[...values.keys()],get:key=>values.get(key),update:(key,value)=>values.set(key,value)}};
+  const values=new Map(),context={workspaceState:{keys:()=>[...values.keys()],get:(key,fallback)=>values.get(key)??fallback,update:(key,value)=>values.set(key,value)}};
   return {root,sdk,base,gcc,cross,other,s,context,values};
 }
 
@@ -802,6 +802,47 @@ test('vendor families accept reversed and compound checks without offering comme
   assert.deepEqual(choices.options.map(option=>option.variant),['zephyr']);
   assert.equal(catalog.incompatible_sdk('find_package(Zephyr-sdk 1.0)',
     '# set(ZEPHYR_SDK_MINIMUM_COMPATIBLE_VERSION 2.0)','1.0'),false);
+});
+
+test('custom integration roots and compiler directories stay scoped to the trusted folder',async t=>{
+  const {s,root,context}=await fixture(t);
+  const dialogs=require.resolve('../extension/fileDialogs');
+  const original=require.cache[dialogs];
+  vscode.Uri={file:uri};
+  t.after(()=>{
+    if(original)require.cache[dialogs]=original;
+    else delete require.cache[dialogs];
+    delete vscode.Uri;
+    vscode.workspace.isTrusted=true;
+  });
+  const integration=path.join(root,'custom integration'), compiler=path.join(root,'Arm SDK');
+  await put(integration,'cmake/toolchain/armclang/generic.cmake','zephyr_get(ARMCLANG_TOOLCHAIN_PATH)');
+  let calls=0;
+  require.cache[dialogs]={loaded:true,exports:{
+    pickDirectory:async()=>{calls++;return uri(integration);},
+    inputDirectory:async({baseUri})=>{calls++;assert.equal(baseUri,s.folder.uri);return uri(compiler);}
+  }};
+  const choose=(name,typed=false,current)=>environment.configure(context,s,name,false,undefined,typed,current);
+  const key='ARMCLANG_TOOLCHAIN_PATH';
+  const resolve=()=>environment.resolve(context,s);
+  const old=resolve().environment[key];
+  vscode.workspace.isTrusted=false;
+  await choose(key,true);
+  vscode.workspace.isTrusted=true;
+  await choose('OTHER_TOOLCHAIN_PATH');
+  assert.equal(calls,0);
+  await choose('TOOLCHAIN_ROOT');
+  Object.assign(s,resolve());
+  assert.deepEqual(await environment.variants(s),['armclang']);
+  await choose(key,true,()=>false);
+  assert.equal(resolve().environment[key],old);
+  await choose(key,true);
+  assert.equal(resolve().environment[key],compiler);
+  assert.equal(resolve().environmentOrigins[key],'override');
+  assert.equal(environment.resolve(context,{folder:{uri:uri(root+'/other')},tools:{}}).environment[key],old);
+  await environment.configure(context,s,key,true);
+  assert.equal(resolve().environment[key],old);
+  assert.equal(resolve().environment.TOOLCHAIN_ROOT,integration);
 });
 
 test('workspace variant discovery follows checkout rules and verified out-of-tree toolchain roots',async t=>{

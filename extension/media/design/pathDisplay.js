@@ -43,7 +43,7 @@
   }
 
   function displayVariable(name, value, type, host = platform) {
-    const isPath = pathVariables.has(name) || type === 'PATH' || type === 'FILEPATH';
+    const isPath = pathVariables.has(name) || name?.endsWith('_TOOLCHAIN_PATH') || type === 'PATH' || type === 'FILEPATH';
     if (typeof value !== 'string' || !isPath) return value;
     // In a CMake list, an escaped semicolon belongs to the filename.
     return value.split(/(\\;|;)/).map((part, index) => index % 2 ? part : displayPath(part, host)).join('');

@@ -2,11 +2,11 @@
 const vscode=require('vscode');
 const path=require('node:path');
 const fs=require('node:fs/promises');
-const {hostEnvironment}=require('./environmentValues');
+const {hostEnvironment,toolchainDirectories}=require('./environmentValues');
 const {compiler_choices,select_compiler,choose_external_compiler,pick_cross_compiler,cmake_prefix}=require('./compiler_selection');
 const {toolchain_variants}=require('./compiler_catalog');
 const {board_roots, distinct_roots, selected_root} = require('./boardRoots');
-const variables=['ZEPHYR_BASE','ZEPHYR_TOOLCHAIN_VARIANT','ZEPHYR_SDK_INSTALL_DIR','CROSS_COMPILE','BOARD_ROOT'];
+const variables=['ZEPHYR_BASE','ZEPHYR_TOOLCHAIN_VARIANT','ZEPHYR_SDK_INSTALL_DIR','CROSS_COMPILE','BOARD_ROOT',...toolchainDirectories];
 const programs=['cmake','ninja','git','west','python','dtc','gperf','wget',...(process.platform==='win32'?['7z']:[])];
 const key=folder=>'environment.v1:'+folder.uri.toString();
 const overrides=(context,folder)=>folder?context.workspaceState.get(key(folder),{}):{};

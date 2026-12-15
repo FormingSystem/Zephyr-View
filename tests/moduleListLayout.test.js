@@ -120,6 +120,26 @@ function exerciseModules() {
     check(enumerations===0,'host tools should not enumerate compiler variants');
     click(document.querySelector('[data-act="setup:group:2"]'));
     check(enumerations===1 && document.querySelector('#variant-select').options.length===3,'build the variant selector once');
+    const vendor={folder:'/src',trusted:true,variants,overrides:['IAR_TOOLCHAIN_PATH'],environmentRows:[
+      {name:'ZEPHYR_TOOLCHAIN_VARIANT',value:'armclang'},
+      {name:'ARMCLANG_TOOLCHAIN_PATH',toolchainDirectory:'active'},
+      {name:'IAR_TOOLCHAIN_PATH',toolchainDirectory:'saved',source:'override',value:'D:\\old SDK'},
+      {name:'TOOLCHAIN_ROOT'}]};
+    mount(vendor);
+    const action=id=>document.querySelector('[data-act="setup:'+id+'"]');
+    check(document.getElementById('variant-select').value==='armclang','variant selection lost');
+    click(action('path:ARMCLANG_TOOLCHAIN_PATH'));
+    const request=window.selectionRequests.at(-1);
+    check(request.action==='environment' && request.id.typed && request.id.name==='ARMCLANG_TOOLCHAIN_PATH','typed compiler directory');
+    click(action('edit:TOOLCHAIN_ROOT'));
+    check(window.selectionRequests.at(-1).id==='TOOLCHAIN_ROOT','integration root picker');
+    const restore=action('inherit:IAR_TOOLCHAIN_PATH');
+    click(restore.closest('details').querySelector('summary'));
+    check(restore.closest('details').textContent.includes('D:/old SDK'),'previous vendor path display');
+    click(restore);
+    check(window.selectionRequests.at(-1).action==='inherit','inactive directory must remain resettable');
+    mount({...vendor,trusted:false});
+    check(action('path:ARMCLANG_TOOLCHAIN_PATH').disabled && action('edit:TOOLCHAIN_ROOT').disabled,'trust required');
     parent.postMessage({height:innerHeight, result:'passed'}, '*');
   } catch (error) { parent.postMessage({height:innerHeight, result:error.message}, '*'); }
 }
