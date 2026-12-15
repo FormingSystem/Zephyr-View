@@ -67,7 +67,17 @@ In **Project panorama → Control flow and relationships**, the flowchart opens 
 - **Next level** lists calls in the current function. Calls to the same implementation share a row. Select a line and column to locate a particular call. When Studio identifies a unique implementation, select the function name to open it. You can also select that call in the flowchart and choose **Enter callee** in the details to append it to the path.
 - **Callers** lists the direct callers. Select a caller’s name to change the path while keeping the current target in view. Select **Go to caller** on that row to open the caller. If the path is unknown and several call sites are possible, choose one first. Even with just one caller, use column numbers to distinguish the two calls in `sample(1) + sample(2)`.
 
-Opening either list closes the other. Select the same button again to close the list. Choose **Hide call relationships** to focus on the flowchart and **Show call relationships** to restore the path. Use **Relationships** to explore connections across modules or **Call graph** to compare incoming and outgoing calls. The path comes from static analysis. To check which calls actually led here, pause the debugger and open **Call stack**.
+Opening either list closes the other. Select the same button again to close the list. In long lists of callers, callees or entry points, filter by function name, file path or line and column.
+
+To find which entry points can call the current function synchronously, open **Callers** and choose **Trace to entry**. Only then does Studio search for known bindings such as `main`, thread entry functions and interrupt handlers. The distance beside each entry is the fewest calls needed to reach the target. For example, `main → commit_config → save_config` has a distance of 2.
+
+Select an entry and Studio fills in each unambiguous part of the path. Where shortest paths tie, choose the next function and the exact call site. Use the column number to distinguish an initial call from a retry on the same line. Choose **Previous choice** to revisit a fork, **Direct callers** to return to the regular list, or press `Esc` to cancel. Once the path reaches the target, the list closes. The flowchart and editor stay in place. Choose **Up one level** to visit the call you selected.
+
+Tracing uses the current index and build information from functions already analyzed. It does not verify every build condition in the project. Studio excludes calls known to be compiled out and flags paths with uncertain conditions. If the search stops at a limit, the list may be incomplete. Synchronous paths exclude asynchronous wakeups. A function with no known callers still needs an entry binding to appear here.
+
+On refresh, Studio restores the path only if the files, functions and every call site match uniquely in the same application. Otherwise it infers the path again.
+
+Choose **Hide call relationships** to focus on the flowchart and **Show call relationships** to restore the path. Use **Relationships** to explore connections across modules or **Call graph** to compare incoming and outgoing calls. The path comes from static analysis. To check which calls actually led here, pause the debugger and open **Call stack**.
 
 Follow the true and false arms of `if (value)` to their statements and common successor. Loops show their bodies and return paths, including an empty `while (1);`. A dashed `goto` edge leads to the named label in the same function. Statements unreachable from the entry are marked on the canvas.
 

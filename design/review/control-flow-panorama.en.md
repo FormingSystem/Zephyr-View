@@ -15,20 +15,30 @@ In **Project panorama → Control flow and relationships**, the current function
 
 **Callers** and **Next level** share the same list area. Opening one closes the other. Select the same button again to close the list. **Relationships** shows connections across modules. **Call graph** lets you compare individual call sites. A static path shows possible calls in the code. To see which functions led to a particular stop, open the debugger’s **Call stack**.
 
+### Tracing synchronous entry points
+
+Opening **Callers** lists only direct callers. Choosing **Trace to entry** starts a reverse search from the current target along synchronous calls. Each entry function appears once, with its bindings such as `main`, a thread or an IRQ, and the minimum number of calls to the target. In long lists of callers, callees or entries, filter by function name, file path or line and column.
+
+Suppose `main` calls `commit_config` through either `sync_now` or `retry_save`. In turn, `commit_config` calls the target `save_config` at two sites. All four paths take three calls. Select `main` and choose one of the two callees. Studio fills in the link to `commit_config`, then asks which call site to use by line and column. Choose **Previous choice** to reconsider the callee. Choose **Direct callers** to return to the original list or press `Esc` to cancel. When the path reaches the target, the list closes and the flowchart and editor stay in place. Choose **Up one level** to open `commit_config` at the selected call site.
+
+Each entry offers only its shortest synchronous paths to the target. Tracing uses the current index and build information from functions already analyzed. It does not verify every build condition in the project. It excludes calls known to be compiled out and flags paths with uncertain conditions. A notice indicates when the search reaches a limit and results may be incomplete. A function with no known callers still needs an entry binding to appear in the list. Asynchronous wakeups do not count as synchronous calls.
+
+When the index refreshes for the same application, Studio checks each file, function and call site starting at the target. It restores the path only if every step has a unique exact match. If any step is missing or ambiguous, Studio infers a path again from the current target and leaves any choice of call sites to the reader.
+
 ### Navigation checks
 
 1. Have `commit_config` call `save_config` at `config.c:81` and retry at `config.c:83`. In **Next level**, verify that both calls share a row. Select line 83, enter the callee from the retry statement and choose **Up one level**. Check that the selection returns to line 83. Put both calls on the same line and select each by column.
 2. Open `save_config` directly at its definition with several callers available. Switch callers in **Callers** and check that the flowchart still shows `save_config`. Choose **Go to caller** and check that the selected caller opens.
 3. In a narrow editor pane, follow several calls. Check that long paths collapse and that the lists switch and close. Select an earlier function and check the selected call statement. Verify that **Relationships** and **Call graph** both remain accessible.
 4. Check an indirect call, an ambiguous overload and a library function with only archive information. Each site should remain inspectable without jumping to a guessed implementation. Verify that the list excludes thread and interrupt registrations from synchronous calls to their handlers.
+5. Trace `save_config` in the `main` example above and verify a distance of 3. At the second fork, go back and change the previous choice. Press `Esc` to cancel and check the original path, flowchart and editor position. Trace again and select the retry on line 83. Check that the list closes automatically.
+6. Refresh the index without changing the source and choose **Up one level**. The selection should still be on line 83. Trace again, move that call and refresh. Verify that Studio does not apply the old selection to a different call site.
 
 ## Future proposals for review
 
-The following ideas go beyond the current direct-call navigation.
-
-- **Group origins by entry point.** Consider four execution entries, three direct callers and four call sites for `save_config`. The sync thread and work queue both pass through `commit_config`. Each group should keep its route, with the shared initial call and retry each counted once in the total. Exclude paths removed by the build from active entry counts and list candidates with unknown conditions separately.
+- **Compare longer paths.** For example, `main` might call `save_config` directly and also through `commit_config`. Tracing currently shows only the direct path. Consider offering longer paths on demand and counting shared call sites only once.
 - **Distinguish asynchronous triggers.** The interrupt handler `key_isr` calls `k_work_submit` to submit `save_work`. After dispatch, `save_work_fn` calls `commit_config` on a worker thread. Synchronous navigation should stop at `save_work_fn`. List submissions, registrations and wakeups separately to avoid placing the interrupt handler on the worker’s stack.
-- **Remember multiple paths.** Consider preserving the target, selected call site and expansion state for each entry point. Recursion could link back to a previous level. Report unresolved indirect calls, missing implementations and truncated searches separately. A function with no known caller might still have callers outside the search scope.
+- **Remember multiple paths.** Consider preserving the target, selected call site and expansion state for each entry point so readers can switch between paths.
 
 ## First-screen acceptance for hello_world
 
