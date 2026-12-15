@@ -582,6 +582,176 @@ async function packetTree(t,size=40) {
   return {...h,initial,root,packet,samples,item};
 }
 
+async function followFixture(t) {
+  const h=await pausedCounter(t);
+  await h.act('watchRemove','count * 2');
+  h.tree=()=>{
+    const base=h.line*100;
+    const sensor=n=>({name:'['+n+']',type:'sensor',evaluateName:'packet.samples['+n+']',
+      value:'{…}',variablesReference:base+10+n,memoryReference:'0x400'+n});
+    return {
+      [h.line+10]:[{name:'packet',evaluateName:'packet',type:'frame',value:'{…}',variablesReference:base}],
+      [base]:[{name:'samples',evaluateName:'packet.samples',type:'sensor[2]',value:'{…}',variablesReference:base+1}],
+      [base+1]:h.line%2 ? [sensor(0),sensor(1)] : [sensor(1),sensor(0)],
+      [base+11]:[{name:'temperature',type:'int',evaluateName:'packet.samples[1].temperature',value:String(h.line)},
+        {name:'humidity',type:'int',value:'52'}]
+    };
+  };
+  h.results.variables=({variablesReference:ref})=>({variables:h.tree()[ref]});
+  h.follow=(enabled=true,changes={})=>{
+    const {thread,token,inspection:{viewId,frameId}}=h.state();
+    return h.controls.handle({op:'followPath',threadId:thread.id,token,id:{viewId,frameId,enabled},...changes});
+  };
+  await h.step();h.root=h.state();
+  await h.browse('expand',0);h.packet=h.state();
+  await h.browse('expand',0);h.samples=h.state();
+  await h.browse('expand',1);h.sensor=h.state();
+  return h;
+}
+
+test('following a nested local resolves fresh handles by identity, compares fields and reuses each parent',async t=>{
+  const h=await followFixture(t);
+  const count=h.calls('variables').length;
+  await h.follow(true,{threadId:7});
+  await h.follow(true,{id:{viewId:h.samples.inspection.viewId,frameId:h.line,enabled:true}});
+  assert.ok(!h.state().inspection.following);
+  await h.follow();
+  assert.equal(h.state().inspection.following,true);
+  const next=await h.step();
+  assert.deepEqual(next.path.map(item=>item.ref),[32,2200,2201,2211]);
+  assert.equal(next.path.at(-1).index,0);
+  assert.equal(next.variables[0].previous,'21');
+  assert.equal(next.variables[0].value,'22');
+  assert.equal(next.variables[1].previous,undefined);
+  assert.equal(h.calls('variables').length,count+4);
+  assert.equal(h.calls('evaluate').length,1,'only the initial watch, no generated expression');
+  const again=await h.step({command:'stepIn'});
+  assert.equal(again.variables[0].previous,'22');
+  await h.browse('parent',2);await h.browse('expand',1);
+  assert.ok(!h.state().inspection.following);
+  assert.equal(h.calls('variables').length,count+8);
+  await h.follow();await h.follow(false);
+  assert.equal((await h.step()).path.length,1);
+  assert.equal(h.calls('variables').length,count+9);
+});
+
+test('following stops on a missing, shadowed, lazy, moved or retyped child before reading the wrong item',async t=>{
+  for (const replacement of [[],[{},{}],[{name:'[8]'}],[{type:'other'}],[{evaluateName:undefined}],
+    [{memoryReference:'0x4012'}],[{presentationHint:{lazy:true}}],[{variablesReference:0}]]) {
+    const h=await followFixture(t);
+    await h.follow();
+    const tree=h.tree;
+    h.tree=()=>{
+      const rows=tree(),sensor=rows[2201][0];
+      rows[2201]=replacement.map(changes=>({...sensor,...changes}));
+      return rows;
+    };
+    const next=await h.step();
+    assert.equal(next.followNotice,'missing');
+    assert.deepEqual(next.path.map(item=>item.name),['Locals']);
+    assert.equal(next.variables[0].name,'packet');
+    assert.equal(h.calls('variables').at(-1).variablesReference,2201);
+    assert.ok(!next.following);
+    assert.equal((await h.step()).followNotice,undefined);
+  }
+});
+
+test('unverified or excessively deep paths remain manual, and a new step abandons an unfinished restore',async t=>{
+  const h=await followFixture(t);
+  await h.follow();
+  const read=h.results.variables;
+  let finish;
+  h.results.variables=args=>args.variablesReference===2200 ? new Promise(resolve=>{finish=()=>resolve(read(args));}) : read(args);
+  await h.step();
+  assert.equal(h.state().inspection.busy,true);
+  const newest=await h.step();
+  assert.equal(newest.followNotice,'context');
+  assert.equal(newest.path.length,1);
+  const count=h.calls('variables').length;
+  finish();await turn();
+  assert.equal(h.calls('variables').length,count);
+  assert.equal(h.state().inspection,newest);
+  h.results.variables=({variablesReference:ref})=>({variables:[{name:'p',type:'struct link',
+    value:'{…}',evaluateName:'list'+ref,variablesReference:ref+1}]});
+  for (let n=0;n<4;n++) await h.browse('expand',0);
+  assert.equal(h.state().inspection.canFollow,true);
+  await h.browse('expand',0);await h.follow();
+  assert.equal(h.state().inspection.canFollow,false);
+  assert.ok(!h.state().inspection.following);
+  h.results.variables=()=>({variables:[{name:'p',type:'link',value:'{…}',variablesReference:77}]});
+  await h.step();await h.browse('expand',0);await h.follow();
+  assert.equal(h.state().inspection.canFollow,false);
+  assert.ok(!h.state().inspection.following);
+});
+
+test('following refuses unrelated stops, changed callers and values invalidated between reads',async t=>{
+  for (const scenario of ['continue','caller','thread','write','abandon']) {
+    const h=await followFixture(t);
+    await h.follow();
+    const count=h.calls('variables').length;
+    if (scenario==='caller') {
+      const frames=h.frames;
+      h.frames=()=>{const rows=frames();rows[1].instructionPointerReference='0x4444';return rows;};
+    }
+    if (scenario==='thread') h.results.threads=()=>({threads:[{id:9,name:'other'}]});
+    if (scenario==='write' || scenario==='abandon') {
+      const read=h.results.variables;
+      let done;
+      h.results.variables=args=>args.variablesReference===2200 ? new Promise(resolve=>{done=()=>resolve(read(args));}) : read(args);
+      await h.step();
+      if (scenario==='write') h.tracker.onDidSendMessage({type:'response',command:'setExpression',success:true});
+      else await h.act('inspectClose');
+      done();await turn();
+      if (scenario==='write') {
+        assert.equal(h.state().inspection.followNotice,'write');
+        assert.deepEqual(h.state().inspection.variables,[]);
+      } else assert.equal(h.state().inspection,undefined);
+      assert.equal(h.calls('variables').length,count+2);
+      continue;
+    }
+    const view=await h.step({threadId:scenario==='thread' ? 9 : 4,command:scenario==='continue' ? 'continue' : 'next'});
+    assert.equal(view.followNotice,'context');
+    assert.equal(view.path.length,1);
+    assert.equal(h.calls('variables').length,count+1);
+  }
+});
+
+test('a followed path keeps its own filter and rebinds ancestor focus, with visible fallback after interruption',
+  browser_required,async t=>{
+    const h=await followFixture(t);
+    const {initial,root,packet,samples,sensor}=h;
+    await h.follow();const following=h.state(),start=h.states.length;
+    await h.step();const updates=h.states.slice(start);
+    await h.browse('parent',2);const parent=h.state();
+    await h.browse('expand',0);await h.follow();
+    await h.step({reason:'breakpoint'});
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial,root,packet,samples,sensor,following,updates,parent,lost:h.state()},
+      exercise:({initial,root,packet,samples,sensor,following,updates,parent,lost})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        const {panel,search,trail,follow}=bar.inspector;
+        const query=text=>{search.value=text;search.dispatchEvent(new Event('input'));};
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText);};
+        const expand=index=>panel.querySelectorAll('dt')[index].querySelector('button');
+        bar.update(root);query('packet');expand(0).click();bar.update(packet);expand(0).click();
+        bar.update(samples);query('[1]');expand(1).click();bar.update(sensor);query('temp');
+        follow.focus();follow.click();
+        expect(actions.at(-1).op==='followPath' && actions.at(-1).id.enabled,'follow');
+        bar.update(following);
+        expect(follow.getAttribute('aria-pressed')==='true' && document.activeElement===follow,'keyboard');
+        for (const state of updates) bar.update(state);
+        expect(search.value==='temp' && panel.innerText.includes('21 → 22') && !panel.innerText.includes('humidity'),'verified path');
+        expect(panel.scrollWidth<=panel.clientWidth && follow.textContent==='Stop following','narrow layout');
+        follow.click();expect(!actions.at(-1).id.enabled,'stop');
+        trail.querySelectorAll('button')[2].click();bar.update(parent);
+        expect(search.value==='[1]' && document.activeElement===expand(0),'fresh index');
+        bar.update(lost);
+        expect(panel.innerText.includes('Stopped following') && !panel.innerText.includes('temperature'),'reason');
+      }});
+  });
+
 test('a deep inspection jumps straight to an ancestor and reuses a large array without transient reads',async t=>{
   const h=await packetTree(t,900);
   assert.deepEqual(h.state().inspection.path.map(p=>p.name),['Locals','packet','samples','[24]']);

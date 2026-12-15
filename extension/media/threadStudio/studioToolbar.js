@@ -62,7 +62,12 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.locations=new Map();
       this.trail=el('nav','studio-variable-path');
       this.trail.setAttribute('aria-label',t('变量路径','Variable path'));
-      this.tools=el('div','studio-value-tools',searchBar,this.changes,this.trail);
+      this.follow=button(t('跟随路径','Follow path'),()=>{
+        if (this.followRequest) send('followPath',this.followRequest,this.thread);
+      },'studio-follow-path');
+      this.pathBar=el('div','studio-path-bar',this.trail,this.follow);
+      this.followNotice=el('small');this.followNotice.setAttribute('role','status');
+      this.tools=el('div','studio-value-tools',searchBar,this.changes,this.pathBar,this.followNotice);
       this.watch=el('input');this.watch.placeholder=t('监视表达式','Watch expression');this.watch.setAttribute('aria-label',this.watch.placeholder);
       this.watchForm=el('form','studio-inspector-input',this.watch,el('button','',t('添加监视','Add watch')));
       this.watchForm.addEventListener('submit',e=>{
@@ -100,8 +105,26 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.send(op,{frameId:model.frameId,viewId:model.viewId,index},this.thread);
     }
     showPath(model) {
+      const {t}=this;
+      this.followRequest={frameId:model.frameId,viewId:model.viewId,enabled:!model.following};
+      this.follow.disabled=model.busy || !model.following && (!model.canFollow || Boolean(model.error));
+      this.follow.setAttribute('aria-pressed',String(Boolean(model.following)));
+      this.follow.textContent=model.following ? t('取消跟随','Stop following') : t('跟随路径','Follow path');
+      this.follow.title=model.canFollow
+        ? t('单步后重开此路径。切换路径会停止跟随','Reopen after stepping. Changing the path stops following.')
+        : t('需要当前顶部栈帧和唯一可识别的局部变量路径，最多 4 层',
+            'Requires the top frame and a unique local path up to four levels deep.');
+      const notices={
+        context:t('已停止跟随，单步上下文已改变','Stopped following. The step context changed.'),
+        scope:t('已停止跟随，原作用域不可用','Stopped following. The original scope is unavailable.'),
+        missing:t('已停止跟随，无法唯一确认原变量路径','Stopped following. The original path could not be verified.'),
+        write:t('已停止跟随，调试期间发生写入','Stopped following. A debugger write invalidated this path.')
+      };
+      this.followNotice.textContent=notices[model.followNotice] || '';
+      this.followNotice.hidden=!this.followNotice.textContent;
+      this.followView=model.following ? {viewId:model.viewId,path:model.path} : undefined;
       this.trail.replaceChildren();
-      this.trail.hidden=model.path.length<2;
+      this.pathBar.hidden=this.trail.hidden=model.path.length<2;
       if (!this.trail.hidden) {
         for (const [index,item] of model.path.entries()) {
           const current=index===model.path.length-1;
@@ -122,14 +145,34 @@ globalThis.ZephyrStudioToolbar = (() => {
       const initial=!this.locationKey;
       this.locationKey=key;
       this.scopeKey=JSON.stringify([model.path[0]]);
-      if (initial) return;
+      if (initial) {
+        const prior=this.pendingPath;
+        this.pendingPath=undefined;
+        if (!prior || prior.viewId!==model.followFrom) return;
+        // Rebind UI state only after the host verifies the full path. The row
+        // to refocus on return can move when a debugger reorders its children.
+        for (const [index,level] of prior.levels.entries()) {
+          if (level) this.locations.set(JSON.stringify(model.path.slice(0,index+1)),
+            {...level,expanded:model.path[index+1].index});
+        }
+        this.search.value=prior.query;
+        this.onlyChanges=prior.changes;
+        return {top:prior.top,automatic:true};
+      }
       const saved=this.locations.get(key);
       this.search.value=saved?.query || '';
       this.onlyChanges=Boolean(saved?.changes);
       return saved || {top:0};
     }
-    resetPath() {
-      // A step opens the scope again. Do not leak an array's query into it.
+    resetPath(reset) {
+      if (reset) this.pendingPath=undefined;
+      else if (this.followView) {
+        const {viewId,path}=this.followView;
+        this.pendingPath={viewId,query:this.search.value,changes:this.onlyChanges,top:this.panel.scrollTop,
+          levels:path.slice(1).map((_,i)=>this.locations.get(JSON.stringify(path.slice(0,i+1))))};
+      }
+      this.followView=this.followRequest=undefined;
+      // Until revalidated, fall back to the scope's own filter.
       if (this.locationKey!==this.scopeKey) {
         const root=this.locations.get(this.scopeKey);
         this.search.value=root?.query || '';
@@ -173,7 +216,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const changedFrame=state.token===this.token && this.frameId!==undefined && model && model.frameId!==this.frameId;
       const reset=!trusted || !state.active || state.sessionId!==this.session || (state.paused && this.panel.hidden) ||
         changedFrame || (thread!==undefined && thread!==this.thread);
-      if (reset || !model || state.token!==this.token) this.resetPath();
+      if (reset || !model || state.token!==this.token) this.resetPath(reset);
       if (reset) {this.search.value='';this.onlyChanges=false;}
       this.token=state.token;this.frameId=model?.frameId;
       this.session=state.sessionId;
@@ -255,6 +298,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (restore) {
         this.panel.scrollTop=restore.top;
         this.trail.scrollLeft=this.trail.scrollWidth;
+        if (restore.automatic) return;
         const expanded=this.rows[restore.expanded]?.nodes[0].querySelector('button');
         const focus=expanded || this.trail.querySelector('[aria-current]') || scopes.querySelector('[aria-pressed=true]');
         focus?.focus({preventScroll:true});
@@ -316,6 +360,8 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     trust(value){if(this.trusted!==value){this.trusted=value;this.update(this.state);}}
     update(state){
+      // Capture scroll before hiding the inspector while the target runs.
+      if (!state.paused && this.inspector.followView) this.inspector.resetPath(false);
       this.state=state;
       if (!state.active || !state.paused && this.openPanel==='stack') this.openPanel=undefined;
       this.render_panels();

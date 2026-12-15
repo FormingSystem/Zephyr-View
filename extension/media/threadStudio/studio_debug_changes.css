@@ -4,8 +4,10 @@
 }
 .studio-value-tools .studio-inspector-input {min-width:0;flex:1 1 21rem;}
 .studio-value-tools [role=status] {color:var(--vscode-descriptionForeground);font-variant-numeric:tabular-nums;}
+.studio-path-bar {flex:1 1 100%;min-width:0;display:flex;align-items:center;gap:.5em;}
+.studio-follow-path {flex:none;}
 .studio-variable-path {
-  flex:1 1 100%;min-width:0;display:flex;align-items:center;gap:.25em;
+  flex:1;min-width:0;display:flex;align-items:center;gap:.25em;
   color:var(--vscode-descriptionForeground);overflow-x:auto;scrollbar-width:thin;
 }
 .studio-variable-path :is(button,strong) {
@@ -14,7 +16,7 @@
 .studio-variable-path strong {color:var(--vscode-editor-foreground);padding:.25em .45em;}
 #commands .studio-variable-path :focus-visible {outline-offset:-2px;}
 .studio-variable-actions {display:flex;align-items:baseline;flex-wrap:wrap;margin-inline-start:auto;}
-#commands :is(.studio-watch-variable:enabled,.studio-value-tools button) {color:var(--vscode-textLink-foreground,LinkText);}
+#commands :is(.studio-watch-variable:enabled,.studio-value-tools button:enabled) {color:var(--vscode-textLink-foreground,LinkText);}
 .studio-inspector :is(.studio-inspector-scopes,.studio-watch-row) {flex-wrap:wrap;}
 .studio-inspector :is(select,button) {max-width:100%;overflow-wrap:anywhere;}
 .studio-step-changes {
@@ -22,7 +24,7 @@
   color:var(--vscode-descriptionForeground);
 }
 #commands .studio-step-changes button {color:var(--vscode-textLink-foreground,LinkText);}
-#commands .studio-step-changes button[aria-pressed=true] {
+#commands :is(.studio-step-changes button,.studio-follow-path)[aria-pressed=true] {
   background:var(--vscode-button-secondaryBackground,Highlight);
   color:var(--vscode-button-secondaryForeground,HighlightText);
 }

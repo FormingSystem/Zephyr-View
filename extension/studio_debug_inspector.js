@@ -1,10 +1,26 @@
 'use strict';
 
 function localScope(model) {
-  if (model.path.length!==1) return;
+  if (!model.path.length) return;
   const scope=model.scopes.find(item=>item.variablesReference===model.path[0].ref);
   if (scope && (scope.presentationHint==='locals' || /^locals?$/i.test(scope.name)) &&
       model.scopes.filter(item=>item.name===scope.name).length===1) return scope.name;
+}
+
+// Never replay a DAP reference or a row number at a later stop. Preserve
+// only adapter-supplied identities and limit automatic reads to four levels.
+const maxFollowDepth=4;
+function childKey(rows,index) {
+  const row=rows[index];
+  if (!row?.name || !row.evaluateName || !row.type || row.presentationHint?.lazy ||
+      !(row.variablesReference>0) || /^(?:<optimized out>|<unavailable>|<not available>)$/i.test(row.value) ||
+      rows.some((other,i)=>i!==index && (other.name===row.name || other.evaluateName===row.evaluateName))) return;
+  return JSON.stringify([row.evaluateName,row.type,row.memoryReference]);
+}
+
+function followable(model,scope) {
+  return Boolean(scope && model.path.length>1 && model.path.length<=maxFollowDepth+1 &&
+    model.path.slice(1).every(item=>item.key));
 }
 
 // Keep only comparable text, never handles. Two locals with the same spelling
@@ -57,16 +73,27 @@ class StudioDebugInspector {
     if (this.session!==session) this.watches.clear();
     const previous=this.session===session && context?.from && this.sample?.token===context.from &&
       this.sample.key===context.key && this.sample.version===record.valueVersion ? this.sample : undefined;
+    const interrupted=this.session===session && (this.sample?.followingPending || this.sample?.follow && !previous);
     this.sample=context;
-    if (context) context.version=record.valueVersion;
+    if (context) {
+      context.version=record.valueVersion;
+      context.followingPending=Boolean(previous?.follow);
+    }
     this.session=session;
     const model={frameId:frame.id,pc:frame.instructionPointerReference,scopes:[],variables:[],path:[],watches:[]};
+    if (interrupted) model.followNotice='context';
     this.model=model;
     this.current=()=>this.model===model && current();
     this.version=()=>record.valueVersion;
     this.cache=new Map();
     let candidateRows,shownPath;
     this.publish=()=>{
+      if (context && context.version!==record.valueVersion && model.following) {
+        this.stopFollowing('write');
+        model.canFollow=false;
+        model.variables=[];
+        model.watches=[];
+      }
       if (shownPath!==model.path || candidateRows!==model.variables) {
         shownPath=model.path;
         model.viewId=++this.nextViewId;
@@ -79,14 +106,21 @@ class StudioDebugInspector {
       if (!context || this.sample!==context || context.version!==record.valueVersion ||
           (!previous && (model.busy || model.error))) return publish(model);
       const scope=localScope(model);
-      const locals=scope && readings(model.variables), watches=readings(model.watches);
+      model.canFollow=followable(model,scope);
+      const root=model.path.length===1;
+      const locals=scope && (root || model.following || model.followFrom) && readings(model.variables);
+      const watches=readings(model.watches);
+      if (model.following) context.follow={viewId:model.viewId,values:locals,
+        steps:model.path.slice(1).map(({name,key})=>({name,key}))};
       if (!model.busy && !model.error) {
         context.watches=watches;
-        if (scope) Object.assign(context,{scope,locals});
+        if (scope && root) Object.assign(context,{scope,locals});
       }
       if (!previous) return publish(model);
+      const before=root ? scope===previous.scope && previous.locals :
+        model.followFrom && previous.follow?.values;
       publish({...model,previousLine:previous.line,
-        variables:compare(model.variables,locals,scope===previous.scope && previous.locals),
+        variables:compare(model.variables,locals,before),
         watches:compare(model.watches,watches,previous.watches)});
     };
     await this.read(async valid=>{
@@ -100,7 +134,7 @@ class StudioDebugInspector {
         if (!valid()) return;
         model.error=error.message;
       }
-      return this.refresh_values(model,valid);
+      return this.refresh_values(model,valid,previous);
     });
   }
 
@@ -136,8 +170,9 @@ class StudioDebugInspector {
       const row=(scope ? model.scopes : model.variables)[id.index];
       if (!(row?.variablesReference>0) || (!scope && this.candidateVersion!==this.version())) return;
       const item={name:row.name,ref:row.variablesReference};
-      path=scope ? [item] : [...model.path,{...item,index:id.index}];
+      path=scope ? [item] : [...model.path,{...item,index:id.index,key:childKey(model.variables,id.index)}];
     }
+    this.stopFollowing();
     const ref=path.at(-1).ref;
     if (cache.version!==this.version() || !cache.has(ref))
       return this.read(async()=>({path,variables:await this.variables(path)}));
@@ -156,7 +191,32 @@ class StudioDebugInspector {
     } catch (error) {return {expression,error:error.message};}
   }
 
-  async refresh_values(model,valid) {
+  stopFollowing(notice) {
+    if (this.sample) delete this.sample.follow;
+    delete this.model.following;
+    delete this.model.followFrom;
+    this.model.followNotice=notice;
+  }
+
+  async followPath(model,valid,previous) {
+    const {follow,scope}=previous;
+    if (!scope || localScope(model)!==scope || model.error) return 'scope';
+    let variables=model.variables;
+    const path=[...model.path];
+    for (const {name,key} of follow.steps) {
+      if (this.sample.version!==this.version()) return 'write';
+      const index=variables.findIndex(row=>row.name===name);
+      if (childKey(variables,index)!==key) return 'missing';
+      path.push({name,index,key,ref:variables[index].variablesReference});
+      variables=await this.variables(path);
+      if (!valid()) return;
+      if (this.sample.version!==this.version()) return 'write';
+    }
+    Object.assign(this.sample,{scope,locals:readings(model.variables)});
+    Object.assign(model,{variables,path,following:true,followFrom:follow.viewId});
+  }
+
+  async refresh_values(model,valid,previous) {
     let variables=[];
     try {
       if (model.path.length) variables=await this.variables(model.path);
@@ -166,6 +226,21 @@ class StudioDebugInspector {
     }
     if (!valid()) return;
     model.variables=variables;
+    if (previous?.follow) {
+      try {
+        model.followNotice=await this.followPath(model,valid,previous);
+      } catch (error) {
+        if (!valid()) return;
+        model.error=error.message;
+        model.followNotice='missing';
+      }
+      if (!valid()) return;
+      this.sample.followingPending=false;
+      if (this.sample.version!==this.version()) {
+        model.variables=[];
+        model.followNotice='write';
+      }
+    }
     if (!this.watches.size) return;
     // Make locals readable even if one watch takes a long time. A failed
     // locals request still permits independent watches on globals.
@@ -193,6 +268,23 @@ class StudioDebugInspector {
   async act(op,id,capabilities) {
     if (!this.current?.() || this.model.busy) return;
     const {model,session}=this;
+    if (op==='followPath') {
+      if (!id || id.frameId!==model.frameId || id.viewId!==model.viewId || typeof id.enabled!=='boolean' ||
+          id.enabled===Boolean(model.following)) return;
+      if (!id.enabled) {
+        // Keep the comparison already on screen until the user moves away.
+        delete this.sample.follow;
+        model.following=false;
+      } else if (model.canFollow && !model.error && this.sample) {
+        if (this.sample.version===this.version()) model.following=true;
+        else {
+          this.stopFollowing('write');
+          model.canFollow=false;
+          model.variables=[];
+        }
+      } else return;
+      return this.publish(model);
+    }
     if (op==='watchVariable') {
       if (!id || id.frameId!==model.frameId || id.ref!==model.path.at(-1)?.ref ||
           !Number.isSafeInteger(id.index) || !id.expression || id.expression!==model.watchCandidates[id.index] ||
@@ -224,6 +316,8 @@ class StudioDebugInspector {
         await session.customRequest('setVariable',{variablesReference:model.path.at(-1).ref,name:id.name,value:id.value});
         if (!valid()) return;
         this.cache.clear();
+        this.stopFollowing(model.following ? 'write' : undefined);
+        model.canFollow=false;
         this.sample=undefined;
         model.variables=[];
         model.watches=[];
