@@ -527,14 +527,15 @@
       .replace(/^\s*#{1,6}\s+(.+)$/gm,'$1');
   }
 
-  function renderPassage(preview,item,raw,offset,refs,literal) {
+  function renderPassage(preview,item,raw,offset,refs,literal,inline) {
     const format=text=>{
       if (literal) return text;
       const source=previewText(text);
       if (!item.examples || !item.file.endsWith('.rst')) return source;
       return source.replace(/([a-zA-Z0-9,])\n(?=[a-zA-Z])/g,'$1 ');
     };
-    if (!(offset>=0 && offset<raw.length)) return referenceText(preview,format(raw),item,refs);
+    const append=text=>referenceText(preview,text,item,refs,inline);
+    if (!(offset>=0 && offset<raw.length)) return append(format(raw));
     // Mark the position before stripping RST roles and Markdown headings.
     // If the search itself matched markup, retain the original spelling.
     const token=raw.slice(offset,offset+item.match.length);
@@ -545,18 +546,19 @@
       at=offset;
     }
     const link=[...source.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)].find(hit=>
-      hit.index<=at && hit.index+hit[0].length>=at+token.length && refs.has(hit[0]) && hit[0]!==input.value.trim());
+      hit.index<=at && hit.index+hit[0].length>=at+token.length &&
+      (inline?.has(hit[0]) || (refs.has(hit[0]) && hit[0]!==input.value.trim())));
     const left=link?.index ?? at, right=left+(link?.[0] || token).length;
-    referenceText(preview,source.slice(0,left),item,refs);
+    append(source.slice(0,left));
     const mark=el('mark','current-hit');
     if (link) {
-      const control=referenceButton(link[0]);
+      const control=inline?.get(link[0])?.() ?? referenceButton(link[0]);
       control.replaceChildren(source.slice(left,at),mark,source.slice(at+token.length,right));
       preview.append(control);
-      refs.delete(link[0]);
+      if (!inline?.has(link[0])) refs.delete(link[0]);
     } else preview.append(mark);
     mark.textContent=token;
-    referenceText(preview,source.slice(right),item,refs);
+    append(source.slice(right));
   }
 
   function referenceButton(name) {
@@ -567,13 +569,14 @@
     return link;
   }
 
-  function referenceText(node,source,item,refs) {
+  function referenceText(node,source,item,refs,inline) {
     let start=0;
     for (const match of source.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
       const name=match[0];
-      if (!refs.delete(name) || name===input.value.trim()) continue;
+      const local=inline?.get(name);
+      if (!local && (!refs.delete(name) || name===input.value.trim())) continue;
       highlight(node,source.slice(start,match.index),item.match);
-      node.append(referenceButton(name));
+      node.append(local ? local() : referenceButton(name));
       start=match.index+name.length;
     }
     highlight(node,source.slice(start),item.match);
@@ -1027,8 +1030,9 @@
     } else revealPoint();
   }
 
-  // Only an open code card asks the worker for a signature. Keep its last
-  // few choices locally and keep just coordinates in reading history.
+  // Signatures are independent of the example, page and search. They are
+  // valid only for the current index, including the order of overloads.
+  const signatures=new Map();
   let apiPanel;
   function restoreApi(item,box,position) {
     if (!position) return;
@@ -1061,7 +1065,10 @@
     const other=button('',()=>select(picker.value,(choice+1)%names[picker.selectedIndex].total));
     other.title=t('下一处同名声明','Next declaration of the same name');
     let choice,declaration;
-    const cache=new Map();
+    const links=card.querySelectorAll('.example-name');
+    function mark(name) {
+      for (const link of links) link.classList.toggle('is-inspected',link.textContent===name);
+    }
     function render(row) {
       declaration=row;
       signature.textContent=row?.signature ?? t('正在读取声明…','Reading declaration…');
@@ -1075,12 +1082,14 @@
       if (!current?.items.includes(item)) return;
       picker.value=name;
       choice=next;
-      const row=cache.get(name+':'+choice);
+      mark(name);
+      const row=signatures.get(name+':'+choice);
       render(row);
       if (!row) host.postMessage({type:'exampleApi',session,sequence:current.sequence,id:item.id,index,
         at:item.point?.at ?? 0,inSection:item.inSection,name,choice});
     }
     function close() {
+      mark();
       toggle.setAttribute('aria-expanded','false');
       panel.remove();
       apiPanel=undefined;
@@ -1096,12 +1105,15 @@
     panel.append(picker,other,signature,source);
     card.querySelector('.example-tools').after(panel);
     toggle.setAttribute('aria-expanded','true');
-    apiPanel={item,toggle,close,position:()=>({index,name:picker.value,choice}),receive(data) {
+    apiPanel={item,toggle,close,inspect(name) {
+      if (picker.value!==name) select(name,0);
+      panel.scrollIntoView({block:'nearest'});
+    },position:()=>({index,name:picker.value,choice}),receive(data) {
       if (data.session!==session || data.sequence!==current?.sequence || data.id!==item.id ||
           data.index!==index || data.at!==(item.point?.at ?? 0) || data.inSection!==item.inSection ||
           data.name!==picker.value || data.choice!==choice) return;
-      if (cache.size>=12) cache.delete(cache.keys().next().value);
-      cache.set(data.name+':'+choice,data.declaration);
+      if (signatures.size>=24) signatures.delete(signatures.keys().next().value);
+      signatures.set(data.name+':'+choice,data.declaration);
       render(data.declaration);
     }};
     select(initial.name,saved ? position.choice : 0);
@@ -1123,6 +1135,7 @@
     copy.disabled=current.loading;
     copy.setAttribute('aria-live','polite');
     head.append(el('small','',example.language || t('示例','Example')),copy);
+    const inline=new Map();
     if (!current.loading && example.apis?.length) {
       const toggle=button('API · '+example.apis.length,()=>{
         const opened=apiPanel?.toggle===toggle;
@@ -1140,9 +1153,35 @@
       toggle.dataset.index=index;
       toggle.setAttribute('aria-expanded','false');
       head.append(toggle);
+      for (const {name} of example.apis) {
+        let first=true;
+        inline.set(name,()=>{
+          const link=button('',()=>{
+            if (!current?.items.includes(item)) return;
+            if (apiPanel?.toggle!==toggle) {
+              apiPanel?.close();
+              openApis(item,index,toggle,group,{name,choice:0});
+            }
+            apiPanel.inspect(name);
+          });
+          link.className='example-name';
+          link.title=t('就地查看声明','Inspect declaration here')+' · '+name;
+          // Repetitions remain clickable without creating a long tab chain.
+          if (!first) link.tabIndex=-1;
+          first=false;
+          highlight(link,name,item.match);
+          return link;
+        });
+      }
+      group.addEventListener('keydown',event=>{
+        if (event.key==='Escape' && event.target.matches('.example-name') && apiPanel?.toggle===toggle) {
+          event.preventDefault();
+          apiPanel.close();
+        }
+      });
     }
     const code=el('pre','');
-    renderPassage(code,item,example.code,example.active,refs,true);
+    renderPassage(code,item,example.code,example.active,refs,true,inline);
     group.append(head,code);
     return group;
   }
@@ -1566,6 +1605,7 @@
       kind=data.kind;page=data.page;within=data.within;group=data.group;subset=data.subset;
       selectTab();
     } else if (data.type==='index') {
+      signatures.clear();
       if (session!==undefined) openFirst=false;
       session=data.session;
       page=0;
@@ -1582,6 +1622,7 @@
       location.title=location.textContent;
       status.textContent=t('正在读取手册…','Reading manuals…');
     } else if (data.type==='updating' && data.session===session) {
+      signatures.clear();
       closeMatchList();
       lastMatches=undefined;
       walk.hidden=true;

@@ -1865,7 +1865,7 @@ function exercise(markdown) {
     check(messages.at(-1).kind==='example' && !messages.at(-1).within,'example lookup by symbol');
     const examplePage={...chapter,kind:'example',sequence:34,counts:{...chapter.counts,example:1},
       items:[{...doc,id:'8:0',match:'k_mutex_lock',preview:'k_mutex_lock(a);',
-        examples:[{start:0,end:16,active:0,language:'c',code:'k_mutex_lock(a);',
+        examples:[{start:0,end:16,active:0,language:'c',code:'k_mutex_lock(a); mutex_init(a); k_mutex_lock(a); k_mutex_lock2(a);',
           apis:[{name:'mutex_init',total:1},{name:'k_mutex_lock',total:2}]}]}]};
     send(examplePage);
     check(walk.hidden,'omit navigation for a single result');
@@ -1893,6 +1893,23 @@ function exercise(markdown) {
     check(messages.length===countBefore && prototype.textContent===declaration.signature,'reuse first declaration');
     key(document.querySelector('.example-signature select'),'Escape');
     check(document.activeElement===inspect && !document.querySelector('.example-signature'),'close the signature in place');
+    const names=[...document.querySelectorAll('.manual-example .example-name')];
+    check(names.length===3 && names[0].querySelector('.current-hit') && names[2].tabIndex===-1,
+      'query, exact names and repeats are actionable with one tab stop per name');
+    names[2].click();
+    check(messages.length===countBefore && document.querySelectorAll('.example-name.is-inspected').length===2,
+      'reopen on a repeated name without another request');
+    names[1].click();
+    check(messages.at(-1).name==='mutex_init' && messages.at(-1).type==='exampleApi' &&
+      names[1].matches('.is-inspected') && !names[2].matches('.is-inspected'),'inspect a different name in the card');
+    send({...messages.at(-1),declaration:{...declaration,signature:'void mutex_init(int a);'}});
+    check(document.querySelector('.example-prototype').textContent==='void mutex_init(int a);','show second name');
+    names[0].click();
+    check(document.querySelector('.example-prototype').textContent===declaration.signature &&
+      document.querySelector('.manual-example pre').textContent===examplePage.items[0].examples[0].code,
+      'switch back without changing source text');
+    key(names[0],'Escape');
+    check(!document.querySelector('.example-signature,.example-name.is-inspected'),'close and clear active name');
     const context=document.querySelector('.example-context');
     context.focus();
     context.click();
@@ -1920,6 +1937,15 @@ function exercise(markdown) {
     check(messages.at(-1).inSection===false,'request code only');
     send({type:'occurrence',item:shownExample,session:4,sequence:34});
     check(!document.querySelector('.manual-prose'),'collapse section in place');
+    const beforeReopen=messages.length;
+    document.querySelector('.example-name').click();
+    check(messages.length===beforeReopen && document.querySelector('.example-prototype').textContent===declaration.signature,
+      'reuse signature across excerpt changes');
+    send({type:'updating',session:4});
+    send({...examplePage,sequence:35});
+    check(messages.at(-1).type==='exampleApi' && messages.at(-1).sequence===35 &&
+      document.querySelector('.example-prototype').textContent!==declaration.signature,
+      'refresh the open declaration when the index changes');
     back.click();
     send({...data,items:[formatted],sequence:35});
     check(document.querySelector('.declaration')?.textContent===signature,'back to original API');
