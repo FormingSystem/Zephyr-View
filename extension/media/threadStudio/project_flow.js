@@ -238,6 +238,18 @@ globalThis.ZephyrProjectFlow=(()=>{
           if (select_step()) this.reveal(site);
         }];
       });
+      // A repeated call needs distinct source links, but just one manual lookup.
+      const documented=new Set();
+      for (const site of sites) {
+        if (site.shadowed || documented.has(site.name) || !/^[A-Za-z_]\w{0,119}$/.test(site.name)) continue;
+        const external=site.direction==='call' && !site.targets?.length;
+        if (!external && !['in','out','access','unexpanded'].includes(site.direction)) continue;
+        documented.add(site.name);
+        const revision=this.model.revision;
+        actions.push([this.t('查手册','Look up API')+' · '+site.name,()=>{
+          if (revision===this.model?.revision && select_step()) this.send('manual',{revision,id:site.id});
+        }]);
+      }
       if (path && !path.root.hidden && !row.inlinePath?.length && sites.length) {
         for (const {work,submission:{site}} of path.work.outgoing()) {
           if (!sites.includes(site)) continue;

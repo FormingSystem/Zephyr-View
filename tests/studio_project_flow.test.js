@@ -726,7 +726,7 @@ test('a statement drills down across files and one Alt+Left restores that exact 
   const {function_flow}=require('../extension/source_control_flow');
   const files=[
     file('main.c',['int main(int (*fp)(int)) {','  int value = work(1) +',
-      '    work(2) + sizeof(work(8)); work(4);','  fp(value);','  overload();','  return missing();','}']),
+      '    work(2) + sizeof(work(8)); work(4);','  fp(value);','  overload();','  k_msleep(2) + k_msleep(8);','  return missing();','}']),
     file('a.c',['int work(int n) { return n; }','void overload(void) {}']),
     file('b.c',['void overload(void) {}'])
   ];
@@ -750,12 +750,20 @@ test('a statement drills down across files and one Alt+Left restores that exact 
       const entry=actions().filter(b=>b.textContent.startsWith('Enter callee'));
       check(entry.length===2 && entry[0].textContent.endsWith('L2:15') && entry[1].textContent.endsWith('L3:5'),
         'two distinct calls in a multiline expression, excluding sizeof and the next statement');
+      check(!actions().some(b=>b.textContent.startsWith('Look up API')),'resolved local calls retain compact actions');
       const step=flow.control.selected;
       entry[1].click();receive();
       check(flow.selected===work.id && flow.control.selected===graphs[work.id].entry,'enter the resolved callee at its entry');
       alt('ArrowLeft');check(flow.selected===main.id && flow.control.selected===step,'one back restores the calling statement');
       alt('ArrowRight');check(flow.selected===work.id && flow.control.selected===graphs[work.id].entry,'one forward restores the callee');
       alt('ArrowLeft');
+      find('k_msleep(2)').click();
+      const lookups=actions().filter(b=>b.textContent.startsWith('Look up API'));
+      check(lookups.length===1 && lookups[0].textContent.includes('k_msleep'),'one manual action per external API');
+      const sleep=flow.control.selected;
+      lookups[0].click();
+      check(sent.at(-1)[0]==='manual' && sent.at(-1)[1].id===main.calls.find(s=>s.name==='k_msleep').id &&
+        sent.at(-1)[1].revision===model.revision && sleep===flow.control.selected,'lookup keeps the step and sends a trusted handle');
       for (const [symbol,call,op] of [['fp(value)','fp','reveal'],['overload();','overload','definition'],['return missing','missing','definition']]) {
         const node=find(symbol);node.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
         const menu=[...document.querySelectorAll('[role=menuitem]')],item=menu.find(b=>b.textContent.includes(' · '+call+' · L'));

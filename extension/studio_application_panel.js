@@ -169,7 +169,7 @@ class studio_application_panel {
           revision!==this.flow.serial || !Number.isSafeInteger(id)) return;
       const location=this.flow.locations?.get(id);
       const site=location?.row;
-      if (!site || !['in','out','access'].includes(site.direction) ||
+      if (!site || site.shadowed || !['in','out','access','call','unexpanded'].includes(site.direction) ||
           typeof site.operation!=='string' || !/^[A-Za-z_]\w{0,119}$/.test(site.operation)) return;
       if (this.target.folder()?.uri.toString()!==this.folder.uri.toString()) {
         return this.panel.webview.postMessage({notice:this.api.env.language.startsWith('zh')?

@@ -20,13 +20,18 @@ test('the diagram sends only the current, trusted call name to its own workspace
   const flow={serial:8,revision:8,locations:new Map([
     [2,{row:{operation:'k_mutex_unlock',direction:'out'}}],
     [3,{row:{operation:'k_mutex_lock',direction:'in'}}],
-    [4,{row:{operation:'thread_entry',direction:'call'}}]
+    [4,{row:{operation:'thread_entry',direction:'entry'}}],
+    [5,{row:{operation:'k_msleep',direction:'call'}}],
+    [6,{row:{operation:'DT_ALIAS',direction:'unexpanded'}}],
+    [7,{row:{operation:'fp',direction:'indirect'}}],
+    [8,{row:{operation:'k_msleep',direction:'call',shadowed:true}}],
+    [9,{row:{operation:'invalid()',direction:'call'}}]
   ])};
   const panel={visible:true,viewColumn:1,webview:{postMessage:value=>notices.push(value)}};
   const studio={api,flow,panel,folder,target:{folder:()=>folder}};
   const lookup=(id,revision=8)=>Studio.prototype.handle.call(studio,
     {action:'projectFlow',op:'manual',revision,id,operation:'untrusted_name'});
-  for (const value of [4,9,'3',null]) await lookup(value);
+  for (const value of [4,7,8,9,10,'3',null]) await lookup(value);
   await lookup(3,7);
   flow.serial=9;await lookup(3);flow.serial=8;
   api.workspace.isTrusted=false;await lookup(3);api.workspace.isTrusted=true;
@@ -42,10 +47,12 @@ test('the diagram sends only the current, trusted call name to its own workspace
   api.window={visibleTextEditors:[editor(1,source),editor(2,'file:///other/a.c'),editor(3,'file:///app/doc.md','markdown')]};
   await lookup(3);
   api.window.visibleTextEditors.push(editor(4,'file:///app/b.cpp','cpp'),editor(5,source));
-  await lookup(3);await lookup(2);
+  await lookup(3);await lookup(2);await lookup(5);await lookup(6);
   assert.deepEqual(commands,[
     ['zephyrWorkbench.searchManual',{apiName:'k_mutex_lock',diagramColumn:1,sourceColumn:undefined}],
     ['zephyrWorkbench.searchManual',{apiName:'k_mutex_lock',diagramColumn:1,sourceColumn:5}],
-    ['zephyrWorkbench.searchManual',{apiName:'k_mutex_unlock',diagramColumn:1,sourceColumn:4}]
+    ['zephyrWorkbench.searchManual',{apiName:'k_mutex_unlock',diagramColumn:1,sourceColumn:4}],
+    ['zephyrWorkbench.searchManual',{apiName:'k_msleep',diagramColumn:1,sourceColumn:4}],
+    ['zephyrWorkbench.searchManual',{apiName:'DT_ALIAS',diagramColumn:1,sourceColumn:4}]
   ]);
 });
