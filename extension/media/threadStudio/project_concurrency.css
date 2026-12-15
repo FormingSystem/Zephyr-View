@@ -49,6 +49,9 @@
 }
 .concurrency-query button::before {content:"▸";margin-inline-end:.32em;}
 .concurrency-query button[aria-expanded=true]::before {content:"▾";}
+.concurrency-query .concurrency-back-site::before {content:"↶";}
+.project-concurrency .concurrency-follow-entry {border-color:var(--concurrency-border);padding:.22em .48em;}
+.concurrency-follow-entry::before {content:"↑";margin-inline-end:.32em;}
 .concurrency-finder button[aria-pressed=true] {
   color:var(--diagram-text);background:color-mix(in srgb,var(--diagram-accent) 13%,var(--diagram-paper));
   border-color:var(--diagram-accent);

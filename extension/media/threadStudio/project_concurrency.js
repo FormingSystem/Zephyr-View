@@ -285,8 +285,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.toggle.hidden=!object?.sites.length;
       if (this.object===object && object?.origins===this.origins) return;
       // Carry the exact registration across objects, never just its handler.
-      const key=this.allObjects && this.selected?.key;
-      const keep=key && !this.toggle.hidden && access_origins(object,this.finder.panel.data).has(key);
+      const entry=this.allObjects && this.selected?.entry;
+      const keep=entry && this.finder.panel.currentEntries.has(entry);
       const saved=keep && this.snapshot(),open=!this.body.hidden;
       this.object=object;
       this.show(false);this.list.replaceChildren();this.controls.clear();
@@ -294,7 +294,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.rows=this.matches=this.visible=undefined;
       this.origins=this.selected=this.calls=this.registration=undefined;
       this.clear.hidden=true;this.allObjects=false;
-      if (keep) this.restore(key,open,saved);
+      if (keep) this.restore(origin_key(entry),open,saved,entry);
     }
 
     label({entry}) {
@@ -309,8 +309,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.toggle.setAttribute('aria-expanded',String(open));
       if (!open) return;
       this.origins??=access_origins(this.object,this.finder.panel.data);
+      if (this.selected) this.select(this.origins.get(this.selected.key));
       if (!this.rows) this.index();
-      this.filter(this.offset);
+      // Following an entry leaves the table closed. Locate its page lazily.
+      this.filter(this.offset ?? this.rows.indexOf(this.selected));
     }
 
     index() {
@@ -452,10 +454,19 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return {query:this.search.value,kind:this.kind,offset:this.offset,allObjects:this.allObjects};
     }
 
-    restore(key,open,state) {
-      if (key && !this.toggle.hidden) this.origins??=access_origins(this.object,this.finder.panel.data);
+    restore(key,open,state,entry) {
+      if (key && !this.toggle.hidden && (!entry || open)) this.origins??=access_origins(this.object,this.finder.panel.data);
       this.search.value=state.query;this.kind=state.kind;this.offset=state.offset;
-      this.select(this.origins?.get(key));
+      let origin=this.origins?.get(key);
+      if (entry && !origin) {
+        // The graph already resolved this registration. Do not materialize
+        // every other thread and IRQ until the origins table is requested.
+        const groups=[];
+        for (const {access} of this.finder.panel.cards.values())
+          if (access?.entries.includes(entry)) groups.push({calls:access.calls});
+        if (groups.length) origin={entry,key,groups};
+      }
+      this.select(origin);
       this.allObjects=!!(this.selected?.entry && state.allObjects);
       this.mark();
       this.show(open && !this.toggle.hidden);
@@ -775,8 +786,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         this.list.querySelector('[aria-pressed=true]')?.focus();
       });
       this.pager=el('div','concurrency-origin-pages',this.prev,this.next,this.locate);
+      this.follow=button(t('跟踪该入口','Follow this entry'),()=>{
+        if (this.origin && panel.info.contains(this.root)) finder.follow(this);
+      },'concurrency-follow-entry');
+      this.follow.hidden=true;
       this.root=el('section','concurrency-site-origins',
-        el('div','concurrency-steps',this.count,this.pager),this.filter.root,this.list,this.path.root);
+        el('div','concurrency-steps',this.count,this.follow,this.pager),this.filter.root,this.list,this.path.root);
       this.root.onkeydown=event=>{
         if (event.key!=='Escape' || !this.origin || event.isComposing) return;
         event.preventDefault();event.stopPropagation();
@@ -791,9 +806,19 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return {key:this.origin && origin_key(this.origin.entry),start:this.start,via:this.path.picks,filter:this.filter.snapshot()};
     }
 
+    set_entry(entry) {
+      this.origin=entry?{entry}:undefined;
+      this.follow.hidden=!entry;
+      if (!entry) return;
+      const {t}=this.panel;
+      this.follow.title=t('在访问总览中定位','Locate in access overview')+' · '+(entry.name || irq_name(entry))+' · '+position(entry);
+      this.follow.setAttribute('aria-label',this.follow.textContent+' · '+this.follow.title);
+    }
+
     show(access,saved,row=access?.card.row) {
       if (!access) {
-        this.access=this.origin=this.item=undefined;
+        this.access=this.item=undefined;
+        this.set_entry();
         this.visible=undefined;
         this.filter.show();
         this.path.show(undefined);
@@ -805,7 +830,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (this.access!==access) this.visible=undefined;
         this.access=access;
         const entry=saved?.key && entries.find(row=>origin_key(row)===saved.key);
-        this.origin=entry?{entry}:undefined;
+        this.set_entry(entry);
         this.filter.show(entries,saved?.filter);
         this.page(saved?.start || 0);
       }
@@ -817,7 +842,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     select(entry,pick,remember=true) {
       const active=this.origin?.entry;
-      this.origin=entry?{entry}:undefined;
+      this.set_entry(entry);
       const sameRoot=entry && active?.targets[0]===entry.targets[0];
       this.locate.hidden=true;
       for (const node of this.list.children) node.setAttribute('aria-pressed',String(node===pick));
@@ -1670,6 +1695,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.input.placeholder=t('搜索对象、接口、函数或文件','Find object, API, function or file');
       this.input.setAttribute('aria-label',this.input.placeholder);
       this.toggle=button(t('访问总览','Access overview'),()=>this.show(this.body.hidden),'concurrency-overview');
+      this.back=button(t('返回原访问','Back to original site'),()=>this.return_to_site(),'concurrency-back-site');
+      this.back.hidden=true;
       this.origin=new origin_filter(this);
       this.path=new access_path(this,item=>this.open(item),()=>this.remember());
       this.comparison=new access_comparison(this);
@@ -1699,7 +1726,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.count.setAttribute('aria-label',t('当前匹配位置','Current match'));
       this.walk=el('div','concurrency-walk',this.previous,this.count,this.next);
       this.body=el('section','concurrency-results',this.tags,this.summary,this.list,el('div','concurrency-footer',this.walk,this.pages),this.path.root);
-      this.root=el('div','concurrency-finder',el('div','concurrency-query',this.input,this.origin.toggle,this.toggle),
+      this.root=el('div','concurrency-finder',el('div','concurrency-query',this.back,this.input,this.origin.toggle,this.toggle),
         this.origin.body,this.body);
       this.show(false);
       this.input.oninput=()=>this.show(true);
@@ -1724,23 +1751,57 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         origin:this.origin.selected?.key,originsOpen:!this.origin.body.hidden,originFilter:this.origin.snapshot(),via:this.path.picks};
     }
 
+    follow(side) {
+      const {panel,comparison}=this;
+      if (panel.finder!==this) return;
+      const {entry}=side.origin,{row}=side.item,via=side.path.picks;
+      const peer=side===comparison.other;
+      this.returnSite={restore:panel.bookmark(true),peer};
+      this.back.hidden=false;
+      this.back.title=this.back.textContent+' · '+side.access.fn.name+' · '+row.path+' · '+position(row);
+      this.back.setAttribute('aria-label',this.back.title);
+      // A comparison may be a different column on the very same card.
+      // Promote it using the existing swap, without sending a reveal.
+      this.show(false);
+      if (peer) panel.locate_access(panel.data.objects.get(panel.selected),row,false);
+      this.origin.restore(origin_key(entry),false,{query:'',kind:'all',allObjects:panel.data.objects.size>1},entry);
+      this.input.value='';this.kind='all';
+      this.show(true,undefined,via);
+      this.remember();
+      const hit=this.list.querySelector('[aria-pressed=true]');
+      hit?.focus({preventScroll:true});
+      this.root.scrollIntoView({block:'start'});
+      hit?.scrollIntoView({block:'nearest'});
+    }
+
+    return_to_site() {
+      if (this.panel.finder!==this || !this.returnSite) return;
+      const {restore,peer}=this.returnSite;
+      this.returnSite=undefined;this.back.hidden=true;
+      if (!restore()) return;
+      this.panel.bookmark();
+      const side=peer?this.comparison.other:this.comparison.current;
+      side.follow.focus({preventScroll:true});
+      side.root.scrollIntoView({block:'nearest'});
+      side.follow.scrollIntoView({block:'nearest'});
+    }
+
     restore(state) {
       this.input.value=state.query;
       this.local=state.local;
       this.kind=state.kind;
       this.origin.restore(state.origin,state.originsOpen,state.originFilter);
-      this.show(state.open,state.offset);
-      if (state.open && this.path.picks!==state.via) {
-        this.path.picks=state.via;
-        this.path.render();
-      }
+      this.show(state.open,state.offset,state.via);
     }
 
-    show(open,offset) {
+    show(open,offset,via) {
       if (open && this.panel.finder!==this) return;
       this.body.hidden=!open;
       this.toggle.setAttribute('aria-expanded',String(open));
-      if (open) this.filter(offset);
+      if (!open) return;
+      this.pendingPath=via;
+      try {this.filter(offset);}
+      finally {this.pendingPath=undefined;}
     }
 
     filter(offset) {
@@ -1866,7 +1927,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.after=here?index+1:this.offset;
       this.previous.disabled=!this.items[this.before];
       this.next.disabled=!this.items[this.after];
-      this.path.show(this.origin.selected,this.items[here?index:this.offset],!here);
+      this.path.show(this.origin.selected,this.items[here?index:this.offset],!here,this.pendingPath);
     }
 
     step(delta) {
@@ -2160,8 +2221,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.draw_diagram();this.highlight();if (remember) this.bookmark();
     }
 
-    bookmark() {
-      if (!this.history || !this.finder) return;
+    bookmark(capture=false) {
+      if (!this.finder || !this.history && !capture) return;
       const item=this.selected,pin=this.pinned,occurrence=this.occurrence;
       const {x,y,scale,fitted}=this.camera;
       // Keep only primitive search state, never a model, DOM row or result
@@ -2171,7 +2232,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const owner=this.expandedEntry && location_key(this.expandedEntry,'entry');
       const query=this.entrySearch?.value,related=this.relatedOnly,limit=this.entryLimit;
       const selection=[site.current?.key,site.current?.via,site.peer,site.kind,site.other?.key,site.other?.via];
-      this.history.visit(JSON.stringify(['concurrency',item,pin,occurrence,reading,selection]),()=>{
+      const restore=()=>{
         if (!this.has_item(item)) return false;
         this.activate?.();
         const redraw=!pin || item!==this.selected;
@@ -2193,7 +2254,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         Object.assign(this.camera,{x,y,scale,fitted});
         if (fitted) this.camera.fit();else this.camera.apply();
         return true;
-      });
+      };
+      this.history?.visit(JSON.stringify(['concurrency',item,pin,occurrence,reading,selection]),restore);
+      return restore;
     }
 
     draw_objects(draw=true) {
