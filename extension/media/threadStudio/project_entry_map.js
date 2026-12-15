@@ -65,6 +65,39 @@ globalThis.ZephyrEntryMap=(()=>{
     return item;
   }
 
+  function addChain(block,chain,sources,page) {
+    const reveal=()=>chain.map(hop=>row(sources,hop));
+    if (chain.length<4) return block.append(...reveal());
+    const {t,action}=sources;
+    const head=chain[0].node.site;
+    const fold=action('',()=>{
+      if (page.open.delete(head)) {
+        for (const item of rows) item.remove();
+        rows=undefined;
+        update();
+        fold.focus({preventScroll:true});
+      } else {
+        page.open.add(head);
+        update();
+        rows[0].querySelector('button').focus({preventScroll:true});
+      }
+    },'call-map-fold');
+    let rows;
+    function update() {
+      const expanded=page.open.has(head);
+      const n=chain.length;
+      fold.textContent=expanded ? t('收起 '+n+' 层','Collapse '+n+' calls') : t('展开 '+n+' 层','Show '+n+' calls');
+      fold.setAttribute('aria-expanded',String(expanded));
+      fold.title=chain[0].node.fn.name+' → '+chain.at(-1).node.fn.name;
+      if (expanded) {
+        rows=reveal();
+        fold.after(...rows);
+      }
+    }
+    block.append(fold);
+    update();
+  }
+
   // Fold only uninterrupted chains. Entries and junctions stay visible even
   // when a page contains many long paths through different helper functions.
   function branch(sources,node,page,next) {
@@ -83,22 +116,7 @@ globalThis.ZephyrEntryMap=(()=>{
         child=child.children[0];
       }
       block.append(branch(sources,child,page,tail));
-      if (chain.length) {
-        chain.reverse();
-        const reveal=()=>chain.map(hop=>row(sources,hop));
-        const head=chain[0].node.site;
-        if (chain.length<4 || page.open.has(head)) block.append(...reveal());
-        else {
-          const {t,action}=sources;
-          const fold=action(t('展开 '+chain.length+' 层','Show '+chain.length+' calls'),()=>{
-            page.open.add(head);
-            const rows=reveal();
-            fold.replaceWith(...rows);
-            rows[0].querySelector('button').focus({preventScroll:true});
-          },'call-map-fold');
-          block.append(fold);
-        }
-      }
+      if (chain.length) addChain(block,chain.reverse(),sources,page);
     }
     block.append(row(sources,link));
     return block;
@@ -109,6 +127,9 @@ globalThis.ZephyrEntryMap=(()=>{
     list.classList.add('call-map-view');
     const body=el('div','call-results call-map-body');
     const rows=sources.resumeMap?.rows || trace.roots.map(entry=>({entry,key:key(entry)}));
+    // Keep four recent trees in this drawer only. Remount the buttons so a
+    // detached control can never address a different filter or build.
+    const pages=new Map();
     let query,matches;
     const render=filtered=>{
       body.replaceChildren();
@@ -123,8 +144,12 @@ globalThis.ZephyrEntryMap=(()=>{
         return;
       }
       const page=sources.mapPage,start=page*size;
-      const result=sources.resumeMap || {trace,rows,matches,query:sources.query,index:page,open:new Set(),
+      const slot=page+'/'+sources.query;
+      const result=sources.resumeMap || pages.get(slot) || {trace,rows,matches,query:sources.query,index:page,open:new Set(),
         ...trace.entryMap(matches.slice(start,start+size).map(row=>row.entry))};
+      pages.delete(slot);
+      pages.set(slot,result);
+      if (pages.size>4) pages.delete(pages.keys().next().value);
       const {tree,choices}=result;
       const legend=el('div','call-map-legend',el('small','',t('最短路径 ↓','Shortest paths ↓')));
       if (!tree?.count) legend.append(el('strong','',sources.nav.view.by_id.get(sources.nav.view.selected).name));

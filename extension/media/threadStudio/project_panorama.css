@@ -176,6 +176,9 @@
   display:block;white-space:normal;padding-inline-start:2.25em;
   background:linear-gradient(var(--rail),var(--rail)) calc(.725em - 2px) center/2px 100% no-repeat;
 }
+.call-map-fold::before {content:'▸';margin-inline-end:.4em;}
+.call-map-fold[aria-expanded=true]::before {content:'▾';}
+.pan-call-path .call-map-fold[aria-expanded=true] {color:var(--diagram-accent);}
 .call-map-node:has(.call-map-row:is(:hover,:focus-within)) {--rail:var(--diagram-accent);}
 .call-map-node:has(> :is(.call-map-node,.call-map-fork) .call-map-row:is(:hover,:focus-within))>.call-map-row,
 .call-map-row:is(:hover,:focus-within),.call-map-row:is(:hover,:focus-within) ~ .call-map-row {

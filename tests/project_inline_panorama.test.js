@@ -2383,10 +2383,23 @@ test('entry map pages bound entries before drawing and unfolds long private runs
       click('.call-walk-return');answer();
       const focused=document.activeElement;
       check(!trigger.isConnected && focused!==trigger && focused.dataset.site===trigger.dataset.site &&
-        focused.matches('.call-map-site') && !one('.call-map-fold'),'fresh controls preserve the expanded link and focus');
+        focused.matches('.call-map-site') && one('.call-map-fold[aria-expanded=true]'),'fresh controls preserve the expanded link and focus');
       const box=focused.getBoundingClientRect(),area=one('.call-map-view').getBoundingClientRect();
       check(box.top>=area.top && box.bottom<=area.bottom+1,'the original link is visible');
     };
+    click('.call-map-fold');
+    const staleHop=one('.call-map-site[data-site="'+fn('phase4').calls[0].id+'"]');
+    check(one('.call-map-fold[aria-expanded=true]').textContent==='Collapse 6 calls','one button toggles the chain');
+    click('.call-map-turn:enabled');click('.call-map-turn:enabled');
+    check(!staleHop.isConnected && one('.call-map-fold[aria-expanded=true]'),'paging keeps open chains but not detached controls');
+    staleHop.click();
+    check(!one('.call-walk') && messages.length===start,'stale hop cannot select a route');
+    const fold=one('.call-map-fold');
+    fold.click();
+    check(fold.getAttribute('aria-expanded')==='false' && document.activeElement===fold &&
+      !one('.call-map-site[data-site="'+fn('phase4').calls[0].id+'"]'),'collapse in place and retain keyboard focus');
+    search('thread_25');search('');click('.call-map-turn:enabled');
+    check(one('.call-map-fold[aria-expanded=false]'),'revisit the collapsed page after filtering');
     click('.call-map-fold');visit();
     check(one('.call-map-pages').textContent.includes('25–27 / 27'),'reopen the second page of the unfiltered map');
     const returned=messages.length;
