@@ -74,6 +74,27 @@
 }
 .studio-watch-history small {color:var(--vscode-descriptionForeground);}
 .studio-history-source {max-width:35%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.studio-pair-nav {
+  flex:1 1 100%;display:grid;grid-template-columns:2em minmax(0,1fr) 2em;align-items:center;
+}
+#commands .studio-pair-nav button {padding:.2em;display:flex;justify-content:center;align-items:baseline;gap:.4em;flex-wrap:wrap;}
+#commands .studio-pair-nav button:enabled {color:var(--vscode-textLink-foreground,LinkText);}
+#commands .studio-pair-nav button[aria-current] {outline:1px solid var(--vscode-focusBorder,Highlight);outline-offset:-2px;}
+.studio-pair-watch {
+  display:grid;align-items:baseline;padding:.35em 0;border-block-end:1px solid var(--vscode-panel-border,#64767955);
+}
+.studio-pair-values,.studio-pair-stops {
+  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  gap:.4em;align-items:baseline;text-align:center;font-variant-numeric:tabular-nums;
+}
+.studio-pair-values {padding-inline:2em;}
+.studio-pair-watch > code {padding-inline:.5em;}
+.studio-pair-watch:not(.studio-value-change) .studio-pair-values {color:var(--vscode-descriptionForeground);}
+.studio-stop-list .studio-pair-watch.studio-value-change code:first-child {font-weight:normal;}
+@container (width > 33rem) {
+  .studio-pair-nav {padding-inline-start:36%;}
+  .studio-pair-watch {grid-template-columns:36% minmax(0,1fr);}
+}
 #commands .studio-watch-history .studio-inspector-header > button,
 .studio-stop-list span {color:var(--vscode-textLink-foreground,LinkText);}
 #commands .studio-stop-list button {

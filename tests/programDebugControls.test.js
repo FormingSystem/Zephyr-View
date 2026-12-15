@@ -930,6 +930,69 @@ test('pin history compares consecutive stops, skips plateaus and reveals either 
       }});
   });
 
+test('paired pins match exact stops across loop iterations, late pins and gaps without reading the debugger',
+  browser_required,async t=>{
+    const h=await pausedCounter(t),frames=h.frames;
+    h.frames=()=>{const rows=frames();rows[0].line=20;return rows;};
+    h.results.evaluate=({expression})=>{
+      if (expression==='count * 2') return {result:h.line<22?'4':'8'};
+      if (expression==='missing' && h.line===22) return {result:'<unavailable>'};
+      if (expression==='stable') return {result:'9'};
+      return {result:String(h.line)};
+    };
+    for (const name of ['stable','late','moving','missing']) await h.act('watchAdd',name);
+    const ready=h.state(),steps=[];
+    for (let i=0;i<4;i++) {await h.step();steps.push(h.state());}
+    await h.step({command:'continue'});
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial:h.initial,ready,steps,interrupted:h.state()},
+      exercise:({initial,ready,steps,interrupted})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        bar.update(ready);
+        const {panel,history}=bar.inspector;
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(0,350));};
+        const pin=index=>panel.querySelectorAll('.studio-pin-watch')[index].click();
+        const group=()=>[...history.list.querySelectorAll('.studio-pair-watch')];
+        const readings=()=>Object.fromEntries(group().map(row=>[row.firstChild.textContent,row.lastChild.textContent]));
+        const sites=()=>[...history.stops.querySelectorAll('button')];
+        panel.style.width='min(100%,300px)';
+        for (const index of [0,1,3,4]) pin(index);
+        bar.update(steps[0]);pin(2);
+        bar.update(steps[1]);bar.update(steps[2]);
+        panel.querySelector('.studio-history-button').click();
+        history.together.click();
+        expect(group().length===5 && group()[0].firstChild.textContent==='count * 2' &&
+          readings()['count * 2']==='8→8' && readings().moving==='22→23','latest pair and stable anchor');
+        expect(group()[1].classList.contains('studio-value-change') && readings().missing==='Not recorded→23',
+          'prioritize changes, never backfill an absent value');
+        history.older.click();history.older.click();
+        expect(history.older.disabled && readings().late==='Not recorded→21' && readings().missing==='Not recorded→Not recorded',
+          'sampling starts at pin time and resumes only after a readable stop');
+        expect(readings().moving==='20→21' && panel.scrollWidth<=panel.clientWidth,'oldest pair and compact layout');
+        history.together.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+        expect(readings().moving==='21→22' && actions.length===1,'switching pairs stays local');
+        sites()[0].click();sites()[1].click();
+        expect(actions.slice(1).every(a=>a.op==='watchSource' && a.token===steps[2].token) &&
+          actions[1].id.stop===steps[0].token && actions[2].id.stop===steps[1].token,'same line, different stop tokens');
+        history.changes.click();
+        history.list.querySelector('.studio-stop-pair button').click();
+        history.together.click();
+        expect(readings()['count * 2']==='4→8','keep both ends when entering through the older half');
+        const stale=sites()[0];
+        bar.update(steps[3]);
+        expect(readings().missing==='23→24' && history.newer.disabled,'follow both watches on the next step');
+        const anchored=group()[0],{inspection}=steps[3];
+        bar.update(steps[3]);
+        expect(group()[0]===anchored,'a duplicate publication preserves the comparison');
+        bar.update({...steps[3],inspection:{...inspection,watchStep:{...inspection.watchStep,unreadable:[3]}}});
+        expect(readings().moving==='Not recorded→Not recorded','a failed peer cannot leave a stale row at the same stop');
+        bar.update(interrupted);stale.click();
+        expect(history.root.hidden && !group().length && !sites().length && actions.length===4,'clear on resume');
+      }});
+  });
+
 test('quick watch accepts named fields and registers but never guesses shadowed or missing expressions',async t=>{
   const h=inspecting(t);
   h.results.variables=()=>({variables:[
