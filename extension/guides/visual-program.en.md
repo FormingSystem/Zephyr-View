@@ -80,12 +80,18 @@ Studio fills in unambiguous steps and pauses at the next fork. If only one path 
 
 Tracing uses the current index and build information from functions already analyzed. It does not verify every build condition in the project. Studio excludes calls known to be compiled out and flags paths with uncertain conditions. To avoid recursion, path comparison skips functions already on the path. If the search stops at a limit, the list may be incomplete. Synchronous paths exclude asynchronous wakeups. A function with no known callers still needs an entry binding to appear here.
 
-**Pin multiple reading positions.** To compare `main → save_config` with `main → commit_config → save_config`, follow the first path and select a statement or edge in the chart. Open **Pinned** on the path bar and choose **Pin current position**. Follow the other path and pin it too. You can also pin positions in different target functions.
+**Pin a reading position.** Follow `main → save_config` and select a statement or edge in the flowchart. Open **Pinned** on the path bar and choose **Pin current position**. You can pin several paths or save positions in different target functions.
 
 - The number beside **Pinned** counts saved positions. Select a row to return to it. In a long list, filter by function name, file path or line and column. While the index stays the same, Studio restores the exact call site, the selected statement or edge, callees expanded inline, collapsed conditional blocks, zoom and pan.
 - After adjusting the canvas, choose **Update current position** to update the existing pin if the path and selection are unchanged. Choose **Unpin** on a row to remove just that position.
 
-After the index refreshes, Studio checks source files, function signatures and call sites by line and column. If the current browsing path no longer matches uniquely, Studio infers it again. Pins marked “Path unavailable” cannot be opened. You can still open pins marked “New index. Locate by source.” If Studio cannot verify the original statement or edge, it takes you to the verified target function’s entry. Expand callees again as needed.
+**Compare two paths.** Follow `main → commit_config → save_config`, open **Pinned** and choose **Compare** beside the position you saved. You can leave the current path unpinned. The paths split at `main` and meet again at `save_config`. Each shared function appears once. The **Current** and **Pinned** columns show the call sites and any known conditions along each path. When the paths match, you can compare the selected statements or edges.
+
+- Select a line and column to open the caller at that call site. Column numbers distinguish calls on the same line.
+- Choose **Back to list** or press `Esc` in the comparison pane to leave the chart, editor position and navigation history unchanged. Press `Esc` again to close the **Pinned** list.
+- Choose **Restore position** to resume reading at the pin.
+
+After the index refreshes, Studio checks source files, function signatures and call sites by line and column. If the current browsing path no longer matches uniquely, Studio infers it again. Pins marked “Path unavailable” cannot be compared or opened. You can still open pins marked “New index. Locate by source.” If Studio cannot verify the original statement or edge, it takes you to the verified target function’s entry. Expand callees again as needed.
 
 Pins stay in memory for the current application in this Studio session. Closing the Studio page or switching applications clears the list.
 

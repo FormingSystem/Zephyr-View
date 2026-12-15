@@ -13,7 +13,7 @@ In **Project panorama → Control flow and relationships**, the current function
 | What does it call? | Open **Next level** and select a source location or function name. | A line and column locate the call site. The name opens the implementation when Studio can identify a unique one. Calls to the same implementation share one row, with a separate location for each call. |
 | How do I follow a statement into another function? | Select a call with a unique implementation in the flowchart and choose **Enter callee**. | Studio appends the callee to the path and shows its implementation in the flowchart. |
 
-**Callers** and **Next level** share the same list area. Opening one closes the other. Select the same button again to close the list. **Relationships** shows connections across modules. **Call graph** lets you compare individual call sites. A static path shows possible calls in the code. To see which functions led to a particular stop, open the debugger’s **Call stack**.
+**Callers**, **Next level** and **Pinned** share the same list area. Opening a list closes the previous one. Select the same button again to close the list. **Relationships** shows connections across modules. **Call graph** lets you compare individual call sites. A static path shows possible calls in the code. To see which functions led to a particular stop, open the debugger’s **Call stack**.
 
 ### Tracing synchronous entry points
 
@@ -43,7 +43,17 @@ Open **Pinned** on the call path bar and choose **Pin current position**. You ca
 | --- | --- |
 | The current application’s index is unchanged | Restore the path and exact call sites, the selected statement or edge, callees expanded inline, collapsed conditional blocks, zoom and pan. |
 | Studio has indexed the same application again | Check the target and each call against the source file, function signature, line and column. Each link must match uniquely. Discard temporary identifiers and inline expansions from the old chart. If the path is valid but Studio cannot verify the original statement or edge, open the verified target function at its entry. |
-| A saved function or call site is missing, ambiguous or compiled out, or a call now resolves to a different function | Mark the pin as invalid and disable navigation to it. Studio can infer the current browsing path again from its target while leaving the invalid pin available for removal. |
+| A saved function or call site is missing, ambiguous or compiled out, or a call now resolves to a different function | Mark the pin as invalid and disable comparison and navigation for it. Studio can infer the current browsing path again from its target while leaving the invalid pin available for removal. |
+
+### Comparing the current position with a pin
+
+Open **Pinned** and choose **Compare** beside another valid position. The current position can stay unpinned. The comparison uses only these two static, synchronous paths.
+
+Suppose the current path leads from `main` through `sync_now` to `commit_config`. The pinned path reaches the same function through `retry_save`. The paths meet at `commit_config`, then split again to call `save_config` on lines 81 and 83 respectively. Each shared function appears once. At each split, the **Current** and **Pinned** columns show the call sites and any known conditions. Calls on the same line remain distinct by column. When the paths match, compare the selected statements or edges.
+
+Long shared sections collapse the calls in the middle. Expand a section to inspect each call. Select a line and column to follow that path into the caller at the exact call site. Choose **Restore position** to switch to the pin.
+
+Previewing the comparison and choosing **Back to list** leaves the chart, editor position and navigation history unchanged. Press `Esc` in the comparison pane to return to the list, then press `Esc` again to close **Pinned**.
 
 ### Following asynchronous work submissions
 
@@ -74,7 +84,8 @@ The work item, registration site and handler must each resolve uniquely within t
 8. Register `retry_work` with `k_work_init_delayable`, schedule it on a specific queue and verify that the link follows the second argument. Add another initialization site and verify that Studio no longer links the work item to a guessed handler.
 9. Keep one path to the target and add a recursive call to an earlier function on the path. Check that comparison avoids revisiting the same function and that the preview replaces the original path only after you choose **Use path**.
 10. Enter `save_config` from lines 81 and 83 in turn and pin the same statement in the chart. Restore each pin and choose **Up one level** to verify the exact call site. Pin an edge in another target and update the canvas. Check the count and the restored selection, expanded calls, collapsed blocks, zoom and pan.
-11. Refresh the index and check that valid and invalid pins are distinguishable. Move one call and verify that its old pin cannot jump to the other call. Unpin that position and check that the others remain. Switch applications or close and reopen Studio and verify that the list is empty.
+11. Pin the path through `retry_save` to line 83, then take the path through `sync_now` to line 81. Choose **Compare** on the saved row. Check both splits, the shared functions and the call conditions. Choose **Back to list** and check that navigation history has no new entry. Compare again, select line 83 and check the source position and caller path. Use two statements on the same path to check comparison and **Restore position**.
+12. Refresh the index and check that valid and invalid pins are distinguishable. Move one call and verify that its old pin cannot be compared or used to jump to the other call. Unpin that position and check that the others remain. Switch applications or close and reopen Studio and verify that the list is empty.
 
 ## First-screen acceptance for hello_world
 
