@@ -13,6 +13,7 @@ const {image_macros,source_macros}=require('./studio_build_macros');
 const {compiler_branches}=require('./compilerBranchEvidence');
 const {check_translation_unit,checked_graph}=require('./compilerSyntax');
 const {object_links,object_schema}=require('./source_object_index');
+const {work_api,work_bindings}=require('./source_work_items');
 const {studio_object_rename}=require('./studio_object_rename');
 const {StudioObjectHighlights,object_range}=require('./studio_object_highlights');
 const {linked_archive_symbols,attach_linked_archives}=require('./studio_linked_libraries');
@@ -162,7 +163,15 @@ function* project_links(files,irq_config,is_application=()=>false,editorCalls) {
   for (const entry of entries) entry.targets=matches(entry.target,entry.uri);
   for (const irq of bindings) irq.targets=matches(irq.handler,irq.uri);
   for (const obj of objects) if (obj.handler) obj.targets=matches(obj.handler,obj.uri);
-  bind_project_objects(objects,functions,visible_files,locations,build_members);
+  function work_definitions(name,uri) {
+    const scope=visible_files(files_by_uri.get(uri));
+    if ([...(object_sources.get(name) || [])].some(file=>scope.has(file))) return;
+    // Unlike function browsing, a binding cannot prefer a local overload.
+    return (by_name.get(name) || []).filter(fn=>build_members.has(fn.uri) &&
+      (!fn.file_local || scope.has(files_by_uri.get(fn.uri))));
+  }
+  const work=work_bindings(objects,locations,build_members,work_definitions);
+  bind_project_objects(objects,functions,visible_files,locations,build_members,work);
   for (const fn of functions) for (const call of fn.calls) if (call.lookup) {
     yield;
     call.targets=matches(call.name,fn.uri);
@@ -203,7 +212,7 @@ function* project_links(files,irq_config,is_application=()=>false,editorCalls) {
     const decl=kernel.get(JSON.stringify([obj.uri,obj.line,obj.name]));
     if (decl) {obj.kernelId=decl.id;decl.trackedKey=obj.key;}
   }
-  return {files:documents_view,functions,entries,objects,locations,omitted,queues,trackedObjects,interrupts};
+  return {files:documents_view,functions,entries,objects,locations,omitted,queues,trackedObjects,interrupts,workItems:work.result()};
 }
 
 // Keep the synchronous API for standalone consumers. The live studio shares
@@ -243,7 +252,7 @@ function include_closure(included) {
   };
 }
 
-function bind_project_objects(objects,functions,visible_files,locations,build_members) {
+function bind_project_objects(objects,functions,visible_files,locations,build_members,work) {
   const names=new Map();
   for (const obj of objects) {
     if (!names.has(obj.name)) names.set(obj.name,[]);
@@ -252,15 +261,21 @@ function bind_project_objects(objects,functions,visible_files,locations,build_me
   const family=obj=>obj.kind.toLowerCase().replace(/^struct /,'').replace(/_define$/,'');
   for (const fn of functions) for (const call of fn.calls) {
     const named=names.get(call.object)?.filter(obj=>!build_members.has(fn.uri) || build_members.has(obj.uri));
-    if (!named || call.conditional || call.shadowed) continue;
+    if (!named || call.shadowed) continue;
+    const workCall=work_api.has(call.name);
+    if (workCall && work.local(call,call.object)) {call.shadowed=true;continue;}
+    if (call.conditional && !workCall) continue;
     const local=named.filter(obj=>obj.uri===fn.uri && obj.line<=call.line);
     const scope=visible_files(uri_key(locations.get(fn.id).file.uri));
-    const seen=local.length?local:named.filter(obj=>scope.has(uri_key(locations.get(obj.id).file.uri)));
-    if (!seen.length || seen.some(obj=>obj.conditional)) continue;
+    const seen=local.length?local:named.filter(obj=>(!workCall || obj.uri!==fn.uri) && scope.has(uri_key(locations.get(obj.id).file.uri)));
+    if (!seen.length || seen.some(obj=>obj.conditional && (!workCall || obj.external))) continue;
     const definitions=seen.filter(obj=>!obj.external);
     const candidates=definitions.length?definitions:named.filter(obj=>!obj.external && !obj.file_local &&
       seen.every(decl=>family(decl)===family(obj)));
-    if (candidates.length===1 && !candidates[0].conditional) call.object_id=candidates[0].id;
+    if (candidates.length===1) {
+      if (!call.conditional && !candidates[0].conditional) call.object_id=candidates[0].id;
+      if (workCall) work.use(candidates[0],call);
+    }
   }
 }
 

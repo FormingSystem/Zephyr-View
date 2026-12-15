@@ -5,6 +5,7 @@ const {source_class_diagram} = require('./sourceClassDiagram');
 const {SourcePreprocessor,header_guard} = require('./sourcePreprocessor');
 const {function_pointers}=require('./source_function_pointers');
 const {shared_braces}=require('./source_shared_brace');
+const {work_api}=require('./source_work_items');
 
 const identifier = /^[A-Za-z_]\w*$/;
 const definitions = new Set(['K_SEM_DEFINE','K_MUTEX_DEFINE','K_MSGQ_DEFINE','K_FIFO_DEFINE','K_LIFO_DEFINE',
@@ -340,6 +341,10 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage, unlim
       continue;
     }
     if(owner && local_types.has(previous)) continue;
+    if (owner && definitions.has(name) && name.startsWith('K_WORK_')) {
+      possible_locals.add(directObject(args[0]));
+      i=right;continue;
+    }
     const irqAlias=tokens[left+2]?.value===',' ? tokens[left+1]?.spelling : undefined;
     readRegistration(result,{...at,column:token.column,branch:token.branch,irqAlias,fileLocal:definitions.has(name) && storage_class(tokens,i,'static')},name,args,owner);
     const binding = callbackContext(name,args);
@@ -348,10 +353,18 @@ function extract(file, source, english, sourceId, tokens, pairs, coverage, unlim
       if (symbol) bindings.set(symbol,context);
     }
     if (owner) {
+      const api=work_api.get(name),argument=args[api?.queue?1:0];
       const call = {...at,owner:owner.name,ownerId:owner.id,name,args,column:token.column,
-        object:objectCall.test(name) ? directObject(args[0]) : undefined};
+        object:objectCall.test(name) ? directObject(argument) : undefined};
       if (call.object && possible_locals.has(call.object)) call.shadowed=true;
-      if (!call.object && objectCall.test(name)) call.member=member_access(args[0]);
+      if (!call.object && objectCall.test(name)) call.member=member_access(argument);
+      if (api && call.object && !call.shadowed && argument.startsWith('&') &&
+          args.length===api.args && !possible_locals.has(name)) {
+        const handler=api.init?directObject(args[1]):undefined;
+        const opaque=tokens.slice(left+1,right).some(t=>(t.value===handler || t.value===call.object) &&
+          (t.macro || pointers.lookup(t)));
+        if (!opaque) call.work={handler:possible_locals.has(handler)?undefined:handler};
+      }
       result.calls.push(call);
       const lock = heldMutex(call,i,right,tokens,pairs,pointers);
       if (lock)

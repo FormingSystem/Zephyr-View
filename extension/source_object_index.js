@@ -4,6 +4,7 @@ const {tokenize,delimiters,definition_body,after_parameters}=require('./threadSo
 const {skip_decorations}=require('./liveSourceTypes');
 const {uri_key,resolve_uri}=require('./sourceHeaderDiscovery');
 const paths=require('./source_object_paths');
+const {work_api}=require('./source_work_items');
 const object_schema=2;
 
 const identifier=/^[A-Za-z_]\w*$/;
@@ -380,8 +381,9 @@ class ObjectReader {
             operation:v,callee:true,block_type:ctx.externs?.get(v)};
           if (v==='gpio_init_callback' && !call?.unevaluated) use.callback=this.gpio_callback(i+2,close,ctx);
           this.uses.push(use);
-          const first=i+2+(this.at(i+2)==='&'?1:0);
-          this.expr(i+2,close,ctx,{name:v,first,firstEnd:this.boundary(i+2,close,[',']),kernel:kernel_api.test(v),
+          const argument=work_api.get(v)?.queue?this.boundary(i+2,close,[','])+1:i+2;
+          const first=argument+(this.at(argument)==='&'?1:0);
+          this.expr(i+2,close,ctx,{name:v,first,firstEnd:this.boundary(argument,close,[',']),kernel:kernel_api.test(v),
             direct:[',',')'].includes(this.at(first+1))?first:-1,unevaluated:call?.unevaluated});
         }
         i=close;continue;
