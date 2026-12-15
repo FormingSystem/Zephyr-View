@@ -209,6 +209,29 @@ test('Markdown tables keep distinct matches and literal HTML never becomes a web
   assert.deepEqual(links,['doc.md']);
 });
 
+test('distant Markdown excerpts share a bounded cache without leaking across source edits',()=>{
+  const {indexMarkdown,markdownWindow}=require('../extension/manualMarkdown');
+  const rows=[];
+  for (const word of ['old','new']) {
+    const body=Array.from({length:25},(_,i)=>word+' **'+i+'** '+'.'.repeat(700)).join('\n\n');
+    indexMarkdown(body,'same.md',row=>rows.push(row),2048);
+  }
+  const [row,edited]=rows;
+  const read=(i,source=row)=>markdownWindow(source,source.markdown.ranges[i].start,1024);
+  const first=read(0),second=read(1);
+  assert.match(first.summary,/old 0/,'keep a first paragraph when the next does not fit');
+  for (let i=2;i<20;i++) read(i);
+  assert.equal(read(0),first,'revisiting a window promotes it');
+  assert.match(read(20).summary,/old 20/);
+  assert.notEqual(read(1),second,'twenty windows maximum');
+  assert.match(read(0,edited).summary,/new 0/);
+  assert.equal(read(0),first);
+  const full=markdownWindow(row,0,row.body.length);
+  assert.equal(full.preview,row.body);
+  assert.equal(read(0),first,'expansion does not evict the same excerpt');
+  assert.equal(markdownWindow(row,row.body.length,1024),undefined);
+});
+
 test('long pipe tables repeat the header while preserving original row offsets and links',()=>{
   const index=new ManualIndex();
   const rows=Array.from({length:99},(_,i)=>

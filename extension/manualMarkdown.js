@@ -158,6 +158,7 @@ function indexMarkdown(text, fallback, emit, exampleLimit) {
       longList={ordered:token.tag==='ol',next:Number(token.attrGet('start') ?? 1)};
     } else {
       const range={start,end,grouped:list || token.tag==='table'};
+      if (token.type==='heading_open') range.heading=true;
       if (token.tag==='table' && (end-start>groupLimit || tokens.length>tokenLimit)) {
         const table=tableSlices(tokens,i,starts,starts[line],end);
         if (table.oversized || end-start>groupLimit) range.table=table;
@@ -168,21 +169,32 @@ function indexMarkdown(text, fallback, emit, exampleLimit) {
   flush(source.length);
 }
 
+// Both the outer blocks and a table's slices are emitted in source order.
+function firstEndingAfter(ranges,offset) {
+  let lo=0,hi=ranges.length;
+  while (lo<hi) {
+    const mid=(lo+hi)>>>1;
+    if (ranges[mid].end<=offset) lo=mid+1;
+    else hi=mid;
+  }
+  return lo;
+}
+
 // Select complete blocks around the hit, even far down a chapter. A single
 // oversized literal must not turn into a partial, copyable code example.
 function windowFor(row, found, limit) {
   const {body,markdown:{ranges}}=row;
   if (body.length<=limit && !row.markdown.oversized) return {begin:0,end:body.length};
-  const i=ranges.findIndex(block=>block.end>found);
-  if (i<0 || ranges[i].start>Math.max(found,0)) return;
+  const i=firstEndingAfter(ranges,found);
+  if (i===ranges.length || ranges[i].start>Math.max(found,0)) return;
   let {start:begin,end,number}=ranges[i];
   // An outline selection may land on the heading immediately above a table.
   const table=ranges[i].table || (!i && ranges[1]?.table);
   if (table) {
-    const part=table.slices.find(slice=>slice.end>found);
+    const part=table.slices[firstEndingAfter(table.slices,found)];
     if (!part || part.end-part.start+table.first-begin>groupLimit) return;
     const header=part.before ? body.slice(begin,table.first) : '';
-    return {begin:part.before ? part.start : begin,end:part.end,header,key:part,
+    return {begin:part.before ? part.start : begin,end:part.end,header,
       tableRows:{first:part.before+1,last:part.last,total:table.rows}};
   }
   // A bounded expansion keeps long numbered procedures and tables together.
@@ -195,7 +207,7 @@ function windowFor(row, found, limit) {
   for (let j=i+1;j<ranges.length && ranges[j].end-begin<=limit;j++)
     end=ranges[j].end;
   // Keep the ordinary excerpt if the only fitting block is a heading.
-  if (!begin && end===ranges[0].end && ranges.length>1) return;
+  if (!begin && ranges[0].heading && end===ranges[0].end && ranges.length>1) return;
   return {begin,end:Math.min(end,body.length),number};
 }
 
@@ -300,14 +312,23 @@ function summaryText(tokens) {
   return text.trim().replace(/\s+/g,' ');
 }
 
-// Reuse nearby occurrences without retaining every rendered page of a checkout.
+// Distinguish excerpt bounds within a chapter, including full-section views.
+// A refreshed source gets a new row even when its path and size are identical.
+const chapters=new WeakMap();
+let nextChapter=0;
 const recent=new Map();
 function markdownWindow(row,found,limit) {
   const bounds=windowFor(row,found,limit);
   if (!bounds) return;
-  const {begin,end,number,header='',tableRows,key=row}=bounds;
+  const {begin,end,number,header='',tableRows}=bounds;
+  if (!chapters.has(row)) chapters.set(row,++nextChapter);
+  const key=chapters.get(row)+'/'+begin+'/'+end;
   const cached=recent.get(key);
-  if (cached?.begin===begin && cached.preview.length===end-begin) return cached;
+  if (cached) {
+    recent.delete(key);
+    recent.set(key,cached);
+    return cached;
+  }
   const preview=(row.markdown.original ?? row.body).slice(begin,end);
   const markdown=renderTokens(header+preview,row.markdown.references);
   if (!markdown?.tokens.length) return;
@@ -320,7 +341,7 @@ function markdownWindow(row,found,limit) {
   }
   if (number!==undefined && markdown.tokens[0].tag==='ol') markdown.tokens[0].start=number;
   const result={begin,preview,markdown,tableRows,summary:summaryText(markdown.tokens)};
-  if (!recent.has(key) && recent.size>=20) recent.delete(recent.keys().next().value);
+  if (recent.size>=20) recent.delete(recent.keys().next().value);
   recent.set(key,result);
   return result;
 }
