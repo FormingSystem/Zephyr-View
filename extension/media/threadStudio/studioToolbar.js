@@ -921,7 +921,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.pathBar=el('div','studio-path-bar',this.trail,this.follow);
       this.followNotice=el('small');this.followNotice.setAttribute('role','status');
       this.watchStatus=el('small','studio-watch-status');this.watchStatus.setAttribute('role','status');
-      this.filters=el('div','studio-value-tools',searchBar,this.groups,this.watchStatus,this.changes,this.pathBar,this.followNotice,this.pinBar);
+      this.writeStatus=el('small');this.writeStatus.hidden=true;this.writeStatus.setAttribute('role','status');
+      this.filters=el('div','studio-value-tools',searchBar,this.groups,this.watchStatus,this.changes,this.pathBar,
+        this.followNotice,this.writeStatus,this.pinBar);
       this.tools=el('div','studio-inspector-header',this.filters);
       this.watch=el('input');this.watch.placeholder=t('监视表达式','Watch expression');this.watch.setAttribute('aria-label',this.watch.placeholder);
       this.watchForm=el('form','studio-inspector-input',this.watch,el('button','',t('添加监视','Add watch')));
@@ -953,20 +955,27 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.panel=el('section','studio-inspector studio-stack-content',this.tools,this.inputs,this.message,this.history.root);
       this.panel.addEventListener('focusin',event=>{
         if (!this.watchForm.contains(event.target)) this.pendingWatch=undefined;
+        if (!this.editing?.form.contains(event.target)) this.pendingWrite=undefined;
       });
-      this.panel.addEventListener('wheel',()=>{this.pendingWatch=undefined;},{passive:true});
+      this.panel.addEventListener('wheel',()=>{this.pendingWatch=this.pendingWrite=undefined;},{passive:true});
+      this.values.addEventListener('keydown',event=>{
+        if (event.key!=='Escape' || event.isComposing || !this.readback?.cell.contains(event.target)) return;
+        event.preventDefault();event.stopPropagation();this.clearReadback(true);
+      });
       this.jump.attach(this.panel,this.tools);
     }
     clearFilters() {
       this.search.value='';this.group='all';this.applyFilter(false);this.search.focus();
     }
     applyFilter(changes) {
+      this.clearReadback();
       this.offsets.clear();
       this.filterChanges(changes);
       this.panel.scrollTop=0;
     }
     showGroup(group) {
       if (group===this.group) return;
+      this.clearReadback();
       this.offsets.set(this.group,this.watchVisit?.top ?? this.panel.scrollTop);
       this.group=group;
       this.filterChanges(this.onlyChanges);
@@ -1331,10 +1340,13 @@ globalThis.ZephyrStudioToolbar = (() => {
         model.comparedFrameId===this.model.comparedFrameId &&
         model.followFrom===this.model.followFrom;
       const draft=sameView && this.editing;
+      if (reset || !state.paused || state.token!==this.token || state.stopping || this.panel.hidden ||
+          (!sameView && model?.writeResult?.from!==this.pendingWrite?.from)) this.pendingWrite=undefined;
       const visit=reuse && this.watchVisit;
       if (visit) visit.focused=visit.item.contains(document.activeElement);
       if (!reuse) {
         this.pendingWatch=undefined;
+        this.clearReadback();
         this.editing=undefined;
         this.jump.reset();
         this.endWatchVisit(false);
@@ -1393,7 +1405,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (this.baseDepth!==undefined && model.comparedFrameId===this.pendingBase) this.onlyChanges=true;
       if (!model.busy || this.baseDepth!==undefined) this.pendingBase=undefined;
       if (model.previousLine===undefined && this.baseDepth===undefined) this.onlyChanges=false;
-      this.filters.hidden=!trusted || (!this.rows.length && model.busy);
+      this.filters.hidden=!trusted || (!this.rows.length && model.busy && !model.writeResult);
       this.filterChanges(Boolean(this.onlyChanges),refocus);
       if (draft && !reuse) {
         // A failed write may drop a frame comparison while keeping the
@@ -1403,6 +1415,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         if (edit) this.beginEdit(draft.index,edit,draft);
       }
       this.updateEdit(model);
+      this.showReadback(model);
       if (visit) this.revealWatch(visit.expression,visit.quick,visit);
       this.history.render();
       this.locateAddedWatch();
@@ -1415,11 +1428,69 @@ globalThis.ZephyrStudioToolbar = (() => {
         focus?.focus({preventScroll:true});
       }
     }
+    clearReadback(restore=false) {
+      this.writeStatus.hidden=true;
+      if (!this.readback) return;
+      const {term,cell,hidden,note,back,outside,top}=this.readback;
+      this.readback=undefined;
+      note.remove();back?.remove();outside?.remove();
+      for (const node of [term,cell]) {
+        node.classList.remove('studio-readback');
+        node.hidden=hidden;
+      }
+      cell.removeAttribute('tabindex');
+      if (restore) {
+        if (hidden) this.panel.scrollTop=top;
+        (hidden ? this.search : cell.querySelector('.studio-edit-variable') || this.search).focus({preventScroll:true});
+      }
+    }
+    showReadback(model) {
+      const pending=this.pendingWrite;
+      if (!pending) return;
+      const result=model.writeResult;
+      // The acknowledgement clears stale values first. The variable table
+      // can arrive before any watches, so locate the row on that first read.
+      if (model.busy && result?.index===undefined) return;
+      this.pendingWrite=undefined;
+      if (result?.from!==pending.from || this.values.hidden ||
+          (document.activeElement!==document.body && !this.editing?.form.contains(document.activeElement))) return;
+      const row=model.variables[result.index];
+      if (row?.name!==pending.name) {
+        this.writeStatus.textContent=this.t('写入已提交，无法确认读回值','Write accepted. Readback unavailable.');
+        this.writeStatus.hidden=false;
+        return;
+      }
+      const [term,cell]=this.rows[result.index].nodes;
+      const hidden=cell.hidden;
+      const text=this.t('写后读回','Read back')+' · '+this.t('原值 ','Was ')+pending.before;
+      const note=el('small','studio-readback-label',text);
+      note.title=text;
+      cell.firstElementChild.after(note);
+      let back,outside;
+      if (hidden) {
+        back=button(this.t('返回筛选','Back to results'),()=>{
+          if (this.readback?.cell===cell) this.clearReadback(true);
+        },'studio-back-variable');
+        back.setAttribute('aria-keyshortcuts','Escape');
+        outside=el('small','studio-readback-outside',this.t('筛选外','Outside filter'));
+        term.append(outside);
+        cell.append(back);
+      }
+      this.readback={term,cell,hidden,note,back,outside,top:pending.top};
+      for (const node of [term,cell]) {
+        node.classList.add('studio-readback');
+        node.hidden=false;
+      }
+      cell.tabIndex=-1;
+      cell.focus({preventScroll:true});
+      revealRow(this.panel,this.tools,cell);
+    }
     cancelEdit(restore=true) {
       if (!this.editing) return;
       const {actions,edit,form,top,error}=this.editing;
       this.editing=undefined;
       form.remove();
+      this.pendingWrite=undefined;
       actions.hidden=false;
       if (this.model.editStale) this.message.textContent=error.textContent;
       if (restore) {
@@ -1457,6 +1528,7 @@ globalThis.ZephyrStudioToolbar = (() => {
             this.model.editStale || draft.pending || !value.value.trim()) return;
         if (value.value===row.value) return this.cancelEdit();
         draft.pending=true;
+        this.pendingWrite={from:model.viewId,name:row.name,before:row.value,top:draft.top};
         save.disabled=true;
         error.hidden=true;
         this.send('setValue',{frameId:model.frameId,viewId:model.viewId,ref:model.path.at(-1).ref,

@@ -124,6 +124,7 @@ async function followRealMember(h,waitLine,targets) {
     assert.equal(state.inspection.viewId,latest.viewId);
     await act('setValue',{...edit,value:'31'});
     const written=await ready();
+    assert.deepEqual(written.writeResult,{from:edit.viewId,index:edit.index});
     assert.equal(written.variables[edit.index].value,'31');
     assert.deepEqual(written.watches,[{expression,value:'31'},{expression:peer,value:'11'}]);
     assert.notEqual(written.viewId,edit.viewId);

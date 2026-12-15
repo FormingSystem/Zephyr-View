@@ -991,6 +991,87 @@ test('inline editing preserves values and supports cancel, retry and stale draft
       expect(current.disabled && panel.innerText.includes('Reopen'),'reinspect before writing again');
     }}));
 
+test('write readback verifies the refreshed child before slow watches, with no extra debugger reads',async t=>{
+  const h=inspecting(t);
+  h.tracker.onDidSendMessage({type:'response',command:'initialize',success:true,body:{supportsSetVariable:true}});
+  const first={name:'counter',type:'int',evaluateName:'s.counter',value:'20'};
+  const current={...first,value:'31'};
+  let variables=[first],finish;
+  h.results.variables=()=>({variables});
+  h.event('stopped',{threadId:4});await turn();await h.act('inspect');await h.act('watchAdd','counter');
+  h.results.setVariable=()=>({value:'ignored acknowledgement'});
+  h.results.evaluate=()=>new Promise(resolve=>{finish=resolve;});
+  variables=[{name:'peer',value:'90'},current];
+  const request=editRequest(h.state(),0,'0x1f');
+  const pending=h.controls.handle(request);
+  await turn();
+  const reading=h.state().inspection;
+  assert.equal(reading.busy,true);
+  assert.deepEqual(reading.writeResult,{from:request.id.viewId,index:1});
+  assert.equal(reading.variables[1].value,'31');
+  finish({result:'31'});await pending;
+  assert.equal(h.state().inspection.viewId,reading.viewId);
+  assert.equal(h.calls('variables').length,2);
+  assert.equal(h.calls('evaluate').length,2);
+  await h.act('watchRemove','counter');
+  for (const replacement of [[],[current,current],[{...current,type:'long'}],
+    [{...current,evaluateName:'peer.counter'}],[{...current,value:'<unavailable>'}]]) {
+    variables=[first];await h.act('inspect',7);await h.act('inspect',4);
+    variables=replacement;
+    await h.controls.handle(editRequest(h.state(),0,'31'));
+    assert.equal(h.state().inspection.writeResult.index,-1);
+  }
+});
+
+test('readback locates a reordered local, retains the query, and respects a reader who moved on',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',
+    exercise:()=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+      const frame={id:5,name:'process',line:10,path:'/src/main.c'};
+      const state={phase:'stopped',active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],
+        thread:{id:9},capabilities:{supportsSetVariable:true}};
+      const rows=Array.from({length:300},(_,index)=>({name:'peer'+index,value:'20'}));
+      const before=[{name:'counter',value:'20'},...rows],after=[...rows,{name:'counter',value:'31'}];
+      const update=(viewId,variables,patch)=>bar.update({...state,inspection:{frameId:5,viewId,variables,
+        scopes:[],path:[{name:'Locals',ref:88}],watches:[],...patch}});
+      bar.trust(true);bar.update(state);host.querySelector('[data-debug-panel=inspector]').click();
+      const {panel,search,values,tools}=bar.inspector;
+      const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(-160));};
+      const write=()=>{
+        update(11,before);
+        values.querySelector('.studio-edit-variable').click();
+        const {form,value}=bar.inspector.editing;
+        value.value='0x1f';form.requestSubmit();
+        update(11,before,{busy:true});
+        update(12,[],{busy:true,writeResult:{from:11}});
+      };
+      const result={writeResult:{from:11,index:300}};
+      for (const width of [305,860]) {
+        panel.style.width=width+'px';
+        update(11,before);
+        search.value='20';search.dispatchEvent(new Event('input'));
+        write();update(13,after,{...result,busy:true});
+        const row=values.querySelector('dd.studio-readback');
+        expect(row?.querySelector('code').textContent==='31' && row.innerText.includes('Was 20'),'actual readback');
+        expect(row===document.activeElement && row.previousElementSibling.innerText.includes('Outside filter'),'auto locate');
+        expect(row.getBoundingClientRect().top>=tools.getBoundingClientRect().bottom-1 &&
+          row.getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom+1,'visible row');
+        update(13,after,result);
+        expect(row.isConnected && !row.hidden && panel.scrollWidth<=panel.clientWidth,'retain until watches finish');
+        if (width===305) row.querySelector('.studio-back-variable').click();
+        else row.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        expect(row.hidden && search.value==='20' && document.activeElement===search,'return to search');
+      }
+      write();search.focus();update(13,after,result);
+      expect(!bar.inspector.readback && document.activeElement===search,'do not steal focus');
+      write();update(13,[],{writeResult:{from:11,index:-1},error:'No locals'});
+      expect(!bar.inspector.readback && panel.innerText.includes('Readback unavailable'),'no guessed value');
+      write();update(13,after,{writeResult:{from:9,index:300}});
+      expect(!bar.inspector.readback && actions.length===6,'require the matching write and no extra requests');
+    }}));
+
 test('a successful write followed by a failed local refresh clears old values and refreshes watches',async t=>{
   const h=inspecting(t);
   h.tracker.onDidSendMessage({type:'response',command:'initialize',success:true,body:{
@@ -1005,6 +1086,7 @@ test('a successful write followed by a failed local refresh clears old values an
   h.results.evaluate=()=>({result:'9'});
   await h.controls.handle(editRequest(h.state(),0,'9'));
   assert.equal(h.state().inspection.error,'Locals unavailable');
+  assert.equal(h.state().inspection.writeResult.index,-1);
   assert.equal(h.state().inspection.listing,undefined);
   assert.equal(h.state().inspection.unreadableBytes,undefined);
   assert.deepEqual(h.state().inspection.variables,[]);

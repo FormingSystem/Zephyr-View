@@ -247,6 +247,11 @@
 .studio-debug-values .studio-edit-value {flex:1 1 18rem;flex-wrap:wrap;gap:.25rem;}
 .studio-debug-values .studio-edit-value input {flex:1 1 8rem;font-family:var(--vscode-editor-font-family,monospace);}
 .studio-edit-value small {flex:1 0 100%;min-width:0;color:var(--vscode-errorForeground);}
+.studio-debug-values .studio-readback {background:color-mix(in srgb,var(--vscode-focusBorder,#3794ff) 14%,transparent);}
+.studio-debug-values dt.studio-readback {border-inline-start:3px solid var(--vscode-focusBorder,Highlight);}
+.studio-readback-label {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--vscode-descriptionForeground);}
+.studio-readback-outside {display:block;color:var(--vscode-descriptionForeground);}
+#commands .studio-readback:focus-visible {outline-offset:-2px;}
 @container (max-width:32rem) {
   .studio-debug-values dd:has(> .studio-edit-value) {grid-column:1 / -1;}
 }

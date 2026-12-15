@@ -104,6 +104,17 @@ function blockedEdits(variables) {
   return [...blocked];
 }
 
+// A write can reorder or replace children. Use the refreshed variables,
+// never the requested expression or the setVariable acknowledgement.
+function readbackIndex(variables,before) {
+  const named=row=>row.name===before.name;
+  const index=variables.findIndex(named);
+  if (index<0 || variables.findLastIndex(named)!==index) return -1;
+  const row=variables[index];
+  return row.type===before.type && row.evaluateName===before.evaluateName &&
+    row.memoryReference===before.memoryReference && readings([row]).get(row.name) ? index : -1;
+}
+
 /** Own the Studio inspector's frame handles for one suspension, and watches for one session. */
 class StudioDebugInspector {
   constructor(reportWatches) {
@@ -319,7 +330,7 @@ class StudioDebugInspector {
     Object.assign(model,{variables,path,following:true,followFrom:follow.viewId});
   }
 
-  async refresh_values(model,valid,previous) {
+  async refresh_values(model,valid,previous,write) {
     let variables=[];
     try {
       if (model.path.length) variables=await this.variables(model.path);
@@ -329,6 +340,8 @@ class StudioDebugInspector {
     }
     if (!valid()) return;
     model.variables=variables;
+    if (write) model.writeResult={from:write.from,
+      index:this.version()===write.version ? readbackIndex(variables,write.row) : -1};
     if (previous?.follow) {
       try {
         model.followNotice=await this.followPath(model,valid,previous);
@@ -385,7 +398,7 @@ class StudioDebugInspector {
   async read(operation) {
     const model=this.model,revision=this.revision=Symbol();
     const valid=()=>this.revision===revision && this.model===model && this.current();
-    model.busy=true;delete model.error;
+    model.busy=true;delete model.error;delete model.writeResult;
     this.publish(model);
     try {
       const update=await operation(valid);
@@ -466,8 +479,9 @@ class StudioDebugInspector {
         delete model.listing;
         delete model.unreadableBytes;
         delete model.listingKind;
+        model.writeResult={from:id.viewId};
         this.publish(model);
-        return this.refresh_values(model,valid);
+        return this.refresh_values(model,valid,undefined,{from:id.viewId,row,version:this.version()});
       });
     }
     const address=typeof id==='string' && (id.trim() || model.pc);
