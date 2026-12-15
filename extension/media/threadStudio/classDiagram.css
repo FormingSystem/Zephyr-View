@@ -35,6 +35,20 @@
 .uml-find-results button span {display:block; font-family:var(--vscode-editor-font-family,monospace);}
 .uml-find-results small {color:var(--vscode-descriptionForeground);}
 .uml-find-results button[aria-current] small {color:inherit;}
+.uml-type-result {display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.35em;}
+.uml-type-result .uml-trace {color:var(--uml-action); white-space:nowrap;}
+.uml-path {display:flex; align-items:center; gap:2px; margin-bottom:.55em; color:var(--uml-action);}
+.uml-path-choice {
+  flex:1; min-width:0; position:relative; display:flex; align-items:center; justify-content:space-between;
+  padding:.32em; gap:.35em; border:1px solid var(--uml-border); border-radius:4px;
+  background:var(--vscode-dropdown-background,var(--vscode-editor-background)); color:var(--vscode-dropdown-foreground,var(--uml-ink));
+}
+/* Wrap the current field on narrow splits while keeping a native menu. */
+.uml-path-choice span:first-child {overflow-wrap:anywhere; max-height:5.6em; overflow:auto; line-height:1.4;}
+.uml-path-choice select {position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; font:inherit;}
+.uml-path-choice:focus-within {outline:1px solid var(--vscode-focusBorder,currentColor); outline-offset:-1px;}
+.uml-path button {flex:none; padding:.35em .45em; color:var(--uml-action);}
+.uml-path button:disabled {opacity:.45;}
 @media (max-width:420px) {
   .uml-find-kinds button {padding-inline:.28em; font-size:.93em;}
 }

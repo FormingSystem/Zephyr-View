@@ -156,7 +156,7 @@ function check_class_finder(check,t) {
   const q=selector=>view.root.querySelector(selector);
   const show=()=>q('.uml-find').click();
   const choose=kind=>q('.uml-find-kinds [data-kind="'+kind+'"]').click();
-  const results=()=>[...view.root.querySelectorAll('.uml-find-results button')];
+  const results=()=>[...view.root.querySelectorAll('.uml-find-results button[data-result]')];
   const query=value=>{
     const input=q('.uml-finder input');input.value=value;
     input.dispatchEvent(new Event('input'));
@@ -264,6 +264,62 @@ function check_class_finder(check,t) {
   editor.remove();view.dispose();view.root.remove();
 }
 
+function check_type_path(check,t) {
+  const jumps=[],view=ZephyrClassDiagram.mount({t,onLine:(...args)=>jumps.push(args)});
+  const q=s=>view.root.querySelector(s),source='file:///nodes.h';
+  document.body.append(view.root);
+  const nodes=['root','port','rx','tx','gate','pipe','end','unused','detour'].map((id,i)=>({
+    id,name:id,kind:'struct',line:i+1,members:[]
+  }));
+  const edges=[];
+  function link(from,to,label) {
+    const line=edges.length+10,member=nodes[from].members.length;
+    nodes[from].members.push({name:'struct '+nodes[to].name+' *'+label,line});
+    edges.push({from:nodes[from].id,to:nodes[to].id,member,line,label,kind:'association'});
+  }
+  for (let i=1;i<=4;i++) link(0,i,nodes[i].name);
+  link(0,0,'self');link(0,5,'first');link(0,5,'second');
+  link(6,5,'output');link(2,3,'cycle');link(3,1,'another');
+  // A second path has three hops. The two-hop route uses a reverse edge.
+  link(3,8,'detour');link(8,6,'destination');
+  const graph={nodes,edges};
+  view.update(graph,false,source,1);
+  q('button[data-uml-member]').click();
+  q('.uml-zoom button:nth-of-type(2)').click();
+  const zoom=q('.uml-zoom output').textContent;
+  check(!view.index.paths,'paths are not computed for an ordinary diagram');
+  q('.uml-find').click();q('[data-kind=types]').click();
+  const path=id=>q('[data-result="type:'+id+'"]').nextElementSibling;
+  check(path('unused').disabled && path('root').disabled,'distinguish disconnected types and the current type');
+  check(path('end').textContent===t('路径','Path')+' · 2','count pairs, not parallel fields');
+  const tree=view.index.paths,search=q('.uml-finder input');
+  search.value='end';search.dispatchEvent(new Event('input'));
+  check(view.index.paths===tree,'reuse the origin traversal across searches');
+  path('end').click();
+  const picker=q('.uml-path select'),bar=q('.uml-path');
+  check(picker.options.length===3 && picker.value==='5' && picker.options[0].textContent.includes('root → pipe'),
+    'offer each field on the first segment');
+  check(bar.scrollWidth<=bar.clientWidth+1 && q('.uml-hit.picked').dataset.umlEdge==='5','fit the split and locate a later relation page');
+  picker.value='6';picker.dispatchEvent(new Event('change'));
+  check(q('.uml-evidence').dataset.umlMember.includes('second'),'choose an exact parallel declaration');
+  bar.querySelector('label + button').click();
+  check(picker===q('.uml-path select') && picker.value==='7' && picker.title.includes('pipe ← end'),
+    'reuse the path picker and keep the actual reverse direction');
+  check(q('[data-uml-focus]').value==='end' && q('.uml-evidence').dataset.umlMember.includes('output'),'jump to the declaring type');
+  bar.querySelector('button').click();
+  check(picker.value==='6' && q('.uml-hit.picked').dataset.umlEdge==='6','previous link remembers the chosen field');
+  bar.lastElementChild.click();
+  check(!q('.uml-path') && !q('[data-uml-edge="6"]') && q('[data-uml-member].picked') &&
+    q('.uml-zoom output').textContent===zoom && jumps.length===1,'return to the original selection, page and zoom without opening source');
+  q('.uml-forward').click();
+  check(q('.uml-path select').value==='6','resume an exact path without replaying every link');
+  q('.uml-find').click();
+  check(search.value==='end' && q('[data-kind=types]').getAttribute('aria-pressed')==='true','keep the type query');
+  view.update(graph,false,source,2);
+  check(!q('.uml-path') && !view.index.paths && q('.uml-forward').disabled,'invalidate old paths with the diagram');
+  view.dispose();view.root.remove();
+}
+
 async function exercise() {
   const q=s=>document.querySelector(s);
   const check=(condition,detail)=>{if (!condition) throw Error(detail);};
@@ -347,6 +403,7 @@ async function exercise() {
     check(q('.uml-layout.empty') && !q('[data-uml-member]'),'empty source');
     q('[data-mode="signals"]').click();check(!q('.uml-workspace'),'switch away');
     check_class_finder(check,t);
+    check_type_path(check,t);
     await check_header_navigation(check,t);
     result.ok=true;
   } catch(error) {result.error=error.message;}
@@ -365,7 +422,7 @@ test('UML canvas links declarations and directional edges to source at narrow an
     for (const theme of themes) {
       const page='<!doctype html><html data-theme="'+theme+'"><meta charset="utf-8">'+styles+
         '<style>html{--vscode-font-size:14px;--vscode-font-family:sans-serif;--vscode-editor-background:'+(theme==='dark'?'#222':'#fff')+'}</style>'+
-        '<body><nav></nav><main></main>'+scripts+'<script>'+check_header_navigation.toString()+';'+check_class_finder.toString()+';('+exercise.toString()+')()</script></body></html>';
+        '<body><nav></nav><main></main>'+scripts+'<script>'+check_header_navigation.toString()+';'+check_class_finder.toString()+';'+check_type_path.toString()+';('+exercise.toString()+')()</script></body></html>';
       await fs.writeFile(path.join(dir,theme+'.html'),page);
     }
     const frames=themes.flatMap(theme=>widths.map(width=>'<iframe width="'+width+'" height="680" src="'+theme+'.html"></iframe>'));
