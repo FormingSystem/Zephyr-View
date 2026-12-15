@@ -637,6 +637,19 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   const first=await results();
   assert.equal(first.setting.value,'y');
   assert.equal(first.setting.line,1);
+  const linkedFile=name=>path.join(alias,name,'zephyr','.config');
+  await listeners.save({uri:{scheme:'file',fsPath:linkedFile('b')}});
+  assert.equal(queue.length,0,'another image under the same junction is unrelated');
+  await fs.writeFile(linkedFile('a'),'# CONFIG_SERIAL is not set\n');
+  await listeners.save({uri:{scheme:'file',fsPath:linkedFile('a')}});
+  assert.equal(queue.at(-1)?.type,'updating','a save via the active build alias must refresh without a watcher');
+  const relinked=await results();
+  assert.equal(relinked.session,first.session);
+  assert.equal(relinked.setting.value,'n');
+  await fs.writeFile(linkedFile('a'),'CONFIG_SERIAL=y\n');
+  await listeners.save({uri:{scheme:'file',fsPath:linkedFile('a')}});
+  const restoredImage=await results();
+  assert.equal(restoredImage.setting.value,'y');
   const jump=data=>listeners.receive({type:'openSetting',session:data.session,sequence:data.sequence,file:'elsewhere',line:91});
   const previous=opened.length;
   image='b';
@@ -646,7 +659,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(second.setting.value,'n');
   assert.equal(second.setting.app,'b');
   assert.ok(!JSON.stringify(second).includes('keep private'));
-  await jump(first);
+  await jump(restoredImage);
   assert.equal(opened.length,previous,'old build cannot be opened');
   await jump(second);
   assert.equal(opened.at(-1).file,file());

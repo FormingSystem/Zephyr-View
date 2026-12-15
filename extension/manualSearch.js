@@ -4,7 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const {Worker} = require('node:worker_threads');
 const {randomBytes} = require('node:crypto');
-const {isZephyrSource} = require('./checkout');
+const {isZephyrSource,sameCheckout} = require('./checkout');
 const {ManualConfiguration,configurationSource,settingName} = require('./manualConfiguration');
 
 // File associations can make generated .config files open in C/C++ mode.
@@ -372,8 +372,13 @@ function createManual(api,context,target) {
         }
         if (!root) return;
         const source=configuration.source;
-        if (source && !path.relative(source.file,document.uri.fsPath)) {
-          return configuration.invalidate();
+        if (source && /(?:^|[\\/])\.config$/i.test(document.uri.fsPath)) {
+          // A watcher may miss saves made through a different build alias.
+          // Resolve only .config candidates and discard an obsolete selection.
+          const same=!path.relative(source.file,document.uri.fsPath) ||
+            await sameCheckout(source.file,document.uri.fsPath).catch(()=>false);
+          if (same && source===configuration.source && api.workspace.isTrusted) configuration.invalidate();
+          return;
         }
         const active=worker;
         const file=manualFile(root,document.uri.fsPath) || await aliasedManualFile(root,document.uri.fsPath);
