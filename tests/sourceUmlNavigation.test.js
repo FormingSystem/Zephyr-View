@@ -195,3 +195,56 @@ test('UML focus follows one hop at a time, keeps global search and exact sources
     toggle();overview.model=undefined;view.sync();
     check(!canvas.data && get('.uml-focus-toggle').hidden && !nav.index,'no stale local graph');
   }));
+
+test('UML reading path restores exact message and viewport, distinguishes jumps and pages long cyclic walks',
+  browser_required,t=>exercise_uml(t,({model,main})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    const history=ZephyrProjectDiagram.history(window),overview={model,by_id:new Map()};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history,
+      activate:kind=>{view.set_kind(kind);view.sync();},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);
+    view.communication.click();
+    const canvas=view.canvas(),nav=canvas.navigator,root=canvas.root;
+    const get=selector=>root.querySelector(selector),all=selector=>[...root.querySelectorAll(selector)];
+    const path=get('.uml-path'),back=get('.uml-path-back'),expand=get('.uml-path-expand');
+    const node=name=>[...canvas.projectionSource.nodes.values()].find(n=>n.name===name);
+    const update=node('update_panel'),push=node('push_pixels');
+    const camera=()=>[canvas.camera.x,canvas.camera.y,canvas.camera.scale].join(',');
+    root.style.width='320px';
+    get('.uml-focus-toggle').click();
+    check(path.hidden,'single level needs no extra controls');
+    const calls=[...canvas.layout.pairs.values()].find(p=>p.from===main.id && p.to===update.key);
+    canvas.selectEdge(calls);
+    canvas.camera.zoom(1.25);
+    canvas.viewport.dispatchEvent(new WheelEvent('wheel',{deltaY:31,deltaX:-13}));
+    const original=camera();
+    canvas.cards.get(update.key).click();
+    check(!path.hidden && get('.uml-path [aria-current=step]').textContent===update.name,'the current step is marked');
+    back.click();
+    check(path.hidden && canvas.edge===calls.key && camera()===original,'return to selected message and custom reading position');
+    check(all('.pan-inspector .pan-link').length===2,'both call sites survive');
+    nav.focus(push);
+    check(path.textContent.includes('⋯'),'no invented direct relation on search jump');
+    nav.focus(update);
+    history.go(-1);
+    check(nav.anchor===push.key && expand.textContent.includes('2'),'history restores its path');
+    history.go(1);
+    check(nav.anchor===update.key && expand.textContent.includes('3'),'forward restores deeper path');
+    for (let i=0;i<22;i++) nav.focus(i%2?update:push);
+    check(all('.uml-path-level').length===3 && expand.textContent.includes('25'),'bounded trail retains cycles');
+    check(path.scrollWidth<=path.clientWidth+1,'narrow trail fits');
+    expand.click();
+    check(all('.uml-path-list .uml-path-item').length===20,'first page only');
+    check(get('.uml-path-list').scrollWidth<=path.clientWidth+1,'narrow history fits');
+    get('.uml-path-more').click();
+    check(all('.uml-path-list .uml-path-item').length===24,'earlier entries load on demand');
+    path.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(get('.uml-path-list').hidden && document.activeElement===expand,'escape returns focus');
+    expand.click();get('.uml-path-more').click();
+    all('.uml-path-list .uml-path-item').at(-1).click();
+    check(path.hidden && canvas.edge===calls.key && camera()===original,'jump to first level restores the exact original frame');
+    nav.focus(push);
+    check(expand.textContent.includes('2'),'branch starts from chosen step');
+    get('.uml-focus-toggle').click();
+    check(path.hidden && !nav.focusMode.path.current,'clear the trail on return to full diagram');
+  }));

@@ -6,6 +6,112 @@ globalThis.ZephyrSourceUmlView=(()=>{
   const pageSize=20;
   const {location}=ZephyrSourceUml;
 
+  // This is reading history, not a call chain. Searching for another participant
+  // can cross disconnected parts of the application.
+  class participant_path {
+    constructor(focus) {
+      this.focus=focus;
+      const {canvas,t}=focus;
+      this.back=button('← '+t('上一层','Back one level'),()=>this.returnTo(this.current.previous),'uml-path-back');
+      this.expand=button('',event=>{
+        this.showList(this.list.hidden);
+        if (!event.detail) this.list.firstElementChild?.focus({preventScroll:true});
+      },'uml-path-expand');
+      this.recent=el('div','uml-path-recent');
+      this.list=el('div','uml-path-list');
+      this.root=el('nav','uml-path',el('div','uml-path-bar',this.back,this.expand,this.recent),this.list);
+      this.root.setAttribute('aria-label',t('参与者浏览路径','Participant history'));
+      this.root.hidden=this.list.hidden=true;
+      this.root.addEventListener('keydown',event=>{
+        if (event.key!=='Escape' || this.list.hidden) return;
+        event.preventDefault();event.stopPropagation();
+        this.showList(false);this.expand.focus({preventScroll:true});
+      });
+      canvas.viewport.before(this.root);
+      // The shared inspector may center the destination before notifying the
+      // selection listener. Capture the departing frame before that happens.
+      canvas.root.addEventListener('click',event=>{
+        if (!this.list.hidden && !this.root.contains(event.target)) this.showList(false);
+        this.capture();
+      },true);
+      canvas.viewport.addEventListener('wheel',()=>this.capture(),{passive:true});
+      canvas.viewport.addEventListener('pointerup',()=>this.capture());
+      canvas.viewport.addEventListener('keydown',()=>this.capture());
+    }
+    capture() {
+      if (!this.current) return;
+      const {camera:{x,y,scale},layout,viewport}=this.focus.canvas;
+      // Store the center relative to the viewport. A split may be resized while
+      // reading another participant. No layout or DOM references enter history.
+      this.current.view={dx:x-viewport.clientWidth/2,dy:y-viewport.clientHeight/2,scale,stacked:layout.stacked};
+    }
+    visit(anchor,edge,restore) {
+      const previous=this.current;
+      if (!restore && previous?.anchor===anchor) return;
+      this.current=restore || {anchor,edge,previous,depth:(previous?.depth || 0)+1,
+        jump:!!previous && !this.focus.canvas.data.nodes.has(anchor)};
+      this.render();
+    }
+    returnTo(step) {
+      const {focus}=this;
+      focus.open(step.anchor,step.edge,step);
+      focus.canvas.bookmark();
+      (step.previous?this.back:focus.toggle).focus({preventScroll:true});
+    }
+    item(step,current=false) {
+      const node=this.focus.full.data.nodes.get(step.anchor);
+      const at=node.row.path+' · '+location(node.row);
+      const link=current?el('strong','',node.name):button(el('span','',node.name),()=>this.returnTo(step),'uml-path-item');
+      if (current) link.setAttribute('aria-current','step');
+      link.title=node.name+' · '+at;
+      return link;
+    }
+    render() {
+      const {current}=this;
+      this.root.hidden=!current?.previous;
+      this.recent.replaceChildren();
+      this.showList(false);
+      if (this.root.hidden) return;
+      const levels=[];
+      for (let p=current;p && levels.length<3;p=p.previous) levels.unshift(p);
+      for (const step of levels) {
+        const part=el('span','uml-path-level');
+        if (step.previous) {
+          const arrow=el('span','',step.jump?'⋯':'›');
+          if (step.jump) arrow.title=this.focus.t('跨参与者跳转','Jump to another participant');
+          part.append(arrow);
+        }
+        part.append(this.item(step,step===current));
+        this.recent.append(part);
+      }
+    }
+    showList(open) {
+      const {current,list,expand}=this;
+      list.replaceChildren();list.hidden=!open;
+      expand.setAttribute('aria-expanded',String(open));
+      if (!current) return;
+      expand.textContent=this.focus.t('路径 ','Path ')+current.depth+(open?' ▴':' ▾');
+      if (!open) return;
+      const append=start=>{
+        let step=start;
+        for (let i=0;step && i<pageSize;i++,step=step.previous) {
+          const link=this.item(step);
+          const node=this.focus.full.data.nodes.get(step.anchor);
+          link.prepend(el('small','',String(step.depth)));
+          link.append(el('small','',node.row.path+' · '+location(node.row)));
+          list.append(link);
+        }
+        if (step) {
+          const more=button(this.focus.t('更早的层级','Earlier levels')+' · '+step.depth,()=>{
+            more.remove();append(step);
+          },'uml-path-more');
+          list.append(more);
+        }
+      };
+      append(current.previous);list.scrollTop=0;
+    }
+  }
+
   class communication_focus {
     constructor(nav) {
       this.nav=nav;
@@ -19,6 +125,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       },'uml-focus-toggle');
       this.toggle.hidden=true;
       nav.links.after(this.toggle);
+      this.path=new participant_path(this);
       new ResizeObserver(()=>{
         const {layout,viewport}=canvas;
         if (!this.full || !viewport.clientWidth) return;
@@ -41,12 +148,16 @@ globalThis.ZephyrSourceUmlView=(()=>{
         this.open(canvas.selected);
         return true;
       }
+      if (this.path.current.edge!==canvas.edge) {
+        this.path.current={...this.path.current,edge:canvas.edge};
+        this.path.capture();
+      }
       const count=canvas.data.nodes.size+' / '+full.data.nodes.size;
       canvas.caption.textContent=canvas.data.nodes.get(this.anchor).name+' · '+count;
       canvas.caption.title=canvas.caption.textContent;
     }
 
-    open(anchor,edge,home) {
+    open(anchor,edge,restore,home) {
       const {canvas}=this;
       if (!this.full) {
         const {selected,edge:chosen,camera:{x,y,scale}}=canvas;
@@ -55,12 +166,20 @@ globalThis.ZephyrSourceUmlView=(()=>{
         canvas.camera.scale=1;
       }
       if (home) this.home=home;
+      this.path.visit(anchor,edge,restore);
       this.anchor=anchor;
       const {data,layout}=this.full;
       const local=ZephyrSourceUml.neighborhood(data,layout,this.nav.outline(),anchor,canvas.viewport.clientWidth);
       Object.assign(canvas,local,{selected:edge?undefined:anchor,edge,main:anchor});
+      if (restore?.view) canvas.camera.scale=restore.view.scale;
       this.center();
+      if (restore?.view?.stacked===local.layout.stacked) {
+        const {dx,dy}=restore.view;
+        canvas.camera.x=canvas.viewport.clientWidth/2+dx;
+        canvas.camera.y=canvas.viewport.clientHeight/2+dy;
+      }
       canvas.arrange(true);canvas.camera.apply();
+      this.path.capture();
     }
     center(peer) {
       const {camera,viewport,layout}=this.canvas;
@@ -92,6 +211,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
     }
     clear() {
       this.full=this.home=this.anchor=undefined;
+      this.path.current=undefined;this.path.render();
       this.canvas.caption.removeAttribute('title');
     }
   }
@@ -344,7 +464,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const fn=kind==='activity' && overview.by_id.get(overview.selected);
       const owner=fn && overview.key(fn);
       const focus=this.canvases.get(kind).navigator.focusMode;
-      const anchor=focus?.anchor,home=focus?.home,revision=overview.model?.revision;
+      const anchor=focus?.anchor,home=focus?.home,step=focus?.path.current,revision=overview.model?.revision;
       this.history.visit(anchor===undefined?key:JSON.stringify([key,anchor]),()=>{
         if (!overview.model || overview.model.applicationUri!==application) return false;
         if (home && overview.model.revision!==revision) return false;
@@ -357,9 +477,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
           focus?.leave();
           return restore();
         }
-        focus.open(anchor,undefined,home);
-        if (restore()===false) return false;
-        focus.center();focus.canvas.camera.apply();
+        focus.open(anchor,step.edge,step,home);
       });
     }
     reveal(row,preserveFocus=false) {

@@ -99,6 +99,42 @@
   border-color:var(--diagram-border);color:var(--vscode-textLink-foreground,LinkText);white-space:nowrap;
 }
 .source-uml .pan-tools .uml-focus-toggle:hover {border-color:var(--diagram-accent);}
+.source-uml .uml-path {
+  position:relative;container-type:inline-size;flex:none;min-width:0;margin-block-end:.35em;
+  color:var(--diagram-text);border-block:1px solid var(--diagram-border);
+}
+.source-uml .uml-path-bar,.source-uml .uml-path-recent,.source-uml .uml-path-level {
+  display:flex;align-items:center;min-width:0;gap:.38em;
+}
+.source-uml .uml-path-bar {padding:.24em 0;}
+.source-uml .uml-path-recent {flex:1;}
+.source-uml .uml-path-level {max-width:40%;color:var(--diagram-muted);}
+.source-uml .uml-path-level:last-child {max-width:55%;flex-shrink:.65;}
+.source-uml .uml-path button {
+  color:var(--vscode-textLink-foreground,LinkText);background:transparent;border:1px solid transparent;
+  cursor:pointer;border-radius:3px;padding:.24em .38em;white-space:nowrap;
+}
+.source-uml .uml-path :is(.uml-path-back,.uml-path-expand) {flex:none;}
+.source-uml .uml-path button:hover,.source-uml .uml-path button[aria-expanded=true] {
+  background:var(--vscode-list-hoverBackground);border-color:var(--diagram-border);
+}
+.source-uml .uml-path :is(.uml-path-item,strong) {
+  font-family:var(--vscode-editor-font-family,monospace);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+.source-uml .uml-path strong {color:var(--diagram-text);}
+.source-uml .uml-path-list {
+  position:absolute;inset-inline:0;z-index:5;max-height:min(29vh,18em);overflow:auto;overscroll-behavior:contain;
+  border:1px solid var(--diagram-border);background:var(--diagram-paper);box-shadow:0 4px 9px var(--vscode-widget-shadow,transparent);
+}
+.source-uml .uml-path-list .uml-path-item {
+  width:100%;display:grid;grid-template-columns:3em minmax(0,1fr) minmax(0,45%);gap:.3em;align-items:center;text-align:start;
+}
+.source-uml .uml-path-list .uml-path-item>* {overflow:hidden;text-overflow:ellipsis;}
+.source-uml .uml-path-item small {color:var(--diagram-muted);}
+.source-uml .uml-path-item small:last-child {text-align:end;}
+@container (max-width:520px) {
+  .source-uml .uml-path-level:first-child:nth-last-child(3) {display:none;}
+}
 .source-uml .pan-tools button[aria-expanded=true],.source-uml .uml-index [aria-pressed=true] {
   background:var(--vscode-list-inactiveSelectionBackground,color-mix(in srgb,var(--diagram-accent) 12%,transparent));
   box-shadow:inset 3px 0 var(--diagram-accent);color:var(--diagram-text);
