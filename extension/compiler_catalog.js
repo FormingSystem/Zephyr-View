@@ -215,18 +215,35 @@ function under(parent,child) {
 
 /** CMake can be given the SDK itself or a directory containing versioned SDK installations. */
 async function sdk_directory(hint,package_dir) {
+  const recorded=package_dir && path.dirname(package_dir);
+  // A CMake record outside the explicit search root cannot be selected.
+  // Exclude it before any disk access, including when it points to a slow mount.
+  const preferred=recorded && recorded!==hint && (!hint || under(hint,recorded)) ? recorded : undefined;
+  return probeCompilerPath('sdk',JSON.stringify([hint,preferred]),()=>select_sdk(hint,preferred));
+}
+
+async function select_sdk(hint,preferred) {
   const valid=async dir=>dir && Boolean(await text(path.join(dir,'sdk_version'))) &&
     Boolean(await text(path.join(dir,'cmake','Zephyr-sdkConfig.cmake')));
   if (await valid(hint)) return hint;
-  const recorded=package_dir && path.dirname(package_dir);
-  if (await valid(recorded) && (!hint || under(hint,recorded))) return recorded;
+  if (await valid(preferred)) return preferred;
   if (!hint) return;
-  const dirs=(await entries(hint)).filter(entry=>entry.isDirectory() && entry.name.startsWith('zephyr-sdk-'));
-  const matches=(await Promise.all(dirs.map(async entry=>{
-    const dir=path.join(hint,entry.name);
-    return await valid(dir) ? dir : undefined;
-  }))).filter(Boolean);
-  if(matches.length===1)return matches[0];
+  const dirs=(await entries(hint)).filter(entry=>entry.isDirectory() && entry.name.startsWith('zephyr-sdk-'))
+    .map(entry=>path.join(hint,entry.name)).filter(dir=>dir!==preferred);
+  // Only a unique installation may be inferred. Stop scheduling metadata
+  // reads once a second valid package makes automatic selection ambiguous.
+  const batchSize=4;
+  let match;
+  for (let start=0;start<dirs.length;start+=batchSize) {
+    const batch=dirs.slice(start,start+batchSize);
+    const results=await Promise.all(batch.map(valid));
+    for (const [index,found] of results.entries()) {
+      if (!found) continue;
+      if (match) return;
+      match=batch[index];
+    }
+  }
+  return match;
 }
 
 module.exports = {board_facts,platform_architecture,sdk_directory,sdk_catalog,sdk_triplet,incompatible_sdk,cross_catalog,cross_prefix,executable};

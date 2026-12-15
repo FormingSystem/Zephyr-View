@@ -355,3 +355,51 @@ test('overlapping compiler scans bound directory probes and share I/O without sh
     'recheck a changed image and a previously missing bin directory immediately');
   assert.equal(images,3);
 });
+
+test('parallel SDK discovery stops after ambiguity and preserves each CMake package preference', async t => {
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'zephyr sdk versions '));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const hint=path.join(root,'packages'),outside=path.join(root,'packages-old','cmake');
+  const dirs=Array.from({length:32},(_,index)=>path.join(hint,'zephyr-sdk-0.'+index));
+  await Promise.all(dirs.map(async dir=>{
+    await put(dir,'sdk_version','0.17');
+    await put(dir,'cmake/Zephyr-sdkConfig.cmake','# package');
+  }));
+  const readFile=fs.readFile,readdir=fs.readdir;
+  let active=0,peak=0,reads=0,listings=0;
+  t.mock.method(fs,'readFile',async (file,options)=>{
+    assert.ok(file.startsWith(hint+path.sep),'never probe a cached package outside the explicit root');
+    reads++;
+    peak=Math.max(peak,++active);
+    try {return await readFile(file,options);}
+    finally {active--;}
+  });
+  t.mock.method(fs,'readdir',(...args)=>{listings++;return readdir(...args);});
+  const results=await Promise.all([undefined,outside,undefined].map(recorded=>catalog.sdk_directory(hint,recorded)));
+  assert.deepEqual(results,[undefined,undefined,undefined]);
+  assert.equal(listings,1,'ignore an out-of-scope preference when coalescing probes');
+  assert.ok(peak>1 && peak<=4,'cap the number of package checks in flight');
+  assert.ok(reads<=9,'one check of the root plus at most four metadata pairs');
+
+  const chosen=[dirs[5],dirs[24]];
+  assert.deepEqual(await Promise.all(chosen.map(dir=>catalog.sdk_directory(hint,path.join(dir,'cmake')))),chosen);
+  assert.equal(listings,1,'explicit valid packages avoid a directory scan');
+  assert.equal(await catalog.sdk_directory(undefined,path.join(chosen[0],'cmake')),chosen[0]);
+});
+
+test('a new SDK snapshot sees an incomplete installation, a late match and a second valid SDK immediately', async t => {
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'zephyr-sdk-install-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const dirs=Array.from({length:12},(_,i)=>path.join(root,'zephyr-sdk-'+i));
+  await Promise.all(dirs.map(dir=>put(dir,'sdk_version','1.0')));
+  assert.equal(await catalog.sdk_directory(root),undefined);
+  const ordered=(await fs.readdir(root,{withFileTypes:true})).map(entry=>path.join(root,entry.name));
+  const last=ordered.at(-1);
+  await put(last,'cmake/Zephyr-sdkConfig.cmake','# installed');
+  assert.equal(await catalog.sdk_directory(root),last);
+  const added=await put(ordered[0],'cmake/Zephyr-sdkConfig.cmake','# also installed');
+  assert.equal(await catalog.sdk_directory(root),undefined);
+  await fs.writeFile(added,'');
+  assert.equal(await catalog.sdk_directory(root,path.join(ordered[0],'cmake')),last);
+  assert.equal(await catalog.sdk_directory(last,path.join(ordered[0],'cmake')),last);
+});
