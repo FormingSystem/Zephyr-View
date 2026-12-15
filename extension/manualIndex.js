@@ -438,19 +438,26 @@ function occurrencesBefore(offsets,position) {
   return low;
 }
 
+const sectionAddress=/^l(\d+)(?::(\d+)|-l?(\d+))?$/;
+
 function filterPositions(row,positions,filter) {
   const {offsets,starts}=positions;
   const words=[];
-  let line,column;
+  let firstLine=0,lastLine=starts.length-1,column,scoped=false;
   for (const term of filter.split(' ')) {
-    const address=/^l(\d+)(?::(\d+))?$/.exec(term);
+    const address=sectionAddress.exec(term);
     if (!address) {
       words.push(term);
       continue;
     }
-    const requested=Number(address[1])-row.line;
-    if (line!==undefined && line!==requested) return new Uint32Array();
-    line=requested;
+    // Intersect inclusive file line ranges with this section. An exact
+    // column also constrains the range to its own line.
+    const from=Number(address[1]),to=Number(address[3] ?? address[1]);
+    if (from<1 || !Number.isSafeInteger(to)) return new Uint32Array();
+    scoped=true;
+    firstLine=Math.max(firstLine,from-row.line);
+    lastLine=Math.min(lastLine,to-row.line);
+    if (firstLine>lastLine) return new Uint32Array();
     if (address[2]) {
       const at=Number(address[2])-1;
       if (at<0 || (column!==undefined && column!==at)) return new Uint32Array();
@@ -462,21 +469,33 @@ function filterPositions(row,positions,filter) {
     const text=row.body.slice(starts[i],starts[i+1]).toLowerCase();
     return words.every(word=>text.includes(word));
   };
-  if (line!==undefined) {
-    if (line<0 || line>=starts.length || !accepts(line)) return new Uint32Array();
-    const end=starts[line+1] ?? row.body.length;
-    const first=starts[line]+(column ?? 0);
-    if (first>=end) return new Uint32Array();
-    const from=occurrencesBefore(offsets,first);
-    const to=occurrencesBefore(offsets,column===undefined ? end : first+1);
-    const matches=new Uint32Array(to-from);
-    for (let i=from;i<to;i++) matches[i-from]=i;
-    return matches;
+  if (scoped) {
+    const start=starts[firstLine]+(column ?? 0);
+    const end=starts[lastLine+1] ?? row.body.length;
+    if (start>=end) return new Uint32Array();
+    const from=occurrencesBefore(offsets,start);
+    const to=occurrencesBefore(offsets,column===undefined ? end : start+1);
+    if (!words.length) {
+      const matches=new Uint32Array(to-from);
+      for (let i=from;i<to;i++) matches[i-from]=i;
+      return matches;
+    }
+    const matches=[];
+    for (let i=from;i<to;) {
+      const line=rankAtOrBefore(starts,offsets[i]);
+      const stop=starts[line+1] ?? end;
+      const include=accepts(line);
+      do {
+        if (include) matches.push(i);
+        i++;
+      } while (i<to && offsets[i]<stop);
+    }
+    return Uint32Array.from(matches);
   }
   // Only an all-text prefix can be narrowed. L1 can become L10 or L1x.
   let candidates;
   for (const [prefix,entry] of positions.recent) {
-    if (filter.startsWith(prefix) && !/(^| )l\d+(?::\d+)?( |$)/.test(prefix) &&
+    if (filter.startsWith(prefix) && !prefix.split(' ').some(term=>sectionAddress.test(term)) &&
         (!candidates || entry.ids.length<candidates.length)) candidates=entry.ids;
   }
   const ids=[];

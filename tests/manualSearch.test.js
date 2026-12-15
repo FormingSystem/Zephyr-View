@@ -1156,6 +1156,29 @@ test('section filters keep recent narrowings and seek absolute line ranges indep
   assert.ok(!index.active.recent.has('wr'));
 });
 
+test('line ranges intersect chapter boundaries, words and exact source columns before paging',()=>{
+  const index=new ManualIndex();
+  index.add('doc','doc/range.md',['# Intro','body','','# Pins',
+    ...Array.from({length:40},(_,i)=>(i%2?'out':'rx')+' pin pin'+(!i?' L9-10x':''))].join('\r\n'));
+  const item=index.search({query:'pin'}).items[0];
+  const page=filter=>index.matchPage(item,0,filter);
+  assert.deepEqual(page('L1-6').rows.map(r=>r.line),[4,5,5,6,6]);
+  assert.deepEqual(page('L43-L52').rows.map(r=>r.line),[43,43,44,44]);
+  assert.deepEqual(page('L9-15 L12-L18 RX').rows.map(r=>r.line),[13,13,15,15]);
+  assert.deepEqual(page('L10:5 out L10-20').rows.map(r=>r.column),[4]);
+  for (const filter of ['L8-7','L0-5','L1-L3','L8-9 L10','L5:55 L5-6','L7-8 L9:3'])
+    assert.equal(page(filter).total,0,filter);
+  const second=index.matchPage(item,12,'L7-40 rx',30);
+  const selected=index.occurrence(item,second.retained,false,second.filter);
+  assert.equal(selected.point.at,30);
+  assert.equal(selected.line,19);
+  assert.equal(selected.point.column,7);
+  assert.equal(second.rows.find(r=>r.at===30).column,7);
+  assert.equal(index.active.lines,undefined,'range queries need no full per-hit line table');
+  assert.equal(page('L9-10').total,4);
+  assert.equal(page('L9-10x').total,2,'a literal term can extend a range prefix');
+});
+
 test('section filter history stays bounded for dense matches',()=>{
   const index=new ManualIndex();
   index.add('guide','dense.md','# Section\n'+'read '+'hit '.repeat(33000)+'\nwrite '+'hit '.repeat(33000));
@@ -2036,6 +2059,12 @@ function exercise(markdown) {
     check(messages.length===countBeforePicker,'reopening the same list avoids a worker request');
     const lineSearch=picker.querySelector('.match-filter');
     lineSearch.focus();
+    lineSearch.value='L7-8 then';
+    lineSearch.dispatchEvent(new Event('input'));
+    key(lineSearch,'ArrowDown');
+    check(messages.at(-1).filter==='L7-8 then','request range with text');
+    picker.querySelector('.filter-terms button').click();
+    check(messages.at(-1).filter==='then' && document.activeElement===lineSearch,'remove only the range and keep editing');
     lineSearch.value='L7:29';
     lineSearch.dispatchEvent(new Event('input'));
     key(lineSearch,'Enter');

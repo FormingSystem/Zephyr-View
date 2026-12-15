@@ -785,7 +785,6 @@
   }
   function showTerms(filter) {
     terms.replaceChildren();
-    if (listScope.item) return;
     const words=filter.split(/\s+/);
     if (words.length<2) return;
     for (const [index,word] of words.entries()) {
@@ -853,7 +852,7 @@
     listScope.recent=new Map();
     matchHeading.textContent=item?.title ?? ((edit ? editLabel : findResult)+' · '+kinds[kind]);
     matchHeading.title=item?.file ?? (group || within || input.value);
-    matchFilter.placeholder=item ? t('筛选行内文字或位置，如 L98:41','Line text or location, e.g. L98:41')
+    matchFilter.placeholder=item ? t('行内文字、L98:41 或 L20-40','Line text, L98:41 or L20-40')
       : kind==='example' ? t('标题、文件、#序号或 @接口名','Title, file, #number or @API')
       : t('标题、文件名或 #序号','Title, file or #number');
     matchFilter.setAttribute('aria-label',matchFilter.placeholder);
