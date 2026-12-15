@@ -47,6 +47,8 @@ When the same term appears several times in a section, use `↑` and `↓` in th
 
 To explore related sections after finding `k_mutex_lock`, choose **Contents** in a document preview or **Header APIs** in an API preview. These buttons appear for files with multiple indexed entries. Sections or declarations appear in source order. Type to search just that file, press `Esc` to clear the filter, or choose **Back to results** to restore the original category, page and match. With focus on a result heading, use `↑` and `↓` to move across pages.
 
+If a documented group in the same header has at least two indexed APIs, choose **API group** beside a declaration. Browse in declaration order or type to search just that group. For example, search for `unlock` in the mutex group to find the release operation. Press `Esc` to clear the query. With the box empty, press `Esc` to return to the previous results.
+
 Choose **Find examples** beside an API declaration. For `k_mutex_lock`, compare the examples that use `K_FOREVER` and `K_MSEC(100)`. **Open file** takes you to the selected match. Choose **← Back** to return to the declaration.
 
 You can also select **Examples** directly. Each result is one complete code block from the documentation or user guide. All search terms must occur in that block. A full indexed API name or `CONFIG_*` name matches whole identifiers only. Text matches can include comments. Use **All** to find blocks that exceed the preview limit, have no closing fence or use unsupported options.
