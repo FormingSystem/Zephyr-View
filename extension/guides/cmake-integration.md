@@ -16,7 +16,7 @@
 ## 在工作台选目标、编译器与编译选项
 
 1. 进入「构建」，选择 **CMake** 或 **west**，应用目录选 `app`，在开发板列表搜索并选中 `mps2/an386`。给本次配置一个新的构建目录，例如 `build/sdk-off`。
-2. 查看「目标编译器」。SDK 已安装 ARM GNU 工具链时，这个目标的推荐编译器是 `arm-zephyr-eabi-gcc`。使用自动推荐，或选择其他外部 GNU 编译器并应用。换编译器时使用另一构建目录，例如 `build/external-on`。
+2. 查看「目标编译器」。SDK 已安装 ARM GNU 工具链时，这个目标的推荐编译器是 `arm-zephyr-eabi-gcc`。保留「自动」以沿用工程参数或 Zephyr 默认值，或选中所需的 SDK 编译器或外部 GNU 编译器，点击「应用」。换编译器时使用另一构建目录，例如 `build/external-on`。
 3. 到「模块」，选择本地目录 `modules/greeting` 并勾选它。使用 west 构建时，已有清单模块会保留。选择 CMake 也一样，只要构建所用的 Python 已安装 west，且从 `ZEPHYR_BASE` 能找到对应的 west 工作区，Zephyr 仍会自动发现清单模块。完全离线时，如果既没有发现清单模块，工程也没有提供主模块列表，就要选全这块板需要的本地模块。本例还需勾选 `cmsis_6`。
 4. 点击「配置」，查看构建记录中的 `CMAKE_C_COMPILER` 和板目标，再点击「构建」。默认只加载 `prj.conf`，此时得到打印 `Application only` 的第一个固件。并行任务数选「自动」即可，也可指定如 4，表示最多同时运行四个主机编译任务。
 5. 打开「工程配置」的 Kconfig 分支，搜索 `ONBOARDING_GREETING`，启用并核对草稿，再保存到应用配置。也可以保持 `prj.conf` 原样，在构建的附加 CMake 参数中填写一行 `EXTRA_CONF_FILE=enable-greeting.conf`，使用样例随附的片段。重新「配置 → 构建」。开启后，启动固件会打印模块的问候语。
@@ -28,6 +28,13 @@
 **将本地模块加入当前构建**
 
 ![选择本地模块并检查工程使用的模块](media/local-module.gif)
+
+## 切换 GNU、LLVM 和 SDK 版本
+
+- **查看工作区支持的方案。** 打开「工作区 → 环境搭建 → 源码与工具链」的 `ZEPHYR_TOOLCHAIN_VARIANT`。扩展从当前 Zephyr 源码或环境变量 `TOOLCHAIN_ROOT` 指定目录下的 `cmake/toolchain/<name>/generic.cmake` 读取方案。依源码版本，列表可能包含 `host/llvm`、`zephyr/llvm` 或外部工具链。要确认本机是否有匹配的编译器，选板后查看「构建 → 目标编译器」。
+- **仅为当前应用和板使用 Clang。** 若只有 LLVM 适用，看到「采用 LLVM / Clang」可直接点击。GNU 和 LLVM 都可用时，选中 LLVM 并点「应用」。保留「自动」时，推荐项不会覆盖工程选择。
+- **并存多个版本。** 将工作区的 `ZEPHYR_SDK_INSTALL_DIR` 指向多个 `zephyr-sdk-*` 子目录的共同父目录。按子目录名区分同名编译器，选中一项并应用，构建命令会带入具体 SDK 目录和工具链。若工程已用 `-DZEPHYR_SDK_INSTALL_DIR` 指定目录，优先使用工程指定的位置。
+- **切换后验证。** 要恢复原工程参数，选「自动」并应用。切换工具链或 SDK 后，使用新构建目录，或确认当前应用与目标后点「清除配置」。重新配置，核对 `CMakeCache.txt` 中的 `CMAKE_C_COMPILER` 和 `compile_commands.json` 中当前源文件的命令。
 
 ## 哪个文件决定了结果？
 
@@ -123,6 +130,8 @@ cmake --build build/external-on --parallel 4
 `CROSS_COMPILE` 形如 `…/bin/arm-none-eabi-`。Zephyr 用这个前缀找到 gcc、ld 和 objcopy 等工具，`CMAKE_C_COMPILER` 记录最终选用的可执行文件。只有 gcc 而缺少工具链的其他部分，可能在链接或生成镜像时失败。[Zephyr 外部交叉编译器接口](https://docs.zephyrproject.org/latest/develop/toolchains/other_x_compilers.html)
 
 ## 已验证的结果与排查
+
+**Windows 上的 LLVM 链接失败。** 实测 Zephyr SDK 1.0.1 的 LLVM 19.1.7 在调用 `ld.lld.exe` 时可能报 `command failed due to signal`、堆损坏或 `0xC0000374`。遇到这些症状，可换一个全新的构建目录，在「附加 CMake 参数」填入 `CMAKE_EXE_LINKER_FLAGS_INIT=-Wl,--threads=1`，重新配置并构建。若已有这项设置或显式指定了 `CMAKE_EXE_LINKER_FLAGS`，在对应原值后加一个空格和 `-Wl,--threads=1`，保留原参数。`_INIT` 只在创建缓存时生效。此选项只限制链接器线程数，扩展不会自动添加。
 
 在 Windows 11、Zephyr 4.5.0-rc1、`mps2/an386` 上，以下三个构建都生成了 ELF，并在 QEMU 的串口看到了预期消息。两条独立 CMake 路线使用没有安装 west 的 Python 环境。
 

@@ -24,7 +24,7 @@
 
 1. 打开「工作区 → 环境搭建 → 补齐缺失组件」。核对与当前 west 或 CMake 工程有关的缺项，勾选后可采用默认安装方式，也可逐项选择工具、安装位置或离线包。完成一项会重新检测。Windows 10/11 有 WinGet 时可调用它，也可使用 MSI/EXE。Ubuntu 使用 APT 或本地 DEB。macOS 使用 Homebrew、PKG 或 DMG，打开 DMG 后按发行方说明完成安装。单项操作与官方下载页在各工具行中。
 2. 在「Python 环境」给 west 或 Zephyr 构建依赖选择虚拟环境。离线安装时选本地 wheel 目录，目录中要包含适配此 Python 和宿主机的依赖包。
-3. 在「源码与工具链」设置 `ZEPHYR_SDK_INSTALL_DIR`。已有 SDK 可从目录复用。新安装可选官方完整包，离线安装时准备完整包与同一版本的 `sha256.sum`。具备 `west sdk` 的工作区还可按目标选择 GNU 工具链。核对目录、版本和 CMake 包注册范围再安装。[SDK 官方发布包](https://github.com/zephyrproject-rtos/sdk-ng/releases)
+3. 在「源码与工具链」设置 `ZEPHYR_SDK_INSTALL_DIR`。已有 SDK 可从目录复用。在线安装时，按宿主机和版本选择可用的 GNU 或 LLVM 完整包。离线安装需完整包与同一版本的 `sha256.sum`。在 west 工作区可点「用 west 下载指定目标的工具链」。按当前宿主机、SDK 发布包与 `west sdk` 支持的选项，单选 LLVM、勾选一个或多个 GNU 目标，或同时安装两者。只选 LLVM 时会跳过 GNU。若无法按组件安装，改选匹配的完整包。核对目录、版本和 CMake 包注册范围再安装。[SDK 官方发布包](https://github.com/zephyrproject-rtos/sdk-ng/releases)
 4. 在「构建进程环境 → 注册环境变量」核对旧值和作用范围。Windows 可选当前用户或系统。Ubuntu 的 `environment.d` 适用于新的 systemd 用户会话。macOS 可将变量应用于当前登录会话，由 launchd 启动的新程序继承，注销后失效。只给工程使用时保留工作区设置即可。[Windows 变量范围](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_environment_variables) · [Linux 用户会话环境](https://www.freedesktop.org/software/systemd/man/latest/environment.d.html) · [Apple launchctl](https://github.com/apple-oss-distributions/launchd/blob/main/man/launchctl.1)
 
 **换电脑或换目录**　在 VS Code 的扩展视图选择「从 VSIX 安装…」，从任意目录选安装包。工具在自定义目录时，打开「主机工具 → 工具搜索目录…」，选择存放可执行文件的文件夹。选在工程内的目录会作为相对路径写入工作区设置，工程外的选择仅在当前环境保存。进入「源码与工具链 → 获取源码…」可以选择解压到任意位置的 Zephyr，或选择官方版本，按当前构建方式下载源码或初始化 west 工作区。跨系统搬迁时，为目标系统准备适用的 SDK，重新创建 Python 虚拟环境和构建目录。[Zephyr 官方安装说明](https://docs.zephyrproject.org/latest/develop/getting_started/index.html) · [Python 虚拟环境](https://docs.python.org/3/library/venv.html#how-venvs-work)
@@ -60,7 +60,9 @@
 
 **选择本地位置**　「选择目录…」打开 VS Code 的目录窗口，可在支持的系统对话框内新建文件夹。「输入路径…」支持绝对路径，或相对于当前 VS Code 工程文件夹的路径，例如 `build/debug`、`../zephyr-sdk`。构建目录尚未存在时会先询问是否创建。操作系统对话框地址栏中的相对路径以该窗口正在浏览的目录为准。系统工具、源码、SDK 和已有模块可以位于工程外。新建配置片段先生成草稿，点击「保存到工程」才写入。
 
-**选用编译器**　在「构建 → 构建目标」选定开发板与 CPU 后，查看同一区域的「目标编译器」。保留「自动」时，先核对推荐的编译器可执行文件名及路径。配置成功后再核对 CMake 记录的实际编译器；即使两个工具同名，也可用完整路径区分。例如 `mps2/an386` 的 Cortex‑M4 使用 Zephyr SDK GNU 时对应 `arm-zephyr-eabi-gcc`。要换用自己的工具链，从列表点选并应用，或展开「指定其他外部 GNU 编译器」选择 GCC 文件。该选择随当前应用和板保存。兼容性待验证的候选也可选择，配置成功后由 `CMAKE_C_COMPILER` 显示实际结果。已有编译器的构建目录换工具链时请选择新的构建目录。自动模式使用自己填写的工具链 `-D` 参数。主动应用其他候选时，只为当前应用和板生成相应的构建参数。恢复自动后，可再次使用原先填写的值。自带开发板随 Zephyr 发现；使用树外板时，在开发板行下展开额外的搜索目录，选择含 `boards/` 的目录。[Zephyr SDK](https://docs.zephyrproject.org/latest/develop/toolchains/zephyr_sdk.html) · [外部交叉编译器](https://docs.zephyrproject.org/latest/develop/toolchains/other_x_compilers.html)
+**选用编译器**　在「构建 → 构建目标」选定应用、开发板与 CPU，查看「目标编译器」。即使有推荐项，保留「自动」仍会沿用工程的 `-D` 参数或 Zephyr 默认选择。若只检测到适用的 LLVM 工具链，可点「采用 LLVM / Clang」。也可在列表选好 SDK 版本和编译器并点「应用」，或展开「指定其他外部 GNU 编译器」选择 GCC 文件。选择只对当前应用和板生效。选回「自动」并应用可恢复原参数。
+
+已有配置时，切换编译器或 SDK 版本请换新构建目录，或核对当前目标后点「清除配置」再配置。核对 `CMAKE_C_COMPILER` 的完整路径，尤其是有同名工具或兼容性待验证的候选时。例如 `mps2/an386` 采用 SDK GNU 时使用 `arm-zephyr-eabi-gcc`。树外板可在板选择器下方添加含 `boards/` 的目录。[切换 GNU、LLVM 与多个 SDK 版本](guides/cmake-integration.md) · [Zephyr SDK](https://docs.zephyrproject.org/latest/develop/toolchains/zephyr_sdk.html) · [外部交叉编译器](https://docs.zephyrproject.org/latest/develop/toolchains/other_x_compilers.html)
 
 **由工程选择开发板**　「开发板与 CPU → 使用工程设置」沿用应用、环境或现有构建目录决定的 `BOARD`。要改选，在同一列表搜索板名和 CPU；厂商定义的别名或未列出的修订可点「使用此 BOARD」。已有构建目录绑定其他目标时，选择新的构建目录。配置后可核对目标架构和编译器。
 

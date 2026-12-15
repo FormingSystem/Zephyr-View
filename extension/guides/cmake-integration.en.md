@@ -16,7 +16,7 @@ Under **Workspace → Environment setup**, check CMake, Ninja, a Python installa
 ## Choose a target, a compiler and a build option in the workbench
 
 1. Open **Build**, choose **CMake** or **west**, and select `app` as the application directory. In the board picker, search for and select `mps2/an386`. Choose a fresh build directory, for example `build/sdk-off`.
-2. Find **Target compiler**. With the SDK’s GNU toolchain for ARM installed, the recommended compiler for this board is `arm-zephyr-eabi-gcc`. Keep the automatic selection or choose and apply an external GNU compiler. When changing compilers, select a different build directory such as `build/external-on`.
+2. Find **Target compiler**. With the SDK’s GNU toolchain for ARM installed, the recommended compiler for this board is `arm-zephyr-eabi-gcc`. Keep **Automatic** to follow project settings or Zephyr defaults. To override the choice, select an SDK compiler or an external GNU compiler and choose **Apply**. When changing compilers, select a different build directory such as `build/external-on`.
 3. Under **Modules**, select the local `modules/greeting` directory and check it. A west build keeps the existing manifest modules. A CMake build can discover those same modules when its Python has west installed and can find the west workspace from `ZEPHYR_BASE`. For a fully offline build that discovers no manifest modules and has no primary module list supplied by the project, select the complete set of local dependencies for your board. For this example, also check `cmsis_6`.
 4. Choose **Configure**. Check the recorded `CMAKE_C_COMPILER` and board target, then choose **Build**. By default only `prj.conf` supplies the application settings. This first firmware prints `Application only`. Parallel jobs can stay on **Auto**. Selecting 4 allows up to four compiler jobs on the host.
 5. In **Project Configuration**, open the Kconfig branch, search for `ONBOARDING_GREETING`, enable it, review the draft and save to the application configuration. To try the same change while preserving `prj.conf`, enter `EXTRA_CONF_FILE=enable-greeting.conf` on its own line under **Additional CMake definitions** on the Build page. This applies the supplied fragment. Configure and build again. The firmware now prints the module’s greeting.
@@ -28,6 +28,13 @@ Under **Workspace → Environment setup**, check CMake, Ninja, a Python installa
 **Include a local module in the current build**
 
 ![Selecting a local module and checking which modules the project uses](media/local-module.gif)
+
+## Switch between GNU, LLVM and SDK versions
+
+- **Check workspace support.** Open `ZEPHYR_TOOLCHAIN_VARIANT` under **Workspace → Environment setup → Source and toolchain**. The extension reads `cmake/toolchain/<name>/generic.cmake` in the current Zephyr checkout or the directory specified by the `TOOLCHAIN_ROOT` environment variable. Depending on the checkout, the list may include `host/llvm`, `zephyr/llvm` or external toolchains. To check for a matching local compiler, select a board and look under **Build → Target compiler**.
+- **Use Clang for this application and board.** If LLVM is the only match and **Use LLVM / Clang** appears, click it. When both GNU and LLVM are available, select LLVM and choose **Apply**. In **Automatic** mode, recommendations leave the project’s choice intact.
+- **Keep multiple SDK versions.** Set the workspace’s `ZEPHYR_SDK_INSTALL_DIR` to the parent of your `zephyr-sdk-*` directories. Use the directory names to distinguish compilers with identical names. Select one and choose **Apply** to pass the specific SDK directory and toolchain to the build. An explicit project setting of `-DZEPHYR_SDK_INSTALL_DIR` takes priority over the workspace directory.
+- **Verify the switch.** To restore project settings, select **Automatic** and choose **Apply**. After changing SDKs or toolchains, use a fresh build directory or verify the application and target before choosing **Clear configuration**. Configure again. Check `CMAKE_C_COMPILER` in `CMakeCache.txt` and the source file’s command in `compile_commands.json`.
 
 ## Trace an option from the input file to the firmware
 
@@ -123,6 +130,8 @@ cmake --build build/external-on --parallel 4
 `CROSS_COMPILE` looks like `…/bin/arm-none-eabi-`. Zephyr uses it to locate gcc, ld and objcopy. `CMAKE_C_COMPILER` records the executable CMake selected. A partial installation with only gcc may fail at link or image generation time. [Zephyr external cross-compiler interface](https://docs.zephyrproject.org/latest/develop/toolchains/other_x_compilers.html)
 
 ## Verify the result and troubleshoot
+
+**LLVM linking fails on Windows.** In tests with Zephyr SDK 1.0.1 and LLVM 19.1.7, `ld.lld.exe` could fail with `command failed due to signal`, heap corruption or `0xC0000374`. If you see these symptoms, try a fresh build directory. Enter `CMAKE_EXE_LINKER_FLAGS_INIT=-Wl,--threads=1` under **Additional CMake definitions**, then configure and build again. If this setting already has a value or the project explicitly sets `CMAKE_EXE_LINKER_FLAGS`, append a space and `-Wl,--threads=1` to the existing value. Keep the other flags. `_INIT` only takes effect when CMake creates the cache. This optional flag limits linker threads only. The extension does not add it automatically.
 
 All three builds below produced an ELF and the expected QEMU serial output on Windows 11 with Zephyr 4.5.0-rc1 and `mps2/an386`. Both standalone CMake builds used a Python environment without west installed.
 

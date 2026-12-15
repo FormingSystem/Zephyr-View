@@ -175,6 +175,8 @@ Read down from the rounded entry. Rectangles show processing, parallelograms sho
 
 A bare `return;` ends its branch at the source statement. Open **Entry and exit checks** to inspect the entry, explicit returns, fallthrough, loops and unreachable statements in source order. Select a result to locate it on the canvas and in source. When a matching build command is available, Studio checks the translation unit with its GCC or Clang compiler, language standard and headers. Compiler errors in the current function link to source. The panel also identifies missing build commands and constructs that cannot be modeled.
 
+**Check conditional branches with LLVM.** After [switching to SDK LLVM](cmake-integration.en.md) and reconfiguring, find the current file in the local project’s `compile_commands.json`. If it matches a single supported Clang command, Studio can check C/C++ branches using that command’s target architecture and generated `autoconf.h`. The standard `clang_compiler_rt.cfg` only selects the runtime library for linking. If the file contains other options, Studio skips this compiler check.
+
 Select **Next step** to follow an arrow. At a decision or loop, choose a path from the branches and line numbers in the toolbar. You can also select an arrow and use **Next step** to reach its destination. **Previous step** retraces the path you took, including the branch you followed into a merge.
 
 Use **Fill editor pane** to enlarge the canvas while reading the source alongside it. Select **Restore canvas** or press Esc to return to the original layout. The **Center current selection** icon restores 100% zoom and centers the selected node or edge. With no selection it returns to the entry. **Reading size** goes directly to the entry.
