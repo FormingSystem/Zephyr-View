@@ -17,13 +17,30 @@ In **Project panorama → Control flow and relationships**, the current function
 
 ### Tracing synchronous entry points
 
-Opening **Callers** lists only direct callers. Choosing **Trace to entry** starts a reverse search from the current target along synchronous calls. Each entry function appears once, with its bindings such as `main`, a thread or an IRQ, and the minimum number of calls to the target. In long lists of callers, callees or entries, filter by function name, file path or line and column.
+Opening **Callers** lists direct callers by default. Choosing **Trace to entry** starts a reverse search from the current target along synchronous calls. Each entry function appears once, with its bindings such as `main`, a thread, an IRQ or a work item, and the minimum number of calls to the target. In long lists of callers, callees or entries, filter by function name, file path or line and column.
 
 Suppose `main` calls `commit_config` through either `sync_now` or `retry_save`. In turn, `commit_config` calls the target `save_config` at two sites. All four paths take three calls. Select `main` and choose one of the two callees. Studio fills in the link to `commit_config`, then asks which call site to use by line and column. Choose **Previous choice** to reconsider the callee. Choose **Direct callers** to return to the original list or press `Esc` to cancel. When the path reaches the target, the list closes and the flowchart and editor stay in place. Choose **Up one level** to open `commit_config` at the selected call site.
 
 Each entry offers only its shortest synchronous paths to the target. Tracing uses the current index and build information from functions already analyzed. It does not verify every build condition in the project. It excludes calls known to be compiled out and flags paths with uncertain conditions. A notice indicates when the search reaches a limit and results may be incomplete. A function with no known callers still needs an entry binding to appear in the list. Asynchronous wakeups do not count as synchronous calls.
 
 When the index refreshes for the same application, Studio checks each file, function and call site starting at the target. It restores the path only if every step has a unique exact match. If any step is missing or ambiguous, Studio infers a path again from the current target and leaves any choice of call sites to the reader.
+
+### Following asynchronous work submissions
+
+Suppose `K_WORK_DEFINE(save_work, save_work_fn)` registers a handler and `key_isr` submits the work with `k_work_submit(&save_work)`. If the queue dispatches it, the handler follows `save_work_fn → commit_config → save_config`. The submission does not make `key_isr` a synchronous entry point for that path. The static index identifies bindings and submission sites. It cannot confirm whether a particular submission ran or which worker thread handled it.
+
+- From the handler path, find the submitter. When the path starts at a known work handler, open **Callers** and choose **Async sources**. Each work item lists its registration and every submission or scheduling site. Select a submission to open the enclosing function at that call. Choose **Return to handler path** to restore the original path and target.
+- From a submission, find the handler. In the submitting function’s **Next level** list, choose **Open handler** for the submission. The handler starts a separate path. Choose **Return to submission** to revisit that call in the original function.
+
+| Work item | Static registration | Dynamic initialization | Submission or scheduling |
+| --- | --- | --- | --- |
+| Regular | `K_WORK_DEFINE` | `k_work_init` | `k_work_submit`, `k_work_submit_to_queue` |
+| Delayable | `K_WORK_DELAYABLE_DEFINE` | `k_work_init_delayable` | `k_work_schedule`, `k_work_reschedule`, `k_work_schedule_for_queue`, `k_work_reschedule_for_queue` |
+| User | `K_WORK_USER_DEFINE` | `k_work_user_init` | `k_work_user_submit_to_queue` |
+
+For initialization and submission, Studio tracks only named work items declared at file scope and passed directly by address. Queue-specific APIs take the work item as the second argument, such as `retry_work` in `k_work_schedule_for_queue(&queue, &retry_work, delay)`. Other APIs use the first argument. Cancellation does not count as a submission.
+
+The work item, registration site and handler must each resolve uniquely within the current build. Repeated initialization, shadowed names, pointer aliases and member expressions do not establish a link. The list excludes sites known to be compiled out and flags unique matches with uncertain build conditions. The registration remains visible even when Studio cannot confirm a submission site.
 
 ### Navigation checks
 
@@ -33,11 +50,12 @@ When the index refreshes for the same application, Studio checks each file, func
 4. Check an indirect call, an ambiguous overload and a library function with only archive information. Each site should remain inspectable without jumping to a guessed implementation. Verify that the list excludes thread and interrupt registrations from synchronous calls to their handlers.
 5. Trace `save_config` in the `main` example above and verify a distance of 3. At the second fork, go back and change the previous choice. Press `Esc` to cancel and check the original path, flowchart and editor position. Trace again and select the retry on line 83. Check that the list closes automatically.
 6. Refresh the index without changing the source and choose **Up one level**. The selection should still be on line 83. Trace again, move that call and refresh. Verify that Studio does not apply the old selection to a different call site.
+7. Submit `save_work` from both `key_isr` and another function. In **Async sources** on the handler path, verify one registration and two submissions. Visit each submission and return. Then open the handler from the submitter and check that returning selects the exact submission. Verify that submitting work did not add `key_isr` to the synchronous entries.
+8. Register `retry_work` with `k_work_init_delayable`, schedule it on a specific queue and verify that the link follows the second argument. Add another initialization site and verify that Studio no longer links the work item to a guessed handler.
 
 ## Future proposals for review
 
 - **Compare longer paths.** For example, `main` might call `save_config` directly and also through `commit_config`. Tracing currently shows only the direct path. Consider offering longer paths on demand and counting shared call sites only once.
-- **Distinguish asynchronous triggers.** The interrupt handler `key_isr` calls `k_work_submit` to submit `save_work`. After dispatch, `save_work_fn` calls `commit_config` on a worker thread. Synchronous navigation should stop at `save_work_fn`. List submissions, registrations and wakeups separately to avoid placing the interrupt handler on the worker’s stack.
 - **Remember multiple paths.** Consider preserving the target, selected call site and expansion state for each entry point so readers can switch between paths.
 
 ## First-screen acceptance for hello_world

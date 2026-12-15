@@ -69,13 +69,22 @@ In **Project panorama → Control flow and relationships**, the flowchart opens 
 
 Opening either list closes the other. Select the same button again to close the list. In long lists of callers, callees or entry points, filter by function name, file path or line and column.
 
-To find which entry points can call the current function synchronously, open **Callers** and choose **Trace to entry**. Only then does Studio search for known bindings such as `main`, thread entry functions and interrupt handlers. The distance beside each entry is the fewest calls needed to reach the target. For example, `main → commit_config → save_config` has a distance of 2.
+To find which entry points can call the current function synchronously, open **Callers** and choose **Trace to entry**. Only then does Studio search for known bindings such as `main`, thread entry functions, interrupt handlers and work handlers. The distance beside each entry is the fewest calls needed to reach the target. For example, `main → commit_config → save_config` has a distance of 2.
 
 Select an entry and Studio fills in each unambiguous part of the path. Where shortest paths tie, choose the next function and the exact call site. Use the column number to distinguish an initial call from a retry on the same line. Choose **Previous choice** to revisit a fork, **Direct callers** to return to the regular list, or press `Esc` to cancel. Once the path reaches the target, the list closes. The flowchart and editor stay in place. Choose **Up one level** to visit the call you selected.
 
 Tracing uses the current index and build information from functions already analyzed. It does not verify every build condition in the project. Studio excludes calls known to be compiled out and flags paths with uncertain conditions. If the search stops at a limit, the list may be incomplete. Synchronous paths exclude asynchronous wakeups. A function with no known callers still needs an entry binding to appear here.
 
 On refresh, Studio restores the path only if the files, functions and every call site match uniquely in the same application. Otherwise it infers the path again.
+
+**Move between a work submission and its handler.** For example, `K_WORK_DEFINE(save_work, save_work_fn)` registers the handler for a work item. The interrupt handler `key_isr` calls `k_work_submit(&save_work)` to request execution. When invoked, `save_work_fn` calls `commit_config`.
+
+- To find who submitted the work, start with a path whose first function is a known work handler, such as `save_work_fn → commit_config`. Open **Callers** and choose **Async sources**. Each work item lists its registration and the sites that submit or schedule it. Select a submission to visit the call in `key_isr`. Choose **Return to handler path** to resume the original path.
+- To find the handler from the submitting function, open **Next level** and choose **Open handler** at the submission site. Studio starts a separate path at `save_work_fn`. Choose **Return to submission** to revisit that statement.
+
+For regular, delayable and user work items, choose one registration method, either a macro or dynamic initialization. For example, `k_work_init(&save_work, save_work_fn)` initializes a regular work item. Studio links only named work items at file scope that it can identify statically. It skips repeated bindings and ambiguous objects or handlers. In `k_work_submit_to_queue(&queue, &save_work)`, the work item is the second argument.
+
+“No confirmed submission site” means Studio could verify only the registration. Submitting work does not make the submitter a synchronous caller of the handler. To check whether the handler runs and on which thread, set a breakpoint in it and inspect the debugger’s thread information.
 
 Choose **Hide call relationships** to focus on the flowchart and **Show call relationships** to restore the path. Use **Relationships** to explore connections across modules or **Call graph** to compare incoming and outgoing calls. The path comes from static analysis. To check which calls actually led here, pause the debugger and open **Call stack**.
 
