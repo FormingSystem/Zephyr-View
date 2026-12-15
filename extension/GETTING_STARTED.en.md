@@ -61,6 +61,8 @@ If a documented group in the same header has at least two indexed APIs, choose *
 
 Choose **Find examples** beside an API declaration. For `k_mutex_lock`, compare the examples that use `K_FOREVER` and `K_MSEC(100)`. **Open file** takes you to the selected match. Choose **← Back** to return to the declaration.
 
+In **Examples**, open the second `k_mutex_lock` sample and choose **Show context**. A border marks the selected block. Use the match arrows to move within that example. Choose **Example only** to hide the explanation and keep your place. Long sections show an excerpt around the code block.
+
 You can also select **Examples** directly. Each result is one complete code block from the documentation or user guide. All search terms must occur in that block. A full indexed API name or `CONFIG_*` name matches whole identifiers only. Text matches can include comments. Use **All** to find blocks that exceed the preview limit, have no closing fence or use unsupported options.
 
 Choose **Copy example** to copy a complete code block with its internal indentation. If the excerpt is cut short or the block format is unclear, open the original file. Even when VS Code associates `.config` with C or C++, looking up a configuration line uses only the setting name.
