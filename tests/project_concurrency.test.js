@@ -719,6 +719,125 @@ test('object origins distinguish IRQs, shared handlers and unproven entries acro
     }});
 });
 
+test('compare two registration paths at the only access, retain call columns and return to the selected side',browser_required,async t=>{
+  const model=view([file('src/display.c',[
+    'K_SEM_DEFINE(frame_ready,0,1);',
+    'void publish(void) { k_sem_give(&frame_ready); }',
+    'void signal_frame(void) { publish(); }',
+    'void writer(void) { signal_frame(); signal_frame(); }',
+    'void irq_handler(void) { signal_frame(); }',
+    'K_THREAD_DEFINE(display,1024,writer,0,0,0,5,0,0);',
+    'K_THREAD_DEFINE(renderer,1024,writer,0,0,0,5,0,0);',
+    ...Array.from({length:12},(_,i)=>'IRQ_CONNECT('+i+',1,irq_handler,0,0);')
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],history=ZephyrProjectDiagram.history(window),check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?en:zh,send:(op,msg)=>sent.push(msg),history});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const sides=()=>all('.concurrency-same-site .concurrency-compare-side');
+      const selected=i=>sides()[i].querySelector('.concurrency-route-entry').textContent;
+      const via=i=>sides()[i].querySelector('.concurrency-route-call');
+      const writer=model.functions.find(fn=>fn.name==='writer').calls[1];
+      const card=q('.concurrency-site');card.click();
+      const toggle=q('.concurrency-compare-entries');
+      check(toggle && !q('.concurrency-compare'),'one actual site can still have multiple entries');
+      q('.concurrency-site-origin').click();all('.concurrency-route-choice')[1].click();
+      const branch=q('.concurrency-route-call'),pin=panel.pinned,comparison=panel.finder.comparison;
+      check(sent.at(-1).id===writer.id,'select second call');
+      toggle.click();
+      check(selected(0).includes('display') && selected(1).includes('IRQ 0') && via(0)===branch,
+        'preserve the selected anchor and prefer an IRQ over another thread');
+      check(sent.length===1 && panel.pinned===pin && !comparison.byRow && !panel.finder.rows &&
+        !q('.concurrency-compared') && all('.diagram-edge').length===1,'no second access, search index or editor jump');
+      check(all('.concurrency-join-source')[0].textContent.includes('signal_frame') && all('.concurrency-fork-source').length===1,
+        'show the shared definition and one exact endpoint');
+      const filter=sides()[1].querySelector('input'),calls=via(1),joins=comparison.entries.joins.matches;
+      filter.value='IRQ 11';filter.dispatchEvent(new Event('input'));
+      sides()[1].querySelector('.concurrency-site-origin').click();
+      check(selected(1).includes('IRQ 11') && via(1)===calls && comparison.entries.joins.matches===joins,
+        'another IRQ with the same handler reuses both path and shared calls');
+      const source=sides()[1].querySelector('.concurrency-route-entry');source.click();
+      const irq=model.interrupts.bindings.at(-1);
+      check(sent.at(-1).id===irq.id && sent.at(-1).preserveFocus,'open the exact registration');
+      panel.focus_file(irq.uri,irq.line,irq.column);
+      check(panel.pinned===pin && q('.concurrency-site')===card,'IRQ echo must not replace the pinned access');
+      q('.concurrency-swap-entries').click();
+      check(selected(0).includes('IRQ 11') && selected(1).includes('display') && sent.length===2,'swap without moving the editor');
+      via(1).click();check(sent.at(-1).id===writer.id,'retain the original call column on swap');
+      history.go(-1);
+      check(selected(0).includes('display') && selected(1).includes('IRQ 11') && filter.value==='IRQ 11','restore comparison filter');
+      history.go(1);
+      check(selected(0).includes('IRQ 11') && selected(1).includes('display'),'forward to swapped paths');
+      const follow=sides()[1].querySelector('.concurrency-follow-entry');follow.click();
+      check(panel.finder.origin.selected.entry.name==='display' && q('.concurrency-match[aria-pressed=true]') &&
+        sent.length===3,'follow the comparison registration into the overview without a reveal');
+      q('.concurrency-back-site').click();
+      check(document.activeElement===follow && selected(0).includes('IRQ 11') && selected(1).includes('display'),
+        'return to the exact comparison side and restore focus');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'entry comparison fits a narrow pane');
+      follow.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(!q('.concurrency-same-site') && document.activeElement===toggle &&
+        q('.concurrency-site-origin[aria-pressed=true]').textContent.includes('IRQ 11'),'escape leaves the current side selected');
+      toggle.click();
+      check(sides().length===2 && selected(0).includes('IRQ 11'),'reopen after collapsing');
+      const old=q('.concurrency-swap-entries'),restore=panel.bookmark(true);
+      panel.update({...model,revision:8,entries:model.entries.filter(entry=>entry.name!=='display')});
+      old.click();source.click();toggle.click();
+      check(!q('.concurrency-same-site') && sent.length===3,'ignore stale actions after rebuilding');
+      check(restore() && !q('.concurrency-same-site'),'do not silently substitute a missing registration after refresh');
+    }});
+});
+
+test('entry and access comparisons stay distinct across columns and a shared handler',browser_required,async t=>{
+  const model=view([file('src/events.c',[
+    'K_SEM_DEFINE(work,0,1);',
+    'void publish(void) { k_sem_give(&work); k_sem_give(&work); }',
+    'void run(void) { '+'publish(); '.repeat(9)+'}',
+    'K_THREAD_DEFINE(worker,512,run,0,0,0,4,0,0);',
+    'IRQ_CONNECT(0,1,run,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>en,send:(op,msg)=>sent.push(msg)});
+      document.body.append(panel.root);panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const side=i=>all('.concurrency-compare-side')[i];
+      const choice=i=>side(i).querySelectorAll('.concurrency-route-choice');
+      const call=i=>side(i).querySelector('.concurrency-route-call');
+      const calls=model.functions.find(fn=>fn.name==='run').calls;
+      const accesses=model.functions.find(fn=>fn.name==='publish').calls;
+      q('.concurrency-site').click();
+      const toggle=q('.concurrency-compare-entries'),compare=q('.concurrency-compare');
+      toggle.click();
+      check(choice(0).length===6 && choice(1).length===6 && !sent.length,'show both forks without assuming an execution path');
+      check([0,1].every(i=>side(i).querySelector('.concurrency-route .concurrency-origin-pages').getClientRects().length),
+        'keep call pagination visible on both fixed entries');
+      choice(0)[1].click();choice(1)[0].click();
+      check(call(0).textContent!==call(1).textContent && q('.concurrency-joins strong').textContent==='Shared handler',
+        'two choices into one handler keep their own source columns');
+      const before=call(0),second=call(1),data=panel.finder.comparison.entries.candidates;
+      q('.concurrency-next').click();
+      check(call(0)===before && call(1)===second && panel.finder.comparison.entries.candidates===data &&
+        sent.at(-1).id===accesses[1].id && all('.concurrency-route-end').every(n=>n.textContent.includes('L2:'+(accesses[1].column+1))),
+        'changing the occurrence reuses the entries and replaces both exact endpoints');
+      q('.concurrency-swap-entries').click();call(0).click();call(1).click();
+      check(sent.at(-2).id===calls[0].id && sent.at(-1).id===calls[1].id,'both source jumps follow their side after swap');
+      compare.click();
+      check(!q('.concurrency-same-site') && q('.concurrency-occurrence.concurrency-compared') &&
+        toggle.getAttribute('aria-expanded')==='false','switch to two separate accesses');
+      toggle.click();
+      check(q('.concurrency-same-site') && !q('.concurrency-compared') && compare.getAttribute('aria-expanded')==='false',
+        'return to a single pinned occurrence');
+      q('.concurrency-object').click();
+      check(!q('.concurrency-site-origins') && !q('.concurrency-same-site'),'do not leave controls on an unrelated selection');
+    }});
+});
+
 test('object switches skip long runs and restore a registration-specific occurrence and call branch',browser_required,async t=>{
   const model=view([file('src/display.c',[
     'K_SEM_DEFINE(frame_ready,0,1);',
