@@ -430,6 +430,41 @@ test('LLVM targets shared by multiple architectures honor compound flag tests an
   assert.equal(catalog.sdk_triplet(gnu,{arch:'arc',config:new Map([['CONFIG_OPTION','y']])}),'arc-custom');
 });
 
+test('literal architecture lists gate SDK targets at the point of use across builds',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const rules=[
+    'set(cores "arm;arm64")',
+    'if((ARCH IN_LIST cores) AND CONFIG_FAST)',
+    '  set(triple tuned)',
+    'endif()',
+    'list(APPEND cores riscv)',
+    'if(("${ARCH}" IN_LIST cores) AND NOT CONFIG_FAST)',
+    '  set(triple common)',
+    'endif()'
+  ].join('\n');
+  const file=await put(sdk,'cmake/zephyr/llvm/target.cmake',rules);
+  const label=async(arch,fast)=>(await catalog.sdk_catalog(sdk,base,{
+    arch,config:fast===undefined ? undefined : new Map(fast ? [['CONFIG_FAST','y']] : [])
+  })).options.find(row=>row.family==='llvm')?.label;
+  assert.deepEqual(await Promise.all([label('arm',true),label('arm64',false),label('riscv',true),
+    label('riscv',false),label('arm'),label('x86',false)]),
+    ['LLVM · Clang · tuned','LLVM · Clang · common',undefined,'LLVM · Clang · common',undefined,undefined]);
+  const gnu=rules.replaceAll('set(triple','set(CROSS_COMPILE_TARGET_riscv');
+  assert.equal(catalog.sdk_triplet(gnu,{arch:'riscv',config:new Map()}),'common');
+  assert.equal(catalog.sdk_triplet(gnu,{arch:'riscv'}),undefined);
+  for (const edit of ['set(cores "${VENDOR}")','unset(cores)','if(EXT)\nlist(APPEND cores arm)\nendif()',
+    'list(REMOVE_ITEM cores arm)']) {
+    await fs.writeFile(file,'set(cores arm)\n'+edit+'\nif(ARCH IN_LIST cores)\nset(triple unsafe)\nendif()');
+    assert.equal(await label('arm',true),undefined);
+  }
+  await fs.writeFile(file,'set(cores arm)\nif(NOT ARCH IN_LIST cores)\nset(triple unknown)\nendif()');
+  assert.equal(await label('x86',true),undefined);
+  await fs.writeFile(file,rules.replace('arm;arm64','x86'));
+  assert.equal(await label('arm',true),undefined);
+  assert.equal(await label('x86',true),'LLVM · Clang · tuned');
+});
+
 test('grouped ARCH and Kconfig checks select GNU and LLVM targets, ignoring quoted samples',async t=>{
   const {sdk,base}=await fixture(t);
   await put(sdk,'llvm/bin/clang'+exe,host_image);

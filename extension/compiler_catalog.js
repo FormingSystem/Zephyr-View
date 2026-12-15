@@ -113,13 +113,14 @@ async function board_facts(s, env) {
 
 // Interpret only the literal tests used by the SDK. Unknown CMake conditions
 // stay unknown, so an unconfigured board cannot silently inherit a fallback.
+const archReference=/^(?:ARCH|"\$\{ARCH\}"|\$\{ARCH\})$/;
+
 function testedArchitecture(expression) {
   const parts=expression.split(/\s+STREQUAL\s+/);
   if (parts.length!==2) return;
-  const reference=/^(?:ARCH|"\$\{ARCH\}"|\$\{ARCH\})$/;
   const [left,right]=parts;
-  if (reference.test(left)===reference.test(right)) return;
-  const literal=/^(?:"([\w-]+)"|([\w-]+))$/.exec(reference.test(left) ? right : left);
+  if (archReference.test(left)===archReference.test(right)) return;
+  const literal=/^(?:"([\w-]+)"|([\w-]+))$/.exec(archReference.test(left) ? right : left);
   if (literal) return literal[1] || literal[2];
 }
 
@@ -134,7 +135,7 @@ function* conditionTerms(args) {
 
 // CMake evaluates AND and OR left to right within each group. Compile the
 // groups once, then resolve flags against each build without reparsing.
-function targetCondition(args) {
+function targetCondition(args,lists) {
   const terms=[];
   let alternatives=true;
   const names=[];
@@ -143,8 +144,13 @@ function targetCondition(args) {
     const negative=words[0]==='NOT';
     if (negative) words.shift();
     let test;
-    if (words.length===1 && Array.isArray(words[0])) test=targetCondition(words[0]);
-    else if (!words.some(Array.isArray)) {
+    if (words.length===1 && Array.isArray(words[0])) test=targetCondition(words[0],lists);
+    else if (words.length===3 && words[1]==='IN_LIST' && typeof words[0]==='string' &&
+             archReference.test(words[0]) && lists?.has(words[2])) {
+      // Snapshot the list at the test. Later APPENDs must not change
+      // an earlier branch, even when several targets share this program.
+      test={names:[...lists.get(words[2])]};
+    } else if (!words.some(Array.isArray)) {
       const expression=words.join(' ');
       const arch=testedArchitecture(expression);
       test=arch ? {names:[arch]} : {expression};
@@ -153,8 +159,9 @@ function targetCondition(args) {
     terms.push(test);
     // Only positive alternatives of literal ARCH comparisons declare
     // support. A vendor variable mixed with ARCH is not sufficient evidence.
-    if (!negative && test.names) names.push(...test.names);
-    else alternatives=false;
+    if (!negative && test.names) {
+      for (const name of test.names) names.push(name);
+    } else alternatives=false;
     if (operator==='AND') alternatives=false;
     if (operator) terms.push(operator);
   }
@@ -242,9 +249,9 @@ function requiresArchitecture(test) {
 function targetRules(script) {
   const steps=[];
   let direct=false;
-  for (const {command,args} of cmakeCommands(script)) {
+  for (const {command,args,lists} of commandsWithLists(script)) {
     if (command==='if' || command==='elseif') {
-      const test=targetCondition(args);
+      const test=targetCondition(args,lists);
       steps.push({command,guard:requiresArchitecture(test),...test});
     } else if (command==='set' || command==='unset') {
       if (args[0]==='CMAKE_C_COMPILER_TARGET') direct=true;
@@ -380,7 +387,7 @@ function* compilerTests(args) {
 // Resolve only literal local lists. Never run vendor CMake during discovery.
 // A conditional edit or unknown transformation invalidates the entire list;
 // a subsequent unconditional set() can establish it again.
-function updateFamilies(lists,command,args,nested) {
+function updateLiteralList(lists,command,args,nested) {
   const list=command==='list';
   const name=literal(args[list ? 1 : 0]);
   if (!name) return;
@@ -395,24 +402,30 @@ function updateFamilies(lists,command,args,nested) {
   const values=args.slice(list ? 2 : 1).flatMap(word=>literal(word).split(';'));
   if (!values.length || values.some(value=>!/^[\w.+-]+$/.test(value) ||
       ['CACHE','PARENT_SCOPE'].includes(value))) return;
-  const families=list ? previous : new Set();
-  for (const value of values) families.add(value);
-  lists.set(name,families);
+  const entries=list ? previous : new Set();
+  for (const value of values) entries.add(value);
+  lists.set(name,entries);
+}
+
+function* commandsWithLists(script) {
+  if (!script.includes('IN_LIST')) return yield* cmakeCommands(script);
+  const lists=new Map();
+  let depth=0;
+  for (const {command,args} of cmakeCommands(script)) {
+    if (['if','function','macro','foreach','while','block'].includes(command)) depth++;
+    if (['endif','endfunction','endmacro','endforeach','endwhile','endblock'].includes(command)) depth--;
+    if (command==='set' || command==='unset' || command==='list')
+      updateLiteralList(lists,command,args,depth!==0);
+    yield {command,args,lists};
+  }
 }
 
 // Only positive comparisons with an explicit family name or list count.
 function integrationRules(script) {
   const families=new Set();
-  const lists=script.includes('IN_LIST') ? new Map() : undefined;
-  let llvm=false,byFamily=false,depth=0;
+  let llvm=false,byFamily=false;
   const selector=/^(?:TOOLCHAIN_VARIANT_COMPILER|\$\{TOOLCHAIN_VARIANT_COMPILER\}|"\$\{TOOLCHAIN_VARIANT_COMPILER\}")$/;
-  for (const {command,args} of cmakeCommands(script)) {
-    if (lists) {
-      if (['if','function','macro','foreach','while','block'].includes(command)) depth++;
-      if (['endif','endfunction','endmacro','endforeach','endwhile','endblock'].includes(command)) depth--;
-      if (command==='set' || command==='unset' || command==='list')
-        updateFamilies(lists,command,args,depth!==0);
-    }
+  for (const {command,args,lists} of commandsWithLists(script)) {
     if (command==='include') {
       const file=literal(args[0]);
       if (file.endsWith('/llvm/generic.cmake')) llvm=true;
