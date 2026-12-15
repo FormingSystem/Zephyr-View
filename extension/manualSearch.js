@@ -201,7 +201,7 @@ function createManual(api,context,target) {
         if (data.sequence===request.sequence && items.size) post({...data,session});
         return;
       }
-      if (data.type==='matchPage') {
+      if (data.type==='matchPage' || data.type==='exampleApi') {
         if (data.sequence===request.sequence && items.has(data.id)) post({...data,session});
         return;
       }
@@ -330,6 +330,16 @@ function createManual(api,context,target) {
       if (message.id===null) {section=undefined;return;}
       const item=items.get(message.id);
       if ((item?.point?.at ?? 0)===(message.at ?? 0) && item?.inSection===message.inSection) return compareSettings(item);
+      return;
+    }
+    if (message.type==='exampleApi') {
+      const {sequence,id,index,at,choice,name}=message;
+      const item=items.get(id);
+      if (!api.workspace.isTrusted || !root || message.session!==session || sequence!==request.sequence ||
+          !item || at!==(item.point?.at ?? 0) || message.inSection!==item.inSection ||
+          !Number.isSafeInteger(index) || !Number.isSafeInteger(choice) || choice<0 ||
+          !item.examples?.[index]?.apis?.some(api=>api.name===name && choice<api.total)) return;
+      worker?.postMessage({type:'exampleApi',sequence,id,index,at,inSection:item.inSection,name,choice});
       return;
     }
     if (message.type==='copyExample') {

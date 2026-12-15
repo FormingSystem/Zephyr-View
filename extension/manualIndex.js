@@ -168,7 +168,8 @@ function parseHeader(text, emit) {
     while (offset < position) if (text[offset++] === '\n') {line++;lineStart=offset;}
     const comment = match[1].replace(/^\s*\* ?/gm, '').replace(/@brief\s+/, '').trim();
     const types=signatureTypes(signature,name,position-lineStart);
-    scope.record(emit({title:name, line, ...tags, types, body:signature.replace(/\s*\{$/, '') + '\n\n' + comment}));
+    const prototype=signature.replace(/\s*\{$/, '');
+    scope.record(emit({title:name,line,...tags,types,signatureLength:prototype.length,body:prototype+'\n\n'+comment}));
   }
   return scope.groups;
 }
@@ -493,6 +494,29 @@ class ManualIndex {
     this.contexts.clear();
     this.annotationHits.delete(this.contents);
     this.lastExamples=this.active=this.resultFilter=undefined;
+    this.declarations=undefined;
+  }
+
+  // Build the reverse lookup only when a reader opens an example's API panel.
+  // Any indexed edit can shift row IDs, including an edit to an earlier guide.
+  declaration(name,choice) {
+    if (!this.symbols.has(name) || !Number.isSafeInteger(choice) || choice<0) return;
+    if (!this.declarations) {
+      this.declarations=new Map();
+      for (const id of this.contents.api) {
+        const {title}=this.rows[id];
+        const previous=this.declarations.get(title);
+        if (previous===undefined) this.declarations.set(title,id);
+        else if (Array.isArray(previous)) previous.push(id);
+        else this.declarations.set(title,[previous,id]);
+      }
+    }
+    const entry=this.declarations.get(name);
+    const total=Array.isArray(entry) ? entry.length : 1;
+    if (choice>=total) return;
+    const id=total>1 ? entry[choice] : entry;
+    const {file,line,body,signatureLength}=this.rows[id];
+    return {file,line,index:id-this.sources.get(file).start,total,signature:body.slice(0,signatureLength)};
   }
 
   add(kind, file, text) {
@@ -502,14 +526,14 @@ class ManualIndex {
     this.files++;
     this.bytes += bytes;
     this.clearResults();
-    const emit = ({title, line, body, depth, markdown, errors, types, isr, dependencies, links}) => {
+    const emit = ({title, line, body, depth, markdown, errors, types, isr, dependencies, links, signatureLength}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
       if (kind === 'api') this.addSymbol(title,links);
       const name = normalize(title);
       const chapter = kind === 'doc' && path.basename(file,path.extname(file)).replace(/[_-]/g,' ') === name;
       this.contents.all.push(this.rows.length);
       this.contents[kind].push(this.rows.length);
-      this.rows.push({kind, file, title, line, body, depth, name, chapter, markdown, errors, types, isr, dependencies, links, search:(file+'\n'+body).toLowerCase()});
+      this.rows.push({kind, file, title, line, body, depth, name, chapter, markdown, errors, types, isr, dependencies, links, signatureLength, search:(file+'\n'+body).toLowerCase()});
       return this.rows.length-start-1;
     };
     let groups;
@@ -958,7 +982,15 @@ class ManualIndex {
     const examples=kind==='api' ? [] : block ? [blockPreview(body,block,point ? found : undefined)]
       : codeExamples(preview,file.endsWith('.rst'),formatted ? 0 : begin,
       begin+preview.length===body.length,point ? found-begin : -1);
-    const declaration = kind === 'api' && complete ? preview.indexOf('\n\n') : -1;
+    // Use the code itself, not the prose's capped list of links. Include
+    // the query and keep distinct spellings in first-mention order.
+    for (const sample of examples) {
+      const names=new Set();
+      for (const [name] of sample.code.matchAll(/\b[A-Za-z_]\w{1,119}\b/g))
+        if (this.symbols.has(name)) names.add(name);
+      if (names.size) sample.apis=[...names].map(name=>({name,total:this.duplicates.get(name) || 1}));
+    }
+    const declaration = kind === 'api' && complete ? row.signatureLength : -1;
     // A cut-off parameter or return-code list must not look authoritative.
     const summary = declaration > 0 && found <= declaration
       ? excerpt(body.slice(declaration+2),0).replace(/@(a|p|c)\s+(?=\w)/g,'') : '';
@@ -1069,6 +1101,12 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
   }
   const failed = error => parentPort.postMessage({error:error.message});
   parentPort.on('message', ({changed,...next}) => {
+    if (next.type==='exampleApi') {
+      if (scanning || updating || dirty.size || next.sequence!==request.sequence) return;
+      const declaration=index.declaration(next.name,next.choice);
+      if (declaration) parentPort.postMessage({...next,declaration});
+      return;
+    }
     if (next.type==='occurrence' || next.type==='matchPage' || next.type==='resultPage') {
       if (scanning || updating || dirty.size || next.sequence!==request.sequence) return;
       if (next.type==='resultPage') {

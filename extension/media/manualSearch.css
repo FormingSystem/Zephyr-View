@@ -238,9 +238,26 @@ pre.manual-prose {
   margin:0 .35em 1em;border:1px solid var(--rule);border-radius:4px;
   background:var(--vscode-textCodeBlock-background,rgba(128,128,128,.1));
 }
-.example-tools {display:flex;align-items:center;gap:.6em;padding:.15em .6em;border-bottom:1px solid var(--rule);}
+.example-tools {display:flex;align-items:center;flex-wrap:wrap;gap:.25em;padding:.15em .6em;border-bottom:1px solid var(--rule);}
 .example-tools small {font-weight:600;text-transform:uppercase;min-width:0;}
 .example-tools button {padding:.2em .3em;flex-shrink:0;margin-inline-start:auto;}
+.example-tools .example-apis {margin-inline-start:0;}
+.example-apis::before {content:"▸ ";}
+.example-apis[aria-expanded=true]::before {content:"▾ ";}
+.example-signature {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.35em;
+  padding:.55em .65em;border-bottom:1px solid var(--rule);
+  border-inline-start:3px solid var(--vscode-textLink-foreground,LinkText);
+  background:var(--vscode-editorWidget-background,Canvas);
+}
+.example-signature select {
+  width:100%;padding:.28em;border-radius:3px;border:1px solid var(--vscode-dropdown-border,var(--rule));
+  color:var(--vscode-dropdown-foreground,FieldText);background:var(--vscode-dropdown-background,Field);
+  font:inherit;font-family:var(--vscode-editor-font-family,monospace);
+}
+.example-prototype,.example-signature button:last-child {grid-column:1/-1;}
+.example-prototype {font-family:var(--vscode-editor-font-family,monospace);line-height:1.5;white-space:pre-wrap;tab-size:4;}
+.example-signature button:last-child {justify-self:start;text-align:start;padding:.15em 0;font-size:.95em;}
 .manual-example pre {margin:0;background:transparent;tab-size:4;}
 footer {justify-content:center;margin-block:1em;}
 @media (max-width:480px) {

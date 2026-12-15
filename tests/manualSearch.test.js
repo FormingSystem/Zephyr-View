@@ -212,6 +212,33 @@ test('only complete manual examples offer copying and preserve code indentation 
   assert.equal(index.search({query:'testing'}).items[0].examples,undefined,'clipped code is not a complete example');
 });
 
+test('example declarations use exact names, reuse one index, and move with edited headers',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'zv-declarations-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const index=new ManualIndex();
+  index.add('doc','example.md','# Example\n\nother()\n\n~~~c\nLOCK(); lock_ext(); lock(); lock();\n~~~');
+  index.add('api','first.h','/** Old */ int lock(int a);');
+  index.add('api','second.h','/** Other */ int other(void);\n/** Use */\nvoid lock(\n\n  int b);');
+  const sample=()=>index.search({kind:'example',query:'lock'}).items[0].examples[0];
+  assert.deepEqual(sample().apis,[{name:'lock',total:2}]);
+  assert.equal(index.declarations,undefined);
+  assert.equal(index.declaration('lock',0).file,'first.h');
+  const built=index.declarations;
+  const second={index:1,line:3,file:'second.h',total:2,signature:'void lock(\n\n  int b);'};
+  assert.deepEqual(index.declaration('lock',1),second);
+  assert.equal(index.declarations,built);
+  assert.equal(index.declaration('lock',2),undefined);
+  assert.equal(index.declaration('LOCK',0),undefined);
+  await fs.writeFile(path.join(root,'first.h'),'');
+  assert.ok(await index.updateFile(root,'first.h'));
+  assert.deepEqual(sample().apis,[{name:'lock',total:1}]);
+  assert.deepEqual(index.declaration('lock',0),{...second,total:1});
+  assert.notEqual(index.declarations,built);
+  await fs.writeFile(path.join(root,'second.h'),'/** Other */ int other(void);\n/** New */ long lock(int c);');
+  assert.ok(await index.updateFile(root,'second.h'));
+  assert.equal(index.declaration('lock',0).signature,'long lock(int c);');
+});
+
 test('example searches return complete blocks with original line and column, not prose or longer API names',()=>{
   const index=new ManualIndex();
   index.add('api','kernel.h','/** Lock */\nint k_mutex_lock(void);');
@@ -235,6 +262,7 @@ test('example searches return complete blocks with original line and column, not
   assert.equal(moved.point.column,8);
   assert.equal(moved.point.firstLine,14);
   const block=moved.examples[0];
+  assert.deepEqual(block.apis,[{name:'k_mutex_lock',total:1}]);
   assert.equal(block.code,'if (a) {\n    k_mutex_lock(a);\n\n    k_mutex_lock(b);\n}');
   assert.equal(block.active,block.code.lastIndexOf('k_mutex_lock'));
   const context=index.occurrence(first,1,true);
@@ -968,6 +996,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
   await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n\n.. code-block:: c\n\n    lock(a);\n');
   await write('doc/releases/old.rst','k_mutex_lock');
+  await write('doc/kernel/other.md','# Calls\n\n~~~c\nother(); /* on_demand */\n~~~\n');
   await write('doc/kernel/links.md','# Resources\n\nzvdoclink [first](https://example.org/one) ![remote](https://example.org/image.png)\n\n'+
     'An ordinary paragraph.\n\n'.repeat(180)+'zvdoclink [second](https://example.org/two) ![local](other.png)\n');
   await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(struct k_mutex *lock);\n/** @retval -EPERM Wrong owner. */ int unlock(void);\n/** @} */\n/** @isr_ok\n * @kconfig_dep{CONFIG_FAST,CONFIG_OTHER}\n * @see k_mutex_lock()\n */ int other(void);');
@@ -1028,6 +1057,16 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(opened[0].file,path.join(source,'include/zephyr/kernel.h'));
   assert.equal(opened[0].options.selection.start.line,1);
   assert.equal(opened[0].options.viewColumn,3,'open the result without adding another group');
+  await listeners.receive({type:'search',kind:'example',query:'on_demand',page:0});
+  const calls=await results();
+  const lookupApi={type:'exampleApi',session:calls.session,sequence:calls.sequence,id:calls.items[0].id,
+    index:0,name:'other',choice:0,at:0};
+  for (const change of [{sequence:initial.sequence},{at:1},{name:'unlock'},{index:1},{choice:1}])
+    await listeners.receive({...lookupApi,...change});
+  await listeners.receive({...lookupApi,file:'wrong.h'});
+  for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  assert.deepEqual(queue.map(m=>[m.type,m.name,m.declaration?.file,m.declaration?.index]),
+    [['exampleApi','other','include/zephyr/kernel.h',2]]);
   await listeners.receive({type:'search',query:'',kind:'api',page:0,within:initial.items[0].file,group:'mutex_apis'});
   const group=await results();
   assert.equal(group.groupTitle,'Mutex APIs');
@@ -1826,7 +1865,8 @@ function exercise(markdown) {
     check(messages.at(-1).kind==='example' && !messages.at(-1).within,'example lookup by symbol');
     const examplePage={...chapter,kind:'example',sequence:34,counts:{...chapter.counts,example:1},
       items:[{...doc,id:'8:0',match:'k_mutex_lock',preview:'k_mutex_lock(a);',
-        examples:[{start:0,end:16,active:0,language:'c',code:'k_mutex_lock(a);'}]}]};
+        examples:[{start:0,end:16,active:0,language:'c',code:'k_mutex_lock(a);',
+          apis:[{name:'mutex_init',total:1},{name:'k_mutex_lock',total:2}]}]}]};
     send(examplePage);
     check(walk.hidden,'omit navigation for a single result');
     check(document.querySelector('.manual-example .current-hit')?.textContent==='k_mutex_lock','automatically show first complete example');
@@ -1834,6 +1874,25 @@ function exercise(markdown) {
     check(document.documentElement.scrollWidth<=innerWidth,'example tab fits');
     document.querySelector('.example-tools button').click();
     check(messages.at(-1).id==='8:0','copy selected example by key');
+    const inspect=document.querySelector('.example-apis');
+    inspect.click();
+    const declaration={file:'include/kernel.h',line:20,signature:'int k_mutex_lock(int a);',index:1,total:2};
+    const firstDecl={...messages.at(-1),declaration};
+    check(firstDecl.type==='exampleApi' && firstDecl.name==='k_mutex_lock','select query before first mention');
+    send(firstDecl);
+    const prototype=document.querySelector('.example-prototype');
+    check(prototype.textContent===declaration.signature,'show the API next to its example');
+    document.querySelector('.example-signature button').click();
+    check(messages.at(-1).choice===1,'cycle duplicate declaration');
+    send(firstDecl);
+    check(!prototype.textContent.includes('k_mutex_lock'),'ignore stale response');
+    send({...messages.at(-1),declaration:{...declaration,file:'second.h',signature:'<test> long k_mutex_lock();'}});
+    check(!prototype.children.length && prototype.textContent.startsWith('<test>'),'plain signature');
+    const countBefore=messages.length;
+    document.querySelector('.example-signature button').click();
+    check(messages.length===countBefore && prototype.textContent===declaration.signature,'reuse first declaration');
+    key(document.querySelector('.example-signature select'),'Escape');
+    check(document.activeElement===inspect && !document.querySelector('.example-signature'),'close the signature in place');
     const context=document.querySelector('.example-context');
     context.focus();
     context.click();

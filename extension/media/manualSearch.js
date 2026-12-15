@@ -185,7 +185,7 @@
     lastMatches=undefined;
     walk.hidden=true;
     displaySetting();
-    comparison=selected=restore=pendingPoint=undefined;
+    comparison=selected=restore=pendingPoint=apiPanel=undefined;
     automatic=true;
     results.replaceChildren();
     reader.replaceChildren();
@@ -310,7 +310,7 @@
     const item=selectedItem();
     const line=item ? 'L'+item.line+(item.point ? ':'+(item.point.column+1) : '') : undefined;
     return {query:current?.query ?? input.value,kind,page,within,group,subset,fileIndex,selected,section:comparisonView(),
-      title:item?.title,file:item?.file ?? within,line,at:item?.point?.at,inSection:item?.inSection,
+      title:item?.title,file:item?.file ?? within,line,at:item?.point?.at,inSection:item?.inSection,api:apiPanel?.position(),
       scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
   function closeHistory() {
@@ -1008,8 +1008,12 @@
     const previous=position?.section
       ? {...position.section,wide:position.wide,offset:position.offset} : comparisonView();
     comparison=undefined;
+    const api=position?.api || (kind==='example' && apiPanel?.item.id===item.id
+      ? {...apiPanel.position(),index:item.currentExample ?? 0} : undefined);
+    apiPanel=undefined;
     const box=previewOf(item,previous);
     document.querySelector('.preview').replaceWith(box);
+    restoreApi(item,box,api);
     row.querySelector('.where').textContent=(within ? '' : item.file+' · ')+'L'+item.line;
     if (toggleFocused) box.querySelector('.example-context')?.focus({preventScroll:true});
     if (listFocused) box.querySelector('.match-list-toggle')?.focus({preventScroll:true});
@@ -1021,6 +1025,86 @@
       if (wide.matches) reader.scrollTop=position.offset;
       else window.scrollTo(0,position.offset);
     } else revealPoint();
+  }
+
+  // Only an open code card asks the worker for a signature. Keep its last
+  // few choices locally and keep just coordinates in reading history.
+  let apiPanel;
+  function restoreApi(item,box,position) {
+    if (!position) return;
+    const control=box.querySelector('.example-apis[data-index="'+position.index+'"]');
+    if (control) openApis(item,position.index,control,control.closest('.manual-example'),position);
+  }
+
+  function openApis(item,index,toggle,card,position) {
+    const names=item.examples[index].apis;
+    const panel=el('div','example-signature');
+    const picker=el('select','');
+    picker.setAttribute('aria-label',t('示例中的接口','APIs in this example'));
+    for (const {name} of names) picker.append(el('option','',name));
+    const saved=names.find(api=>api.name===position?.name && position.choice<api.total);
+    const initial=saved || names.find(api=>api.name===item.match) ||
+      names.find(api=>api.name.toLowerCase()===item.match?.toLowerCase()) || names[0];
+    const source=button('',()=>{
+      if (!declaration || !current?.items.includes(item)) return;
+      remember();
+      within=declaration.file;
+      group=undefined;
+      input.value='';
+      kind='api';
+      showIndex(declaration.index);
+      input.focus({preventScroll:true});
+    });
+    source.title=t('查阅这一条声明的文档','Read the documentation for this declaration');
+    const signature=el('div','example-prototype');
+    signature.setAttribute('aria-live','polite');
+    const other=button('',()=>select(picker.value,(choice+1)%names[picker.selectedIndex].total));
+    other.title=t('下一处同名声明','Next declaration of the same name');
+    let choice,declaration;
+    const cache=new Map();
+    function render(row) {
+      declaration=row;
+      signature.textContent=row?.signature ?? t('正在读取声明…','Reading declaration…');
+      source.hidden=!row;
+      if (row) source.textContent=row.file+' · L'+row.line+' →';
+      const total=names[picker.selectedIndex].total;
+      other.hidden=total<2;
+      if (!other.hidden) other.textContent=(choice+1)+' / '+total+' ›';
+    }
+    function select(name,next) {
+      if (!current?.items.includes(item)) return;
+      picker.value=name;
+      choice=next;
+      const row=cache.get(name+':'+choice);
+      render(row);
+      if (!row) host.postMessage({type:'exampleApi',session,sequence:current.sequence,id:item.id,index,
+        at:item.point?.at ?? 0,inSection:item.inSection,name,choice});
+    }
+    function close() {
+      toggle.setAttribute('aria-expanded','false');
+      panel.remove();
+      apiPanel=undefined;
+    }
+    picker.addEventListener('change',()=>select(picker.value,0));
+    const escape=event=>{
+      if (event.key!=='Escape') return;
+      event.preventDefault();
+      close();
+      toggle.focus();
+    };
+    panel.addEventListener('keydown',escape);
+    panel.append(picker,other,signature,source);
+    card.querySelector('.example-tools').after(panel);
+    toggle.setAttribute('aria-expanded','true');
+    apiPanel={item,toggle,close,position:()=>({index,name:picker.value,choice}),receive(data) {
+      if (data.session!==session || data.sequence!==current?.sequence || data.id!==item.id ||
+          data.index!==index || data.at!==(item.point?.at ?? 0) || data.inSection!==item.inSection ||
+          data.name!==picker.value || data.choice!==choice) return;
+      if (cache.size>=12) cache.delete(cache.keys().next().value);
+      cache.set(data.name+':'+choice,data.declaration);
+      render(data.declaration);
+    }};
+    select(initial.name,saved ? position.choice : 0);
   }
 
   function exampleCard(item,example,index,refs) {
@@ -1039,6 +1123,24 @@
     copy.disabled=current.loading;
     copy.setAttribute('aria-live','polite');
     head.append(el('small','',example.language || t('示例','Example')),copy);
+    if (!current.loading && example.apis?.length) {
+      const toggle=button('API · '+example.apis.length,()=>{
+        const opened=apiPanel?.toggle===toggle;
+        apiPanel?.close();
+        if (!opened) openApis(item,index,toggle,group);
+      });
+      toggle.title=t('查看示例中的接口声明','Show API declarations in this example');
+      toggle.className='example-apis';
+      toggle.addEventListener('keydown',event=>{
+        if (event.key==='Escape' && apiPanel?.toggle===toggle) {
+          event.preventDefault();
+          apiPanel.close();
+        }
+      });
+      toggle.dataset.index=index;
+      toggle.setAttribute('aria-expanded','false');
+      head.append(toggle);
+    }
     const code=el('pre','');
     renderPassage(code,item,example.code,example.active,refs,true);
     group.append(head,code);
@@ -1158,7 +1260,7 @@
     if (!current || data.session!==session || data.sequence!==current.sequence) return;
     const item=current.items.find(row=>row.id===data.id);
     if (!item || identity(item)!==selected || data.at!==(item.point?.at ?? 0) || data.inSection!==item.inSection) return;
-    const copy=[...document.querySelectorAll('.example-tools button')].find(node=>Number(node.dataset.index)===data.index);
+    const copy=[...document.querySelectorAll('.example-tools button:not(.example-apis)')].find(node=>Number(node.dataset.index)===data.index);
     if (!copy) return;
     copy.textContent=data.ok ? t('已复制','Copied') : t('复制失败，重试','Copy failed, retry');
     clearTimeout(copy.resetTimer);
@@ -1279,6 +1381,8 @@
   }
 
   function selectResult(row,scroll=false) {
+    const activeApi=apiPanel?.item===selectedItem() ? apiPanel?.position() : undefined;
+    apiPanel=undefined;
     closeMatchList();
     pendingPoint=undefined;
     updateWalk(row);
@@ -1306,6 +1410,8 @@
       reader.append(box);
       reader.scrollTop=0;
     } else row.append(box);
+    if (restore?.selected===selected && !restore.at && !restore.inSection) restoreApi(item,box,restore.api);
+    else if (last===row) restoreApi(item,box,activeApi);
     if (scroll) {
       // Keep the setting and the first paragraph together on a narrow split.
       if (!wide.matches && !setting.hidden && row===results.firstElementChild) window.scrollTo(0,0);
@@ -1487,6 +1593,7 @@
       status.textContent=t('正在更新文档…','Updating document…');
     } else if (data.type==='matchPage' || data.type==='resultPage') displayMatches(data);
     else if (data.type==='occurrence') displayPoint(data);
+    else if (data.type==='exampleApi') apiPanel?.receive(data);
     else if (data.type==='exampleCopied') copied(data);
     else if (data.type==='sectionSettings') displayComparison(data);
     else if (data.type==='results') display(data);
