@@ -5,6 +5,20 @@ const {isDebugMotion}=require('./threadDebug');
 const stack_page_size = 32;
 const {StudioDebugInspector}=require('./studio_debug_inspector');
 
+// Frame handles and the executing instruction change on every step. Compare
+// frame zero only when its source and every caller's return site are known.
+function stepContext(record,{thread,frames,hasMore},frame) {
+  if (hasMore || frames[0]!==frame || record.pauseEvent?.threadId!==thread.id ||
+      !frame.path || !frame.name || frame.name==='??' || frame.sourceReference || !(frame.line>0)) return;
+  const callers=[];
+  for (const caller of frames.slice(1)) {
+    if (!caller.instructionPointerReference && !(caller.path && caller.line>0 && !caller.sourceReference)) return;
+    callers.push([caller.name,caller.path,caller.line,caller.instructionPointerReference]);
+  }
+  return {key:JSON.stringify([thread.id,thread.name,frame.path,frame.name,callers]),
+    token:record.token,from:record.stepFrom,line:frame.line};
+}
+
 /** Give the debugger a source editor group while keeping the Studio controls visible. */
 async function launchBesideStudio(api, panel, launch) {
   const groups = api.window.tabGroups;
@@ -45,7 +59,10 @@ class ProgramDebugControls {
     if (this.closed || !this.isVisible()) return;
     const state = this.state();
     if (!state.active) this.inspecting=false;
-    if (state.token !== this.location?.token) this.location = undefined;
+    if (state.token !== this.location?.token) {
+      this.location = undefined;
+      this.inspector.release(this.inspecting && state.sessionId===this.inspector.session?.id);
+    }
     this.send({...state,...this.location?.data});
     const record = this.current(state.token);
     if (!state.paused || !record || record.stopping || this.location) return;
@@ -116,11 +133,11 @@ class ProgramDebugControls {
     this.inspecting=true;
     const current=()=>!this.closed && this.inspecting && this.location===location && this.current(location.token)===record &&
       !record.stopping && record.isStopped(location.data.thread.id);
-    return this.inspector.open(record.session,frame,current,inspection=>{
+    return this.inspector.open(record,frame,current,inspection=>{
       if (!current()) return;
       location.data.inspection=inspection;
       this.send({...this.state(),...location.data});
-    });
+    },stepContext(record,location.data,frame));
   }
 
   async handle({op='start',token,id,threadId,sessionId,launchId}) {
@@ -144,6 +161,7 @@ class ProgramDebugControls {
     const location = this.location;
     if (op==='inspectClose') {
       this.inspecting=false;
+      this.inspector.release();
       if (location?.token===token && location.data.inspection) {
         delete location.data.inspection;
         this.send({...this.state(),...location.data});
@@ -175,7 +193,7 @@ class ProgramDebugControls {
     if (isDebugMotion(op)) return this.runtime.control(this.folder,op,token,thread.id);
   }
 
-  dispose() { this.closed=true; this.subscription.dispose(); this.launchSubscription?.dispose(); }
+  dispose() { this.closed=true; this.inspector.release(); this.subscription.dispose(); this.launchSubscription?.dispose(); }
 }
 
 module.exports = {ProgramDebugControls, launchBesideStudio};

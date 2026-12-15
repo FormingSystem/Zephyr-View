@@ -331,3 +331,150 @@ test('the open inspector shows locals before watches without requesting another 
         if (actions.filter(a=>a.op==='inspect').length!==1) throw Error('duplicate inspection');
       }});
   });
+
+async function pausedCounter(t) {
+  const h=inspecting(t);
+  h.line=20;
+  h.locals=()=>[{name:'pending',value:'false'}, {name:'count',type:'int',value:String(h.line-18)}];
+  h.frames=()=>[
+    {id:h.line,name:'worker',line:h.line,source:{path:'src/jobs.c'},instructionPointerReference:'0x'+h.line},
+    {id:h.line+1,name:'main',line:65,source:{path:'src/main.c'},instructionPointerReference:'0x1244'}
+  ];
+  h.results.stackTrace=()=>({stackFrames:h.frames()});
+  h.results.variables=()=>({variables:h.locals()});
+  h.results.evaluate=()=>({result:String((h.line-18)*2)});
+  h.event('stopped',{threadId:4,reason:'breakpoint'});await turn();
+  h.initial=h.state();
+  await h.act('inspect');await h.act('watchAdd','count * 2');
+  h.step=async({command='next',threadId=4,reason='step',intervene}={})=>{
+    h.tracker.onWillReceiveMessage({type:'request',seq:h.line,command,arguments:{threadId:4}});
+    h.event('continued',{threadId:4,allThreadsContinued:true});
+    intervene?.();
+    h.line++;
+    h.event('stopped',{threadId,reason});await turn();
+    return h.state().inspection;
+  };
+  return h;
+}
+
+test('a step compares readable locals and watches across fresh DAP handles, even while a watch is pending',async t=>{
+  const h=await pausedCounter(t);
+  let finish;
+  h.results.evaluate=()=>new Promise(resolve=>{finish=resolve;});
+  const partial=await h.step();
+  assert.equal(partial.frameId,21);
+  assert.equal(partial.previousLine,20);
+  assert.deepEqual(partial.variables.map(v=>v.previous),[undefined,'2']);
+  assert.deepEqual(partial.watches,[{expression:'count * 2',value:'…'}]);
+  finish({result:'6'});await turn();
+  assert.deepEqual(h.state().inspection.watches,[{expression:'count * 2',value:'6',previous:'4'}]);
+  h.results.evaluate=()=>{throw Error('Out of scope');};
+  const failed=await h.step();
+  assert.equal(failed.watches[0].previous,undefined);
+  assert.equal(failed.variables[1].previous,'3');
+  h.results.evaluate=()=>({result:'10'});
+  assert.equal((await h.step()).watches[0].previous,undefined);
+  assert.equal(h.calls('variables').length,4);
+  assert.equal(h.calls('evaluate').length,4);
+});
+
+test('step deltas exclude shadowed, unavailable, newly visible and retyped variables',async t=>{
+  const h=await pausedCounter(t);
+  h.locals=()=>[{name:'count',type:'int',value:'4'}, {name:'count',type:'int',value:'5'},
+    {name:'pending',value:'<optimized out>'},{name:'newName',value:'2'}];
+  assert.ok((await h.step()).variables.every(row=>row.previous===undefined));
+  h.locals=()=>[{name:'count',type:'int',value:'6'},{name:'newName',type:'char',value:'3'},{name:'pending',value:'true'}];
+  assert.ok((await h.step()).variables.every(row=>row.previous===undefined));
+});
+
+test('changed frames, callers, incomplete stacks and unrelated stops never use the preceding sample',async t=>{
+  const h=await pausedCounter(t);
+  const unrelated=async options=>{
+    const view=await h.step(options);
+    assert.equal(view.previousLine,undefined);
+    assert.ok([...view.variables,...view.watches].every(row=>row.previous===undefined));
+  };
+  await unrelated({command:'continue'});
+  await unrelated({reason:'breakpoint'});
+  await unrelated({intervene:()=>h.event('invalidated',{areas:['stacks']})});
+  const original=h.frames;
+  h.frames=()=>{const frames=original();frames[1].instructionPointerReference='0x333';return frames;};
+  await unrelated();
+  h.frames=()=>[...original(),original()[1]];
+  await unrelated({command:'stepIn'});
+  h.results.stackTrace=()=>({stackFrames:original(),totalFrames:70});
+  await unrelated();await unrelated();
+  h.results.stackTrace=()=>({stackFrames:original()});
+  await unrelated();
+  await h.act('inspect',h.line+1);
+  await unrelated();
+  h.results.threads=()=>({threads:[{id:7,name:'worker'}]});
+  await unrelated({threadId:7});
+});
+
+test('a write, an unobserved stop or a different session breaks a step comparison even with identical symbols',async t=>{
+  const h=await pausedCounter(t);
+  h.tracker.onDidSendMessage({type:'response',command:'writeMemory',success:true});
+  assert.equal((await h.step()).previousLine,undefined);
+  h.event('stopped',{threadId:4,reason:'step'});
+  await turn();
+  assert.equal(h.state().inspection.previousLine,undefined);
+  const other=h.connect('other');
+  Object.assign(other.results,h.results);
+  other.event('stopped',{threadId:4,reason:'step'});
+  await h.act('session','other');await turn();
+  assert.equal(h.state().inspection.previousLine,undefined);
+  assert.equal(h.state().inspection.watches.length,0);
+  await h.act('session','arm');await turn();
+  assert.equal(h.state().inspection.previousLine,undefined);
+});
+
+test('a scope and its children share only the current frame reads, with invalidation on writes and resume',async t=>{
+  const h=inspecting(t);
+  let value='1';
+  h.results.variables=({variablesReference})=>({variables:[variablesReference===14
+    ? {name:'job',value:'{...}',variablesReference:77} : {name:'count',value}]});
+  h.tracker.onDidSendMessage({type:'response',command:'initialize',success:true,body:{supportsSetVariable:true}});
+  h.event('stopped',{threadId:4});await turn();await h.act('inspect');
+  await h.act('expand',77);await h.act('parent');await h.act('expand',77);
+  assert.equal(h.calls('variables').length,2);
+  h.results.setVariable=()=>{value='2';return {value};};
+  await h.act('setValue',{name:'count',value:'2'});await h.act('parent');await h.act('expand',77);
+  assert.equal(h.state().inspection.variables[0].value,'2');
+  assert.equal(h.calls('variables').length,4);
+  value='3';
+  h.tracker.onDidSendMessage({type:'response',command:'setExpression',success:true});
+  await h.act('parent');await h.act('expand',77);
+  assert.equal(h.state().inspection.variables[0].value,'3');
+  assert.equal(h.calls('variables').length,6);
+  h.event('continued',{threadId:4});h.event('stopped',{threadId:4});await turn();
+  await h.act('expand',77);
+  assert.equal(h.calls('variables').length,8);
+});
+
+test('the inspector can isolate changed rows locally and expose old and new values at either width',
+  browser_required,async t=>{
+    const h=await pausedCounter(t);
+    await h.step();
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial:h.initial,ready:h.state()},
+      exercise:({initial,ready})=>{
+        const actions=[],root=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);root.querySelector('[data-debug-panel=inspector]').click();
+        bar.update(ready);
+        const panel=root.querySelector('.studio-inspector'),filter=panel.querySelector('.studio-step-changes button');
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText);};
+        expect(panel.innerText.includes('Previous step L20 · 2 changed'),'summary');
+        expect(panel.innerText.includes('2 → 3') && panel.innerText.includes('count * 2 = 4 → 6'),'values');
+        expect(panel.querySelector('.studio-value-pair').getAttribute('aria-label').includes('current value 3'),'screen reader');
+        filter.focus();filter.click();
+        expect(document.activeElement===filter && filter.getAttribute('aria-pressed')==='true','pressed');
+        expect(!panel.innerText.includes('pending') && panel.innerText.includes('count'),'filter');
+        filter.click();
+        expect(panel.innerText.includes('pending') && actions.length===1,'restore without DAP');
+        expect(panel.scrollWidth<=panel.clientWidth,'horizontal overflow');
+        panel.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        expect(panel.hidden && actions.at(-1).op==='inspectClose','escape');
+      }});
+  });

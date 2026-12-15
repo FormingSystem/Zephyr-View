@@ -44,6 +44,9 @@ globalThis.ZephyrStudioToolbar = (() => {
     constructor(t,send) {
       this.t=t;this.send=send;
       this.frameSlot=el('div');this.values=el('div','studio-inspector-values');this.watchRows=el('div');
+      this.summary=el('span');this.summary.setAttribute('role','status');
+      this.filter=button(t('仅看变化','Changes only'),()=>this.filterChanges(!this.onlyChanges));
+      this.changes=el('div','studio-step-changes',this.summary,this.filter);
       this.watch=el('input');this.watch.placeholder=t('监视表达式','Watch expression');this.watch.setAttribute('aria-label',this.watch.placeholder);
       this.watchForm=el('form','studio-inspector-input',this.watch,el('button','',t('添加监视','Add watch')));
       this.watchForm.addEventListener('submit',e=>{
@@ -63,19 +66,39 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.assembly=button(t('反汇编','Disassemble'),()=>at('assembly'));
       this.addressRow=el('div','studio-inspector-input',this.address,this.memory,this.assembly);
       this.listing=el('pre');this.message=el('small');this.message.setAttribute('role','status');
-      this.inputs=el('fieldset','studio-inspector-controls',this.frameSlot,this.values,this.watchForm,this.watchRows,this.addressRow,this.listing);
+      this.inputs=el('fieldset','studio-inspector-controls',this.frameSlot,this.changes,this.values,this.watchForm,this.watchRows,this.addressRow,this.listing);
       this.panel=el('section','studio-inspector studio-stack-content',this.inputs,this.message);
+    }
+    filterChanges(enabled) {
+      this.onlyChanges=enabled;
+      this.filter.setAttribute('aria-pressed',String(enabled));
+      for (const item of this.panel.querySelectorAll('.studio-debug-values > *, .studio-watch-row'))
+        item.hidden=enabled && !item.classList.contains('studio-value-change');
+    }
+    display(row,prefix='') {
+      const value=row.error ?? row.value;
+      if (row.previous===undefined) return el('code','',prefix+value);
+      const before=el('span','studio-value-before',row.previous);
+      before.title=this.t('上一步','Previous step');
+      const after=el('strong','',value);
+      after.title=this.t('当前值','Current value');
+      const pair=el('code','studio-value-pair',prefix,before,' → ',after);
+      pair.setAttribute('aria-label',prefix+this.t('上一步 ','Previous step ')+row.previous+
+        this.t('，当前值 ', ', current value ')+value);
+      return pair;
     }
     update(state,trusted) {
       const {t,send}=this, model=state.inspection, caps=state.capabilities || {};
       this.inputs.disabled=!trusted || !model || model.busy || state.stopping;
       this.frameSlot.replaceChildren();this.values.replaceChildren();this.watchRows.replaceChildren();
+      this.changes.hidden=true;
       this.memory.hidden=!caps.supportsReadMemoryRequest;this.assembly.hidden=!caps.supportsDisassembleRequest;
       this.addressRow.hidden=this.memory.hidden && this.assembly.hidden;
       this.listing.textContent=(model?.listing || []).join('\n');this.listing.hidden=!this.listing.textContent;
       this.message.textContent=model?.error || (model?.busy ? t('正在读取…','Reading…') :
         model?.unreadableBytes ? t('无法读取的字节数','Unreadable bytes')+' · '+model.unreadableBytes : '');
       if (!model) {
+        this.onlyChanges=false;
         if (!this.panel.hidden && state.frame && this.waiting!==state.token) {
           this.waiting=state.token;send('inspect');
         }
@@ -91,9 +114,12 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.values.append(scopes);
       if (model.path.length>1) this.values.append(button('← '+model.path.map(p=>p.name).join(' / '),()=>send('parent')));
       const table=el('dl','studio-debug-values');
+      let changed=0;
       for (const row of model.variables) {
         const name=row.variablesReference>0 ? button('▸ '+row.name,()=>send('expand',row.variablesReference)) : row.name;
-        const cell=el('dd','',el('code','',row.value));
+        const style=row.previous===undefined ? '' : 'studio-value-change';
+        if (style) changed++;
+        const cell=el('dd',style,this.display(row));
         if (caps.supportsSetVariable) {
           const edit=button(t('编辑','Edit'),()=>{
             const value=el('input');value.value=row.value;value.setAttribute('aria-label',row.name);
@@ -103,11 +129,18 @@ globalThis.ZephyrStudioToolbar = (() => {
           });
           cell.append(edit);
         }
-        table.append(el('dt','',name),cell);
+        table.append(el('dt',style,name),cell);
       }
       this.values.append(table);
-      for (const row of model.watches) this.watchRows.append(el('div','studio-watch-row',
-        el('code','',row.expression+' = '+(row.error || row.value)),button(t('移除','Remove'),()=>send('watchRemove',row.expression))));
+      for (const row of model.watches) {
+        const item=el('div','studio-watch-row',this.display(row,row.expression+' = '),
+          button(t('移除','Remove'),()=>send('watchRemove',row.expression)));
+        if (row.previous!==undefined) {item.classList.add('studio-value-change');changed++;}
+        this.watchRows.append(item);
+      }
+      this.changes.hidden=!changed;
+      this.summary.textContent=changed ? t('上一步 L','Previous step L')+model.previousLine+' · '+changed+t(' 项变化',' changed') : '';
+      this.filterChanges(Boolean(changed && this.onlyChanges));
     }
   }
 

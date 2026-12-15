@@ -1,18 +1,72 @@
 'use strict';
 
+function localScope(model) {
+  if (model.path.length!==1) return;
+  const scope=model.scopes.find(item=>item.variablesReference===model.path[0].ref);
+  if (scope && (scope.presentationHint==='locals' || /^locals?$/i.test(scope.name)) &&
+      model.scopes.filter(item=>item.name===scope.name).length===1) return scope.name;
+}
+
+// Keep only comparable text, never handles. Two locals with the same spelling
+// may be shadowing one another and must not be paired by their array position.
+function readings(rows) {
+  const values=new Map();
+  for (const row of rows) {
+    const key=row.expression ?? row.name;
+    const readable=key && !values.has(key) && !row.error && !row.presentationHint?.lazy &&
+      typeof row.value==='string' && !/^(?:…|\.\.\.|<optimized out>|<unavailable>|<not available>)$/i.test(row.value);
+    values.set(key,readable ? {value:row.value,type:row.type,evaluateName:row.evaluateName} : undefined);
+  }
+  return values;
+}
+
+function compare(rows,now,then) {
+  if (!then || !now) return rows;
+  return rows.map(row=>{
+    const key=row.expression ?? row.name, before=then.get(key), after=now.get(key);
+    return before && after && before.type===after.type && before.evaluateName===after.evaluateName &&
+      before.value!==after.value ? {...row,previous:before.value} : row;
+  });
+}
+
 /** Own the Studio inspector's frame handles for one suspension, and watches for one session. */
 class StudioDebugInspector {
   constructor() {
     this.watches=new Set();
   }
 
-  async open(session,frame,current,publish) {
+  release(keepSample=false) {
+    this.model=this.current=this.publish=this.cache=this.version=undefined;
+    if (!keepSample) this.sample=undefined;
+  }
+
+  async open(record,frame,current,publish,context) {
+    const {session}=record;
     if (this.session!==session) this.watches.clear();
+    const previous=this.session===session && context?.from && this.sample?.token===context.from &&
+      this.sample.key===context.key && this.sample.version===record.valueVersion ? this.sample : undefined;
+    this.sample=context;
+    if (context) context.version=record.valueVersion;
     this.session=session;
     const model={frameId:frame.id,pc:frame.instructionPointerReference,scopes:[],variables:[],path:[],watches:[]};
     this.model=model;
     this.current=()=>this.model===model && current();
-    this.publish=publish;
+    this.version=()=>record.valueVersion;
+    this.cache=new Map();
+    this.publish=()=>{
+      if (!context || this.sample!==context || context.version!==record.valueVersion ||
+          (!previous && (model.busy || model.error))) return publish(model);
+      const scope=localScope(model);
+      const locals=scope && readings(model.variables), watches=readings(model.watches);
+      if (!model.busy && !model.error) {
+        context.watches=watches;
+        if (scope) Object.assign(context,{scope,locals});
+      }
+      if (!previous) return publish(model);
+      publish({...model,previousLine:previous.line,
+        variables:compare(model.variables,locals,scope===previous.scope && previous.locals),
+        watches:compare(model.watches,watches,previous.watches)});
+    };
     await this.read(async valid=>{
       try {
         const {scopes=[]}=await session.customRequest('scopes',{frameId:frame.id});
@@ -29,7 +83,16 @@ class StudioDebugInspector {
   }
 
   async variables(path) {
-    const {variables=[]}=await this.session.customRequest('variables',{variablesReference:path.at(-1).ref});
+    // Scope/parent navigation is common on large structures. Bound the cache to
+    // this open frame and drop every entry on a debugger write.
+    const ref=path.at(-1).ref, cache=this.cache, version=this.version();
+    if (cache.version!==version) {cache.clear();cache.version=version;}
+    if (cache.has(ref)) return cache.get(ref);
+    const {variables=[]}=await this.session.customRequest('variables',{variablesReference:ref});
+    if (variables.length<=512) {
+      if (cache.size>=8) cache.delete(cache.keys().next().value);
+      cache.set(ref,variables);
+    }
     return variables;
   }
 
@@ -96,6 +159,7 @@ class StudioDebugInspector {
         return;
       }
       if (this.watches.has(expression)) return;
+      this.cache.clear();
       this.watches.add(expression);
       return this.read(async()=>({watches:[...model.watches,await this.watch(expression,model.frameId)]}));
     }
@@ -104,6 +168,8 @@ class StudioDebugInspector {
       return this.read(async valid=>{
         await session.customRequest('setVariable',{variablesReference:model.path.at(-1).ref,name:id.name,value:id.value});
         if (!valid()) return;
+        this.cache.clear();
+        this.sample=undefined;
         model.variables=[];
         model.watches=[];
         delete model.listing;

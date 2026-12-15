@@ -1,0 +1,25 @@
+.studio-step-changes {
+  display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;
+  color:var(--vscode-descriptionForeground);
+}
+#commands .studio-step-changes button {color:var(--vscode-textLink-foreground,LinkText);}
+#commands .studio-step-changes button[aria-pressed=true] {
+  background:var(--vscode-button-secondaryBackground,Highlight);
+  color:var(--vscode-button-secondaryForeground,HighlightText);
+}
+.studio-inspector .studio-debug-values {grid-template-columns:clamp(6rem,22%,14rem) minmax(0,1fr);}
+.studio-inspector code {font:var(--vscode-editor-font-size,1em) var(--vscode-editor-font-family,Consolas,monospace);}
+.studio-inspector .studio-inspector-input input {
+  color:var(--vscode-input-foreground,inherit);background:var(--vscode-input-background,Field);
+  padding:.3em .5em;border:1px solid var(--vscode-input-border,transparent);
+}
+.studio-inspector :is(dd,.studio-watch-row) {flex-wrap:wrap;}
+.studio-inspector :is(dt,code,dd > form) {overflow-wrap:anywhere;min-width:0;max-width:100%;}
+.studio-inspector .studio-value-change {
+  background:color-mix(in srgb,var(--vscode-editorInfo-foreground,#3794ff) 11%,transparent);
+}
+.studio-inspector :is(dt,.studio-watch-row).studio-value-change {
+  border-inline-start:3px solid var(--vscode-editorInfo-foreground,#3794ff);padding-inline-start:.45em;
+}
+.studio-value-before {color:var(--vscode-descriptionForeground);}
+.studio-value-pair strong {color:var(--vscode-debugTokenExpression-value,var(--vscode-editor-foreground));}

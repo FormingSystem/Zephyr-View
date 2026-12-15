@@ -26,6 +26,7 @@ class Suspension {
     this.stopped = new Set();
     this.resumed = new Set();
     this.version = 0;
+    this.valueVersion = 0;
     this.rows = emptyRows();
     this.capabilities={};
   }
@@ -34,6 +35,7 @@ class Suspension {
 
   invalidate() {
     this.version++;
+    this.stepFrom = undefined;
     this.rows = emptyRows();
   }
 
@@ -175,10 +177,17 @@ class ThreadDebug {
     const record = this.add(session);
     if (!record) return;
     this.changed();
-    let pendingResume;
+    let pendingResume, pendingStep;
     return {
       onWillReceiveMessage:message => {
-        if (message.type !== 'request' || !resumes.has(message.command)) return;
+        if (message.type !== 'request') return;
+        if (message.command==='evaluate' && message.arguments?.context==='repl') record.valueVersion++;
+        if (!resumes.has(message.command)) return;
+        // A "step" stop alone does not prove continuity (restart, goto, another
+        // thread). Tie it to the actual request, across an optional continued event.
+        const threadId=message.arguments?.threadId;
+        pendingStep=['next','stepIn'].includes(message.command) && Number.isSafeInteger(threadId) && record.isStopped(threadId) &&
+          record.pauseEvent?.threadId===threadId ? {threadId,token:record.token} : undefined;
         const before = {phase:record.phase, reason:record.reason, all:record.all, pauseEvent:record.pauseEvent,
           stopped:new Set(record.stopped), resumed:new Set(record.resumed)};
         pendingResume = {seq:message.seq, thread:message.arguments?.threadId, before};
@@ -186,6 +195,9 @@ class ThreadDebug {
         this.changed();
       },
       onDidSendMessage:message => {
+        if (message.type==='response' && message.success && ['setVariable','setExpression','writeMemory'].includes(message.command)) {
+          record.valueVersion++;
+        }
         if ((message.type==='response' && message.command==='initialize' && message.success) ||
             (message.type==='event' && message.event==='capabilities')) {
           Object.assign(record.capabilities,message.body?.capabilities || message.body);
@@ -196,6 +208,7 @@ class ThreadDebug {
           const {before,thread} = pendingResume;
           pendingResume = undefined;
           if (!message.success || message.command === 'continue') {
+            pendingStep=undefined;
             Object.assign(record,before);
             if (message.success) record.resume(thread,message.body?.allThreadsContinued === false);
             else record.invalidate();
@@ -206,15 +219,23 @@ class ThreadDebug {
         if (message.type !== 'event') return;
         const body = message.body || {};
         switch (message.event) {
-          case 'stopped': pendingResume = undefined; record.stop(body); break;
+          case 'stopped':
+            pendingResume = undefined;
+            record.stop(body);
+            if (pendingStep && body.reason==='step' && pendingStep.threadId===body.threadId)
+              record.stepFrom=pendingStep.token;
+            pendingStep=undefined;
+            break;
           case 'continued': pendingResume = undefined; record.resume(body.threadId, body.allThreadsContinued === false); break;
           case 'invalidated':
+            pendingStep=undefined;
             record.invalidate();
             if (record.pauseEvent && (!body.areas || body.areas.some(area=>['all','stacks','threads'].includes(area)))) {
               record.pauseEvent={threadId:record.pauseEvent.threadId};
             }
             break;
           case 'thread':
+            if (pendingStep?.threadId===body.threadId) pendingStep=undefined;
             if (body.reason!=='exited') return;
             if (record.lastThreadId===body.threadId) record.lastThreadId=undefined;
             if (!record.isStopped(body.threadId)) return;
