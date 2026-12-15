@@ -171,11 +171,18 @@ globalThis.ZephyrCallNavigation=(()=>{
       view.bookmark();
       view.focus=undefined;
       this.pins.walk?.ascend(path,site);
-      this.reset(path);
+      // Walkthroughs re-resolve the same steps. Carry the filter only when
+      // returning along the exact prefix, never through a comparison.
+      const returning=site && !this.pins.walk?.pin && this.path[path.length]?.via===site &&
+        path.every(({fn,via},i)=>this.path[i].fn===fn && this.path[i].via===via);
+      const reading=returning && this.path[path.length].reading;
+      this.reset(returning?this.path.slice(0,path.length):path);
       this.pending=site;
+      this.pendingList=reading;
       view.choose(fn.id);
       if (this.pending && this.plot.data) this.ready();
-      view.reveal(site || fn);
+      // The native editor opens asynchronously after the list regains focus.
+      view.reveal(site || fn,Boolean(reading));
       view.bookmark();
     }
 
@@ -209,18 +216,8 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (via) {
         // Capture before shortening the trail. If the source cannot be matched
         // yet, ordinary upstream navigation must still work.
-        const prefix=this.path.slice(0,index+1);
-        const reading=!this.pins.walk?.pin && this.path[index+1].reading;
-        const walking=!this.pins.walk && ZephyrCallWalk.start(this.pins,undefined,'left',index+1);
-        if (!walking) this.go(prefix,via);
-        // A walk resolves fresh steps. Keep outer reading positions only
-        // while the same caller chain is still selected.
-        else if (prefix.length===this.path.length && prefix.every(({fn,via},i)=>
-          this.path[i].fn===fn && this.path[i].via===via)) this.path=prefix;
-        if (reading) {
-          if (this.pending===via) this.pendingList=reading;
-          else this.sources.resume(via,reading);
-        }
+        if (!this.pins.walk && ZephyrCallWalk.start(this.pins,undefined,'left',index+1)) return;
+        this.go(this.path.slice(0,index+1),via);
       } else {
         this.plot.readFromEntry();
         this.view.reveal(this.path[index].fn);

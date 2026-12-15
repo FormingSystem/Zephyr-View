@@ -988,8 +988,8 @@ test('switch between function groups and source order without moving the editor 
     q('.call-parent').click();
     check(q('.call-filter')?.value==='L2' && all('.call-site').length===3 && selected(1) &&
       document.activeElement===active(),'return to the exact same-line call and filtered source order');
-    check(messages.slice(sent).length===1 && messages.at(-1).id===calls[1].id,
-      'restoring the list does not reopen source twice or reparse the caller');
+    check(messages.slice(sent).length===1 && messages.at(-1).id===calls[1].id && messages.at(-1).preserveFocus,
+      'restoring the list reveals the exact source once without taking focus from the list');
     q('.call-down').click();
     check(q('.call-walk-return'),'closing the restored list reveals the return to the child');
     q('.call-down').click();
@@ -1002,7 +1002,7 @@ test('switch between function groups and source order without moving the editor 
     const next=messages.findLast(m=>m.op==='controlFlow');
     receive({...next,type:'projectControlFlow',graph:graphs[next.id]});
     q('.call-parent').click();
-    check(q('.call-filter')?.value==='emit' && q('.call-order-function[aria-pressed=true]') &&
+    check(messages.at(-1).preserveFocus && q('.call-filter')?.value==='emit' && q('.call-order-function[aria-pressed=true]') &&
       active()?.dataset.site===emit.dataset.site && document.activeElement===active(),
       'restore the function group and keep focus on the chosen call');
   }));
