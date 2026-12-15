@@ -1763,6 +1763,80 @@ test('filter a large direct fork by exact column and align either side without s
     }});
 });
 
+test('fold long shared calls in both paths and keep each split and selected column independent',browser_required,async t=>{
+  const model=view([file('src/frame.c',[
+    'K_SEM_DEFINE(frame_ready,0,1);',
+    'void publish(void) { k_sem_give(&frame_ready); k_sem_give(&frame_ready); }',
+    'void dispatch(void) { publish(); }',
+    ...Array.from({length:8},(_,i)=>'void store_'+i+'(void) { '+(i?'store_'+(i-1):'dispatch')+'(); '+(i===4?'store_3();':'')+' }'),
+    'void draw(void) { store_7(); }',
+    'void flush(void) { store_7(); }',
+    'void select_mode(void) { draw(); flush(); }',
+    ...Array.from({length:9},(_,i)=>'void prepare_'+i+'(void) { '+(i?'prepare_'+(i-1):'select_mode')+'(); }'),
+    'void writer(void) { prepare_8(); }',
+    'void on_frame(void) { prepare_8(); }',
+    'K_THREAD_DEFINE(display,1024,writer,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,on_frame,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?en:zh,send:(op,msg)=>sent.push(msg)});
+      document.body.append(panel.root);panel.update(model);
+      if (innerWidth<700) panel.root.style.width='260px';
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const side=i=>all('.concurrency-compare-side')[i];
+      const controls=(i,cls)=>[...side(i).querySelectorAll('.concurrency-'+cls)];
+      const toggles=i=>controls(i,'fold-toggle'),calls=i=>controls(i,'route-call');
+      const visible=node=>!!node.getClientRects().length;
+      const choose=(i,j)=>controls(i,'route-choice')[j].click();
+      const last=model.functions.find(fn=>fn.name==='store_4').calls[1];
+      q('.concurrency-site').click();
+      const pin=panel.pinned;
+      q('.concurrency-compare-entries').click();
+      choose(0,0);choose(1,1);
+      check(!toggles(0).length && !toggles(1).length,'never fold unresolved paths');
+      choose(0,1);
+      const peer=controls(1,'route-choice')[1];peer.focus();peer.click();
+      const left=toggles(0),right=toggles(1),count=sent.length;
+      check(left.length===2 && right.length===2 && right[1].textContent.includes('+7') && document.activeElement===right[1],
+        'align both independent segments and focus the toggle hiding the chosen call column');
+      const middle=controls(1,'fold-body')[1].querySelectorAll('.concurrency-route-call')[2];
+      check(!visible(middle) && all('.concurrency-fork-point').every(visible) &&
+        calls(0).filter(visible).length===calls(0).length-14 && controls(0,'route-end').every(visible),
+        'keep incoming links, first and last shared calls, forks and access endpoints');
+      const joins=q('.concurrency-joins');
+      right[1].click();
+      check(left[1].getAttribute('aria-expanded')==='true' && visible(middle) && left[1].getAttribute('aria-current')==='step' &&
+        right[0].getAttribute('aria-current')==='false' && left[1].getAttribute('aria-label').includes('store_7 → publish') &&
+        right[0].getAttribute('aria-expanded')==='false' && joins.querySelector('output').textContent==='2 / 2' &&
+        joins.querySelector('.concurrency-join-source').textContent.includes('store_7') && sent.length===count,
+        'expanding one segment aligns the other pane and shared summary without opening source');
+      middle.click();
+      check(sent.at(-1).id===last.id && sent.at(-1).preserveFocus,'open the exact repeated call column after expansion');
+      q('.concurrency-next').click();
+      check(toggles(0)[1]===left[1] && middle.isConnected && visible(middle) && panel.pinned===pin,
+        'moving only the endpoint preserves the existing segment controls and their state');
+      middle.focus();middle.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(!visible(middle) && document.activeElement===right[1] && left[1].getAttribute('aria-expanded')==='false',
+        'escape collapses both sides without closing the comparison');
+      left[0].click();
+      check(joins.querySelector('output').textContent==='1 / 2' && !visible(middle) &&
+        panel.root.scrollWidth<=panel.root.clientWidth+1,'return to the earlier split in a narrow pane');
+      right[1].click();
+      controls(0,'route-change')[1].click();
+      check(!q('.concurrency-fold-toggle') && !q('.concurrency-fold-body') && visible(middle),
+        'changing a hidden branch after expansion restores every original control on the unaffected side');
+      choose(0,0);
+      check(toggles(0).length===1 && visible(middle),'a different repeated call column breaks the second common segment');
+      q('.concurrency-compare-entries').click();
+      const remaining=all('.concurrency-route-call');
+      left[0].click();right[1].click();
+      check(!q('.concurrency-fold-toggle') && !q('.concurrency-fold-body') && remaining.every(visible) && remaining.length===21,
+        'after closing, stale buttons cannot hide or change the full original path');
+    }});
+});
+
 test('reuse the current pair of shared call sites across a long path and ignore homonymous definitions',browser_required,async t=>{
   const model=view([file('src/long.c',[
     'K_SEM_DEFINE(done,0,1);',

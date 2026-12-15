@@ -115,6 +115,16 @@
 .concurrency-route button small {color:var(--diagram-muted);font-variant-numeric:tabular-nums;}
 .concurrency-route button.concurrency-route-end {border-color:var(--diagram-io);}
 .concurrency-route button.concurrency-route-choice {border-style:dashed;}
+.concurrency-fold-body:not([hidden]) {display:contents;}
+.concurrency-route button.concurrency-fold-toggle {
+  border-color:var(--diagram-io);font-size:.92em;font-variant-numeric:tabular-nums;
+  background:color-mix(in srgb,var(--diagram-io) 6%,var(--diagram-paper));
+}
+.concurrency-fold-toggle::before {content:"▸";}
+.concurrency-fold-toggle[aria-expanded=true]::before {content:"▾";}
+.concurrency-route button.concurrency-fold-toggle[aria-current=step] {
+  border-color:var(--diagram-accent);background:color-mix(in srgb,var(--diagram-accent) 12%,var(--diagram-paper));
+}
 .concurrency-route-line>strong {font-size:.9em;}
 .concurrency-route-peer {min-width:0;margin-inline-start:auto;}
 .concurrency-route-peer:empty,.concurrency-route .concurrency-origin-pages[hidden] {display:none;}
