@@ -25,7 +25,7 @@
 .concurrency-entry-tools,.concurrency-bindings,.concurrency-access-row {
   display:flex;align-items:center;flex-wrap:wrap;gap:.3rem .45rem;min-width:0;
 }
-.concurrency-count,.concurrency-position {font-variant-numeric:tabular-nums;color:var(--concurrency-muted);}
+.concurrency-count,.concurrency-position,.concurrency-origin-count {font-variant-numeric:tabular-nums;color:var(--concurrency-muted);}
 .concurrency-search {
   margin-inline-start:auto;width:min(18rem,100%);min-width:0;box-sizing:border-box;padding:.35em .55em;font:inherit;
   color:var(--vscode-input-foreground,CanvasText);background:var(--vscode-input-background,Canvas);
@@ -33,17 +33,20 @@
 }
 .concurrency-search:focus-visible {outline:1px solid var(--diagram-accent);}
 .concurrency-finder {min-width:0;}
-.concurrency-query,.concurrency-directions,.concurrency-pages,.concurrency-walk,.concurrency-footer {
+.concurrency-query,.concurrency-directions,.concurrency-pages,.concurrency-walk,.concurrency-footer,
+.concurrency-origin-tools,.concurrency-origin-types,.concurrency-origin-pages {
   display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;
 }
-.concurrency-query .concurrency-find {
+.concurrency-query .concurrency-find,.concurrency-origin-tools .concurrency-origin-search {
   flex:1 1 9rem;min-width:0;max-width:100%;padding:.32em .55em;border:1px solid var(--vscode-input-border,var(--concurrency-border));
   background:var(--vscode-input-background,Canvas);color:var(--vscode-input-foreground,CanvasText);border-radius:3px;font:inherit;
 }
-.concurrency-find:focus-visible {outline:1px solid var(--diagram-accent);}
-.concurrency-results[hidden] {display:none;}
+.concurrency-find:focus-visible,.concurrency-origin-search:focus-visible {outline:1px solid var(--diagram-accent);}
+.concurrency-results[hidden],.concurrency-origin-tools[hidden],.concurrency-origin-types:empty {display:none;}
 .concurrency-results {padding-top:.35rem;display:grid;gap:.3rem;min-width:0;}
-.concurrency-finder :is(.concurrency-query button,.concurrency-directions button) {border-color:var(--concurrency-border);padding:.22em .48em;}
+.concurrency-finder :is(.concurrency-query button,.concurrency-directions button,.concurrency-origin-tools button) {
+  border-color:var(--concurrency-border);padding:.22em .48em;
+}
 .concurrency-query button::before {content:"▸";margin-inline-end:.32em;}
 .concurrency-query button[aria-expanded=true]::before {content:"▾";}
 .concurrency-finder button[aria-pressed=true] {
@@ -63,6 +66,7 @@
 .concurrency-action:is([data-kind=receive],[data-kind=read],[data-kind=take],[data-kind=lock]) {border-color:var(--diagram-accent);}
 .concurrency-action[data-kind=irq] {border-color:var(--diagram-irq);}
 .concurrency-origin-panel {padding-block:.38rem .2rem;}
+.concurrency-origin-tools {padding-block:.3rem;}
 .concurrency-origin-list {border-top:1px solid var(--concurrency-border);}
 .concurrency-origin-row {display:grid;align-items:center;grid-template-columns:minmax(0,3fr) minmax(0,1fr);border-bottom:1px solid var(--concurrency-border);}
 .concurrency-finder .concurrency-origin {
@@ -97,7 +101,7 @@
 .concurrency-walk[hidden],.concurrency-pages:empty {display:none;}
 .concurrency-walk button {border-color:var(--concurrency-border);padding:.22em .48em;}
 .concurrency-match-count {font-variant-numeric:tabular-nums;font-weight:600;}
-.concurrency-footer button:disabled {opacity:.55;cursor:default;text-decoration:none;}
+.concurrency-footer button:disabled,.concurrency-origin-pages button:disabled {opacity:.55;cursor:default;text-decoration:none;}
 @container (max-width:680px) {
   .concurrency-origin-head {display:none;}
   .concurrency-origin-row {grid-template-columns:minmax(0,1fr);}
@@ -110,7 +114,7 @@
 @container (max-width:340px) {
   .concurrency-match>* {white-space:normal;overflow-wrap:anywhere;}
   .concurrency-match small {direction:ltr;}
-  .concurrency-query .concurrency-find {flex-basis:100%;}
+  .concurrency-query .concurrency-find,.concurrency-origin-tools .concurrency-origin-search {flex-basis:100%;}
 }
 .concurrency-entry-list {display:grid;min-width:0;gap:.2rem;}
 .concurrency-entry-group {

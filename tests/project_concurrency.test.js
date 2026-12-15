@@ -181,9 +181,32 @@ test('thread groups filter by registration and follow exact calls without rebuil
       check(actions[0].getAttribute('aria-pressed')==='true','follow the editor selection');
       q('.concurrency-origins').click();
       check(all('.concurrency-origin').length===6 && !panel.finder.rows,'origins are paged without opening the search index');
-      q('.concurrency-origin-more').click();
-      check(all('.concurrency-origin').length===12 && all('.concurrency-origin')[11].textContent.includes('worker_11'),
-        'registrations sharing a handler keep distinct positions');
+      const next=q('.concurrency-origin-next'),previous=q('.concurrency-origin-prev');
+      next.click();
+      check(all('.concurrency-origin').length===6 && all('.concurrency-origin')[5].textContent.includes('worker_11'),
+        'registrations sharing a handler keep distinct positions in a bounded page');
+      previous.click();
+      check(previous.disabled && q('.concurrency-origin-count').textContent==='1–6 / 30','return to the first six entries');
+      const input=q('.concurrency-origin-search'),filter=text=>{
+        input.value=text;input.dispatchEvent(new Event('input'));
+      };
+      filter('L3');
+      check(!q('.concurrency-origin'),'line 3 does not include lines 30 to 35');
+      filter('L35');
+      const last=q('.concurrency-origin');
+      check(last.textContent.includes('worker_29'),'growing the line number checks the whole set');
+      filter('TASKS.C post produce worker_29');
+      check(q('.concurrency-origin')===last && next.hidden && !panel.finder.rows,'reuse the visible row without opening the access index');
+      input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+      check(last.getAttribute('aria-pressed')==='true' && all('.concurrency-route-choice').length===2,'select the matching handler by keyboard');
+      const route=q('.concurrency-route-choice'),locate=q('.concurrency-origin-locate'),messages=sent.length;
+      filter('missing');
+      check(!q('.concurrency-origin') && !locate.hidden && route===q('.concurrency-route-choice'),'typing keeps the active route');
+      locate.click();
+      check(next.disabled && input.value==='' && q('.concurrency-origin[aria-pressed=true]').textContent.includes('worker_29'),
+        'reveal a selected entry outside the current filter on its original page');
+      previous.click();locate.click();
+      check(next.disabled && sent.length===messages && q('.concurrency-site')===diagram,'paging and locating leave the source and diagram alone');
       check(panel.root.scrollWidth<=panel.root.clientWidth+1,'the expanded list fits the narrowest panel');
       panel.update({...model,revision:8});
       const before=sent.length;
@@ -483,6 +506,13 @@ test('object origins distinguish IRQs, shared handlers and unproven entries acro
       panel.focus_file(irq.uri,irq.line,irq.column);
       check(card===q('.concurrency-site') && source('IRQ 7').classList.contains('concurrency-current'),
         'opening evidence keeps the object view on editor echo');
+      const category=kind=>q('.concurrency-origin-type[data-kind='+kind+']'),input=q('.concurrency-origin-search');
+      click(category('thread'));
+      check(all('.concurrency-origin').length===3 && !origin(unknown),'only proven thread registrations');
+      click(category('irq'));
+      check(all('.concurrency-origin').length===1 && source('IRQ 7').classList.contains('concurrency-current'),'only the IRQ registration');
+      click(category('thread'));
+      input.value='worker_a';input.dispatchEvent(new Event('input'));
       click(origin('worker_a'));
       check(hits().length===2 && hits().every(n=>n.textContent.includes('post')) && all('.origin-access').length===1,
         'indirect helper accessed by thread');
@@ -497,12 +527,18 @@ test('object origins distinguish IRQs, shared handlers and unproven entries acro
       check(sent.at(-1).id===produce.calls[1].id && sent.at(-1).preserveFocus,'change to the second call');
       click(q('.concurrency-route-handler'));check(sent.at(-1).id===produce.id,'handler definition');
       click(q('.concurrency-route-end'));check(sent.at(-1).id===calls[1].id,'path ends at the selected access');
+      input.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(!input.value && all('.concurrency-origin').length===5 && category('all').getAttribute('aria-pressed')==='true',
+        'Escape clears origin filters before closing the panel');
+      click(category('irq'));
       click(origin('IRQ 7'));click(hits()[1]);
       const trail=()=>all('.concurrency-route-call'),relay=model.functions.find(fn=>fn.name==='relay');
       check(trail().length===2 && trail()[0].textContent.includes('relay') && trail()[1].textContent.includes('post'),'two direct steps');
       click(trail()[1]);check(sent.at(-1).id===relay.calls[0].id,'intermediate step opens the exact call in its parent');
       check(panel.root.scrollWidth<=panel.root.clientWidth+1,'direct path fits a narrow pane');
       history.go(-1);
+      check(input.value==='worker_a' && category('thread').getAttribute('aria-pressed')==='true' && all('.concurrency-origin').length===1,
+        'restore both entry filters with the selected occurrence');
       check(origin('worker_a').getAttribute('aria-pressed')==='true' && hits()[1].getAttribute('aria-pressed')==='true',
         'the same site visited under another origin has distinct history');
       click(trail()[0]);check(sent.at(-1).id===produce.calls[1].id,'back restores a chosen call point');
@@ -510,7 +546,7 @@ test('object origins distinguish IRQs, shared handlers and unproven entries acro
       check(sent.at(-1).id===calls[0].id && origin('IRQ 7').getAttribute('aria-pressed')==='true','walk within IRQ evidence');
       const oldStep=trail()[1];
       click(q('.concurrency-route-end'));check(sent.at(-1).id===calls[0].id,'endpoint follows the new match');
-      click(origin('consumer'));
+      click(category('all'));click(origin('consumer'));
       check(!hits().length && q('.concurrency-direction[data-kind=give]').getAttribute('aria-pressed')==='true',
         'changing entry does not silently broaden an active direction');
       click(q('.concurrency-direction[data-kind=take]'));
