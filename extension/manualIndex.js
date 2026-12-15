@@ -419,6 +419,7 @@ class ManualIndex {
     this.rows = [];
     this.cache = new Map();
     this.pages = new Map();
+    this.pageRankings = new WeakMap();
     this.fileHits = new Map();
     this.contexts = new Map();
     this.blocks = new WeakMap();
@@ -491,7 +492,7 @@ class ManualIndex {
     this.fileHits.clear();
     this.contexts.clear();
     this.annotationHits.delete(this.contents);
-    this.lastExamples=this.active=undefined;
+    this.lastExamples=this.active=this.resultFilter=undefined;
   }
 
   add(kind, file, text) {
@@ -521,7 +522,7 @@ class ManualIndex {
         });
       }
     } else parseGuide(file, text, emit);
-    this.sources.set(file,{kind,start,count:this.rows.length-start,bytes,groups});
+    this.sources.set(file,{kind,pathKey:file.toLowerCase(),start,count:this.rows.length-start,bytes,groups});
   }
 
   // Preserve the original file order and reuse the other parsed rows. A
@@ -797,8 +798,47 @@ class ManualIndex {
     const groupTitle=group && this.sources.get(within)?.groups?.get(group)?.title;
     const result = {counts, items, start, files:this.files, partial:this.partial,...(groupTitle && {groupTitle})};
     if (this.pages.size >= 24) this.pages.delete(this.pages.keys().next().value);
+    this.pageRankings.set(items,ids);
     this.pages.set(key,result);
     return result;
+  }
+
+  // Page objects already own the lifetime of these rankings. Only materialize
+  // titles for the visible picker rows; never render all intermediate pages.
+  resultPage(request,at,filter='') {
+    if (!Number.isSafeInteger(at) || at<0 || typeof filter!=='string' || filter.length>120) return;
+    const ids=this.pageRankings.get(this.search(request).items);
+    if (!ids || at>=ids.length) return;
+    const indices=filter ? this.resultIndices(ids,filter) : undefined;
+    const total=indices?.length ?? ids.length;
+    if (at && at>=total) return;
+    const start=at-at%12,rows=[];
+    for (let i=start;i<Math.min(start+12,total);i++) {
+      const index=indices ? indices[i] : i;
+      const hit=ids[index];
+      const {title,file,line,kind}=this.rowFor(hit.id ?? hit);
+      rows.push({at:index,title:title.slice(0,180),file,line,kind});
+    }
+    return {start,rows,total,filter};
+  }
+
+  resultIndices(ids,filter) {
+    if (this.resultFilter?.ids===ids && this.resultFilter.filter===filter) return this.resultFilter.indices;
+    const terms=normalize(filter).split(' ');
+    const order=terms.find(term=>/^#\d+$/.test(term));
+    const words=terms.filter(term=>term!==order);
+    const indices=[];
+    const start=order ? Number(order.slice(1))-1 : 0;
+    const end=order ? Math.min(ids.length,start+1) : ids.length;
+    for (let i=start;i>=0 && i<end;i++) {
+      const hit=ids[i];
+      // Examples use "section:block" and type hits carry their declaration ID.
+      const row=this.rows[typeof hit==='string' ? parseInt(hit,10) : hit.id ?? hit];
+      const path=this.sources.get(row.file).pathKey;
+      if (words.every(word=>row.name.includes(word) || path.includes(word))) indices.push(i);
+    }
+    this.resultFilter={ids,filter,indices:Uint32Array.from(indices)};
+    return this.resultFilter.indices;
   }
 
   // The picker and direct jumps share one line table. Neither needs to
@@ -1006,8 +1046,13 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
   }
   const failed = error => parentPort.postMessage({error:error.message});
   parentPort.on('message', ({changed,...next}) => {
-    if (next.type==='occurrence' || next.type==='matchPage') {
+    if (next.type==='occurrence' || next.type==='matchPage' || next.type==='resultPage') {
       if (scanning || updating || dirty.size || next.sequence!==request.sequence) return;
+      if (next.type==='resultPage') {
+        const page=index.resultPage(request,next.at,next.filter);
+        if (page) parentPort.postMessage({type:'resultPage',sequence:request.sequence,...page});
+        return;
+      }
       const original=index.search(request).items.find(item=>item.id===next.id);
       if (next.type==='matchPage') {
         const page=index.matchPage(original,next.at,next.filter);

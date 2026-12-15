@@ -196,6 +196,10 @@ function createManual(api,context,target) {
       if (worker !== active) return;
       if (data.rebuild) return refresh(true).catch(fail);
       if (data.error) return fail(new Error(data.error));
+      if (data.type==='resultPage') {
+        if (data.sequence===request.sequence && items.size) post({...data,session});
+        return;
+      }
       if (data.type==='matchPage') {
         if (data.sequence===request.sequence && items.has(data.id)) post({...data,session});
         return;
@@ -297,6 +301,13 @@ function createManual(api,context,target) {
       section=undefined;
       items.clear();
       worker?.postMessage(request);
+      return;
+    }
+    if (message.type==='resultPage') {
+      const {sequence,at,filter=''}=message;
+      if (items.size && message.session===session && sequence===request.sequence &&
+          Number.isSafeInteger(at) && at>=0 && typeof filter==='string' && filter.length<=120)
+        worker?.postMessage({type:'resultPage',sequence,at,filter});
       return;
     }
     if (message.type==='occurrence' || message.type==='matchPage') {

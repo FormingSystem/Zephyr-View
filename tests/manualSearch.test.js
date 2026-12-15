@@ -744,6 +744,48 @@ test('dense positions retain source order across bit boundaries and skip a maske
   assert.ok(reads>=1050);
 });
 
+test('find a result by absolute number, title or path without constructing other previews', () => {
+  const index=new ManualIndex();
+  for (const file of ['queues.rst','locks.rst']) {
+    index.add('doc','doc/'+file,Array.from({length:53},(_,i)=>'Topic '+i+'\n============\n\nthread guard\n').join('\n'));
+  }
+  const request={kind:'doc',query:'thread',page:0};
+  const first=index.search(request);
+  const render=index.preview.bind(index);
+  index.preview=()=>assert.fail('a locator must reuse the ranked IDs of the active page');
+  assert.equal(index.resultPage(request,0,'#0').total,0);
+  assert.equal(index.resultPage(request,0,'#107').total,0);
+  assert.equal(index.resultPage(request,0,'#54 Queues').total,0);
+  assert.deepEqual(index.resultPage(request,0,'#54 locks.rst').rows,
+    [{at:53,title:'Topic 0',kind:'doc',file:'doc/locks.rst',line:1}]);
+  const subset=index.resultPage(request,24,'TOPIC LOCKS');
+  assert.equal(subset.total,53);
+  assert.equal(subset.rows.length,12);
+  assert.equal(subset.rows[0].at,77);
+  const ids=index.resultFilter.indices;
+  assert.equal(index.resultPage(request,52,'TOPIC LOCKS').rows.at(-1).at,105);
+  assert.equal(index.resultFilter.indices,ids);
+  assert.equal(index.resultPage(request,0,'guard').total,0,'exclude body-only matches in the title filter');
+  for (const at of [106,-1,1.5,'1']) assert.equal(index.resultPage(request,at),undefined);
+  assert.equal(index.resultPage(request,0,'a'.repeat(121)),undefined);
+  assert.equal(index.search(request),first);
+  index.preview=render;
+  assert.equal(index.resultPage({...request,within:'doc/locks.rst'},0,'#1').rows[0].file,'doc/locks.rst');
+  index.add('doc','more.rst','Thread\n======\nAnother topic');
+  assert.equal(index.resultFilter,undefined);
+  assert.equal(index.resultPage(request,0,'#1').rows[0].file,'more.rst');
+});
+
+test('result numbers refer to the selected example block or typed declaration',()=>{
+  const index=new ManualIndex();
+  index.add('guide','guide.md','# Title\n\n\x60\x60\x60c\nk_lock();\n\x60\x60\x60\n\n\x60\x60\x60c\nk_lock();\n\x60\x60\x60');
+  index.add('api','api.h','/** Acquire. */\nvoid k_lock(struct k_mutex *mutex);\n');
+  const query={query:'k_lock',kind:'example'};
+  assert.equal(index.resultPage(query,0,'#2').rows[0].line,index.search(query).items[1].line);
+  const type={query:'k_mutex',kind:'type'};
+  assert.equal(index.resultPage(type,0,'api.h lock').rows[0].title,'k_lock');
+});
+
 test('only the current manual section keeps line offsets, including blank lines and same-line matches',()=>{
   const index=new ManualIndex();
   index.add('doc','guide.md','# A\nitem item\n'+'\n'.repeat(8000)+' item\n# B\nitem item');
@@ -1190,6 +1232,15 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await listeners.receive({...resourceLink,type:'manualImage'});
   assert.deepEqual(resources,['https://example.org/one']);
   assert.match(warnings.pop(),/cannot open/i);
+  const picker={type:'resultPage',session:links.session,sequence:links.sequence,at:0,filter:'#1'};
+  for (const override of [{sequence:links.sequence-1},{session:links.session-1},{at:-1},{filter:42},{filter:'x'.repeat(121)},{}])
+    await listeners.receive({...picker,...override});
+  for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  const resultList=queue.shift();
+  assert.equal(resultList.type,'resultPage');
+  assert.equal(resultList.rows.length,1);
+  assert.equal(resultList.rows[0].title,entry.title);
+  assert.equal(resultList.rows[0].preview,undefined);
   const requestMatches={...resourceLink,type:'matchPage'};
   await listeners.receive({...requestMatches,sequence:links.sequence-1});
   await listeners.receive({...requestMatches,session:links.session-1});
@@ -1628,6 +1679,25 @@ function exercise(markdown) {
     const walk=document.querySelector('.result-walk');
     const [prevItem,locateItem,nextItem]=walk.children;
     check(nextItem.disabled && locateItem.textContent==='章节 21 / 21','outline position spans pages');
+    const resultToggle=walk.querySelector('.result-list-toggle');
+    resultToggle.click();
+    const listRequest=messages.at(-1);
+    check(listRequest.type==='resultPage' && listRequest.at===20 && document.activeElement===lineSearch,'start at the current result');
+    send({...listRequest,total:21,start:12,rows:Array.from({length:9},(_,i)=>({title:'<img>',file:'guide.md',line:1,at:12+i}))});
+    check(!picker.querySelector('img') && picker.querySelector('[aria-current=true]'),'result titles are plain text');
+    lineSearch.value='#1';
+    lineSearch.dispatchEvent(new Event('input'));
+    key(lineSearch,'Enter');
+    const jump=messages.at(-1);
+    check(jump.filter==='#1' && jump.at===0,'Enter requests a direct jump');
+    send({...jump,sequence:4,total:1,start:0,rows:[entry]});
+    check(picker.open,'stale reply must not navigate');
+    send({...jump,total:1,start:0,rows:[{...entry,at:0}]});
+    check(!picker.open && messages.at(-1).within===within && messages.at(-1).page===0,'keep the outline scope');
+    send(initialPage);
+    check(current()==='Topic 0' && document.activeElement===resultToggle,'restore focus at selected result');
+    key(locateItem,'End');
+    send({...local,sequence:31});
     prevItem.click();
     check(walk.hidden && messages.at(-1).page===0 && messages.at(-1).within===within,'cross page in the same outline');
     send(initialPage);
