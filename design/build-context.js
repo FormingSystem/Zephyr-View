@@ -114,9 +114,14 @@ function contextAction(action,value) {
   if(action==='contextapply')return applySetup();
 }
 function environmentField(name,value,source,controls='',status='',description=''){
-  const note=[description,source].filter(Boolean).map(esc).join(' · ');
-  return '<div class="environment-field"><div class="environment-caption"><strong>'+esc(name)+'</strong>'+status+
-    '<small>'+note+'</small>'+controls+'</div><code class="environment-value">'+esc(ZephyrPathDisplay.variable(name,value))+'</code></div>';
+  const summary = '<div class="environment-key"><strong>' + esc(name) + '</strong>' + status +
+    (source ? '<small>' + esc(source) + '</small>' : '') + '</div>';
+  const actions = controls ? '<div class="environment-actions">' + controls + '</div>' : '';
+  const reading = value === undefined ? '' :
+    '<code class="environment-value">' + esc(ZephyrPathDisplay.variable(name,value)) + '</code>';
+  const hint = description ? '<small class="environment-hint">' + esc(description) + '</small>' : '';
+  return '<div class="environment-field"><div class="environment-caption">' + summary + actions + '</div>' +
+    reading + hint + '</div>';
 }
 function workspaceSection(id,title,actions,content){
   return '<section class="workspace-section" id="'+id+'" aria-labelledby="'+id+'-title"><div class="workspace-section-title"><h2 id="'+id+'-title">'+esc(title)+'</h2><div class="actions">'+actions+'</div></div>'+content+'</section>';
