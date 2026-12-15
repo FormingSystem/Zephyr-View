@@ -116,6 +116,7 @@ function exercise({model,hello}) {
   relation.click();
   [...q('.concurrency-inspector').querySelectorAll('button')].find(n=>n.textContent==='Trace this object').click();
   check(q('.concurrency-object').textContent.includes('samples') && q('.concurrency-lanes').textContent.includes('irq'),'continue from ISR to matching queue and users');
+  check(q('.concurrency-site[aria-pressed=true]')?.textContent.includes('irq'),'retain the exact access when following an interrupt');
   check(root.scrollWidth<=root.clientWidth+1,'concurrency diagram overflows: '+[...root.children].map(n=>n.className+' '+n.clientWidth+'/'+n.scrollWidth));
   q('.concurrency-report').click();check(sent.at(-1).op==='report','open full report');
   panel.update(hello);
@@ -128,6 +129,59 @@ function exercise({model,hello}) {
 test('real concurrency-probe and a main-only app render source links, object lanes and honest empty states',browser_required,async t=>{
   await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],exercise,input:{
     model:view([probe,extra]),hello:view([file('src/main.c','int main(void) { printk("Hello World!"); return 0; }')])}});
+});
+
+test('thread groups filter by registration and follow exact calls without rebuilding the diagram',browser_required,async t=>{
+  const model=view([file('src/tasks.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'K_MUTEX_DEFINE(lock);',
+    'void post(void) { k_sem_give(&done); k_sem_give(&done); }',
+    'void produce(void) { post(); post(); }',
+    'void wait(void) { k_mutex_lock(&lock,K_FOREVER); }',
+    ...Array.from({length:30},(_,i)=>'K_THREAD_DEFINE(worker_'+i+',1024,produce,0,0,0,5,0,0);'),
+    'K_THREAD_DEFINE(waiter,1024,wait,0,0,0,5,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const sent=[],panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,x)=>sent.push({op,...x})});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const search=text=>{
+        const input=q('.concurrency-search');
+        input.value=text;input.dispatchEvent(new Event('input'));
+      };
+      const diagram=q('.concurrency-site');
+      check(all('.concurrency-entry').length===24 && all('.concurrency-handler-toggle').length===1,'group the first page by resolved function');
+      q('.concurrency-more').click();
+      check(all('.concurrency-entry').length===31 && all('.concurrency-handler-toggle').length===2,'load remaining registrations');
+      search('nonexistent');
+      check(!q('.concurrency-entry') && q('.concurrency-count').textContent==='0 / 31','empty result');
+      search('WORKER_29');
+      check(q('.concurrency-entry').textContent.includes('worker_29'),'search across unloaded pages');
+      q('.concurrency-entry').click();
+      check(sent.at(-1).id===model.entries.find(entry=>entry.name==='worker_29').id,'go to the selected registration');
+      search('tasks.c');
+      q('.concurrency-filter').click();
+      check(q('.concurrency-count').textContent==='30 / 31','exclude an unrelated thread');
+      q('.concurrency-handler-toggle').click();
+      const actions=all('.concurrency-access'),calls=model.functions.find(fn=>fn.name==='post').calls;
+      check(actions.length===2 && actions[0].textContent!==actions[1].textContent,'two occurrences, no duplicate paths');
+      const [first,second]=calls;
+      actions[1].click();
+      check(sent.at(-1).id===second.id && actions[1].getAttribute('aria-pressed')==='true','jump to the second occurrence');
+      check(q('.concurrency-site')===diagram && diagram.getAttribute('aria-pressed')==='false','no graph redraw while filtering and navigating');
+      panel.focus_file(first.uri,first.line,first.column);
+      check(all('.concurrency-site.concurrency-current').length===1 && q('.concurrency-current')===diagram,'highlight only the exact source column');
+      check(actions[0].getAttribute('aria-pressed')==='true','follow the editor selection');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'the expanded list fits the narrowest panel');
+      panel.update({...model,revision:8});
+      const before=sent.length;
+      actions[1].click();
+      check(sent.length===before && !q('.concurrency-access'),'discard stale site actions on refresh');
+    }});
 });
 
 test('a resolved extern focuses the same queue and both task sites across files',browser_required,async t=>{
