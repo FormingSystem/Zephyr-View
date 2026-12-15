@@ -165,6 +165,26 @@ test('long Markdown lists keep complete steps, nested content and displayed numb
   }
 });
 
+test('an oversized Markdown step keeps numbering, links, fences and real columns in later paragraphs',()=>{
+  const index=new ManualIndex();
+  const doc=['# Long step','','7. First','','1. Start '+'.'.repeat(6100),'',
+    '   Second '+'.'.repeat(4400),'','   ~~~c','   sample();','   ~~~','',
+    '   Test [**TARGET**](next.md)','','1. Finish'].join('\n');
+  index.add('doc','doc/long.md',doc);
+  const item=index.search({query:'TARGET'}).items[0];
+  assert.equal(item.markdown.tokens[0].tag,'ol');
+  assert.equal(item.markdown.tokens[0].start,8,'restore the displayed number, not the repeated source marker');
+  assert.deepEqual(item.markdown.links,['next.md']);
+  assert.ok(item.preview.startsWith('   Second') && item.preview.length<=8192);
+  assert.equal(item.markdown.tokens.find(t=>t.text==='TARGET').offset,item.point.offset);
+  assert.equal(item.point.column,doc.split('\n')[item.line-1].indexOf('TARGET'));
+  assert.equal(item.examples[0].code,'sample();');
+  const full=index.occurrence(item,0,true);
+  assert.equal(full.point.column,item.point.column);
+  assert.equal(full.line,item.line);
+  assert.ok(full.preview.includes('1. Start'));
+});
+
 test('Markdown reference labels, nested destinations and titles never steal a visible match',()=>{
   const index=new ManualIndex();
   const doc=[

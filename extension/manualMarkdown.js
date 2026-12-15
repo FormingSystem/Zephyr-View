@@ -40,6 +40,26 @@ function tableSlices(tokens,index,starts,base,end) {
   return {slices,first,rows,oversized:i-index+1>tokenLimit};
 }
 
+// An individual step can span several screens. Start continuations only
+// at direct paragraphs with the same indentation as the list marker.
+// Replacing those spaces for display keeps all source offsets unchanged.
+function stepSlices(tokens,index,source,starts,base,end) {
+  const start=starts[tokens[index].map[0]];
+  const marker=/^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}(?=\S)/.exec(source.slice(start,start+20))?.[0];
+  if (!marker) return;
+  const indent=' '.repeat(marker.length);
+  const parts=[{start:start-base,end}];
+  for (let i=index+1;tokens[i].level>1;i++) {
+    const token=tokens[i];
+    if (token.level!==2 || token.type!=='paragraph_open') continue;
+    const at=starts[token.map[0]];
+    if (at<=start || !source.startsWith(indent,at) || /\s/.test(source[at+indent.length])) continue;
+    parts.at(-1).end=at-base;
+    parts.push({start:at-base,end,marker});
+  }
+  return parts;
+}
+
 // Reuse the parser's list and fence boundaries. Only offer copying if the
 // logical code maps back to complete source lines without tab expansion.
 function fencedExample(token,source,starts,line,limit,quotes,markers) {
@@ -131,8 +151,10 @@ function indexMarkdown(text, fallback, emit, exampleLimit) {
     if (longList && token.level===1 && token.type==='list_item_open') {
       const [first,last]=token.map;
       const number=longList.ordered ? longList.next++ : undefined;
-      ranges.push({start:starts[first]-starts[line],end:(starts[last] ?? source.length)-starts[line],
-        grouped:true,number});
+      const start=starts[first]-starts[line],end=(starts[last] ?? source.length)-starts[line];
+      const range={start,end,grouped:true,number};
+      if (end-start>groupLimit) range.parts=stepSlices(tokens,i,source,starts,starts[line],end);
+      ranges.push(range);
     }
     if (!token.level) longList=undefined;
     if (token.tag==='blockquote') quotes+=token.nesting;
@@ -188,6 +210,17 @@ function windowFor(row, found, limit) {
   const i=firstEndingAfter(ranges,found);
   if (i===ranges.length || ranges[i].start>Math.max(found,0)) return;
   let {start:begin,end,number}=ranges[i];
+  const {parts}=ranges[i];
+  if (parts) {
+    const at=firstEndingAfter(parts,found);
+    let first=at;
+    end=parts[at].end;
+    if (end-parts[at].start>groupLimit) return;
+    while (first>0 && end-parts[first-1].start<=groupLimit) first--;
+    begin=parts[first].start;
+    for (let j=at+1;j<parts.length && parts[j].end-begin<=groupLimit;j++) end=parts[j].end;
+    return {begin,end,number,marker:parts[first].marker};
+  }
   // An outline selection may land on the heading immediately above a table.
   const table=ranges[i].table || (!i && ranges[1]?.table);
   if (table) {
@@ -330,7 +363,8 @@ function markdownWindow(row,found,limit) {
     return cached;
   }
   const preview=(row.markdown.original ?? row.body).slice(begin,end);
-  const markdown=renderTokens(header+preview,row.markdown.references);
+  const source=bounds.marker ? bounds.marker+preview.slice(bounds.marker.length) : header+preview;
+  const markdown=renderTokens(source,row.markdown.references);
   if (!markdown?.tokens.length) return;
   // The repeated header is for display only. The raw preview, jump offsets
   // and setting comparison still refer to the original contiguous rows.
