@@ -6,6 +6,26 @@ globalThis.ZephyrSourceUmlView=(()=>{
   const pageSize=20;
   const {location,source_order}=ZephyrSourceUml;
 
+  function captureFrame({camera:{x,y,scale},viewport:{clientWidth:w,clientHeight:h}}) {
+    return {dx:x-w/2,dy:y-h/2,scale,w,h};
+  }
+
+  // Keep a manual pan when revisiting a message. If the split shrank enough
+  // to cut off a previously readable endpoint, center only that axis.
+  function restoreFrame(canvas,{dx,dy,scale,w,h,anchor}) {
+    const {clientWidth:width,clientHeight:height}=canvas.viewport;
+    const box=canvas.layout.positions.get(anchor);
+    const axis=(offset,previous,size,pos,span)=>{
+      if (box && size<previous) {
+        const center=scale*(box[pos]+box[span]/2);
+        const extent=2*Math.abs(center+offset)+scale*box[span];
+        if (extent<=previous && extent>size) offset=-center;
+      }
+      return size/2+offset;
+    };
+    canvas.restoreCamera({x:axis(dx,w,width,'x','w'),y:axis(dy,h,height,'y','h'),scale});
+  }
+
   // The local layouts share the full diagram's immutable message lists.
   // Sort only a selected list, without changing the order used by the export.
   class message_reader {
@@ -156,6 +176,50 @@ globalThis.ZephyrSourceUmlView=(()=>{
     }
   }
 
+  // Keep the selected edge prominent and give only its confirmed, contiguous
+  // predecessors/successors a second accent. Reversing a search at a hub
+  // starts a new path; siblings are not calls to one another.
+  class message_trace {
+    constructor(canvas) {
+      this.canvas=canvas;
+      this.marked=new Set();
+      // A virtualized pan replaces the scene's children, not the layout.
+      this.observer=new MutationObserver(()=>this.paint());
+    }
+    clear() {
+      if (!this.pairs) return;
+      this.observer.disconnect();
+      for (const node of this.marked) node.classList.remove('uml-traced');
+      this.marked.clear();
+      this.pairs=undefined;
+    }
+    show(steps,item) {
+      this.clear();
+      if (!steps.length || !item) return;
+      const {up}=steps.at(-1);
+      this.pairs=[];
+      for (let i=steps.length-1;i>=0 && steps[i].up===up;i--) this.pairs.push(steps[i].pair);
+      this.observer.observe(this.canvas.scene,{childList:true});
+      this.paint();
+      if (this.pairs.length===1) return;
+      const names=this.pairs.map(pair=>up?pair.to:pair.from);
+      if (up) names.unshift(item.pair.from,item.pair.to);
+      else names.reverse().push(item.pair.from,item.pair.to);
+      return names.map(key=>this.canvas.data.nodes.get(key).name);
+    }
+    paint() {
+      const {cards,paths}=this.canvas;
+      this.marked.clear();
+      for (const pair of this.pairs) {
+        for (const node of [paths?.get(pair.key),cards?.get(pair.from),cards?.get(pair.to)]) {
+          if (!node) continue;
+          node.classList.add('uml-traced');
+          this.marked.add(node);
+        }
+      }
+    }
+  }
+
   // Search across the full communication graph without first choosing a
   // participant. Only the active result page has buttons, even in pane mode.
   class message_directory {
@@ -179,12 +243,14 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.prev=action('‹',t('上一页','Previous page'),()=>this.page(this.start-pageSize));
       this.next=action('›',t('下一页','Next page'),()=>this.page(this.start+pageSize));
       const close=action('×',t('关闭消息列表','Close messages'),()=>nav.close());
-      this.steps=[];
+      this.steps=[];this.future=[];
+      this.trace=new message_trace(nav.canvas);
       this.back=button('↶ '+t('返回','Back'),()=>this.returnToMessage(),'uml-hop-back');
+      this.forward=button(t('前进','Forward')+' ↷',()=>this.forwardToMessage(),'uml-hop-forward');
       this.path=el('span','uml-hop-path');this.path.setAttribute('role','status');
       this.up=button('',()=>this.follow(true),'uml-hop-up');
       this.down=button('',()=>this.follow(false),'uml-hop-down');
-      this.hops=el('nav','uml-hops',this.back,this.path,this.up,this.down);
+      this.hops=el('nav','uml-hops',this.back,this.forward,this.path,this.up,this.down);
       this.hops.setAttribute('aria-label',t('按消息方向逐级查看','Follow directed messages'));
       this.hops.hidden=true;
       this.results=el('div','uml-index-results');
@@ -199,7 +265,8 @@ globalThis.ZephyrSourceUmlView=(()=>{
       if (layout!==this.layout) {
         this.layout=layout;
         this.index=this.rows=this.positions=this.selected=this.term=undefined;
-        this.steps.length=0;this.hops.hidden=true;this.query.placeholder=this.prompt;
+        this.steps.length=this.future.length=0;this.hops.hidden=true;this.query.placeholder=this.prompt;
+        this.trace.clear();
         this.preview=this.previewStep=undefined;
         this.query.value='';this.results.replaceChildren();
       }
@@ -207,7 +274,10 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.trigger.disabled=!layout?.pairs.size;
       this.panel.hidden=this.trigger.hidden || this.trigger.disabled || mode!=='messages';
       this.trigger.setAttribute('aria-expanded',String(!this.panel.hidden));
-      if (this.panel.hidden) return;
+      if (this.panel.hidden) {
+        this.trace.clear();this.preview=this.previewStep=undefined;
+        return;
+      }
       this.index??=ZephyrSourceUml.message_index(canvas.data,layout,row=>ZephyrProjectDiagram.guard_text(row,t));
       this.search();
       const pair=layout.pairs.get(canvas.edge);
@@ -216,6 +286,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
         const state=this.nav.messages.sequence(pair);
         this.mark(state.ordered[state.index]);
       }
+      this.directions();
     }
     search() {
       const term=this.query.value.trim().toLowerCase();
@@ -236,11 +307,20 @@ globalThis.ZephyrSourceUmlView=(()=>{
     directions() {
       const {nav:{t,canvas},index,selected}=this;
       const step=this.steps.at(-1),item=this.rows[this.positions.get(selected)];
+      const next=this.future.at(-1)?.view;
+      this.forward.hidden=!next;
+      if (next) this.forward.title=t('重访消息','Revisit message')+' · '+(next.link?next.link.detail+' · '+location(next.link.row):next.value);
+      this.back.hidden=!step;
+      this.hops.hidden=!item && !step && !next;
       if (this.preview===item && this.previewStep===step) return;
       this.preview=item;this.previewStep=step;
-      this.back.hidden=!step;
-      this.hops.hidden=!item && !step;
+      const route=this.trace.show(this.steps,item);
       if (this.hops.hidden) return;
+      if (!item && !step) {
+        this.path.textContent=this.path.title='';
+        this.up.hidden=this.down.hidden=true;
+        return;
+      }
       if (step) this.back.title=t('返回消息','Return to message')+' · '+step.link.detail+' · '+location(step.link.row);
       const {from,to,kind}=(item || step).pair;
       const name=key=>canvas.data.nodes.get(key).name;
@@ -254,8 +334,13 @@ globalThis.ZephyrSourceUmlView=(()=>{
         if (item?step.up:!step.up) this.path.append(' → ',context);
         else this.path.prepend(context,' → ');
       }
+      if (route) {
+        const extra=step.up?route.slice(3):route.slice(0,-3);
+        const context=el('span','uml-hop-extra',extra.join(' → '));
+        if (step.up) this.path.append(' → ',context);else this.path.prepend(context,' → ');
+      }
       this.path.append(el('small','',' · '+location((item || step).link.row)));
-      this.path.title=this.path.textContent;
+      this.path.title=route?.join(' → ') || this.path.textContent;
       this.up.hidden=this.down.hidden=!item || kind==='overlap' || kind==='readwrite';
       if (this.up.hidden) return;
       const before=index.incoming.get(from)?.length || 0,after=index.outgoing.get(to)?.length || 0;
@@ -268,15 +353,19 @@ globalThis.ZephyrSourceUmlView=(()=>{
     follow(up) {
       const item=this.preview;
       if (this.panel.hidden || !item || this.up.hidden) return;
-      const {canvas,anchor,t}=this.nav,{pair,link}=item,{x,y,scale}=canvas.camera;
+      const {canvas,t}=this.nav,{pair}=item;
       const key=up?pair.from:pair.to;
       const scope=(up?this.index.incoming:this.index.outgoing).get(key);
       if (!scope) return;
       const label=(up?t('上游','Upstream'):t('下游','Downstream'))+' · '+canvas.data.nodes.get(key).name;
-      const {start,results:{scrollTop},query:{value}}=this;
-      const dx=x-canvas.viewport.clientWidth/2,dy=y-canvas.viewport.clientHeight/2;
-      this.steps.push({up,scope,label,pair,link,anchor,dx,dy,scale,start,scrollTop,value});
+      this.future.length=0;
+      this.steps.push({up,scope,label,...this.position()});
       this.resetSearch('');
+    }
+    position() {
+      const {nav:{anchor,canvas},start,results:{scrollTop},query:{value}}=this;
+      return {pair:this.layout.pairs.get(canvas.edge),link:this.selected,selected:canvas.selected,
+        anchor,start,scrollTop,value,...captureFrame(canvas)};
     }
     resetSearch(value) {
       this.query.value=value;
@@ -286,16 +375,32 @@ globalThis.ZephyrSourceUmlView=(()=>{
     }
     returnToMessage() {
       if (this.panel.hidden || !this.steps.length) return;
-      const step=this.steps.pop(),{canvas,messages}=this.nav;
+      const step=this.steps.pop();
+      this.future.push({step,view:this.position()});
+      this.restore(step);
+    }
+    forwardToMessage() {
+      if (this.panel.hidden || !this.future.length) return;
+      const {step,view}=this.future.pop();
+      this.steps.push({...step,...this.position()});
+      this.restore(view);
+    }
+    restore(step) {
+      const {canvas,messages}=this.nav;
       const changed=step.link!==this.selected;
       this.resetSearch(step.value);
       this.nav.anchor=step.anchor;
-      messages.seek(step.pair,step.link);
-      canvas.selectEdge(step.pair);
-      canvas.restoreCamera({x:step.dx+canvas.viewport.clientWidth/2,y:step.dy+canvas.viewport.clientHeight/2,scale:step.scale});
+      this.restoring=true;
+      try {
+        if (step.pair) {
+          messages.seek(step.pair,step.link);
+          canvas.selectEdge(step.pair);
+        } else canvas.select(step.selected,false);
+      } finally {this.restoring=false;}
+      restoreFrame(canvas,step);
       if (this.start!==step.start) this.page(step.start);
       this.results.scrollTop=step.scrollTop;
-      if (changed) canvas.reveal(step.link.row,true);
+      if (changed && step.link) canvas.reveal(step.link.row,true);
     }
     page(at) {
       const {results,rows,nav:{t}}=this;
@@ -331,6 +436,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
     }
     mark(link) {
       if (this.panel.hidden || this.selected===link) return;
+      if (!this.restoring) this.future.length=0;
       this.selected=link;
       const at=this.positions.get(link);
       if (at!==undefined && (at<this.start || at>=this.start+pageSize)) this.page(at);
@@ -622,9 +728,10 @@ globalThis.ZephyrSourceUmlView=(()=>{
     open(anchor,edge,restore,home,rows) {
       const {canvas}=this;
       if (!this.full) {
-        const {selected,edge:chosen,camera:{x,y,scale}}=canvas;
+        const {selected,edge:chosen}=canvas;
+        const scroll=this.nav.mode==='messages'?this.nav.directory.results.scrollTop:undefined;
         this.full={data:canvas.data,layout:canvas.layout};
-        this.home={anchor:this.nav.anchor,selected,edge:chosen,message:this.nav.messages.index,x,y,scale};
+        this.home={anchor:this.nav.anchor,selected,edge:chosen,message:this.nav.messages.index,scroll,...captureFrame(canvas)};
         canvas.camera.scale=1;
       }
       if (home) this.home=home;
@@ -685,11 +792,13 @@ globalThis.ZephyrSourceUmlView=(()=>{
       if (!full) return;
       this.clear();
       this.nav.anchor=home.anchor;
+      if (home.scroll!==undefined) this.nav.mode='messages';
       Object.assign(canvas,full,{selected:home.selected,edge:home.edge,main:full.data.entry});
       this.nav.messages.restore(home.edge,home.message);
       canvas.caption.textContent=full.data.title;
-      Object.assign(canvas.camera,{x:home.x,y:home.y,scale:home.scale});
-      canvas.arrange(true);canvas.camera.apply();
+      canvas.arrange(true);
+      restoreFrame(canvas,home);
+      if (home.scroll!==undefined) this.nav.directory.results.scrollTop=home.scroll;
     }
     clear() {
       this.full=this.home=this.anchor=undefined;

@@ -71,8 +71,14 @@
 .uml-activity .pan-node:is(.end,.function-final) .pan-tag {outline:1px solid currentColor;outline-offset:2px;}
 .uml-activity .pan-node.function-final {border-radius:24px;}
 .uml-activity .pan-node.step {border-radius:10px;}
-.uml-communication .has-selection .diagram-edge:not(.related):not([aria-pressed=true]):not(:hover):not(:focus) .diagram-branch-label {visibility:hidden;}
-.uml-communication.uml-selected-edge .diagram-wires .diagram-edge[aria-pressed=false]:not(:hover):not(:focus) .diagram-ink {opacity:.18;}
+.uml-communication .has-selection .diagram-edge:not(.related,.uml-traced,[aria-pressed=true],:hover,:focus) .diagram-branch-label {visibility:hidden;}
+.uml-communication.uml-selected-edge .diagram-wires.has-selection .diagram-edge[aria-pressed=false]:not(.uml-traced,:hover,:focus) .diagram-ink {opacity:.18;}
+.uml-communication.uml-selected-edge .diagram-wires.has-selection .uml-traced[aria-pressed=false]:not(:hover,:focus) .diagram-ink {
+  stroke:var(--diagram-accent);stroke-width:2.35;opacity:.78;
+}
+.uml-communication .diagram-node.uml-traced:not(.endpoint) {
+  border-color:var(--diagram-accent);box-shadow:inset 3px 0 var(--diagram-accent);
+}
 .uml-communication.uml-selected-edge .diagram-node.endpoint {
   outline:2px solid var(--diagram-accent);outline-offset:-2px;
   background:var(--vscode-editor-inactiveSelectionBackground,var(--diagram-paper));
@@ -238,6 +244,7 @@
   color:var(--diagram-muted);font-family:var(--vscode-editor-font-family,monospace);
 }
 .source-uml .uml-hop-path span {min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.source-uml .uml-hop-path .uml-hop-extra {max-width:35%;min-width:1em;}
 .source-uml .uml-hop-node {color:var(--diagram-text);font-weight:600;}
 @container (max-width:580px) {
   .source-uml .uml-hops:not([hidden]) {flex-wrap:wrap;row-gap:0;}

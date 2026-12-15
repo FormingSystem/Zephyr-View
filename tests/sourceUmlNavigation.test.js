@@ -188,6 +188,13 @@ test('UML full message hops preview one direction, preserve duplicate sites and 
     const row=dir.results.lastElementChild;
     row.querySelector('.uml-site').click();
     const site=dir.selected,scroll=dir.results.scrollTop;
+    nav.focusMode.toggle.click();
+    nav.links.click();
+    nav.query.value='unrelated';
+    nav.query.dispatchEvent(new Event('input'));
+    nav.focusMode.toggle.click();
+    check(!dir.panel.hidden && nav.panel.hidden && dir.selected===site && dir.start===20 &&
+      dir.results.scrollTop===scroll,'return to the original directory even after searching local connections');
     dir.down.click();
     escape();
     check(dir.selected===site && dir.start===20 && dir.results.scrollTop===scroll,'restore page and list position');
@@ -196,7 +203,71 @@ test('UML full message hops preview one direction, preserve duplicate sites and 
     check(layout===canvas.layout && reveals.at(-1).row===original.row,'no relayout and source follows');
     dir.up.click();
     overview.model=undefined;view.sync();
-    check(!dir.steps.length && dir.hops.hidden && !dir.index,'discard old messages when the graph changes');
+    check(!dir.steps.length && !dir.future.length && dir.hops.hidden && !dir.index,'discard old messages when the graph changes');
+  }));
+
+test('UML full message trail follows only contiguous edges, survives a virtual redraw and revisits exact occurrences',
+  browser_required,t=>exercise_uml(t,async ({model})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    model.functions=model.functions.filter(fn=>!fn.name.startsWith('on_event_'));
+    const sources=[],overview={model,by_id:new Map(),reveal:row=>sources.push(row)};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);
+    view.communication.click();
+    const canvas=view.canvas(),{navigator:nav,root,camera}=canvas,{directory:dir}=nav;
+    const search=value=>{dir.query.value=value;dir.query.dispatchEvent(new Event('input'));};
+    const select=()=>dir.results.querySelector('.uml-site').click();
+    const traced=key=>canvas.paths.get(key)?.classList.contains('uml-traced');
+    const route=()=>root.querySelectorAll('.diagram-edge.uml-traced').length;
+    root.style.width='960px';
+    dir.trigger.click();
+    search('update_panel L6');select();
+    const first=canvas.edge;
+    dir.down.click();select();
+    const second=canvas.edge;
+    dir.down.click();select();
+    camera.zoom(.6);
+    await Promise.resolve();
+    check(dir.path.title==='main → update_panel → push_pixels → flush','long route includes the original source');
+    check(traced(first) && traced(second) && !traced(canvas.edge),'previous segments only');
+    check(getComputedStyle(canvas.paths.get(first).querySelector('.diagram-ink')).opacity==='0.78','accent beats default dimming');
+    const previous=canvas.paths.get(first);
+    canvas.drawn=undefined;canvas.paint();await Promise.resolve();
+    check(previous!==canvas.paths.get(first) && traced(first) && traced(second),'virtualization keeps the trace');
+    const leaf=dir.selected;
+    dir.back.click();dir.back.click();
+    check(dir.selected.row.line===6 && !dir.forward.hidden && dir.back.hidden && !route(),'back to exact start');
+    dir.forward.click();await Promise.resolve();
+    check(canvas.edge===second && traced(first) && !dir.forward.hidden,'forward replays the first step');
+    nav.focusMode.toggle.click();nav.links.click();
+    check(!route() && dir.panel.hidden,'local graph has its own emphasis');
+    root.style.width='336px';
+    nav.focusMode.toggle.click();
+    await Promise.resolve();
+    check(traced(first) && !dir.forward.hidden && !dir.panel.hidden,'return to full restores trace and forward history');
+    const box=canvas.layout.positions.get(nav.anchor);
+    check(camera.x+box.x*camera.scale>=0 && camera.x+(box.x+box.w)*camera.scale<=canvas.viewport.clientWidth,
+      'keep the selected endpoint readable after a split shrinks');
+    check(dir.panel.scrollWidth<=dir.panel.clientWidth+1,'back and forward fit together in a narrow split');
+    root.style.width='960px';
+    dir.forward.click();await Promise.resolve();
+    check(dir.selected===leaf && sources.at(-1)===leaf.row && camera.scale===.6 && route()===2,'restore exact leaf and zoom');
+    dir.back.click();
+    dir.up.click();search('boot_display');select();
+    await Promise.resolve();
+    check(dir.forward.hidden && !traced(first) && traced(second) && route()===1,'direction switch excludes sibling and drops future');
+    dir.back.click();
+    check(!dir.forward.hidden,'can revisit a different parent');
+    dir.forward.click();
+    check(dir.query.value==='boot_display' && dir.selected.row.args==='0','revisit filtered occurrence');
+    dir.up.click();select();
+    check(dir.path.title==='main → boot_display → update_panel → push_pixels','upstream still reads sender to receiver');
+    dir.back.click();
+    dir.back.click();dir.back.click();
+    search('update_panel L4');select();
+    check(dir.forward.hidden && dir.selected.row.line===4,'new occurrence starts a new branch');
+    dir.down.click();select();dir.trigger.click();
+    check(!route() && !dir.trace.pairs,'closing the directory removes annotations');
   }));
 
 test('UML full diagram finds an exact call anywhere, synchronizes its endpoints and follows the reader across pages',
