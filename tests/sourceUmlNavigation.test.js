@@ -300,6 +300,74 @@ test('activity call lookup includes nested calls and exact columns, including ob
   assert.equal(call_message(data,index,main.id,{...sites[0],uri:'another.c'}),undefined);
 });
 
+test('UML selected wire stays available beyond the peer page or filter without altering either',
+  browser_required,t=>exercise_uml(t,({model})=>{
+    const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+    const overview={model,by_id:new Map(),reveal(){throw Error('do not open source');}};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);view.communication.click();
+    const canvas=view.canvas(),nav=canvas.navigator,root=canvas.root;
+    root.style.width='320px';
+    const get=selector=>root.querySelector(selector);
+    const pin=()=>get('.uml-index-pin');
+    const update=[...canvas.data.nodes.values()].find(n=>n.name==='update_panel');
+    canvas.select(update.key,true);nav.links.click();
+    const links=nav.index.relations.get(update.key),layout=canvas.layout;
+    const late=links[28],early=links[16];
+    check(nav.items.size===20 && !nav.items.has(late.pair.key),'outside the loaded peers');
+    nav.results.scrollTop=37;
+    canvas.selectEdge(late.pair);
+    check(pin().textContent.includes(late.peer.name) && nav.results.scrollTop===37,'show the exact off-page wire');
+    check(nav.items.size===20 && !nav.items.has(late.pair.key),'do not inflate the page or count the pin');
+    check(nav.panel.scrollWidth<=nav.panel.clientWidth+1,'pin fits narrow drawer');
+    canvas.selectEdge(early.pair);
+    const row=nav.items.get(early.pair.key).getBoundingClientRect();
+    check(!pin() && row.bottom<=nav.results.getBoundingClientRect().bottom+1,'reveal existing peer locally');
+    canvas.selectEdge(late.pair);
+    get('.uml-index-more').click();
+    check(!pin() && nav.items.get(late.pair.key).getAttribute('aria-pressed')==='true','no duplicate after loading');
+    nav.query.value='no match';nav.query.dispatchEvent(new Event('input'));
+    check(nav.status.textContent==='0' && !nav.items.size && pin(),'current wire remains outside filtered results');
+    pin().querySelector('.uml-index-peer').click();
+    check(!pin() && canvas.selected===late.peer.key,'jump from the pinned peer');
+    nav.trail.back.click();
+    check(pin() && canvas.edge===late.pair.key && nav.query.value==='no match','return to the selected hidden wire');
+    nav.nodes.click();
+    check(!pin() && canvas.layout===layout,'no stale pin in the participant list or relayout');
+  }));
+
+test('UML preview distinguishes one branch without moving the camera, selection or history',
+  browser_required,t=>exercise_uml(t,({model,main,graph})=>{
+    const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+    const overview={model,selected:main.id,by_id:new Map([[main.id,main]]),charts:new Map([[main.id,graph]]),
+      request_control(){},key:fn=>fn.name,reveal(){throw Error('no source jumps on hover');}};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);view.sync();
+    const canvas=view.canvas(),nav=canvas.navigator;
+    const decision=graph.nodes.find(n=>n.line===3).id;
+    canvas.select(decision,true);nav.links.click();
+    const links=nav.index.relations.get(decision).filter(link=>link.direction==='out');
+    const frame=()=>[canvas.camera.x,canvas.camera.y,canvas.camera.scale,canvas.edge,canvas.selected].join('|');
+    const before=frame();
+    for (const {pair} of links) {
+      const row=nav.items.get(pair.key).parentElement;
+      row.dispatchEvent(new PointerEvent('pointerenter'));
+      const active=canvas.paths.get(pair.key);
+      check(active.classList.contains('uml-peek') && canvas.scene.querySelectorAll('.diagram-edge.uml-peek').length===1,
+        'preview just one outgoing relationship');
+      check(canvas.cards.get(pair.from).classList.contains('uml-peek') && canvas.cards.get(pair.to).classList.contains('uml-peek'),
+        'highlight both endpoints');
+      check(parseFloat(getComputedStyle(active.querySelector('.diagram-ink')).strokeWidth)>3,'emphasize preview');
+      row.dispatchEvent(new PointerEvent('pointerleave'));
+      check(!canvas.scene.querySelector('.uml-peek'),'remove hover marks');
+    }
+    check(links.length===2 && frame()===before && !nav.trail.past.length,'no selection, camera or history change');
+    nav.items.get(links[0].pair.key).focus();
+    check(canvas.scene.querySelector('.uml-peek'),'focus also previews a relation');
+    nav.close();
+    check(!canvas.scene.querySelector('.uml-peek'),'closing removes stale focus');
+  }));
+
 test('UML peer history restores an incoming call, camera, and late results without relayout',
   browser_required,t=>exercise_uml(t,({model})=>{
     const check=(ok,msg)=>{if (!ok) throw Error(msg);};
