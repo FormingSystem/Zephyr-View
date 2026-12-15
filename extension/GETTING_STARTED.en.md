@@ -29,11 +29,15 @@ Press `F1` in VS Code and run **Zephyr View: Copy Tutorial Examples…**. Choose
 
 ## Search the Zephyr manual
 
-Choose **Search Zephyr manual** in the sidebar or search for **Search Zephyr Manual** in the Command Palette. In a C/C++ editor, you can also select `k_mutex_lock`, right-click and choose **Search Zephyr Manual**. Try searching for `mutex`, `互斥锁` or `UML`. Filter by **Zephyr docs**, **API** or **User guide**. Expand a result to read the surrounding text, then choose **Open file** to see the matching line beside the manual. Press `Enter` in the search box to open the first result on this page.
+Choose **Search Zephyr manual** in the sidebar or search for **Search Zephyr Manual** in the Command Palette. In a C/C++ editor, you can also select `k_mutex_lock`, right-click and choose **Search Zephyr Manual**. Try searching for `mutex`, `互斥锁` or `UML`. Filter by **Zephyr docs**, **API** or **User guide**.
+
+When space allows, the manual shows results on the left and a preview on the right. In narrow or short panes the preview opens below the selected result. Press `↓` in the search box to enter the list, then use `↑` and `↓` to preview results. Choose **Open file** or press `Enter` on an expanded result to open the matching line beside the manual. Pressing `Enter` in the search box opens the first result on the page.
+
+Follow a linked API name in the preview to look it up. Click the back arrow or press `Alt+←` to return to the previous query and reading position.
 
 When you open the manual, Zephyr View indexes the selected local Zephyr checkout. It covers `.rst` and `.md` files in `doc/` and selected API declarations with documentation comments in `include/zephyr/`. It skips directories such as `releases`, `images` and `build`. Without a valid local checkout or in an untrusted workspace, search covers only the bundled user guide.
 
-The index updates when you switch checkouts or save a matching document or header in VS Code. Choose **Reindex** after external edits. Closing the manual tab releases the cached index.
+While the manual is open, saving an indexed Zephyr document or header in VS Code normally rereads just that file. Switching checkouts, saving a new eligible file or exceeding an indexing limit triggers a rebuild. Choose **Reindex** after external edits. Closing the manual tab releases the cached index.
 
 ## Build your first image
 
