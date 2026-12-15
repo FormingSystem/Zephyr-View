@@ -41,6 +41,7 @@ globalThis.ZephyrEntryMap=(()=>{
     const title=el('div','call-map-label',label);
     const item=el('div','call-map-row',el('span','call-map-mark'),title);
     item.dataset.fn=fn.id;
+    if (link.page.hits?.has(fn)) item.classList.add('call-map-hit');
     if (!entry) label.title=nav.view.label(fn);
     if (count>1 && (entry || link.node.children.length>1)) {
       title.append(el('small','call-map-count',t(count+' 个入口',count+' entries')));
@@ -70,13 +71,17 @@ globalThis.ZephyrEntryMap=(()=>{
     if (chain.length<4) return block.append(...reveal());
     const {t,action}=sources;
     const head=chain[0].node.site;
+    const hit=chain.find(hop=>page.hits?.has(hop.node.fn));
+    if (hit && !page.closed.has(head)) page.open.add(head);
     const fold=action('',()=>{
       if (page.open.delete(head)) {
+        page.closed.add(head);
         for (const item of rows) item.remove();
         rows=undefined;
         update();
         fold.focus({preventScroll:true});
       } else {
+        page.closed.delete(head);
         page.open.add(head);
         update();
         rows[0].querySelector('button').focus({preventScroll:true});
@@ -87,6 +92,7 @@ globalThis.ZephyrEntryMap=(()=>{
       const expanded=page.open.has(head);
       const n=chain.length;
       fold.textContent=expanded ? t('收起 '+n+' 层','Collapse '+n+' calls') : t('展开 '+n+' 层','Show '+n+' calls');
+      if (hit && !expanded) fold.textContent+=' · '+hit.node.fn.name;
       fold.setAttribute('aria-expanded',String(expanded));
       fold.title=chain[0].node.fn.name+' → '+chain.at(-1).node.fn.name;
       if (expanded) {
@@ -122,22 +128,24 @@ globalThis.ZephyrEntryMap=(()=>{
     return block;
   }
 
-  function draw(sources,list,key,size) {
+  function draw(sources,list,size) {
     const {t,action,trace}=sources;
     list.classList.add('call-map-view');
     const body=el('div','call-results call-map-body');
-    const rows=sources.resumeMap?.rows || trace.roots.map(entry=>({entry,key:key(entry)}));
+    const rows=trace.roots;
     // Keep four recent trees in this drawer only. Remount the buttons so a
     // detached control can never address a different filter or build.
     const pages=new Map();
-    let query,matches;
+    let query,matches,hits;
     const render=filtered=>{
       body.replaceChildren();
       if (filtered) sources.mapPage=0;
       const text=sources.query.trim().toLowerCase();
       if (query!==text) {
         query=text;
-        matches=sources.resumeMap?.matches || (query?rows.filter(row=>row.key.includes(query)):rows);
+        const routes=query ? trace.filterEntries(query) : undefined;
+        hits=routes?.hits;
+        matches=routes ? rows.filter(entry=>routes.via.has(entry)) : rows;
       }
       if (!matches.length) {
         body.append(el('small','call-empty',t('没有匹配项','No matches')));
@@ -145,8 +153,8 @@ globalThis.ZephyrEntryMap=(()=>{
       }
       const page=sources.mapPage,start=page*size;
       const slot=page+'/'+sources.query;
-      const result=sources.resumeMap || pages.get(slot) || {trace,rows,matches,query:sources.query,index:page,open:new Set(),
-        ...trace.entryMap(matches.slice(start,start+size).map(row=>row.entry))};
+      const result=sources.resumeMap || pages.get(slot) || {trace,hits,query:sources.query,index:page,open:new Set(),closed:new Set(),
+        ...trace.entryMap(matches.slice(start,start+size))};
       pages.delete(slot);
       pages.set(slot,result);
       if (pages.size>4) pages.delete(pages.keys().next().value);
@@ -177,7 +185,7 @@ globalThis.ZephyrEntryMap=(()=>{
         body.append(unresolved);
       }
     };
-    sources.results(list,body,rows.length>=6,render);
+    sources.results(list,body,true,render);
   }
 
   // Restore only the page the walk came from. A changed build can invalidate

@@ -535,7 +535,10 @@ test('entry maps share exact suffixes and count only requested origins, includin
   assert.equal(next.count,1);
   assert.equal(next.children[0].entry,undefined);
   assert.equal(tree.count,5);
-  assert.equal(reads,before,'paging must reuse the settled shortest paths');
+  const via=trace.filterEntries('worker1');
+  assert.deepEqual([...via.via.keys()],[root(1)],'binding labels name an entry only');
+  assert.equal(trace.filterEntries(' WORKER1 '),via);
+  assert.equal(reads,before,'paging and searching reuse the settled shortest paths');
 });
 
 test('entry maps leave equal branches and repeated calls unresolved even below a unique prefix',()=>{
@@ -565,6 +568,15 @@ test('entry maps leave equal branches and repeated calls unresolved even below a
   const resolved=active.entryMap(active.roots);
   assert.deepEqual(names(resolved.choices),['main']);
   assert.equal(resolved.tree.children.find(row=>row.fn===repeat).site,repeat.calls[1]);
+  assert.equal(trace.filterEntries('repeat').via.size,0,'a repeated site must be disambiguated first');
+  assert.equal(trace.filterEntries('choose').via.size,0,'do not infer the route through a fork');
+  assert.equal(trace.filterEntries('worker').via.size,1,'pending entries remain discoverable');
+  const place=site=>'L'+site.line+':'+(site.column+1);
+  const path=active.filterEntries('choices.c REPEAT '+place(repeat.calls[1]));
+  assert.deepEqual([...path.hits],[repeat]);
+  assert.deepEqual([...path.via.values()],[repeat]);
+  assert.equal(active.filterEntries('repeat '+place(repeat.calls[0])).via.size,0);
+  assert.equal(active.filterEntries('repeat '+place(worker.calls[0])).via.size,0,'terms cannot span sites');
 });
 
 test('entry maps reject copied, stale and foreign roots and count each original record once',()=>{

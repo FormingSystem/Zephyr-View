@@ -2417,6 +2417,17 @@ test('entry map pages bound entries before drawing and unfolds long private runs
     check(messages.length===returned && returned>start,'pagination, search and expand are local');
     visit();
     check(one('.call-filter').value==='thread_25' && all('.call-map-row').length===9,'restore query and only the filtered branch');
+    search('phase4 helpers.c');
+    check(one('.call-map-fold[aria-expanded=true]') && one('.call-map-hit .call-map-name').textContent==='phase4' &&
+      all('.call-map-entry').length===1,'find an invisible call and expose only its matching route');
+    click('.call-map-fold');
+    check(one('.call-map-fold[aria-expanded=false]').textContent.includes('phase4'),'folded match is still identified');
+    click('.call-origin-map');
+    check(all('.call-origin').length===1 && one('.call-via').textContent==='via phase4','list shows the same route and reason');
+    click('.call-origin-map');
+    visit();
+    check(one('.call-filter').value==='phase4 helpers.c' && one('.call-map-hit .call-map-site')===document.activeElement,
+      'return to the exact filtered hit');
     const stale=one('.call-map-site');
     receive({type:'projectFlow',status:'loading'});receive({...model,revision:55});answer();
     const count=messages.length;

@@ -515,12 +515,12 @@ globalThis.ZephyrCallSources=(()=>{
           t('查看多条最短路径在哪里汇合','Show where shortest paths converge');
         bar.append(toggle);
       }
-      const key=({fn,label})=>words(label,fn.name,fn.path,at(fn));
-      if (mapped) return ZephyrEntryMap.draw(this,list,key,pageSize);
+      list.classList.add('call-entries');
+      if (mapped) return ZephyrEntryMap.draw(this,list,pageSize);
       this.entryRows??=trace.roots.map(entry=>({
-        key:key(entry),
+        entry,
         picked:entry.fn.id===nav.path[0].fn.id,
-        build:()=>{
+        build:(_,via)=>{
           const {fn,distance,compileState}=entry;
           const item=this.action('',()=>this.continue([{fn}],item),'call-origin');
           item.dataset.fn=fn.id;
@@ -530,6 +530,7 @@ globalThis.ZephyrCallSources=(()=>{
           if (work) item.append(el('span','work-tag',t('工作项','Work item')));
           item.append(el('strong','',caption),el('small','call-file',fn.path));
           this.badge(item,compileState);
+          if (via && via!==fn) item.append(el('small','call-via',t('途经 ','via ')+via.name));
           item.append(el('span','call-distance',distance?t('最短 '+distance+' 层','Shortest · '+distance+(distance===1?' call':' calls')):
             t('当前函数','Current function')));
           if (!distance) return item;
@@ -696,7 +697,9 @@ globalThis.ZephyrCallSources=(()=>{
         if (query && choice && choice.filter?.query!==query) {
           choice.filter={query,rows:this.matchingBranches(choice,tokens)};
         }
-        const visible=query && choice?choice.filter.rows:rows;
+        const routes=query && rows===this.entryRows ? this.trace.filterEntries(query) : undefined;
+        let visible=query && choice?choice.filter.rows:rows;
+        if (routes) visible=rows.filter(row=>routes.via.has(row.entry));
         let cursor=0,more;
         const append=()=>{
           more?.remove();
@@ -706,12 +709,12 @@ globalThis.ZephyrCallSources=(()=>{
             const row=visible[cursor++];
             let sites=row.sites;
             if (query && row.direct) sites=this.matchingSites(row,tokens);
-            else if (query && !choice && !row.key.includes(query)) {
+            else if (query && !choice && !routes && !row.key.includes(query)) {
               sites=sites?.filter(site=>at(site).toLowerCase().includes(query));
               if (!sites) continue;
             }
             if (sites && !sites.length) continue;
-            body.append(row.build(sites));
+            body.append(row.build(sites,routes?.via.get(row.entry)));
             remaining--;
           }
           if (cursor<visible.length) {
@@ -724,7 +727,7 @@ globalThis.ZephyrCallSources=(()=>{
         append();
       };
       const detailed=rows.some(row=>row.direct && row.sites.length>1) || list.querySelector('.call-order');
-      this.results(list,body,detailed || rows.length>=6 || count>=10,render);
+      this.results(list,body,detailed || rows.length>=6 || count>=10 || (rows===this.entryRows && rows.length>1),render);
       if (choice || rows===this.entryRows) this.showPicked(list,body,rows);
     }
 
@@ -772,6 +775,11 @@ globalThis.ZephyrCallSources=(()=>{
         search.placeholder=list.matches('.call-direct-list,.call-choice-list')
           ? t('函数、参数、条件、文件或 L12:3','Call, argument, condition, file or L12:3')
           : t('筛选函数、路径或行列','Filter by function, path or location');
+        if (list.classList.contains('call-entries')) {
+          search.placeholder=t('入口或沿途调用 · 函数、文件、L12:3','Entry or call · function, file, L12:3');
+          search.title=t('多词匹配同一入口或同一调用点。待确认路径只查入口。',
+            'Match all words in one entry or call. Pending routes match entries only.');
+        }
         search.setAttribute('aria-label',search.placeholder);
         if (scope) {
           search.title=search.placeholder;

@@ -265,6 +265,45 @@ globalThis.ZephyrCallPath=(()=>{
     return {tree,choices};
   }
 
+  // Build the search keys lazily in breadth-first discovery order
+  // (the target first). Index only fully determined shortest paths, sharing
+  // each suffix. A pending choice is still searchable by its entry alone.
+  function entrySearch({nodes,completeDepth},entries) {
+    const steps=new Map();
+    const normalize=value=>value.toLowerCase().replaceAll('\\','/');
+    const location=site=>'L'+site.line+':'+(site.column+1);
+    for (const {fn,distance,groups} of nodes.values()) {
+      if (!distance || distance>completeDepth || groups.length!==1 || groups[0].sites.length!==1) continue;
+      const {fn:callee,sites:[site]}=groups[0];
+      const next=steps.get(callee);
+      if (distance>1 && !next) continue;
+      steps.set(fn,{fn,next,key:normalize([fn.name,site.path,location(site)].join(' '))});
+    }
+    const keys=new Map();
+    for (const entry of entries.values()) {
+      const {fn,label}=entry;
+      keys.set(entry,normalize([label,fn.name,fn.path,location(fn)].join(' ')));
+    }
+    let previous;
+    return query=>{
+      const text=normalize(query.trim());
+      if (previous?.text===text) return previous;
+      const terms=text.split(/\s+/);
+      const matches=key=>terms.every(term=>/^l\d+:\d+$/.test(term)?key.endsWith(' '+term):key.includes(term));
+      const hits=new Set(),via=new Map();
+      for (const step of steps.values()) {
+        step.hit=matches(step.key)?step.fn:step.next?.hit;
+        if (step.hit===step.fn) hits.add(step.fn);
+      }
+      for (const [entry,key] of keys) {
+        const hit=steps.get(entry.fn)?.hit;
+        if (hit || matches(key)) via.set(entry,hit || entry.fn);
+      }
+      previous={text,hits,via};
+      return previous;
+    };
+  }
+
   // An origin can share a suffix with other origins. Expand only the selected
   // origin's shortest routes, once, without enumerating paths through diamonds.
   function routePicker(search,roots) {
@@ -283,7 +322,9 @@ globalThis.ZephyrCallPath=(()=>{
       return members.has(callerId);
     }
     const options=(rootId,callerId)=>contains(rootId,callerId)?nodes.get(callerId).groups:empty;
-    return {contains,options,entryMap:page=>entryTree(search,entries,page)};
+    let filter;
+    const filterEntries=query=>(filter??=entrySearch(search,entries))(query);
+    return {contains,options,filterEntries,entryMap:page=>entryTree(search,entries,page)};
   }
 
   function index({applicationUri,functions=[],files=[],entries=[],interrupts={},workItems=[],objects=[]}) {

@@ -142,6 +142,10 @@
 .call-map-count {color:var(--diagram-muted);font-weight:500;}
 .call-map-label {min-width:0;}
 .call-map-name {padding:.24em .35em;}
+.call-map-hit .call-map-label,.call-via {
+  background:var(--vscode-editor-findMatchHighlightBackground,var(--vscode-editor-inactiveSelectionBackground));
+  box-shadow:inset 0 -2px var(--diagram-accent);border-radius:2px;
+}
 .call-map-mark {
   justify-self:center;width:.64em;height:.64em;background:var(--rail);
   border-radius:50%;position:relative;z-index:0;
