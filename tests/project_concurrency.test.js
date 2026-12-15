@@ -982,6 +982,93 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
     }});
 });
 
+test('filter a large direct fork by exact column and align either side without switching the pin',browser_required,async t=>{
+  const model=view([file('src/fork.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void wait(void) { k_sem_take(&done,K_NO_WAIT); }',
+    'void dispatch(void) { post(); wait(); }',
+    'void route(void) {',
+    ...Array.from({length:96},()=> '  dispatch(); dispatch();'),
+    '  signal_only();',
+    '}',
+    'void signal_only(void) { post(); }',
+    'void process(void) { route(); }',
+    'void interrupt(void) { route(); }',
+    'K_THREAD_DEFINE(writer,1024,process,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,interrupt,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const history=ZephyrProjectDiagram.history(window);
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,msg)=>sent.push(msg),history});
+      document.body.append(panel.root);if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const side=(index,selector)=>all('.concurrency-compare-side')[index].querySelector(selector);
+      const input=i=>side(i,'.concurrency-route .concurrency-entry-search');
+      const options=i=>[...all('.concurrency-compare-side')[i].querySelectorAll('.concurrency-route-choice')];
+      const align=i=>side(i,'.concurrency-route-align');
+      const key=(target,key)=>target.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      const search=(target,query)=>{target.value=query;target.dispatchEvent(new Event('input'));};
+      // A same-named helper with no path to wait is not interchangeable.
+      model.functions.find(fn=>fn.name==='signal_only').name='dispatch';
+      const route=model.functions.find(fn=>fn.name==='route'),call=route.calls.at(-2);
+      const coord='L'+call.line+':'+(call.column+1);
+      all('.concurrency-site').find(node=>node.textContent.includes('post')).click();
+      const pin=panel.pinned;
+      q('.concurrency-site-origin[data-kind=thread]').click();
+      q('.concurrency-compare').click();
+      side(1,'.concurrency-site-origin[data-kind=irq]').click();
+      const left=input(0),right=input(1),count=sent.length;
+      check(!align(0) && !align(1) && options(0).length===6 && options(1).length===6,'no automatic choice');
+      side(0,'.concurrency-route .concurrency-origin-pages button:last-child').click();
+      check(options(0).length===6 && options(0)[0].textContent.includes('L9:3'),'bound visible call sites');
+      const stale=options(0)[0];
+      search(left,'L10');check(options(0).length===2,'exact line');
+      search(left,'L101');check(options(0).length===2,'a longer coordinate can include different calls');
+      search(left,'L101:7');stale.click();key(left,'Enter');
+      check(!options(0).length && count===sent.length && !align(1),'never navigate a stale or missing result');
+      key(left,'Escape');
+      check(options(0).length===6 && left===input(0) && !left.value,'clear only this filter');
+      let reads=0;
+      for (const site of route.calls.slice(8,-4)) {
+        const path=site.path;
+        Object.defineProperty(site,'path',{get(){reads++;return path;}});
+      }
+      search(left,'DISPATCH fork.c');
+      check(reads>120,'build the text index on demand');
+      reads=0;
+      search(right,'fork.c dispatch');
+      search(left,'dispatch fork.c '+coord);
+      check(!reads && options(0).length===1 && count===sent.length,'share searchable text between both sides');
+      left.focus();key(left,'ArrowDown');check(document.activeElement===options(0)[0],'keyboard focus');
+      key(left,'Enter');
+      const use=align(1);
+      check(use?.textContent.includes(coord) && sent.at(-1).id===call.id && sent.at(-1).preserveFocus &&
+        right===input(1) && right.value==='fork.c dispatch','reuse an off-page column from a different entry');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'narrow picker wraps');
+      use.click();
+      check(!input(1) && !align(1) && sent.length===count+2 && sent.at(-1).id===call.id &&
+        panel.pinned===pin && all('.concurrency-route-call').filter(node=>node.textContent.includes(coord)).length===2,
+        'align the exact call and keep both entries');
+      side(0,'.concurrency-route-change').click();
+      const reverse=align(0);
+      check(reverse?.textContent.includes(coord),'reuse in the reverse direction');
+      side(1,'.concurrency-route-change').click();
+      reverse.click();use.click();
+      check(!align(0) && sent.length===count+2,'a reset route cannot supply a stale shortcut');
+      search(input(0),'L102');options(0)[0].click();
+      check(!align(1) && input(1),'same name outside this path is not a candidate');
+      side(0,'.concurrency-route-change').click();
+      options(1)[0].click();
+      check(!!align(0),'the new comparison supplies its own call');
+      q('.concurrency-compare').click();
+      check(!q('.concurrency-route-align') && panel.pinned===pin,'closing removes the shortcut on the pinned side');
+    }});
+});
+
 test('reuse the current pair of shared call sites across a long path and ignore homonymous definitions',browser_required,async t=>{
   const model=view([file('src/long.c',[
     'K_SEM_DEFINE(done,0,1);',

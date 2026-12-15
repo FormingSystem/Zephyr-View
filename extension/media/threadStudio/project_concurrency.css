@@ -96,6 +96,12 @@
 .concurrency-route button small {color:var(--diagram-muted);font-variant-numeric:tabular-nums;}
 .concurrency-route button.concurrency-route-end {border-color:var(--diagram-io);}
 .concurrency-route button.concurrency-route-choice {border-style:dashed;}
+.concurrency-route-line>strong {font-size:.9em;}
+.concurrency-route-peer {min-width:0;margin-inline-start:auto;}
+.concurrency-route-peer:empty,.concurrency-route .concurrency-origin-pages[hidden] {display:none;}
+.concurrency-route button.concurrency-route-align {
+  border-color:var(--diagram-accent);background:color-mix(in srgb,var(--diagram-accent) 8%,var(--diagram-paper));
+}
 .concurrency-route button.concurrency-current {border-color:var(--diagram-accent);background:color-mix(in srgb,var(--diagram-accent) 12%,var(--diagram-paper));}
 .concurrency-footer {justify-content:space-between;}
 .concurrency-walk[hidden],.concurrency-pages:empty {display:none;}

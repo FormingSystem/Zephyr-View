@@ -455,6 +455,89 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
   }
 
+  class call_choices {
+    constructor(path,fn,sites,choose) {
+      const {t}=path.finder.panel;
+      Object.assign(this,{path,fn,sites,choose});
+      this.list=el('div','concurrency-route-line');
+      this.peer=el('div','concurrency-route-peer');
+      this.header=el('div','concurrency-route-line',el('strong','',t('选择调用点','Choose call site')),this.peer);
+      path.root.append(this.header,this.list);
+      if (sites.length>result_page) {
+        this.search=el('input','concurrency-entry-search');
+        this.search.type='search';
+        this.search.placeholder=t('函数、文件或 L12:3','Function, file or L12:3');
+        this.search.setAttribute('aria-label',t('筛选调用点','Filter call sites')+' · '+fn.name);
+        this.search.oninput=()=>this.filter();
+        this.search.onkeydown=event=>{
+          if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (event.key==='Escape' && this.search.value) {this.search.value='';this.filter();}
+          else if (event.key==='ArrowDown') this.list.querySelector('button')?.focus();
+          else if (event.key==='Enter') this.list.querySelector('button')?.click();
+          else return;
+          event.preventDefault();event.stopPropagation();
+        };
+        this.count=el('output','concurrency-match-count');
+        this.prev=button(t('上一页','Previous page'),()=>this.page(this.start-result_page));
+        this.next=button(t('下一页','Next page'),()=>this.page(this.start+result_page));
+        this.pager=el('div','concurrency-origin-pages',this.prev,this.next);
+        this.header.after(el('div','concurrency-entry-filter',this.search,this.count,this.pager));
+      }
+      this.filter();
+    }
+
+    named(site) {
+      return this.path.finder.panel.data.functions.get(site.targets[0]);
+    }
+
+    filter() {
+      const query=this.search?.value.trim().toLowerCase() || '';
+      if (this.query===query) return;
+      const {exact,terms,accepts}=registration_terms(query);
+      const base=this.matches && !this.exact && query.startsWith(this.query)?this.matches:this.sites;
+      const {viaText}=this.path.finder;
+      this.matches=!query?this.sites:base.filter(site=>{
+        if (!accepts(site)) return false;
+        if (!viaText.has(site)) {
+          const child=this.named(site);
+          viaText.set(site,[child.name,child.path,this.fn.name,site.path,position(site)].join(' ').toLowerCase());
+        }
+        const text=viaText.get(site);
+        return terms.every(term=>text.includes(term));
+      });
+      this.exact=exact;this.query=query;
+      this.page(0);
+    }
+
+    page(start) {
+      const {path,matches}=this,{t}=path.finder.panel;
+      const end=Math.min(start+result_page,matches.length);
+      this.start=start;
+      this.list.replaceChildren();
+      if (this.pager) {
+        this.pager.hidden=matches.length<=result_page;
+        this.prev.disabled=!start;this.next.disabled=end===matches.length;
+        this.count.textContent=(end?start+1+'–'+end:'0')+' / '+matches.length;
+      }
+      if (!end) this.list.append(el('small','concurrency-note',t('没有匹配的调用点。','No matching call sites.')));
+      for (const site of matches.slice(start,end)) {
+        const child=this.named(site);
+        this.list.append(path.step(child.name,site,this.fn.name+' → '+child.name,'choice',()=>this.choose(site)));
+      }
+    }
+
+    // Only offer the opposite call when it is itself a valid next hop.
+    // A common name or destination alone cannot identify a source column.
+    align(via,label) {
+      const site=via?.get(this.fn);
+      if (this.opposite===site) return;
+      this.opposite=site;
+      this.peer.replaceChildren();
+      if (!site || !this.sites.includes(site)) return;
+      this.peer.append(this.path.step(label+' · '+this.named(site).name,site,label,'align',()=>this.choose(site)));
+    }
+  }
+
   class access_path {
     constructor(finder,open,remember) {
       Object.assign(this,{finder,open,remember});
@@ -506,6 +589,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     render() {
       this.steps=[];
+      this.via=this.onrender?new Map():undefined;
+      this.pending=undefined;
       this.line=undefined;
       this.draw();
       this.onrender?.();
@@ -541,9 +626,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         let change;
         if (sites.length>1) {
           const index=fork++;
-          site=sites.find(call=>location_key(call,'via')===this.picks[index]);
+          const key=this.picks[index];
+          site=key && sites.find(call=>finder.via_key(call)===key);
           if (!site) {
-            this.choices(fn,sites,index);
+            this.pending=new call_choices(this,fn,sites,choice=>this.choose(choice,index));
             return;
           }
           change=button(t('改选','Change')+' · '+sites.length,()=>{
@@ -553,6 +639,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           },'concurrency-route-change');
         }
         const next=data.functions.get(site.targets[0]);
+        this.via?.set(fn,site);
         append(this.step(next.name,site,fn.name+' → '+next.name,'call'),site);
         if (change) line.append(change);
         fn=next;
@@ -560,28 +647,16 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       append(this.endpoint(item),item.row);
     }
 
-    choices(fn,sites,index) {
-      const {panel}=this.finder,{t}=panel;
+    choose(site,index) {
       const depth=this.root.querySelectorAll('.concurrency-route-call').length;
-      const list=el('div','concurrency-route-line',el('small','',t('选择调用点','Choose call site')));
-      this.root.append(list);
-      const page=start=>{
-        const end=Math.min(start+result_page,sites.length);
-        for (const site of sites.slice(start,end)) {
-          const child=panel.data.functions.get(site.targets[0]);
-          list.append(this.step(child.name,site,fn.name+' → '+child.name,'choice',()=>{
-            this.picks=[...this.picks.slice(0,index),location_key(site,'via')];
-            this.render();
-            this.finder.origin.reveal(site,this.root.querySelectorAll('.concurrency-route-call')[depth]);
-            if (!this.preview) this.remember();
-          }));
-        }
-        if (end<sites.length) {
-          const more=button(t('更多调用点','More call sites')+' · '+(sites.length-end),()=>{more.remove();page(end);});
-          list.append(more);
-        }
-      };
-      page(0);
+      const focused=this.root.contains(document.activeElement);
+      this.picks=[...this.picks.slice(0,index),this.finder.via_key(site)];
+      this.render();
+      const selected=this.root.querySelectorAll('.concurrency-route-call')[depth];
+      this.finder.origin.reveal(site,selected);
+      if (focused) (this.pending?.search || this.pending?.list.firstElementChild ||
+        (selected.getClientRects().length?selected:this.root.querySelector('.concurrency-split')))?.focus();
+      if (!this.preview) this.remember();
     }
   }
 
@@ -929,6 +1004,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     reset() {
       this.clear_marks();
+      this.pair.current.path.pending?.align();
       this.joins.show();
       this.filter.show();
       this.active=this.left=this.right=this.shared=undefined;
@@ -1058,6 +1134,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (!this.tabs.childElementCount) return;
       this.clear_marks();
       const {current,other,panel}=this.pair,{t}=panel;
+      current.path.pending?.align(other.path.via,t('沿用对照调用点','Use comparison call'));
+      other.path.pending?.align(current.path.via,t('沿用当前调用点','Use current call'));
       this.note.textContent=t('只比较已确认的静态调用路径，不表示执行顺序。','Confirmed static paths only. Execution order is unknown.');
       const left=current.path.steps,right=other.path.steps;
       const complete=left?.length && right?.length && left.at(-1).row===current.item.row && right.at(-1).row===other.item.row;
@@ -1336,6 +1414,16 @@ globalThis.ZephyrProjectConcurrency=(()=>{
   }
 
   class access_finder {
+    // The same direct call can occur in both shortest-path trees. Reuse its
+    // source key and searchable text only within this model.
+    viaKeys=new WeakMap();
+    viaText=new WeakMap();
+
+    via_key(site) {
+      if (!this.viaKeys.has(site)) this.viaKeys.set(site,location_key(site,'via'));
+      return this.viaKeys.get(site);
+    }
+
     constructor(panel) {
       const {t}=panel;
       this.panel=panel;
