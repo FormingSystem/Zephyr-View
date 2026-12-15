@@ -425,6 +425,14 @@ function activate(context) {
   register_uml_modeling(vscode,register,target,context);
   register('refresh', () => target.refresh(true));
   register('gettingStarted', () => openGuide(context.extensionUri));
+  let manual;
+  register('searchManual', resource => {
+    if (!manual) {
+      manual = require('./manualSearch').createManual(vscode,context,target);
+      context.subscriptions.push(manual);
+    }
+    return manual.open(resource);
+  });
   register('copyExamples', () => copyTutorialExamples(context.extensionUri));
   register('chooseWorkspaceFolder', () => target.chooseFolder());
   register('chooseBuild', () => target.chooseBuild());

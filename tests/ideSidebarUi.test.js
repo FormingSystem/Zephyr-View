@@ -33,6 +33,8 @@ function exercise() {
     deliver(empty);
     check(!loading.checkVisibility(),'discovery stops on the first response');
     check(element('project').hidden && !element('empty').hidden, 'empty workspace');
+    element('empty').querySelector('[data-action="searchManual"]').click();
+    check(messages.at(-1).action==='searchManual','manual available without a workspace');
     button('openFolder').click();
     check(messages.at(-1).action === 'openFolder', 'open workspace action');
     deliver(project);
@@ -55,6 +57,8 @@ function exercise() {
     check(messages.at(-1).action==='goBuild' && messages.at(-1).folder===project.folder, 'open Build for this workspace');
     deliver({...project,busy:true,debugId:'session-33'});
     check(clear.disabled,'clear unavailable during builds');
+    element('project').querySelector('[data-action="searchManual"]').click();
+    check(messages.at(-1).action==='searchManual' && messages.at(-1).folder===project.folder,'manual available during a build');
     check(button('debug').hidden && !button('stopDebug').hidden && !button('stopDebug').disabled,'stop remains available');
     button('stopDebug').click();
     check(messages.at(-1).action==='stopDebug' && messages.at(-1).id==='session-33','stable debug session ID');

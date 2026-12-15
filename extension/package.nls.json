@@ -8,6 +8,7 @@
   "liveSource": "Live C source diagram",
   "openVisualFile": "Open visual design file…",
   "threads": "Open concurrency analysis",
+  "searchManual": "Search Zephyr Manual",
   "gettingStarted": "Getting Started",
   "copyExamples": "Copy Tutorial Examples…",
   "toolDirectories": "Additional executable directories. Project-relative entries move with the workspace and are searched before PATH.",

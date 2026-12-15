@@ -6,7 +6,7 @@ const {isDebugMotion}=require('./threadDebug');
 const view_id = 'zephyrWorkbench.navigation';
 const project_actions = new Set([
   'goBuild', 'goWorkspace', 'goConfiguration', 'goModules',
-  'configure', 'build', 'debug', 'studio', 'uml', 'kconfig', 'devicetree', 'chooseBoard', 'guide', 'chooseBuild', 'refresh'
+  'configure', 'build', 'debug', 'studio', 'uml', 'kconfig', 'devicetree', 'chooseBoard', 'guide', 'searchManual', 'chooseBuild', 'refresh'
 ]);
 const run_actions = new Set(['configure', 'build', 'debug']);
 
@@ -92,6 +92,7 @@ function sidebar_html(webview, vscode, extension_uri) {
         <p>${t('打开应用或 Zephyr 工作区目录即可选择构建目标。', 'Open an application or a Zephyr workspace folder to choose a target.')}</p>
         ${button('openFolder', t('打开文件夹…', 'Open folder…'), 'primary')}
         ${button('guide', t('使用手册', 'User guide'), 'link')}
+        ${button('searchManual', t('查 Zephyr 手册', 'Search Zephyr manual'), 'link')}
       </section>
       <div id="ide-project" hidden>
         ${button('goBuild', t('打开构建页', 'Open Build'), 'link')}
@@ -101,6 +102,7 @@ function sidebar_html(webview, vscode, extension_uri) {
         <section class="target">${target_fields(t)}</section>
         ${tools_section(t)}${target_details(t)}
         ${button('guide', t('使用手册', 'User guide'), 'link guide')}
+        ${button('searchManual', t('查 Zephyr 手册', 'Search Zephyr manual'), 'link guide')}
       </div>
       <div id="ide-error" role="alert" hidden><span id="ide-error-text"></span>
         ${button('retry', t('重新读取', 'Retry'), 'link')}</div>
@@ -112,7 +114,7 @@ function permitted(message, snapshot) {
   if (message.action === 'goBuild') return true;
   if (message.action === 'openFolder') return !snapshot.folder;
   if (message.action === 'selectFolder') return snapshot.folders.some(folder => folder.id === message.id);
-  if (!snapshot.folder) return message.action === 'guide';
+  if (!snapshot.folder) return message.action === 'guide' || message.action === 'searchManual';
   if (message.action === 'clearConfiguration') {
     return !snapshot.busy && Boolean(snapshot.clearScope) && message.id === snapshot.clearScope;
   }

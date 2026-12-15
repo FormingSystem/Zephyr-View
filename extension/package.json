@@ -78,6 +78,7 @@
       {"command": "zephyrWorkbench.liveSource", "title": "%liveSource%", "category": "Zephyr View", "icon": "$(open-preview)"},
       {"command": "zephyrWorkbench.openVisualFile", "title": "%openVisualFile%", "category": "Zephyr View"},
       {"command": "zephyrWorkbench.threads", "title": "%threads%", "category": "Zephyr View"},
+      {"command": "zephyrWorkbench.searchManual", "title": "%searchManual%", "category": "Zephyr View"},
       {"command": "zephyrWorkbench.gettingStarted", "title": "%gettingStarted%", "category": "Zephyr View"},
       {"command": "zephyrWorkbench.copyExamples", "title": "%copyExamples%", "category": "Zephyr View"},
       {"command": "zephyrWorkbench.probeSupport", "title": "%probeSupport%", "category": "Zephyr View"},
@@ -135,6 +136,7 @@
     },
     "menus": {
       "editor/context": [
+        {"command":"zephyrWorkbench.searchManual","when":"!isInDiffEditor && (editorLangId == c || editorLangId == cpp)","group":"navigation@10"},
         {"command":"zephyrWorkbench.trackObject","when":"!isInDiffEditor && (editorLangId == c || editorLangId == cpp)","group":"navigation@9"}
       ],
       "editor/title": [

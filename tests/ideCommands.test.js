@@ -14,6 +14,13 @@ function fixture() {
   return {host, calls, route:create_ide_commands(host), select:id => {folder = id;}};
 }
 
+test('manual stays available before choosing a project',()=>{
+  const {route,select,calls}=fixture();
+  select('');
+  route('searchManual','','');
+  assert.deepEqual(calls,[['execute','zephyrWorkbench.searchManual']]);
+});
+
 test('sidebar actions resolve to existing project operations', () => {
   const {route,host,calls} = fixture();
   for (const [action,id] of [['goBuild'],['goConfiguration'],['selectLaunch','gdb'],['debug','gdb'],['stopDebug','session-33'],['uml']]) {

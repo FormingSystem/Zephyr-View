@@ -23,6 +23,7 @@ function create_ide_commands(host) {
     if (host.folder() !== displayed_folder) return;
     if (action === 'openFolder') return host.execute('vscode.openFolder');
     if (pages.has(action)) return host.open(pages.get(action));
+    if (action === 'searchManual') return host.execute('zephyrWorkbench.searchManual');
     if (action === 'guide') return host.execute('zephyrWorkbench.gettingStarted');
     if (action === 'configure' || action === 'build') return start(action,displayed_folder);
     if (!displayed_folder) return;

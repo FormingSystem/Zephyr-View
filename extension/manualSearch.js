@@ -1,0 +1,160 @@
+'use strict';
+
+const path = require('node:path');
+const {Worker} = require('node:worker_threads');
+const {randomBytes} = require('node:crypto');
+const {isZephyrSource} = require('./checkout');
+
+function selectedTerm(editor, resource) {
+  if (!editor || !['c','cpp'].includes(editor.document.languageId)) return '';
+  const {document,selection} = editor;
+  if (resource && resource.toString() !== document.uri.toString()) return '';
+  if (!selection.isEmpty && selection.isSingleLine) return document.getText(selection).trim().slice(0,120);
+  if (!resource) return '';
+  const range = document.getWordRangeAtPosition(selection.active);
+  return range ? document.getText(range).slice(0,120) : '';
+}
+
+async function sourceRoot(target, folder, trusted) {
+  if (!trusted || folder?.uri.scheme !== 'file') return;
+  const build = await target.buildDir(folder);
+  const snapshot = await target.targetSnapshot(folder,build);
+  const sources = [snapshot.environment?.ZEPHYR_BASE,snapshot.target?.zephyrBase,snapshot.checkout];
+  for (const base of new Set(sources.filter(Boolean))) {
+    const root = path.resolve(folder.uri.fsPath,base);
+    if (await isZephyrSource(root)) return root;
+  }
+}
+
+function markup(api,media,webview,chinese) {
+  const asset = name => webview.asWebviewUri(api.Uri.joinPath(media,name));
+  const nonce = randomBytes(16).toString('hex');
+  return '<!doctype html><html lang="'+(chinese?'zh-CN':'en')+'"><head><meta charset="utf-8">'+
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src '+webview.cspSource+
+    '; script-src \'nonce-'+nonce+'\'"><link rel="stylesheet" href="'+asset('manualSearch.css')+'"></head>'+
+    '<body><main></main><script nonce="'+nonce+'" src="'+asset('manualSearch.js')+'"></script></body></html>';
+}
+
+function createManual(api,context,target) {
+  const chinese = /^zh\b/i.test(api.env.language);
+  const t = (zh,en) => chinese ? zh : en;
+  let panel, worker, ready, session = 0, root, items = new Map(), revision = 0;
+  let pendingRefresh;
+  let request = {query:'',kind:'all',page:0,sequence:0};
+  const post = message => panel?.webview.postMessage(message);
+  function stop() {
+    session++;
+    items.clear();
+    worker?.terminate();
+    worker = undefined;
+    root = undefined;
+  }
+  function fail(error) {
+    stop();
+    post({type:'error',message:error.message});
+  }
+  function refresh(force = false) {
+    pendingRefresh = updateIndex(force);
+    return pendingRefresh;
+  }
+  async function updateIndex(force) {
+    if (!ready) return;
+    const folder = target.folder(), current = ++revision;
+    const base = await sourceRoot(target,folder,api.workspace.isTrusted).catch(()=>undefined);
+    if (!ready || current !== revision) return;
+    if (!force && worker && base === root) return;
+    stop();
+    root = base;
+    request.page = 0;
+    post({type:'index',root,session});
+    const active = worker = new Worker(path.join(__dirname,'manualIndex.js'),{
+      workerData:{task:'zephyr-view:manual',root,extension:context.extensionUri.fsPath,chinese,request},execArgv:[]
+    });
+    active.on('message', data => {
+      if (worker !== active) return;
+      if (data.error) return fail(new Error(data.error));
+      if (data.sequence !== request.sequence) return;
+      items = new Map(data.items.map(item=>[item.id,item]));
+      post({...data,...request,type:'results',session});
+    });
+    active.on('error', error => {if (worker === active) fail(error);});
+    active.on('exit', () => {
+      if (worker === active) fail(new Error(t('索引已停止，请重试。','Index stopped. Try again.')));
+    });
+  }
+
+  async function receive(message) {
+    if (message?.type === 'ready') {
+      ready = true;
+      post({type:'query',query:request.query,kind:request.kind,page:request.page});
+      return refresh(true);
+    }
+    if (!ready || !message) return;
+    if (message.type === 'reload') return refresh(true);
+    if (message.type === 'search' && typeof message.query === 'string' &&
+        ['all','api','doc','guide'].includes(message.kind)) {
+      request = {query:message.query.slice(0,120), kind:message.kind, page:Number.isSafeInteger(message.page) ? message.page : 0,
+        sequence:request.sequence+1};
+      items.clear();
+      worker?.postMessage(request);
+      return;
+    }
+    if (message.type !== 'open') return;
+    // A workspace switch can still be resolving the new source tree.
+    const pending = pendingRefresh;
+    await pending;
+    if (pending !== pendingRefresh || message.session !== session || message.sequence !== request.sequence) return;
+    const row = items.get(message.id);
+    if (!row || (row.kind !== 'guide' && (!root || !api.workspace.isTrusted))) return;
+    const base = row.kind === 'guide' ? context.extensionUri : api.Uri.file(root);
+    const uri = api.Uri.joinPath(base,...row.file.split('/'));
+    const pos = new api.Position(row.line-1,0);
+    await api.window.showTextDocument(uri,{selection:new api.Range(pos,pos),viewColumn:api.ViewColumn.Beside,preview:true});
+  }
+
+  function open(resource) {
+    const query = selectedTerm(api.window.activeTextEditor,resource);
+    if (query) request = {query,kind:'all',page:0,sequence:request.sequence+1};
+    else if (!panel) request = {query:'',kind:'all',page:0,sequence:0};
+    if (panel) {
+      panel.reveal();
+      if (ready) {
+        post({type:'query',query:request.query,kind:request.kind,page:request.page});
+        if (query) worker?.postMessage(request);
+        return refresh().catch(fail);
+      }
+      return;
+    }
+    const media = api.Uri.joinPath(context.extensionUri,'media');
+    panel = api.window.createWebviewPanel('zephyrWorkbench.manual',t('Zephyr 手册','Zephyr manual'),
+      api.ViewColumn.Active,{enableScripts:true,localResourceRoots:[media],retainContextWhenHidden:true});
+    const update = () => refresh().catch(fail);
+    const listeners = [
+      panel.webview.onDidReceiveMessage(message=>receive(message).catch(error=>{
+        if (message?.type === 'open') return api.window.showWarningMessage(error.message);
+        fail(error);
+      })),
+      target.onDidChangeTreeData(update),
+      api.workspace.onDidChangeWorkspaceFolders(update),
+      api.workspace.onDidSaveTextDocument(document=>{
+        if (root && document.uri.scheme === 'file' &&
+            /^(doc|include\/zephyr)\/.*\.(rst|md|h)$/.test(path.relative(root,document.uri.fsPath).split(path.sep).join('/'))) {
+          void refresh(true).catch(fail);
+        }
+      })
+    ];
+    if (api.workspace.onDidGrantWorkspaceTrust) listeners.push(api.workspace.onDidGrantWorkspaceTrust(update));
+    panel.onDidDispose(()=>{
+      for (const listener of listeners) listener.dispose();
+      ready = false;
+      revision++;
+      panel = undefined;
+      stop();
+    });
+    panel.webview.html = markup(api,media,panel.webview,chinese);
+  }
+
+  return {open,dispose:()=>panel?.dispose()};
+}
+
+module.exports = {createManual,selectedTerm,sourceRoot,markup};

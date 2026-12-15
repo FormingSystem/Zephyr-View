@@ -1,0 +1,222 @@
+'use strict';
+
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const {pathToFileURL} = require('node:url');
+const {execFile} = require('node:child_process');
+const {promisify} = require('node:util');
+const {ManualIndex} = require('../extension/manualIndex');
+const {createManual,selectedTerm,markup} = require('../extension/manualSearch');
+
+test('guide search keeps code fences, native line numbers and stable API ranking', () => {
+  const index = new ManualIndex();
+  index.add('guide','guide.md','# Welcome\n## Reading\n~~~c\n# not a heading\nk_mutex_lock();\n~~~\n## Another chapter\n');
+  index.add('doc','doc/locks.rst','Locking\n=======\n\nTry :c:func:\u0060k_mutex_lock\u0060 here.\n');
+  index.add('api','include/zephyr/kernel.h',[
+    '/** @brief Take a mutex. */','__syscall int k_mutex_lock(struct k_mutex *m,','                           k_timeout_t timeout);',
+    '/** @brief Define a mutex. */','#define K_MUTEX_DEFINE(name) {}',
+    '/** @brief no declaration. */','k_mutex_lock(&m, 0);'].join('\r\n'));
+  const result = index.search({query:'K_MUTEX_LOCK()'});
+  assert.deepEqual(result.counts,{all:3,api:1,guide:1,doc:1});
+  assert.equal(result.items[0].title,'k_mutex_lock');
+  assert.equal(result.items[0].line,2);
+  const doc = result.items.find(row=>row.kind==='doc');
+  assert.equal(doc.title,'Locking');
+  assert.equal(doc.line,4);
+  assert.equal(doc.snippet,'Locking Try k_mutex_lock here.');
+  const guide = result.items.find(row=>row.kind==='guide');
+  assert.equal(guide.title,'Reading');
+  assert.equal(guide.line,5);
+  assert.equal(index.search({kind:'api',query:'互斥锁'}).items[1].line,5);
+  assert.equal(index.search({query:'K_MUTEX_DEFINE'}).items[0].title,'K_MUTEX_DEFINE');
+});
+
+test('full phrases locate the matching line and Chinese terms prefer the relevant chapter',()=>{
+  const index=new ManualIndex();
+  index.add('guide','guide.md','# Activity\nActivity diagrams\n\nShow Activity nodes here.');
+  index.add('doc','doc/tracing.rst','Mutex\n=====\nTrace');
+  index.add('doc','doc/kernel/mutexes.rst','.. _mutexes_v2:\n\nMutexes\n#######\nA mutex');
+  const hit=index.search({query:'activity nodes'}).items[0];
+  assert.equal(hit.line,4);
+  assert.equal(hit.match,'activity nodes');
+  const chapter=index.search({query:'互斥锁'}).items[0];
+  assert.equal(chapter.title,'Mutexes');
+  assert.equal(chapter.line,3);
+  assert.equal(chapter.match,'mutex');
+  assert.equal(index.search().counts.all,3);
+});
+
+test('cached pages share one ranking and adding a new document invalidates it', () => {
+  const index = new ManualIndex();
+  for (let i=0;i<26;i++) index.add('doc','doc/'+i+'.rst','Thread '+i+'\n==========\nNotes');
+  const cached = index.rank('thread');
+  const second = index.search({kind:'doc',query:'thread',page:1});
+  assert.equal(second.items.length,6);
+  assert.equal(second.start,20);
+  assert.equal(index.rank('thread'),cached);
+  index.add('doc','doc/next.rst','Thread\n======');
+  assert.notEqual(index.rank('thread'),cached);
+  for (let n=0;n<60;n++) index.search({query:'Thread '+n});
+  assert.ok(index.cache.size<=24);
+});
+
+test('context search only uses the active C/C++ selection or clicked identifier',()=>{
+  const editor = {document:{uri:'file:///main.cpp',languageId:'cpp',getText:()=> '  k_sem_take ',
+    getWordRangeAtPosition:()=>({})},selection:{isEmpty:true}};
+  assert.equal(selectedTerm(editor),'');
+  assert.equal(selectedTerm(editor,'file:///other.cpp'),'');
+  editor.document.getText=()=> 'k_sem_take';
+  assert.equal(selectedTerm(editor,'file:///main.cpp'),'k_sem_take');
+  editor.selection={isEmpty:false,isSingleLine:true};
+  assert.equal(selectedTerm(editor),'k_sem_take');
+  editor.document.languageId='plaintext';
+  assert.equal(selectedTerm(editor),'');
+});
+
+test('the manual worker follows the active checkout and refuses stale result IDs', {timeout:12000}, async t=>{
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'zv-manual-'));
+  const source = path.join(root,'source');
+  async function write(file,value) {
+    const full=path.join(source,file);
+    await fs.mkdir(path.dirname(full),{recursive:true});
+    await fs.writeFile(full,value);
+  }
+  await write('VERSION','VERSION_MAJOR = 4');
+  await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
+  await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\n');
+  await write('doc/releases/old.rst','k_mutex_lock');
+  await write('include/zephyr/kernel.h','/** @brief Take the mutex */\nint k_mutex_lock(void);');
+  const opened=[], queue=[], listeners={};
+  const event=key=>cb=>{listeners[key]=cb;return {dispose(){delete listeners[key];}};};
+  const panel={
+    webview:{asWebviewUri:String,cspSource:'file:',onDidReceiveMessage:event('receive'),postMessage:data=>queue.push(data)},
+    onDidDispose:event('disposed'),dispose(){listeners.disposed();},reveal(){}
+  };
+  const api={
+    workspace:{isTrusted:true,onDidChangeWorkspaceFolders:event('workspace'),onDidSaveTextDocument:event('save')},
+    Uri:{file:String,joinPath:(base,...parts)=>path.join(base.fsPath || base,...parts)},ViewColumn:{Beside:2,Active:1},env:{language:'en'},
+    window:{createWebviewPanel:()=>panel,showTextDocument:(file,options)=>opened.push({file,options})},
+    Range:class {constructor(start){this.start=start;}},Position:class {constructor(line){this.line=line;}}
+  };
+  const target={folder:()=>({uri:{scheme:'file',fsPath:root}}),onDidChangeTreeData:event('change'),
+    buildDir:async()=>root,targetSnapshot:async()=>({target:{zephyrBase:source}})};
+  const manual=createManual(api,{extensionUri:{fsPath:path.resolve(__dirname,'../extension')}},target);
+  t.after(async()=>{
+    manual.dispose();
+    await fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80});
+  });
+  async function results() {
+    for (let i=0;i<200;i++) {
+      const error=queue.find(row=>row.type==='error');
+      if (error) throw Error(error.message);
+      const data=queue.find(row=>row.type==='results' && !row.loading);
+      if (data) {queue.length=0;return data;}
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    throw Error('Worker did not return results');
+  }
+  manual.open();
+  assert.equal(queue.length,0,'no indexing before the view is ready');
+  await listeners.receive({type:'ready'});
+  await listeners.receive({type:'search',kind:'all',query:'k_mutex_lock',page:0});
+  const initial=await results();
+  assert.equal(initial.counts.doc,1,'archived release notes not mixed into current docs');
+  assert.equal(initial.items[0].kind,'api');
+  const open={type:'open',session:initial.session,id:initial.items[0].id,sequence:initial.sequence,file:'other.h'};
+  await listeners.receive(open);
+  assert.equal(opened[0].file,path.join(source,'include/zephyr/kernel.h'));
+  assert.equal(opened[0].options.selection.start.line,1);
+  await write('include/zephyr/kernel.h','/** @brief New declaration */\nint k_mutex_unlock(void);');
+  listeners.save({uri:{scheme:'file',fsPath:opened[0].file}});
+  const saved=await results();
+  assert.equal(saved.counts.api,0);
+  await listeners.receive(open);
+  assert.equal(opened.length,1);
+  const other = path.join(root,'other');
+  await fs.cp(source,other,{recursive:true});
+  let finish;
+  target.targetSnapshot=()=>new Promise(resolve=>{finish=resolve;});
+  const switching=listeners.change();
+  const lateOpen=listeners.receive({type:'open',session:saved.session,sequence:saved.sequence,id:saved.items.find(item=>item.kind==='doc').id});
+  await Promise.resolve();
+  finish({target:{zephyrBase:other}});
+  await Promise.all([switching,lateOpen]);
+  const switched=await results();
+  assert.notEqual(switched.session,saved.session);
+  assert.equal(opened.length,1,'do not jump to the old checkout while resolving the new target');
+  await listeners.receive({type:'open',session:switched.session,sequence:switched.sequence,id:switched.items.find(item=>item.kind==='doc').id});
+  assert.equal(opened.at(-1).file,path.join(other,'doc/kernel/locks.rst'));
+  api.workspace.isTrusted=false;
+  await listeners.change();
+  const local=await results();
+  assert.equal(local.counts.doc,0);
+  await listeners.receive({type:'search',kind:'guide',query:'UML',page:0});
+  const guide=await results();
+  assert.ok(guide.counts.guide>0);
+  assert.equal(guide.counts.api,0);
+  manual.dispose();
+  assert.equal(listeners.change,undefined);
+});
+
+function exercise() {
+  const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+  const send=data=>dispatchEvent(new MessageEvent('message',{data}));
+  try {
+    check(messages[0]?.type==='ready','ready');
+    send({type:'query',query:'k_mutex_lock',kind:'all',page:0});
+    send({type:'index',root:'/zephyr',session:4});
+    const item={id:1,title:'k_mutex_lock',kind:'api',file:'include/zephyr/kernel.h',line:30,
+      snippet:'<img src="x"> k_mutex_lock',preview:'int k_mutex_lock(void);'};
+    const data={type:'results',sequence:1,query:'k_mutex_lock',kind:'all',session:4,page:0,items:[item],
+      counts:{all:1,api:1,guide:0,doc:0},files:7,loading:false,start:0};
+    send(data);
+    document.querySelector('summary').click();
+    check(document.querySelector('details').open && !document.querySelector('img'),'safe inline preview');
+    send({...data,session:3,items:[]});
+    document.querySelector('.hit button').click();
+    check(messages.at(-1).type==='open' && messages.at(-1).id===1,'open by result ID');
+    document.querySelectorAll('nav button')[2].click();
+    check(messages.at(-1).type==='search' && messages.at(-1).kind==='api','change scope');
+    send(data);
+    check(!document.querySelector('details'),'ignore response for old scope');
+    send({...data,kind:'api'});
+    document.querySelector('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+    check(messages.at(-1).type==='open','Enter opens top result');
+    const input=document.querySelector('input');
+    input.value='second';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+    check(messages.at(-1).type==='search' && messages.at(-1).query==='second','flush pending input');
+    send({...data,query:'second',sequence:2,kind:'api',loading:true});
+    check(messages.at(-1).type==='search','wait for a stable first match');
+    send({...data,query:'second',sequence:2,kind:'api',items:[{...item,id:2}]});
+    check(messages.at(-1).type==='open' && messages.at(-1).id===2,'queued Enter opens correct hit');
+    send({...data,query:'second',sequence:2,kind:'api'});
+    check(messages.filter(m=>m.type==='open').length===3,'do not open twice');
+    check(document.documentElement.scrollWidth<=innerWidth,'no horizontal overflow');
+    document.documentElement.dataset.result='pass';
+  } catch(error) {document.documentElement.dataset.result=error.message;}
+}
+
+const chrome=process.env.ZEPHYR_TEST_CHROME;
+test('handbook uses a native panel with a compact search, safe previews and keyboard navigation',
+  {skip:!chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable'},async t=>{
+    const dir=await fs.mkdtemp(path.join(os.tmpdir(),'zv-handbook-'));
+    t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+    const page=path.join(dir,'index.html');
+    const html=markup({Uri:{joinPath:path.join}},path.resolve(__dirname,'../extension/media'),
+      {cspSource:'file:',asWebviewUri:file=>pathToFileURL(file).href},true);
+    const nonce=html.match(/script nonce="([^"]+)"/)[1];
+    const before='<script nonce="'+nonce+'">const messages=[];const acquireVsCodeApi=()=>({postMessage:m=>messages.push(m)});</script>';
+    const after='<script nonce="'+nonce+'">('+exercise.toString()+')();</script>';
+    await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));
+    for (const width of [360,860]) {
+      const {stdout}=await promisify(execFile)(chrome,['--headless','--disable-gpu','--no-first-run',
+        '--user-data-dir='+path.join(dir,'profile'),'--window-size='+width+',700','--dump-dom',pathToFileURL(page).href],
+      {windowsHide:true,timeout:15000});
+      assert.equal(stdout.match(/data-result="([^"]+)"/)?.[1],'pass');
+    }
+  });
