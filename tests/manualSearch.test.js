@@ -480,6 +480,58 @@ test('browse one indexed file in source order, with local filtering and no globa
   assert.equal(index.search({query:'互斥锁'}),global,'a retained page needs no new ranking');
 });
 
+test('local pages share filtered row IDs until a save changes the header or shifts its rows',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-local-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const index=new ManualIndex();
+  const within='kernel.h';
+  index.add('doc','intro.md','# Start');
+  const functions=Array.from({length:54},(_,i)=>'/** Mutex */ int lock_'+i+'(void);');
+  const header=['/** @defgroup sync Sync @{ */',...functions,'/** @} */','/** Mutex */ int outside(void);'].join('\n');
+  index.add('api',within,header);
+  const query={within,kind:'api',query:'互斥锁',group:'sync'};
+  let scans=0;
+  const inFile=index.inFile.bind(index);
+  index.inFile=(...args)=>{scans++;return inFile(...args);};
+  const first=index.search(query).items[0];
+  assert.equal(index.search({...query,page:1}).items[0].title,'lock_20');
+  assert.equal(index.search({...query,page:2}).items.at(-1).title,'lock_53');
+  assert.equal(scans,1);
+  assert.equal(index.search({...query,group:undefined,page:2}).items.at(-1).title,'outside');
+  assert.equal(scans,2);
+  await fs.writeFile(path.join(root,'intro.md'),'# Before\n# Start');
+  assert.ok(await index.updateFile(root,'intro.md'));
+  assert.equal(index.search(query).items[0].id,first.id+1);
+  await fs.writeFile(path.join(root,within),header.replace('Mutex','Other'));
+  assert.ok(await index.updateFile(root,within));
+  assert.equal(index.search(query).items[0].title,'lock_1');
+  for (let i=0;i<16;i++) index.search({...query,query:'lock_'+i});
+  assert.ok(index.fileHits.size<=8);
+});
+
+test('revisiting examples reuses only the matching excerpt and invalidates it on edit',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-context-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const index=new ManualIndex();
+  const body='# Mutex\nFirst version\n~~~c\n'+Array.from({length:10},(_,i)=>'lock('+i+');').join('\n')+'\n~~~';
+  index.add('doc','sample.md',body);
+  const search=query=>index.search({kind:'example',query}).items[0];
+  const example=search('lock');
+  const first=index.occurrence(example,0,true);
+  const second=index.occurrence(example,1,true);
+  assert.equal(second.line,first.line+1);
+  assert.equal(index.occurrence(example,0,true),first);
+  assert.equal(index.occurrence(search('ock'),0,true).point.column,1);
+  assert.equal(index.occurrence(example,0).inSection,undefined);
+  for(let i=2;i<10;i++) index.occurrence(example,i,true);
+  assert.ok(index.contexts.size<=8);
+  assert.notEqual(index.occurrence(example,1,true),second);
+  await fs.writeFile(path.join(root,'sample.md'),body.replace('First','Later'));
+  assert.ok(await index.updateFile(root,'sample.md'));
+  assert.equal(index.contexts.size,0);
+  assert.match(index.occurrence(search('lock'),1,true).preview,/Later version/);
+});
+
 test('cached pages share one ranking and adding a new document invalidates it', () => {
   const index = new ManualIndex();
   for (let i=0;i<26;i++) index.add('doc','doc/'+i+'.rst','Thread '+i+'\n==========\nNotes');

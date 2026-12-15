@@ -366,11 +366,28 @@ function sourcePoint(starts,offset) {
   return {line:low,column:offset-starts[low]};
 }
 
+// Keep recent reading data separate from the rendered result pages. Paging a
+// filtered header only needs ordered row IDs, not another pass over its text.
+function reuseReading(cache,key,create) {
+  if (cache.has(key)) {
+    const value=cache.get(key);
+    cache.delete(key);
+    cache.set(key,value);
+    return value;
+  }
+  const value=create();
+  if (cache.size>=8) cache.delete(cache.keys().next().value);
+  cache.set(key,value);
+  return value;
+}
+
 class ManualIndex {
   constructor() {
     this.rows = [];
     this.cache = new Map();
     this.pages = new Map();
+    this.fileHits = new Map();
+    this.contexts = new Map();
     this.blocks = new WeakMap();
     this.signatureHits=new WeakMap();
     this.annotationHits=new WeakMap();
@@ -435,16 +452,22 @@ class ManualIndex {
     else this.duplicates.set(name,count-1);
   }
 
+  clearResults() {
+    this.cache.clear();
+    this.pages.clear();
+    this.fileHits.clear();
+    this.contexts.clear();
+    this.annotationHits.delete(this.contents);
+    this.lastExamples=this.active=undefined;
+  }
+
   add(kind, file, text) {
     this.filter=this.preparing=this.pendingMove=undefined;
     const start = this.rows.length;
     const bytes = kind === 'guide' ? 0 : Buffer.byteLength(text);
     this.files++;
     this.bytes += bytes;
-    this.cache.clear();
-    this.pages.clear();
-    this.annotationHits.delete(this.contents);
-    this.lastExamples=this.active=undefined;
+    this.clearResults();
     const emit = ({title, line, body, depth, markdown, errors, types, isr, dependencies, links}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
       if (kind === 'api') this.addSymbol(title,links);
@@ -482,10 +505,7 @@ class ManualIndex {
     const update = new ManualIndex();
     update.add(source.kind,file,await fs.readFile(resolved,'utf8'));
     if (update.partial || this.rows.length-source.count+update.rows.length > rowLimit) return false;
-    this.cache.clear();
-    this.pages.clear();
-    this.annotationHits.delete(this.contents);
-    this.lastExamples=this.active=undefined;
+    this.clearResults();
     this.preparing=this.pendingMove=undefined;
     if (source.kind === 'api') {
       for (let i=0;i<source.count;i++) this.removeSymbol(this.rows[source.start+i]);
@@ -660,7 +680,8 @@ class ManualIndex {
       return cached.partial===this.partial ? cached : {...cached,partial:this.partial};
     }
     const hits = within === undefined ? this.rank(term)
-      : this.inFile(within,this.sources.get(within)?.kind==='guide' ? terms : translated,group);
+      : reuseReading(this.fileHits,JSON.stringify([within,group,term]),()=>
+          this.inFile(within,this.sources.get(within)?.kind==='guide' ? terms : translated,group));
     const setting=settingPattern(term);
     const exactExample=examples && /^\w+$/.test(term) && (!!setting || hits.api.some(id=>this.rows[id].name===term));
     const code=within===undefined && /^-?e[a-z][a-z0-9_]+$/.test(terms[0] || '')
@@ -769,9 +790,14 @@ class ManualIndex {
     // The same API may appear in the explanation and in multiple examples.
     // Translate the selected offset directly without searching for its text.
     const {block,section}=row;
-    const location={line:block.first+(position?.line || 0),column:position?.column ?? 0};
-    const context=this.preview(section,item.match,block.from+offset,point,location,block);
-    return {...context,id:item.id,inSection:true};
+    // This is the rendered excerpt only. Build comparisons and webview
+    // resource URIs are resolved separately against the live target.
+    const key=JSON.stringify([item.id,item.match,point?.exact,at]);
+    return reuseReading(this.contexts,key,()=>{
+      const location={line:block.first+(position?.line || 0),column:position?.column ?? 0};
+      const context=this.preview(section,item.match,block.from+offset,point,location,block);
+      return {...context,id:item.id,inSection:true};
+    });
   }
 
   preview(id,match,found,point,position,focus) {
