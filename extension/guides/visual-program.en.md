@@ -69,11 +69,16 @@ In **Project panorama → Control flow and relationships**, the flowchart opens 
 
 Opening either list closes the other. Select the same button again to close the list. In long lists of callers, callees or entry points, filter by function name, file path or line and column.
 
-To find which entry points can call the current function synchronously, open **Callers** and choose **Trace to entry**. Only then does Studio search for known bindings such as `main`, thread entry functions, interrupt handlers and work handlers. The distance beside each entry is the fewest calls needed to reach the target. For example, `main → commit_config → save_config` has a distance of 2.
+To find which entry points can call the current function synchronously, open **Callers** and choose **Trace to entry**. Only then does Studio search for known bindings such as `main`, thread entry functions, interrupt handlers and work handlers. The distance beside each entry is the fewest calls needed to reach the target.
 
-Select an entry and Studio fills in each unambiguous part of the path. Where shortest paths tie, choose the next function and the exact call site. Use the column number to distinguish an initial call from a retry on the same line. Choose **Previous choice** to revisit a fork, **Direct callers** to return to the regular list, or press `Esc` to cancel. Once the path reaches the target, the list closes. The flowchart and editor stay in place. Choose **Up one level** to visit the call you selected.
+Suppose `main` can call `save_config` directly or through `commit_config`. Choose which path to follow on the row for `main`.
 
-Tracing uses the current index and build information from functions already analyzed. It does not verify every build condition in the project. Studio excludes calls known to be compiled out and flags paths with uncertain conditions. If the search stops at a limit, the list may be incomplete. Synchronous paths exclude asynchronous wakeups. A function with no known callers still needs an entry binding to appear here.
+- Select the entry name `main` to follow the shortest path, `main → save_config`. If several paths tie for shortest, choose the call site.
+- Choose **Compare paths** beside the entry to explore `main → commit_config → save_config`. The direct call is marked “Direct”. The route through `commit_config` shows “Min. 2 calls”, including this call. Each fork lists only calls that can reach the target. Each call site gets its own row with a line and column and any known condition. After choosing `commit_config`, use the line and column to distinguish the initial call from a retry.
+
+Studio fills in unambiguous steps and pauses at the next fork. If only one path is available for comparison, check the preview and choose **Use path**. Select **Change entry** to pick another starting point, **Previous choice** to revisit a fork, or **Direct callers** to return to the regular list. Press `Esc` to cancel. Applying a path leaves the flowchart and editor in place. Choose **Up one level** to visit the selected call site.
+
+Tracing uses the current index and build information from functions already analyzed. It does not verify every build condition in the project. Studio excludes calls known to be compiled out and flags paths with uncertain conditions. To avoid recursion, path comparison skips functions already on the path. If the search stops at a limit, the list may be incomplete. Synchronous paths exclude asynchronous wakeups. A function with no known callers still needs an entry binding to appear here.
 
 On refresh, Studio restores the path only if the files, functions and every call site match uniquely in the same application. Otherwise it infers the path again.
 
