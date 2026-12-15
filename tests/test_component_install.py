@@ -46,7 +46,9 @@ class ComponentInstallTests(unittest.TestCase):
         ]:
             with self.subTest(host=host), patch.object(sys, "platform", system), patch.object(platform, "machine", return_value=machine):
                 self.assertEqual(sdk.host_id(), host)
-                self.assertEqual(sdk.check_host(f"zephyr-sdk-1.0.1_{host}_gnu.tar.xz"), "1.0.1")
+                for family in ("gnu", "llvm"):
+                    self.assertEqual(sdk.check_host(f"zephyr-sdk-1.0.1_{host}_{family}.tar.xz"), "1.0.1")
+                self.assertEqual(sdk.check_host(f"zephyr-sdk-0.17.4_{host}.tar.xz"), "0.17.4")
                 with self.assertRaisesRegex(ValueError, "Expected a full Zephyr SDK bundle"):
                     sdk.check_host("zephyr-sdk-1.0.1_windows-aarch64_gnu.7z")
 
@@ -57,6 +59,11 @@ class ComponentInstallTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("cmake"), "CMake is required for bundle integration")
     def test_offline_sdk_validates_hash_and_host_and_reserves_destination(self):
+        for family in ("gnu", "llvm"):
+            with self.subTest(family=family):
+                self.check_offline_bundle(family)
+
+    def check_offline_bundle(self, family):
         with tempfile.TemporaryDirectory() as temp:
             parent = Path(temp)
             source = parent / "zephyr-sdk-1.0.1"
@@ -66,7 +73,7 @@ class ComponentInstallTests(unittest.TestCase):
             (source / "setup.sh").write_text('printf "%s" "$*" > setup-arguments.txt\n')
             system = {"win32": "windows", "linux": "linux", "darwin": "macos"}[sys.platform]
             machine = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
-            base = f"zephyr-sdk-1.0.1_{system}-{machine}_gnu"
+            base = f"zephyr-sdk-1.0.1_{system}-{machine}_{family}"
             if system == "windows":
                 bundle = parent / (base + ".7z")
                 subprocess.run(["cmake", "-E", "tar", "cf", bundle, "--format=7zip", source.name], cwd=parent, check=True)

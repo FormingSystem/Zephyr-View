@@ -32,6 +32,21 @@ async function releaseAssets(selected,python) {
   return {host:stdout.trim(),names:(await response.json()).assets.map(asset=>asset.name)};
 }
 
+function preferredFamily(s) {
+  const variant=s.compilerChoices?.variant || s.environment.ZEPHYR_TOOLCHAIN_VARIANT;
+  return variant==='zephyr/llvm' || variant==='llvm' ? 'llvm' : 'gnu';
+}
+
+function bundleChoices(names,preferred) {
+  const family=name=>name.includes('_llvm.')?'llvm':name.includes('_gnu.')?'gnu':undefined;
+  const rank=name=>family(name)===preferred ? 0 : 1;
+  return names.sort((a,b)=>rank(a)-rank(b)).map(name=>{
+    const kind=family(name);
+    const label=kind==='llvm'?'LLVM · Clang':kind==='gnu'?'GNU · GCC':'Zephyr SDK';
+    return [name,label+' · '+name];
+  });
+}
+
 async function onlineBundle(s) {
   const selected=await version(s);
   if(!selected)return;
@@ -39,7 +54,7 @@ async function onlineBundle(s) {
   const names=fullSdkBundles(release.names,selected,release.host);
   if(!names.length)throw Error(t('此版本没有匹配的完整 SDK 包，请选择兼容的发布版本或使用本机已有工具链。',
     'This release has no matching full SDK bundle. Choose a compatible release or use an existing toolchain.')+' · '+release.host);
-  const filename=names.length===1?names[0]:await select(t('选择官方工具链包','Choose an official toolchain bundle'),names.map(name=>[name,name]));
+  const filename=names.length===1?names[0]:await select(t('选择官方工具链包','Choose an official toolchain bundle'),bundleChoices(names,preferredFamily(s)));
   if(!filename)return;
   const keep=await select(t('下载缓存','Download cache'),[
     ['temporary',t('安装后清理下载包','Remove downloaded archive after installation')],
@@ -50,28 +65,58 @@ async function onlineBundle(s) {
   return {args:['--release',filename,...(cache?['--cache',cache]:[])],label:[filename,cache].filter(Boolean).join('\n'),version:selected};
 }
 
+function westOptions(help,version) {
+  const flags=new Set(help.match(/--[a-z0-9-]+/g));
+  if(!flags.has('--install-dir') || !flags.has('--version'))return;
+  // SDK 1.0.0 changed GNU asset names and introduced the single LLVM component.
+  const modern=Number.parseInt(version,10)>=1 && !version.startsWith('1.0.0-');
+  const gnu=flags.has('--gnu-toolchains')?'--gnu-toolchains':
+    !modern && flags.has('--toolchains')?'--toolchains':undefined;
+  const llvm=modern && flags.has('--llvm') && flags.has('--no-gnu-toolchains');
+  if(gnu || llvm)return {gnu,llvm,prefix:modern?'toolchain_gnu_':'toolchain_'};
+}
+
+function componentChoices(options,release,s) {
+  const archives=release.names.map(name=>/^([\w-]+)\.(?:7z|zip|tar\.(?:xz|gz|zst))$/.exec(name)?.[1]).filter(Boolean);
+  const preferred=preferredFamily(s);
+  const choices=[];
+  if(options.llvm && archives.includes('toolchain_llvm_'+release.host)){
+    choices.push({family:'llvm',label:'LLVM · Clang',picked:preferred==='llvm',
+      description:t('多目标工具链','Multi-target toolchain')});
+  }
+  if(options.gnu){
+    const prefix=options.prefix+release.host+'_';
+    const targets=archives.filter(name=>name.startsWith(prefix)).map(name=>name.slice(prefix.length))
+      .filter(target=>/^[a-z0-9][a-z0-9_-]*$/.test(target));
+    for(const target of [...new Set(targets)].sort()){
+      const picked=preferred==='gnu' && target===s.compilerChoices?.triplet;
+      choices.push({family:'gnu',label:'GNU · '+target,target,picked,description:picked?s.setup.board:undefined});
+    }
+  }
+  return choices;
+}
+
 async function westSdkPlan(context,s) {
   const selected=await version(s);
   if(!selected)return;
   const cwd=s.manifest.root.fsPath,env=taskEnvironment(context,s);
   const query=args=>execute(s.tools.west,['sdk',...args],{cwd,env,timeout:20000,windowsHide:true});
   const {stdout:help}=await query(['install','--help']);
-  const option=help.includes('--gnu-toolchains')?'--gnu-toolchains':'--toolchains';
-  if(!['--install-dir','--version',option].every(value=>help.includes(value)))throw Error(t('当前 west sdk 缺少按目标安装的选项，请选择完整发布包','This checkout lacks targeted SDK installation options. Choose a full bundle.'));
+  const options=westOptions(help,selected);
+  if(!options)throw Error(t('当前 west sdk 无法按组件安装此版本，请选择完整发布包','This checkout does not support component installation for this SDK. Choose a full bundle.'));
   const sdkPython=path.join(path.dirname(s.tools.west),process.platform==='win32'?'python.exe':'python');
   const interpreter=await exists(sdkPython)?sdkPython:s.tools.python;
   if(!interpreter)throw Error(t('请选择用于 west SDK 工具的 Python','Select the Python interpreter for the west SDK tools'));
   const release=await releaseAssets(selected,interpreter);
-  const prefixes=['toolchain_gnu_','toolchain_'].map(label=>label+release.host+'_');
-  const triplets=release.names.flatMap(name=>{
-    const prefix=prefixes.find(value=>name.startsWith(value));
-    return prefix?[name.slice(prefix.length).split('.')[0]]:[];
-  }).filter(name=>/^[a-z0-9][a-z0-9_-]*$/.test(name)).sort();
-  if(!triplets.length)throw Error(t('未发现适用宿主机的 GNU 工具链','This release has no GNU toolchains for the current host'));
-  const preferred=s.compilerChoices?.triplet,selectedTarget=s.setup.board||'';
-  const choices=triplets.map(label=>({label,picked:label===preferred,description:label===preferred?selectedTarget:undefined}));
-  const targets=await vscode.window.showQuickPick(choices,{canPickMany:true,title:t('选择目标 GNU 工具链','Choose target GNU toolchains')+' · '+selectedTarget});
+  const choices=componentChoices(options,release,s);
+  if(!choices.length)throw Error(t('无匹配当前宿主机和 west 版本的 SDK 组件，请选择完整发布包','No SDK component matches this host and west version. Choose a full bundle.')+' · '+release.host);
+  const targets=await vscode.window.showQuickPick(choices,{canPickMany:true,
+    title:[t('选择 SDK 工具链','Choose SDK toolchains'),s.setup.board].filter(Boolean).join(' · ')});
   if(!targets?.length)return;
+  const gnu=targets.filter(item=>item.family==='gnu').map(item=>item.target);
+  // west installs every GNU target when the GNU selection is omitted.
+  const components=gnu.length?[options.gnu,...gnu]:['--no-gnu-toolchains'];
+  if(targets.some(item=>item.family==='llvm'))components.push('--llvm');
   let listing;
   try{listing=(await query(['list'])).stdout;}
   catch(error){
@@ -83,7 +128,7 @@ async function westSdkPlan(context,s) {
   const registered=listedSdk(listing,selected);
   const location=registered||await destination(s,'zephyr-sdk-'+selected);
   if(!location)return;
-  const args=['sdk','install','--version',selected,...(registered?[]:['--install-dir',location]),option,...targets.map(item=>item.label)];
+  const args=['sdk','install','--version',selected,...(registered?[]:['--install-dir',location]),...components];
   const detail=registered?t('west 将更新这个已注册的同版本 SDK','west will update this existing registered SDK'):t('安装到新目录','Install in a new directory');
   return {steps:[{program:s.tools.west,args,cwd}],newLocation:registered?undefined:location,sdkVersion:selected,patch:{ZEPHYR_SDK_INSTALL_DIR:location},
     detail:[detail+' · '+location,targets.map(item=>item.label).join(', '),
