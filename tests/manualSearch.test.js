@@ -1234,6 +1234,50 @@ test('column spans intersect by UTF-16 match start without wrapping into the nex
   assert.equal(index.active.lines,undefined);
 });
 
+test('example scopes classify Markdown fences and RST directives once and keep original positions',()=>{
+  for (const [file,lines,first] of [
+    ['chapter.md',['\x60\x60\x60c','  fifo(); fifo();','\x60\x60\x60'],5],
+    ['chapter.rst',['.. code-block:: c','','  fifo(); fifo();'],6]
+  ]) {
+    const index=new ManualIndex();
+    const text=['Overview','fifo outside @examples','',...lines,'','fifo tail'].join('\n');
+    index.add('doc',file,text);
+    const item=index.search({query:'fifo'}).items[0];
+    const page=filter=>index.matchPage(item,0,filter);
+    assert.equal(page('').exampleCount,2);
+    const inside=index.active.inside;
+    assert.deepEqual(page('@example').rows.map(r=>[r.at,r.line,r.column]),[[1,first,2],[2,first,10]]);
+    assert.deepEqual(page('@outside').rows.map(r=>r.at),[0,3]);
+    assert.equal(page('@outside @example').total,0);
+    assert.equal(page('@example outside').total,0);
+    assert.deepEqual(page('@examples').rows.map(r=>r.at),[0],'literal extension of a scope must search the entire chapter');
+    assert.equal(page('L'+first+':11 @EXAMPLE').rows[0].at,2);
+    assert.equal(index.occurrence(item,1,false,'@outside').point.at,3);
+    assert.equal(index.active.inside,inside);
+    const sample=index.search({query:'fifo',kind:'example'}).items[0];
+    assert.equal(index.matchPage(sample,0,'@example').total,2);
+    assert.equal(index.matchPage(sample,0,'@outside').total,0);
+    assert.equal(index.matchPage(sample,0).exampleCount,undefined);
+  }
+});
+
+test('scoped matches keep ranks across pages, edits and filters that find only prose',()=>{
+  const index=new ManualIndex();
+  const code=Array.from({length:40},(_,i)=>'  fifo('+(i%2?'RX':'TX')+');');
+  index.add('guide','queue.md',['# API','fifo RX','\x60\x60\x60c',...code,'\x60\x60\x60','fifo end'].join('\n'));
+  const item=index.search({query:'fifo'}).items[0];
+  const base=index.matchPage(item,0,'RX');
+  assert.equal(base.total,21);
+  const selected=index.matchPage(item,12,'@example RX',32);
+  assert.equal(selected.retained,15);
+  assert.equal(selected.rows[3].at,32);
+  assert.equal(index.occurrence(item,15,false,'@example RX').point.at,32);
+  assert.equal(index.matchPage(item,0,'@outside RX').total,1);
+  assert.equal(index.matchPage(item,0,'@outside end').rows[0].at,41);
+  assert.equal(index.matchPage(item,0,'@example end').total,0);
+  assert.equal(index.matchPage(item,0,'@example end').exampleCount,40);
+});
+
 test('section filter history stays bounded for dense matches',()=>{
   const index=new ManualIndex();
   index.add('guide','dense.md','# Section\n'+'read '+'hit '.repeat(33000)+'\nwrite '+'hit '.repeat(33000));
@@ -2097,7 +2141,7 @@ function exercise(markdown) {
     const pickMatches=()=>document.querySelector('.match-list-toggle').click();
     pickMatches();
     check(picker.open && messages.at(-1).type==='matchPage','request match list on demand');
-    const matchPage={...messages.at(-1),start:0,total:2,rows:[
+    const matchPage={...messages.at(-1),start:0,total:2,exampleCount:1,rows:[
       {at:0,line:7,column:9,before:'<img>',match:'k_mutex_lock',after:' then'},
       {at:1,line:7,column:28,before:'then ',match:'k_mutex_lock',after:''}
     ]};
@@ -2114,6 +2158,17 @@ function exercise(markdown) {
     check(messages.length===countBeforePicker,'reopening the same list avoids a worker request');
     const lineSearch=picker.querySelector('.match-filter');
     lineSearch.focus();
+    const scopes=picker.querySelector('.match-scopes');
+    const [codeOnly,outsideOnly]=scopes.children;
+    check(!scopes.hidden && codeOnly.textContent.includes('1'),'offer scopes only for mixed sections');
+    lineSearch.value='L7 then';
+    lineSearch.dispatchEvent(new Event('input'));
+    codeOnly.click();
+    check(messages.at(-1).filter==='@example L7 then' && codeOnly.getAttribute('aria-pressed')==='true','scope on current filter');
+    outsideOnly.click();
+    check(messages.at(-1).filter==='@outside L7 then' && codeOnly.getAttribute('aria-pressed')==='false','switch scopes');
+    outsideOnly.click();
+    check(messages.at(-1).filter==='L7 then' && document.activeElement===lineSearch,'clear scope and retain all words');
     const lineButton=picker.querySelector('.match-current-line');
     check(lineButton.textContent==='L7' && lineSearch.title.includes('L7:5-18'),'active source line and range syntax');
     lineSearch.value='then';

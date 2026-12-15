@@ -441,6 +441,39 @@ function occurrencesBefore(offsets,position) {
 // editor coordinates. The end column includes a hit starting there.
 const sectionAddress=/^l(\d+)(?::(\d+)(?:-(?:l?(\d+):)?(\d+))?|-l?(\d+))?$/;
 
+// Use the same ranges as the copyable examples, including indentation,
+// with one byte per hit only for a section that mixes both kinds.
+function markExamples(blocks,offsets) {
+  let exampleCount=0,inside;
+  for (const {from,to} of blocks) {
+    const first=occurrencesBefore(offsets,from),end=occurrencesBefore(offsets,to);
+    if (first===end) continue;
+    exampleCount+=end-first;
+    (inside??=new Uint8Array(offsets.length)).fill(1,first,end);
+  }
+  if (exampleCount===offsets.length) inside=undefined;
+  return {exampleCount,inside};
+}
+
+function scopedPositions(row,positions,filter) {
+  const terms=filter.split(' ');
+  const example=terms.includes('@example'),outside=terms.includes('@outside');
+  if (!example && !outside) return filterPositions(row,positions,filter);
+  if (example && outside) return new Uint32Array();
+  const {inside,exampleCount,offsets,recent}=positions;
+  const count=example ? exampleCount : offsets.length-exampleCount;
+  if (!count) return new Uint32Array();
+  const base=terms.filter(term=>term!=='@example' && term!=='@outside').join(' ');
+  const candidates=base ? recent.get(base)?.ids ?? filterPositions(row,positions,base) : undefined;
+  if (candidates && !inside) return candidates;
+  if (candidates) return candidates.filter(index=>Boolean(inside[index])===example);
+  const ids=new Uint32Array(count);
+  for (let i=0,j=0;i<offsets.length;i++) {
+    if (!inside || Boolean(inside[i])===example) ids[j++]=i;
+  }
+  return ids;
+}
+
 function filterPositions(row,positions,filter) {
   const {offsets,starts}=positions;
   const words=[];
@@ -498,7 +531,7 @@ function filterPositions(row,positions,filter) {
   // Only an all-text prefix can be narrowed. L1 can become L10 or L1x.
   let candidates;
   for (const [prefix,entry] of positions.recent) {
-    if (filter.startsWith(prefix) && !prefix.split(' ').some(term=>sectionAddress.test(term)) &&
+    if (filter.startsWith(prefix) && !prefix.split(' ').some(term=>sectionAddress.test(term) || term==='@example' || term==='@outside') &&
         (!candidates || entry.ids.length<candidates.length)) candidates=entry.ids;
   }
   const ids=[];
@@ -522,7 +555,7 @@ function filterPositions(row,positions,filter) {
 function matchingPositions(row,positions,filter) {
   const key=filter.trim().toLowerCase().replace(/\s+/g,' ');
   const recent=positions.recent??=new Map();
-  const current=reuseReading(recent,key,()=>({filter:key,ids:filterPositions(row,positions,key)}));
+  const current=reuseReading(recent,key,()=>({filter:key,ids:scopedPositions(row,positions,key)}));
   let count=0;
   for (const entry of recent.values()) count+=entry.ids.length;
   while (count>65536 && recent.size>1) {
@@ -1180,10 +1213,12 @@ class ManualIndex {
       let i=0, match;
       while ((match=re.exec(row.body))) offsets[i++]=match.index;
       if (i!==offsets.length) return;
-      current={offsets,starts:lineStarts(row.body)};
+      const examples=row.block ? {exampleCount:offsets.length} : markExamples(this.examplesFor(row),offsets);
+      current={offsets,starts:lineStarts(row.body),...examples};
     }
     if (filter) matchingPositions(row,current,filter);
-    current.bytes=current.offsets.byteLength+current.starts.byteLength+(current.lines?.byteLength || 0);
+    current.bytes=current.offsets.byteLength+current.starts.byteLength+
+      (current.lines?.byteLength || 0)+(current.inside?.byteLength || 0);
     if (current.recent) for (const {ids} of current.recent.values()) current.bytes+=ids.byteLength;
     let bytes=current.bytes;
     for (const table of tables.values()) bytes+=table.bytes;
@@ -1223,6 +1258,7 @@ class ManualIndex {
       });
     }
     const result={start,rows,total,filter};
+    if (positions.inside) result.exampleCount=positions.exampleCount;
     if (anchor!==undefined) {
       result.anchor=anchor;
       result.retained=ids ? retainedRank(ids,anchor) : anchor;

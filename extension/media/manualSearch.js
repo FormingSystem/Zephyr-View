@@ -832,6 +832,7 @@
   });
   currentLine.className='match-current-line';
   function syncLineFilter() {
+    syncScopes();
     const item=listScope?.item;
     currentLine.hidden=!item;
     if (!item) return;
@@ -847,13 +848,35 @@
     currentLine.setAttribute('aria-pressed',String(pressed));
   }
   matchSearch.append(matchFilter,currentLine,matchCount);
+  const scopes=el('div','match-scopes');
+  scopes.hidden=true;
+  function scopeButton(key,label) {
+    const control=button('',()=>previewFilter(control.value));
+    control.dataset.scope=key;
+    control.title=label;
+    scopes.append(control);
+  }
+  scopeButton('@example',t('示例内','In examples'));
+  scopeButton('@outside',t('示例外','Outside examples'));
+  function syncScopes() {
+    if (scopes.hidden) return;
+    const words=matchFilter.value.trim().split(/\s+/).filter(Boolean);
+    const kept=words.filter(word=>!/^@(example|outside)$/i.test(word));
+    for (const control of scopes.children) {
+      const key=control.dataset.scope;
+      const pressed=words.some(word=>word.toLowerCase()===key);
+      control.setAttribute('aria-pressed',String(pressed));
+      control.value=(pressed ? kept : [key,...kept]).join(' ');
+      control.disabled=control.value.length>matchFilter.maxLength;
+    }
+  }
   const dismiss=button('×',closeMatchList);
   dismiss.title=t('关闭 (Esc)','Close (Esc)');
   dismiss.setAttribute('aria-label',dismiss.title);
   matchHeading.id='match-heading';
   matchHeader.append(matchHeading,dismiss);
   matchDialog.setAttribute('aria-labelledby',matchHeading.id);
-  matchDialog.append(matchHeader,matchSearch,terms,companions,matchRows,matchPages,applySubset);
+  matchDialog.append(matchHeader,matchSearch,scopes,terms,companions,matchRows,matchPages,applySubset);
   main.append(matchDialog);
   let listScope,pendingList,lastMatches,matchTimer;
   function openList(item,edit=false,preset) {
@@ -954,6 +977,7 @@
     if (!matchDialog.open) return;
     matchDialog.close();
     matchFilter.value='';
+    scopes.hidden=true;
     matchCount.textContent='';
     terms.replaceChildren();
     companions.replaceChildren();
@@ -1091,6 +1115,14 @@
     recent.set(key,data);
     if (recent.size>8) recent.delete(recent.keys().next().value);
     pendingList=undefined;
+    scopes.hidden=!item || !data.exampleCount;
+    if (!scopes.hidden) {
+      for (const control of scopes.children) {
+        const count=control.dataset.scope==='@example' ? data.exampleCount : listScope.total-data.exampleCount;
+        control.textContent=control.title+' · '+count;
+      }
+      syncScopes();
+    }
     showCompanions(data.companions);
     matchRows.replaceChildren();
     matchCount.textContent=filter ? total+' / '+listScope.total : String(total);
