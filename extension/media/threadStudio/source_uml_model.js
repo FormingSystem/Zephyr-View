@@ -158,6 +158,25 @@ globalThis.ZephyrSourceUml=(()=>{
     return result;
   }
 
+  // Page by peer, never by wire. Two directions, several message kinds and
+  // repeated sites must stay together. Recursion belongs to the center card.
+  const peerPages=new WeakMap();
+  function peer_pages(links,anchor) {
+    if (peerPages.has(links)) return peerPages.get(links);
+    const size=6,peers=new Map(),pages=[],byPair=new Map(),self=[];
+    for (const link of links) {
+      const key=link.peer.key;
+      if (key===anchor) {self.push(link);continue;}
+      if (!peers.has(key)) peers.set(key,Math.floor(peers.size/size));
+      const page=peers.get(key);
+      (pages[page]??=[]).push(link);
+      byPair.set(link.pair.key,page);
+    }
+    const result={size,count:peers.size,pages,byPair,self};
+    peerPages.set(links,result);
+    return result;
+  }
+
   // A focused diagram contains only messages incident to the chosen participant.
   // Keep the full layout immutable so returning to it needs no second layout pass.
   function neighborhood(data,full,index,anchor,width,scope='all',links=directions(index,anchor)[scope]) {
@@ -188,10 +207,19 @@ globalThis.ZephyrSourceUml=(()=>{
       positions.set(peer.key,peer);
     }
     const frame=place_neighbors(center,sides,width,peers.has(anchor));
-    for (const peer of peers.values()) peer.links.forEach((pair,i)=>{
-      const offset=(i-(peer.links.length-1)/2)*10;
-      Object.assign(pair,neighbor_wire(center,peer.key===anchor?center:peer,pair.from===anchor,offset,frame));
-    });
+    for (const pair of peers.get(anchor)?.links || []) Object.assign(pair,recursive_wire(center));
+    for (const side of sides) {
+      // Ordered ports separate arrowheads on wide diagrams. The narrow stack
+      // keeps its shared vertical bus, with distinct ports for reciprocal links.
+      const count=side.reduce((n,p)=>n+p.links.length,0);
+      const pitch=Math.min(10,(center.h-12)/Math.max(1,count-1));
+      let port=-(count-1)/2;
+      for (const peer of side) peer.links.forEach((pair,i)=>{
+        const offset=(i-(peer.links.length-1)/2)*10;
+        const hubOffset=frame.stacked?offset:port++*pitch;
+        Object.assign(pair,neighbor_wire(center,peer,pair.from===anchor,offset,hubOffset,frame));
+      });
+    }
     return {data:local,layout:{positions,pairs,adjacent,...frame}};
   }
 
@@ -223,15 +251,16 @@ globalThis.ZephyrSourceUml=(()=>{
     return {w:w+2*margin,h:h+2*margin,area:{w:stacked?w+48:w,h},stacked,minWidth};
   }
 
-  function neighbor_wire(center,peer,outgoing,offset,{stacked,w:width}) {
-    if (center===peer) {
-      const {x,y,w}=center,mid=x+w/2,top=y-24;
-      return {d:'M '+(mid-18)+' '+y+' V '+top+' H '+(mid+18)+' V '+y,
-        box:{x,y:top-10,w,h:36},captionPoint:{x:mid,y:top}};
-    }
-    const side=peer.incoming?-1:1;
-    const port=box=>({x:box.x+(side>0?box.w:0),y:box.y+box.h/2+offset});
-    const hub=port(center),end=port(peer);
+  function recursive_wire({x,y,w}) {
+    const mid=x+w/2,top=y-24;
+    return {d:'M '+(mid-18)+' '+y+' V '+top+' H '+(mid+18)+' V '+y,
+      box:{x,y:top-10,w,h:36},captionPoint:{x:mid,y:top}};
+  }
+
+  function neighbor_wire(center,peer,outgoing,offset,hubOffset,frame) {
+    const {stacked,w:width}=frame,side=peer.incoming?-1:1;
+    const port=(box,dy)=>({x:box.x+(side>0?box.w:0),y:box.y+box.h/2+dy});
+    const hub=port(center,hubOffset),end=port(peer,offset);
     if (!stacked) end.x-=side*peer.w;
     const a=outgoing?hub:end,b=outgoing?end:hub;
     const bend=stacked?(side<0?14:width-14):(a.x+b.x)/2;
@@ -295,7 +324,7 @@ globalThis.ZephyrSourceUml=(()=>{
     return ['@startuml','title '+literal(model.title),...body,'@enduml',''].join('\n');
   }
 
-  return {activity,communication,plantuml,outline,directions,neighborhood,location,source_order,message_index};
+  return {activity,communication,plantuml,outline,directions,peer_pages,neighborhood,location,source_order,message_index};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=globalThis.ZephyrSourceUml;
 

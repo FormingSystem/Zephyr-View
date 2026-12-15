@@ -527,7 +527,8 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const previous=this.current;
       if (!restore && previous?.anchor===anchor) return;
       this.current=restore || {anchor,edge,scope,previous,depth:(previous?.depth || 0)+1,
-        jump:!!previous && !this.focus.canvas.data.nodes.has(anchor)};
+        jump:!!previous && previous.anchor!==anchor &&
+          !this.focus.links.all.some(link=>link.peer.key===previous.anchor)};
       this.render();
     }
     returnTo(step) {
@@ -590,6 +591,56 @@ globalThis.ZephyrSourceUmlView=(()=>{
     }
   }
 
+  class neighbor_pager {
+    constructor(focus) {
+      this.focus=focus;
+      const {t}=focus;
+      const arrow=(symbol,title,delta)=>{
+        const item=button(symbol,()=>this.change(this.page+delta,true));
+        item.title=title;item.setAttribute('aria-label',title);
+        return item;
+      };
+      this.prev=arrow('‹',t('上一组参与者','Previous peers'),-1);
+      this.next=arrow('›',t('下一组参与者','Next peers'),1);
+      this.range=el('output');
+      this.toggle=button('',()=>this.change(this.page,!this.paged,true),'uml-peer-toggle');
+      this.root=el('div','uml-peer-pages',this.prev,this.range,this.next,this.toggle);
+      this.root.setAttribute('role','group');
+      this.root.setAttribute('aria-label',t('相邻参与者','Neighboring participants'));
+    }
+    change(page,paged,keep=false) {
+      const {focus}=this;
+      focus.path.capture();
+      const {current}=focus.path;
+      const edge=keep?current.edge:undefined;
+      const restore={...current,page,paged,edge,view:undefined};
+      if (!keep) {restore.message=undefined;restore.allMessages=false;}
+      focus.open(current.anchor,edge,restore,undefined,focus.rows);
+      focus.canvas.bookmark();
+    }
+    visible(rows,edge) {
+      const {focus:{path:{current},t}}=this;
+      const {size,count,pages,byPair,self}=ZephyrSourceUml.peer_pages(rows,current.anchor);
+      this.root.hidden=pages.length<=1;
+      // Once the neighborhood spans more than two list pages, open a
+      // bounded drawing by default. The searchable list always spans all peers.
+      this.paged=pages.length>1 && (current.paged ?? count>2*pageSize);
+      this.page=byPair.get(edge) ?? Math.min(current.page || 0,Math.max(0,pages.length-1));
+      if (this.root.hidden) return rows;
+      this.prev.hidden=this.next.hidden=this.range.hidden=!this.paged;
+      this.prev.disabled=this.page===0;
+      this.next.disabled=this.page===pages.length-1;
+      const first=this.page*size;
+      this.range.textContent=(first+1)+'–'+Math.min(first+size,count)+' / '+count;
+      this.toggle.textContent=this.paged?t('显示全部','Show all'):t('分组浏览','Browse groups');
+      this.toggle.title=this.paged?t('显示所有相邻参与者','Show every neighbor'):
+        t('每组显示 '+size+' 个相邻参与者','Show '+size+' neighbors per group');
+      if (!this.paged) return rows;
+      current.page=this.page;
+      return self.length?pages[this.page].concat(self):pages[this.page];
+    }
+  }
+
   class communication_focus {
     constructor(nav) {
       this.nav=nav;
@@ -618,13 +669,14 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const picker=el('div','uml-directions',...this.choices.map(item=>item.control));
       picker.setAttribute('role','group');
       picker.setAttribute('aria-label',t('按消息方向筛选，相邻参与者去重计数','Message direction and distinct neighbor counts'));
-      this.bar=el('div','uml-focus-bar',this.path.root,picker);
+      this.pager=new neighbor_pager(this);
+      this.bar=el('div','uml-focus-bar',this.path.root,picker,this.pager.root);
       this.bar.hidden=true;
       canvas.viewport.before(this.bar);
       new ResizeObserver(()=>{
         const {layout,viewport}=canvas;
         if (!this.full || !viewport.clientWidth) return;
-        if (layout.stacked!==(viewport.clientWidth<layout.minWidth)) this.open(this.anchor,canvas.edge);
+        if (layout.stacked!==(viewport.clientWidth<layout.minWidth)) this.open(this.anchor,canvas.edge,undefined,undefined,this.rows);
         else if (canvas.camera.x===this.frameX && canvas.camera.y===this.frameY) {
           this.center();canvas.camera.apply();
         }
@@ -635,16 +687,16 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const {current}=this.path;
       if (scope===current.scope) return;
       this.path.capture();
-      const {anchor,edge,view,frames,message,query,baseline,scroll,loaded,allMessages}=current;
+      const {anchor,scope:from,previous,depth,jump,frames,...state}=current;
+      const {edge,message}=state;
       const saved=frames?.[scope];
       // Returning to a filter restores its own reading position. Prefer a newly
       // selected message if it also exists in the destination direction.
       const keep=edge!==undefined && this.links[scope].some(link=>link.pair.key===edge &&
         (!saved?.query || this.matching([link],saved.query).length));
       const next=keep?edge:saved?.edge;
-      const restore={...current,scope,edge:next,view:next===saved?.edge?saved?.view:undefined,
-        query:saved?.query,baseline:saved?.baseline,scroll:saved?.scroll,loaded:saved?.loaded,allMessages:saved?.allMessages,
-        message:keep?message:saved?.message,frames:{...frames,[current.scope]:{edge,view,message,query,baseline,scroll,loaded,allMessages}}};
+      const restore={anchor,previous,depth,jump,...saved,scope,edge:next,view:next===saved?.edge?saved?.view:undefined,
+        message:keep?message:saved?.message,frames:{...frames,[from]:state}};
       this.open(anchor,next,restore);
       this.canvas.bookmark();
     }
@@ -661,11 +713,11 @@ globalThis.ZephyrSourceUmlView=(()=>{
         return;
       }
       this.path.capture();
-      const {anchor,edge,message,view,scroll,loaded}=current;
+      const {anchor,edge,message,view,scroll,loaded,page,paged}=current;
       // A temporary search must not replace a direction's original viewport.
       // Keep only scalar coordinates and keys in the history.
-      const baseline=current.baseline || {edge,message,view,scroll,loaded};
-      const restore={...current,query,allMessages:false,view:undefined,scroll:0,loaded:0,baseline:query?baseline:undefined};
+      const baseline=current.baseline || {edge,message,view,scroll,loaded,page,paged};
+      const restore={...current,query,allMessages:false,page:0,view:undefined,scroll:0,loaded:0,baseline:query?baseline:undefined};
       if (!query) Object.assign(restore,baseline);
       this.open(anchor,restore.edge,restore,undefined,rows);
     }
@@ -751,10 +803,11 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.anchor=anchor;
       const {data,layout}=this.full;
       this.rows=rows || this.matching(this.links[this.scope],this.path.current.query);
-      const local=ZephyrSourceUml.neighborhood(data,layout,index,anchor,canvas.viewport.clientWidth,this.scope,this.rows);
       // Preview a unique result without opening source or adding a history
       // entry on every keystroke. A partial line number can temporarily miss.
       if (this.path.current.query && this.rows.length===1) edge=this.rows[0].pair.key;
+      const visible=this.pager.visible(this.rows,edge);
+      const local=ZephyrSourceUml.neighborhood(data,layout,index,anchor,canvas.viewport.clientWidth,this.scope,visible);
       if (!local.layout.pairs.has(edge)) edge=undefined;
       Object.assign(canvas,local,{selected:edge===undefined?anchor:undefined,edge,main:anchor});
       if (restore?.edge===edge) this.nav.messages.restore(edge,restore?.message);
@@ -1008,15 +1061,21 @@ globalThis.ZephyrSourceUmlView=(()=>{
         pair.links.length>1?t('消息','Messages')+' × '+pair.links.length:
         pair.links[0].detail || t('查看关系','Inspect link');
       const inspect=button(sites?.length===1?location(site.row)+' · '+message:message,()=>{
-        const {positions}=canvas.layout;
         if (this.focusMode?.full) {
-          this.focusMode.center(positions.get(peer.key));canvas.camera.apply();
-        } else canvas.camera.centerPair(positions.get(this.anchor),positions.get(peer.key));
+          const focus=this.focusMode;
+          if (!canvas.layout.pairs.has(pair.key)) {
+            const restore={...focus.path.current,edge:pair.key,message:undefined,allMessages:false,view:undefined};
+            focus.open(this.anchor,pair.key,restore,undefined,focus.rows);
+          }
+          focus.center(canvas.layout.positions.get(peer.key));canvas.camera.apply();
+        } else canvas.camera.centerPair(canvas.layout.positions.get(this.anchor),canvas.layout.positions.get(peer.key));
         if (site) this.messages.seek(pair,site);
         canvas.selectEdge(canvas.layout.pairs.get(pair.key));
         canvas.info.scrollIntoView({block:'nearest'});
       },'uml-index-link');
-      inspect.title=canvas.edgeName(pair)+' · '+(site?[site.detail,site.row.path,location(site.row)].join(' · '):message);
+      const nodes=this.focusMode?.full?.data.nodes || canvas.data.nodes;
+      const endpoints=ZephyrProjectDiagram.endpoints(nodes.get(pair.from).name,nodes.get(pair.to).name,pair.kind);
+      inspect.title=endpoints+' · '+(site?[site.detail,site.row.path,location(site.row)].join(' · '):message);
       this.items.set(pair.key,inspect);
       return el('div','uml-index-relation uml-'+direction,jump,inspect);
     }
@@ -1114,7 +1173,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const {focusMode:focus,messages,canvas}=this.canvases.get(kind).navigator;
       const anchor=focus?.anchor,home=focus?.home,step=focus?.path.current,revision=overview.model?.revision;
       const index=messages?.index,edge=canvas.edge;
-      const bookmark=anchor===undefined && index===undefined?key:JSON.stringify([key,anchor,step?.scope,index,step?.query,step?.allMessages]);
+      const bookmark=anchor===undefined && index===undefined?key:JSON.stringify([key,anchor,step?.scope,index,step?.query,step?.allMessages,step?.page,step?.paged]);
       this.history.visit(bookmark,()=>{
         if (!overview.model || overview.model.applicationUri!==application) return false;
         if ((home || index!==undefined) && overview.model.revision!==revision) return false;

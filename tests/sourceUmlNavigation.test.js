@@ -5,10 +5,10 @@ const assert=require('node:assert/strict');
 const {inspect_buffer}=require('../extension/liveSourceGraph');
 const {build_project_flow}=require('../extension/studio_project_flow');
 const {function_flow}=require('../extension/source_control_flow');
-const {outline,directions,neighborhood,message_index}=require('../extension/media/threadStudio/source_uml_model');
+const {outline,directions,peer_pages,neighborhood,message_index}=require('../extension/media/threadStudio/source_uml_model');
 const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
-function fixture(extraCalls=[]) {
+function fixture(extraCalls=[],peerCount=32) {
   const uri=path=>({scheme:'file',path,toString:()=>'file://'+path,with:({path})=>uri(path)});
   const app=[
     'int main(void) {','  boot_display();','  if (ready()) {','    update_panel(1);','  }',
@@ -18,7 +18,7 @@ function fixture(extraCalls=[]) {
   const driver=[
     'void update_panel(int frame) {','  push_pixels(frame);','}',
     'void push_pixels(int frame) { flush(frame); }',
-    ...Array.from({length:32},(_,i)=>'void on_event_'+i+'(void) { update_panel('+i+'); }')
+    ...Array.from({length:peerCount},(_,i)=>'void on_event_'+i+'(void) { update_panel('+i+'); }')
   ];
   const files=[['src/main.c',app],['drivers/display.c',driver]].map(([path,lines])=>{
     const text=lines.join('\n');
@@ -83,6 +83,11 @@ test('UML direction counts unique peers and keeps only the actual messages for e
   const links=directions(index,0);
   assert.equal(directions(index,0),links);
   assert.deepEqual(links.counts,{in:3,all:4,out:2});
+  const pages=peer_pages(links.all,0);
+  assert.equal(pages,peer_pages(links.all,0));
+  assert.equal(pages.count,4);
+  assert.equal(pages.self[0].pair,pairs.get(0));
+  assert.equal(pages.byPair.get(1),pages.byPair.get(2));
   for (const width of [800,320]) {
     const senders=neighborhood(data,full,index,0,width,'in'),receivers=neighborhood(data,full,index,0,width,'out');
     assert.deepEqual([...senders.data.nodes.keys()].sort(),[0,1,2,4]);
@@ -90,6 +95,10 @@ test('UML direction counts unique peers and keeps only the actual messages for e
     assert.deepEqual(senders.data.edges,[edges[2],repeated,edges[5],edges[6],edges[3]]);
     assert.deepEqual(receivers.data.edges,[edges[3],edges[1]]);
     const axis=width===800?'x':'y';
+    if (width===800) {
+      const ends=[...senders.layout.pairs.values()].map(p=>Number(p.d.split(' ').at(-1)));
+      assert.ok(ends.every((y,i)=>!i || y>ends[i-1]),'separate arrowheads follow caller order');
+    }
     for (const key of [1,2]) {
       assert.ok(senders.layout.positions.get(key)[axis]<senders.layout.positions.get(0)[axis]);
       assert.ok(receivers.layout.positions.get(key)[axis]>receivers.layout.positions.get(0)[axis]);
@@ -112,6 +121,19 @@ function exercise_uml(t,exercise,input=fixture()) {
     body:'<main id="project-studio"></main>',input,exercise
   });
 }
+
+test('UML peer batches keep reciprocal and multi-site wires together, with recursion outside the count',()=>{
+  const link=(peer,key,sites=1)=>({peer:{key:peer},pair:{key,links:Array(sites)}});
+  const rows=[link(0,0),...Array.from({length:42},(_,i)=>link(i+1,i+1)),link(1,43,300),link(7,44)];
+  const {pages,byPair,count,self}=peer_pages(rows,0);
+  assert.equal(count,42);
+  assert.equal(pages.length,7);
+  assert.equal(byPair.get(43),0);
+  assert.equal(byPair.get(44),1);
+  assert.equal(pages[0].at(-1).pair.links.length,300);
+  assert.deepEqual(self,[rows[0]]);
+  assert.deepEqual(new Set(pages.flat().concat(self)),new Set(rows));
+});
 
 test('UML full message index joins endpoints and evidence per site, with exact line and column tokens',()=>{
   const nodes=new Map([[0,{name:'send'}],[1,{name:'deliver'}],[2,{name:'ack'}]]);
@@ -476,6 +498,54 @@ test('UML direction controls coordinate the canvas, connections, selected messag
     check(canvas.layout===full && before===camera() && !nav.filter.hidden,'full diagram and drawer restored');
     check(get('.uml-focus-bar').hidden,'direction controls only in local mode');
   }));
+
+test('UML full hub pages limit wires but keep off-page site jumps, directions and history',
+  browser_required,t=>exercise_uml(t,({model,main})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    const history=ZephyrProjectDiagram.history(window),sources=[];
+    const view=ZephyrSourceUmlView.mount({overview:{model,reveal:row=>sources.push(row)},t:(_zh,en)=>en,history,
+      activate:kind=>{view.set_kind(kind);view.sync();},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);
+    view.communication.click();
+    const canvas=view.canvas(),nav=canvas.navigator,{focusMode:focus}=nav;
+    const {prev,next,range,toggle}=focus.pager,full=canvas.layout;
+    const update=[...canvas.data.nodes.values()].find(n=>n.name==='update_panel');
+    canvas.root.style.width='320px';
+    canvas.select(update.key);focus.toggle.click();
+    check(prev.disabled && !next.disabled && range.textContent==='1–6 / 303','initial neighborhood');
+    check(canvas.data.nodes.size===7 && canvas.layout.pairs.size===6,'limit drawing, not the searchable list');
+    check(canvas.root.scrollWidth<=canvas.root.clientWidth+1,'no horizontal overflow');
+    next.click();
+    check(range.textContent==='7–12 / 303' && canvas.selected===update.key,'next peers with same anchor');
+    nav.links.click();
+    check(nav.status.textContent==='303','off-page links searchable');
+    const mainRow=[...nav.results.querySelectorAll('.uml-index-relation')].find(row=>row.textContent.includes('main'));
+    if (canvas.data.nodes.has(main.id)) prev.click();
+    check(!canvas.data.nodes.has(main.id),'main is off-page');
+    mainRow.querySelector('.uml-index-link').click();
+    check(canvas.data.nodes.has(main.id) && nav.messages.length===2,'jump reveals the full relation');
+    nav.messages.next.click();
+    const page=range.textContent,edge=canvas.edge;
+    check(sources.at(-1).line===6,'real second location');
+    toggle.click();
+    check(canvas.data.nodes.size===304 && range.hidden && canvas.edge===edge,'show all retains wire');
+    toggle.click();
+    check(range.textContent===page && canvas.data.nodes.size===7 && nav.messages.index===1,'return to selected site');
+    next.click();history.go(-1);
+    check(canvas.edge===edge && nav.messages.index===1 && range.textContent===page,'history restores page and site');
+    next.click();
+    const original=range.textContent;
+    nav.query.value='main L6:3';nav.query.dispatchEvent(new Event('input'));
+    check(canvas.data.nodes.size===2 && focus.pager.root.hidden && nav.messages.index===1,'search across pages');
+    nav.query.value='';nav.query.dispatchEvent(new Event('input'));
+    check(range.textContent===original && canvas.selected===update.key,'clear restores the original group');
+    focus.choices[2].control.click();
+    check(focus.pager.root.hidden && canvas.data.nodes.size===2,'single downstream peer');
+    focus.choices[1].control.click();
+    check(!focus.pager.root.hidden && range.textContent===original && sources.length===1,'switch back without opening source');
+    focus.toggle.click();
+    check(canvas.layout===full,'full layout reused');
+  },fixture([],300)));
 
 test('UML local search narrows the graph, jumps to a specific call and restores a paged list and camera',
   browser_required,t=>exercise_uml(t,({model,main})=>{
