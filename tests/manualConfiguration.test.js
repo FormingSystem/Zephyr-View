@@ -72,7 +72,14 @@ test('one lazy settings index supports repeated mixed queries, masking and watch
   assert.equal((await index.lookup('CONFIG_BAD')).state,'ambiguous');
   assert.equal((await index.lookup('CONFIG_UNKNOWN')).state,'absent');
   assert.equal((await index.lookup('CONFIG_SAMPLE_7999')).line,lines.length);
+  const group=await index.lookupMany(['CONFIG_SAMPLE_7999','CONFIG_LOG','CONFIG_TEST','CONFIG_MISSING','CONFIG_COUNT']);
+  assert.equal(group.app,'hello');
+  assert.deepEqual(group.rows.map(row=>row.state),['found','found','found','absent','ambiguous']);
+  assert.deepEqual(group.rows.map(row=>row.value),['7999','n','"a # b"',undefined,undefined]);
   assert.equal(index.cache,first);
+  workspace.isTrusted=false;
+  assert.equal(await index.lookupMany(['CONFIG_SERIAL']),undefined);
+  workspace.isTrusted=true;
   await fs.writeFile(snapshot.file,'# CONFIG_SERIAL is not set\n');
   assert.equal((await index.lookup('CONFIG_SERIAL')).value,'n','detect replacement even before a watcher fires');
   assert.notEqual(index.cache,first);

@@ -105,13 +105,13 @@ function createManual(api,context,target) {
   const chinese = /^zh\b/i.test(api.env.language);
   const t = (zh,en) => chinese ? zh : en;
   let panel, worker, ready, session = 0, root, items = new Map(), revision = 0;
-  let pendingRefresh, fromDiagram, setting, latestPage;
+  let pendingRefresh, fromDiagram, setting, latestPage, section;
   const configuration = new ManualConfiguration(api,refreshSetting);
   let request = {query:'',kind:'all',page:0,sequence:0};
   const post = message => panel?.webview.postMessage(message);
   function refreshSetting() {
-    if (!ready || !worker || !settingName(request.query)) return;
-    setting = undefined;
+    if (!ready || !worker || (!settingName(request.query) && !section)) return;
+    section = setting = undefined;
     request = {...request,sequence:request.sequence+1};
     items.clear();
     post({type:'updating',session});
@@ -120,7 +120,7 @@ function createManual(api,context,target) {
   function stop() {
     session++;
     configuration.select(undefined);
-    setting = undefined;
+    section = setting = undefined;
     items.clear();
     worker?.terminate();
     worker = undefined;
@@ -182,9 +182,31 @@ function createManual(api,context,target) {
       if (name) row=await configuration.lookup(name);
     } while (pending !== pendingRefresh);
     if (worker !== active || data.sequence !== request.sequence || page !== latestPage) return;
+    section = undefined;
     setting = row && {sequence:data.sequence,row};
     items = new Map(data.items.map(item=>[item.id,item]));
     post({...data,...request,type:'results',session,setting:row});
+  }
+
+  async function compareSettings(item) {
+    if (!item?.settings?.length) return;
+    // The page, not the webview message, determines which symbols can be read.
+    const hit=section={item,sequence:request.sequence};
+    let pending,result;
+    do {
+      pending=pendingRefresh;
+      await pending;
+      if (hit!==section || hit.sequence!==request.sequence) return;
+      result=await configuration.lookupMany(item.settings);
+    } while (pending!==pendingRefresh);
+    if (hit!==section || hit.sequence!==request.sequence) return;
+    hit.rows=result?.rows;
+    // Arbitrary strings belong only in an explicit single-symbol lookup.
+    const rows=result?.rows.map(({name,state,value,line})=>{
+      if (state==='found' && !/^(?:[ynm]|-?\d+|0x[\da-f]+)$/i.test(value)) return {name,state:'set',line};
+      return {name,state,value,line};
+    });
+    post({type:'sectionSettings',session,sequence:hit.sequence,id:item.id,rows,app:result?.app,board:result?.board});
   }
 
   async function receive(message) {
@@ -199,9 +221,15 @@ function createManual(api,context,target) {
         ['all','api','doc','guide'].includes(message.kind)) {
       request = {query:message.query.slice(0,120), kind:message.kind, page:Number.isSafeInteger(message.page) ? message.page : 0,
         sequence:request.sequence+1};
+      section=undefined;
       items.clear();
       worker?.postMessage(request);
       return;
+    }
+    if (message.type==='compareSettings') {
+      if (message.session!==session || message.sequence!==request.sequence) return;
+      if (message.id===null) {section=undefined;return;}
+      return compareSettings(items.get(message.id));
     }
     if (message.type !== 'open' && message.type !== 'openSetting') return;
     // A workspace switch can still be resolving the new source tree.
@@ -209,12 +237,18 @@ function createManual(api,context,target) {
     await pending;
     if (pending !== pendingRefresh || message.session !== session || message.sequence !== request.sequence) return;
     if (message.type==='openSetting') {
-      const hit=setting;
-      if (!api.workspace.isTrusted || hit?.sequence!==request.sequence || !hit.row.line) return;
-      const fresh=await configuration.lookup(settingName(request.query));
-      if (pending!==pendingRefresh || hit.sequence!==request.sequence || message.session!==session || !api.workspace.isTrusted) return;
-      if (fresh.line!==hit.row.line || fresh.column!==hit.row.column || fresh.name!==hit.row.name ||
-          fresh.state!==hit.row.state || fresh.value!==hit.row.value) return refreshSetting();
+      const fromSection=message.id!==undefined;
+      const hit=fromSection ? section : setting;
+      if (!api.workspace.isTrusted || hit?.sequence!==request.sequence) return;
+      const original=fromSection
+        ? hit.item.id===message.id && Number.isInteger(message.index) && hit.rows?.[message.index]
+        : hit.row;
+      if (!original?.line) return;
+      const fresh=await configuration.lookup(original.name);
+      if (pending!==pendingRefresh || hit.sequence!==request.sequence || message.session!==session ||
+          !api.workspace.isTrusted || (fromSection && hit!==section)) return;
+      if (fresh.line!==original.line || fresh.column!==original.column || fresh.name!==original.name ||
+          fresh.state!==original.state || fresh.value!==original.value) return refreshSetting();
       return reveal(api.Uri.file(configuration.source.file),fresh.line,fresh.column,fresh.name.length);
     }
     const row = items.get(message.id);

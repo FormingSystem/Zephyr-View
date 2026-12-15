@@ -30,6 +30,27 @@ small,.context,.empty {font-size:.95em;color:var(--vscode-descriptionForeground,
 }
 .manual-setting code {font:600 1em var(--vscode-editor-font-family,monospace);white-space:pre-wrap;min-width:0;}
 .manual-setting button {margin-inline-start:auto;white-space:nowrap;}
+.section-settings {margin:0 .35em .65em;container-type:inline-size;}
+.section-settings > button {padding:.26em .45em;border-color:var(--rule);}
+.section-settings > button::before {content:"▸";margin-inline-end:.45em;}
+.section-settings > button[aria-expanded=true]::before {content:"▾";}
+.setting-list {max-height:32vh;overflow:auto;margin-top:.42em;border-inline-start:2px solid var(--vscode-focusBorder,Highlight);padding-inline:.6em;}
+.settings-table {margin-top:.24em;}
+.setting-entry {
+  display:grid;align-items:baseline;grid-template-columns:minmax(0,1fr) minmax(0,auto) 6em;
+  border-top:1px solid var(--rule);gap:0 .5em;padding-block:.15em;
+}
+.setting-entry > :first-child {text-align:left;min-width:0;font-family:var(--vscode-editor-font-family,monospace);}
+.setting-entry button {padding:.24em .12em;}
+.setting-entry:hover,.setting-entry:focus-within {background:var(--vscode-list-hoverBackground,rgba(128,128,128,.12));}
+.setting-entry button:last-child {justify-self:end;white-space:nowrap;}
+.setting-value {font-variant-numeric:tabular-nums;}
+.setting-value[data-enabled=true] {color:var(--vscode-charts-green,#218037);}
+.setting-value[data-enabled=false] {color:var(--vscode-descriptionForeground,GrayText);}
+@container (max-width:31em) {
+  .setting-entry {grid-template-columns:minmax(0,1fr) auto;}
+  .setting-entry > :first-child {grid-column:1/-1;}
+}
 .examples button {border-color:var(--rule);padding:.16em .48em;}
 progress {position:absolute;width:100%;inset:auto 0 -2px;height:3px;accent-color:var(--vscode-progressBar-background);}
 .hit {border-bottom:1px solid var(--rule);scroll-margin-top:15em;}

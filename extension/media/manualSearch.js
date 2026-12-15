@@ -96,7 +96,7 @@
 
   function clearPage() {
     displaySetting();
-    selected=restore=undefined;
+    comparison=selected=restore=undefined;
     automatic=true;
     results.replaceChildren();
     reader.replaceChildren();
@@ -182,7 +182,7 @@
   }
   function bookmark() {
     if (restore?.query!==undefined) return restore;
-    return {query:current?.query ?? input.value,kind,page,selected,
+    return {query:current?.query ?? input.value,kind,page,selected,section:comparisonView(),
       scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
   function remember() {
@@ -322,7 +322,95 @@
     return body;
   }
 
-  function previewOf(item) {
+  // Keep only the visible preview's settings. History stores position, never
+  // values, so Back and rebuild always resolve against the selected target.
+  let comparison;
+  function comparisonView() {
+    if (!comparison) return;
+    return {key:identity(comparison.item),top:comparison.body.scrollTop};
+  }
+
+  function sectionControl(item,previous) {
+    const box=el('section','section-settings');
+    const body=el('div','setting-list');
+    body.hidden=true;
+    body.setAttribute('role','region');
+    body.setAttribute('aria-label',t('本节的构建配置','Build settings for this section'));
+    const label=(item.clipped?t('片段配置','Excerpt settings'):t('本节配置','Section settings'))+' · '+item.settings.length;
+    const toggle=button(label,()=>setOpen(body.hidden));
+    toggle.setAttribute('aria-expanded','false');
+    toggle.disabled=current.loading;
+    toggle.title=t('对照当前构建中这些选项的值','Compare these settings in the current build');
+    box.append(toggle,body);
+    box.addEventListener('keydown',event=>{
+      if (event.key!=='Escape' || body.hidden || event.isComposing) return;
+      event.preventDefault();
+      setOpen(false);
+      toggle.focus({preventScroll:true});
+    });
+    function setOpen(open) {
+      if (!current?.items.includes(item)) return;
+      body.hidden=!open;
+      toggle.setAttribute('aria-expanded',String(open));
+      comparison=open ? {item,body,restore:previous} : undefined;
+      previous=undefined;
+      body.textContent=open ? t('正在读取配置…','Reading settings…') : '';
+      if (!current.loading) host.postMessage({type:'compareSettings',session,sequence:current.sequence,id:open?item.id:null});
+    }
+    if (previous?.key===identity(item)) setOpen(true);
+    return box;
+  }
+
+  function displayComparison(data) {
+    if (!comparison || !current || data.session!==session || data.sequence!==current.sequence ||
+        data.id!==comparison.item.id || !current.items.includes(comparison.item)) return;
+    const view=comparison;
+    const {body,restore:position}=view;
+    view.restore=undefined;
+    if (!data.rows) {
+      body.textContent=t('无匹配的构建配置。请核对应用和开发板。','No matching build configuration. Check the application and board.');
+      return;
+    }
+    const names={absent:t('未记录','Not listed'),ambiguous:t('需核对','Check entry'),
+      hidden:t('值已隐藏','Value hidden'),set:t('已设置','Set')};
+    const target=[data.app,data.board].filter(Boolean).join(' · ');
+    const list=el('div','settings-table');
+    for (const [index,row] of data.rows.entries()) {
+      const entry=el('div','setting-entry');
+      const isQuery=input.value.trim()===row.name && kind==='all';
+      const name=isQuery ? el('strong','',row.name) : button(row.name,()=>{
+        if (comparison===view) follow(row.name);
+      });
+      if (!isQuery) name.title=t('查阅配置项','Look up setting')+' · '+row.name;
+      const state=el('span','setting-value',names[row.state] || row.value);
+      if (row.value==='y' || row.value==='n') {
+        state.dataset.enabled=String(row.value==='y');
+        state.textContent=row.value==='y' ? t('已启用 · y','Enabled · y') : t('已关闭 · n','Disabled · n');
+      }
+      entry.append(name,state);
+      if (row.line) {
+        const line=button('L'+row.line+' ↗',()=>{
+          if (comparison===view && current?.sequence===data.sequence)
+            host.postMessage({type:'openSetting',session,sequence:data.sequence,id:data.id,index});
+        });
+        line.title=t('打开生成的配置','Open generated configuration')+' · '+row.name+' · L'+row.line;
+        line.setAttribute('aria-label',line.title);
+        entry.append(line);
+      }
+      list.append(entry);
+    }
+    if (!setting.hidden) body.replaceChildren(list);
+    else body.replaceChildren(el('small','',[t('当前构建','Current build'),target,'.config'].filter(Boolean).join(' · ')),list);
+    if (position) {
+      body.scrollTop=position.top;
+      if (position.wide===wide.matches) {
+        if (wide.matches) reader.scrollTop=position.offset;
+        else window.scrollTo(0,position.offset);
+      }
+    }
+  }
+
+  function previewOf(item,previous) {
     const box=el('div','preview');
     const tools=el('div','preview-tools');
     const jump=button(t('打开原文','Open file')+' ↗',()=>open(item));
@@ -330,6 +418,7 @@
     tools.append(el('strong','preview-title',item.title),jump);
     box.append(tools,el('small','address',item.file+' · L'+item.line));
     if (item.clipped) box.append(el('small','address',t('仅显示匹配片段，打开原文查看完整内容。','Excerpt only. Open the file for the full text.')));
+    if (item.settings?.length) box.append(sectionControl(item,previous));
     const formatted=item.kind==='api' && apiPreview(item);
     if (formatted) box.append(formatted);
     else {
@@ -342,6 +431,10 @@
 
   function selectResult(row,scroll=false) {
     if (scroll) {automatic=false;editing=false;}
+    const previous=restore?.section ? {...restore.section,wide:restore.wide,offset:restore.offset} : comparisonView();
+    if (comparison && current && row?.dataset.key!==previous?.key)
+      host.postMessage({type:'compareSettings',session,sequence:current.sequence,id:null});
+    comparison=undefined;
     const last=results.querySelector('[open]');
     if (last) {
       last.open=false;
@@ -352,7 +445,7 @@
     if (!row || !current) return;
     selected=row.dataset.key;
     row.open=true;
-    const box=previewOf(current.items[Number(row.dataset.index)]);
+    const box=previewOf(current.items[Number(row.dataset.index)],previous);
     if (wide.matches) {
       reader.append(box);
       reader.scrollTop=0;
@@ -480,12 +573,17 @@
       location.title=location.textContent;
       status.textContent=t('正在读取手册…','Reading manuals…');
     } else if (data.type==='updating' && data.session===session) {
+      if (comparison) {
+        restore=bookmark();
+        comparison.body.textContent=t('正在读取配置…','Reading settings…');
+      }
       displaySetting();
       current=undefined;
       openFirst=false;
       progress.hidden=false;
       status.textContent=t('正在更新文档…','Updating document…');
-    } else if (data.type==='results') display(data);
+    } else if (data.type==='sectionSettings') displayComparison(data);
+    else if (data.type==='results') display(data);
     else if (data.type==='error') {
       openFirst=false;
       current=undefined;

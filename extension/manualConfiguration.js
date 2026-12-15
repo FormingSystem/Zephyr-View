@@ -55,8 +55,8 @@ async function fileStamp(source) {
   }
 }
 
-// One bounded, lazily opened image per manual. Only an exact query result
-// crosses into the webview. Revalidate before navigation, even without a watcher.
+// One bounded, lazily opened image per manual. All names in a section share
+// the same stamp and parse. Navigation still checks the file without a watcher.
 class ManualConfiguration {
   constructor(api,changed) {
     this.api=api;
@@ -93,8 +93,16 @@ class ManualConfiguration {
   }
 
   async lookup(name) {
+    if (name) {
+      const result=await this.lookupMany([name]);
+      if (result) return {...result.rows[0],board:result.board,app:result.app};
+    }
+    return {name,state:'unavailable'};
+  }
+
+  async lookupMany(names) {
     const source=this.source;
-    if (!name || !source || !this.api.workspace.isTrusted) return {name,state:'unavailable'};
+    if (!names.length || !source || !this.api.workspace.isTrusted) return;
     try {
       this.watch();
       const stamp=await fileStamp(source);
@@ -105,14 +113,12 @@ class ManualConfiguration {
         }
         const cached=this.cache;
         const rows=await cached.rows;
-        if (cached===this.cache && source===this.source) {
-          const row=rows.get(name) || rows.get(name.toUpperCase()) || {name,state:'absent'};
-          return {...row,board:source.board,app:source.app};
-        }
+        if (cached!==this.cache || source!==this.source || !this.api.workspace.isTrusted) return;
+        const matches=names.map(name=>rows.get(name) || rows.get(name.toUpperCase()) || {name,state:'absent'});
+        return {rows:matches,board:source.board,app:source.app};
       }
     } catch { /* A build can replace the file between stat and read. */ }
     if (source===this.source) this.cache=undefined;
-    return {name,state:'unavailable'};
   }
 }
 

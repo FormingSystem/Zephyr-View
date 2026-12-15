@@ -241,10 +241,14 @@ class ManualIndex {
       const location = kind === 'api' || found < 0 ? line : line + body.slice(0, found).split('\n').length - 1;
       const begin = Math.max(0,found-600);
       const preview = body.slice(begin,begin+3400);
-      const references = new Set();
-      for (const [name] of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
-        if (name !== title && (this.symbols.has(name) || /^CONFIG_\w+$/.test(name))) references.add(name);
-        if (references.size === 16) break;
+      const references = new Set(), settings = new Set();
+      for (const token of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
+        const name=token[0], at=begin+token.index;
+        // An excerpt may start or end in the middle of a longer identifier.
+        if ((at && /\w/.test(body[at-1])) || /\w/.test(body[at+name.length] || '')) continue;
+        const config=/^CONFIG_\w+$/.test(name);
+        if (config) settings.add(name);
+        if (references.size<16 && name!==title && (config || this.symbols.has(name))) references.add(name);
       }
       const complete = !begin && body.length === preview.length;
       const declaration = kind === 'api' && complete ? preview.indexOf('\n\n') : -1;
@@ -253,6 +257,7 @@ class ManualIndex {
         ? excerpt(body.slice(declaration+2),0).replace(/@(a|p|c)\s+(?=\w)/g,'') : '';
       return {id, kind, file, title:title.slice(0,180), line:location, match,
         snippet:summary || excerpt(body,found),preview,references:[...references],
+        ...(settings.size && {settings:[...settings]}),
         ...(declaration>0 && {declaration}),...(!complete && {clipped:true})};
     });
     const result = {counts, items, start, files:this.files, partial:this.partial};

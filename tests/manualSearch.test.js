@@ -61,6 +61,18 @@ test('exact configuration references in Zephyr take priority over guide examples
   assert.deepEqual(list.slice(0,2).map(item=>item.title),['Options','Serial']);
   assert.equal(list[1].line,4);
   assert.deepEqual(list[1].references,['CONFIG_SERIAL_OTHER','CONFIG_SERIAL']);
+  assert.deepEqual(list[1].settings,['CONFIG_SERIAL_OTHER','CONFIG_SERIAL']);
+});
+
+test('build comparison uses unique complete symbols in the excerpt even after the link limit',()=>{
+  const index=new ManualIndex();
+  const names=Array.from({length:21},(_,i)=>'CONFIG_ITEM_'+i);
+  const start='# Compare\n'+names.join(' ')+' CONFIG_ITEM_1 ';
+  index.add('guide','guide.md',start+' '.repeat(3391-start.length)+'CONFIG_CUT_OFF');
+  const first=index.search({query:'compare'}).items[0];
+  assert.ok(first.clipped);
+  assert.equal(first.references.length,16);
+  assert.deepEqual(first.settings,names);
 });
 
 test('API previews use the complete signature and flag excerpts cut inside a description',()=>{
@@ -217,7 +229,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   }
   await write('VERSION','VERSION_MAJOR = 4\r\nVERSION_MINOR = 5\r\nPATCHLEVEL = 0\r\nEXTRAVERSION = rc1\r\nVERSION_TWEAK = 3');
   await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
-  await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\n');
+  await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n');
   await write('doc/releases/old.rst','k_mutex_lock');
   await write('include/zephyr/kernel.h','/** @brief Take the mutex */\nint k_mutex_lock(void);');
   const opened=[], queue=[], listeners={};
@@ -315,7 +327,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   target.targetSnapshot=async()=>({setup:{cacheStatus:'current'},target:{generated:true,zephyrBase:other,
     buildDir:{scheme:'file',fsPath:path.join(source,image)},app:{fsPath:path.join(root,image)}}});
   await write('a/zephyr/.config','CONFIG_SERIAL=y\n');
-  await write('b/zephyr/.config','\r\n# CONFIG_SERIAL is not set\r\nCONFIG_PASSWORD="keep private"\r\n');
+  await write('b/zephyr/.config','\r\n# CONFIG_SERIAL is not set\r\nCONFIG_PASSWORD="keep private"\r\nCONFIG_LABEL="local label"\r\nCONFIG_SPEED=115200\r\n');
   await manual.open({...lookup,apiName:'CONFIG_SERIAL'});
   const first=await results();
   assert.equal(first.setting.value,'y');
@@ -345,6 +357,42 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await write('b/zephyr/.config','CONFIG_LOG=y\n');
   listeners.save({uri:{scheme:'file',fsPath:file()}});
   assert.equal((await results()).setting.state,'absent');
+  await listeners.receive({type:'search',query:'k_mutex_lock',kind:'doc',page:0});
+  const docs=await results();
+  const compare=async data=>{
+    const id=data.items[0].id;
+    queue.length=0;
+    await listeners.receive({type:'compareSettings',id,session:data.session,sequence:data.sequence,names:['CONFIG_OTHER']});
+    return queue.find(row=>row.type==='sectionSettings');
+  };
+  const missing=await compare(docs);
+  assert.equal(missing.rows[1].value,'y');
+  assert.equal(missing.rows[0].state,'absent');
+  await write('b/zephyr/.config','CONFIG_LOG=n\nCONFIG_PASSWORD="keep private"\nCONFIG_LABEL="local label"\nCONFIG_SPEED=115200\n');
+  listeners.save({uri:{scheme:'file',fsPath:file()}});
+  const refreshed=await results();
+  const checked=await compare(refreshed);
+  assert.deepEqual(checked.rows.map(row=>row.state),['absent','found','set','hidden','found']);
+  assert.equal(checked.rows[4].value,'115200');
+  assert.doesNotMatch(JSON.stringify(checked),/keep private|local label|CONFIG_OTHER/);
+  const count=opened.length;
+  await listeners.receive({...checked,type:'openSetting',index:18});
+  await listeners.receive({...missing,type:'openSetting',index:1});
+  await listeners.receive({...checked,type:'openSetting',index:0,file:'another/.config'});
+  assert.equal(opened.length,count);
+  await listeners.receive({...checked,type:'openSetting',index:4,line:300});
+  assert.equal(opened.at(-1).options.selection.start.line,3);
+  await write('b/zephyr/.config','CONFIG_LOG=n\nCONFIG_SPEED=115200\n');
+  await listeners.receive({...checked,type:'openSetting',index:4});
+  assert.equal(opened.length,count+1);
+  const updated=await results();
+  assert.equal((await compare(updated)).rows[4].line,2);
+  image='a';
+  await listeners.change();
+  const switchedApp=await results();
+  assert.equal(switchedApp.session,updated.session);
+  assert.equal((await compare(switchedApp)).rows[0].value,'y');
+  assert.equal(await compare(updated),undefined);
   api.workspace.isTrusted=false;
   await listeners.change();
   const local=await results();
@@ -485,6 +533,38 @@ function exercise() {
     showApi({...formatted,clipped:true},11);
     check(!document.querySelector('dl') && document.querySelector('.preview').textContent.includes('仅显示匹配片段'),
       'truncation stays explicit');
+    const sheet={...item,preview:'CONFIG_SERIAL CONFIG_LOG',settings:['CONFIG_SERIAL','CONFIG_LOG','CONFIG_UNKNOWN']};
+    showApi(sheet,16);
+    const toggle=()=>document.querySelector('.section-settings > button');
+    check(toggle() && messages.at(-1).type!=='compareSettings','comparison stays lazy');
+    toggle().click();
+    check(messages.at(-1).type==='compareSettings' && messages.at(-1).id===item.id,'compare by page ID');
+    const values={type:'sectionSettings',session:4,sequence:16,id:item.id,app:'hello',board:'test',rows:[
+      {name:'CONFIG_SERIAL',state:'found',value:'y',line:5},
+      {name:'CONFIG_LOG',state:'found',value:'n',line:6},
+      {name:'CONFIG_UNKNOWN',state:'absent'}]};
+    send({...values,sequence:15});
+    check(!document.querySelector('.setting-entry'),'old response ignored');
+    send(values);
+    const entries=document.querySelectorAll('.setting-entry');
+    check(entries.length===3 && entries[0].textContent.includes('已启用') && entries[1].textContent.includes('已关闭')
+      && entries[2].textContent.includes('未记录'),'setting states');
+    check(entries[2].querySelectorAll('button').length===1,'no location for absent keys');
+    entries[1].lastChild.click();
+    check(messages.at(-1).type==='openSetting' && messages.at(-1).index===1,'open trusted location');
+    entries[0].firstChild.click();
+    check(input.value==='CONFIG_SERIAL' && messages.at(-1).kind==='all','name looks up setting');
+    send({...data,query:'CONFIG_SERIAL',sequence:17});
+    back.click();
+    send({...data,sequence:18,items:[sheet]});
+    check(toggle().getAttribute('aria-expanded')==='true' && messages.at(-1).type==='compareSettings',
+      'history restores comparison without caching values');
+    send({...values,sequence:18,rows:[{name:'CONFIG_'+'LONG_'.repeat(20),state:'found',value:'0xFF',line:50000}]});
+    check(document.documentElement.scrollWidth<=innerWidth,'long setting fits');
+    key(document.querySelector('.setting-entry button'),'Escape');
+    check(document.activeElement===toggle(),'Escape returns to the disclosure');
+    send({...values,sequence:18});
+    check(document.querySelector('.setting-list').hidden && !document.querySelector('.setting-entry'),'closing drops stale values');
     const symbol='CONFIG_SERIAL';
     showApi({...item,preview:'See CONFIG_SERIAL.',references:[symbol]},20);
     document.querySelector('.api-reference').click();
