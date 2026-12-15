@@ -100,7 +100,10 @@
 .build-feedback:not(:empty) {padding: 0 0 var(--wb-space-block, .65rem)}
 .build-feedback #build-readiness {font-size:1em; margin:0; color:var(--warn)}
 .build-feedback ul {padding-inline-start: 1.3em; margin: .35em 0 0}
-.build-feedback li {overflow-wrap: anywhere}
+.build-feedback li,.build-lld-hint {overflow-wrap: anywhere}
+.build-lld-hint {border-inline-start: 3px solid var(--warn); padding-inline-start: .7em}
+.build-lld-hint code {display:block; white-space:pre-wrap; margin:.4em 0; user-select:all}
+.build-lld-hint button {margin-inline-start:.5em}
 .build-feedback li button {margin-inline-start: .6em}
 .build-inspection {container:build-target / inline-size; border:1px solid var(--line); border-radius:var(--radius); background:var(--surface)}
 .build-inspection > details + details {border-block-start: 1px solid var(--line)}

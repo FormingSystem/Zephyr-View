@@ -46,8 +46,14 @@ function build_last_failure(state) {
   const failure = state.lastFailure;
   if (!failure) return '';
   const label = failure.action === 'configure' ? tr('配置失败', 'Configuration failed') : tr('构建失败', 'Build failed');
+  const hint=failure.lldCrash && failure.action==='configure' ?
+    '<p class="build-lld-hint">'+tr('Clang 配置探针中的 ld.lld 异常退出。可换新构建目录，尝试单线程链接。',
+      'ld.lld crashed in the Clang configure check. Try single-threaded linking in a new build directory.')+
+    ' <code>CMAKE_EXE_LINKER_FLAGS_INIT=-Wl,--threads=1</code> '+
+    tr('已有链接参数时，将 -Wl,--threads=1 追加到原值。','If linker flags are already set, append -Wl,--threads=1 to their value.')+
+    b(tr('查看附加参数','Review arguments'),'build-fix:arguments','plain','',state.busy || !state.trusted)+'</p>' : '';
   return '<p class="build-failure">'+esc(failure.method)+' · '+label+' ('+esc(failure.code)+') '+
-    b(tr('查看任务输出','View task output'),'build-fix:terminal','plain')+'</p>';
+    b(tr('查看任务输出','View task output'),'build-fix:terminal','plain')+'</p>'+hint;
 }
 
 function build_arguments(state) {

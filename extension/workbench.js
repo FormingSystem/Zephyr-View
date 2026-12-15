@@ -34,6 +34,7 @@ const {create_ide_commands} = require('./ideCommands');
 const {kconfig_command} = require('./sysbuild');
 const {Uri, l10n} = vscode;
 const running = new Set();
+const configureLogs = new Map();
 const sections = {build:'Build',workspace:'Workspace',configuration:'Project configuration',modules:'Modules',threads:'Concurrency analysis'};
 function documentHtml(view, base, title) {
   const nonce = randomBytes(20).toString('hex');
@@ -265,10 +266,16 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if(!listing) { running.add(key); ide.refresh(); }
     let restore;
     try {
-      if(action==='configure')restore=await prepareFileConfigure(s);
+      if(action==='configure') {
+        restore=await prepareFileConfigure(s);
+        if(process.platform==='win32') {
+          const probe=await require('./configureLog').watchConfigure(s.target.buildDir?.fsPath || s.build.fsPath);
+          configureLogs.set(key,probe);
+        }
+      }
       await vscode.tasks.executeTask(task);
     } catch(error) {
-      if(!listing) { running.delete(key); ide.refresh(); }
+      if(!listing) { configureLogs.delete(key); running.delete(key); ide.refresh(); }
       if(restore)await restore();
       throw error;
     }
@@ -817,6 +824,7 @@ function registerWorkbench(context, provider) {
     }
     if (!['configure','build'].includes(task.action)) return;
     if(!task.targetScope)return;
+    const probe=task.action==='configure' && configureLogs.get(task.buildKey);
     if (event.exitCode === 0 && task.overlayDiscovery) await context.workspaceState.update(task.overlayDiscovery,undefined);
     if (event.exitCode === 0 && task.fileReset) {
       await acknowledgeFileReset(context, task.fileReset);
@@ -824,6 +832,7 @@ function registerWorkbench(context, provider) {
     }
     const outcome=event.exitCode===0?undefined:{action:task.action,method:task.method,code:event.exitCode,
       time:Date.now(),terminalName:event.execution.task.name};
+    if(outcome && probe && await probe())outcome.lldCrash=true;
     if(outcome || context.workspaceState.get(task.targetScope)){
       await context.workspaceState.update(task.targetScope,outcome);
       await provider.refresh();
@@ -831,7 +840,7 @@ function registerWorkbench(context, provider) {
   }));
   context.subscriptions.push(vscode.tasks.onDidEndTask(e=>{
     const def=e.execution.task.definition;
-    if(def.type==='zephyrWorkbench' && def.action!=='list'){running.delete(def.buildKey);ide.refresh();safeRefresh();}
+    if(def.type==='zephyrWorkbench' && def.action!=='list'){configureLogs.delete(def.buildKey);running.delete(def.buildKey);ide.refresh();safeRefresh();}
   }));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e=>{
     if(e.affectsConfiguration('zephyrWorkbench.locations')) {editors.each(editor => editor.rescan());safeRefresh();}

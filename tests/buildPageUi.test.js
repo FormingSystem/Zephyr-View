@@ -76,7 +76,13 @@ function exerciseReadiness(check,get,base) {
   check(status.includes('Project BOARD unconfirmed') && !status.includes('Ready to configure'),'unknown project board presented as confirmed');
   check(get('[data-act="target:search:board"]').checkVisibility(),'unknown project board has no picker');
   hit('[data-act="build-run:configure"]','configure');
+  show({lastFailure:{action:'configure',method:'CMake',code:1,lldCrash:true},argsText:'APP=demo'});
+  const flags=get('#build-arguments').value;
+  check(get('.build-lld-hint code').textContent==='CMAKE_EXE_LINKER_FLAGS_INIT=-Wl,--threads=1','show optional LLVM workaround');
+  get('.build-lld-hint button').click();
+  check(document.activeElement.id==='build-arguments' && document.activeElement.value===flags,'review without rewriting arguments');
   show({flashLoaded:true,readiness:{configure:[],build:[]},lastFailure:{action:'build',method:'CMake',code:1}});
+  check(!get('.build-lld-hint'),'no linker hint for unrelated failures');
   hit('#build-flash [data-act="build-fix:terminal"]','showTerminal');
   hit('#build-flash [data-act="build-run:build"]','build');
   show({trusted:false});hit('#build-flash [data-act="build-fix:trust"]','manageTrust');
