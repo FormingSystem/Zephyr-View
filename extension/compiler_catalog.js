@@ -6,7 +6,7 @@ const {hostBinDirectories} = require('./hostExecutables');
 const {readBoards} = require('./boardCatalog');
 const {platformTarget, readPlatformArchitectures} = require('./platformArchitecture');
 const {hasCurrentBuild} = require('./target');
-const {compilerDirectories,toolchainDeclarations,buildArchitectures,probeCompilerPath} = require('./toolchainDiscoveryCache');
+const {compilerDirectories,toolchainDeclarations,buildArchitectures,sdkTargetRules,probeCompilerPath} = require('./toolchainDiscoveryCache');
 
 const unavailable = error=>['ENOENT','ENOTDIR','EACCES','EPERM','EISDIR'].includes(error.code);
 
@@ -114,14 +114,10 @@ function architectureChoices(expression) {
   return names.every(Boolean) ? names : [];
 }
 
-function condition(expression, facts, triple) {
-  if (/"|\bSTREQUAL\b/.test(expression)) {
-    const names=architectureChoices(expression);
-    return names.length ? names.includes(facts.arch) : undefined;
-  }
+function condition({names,terms}, facts, triple) {
+  if (names) return names.length ? names.includes(facts.arch) : undefined;
   // Flat AND/OR chains of build flags occur inside the architecture
   // branches. Preserve an unknown operand unless the result is certain.
-  const terms=expression.split(/\s+(AND|OR)\s+/);
   let value=flagValue(terms[0],facts,triple);
   for (let i=1;i<terms.length;i+=2) {
     const other=flagValue(terms[i+1],facts,triple);
@@ -161,7 +157,30 @@ function cmakeCode(script='') {
 function targetRules(script) {
   const uncommented=cmakeCode(script);
   const statements=uncommented.matchAll(/\b(if|elseif|else|endif|set|unset)\s*\(\s*([^()]*)\)/gi);
-  return Array.from(statements,([,keyword,raw])=>({command:keyword.toLowerCase(),value:raw.trim()}));
+  const steps=[],architectures=new Set();
+  let direct=false;
+  for (const [,keyword,raw] of statements) {
+    const command=keyword.toLowerCase(),value=raw.trim();
+    const step={command};
+    if (command==='if' || command==='elseif') {
+      if (/"|\bSTREQUAL\b/.test(value)) {
+        step.names=architectureChoices(value);
+        for (const arch of step.names) architectures.add(arch);
+      } else step.terms=value.split(/\s+(AND|OR)\s+/);
+    } else if (command==='set' || command==='unset') {
+      step.args=value.split(/\s+/);
+      if (step.args[0]==='CMAKE_C_COMPILER_TARGET') direct=true;
+    }
+    steps.push(step);
+  }
+  return {steps,architectures,variable:direct?'CMAKE_C_COMPILER_TARGET':'triple'};
+}
+
+// Script contents are independent of paths and build flags. Keep only
+// small programs and evaluate each board against its own generated flags.
+function readTargetRules(script) {
+  if (!script || script.length>65536 || Buffer.byteLength(script)>65536) return targetRules(script);
+  return sdkTargetRules.read(script,()=>targetRules(script));
 }
 
 function targetValue(word,facts,triple) {
@@ -175,16 +194,17 @@ function literalTarget(rules, facts, variable) {
   if (!facts.arch) return;
   const branches=[], candidates=new Set();
   let triple;
-  for (const {command,value} of rules) {
-    if (command==='if') branches.push(nextBranch(false,condition(value,facts,triple)));
+  for (const step of rules.steps) {
+    const {command}=step;
+    if (command==='if') branches.push(nextBranch(false,condition(step,facts,triple)));
     else if (command==='endif') {
       if (!branches.pop()) return;
     } else if (command==='elseif' || command==='else') {
       const previous=branches.pop();
       if (!previous) return;
-      branches.push(nextBranch(previous.taken,command==='else' ? true : condition(value,facts,triple)));
+      branches.push(nextBranch(previous.taken,command==='else' ? true : condition(step,facts,triple)));
     } else if (!branches.some(branch=>branch.active===false)) {
-      const [name,triplet,...extra]=value.split(/\s+/);
+      const [name,triplet,...extra]=step.args;
       const helper=variable==='CMAKE_C_COMPILER_TARGET' && name==='triple';
       if (!helper && name!==variable) continue;
       const known=command==='set' && triplet && !extra.length && branches.every(branch=>branch.active);
@@ -290,16 +310,8 @@ async function sdk_metadata(sdk, base) {
     declaration(path.join(base,'arch','arm64','Kconfig'))
   ]);
   const script = modern || await declaration(path.join(sdk_cmake,'target.cmake'));
-  // Only a literal architecture test is evidence. Do not infer support
-  // from unrelated CONFIG_* tests or commented-out targets.
-  const llvmRules=targetRules(llvm);
-  const architectures=new Set(llvmRules.filter(rule=>['if','elseif'].includes(rule.command))
-    .flatMap(rule=>architectureChoices(rule.value)));
-  // Some SDKs only declare triple. Once the C target is written explicitly,
-  // an unrelated helper is never a fallback for an unresolved assignment.
-  const direct=llvmRules.some(rule=>['set','unset'].includes(rule.command) && /^CMAKE_C_COMPILER_TARGET\b/.test(rule.value));
-  return {families, modern:Boolean(modern), script, split_arm:Boolean(arm64), architectures,
-    llvmRules,llvmVariable:direct?'CMAKE_C_COMPILER_TARGET':'triple'};
+  const [gnuRules,llvmRules]=await Promise.all([readTargetRules(script),readTargetRules(llvm)]);
+  return {families,modern:Boolean(modern),gnuRules,llvmRules,split_arm:Boolean(arm64)};
 }
 
 function probe_path(file) {
@@ -319,17 +331,17 @@ async function sdk_catalog(sdk, base, facts) {
   const metadata = await probeCompilerPath('sdk-metadata',key,()=>sdk_metadata(sdk,base));
   if (!metadata) return {options:[]};
   if (metadata.reason) return {options:[],reason:metadata.reason};
-  const {families,modern,script,split_arm,architectures} = metadata;
-  const triplet = sdk_triplet(script,{...facts,split_arm});
+  const {families,modern,gnuRules,llvmRules,split_arm} = metadata;
+  const triplet = literalTarget(gnuRules,{...facts,split_arm},'CROSS_COMPILE_TARGET_'+facts.arch);
   const extension = process.platform === 'win32' ? '.exe' : '';
   const options = [];
   const gcc = triplet && path.join(sdk,modern?'gnu':'',triplet,'bin',triplet+'-gcc'+extension);
-  const clang = architectures.has(facts.arch) && path.join(sdk,'llvm','bin','clang'+extension);
+  const clang = llvmRules.architectures.has(facts.arch) && path.join(sdk,'llvm','bin','clang'+extension);
   const [gnu,llvm] = await Promise.all([probe_image(gcc),probe_image(clang)]);
   if (gnu) options.push({id:'sdk:gnu',family:'gnu',label:'GNU · '+triplet,path:gcc,
     source:'sdk',compatibility:'sdk',variant:families?'zephyr/gnu':'zephyr'});
   if (llvm) {
-    const target=literalTarget(metadata.llvmRules,facts,metadata.llvmVariable);
+    const target=literalTarget(llvmRules,facts,llvmRules.variable);
     const label=target ? 'LLVM · Clang · '+target : 'LLVM · Clang';
     options.push({id:'sdk:llvm',family:'llvm',label,path:clang,
       source:'sdk',compatibility:'sdk',variant:'zephyr/llvm'});

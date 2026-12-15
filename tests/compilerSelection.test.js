@@ -424,6 +424,37 @@ test('LLVM targets shared by multiple architectures honor compound flag tests an
   assert.equal(catalog.sdk_triplet(gnu,{arch:'arc',config:new Map([['CONFIG_OPTION','y']])}),'arc-custom');
 });
 
+test('SDK rules reuse parsed programs, never board decisions, and follow edits and explicit refresh',async t=>{
+  const {sdk,base}=await fixture(t);
+  const {sdkTargetRules}=require('../extension/toolchainDiscoveryCache');
+  clearToolchainDiscovery();
+  t.after(clearToolchainDiscovery);
+  const read=sdkTargetRules.read.bind(sdkTargetRules);
+  let parsed=0;
+  t.mock.method(sdkTargetRules,'read',(key,load)=>read(key,()=>{parsed++;return load();}));
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const file=await put(sdk,'cmake/zephyr/llvm/target.cmake',[
+    'if(ARCH STREQUAL arm)','if(CONFIG_V8)','set(triple armv8m-none-eabi)',
+    'else()','set(triple armv7m-none-eabi)','endif()','endif()'
+  ].join('\n'));
+  const scan=async(useV8=false)=>(await catalog.sdk_catalog(sdk,base,{
+    arch:'arm',config:new Map(useV8?[['CONFIG_V8','y']]:[])
+  })).options.find(row=>row.family==='llvm')?.label;
+  assert.equal(await scan(),'LLVM · Clang · armv7m-none-eabi');
+  assert.equal(await scan(true),'LLVM · Clang · armv8m-none-eabi');
+  assert.equal(parsed,2,'one GNU and one LLVM program for two different builds');
+  const changed='if(ARCH STREQUAL arm)\nset(CMAKE_C_COMPILER_TARGET arm-other)\nendif()';
+  await fs.writeFile(file,changed);
+  assert.equal(await scan(),'LLVM · Clang · arm-other');
+  assert.equal(parsed,3,'only the changed SDK script is reparsed');
+  clearToolchainDiscovery();
+  assert.equal(await scan(),'LLVM · Clang · arm-other');
+  assert.equal(parsed,5);
+  await fs.writeFile(file,'#'+'字'.repeat(23000)+'\n'+changed.replace('arm-other','arm-large'));
+  assert.equal(await scan(),'LLVM · Clang · arm-large');
+  assert.equal(parsed,5,'oversized scripts in bytes bypass the shared parser cache');
+});
+
 test('conditional SDK triplets remain unknown until their Kconfig conditions are known',()=>{
   const script='if(CONFIG_ISA_ARCV3)\nset(CROSS_COMPILE_TARGET_arc arc64-zephyr-elf)\nelse()\nset(CROSS_COMPILE_TARGET_arc arc-zephyr-elf)\nendif()';
   assert.equal(catalog.sdk_triplet(script,{arch:'arc'}),undefined);
