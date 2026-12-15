@@ -40,13 +40,94 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
   }
 
+  // The filtered rows are already local. Walking them never asks the adapter
+  // for more data or rebuilds a possibly large table.
+  class ChangeNavigator {
+    constructor(t) {
+      this.t=t;
+      this.previous=button('↑',()=>this.move('ArrowUp'));
+      this.next=button('↓',()=>this.move('ArrowDown'));
+      this.position=el('output');
+      this.reveal=button(this.position,()=>this.select(this.current || this.visible[0],true));
+      this.root=el('div','studio-change-nav',this.previous,this.reveal,this.next);
+      this.root.setAttribute('role','group');
+      this.root.setAttribute('aria-label',t('定位可见变化','Navigate visible changes'));
+      for (const [item,label,key] of [
+        [this.previous,t('上一项变化','Previous change'),'ArrowUp'],
+        [this.next,t('下一项变化','Next change'),'ArrowDown']
+      ]) {
+        item.title=label+' · '+item.textContent+' · Home / End';
+        item.setAttribute('aria-label',label);
+        item.setAttribute('aria-keyshortcuts',key);
+      }
+      this.reset();
+    }
+    attach(panel,tools) {
+      this.panel=panel;
+      this.tools=tools;
+      panel.addEventListener('keydown',event=>{
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing ||
+            !(this.root.contains(event.target) || this.current?.cell===event.target) ||
+            !['ArrowUp','ArrowDown','Home','End'].includes(event.key)) return;
+        event.preventDefault();event.stopPropagation();this.move(event.key);
+      });
+      panel.addEventListener('click',event=>{
+        const pair=event.target.closest('.studio-value-pair');
+        const row=this.cells.get(pair?.parentElement);
+        if (row && !row.cell.hidden && window.getSelection().isCollapsed) this.select(row,true);
+      });
+    }
+    reset() {
+      this.cells=new WeakMap();
+      this.visible=[];
+      this.current=undefined;
+    }
+    index(row,value) {
+      row.cell=row.nodes.at(-1);
+      row.cell.tabIndex=-1;
+      row.key=value.expression===undefined ? this.t('变量 ','Variable ')+value.name : this.t('监视 ','Watch ')+value.expression;
+      this.cells.set(row.cell,row);
+    }
+    select(row,reveal=false) {
+      for (const node of this.current?.nodes || []) node.classList.remove('studio-current-change');
+      this.current?.cell.removeAttribute('aria-current');
+      this.current=row;
+      const total=this.visible.length;
+      this.position.textContent=(row ? row.index+1 : total ? '–' : '0')+' / '+total;
+      this.reveal.disabled=!total;
+      this.reveal.title=row ? this.t('定位当前变化','Reveal current change')+' · '+row.key :
+        this.t('定位第一项变化','Reveal first change');
+      this.reveal.setAttribute('aria-label',this.reveal.title+' · '+this.position.textContent);
+      this.previous.disabled=!total || row?.index===0;
+      this.next.disabled=!total || row?.index===total-1;
+      if (!row) return;
+      for (const node of row.nodes) node.classList.add('studio-current-change');
+      row.cell.setAttribute('aria-current','true');
+      if (!reveal) return;
+      row.cell.focus({preventScroll:true});
+      // Keep the source editor, canvas and workbench still. The sticky
+      // filters cover the upper part of the inspector's scroll area.
+      const top=this.tools.getBoundingClientRect().bottom;
+      const bottom=this.panel.getBoundingClientRect().bottom;
+      const rect=row.cell.getBoundingClientRect();
+      this.panel.scrollTop+=rect.top-top-Math.max(0,(bottom-top-rect.height)/2);
+    }
+    move(key) {
+      const last=this.visible.length-1;
+      const index={ArrowUp:(this.current?.index ?? last+1)-1,ArrowDown:(this.current?.index ?? -1)+1,
+        Home:0,End:last}[key];
+      if (this.visible[index]) this.select(this.visible[index],true);
+    }
+  }
+
   class DebugInspector {
     constructor(t,send) {
       this.t=t;this.send=send;
       this.frameSlot=el('div');this.values=el('div','studio-inspector-values');this.watchRows=el('div');
       this.summary=el('span');this.summary.setAttribute('role','status');
       this.filter=button(t('仅看变化','Changes only'),()=>this.filterChanges(!this.onlyChanges));
-      this.changes=el('div','studio-step-changes',this.summary,this.filter);
+      this.jump=new ChangeNavigator(t);
+      this.changes=el('div','studio-step-changes',this.summary,this.filter,this.jump.root);
       this.search=el('input');this.search.type='search';
       this.search.placeholder=t('筛选变量和监视：名称、类型或值','Filter variables and watches by name, type or value');
       this.search.setAttribute('aria-label',this.search.placeholder);
@@ -89,6 +170,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.listing=el('pre');this.message=el('small');this.message.setAttribute('role','status');
       this.inputs=el('fieldset','studio-inspector-controls',this.frameSlot,this.values,this.watchForm,this.watchRows,this.addressRow,this.listing);
       this.panel=el('section','studio-inspector studio-stack-content',this.tools,this.inputs,this.message);
+      this.jump.attach(this.panel,this.tools);
     }
     clearFilters() {
       this.search.value='';this.filterChanges(false);this.search.focus();
@@ -183,18 +265,27 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     indexRow(row,...nodes) {
       const text=[row.name,row.evaluateName,row.type,row.expression,row.value,row.previous,row.error].filter(Boolean).join('\n');
-      this.rows.push({nodes,changed:row.previous!==undefined,text:text.toLowerCase()});
+      const item={nodes,changed:row.previous!==undefined,text:text.toLowerCase()};
+      if (item.changed) this.jump.index(item,row);
+      this.rows.push(item);
     }
-    filterChanges(enabled) {
+    filterChanges(enabled,refocus=false) {
       this.onlyChanges=enabled;
       this.filter.setAttribute('aria-pressed',String(enabled));
       const query=this.search.value.trim().toLowerCase();
-      let count=0;
-      for (const {nodes,changed,text} of this.rows) {
+      let count=0,selected;
+      this.jump.visible=[];
+      for (const row of this.rows) {
+        const {nodes,changed,text}=row;
         const hidden=(enabled && !changed) || !text.includes(query);
         if (!hidden) count++;
+        if (changed && !hidden) {
+          row.index=this.jump.visible.push(row)-1;
+          if (row.key===this.jump.current?.key) selected=row;
+        }
         for (const node of nodes) if (node.hidden!==hidden) node.hidden=hidden;
       }
+      this.jump.select(selected,refocus);
       this.clear.hidden=!enabled && !this.search.value;
       this.matches.textContent=!count && (query || enabled) ? this.t('无匹配项','No matches') : count+' / '+this.rows.length;
     }
@@ -206,7 +297,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const after=el('strong','',value);
       after.title=this.t('当前值','Current value');
       const pair=el('code','studio-value-pair',prefix,before,' → ',after);
-      pair.setAttribute('aria-label',prefix+this.t('上一步 ','Previous step ')+row.previous+
+      pair.setAttribute('aria-label',(prefix || row.name+' ')+this.t('上一步 ','Previous step ')+row.previous+
         this.t('，当前值 ', ', current value ')+value);
       return pair;
     }
@@ -216,6 +307,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       const changedFrame=state.token===this.token && this.frameId!==undefined && model && model.frameId!==this.frameId;
       const reset=!trusted || !state.active || state.sessionId!==this.session || (state.paused && this.panel.hidden) ||
         changedFrame || (thread!==undefined && thread!==this.thread);
+      if (reset || !model || state.token!==this.token || model.viewId!==this.changeView) this.jump.reset();
+      this.changeView=model?.viewId;
+      const refocus=this.jump.current?.cell===document.activeElement;
       if (reset || !model || state.token!==this.token) this.resetPath(reset);
       if (reset) {this.search.value='';this.onlyChanges=false;}
       this.token=state.token;this.frameId=model?.frameId;
@@ -294,7 +388,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.changes.hidden=!comparable;
       this.summary.textContent=comparable ? t('上一步 L','Previous step L')+model.previousLine+' · '+changed+t(' 项变化',' changed') : '';
       this.tools.hidden=!trusted || (!this.rows.length && model.busy);
-      this.filterChanges(Boolean(this.onlyChanges));
+      this.filterChanges(Boolean(this.onlyChanges),refocus);
       if (restore) {
         this.panel.scrollTop=restore.top;
         this.trail.scrollLeft=this.trail.scrollWidth;

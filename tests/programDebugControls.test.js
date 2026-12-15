@@ -484,6 +484,82 @@ test('the inspector can isolate changed rows locally and expose old and new valu
       }});
   });
 
+async function changedRows(t) {
+  const h=await pausedCounter(t);
+  h.locals=()=>Array.from({length:100},(_,i)=>({
+    name:i===0 ? 'count' : 'sample_'+i,type:'int',
+    value:[0,40,99].includes(i) ? String(h.line+i) : String(i)
+  }));
+  await h.act('watchAdd','count');
+  h.results.evaluate=({expression})=>({result:String(expression==='count' ? h.line : h.line*2)});
+  await h.step();
+  let finish;
+  const read=h.results.evaluate;
+  h.results.evaluate=args=>args.expression==='count' ? new Promise(resolve=>{finish=()=>resolve(read(args));}) : read(args);
+  const before=h.calls('variables').length;
+  await h.step();
+  const pending=h.state();
+  finish();await turn();
+  assert.equal(h.calls('variables').length,before+1);
+  const ready=h.state();
+  h.results.evaluate=read;
+  await h.step();
+  return {initial:h.initial,pending,ready,next:h.state()};
+}
+
+test('move between visible changed locals and watches without re-rendering the list or sending more requests',
+  browser_required,async t=>{
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header><div style="height:200vh"></div>',input:await changedRows(t),
+      exercise:({initial,pending,ready,next})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        const {panel,search,filter,tools}=bar.inspector;
+        const query=text=>{search.value=text;search.dispatchEvent(new Event('input'));};
+        const key=(key,target=document.activeElement)=>target.dispatchEvent(
+          new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(0,200));};
+        const nav=panel.querySelector('.studio-change-nav'),number=()=>nav.querySelector('output').textContent;
+        const up=nav.querySelector('[aria-label="Previous change"]'),down=nav.querySelector('[aria-label="Next change"]');
+        const current=()=>panel.querySelector('.studio-current-change[aria-current]');
+        const check=(position,name)=>{
+          const row=current(),rect=row?.getBoundingClientRect();
+          expect(row && document.activeElement===row && number()===position,'position '+position);
+          expect(row.querySelector('code').getAttribute('aria-label').includes(name),'row '+name);
+          expect(rect.top>=tools.getBoundingClientRect().bottom-1 && rect.bottom<=panel.getBoundingClientRect().bottom+1,'visible '+name);
+          expect(!window.scrollY && panel.scrollWidth<=panel.clientWidth,'only the inspector scrolls');
+        };
+        bar.update(pending);
+        expect(number()==='– / 3','locals while a watch is pending');
+        down.click();check('1 / 3','count');
+        expect(up.disabled,'first item');
+        key('ArrowDown');check('2 / 3','sample_40');
+        bar.update(ready);check('2 / 5','sample_40');
+        const table=panel.querySelector('dl');
+        key('End');check('5 / 5','count =');
+        expect(down.disabled,'last item');
+        key('ArrowDown');check('5 / 5','count =');
+        up.click();check('4 / 5','count * 2');
+        key('Home');check('1 / 5','count');
+        panel.querySelectorAll('dd .studio-value-pair')[2].click();check('3 / 5','sample_99');
+        query('count');filter.click();
+        expect(number()==='– / 3' && !current(),'clear excluded change');
+        up.click();check('3 / 3','count =');
+        key('ArrowUp');check('2 / 3','count * 2');
+        query('count *');expect(number()==='1 / 1' && up.disabled && down.disabled,'only visible watch');
+        nav.querySelector('output').click();check('1 / 1','count * 2');
+        query('absent');expect(number()==='0 / 0' && !current() && panel.innerText.includes('No matches'),'empty');
+        query('count');search.focus();
+        expect(key('End',search) && !current(),'do not intercept typing');
+        down.focus();key('End');check('3 / 3','count =');
+        expect(panel.querySelector('dl')===table && actions.length===1,'no table rebuild or DAP request');
+        bar.update(next);
+        expect(!current() && number()==='– / 3' && search.value==='count' && filter.getAttribute('aria-pressed')==='true',
+          'fresh selection on step, keep query and changes only');
+      }});
+  });
+
 test('quick watch reuses a verified displayed value once, rejects stale rows and evaluates on the next stop',async t=>{
   const h=await pausedCounter(t);
   const id={frameId:20,ref:30,index:1,expression:'count'};

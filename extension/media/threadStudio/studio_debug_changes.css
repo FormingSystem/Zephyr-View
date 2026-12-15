@@ -20,10 +20,14 @@
 .studio-inspector :is(.studio-inspector-scopes,.studio-watch-row) {flex-wrap:wrap;}
 .studio-inspector :is(select,button) {max-width:100%;overflow-wrap:anywhere;}
 .studio-step-changes {
-  display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;
+  display:flex;align-items:center;flex-wrap:wrap;gap:.15rem .5rem;min-width:0;
   color:var(--vscode-descriptionForeground);
 }
-#commands .studio-step-changes button {color:var(--vscode-textLink-foreground,LinkText);}
+.studio-change-nav {display:flex;align-items:center;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.studio-change-nav output {display:block;min-width:3em;text-align:center;}
+#commands .studio-change-nav button {padding-inline:.4em;}
+#commands .studio-change-nav button:disabled {color:var(--vscode-disabledForeground,GrayText);}
+.studio-inspector:has(.studio-step-changes:not([hidden])) {max-height:min(22rem,max(33dvh,14rem),65dvh);}
 #commands :is(.studio-step-changes button,.studio-follow-path)[aria-pressed=true] {
   background:var(--vscode-button-secondaryBackground,Highlight);
   color:var(--vscode-button-secondaryForeground,HighlightText);
@@ -42,5 +46,11 @@
 .studio-inspector :is(dt,.studio-watch-row).studio-value-change {
   border-inline-start:3px solid var(--vscode-editorInfo-foreground,#3794ff);padding-inline-start:.45em;
 }
+.studio-inspector .studio-current-change {
+  background:color-mix(in srgb,var(--vscode-focusBorder,#3794ff) 24%,transparent);
+  box-shadow:inset 0 1px var(--vscode-focusBorder,Highlight),inset 0 -1px var(--vscode-focusBorder,Highlight);
+}
+.studio-inspector .studio-value-pair {cursor:pointer;}
+#commands .studio-current-change:focus-visible {outline-offset:-2px;}
 .studio-value-before {color:var(--vscode-descriptionForeground);}
 .studio-value-pair strong {color:var(--vscode-debugTokenExpression-value,var(--vscode-editor-foreground));}
