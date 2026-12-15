@@ -21,15 +21,46 @@
   }
 
   const navigation_bar = document.querySelector('header nav');
+  const stages={
+    target:['读取工程和目标','Reading project and target'],
+    manifest:['解析模块清单','Resolving module manifest'],
+    tools:['查找构建工具','Looking for build tools'],
+    plan:['核对构建配置','Checking build settings'],
+    board:['定位开发板设备树','Locating board devicetree'],
+    files:['核对配置文件','Checking configuration files'],
+    contents:['准备页面数据','Preparing view'],
+    compiler:['查找目标编译器','Finding target compilers']
+  };
+  const feedback=document.createElement('div');
+  const label=document.createElement('span');
+  label.textContent=tr('正在读取目标和构建环境…','Reading build target and environment…');
   const loading=document.createElement('label');
   loading.className='workbench-loading';
   loading.setAttribute('role','status');
-  loading.append(tr('正在读取目标和构建环境…','Reading build target and environment…'),document.createElement('progress'));
+  loading.append(label,document.createElement('progress'));
   const retry=document.createElement('button');
   retry.textContent=tr('重新加载','Retry');
-  retry.onclick=()=>{retry.hidden=true;loading.hidden=false;host.postMessage({action:'refresh'});};
+  retry.onclick=()=>{
+    retry.hidden=true;
+    label.textContent=tr(...stages.target)+'…';
+    loading.hidden=false;
+    host.postMessage({action:'refresh'});
+  };
   retry.hidden=true;
-  document.getElementById('main').append(loading,retry);
+  feedback.append(loading,retry);
+  document.getElementById('main').append(feedback);
+  function showProgress(data) {
+    if (data.version<=state?.version) return;
+    const page=Object.hasOwn(sections,data.destination) ? tr(...sections[data.destination])+' · ' : '';
+    if (state && !feedback.isConnected) {
+      feedback.className='workbench-refresh';
+      navigation_bar.parentElement.append(feedback);
+    }
+    loading.hidden=Boolean(data.targetLoadFailed);
+    retry.hidden=!data.targetLoadFailed;
+    if (data.targetLoadFailed) retry.textContent=page+tr('加载失败，重新加载','Load failed, retry');
+    else label.textContent=page+tr(...stages[data.targetProgress])+'…';
+  }
   for (const [key, labels] of Object.entries(sections)) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -52,7 +83,7 @@
   }
 
   window.addEventListener('message', ({data}) => {
-    if (data?.targetLoadFailed && !state) {loading.hidden=true;retry.hidden=false;return;}
+    if (data?.targetLoadFailed || Object.hasOwn(stages,data?.targetProgress)) return showProgress(data);
     if (data?.selectedLaunch && state?.page === 'build' && data.version === state.version) {
       const choice = document.getElementById('build-launch-choice');
       if (choice && state.launch?.choices.some(item => item.id === data.selectedLaunch)) {
@@ -65,7 +96,7 @@
       return;
     }
     if (!data || !Object.hasOwn(sections, data.page)) return;
-    loading.remove();retry.remove();
+    feedback.remove();
     if (threads && threadScope !== data.threadScope) {
       threads.dispose();
       threads = threadScope = undefined;

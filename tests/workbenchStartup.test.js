@@ -163,6 +163,35 @@ test('a failed initial target read stops the progress indicator and can be retri
   assert.equal(panel.messages.at(-1).app,'watch');
 });
 
+test('only slow refreshes announce the active destination, and later failures still allow retry',async t=>{
+  const host=setup(t);
+  await host.send('ready');
+  await host.send('goBuild');
+  const [panel]=host.panels;
+  await panel.send({action:'ready'});
+  assert.ok(!panel.messages.some(message=>message.targetProgress));
+  let release;
+  host.pending=new Promise(resolve=>{release=resolve;});
+  const waiting=host.send('goWorkspace');
+  for (let i=0;i<60 && !panel.messages.at(-1).targetProgress;i++)
+    await new Promise(resolve=>setTimeout(resolve,15));
+  const update=panel.messages.at(-1);
+  assert.equal(update.destination,'workspace');
+  assert.equal(update.targetProgress,'target');
+  release();
+  await waiting;
+  const steps=panel.messages.filter(message=>message.version===update.version && message.targetProgress);
+  assert.deepEqual(steps.map(message=>message.targetProgress),['target','manifest','tools','plan','board','contents']);
+  assert.equal(panel.messages.at(-1).page,'workspace');
+  host.captureError=true;
+  await host.send('goModules');
+  assert.ok(panel.messages.at(-1).targetLoadFailed);
+  assert.equal(panel.messages.at(-1).destination,'modules');
+  host.captureError=false;
+  await panel.send({action:'refresh'});
+  assert.equal(panel.messages.at(-1).page,'modules');
+});
+
 test('opening the sidebar leaves the editor alone, and hidden Build only probes for an explicit task', async t => {
   const host = setup(t);
   await host.send('ready');

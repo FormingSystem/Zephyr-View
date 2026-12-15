@@ -143,26 +143,31 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
   const execute = (...args) => vscode.commands.executeCommand(...args);
   const activateConfigurationWindow = () => panel && configurationWindow.activate(panel,vscode.window.tabGroups,execute);
   const method = s => build_method(s.folder, Boolean(s.manifest.root));
-  async function prepare_target(with_files, current) {
+  async function prepare_target(with_files, current, progress) {
     const s = await inspectWorkspace(provider,context,discovery);
     if (!current()) return;
     Object.assign(s,environmentConfig.resolve(context,s));
     if (s.folder) {
+      progress?.('manifest');
       const west = vscode.workspace.isTrusted ? s.tools.west : undefined;
       s.manifest = await manifests.resolve(s.manifest, west, setup.taskEnvironment(context,s));
     }
     if (!current()) return;
+    progress?.('tools');
     await discovery.apply(context,s);
     if (!current()) return;
+    progress?.('plan');
     s.setup = await setup.describe(context,s,method(s));
     if (!current()) return;
     s.lastFailure=await lastBuildFailure(context,s);
     setup.applyLastConfigureResult(s.setup,s.lastFailure);
     if (!current()) return;
     // The shared sidebar also needs the board source on non-build pages.
+    progress?.('board');
     s.devicetree = await devicetreeReferences(context, s);
     if (!current()) return;
     if (s.folder && vscode.workspace.isTrusted && with_files) {
+      progress?.('files');
       s.configurationFiles = await describeFiles(context, s, setup.taskEnvironment(context, s));
       apply_file_readiness(s.setup,s.configurationFiles);
     }
@@ -178,16 +183,29 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     // the newest request win before doing any I/O. Sidebar tasks bypass this.
     await new Promise(resolve=>setImmediate(resolve));
     if (!current()) return;
+    // Never flash a busy banner on a warm refresh. Once the wait is visible
+    // report only the stage actually in flight, not an estimated percentage.
+    let stage='target', visible=false;
+    const progress=next=>{
+      stage=next;
+      if (visible && current()) void panel.webview.postMessage({targetProgress:stage,destination:page,version});
+    };
+    const timer=setTimeout(()=>{visible=true;progress(stage);},250);
     try {
-      await refreshVisible(version,current);
+      await refreshVisible(version,current,progress);
     } catch (error) {
-      if (current()) throw error;
+      if (!current()) return;
+      if (snapshot) void panel.webview.postMessage({targetLoadFailed:true,destination:page,version});
+      throw error;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
-  async function refreshVisible(version,current) {
-    const s = await prepare_target(['build','configuration'].includes(page),current);
+  async function refreshVisible(version,current,progress) {
+    const s = await prepare_target(['build','configuration'].includes(page),current,progress);
     if (!s || !current()) return;
+    progress('contents');
     s.files = page==='build' ? await buildFiles(s) : [];
     if (!current()) return;
     s.flashLoaded = page==='build' && flashScope===studio_scope(s);
@@ -215,6 +233,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if (!current()) return;
     const show_toolchain = page === 'workspace' || page === 'build';
     const variables = show_toolchain ? environmentRows(s,s.folder ? setup.taskEnvironment(context,s) : s.environment) : [];
+    if (page === 'build' && s.folder && vscode.workspace.isTrusted) progress('compiler');
     const compilerChoices = page === 'build' && s.folder && vscode.workspace.isTrusted
       ? await environmentConfig.compiler_choices(context,s) : undefined;
     if (!current()) return;

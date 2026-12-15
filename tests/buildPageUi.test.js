@@ -115,6 +115,9 @@ function exerciseBuild() {
   try {
     const progress = get('main .workbench-loading progress'), retry = get('main button');
     check(progress?.checkVisibility() && retry.hidden && commands.at(-1)?.action==='ready','initial workbench progress');
+    const deliver=data=>window.dispatchEvent(new MessageEvent('message',{data}));
+    deliver({targetProgress:'tools',destination:'build',version:1});
+    check(get('main .workbench-loading').textContent==='Build · Looking for build tools…','report active phase');
     window.dispatchEvent(new MessageEvent('message',{data:{targetLoadFailed:true}}));
     check(!progress.checkVisibility() && retry.checkVisibility(),'failed discovery offers a retry');
     retry.click();
@@ -186,6 +189,19 @@ function exerciseBuild() {
     refresh();
     section('compiler').querySelector('[data-act="build-fix:definition-'+name+'"]').click();
     check(document.activeElement.id==='build-arguments','vendor definition jumps to arguments');
+    deliver({...target,version:2,page:'build'});
+    const currentBody=get('main').firstElementChild;
+    deliver({targetProgress:'tools',destination:'workspace',version:2});
+    check(!get('.workbench-refresh'),'late progress should not replace a completed page');
+    deliver({targetProgress:'manifest',destination:'configuration',version:3});
+    check(get('.workbench-refresh progress')?.checkVisibility() && get('.workbench-refresh').textContent.includes('Project configuration'),'display progress on switch');
+    check(get('main').firstElementChild===currentBody && document.documentElement.scrollWidth<=innerWidth,'preserve the current view without overflow');
+    deliver({targetLoadFailed:true,destination:'configuration',version:3});
+    check(retry.checkVisibility() && retry.textContent.includes('Project configuration'),'failed refresh offers a named retry');
+    retry.click();
+    check(commands.at(-1).action==='refresh' && progress.checkVisibility(),'retry a page switch');
+    deliver({...target,version:4,page:'build'});
+    check(!get('.workbench-refresh'),'remove status once updated');
     parent.postMessage({width:innerWidth,ok:true},'*');
   } catch (error) {parent.postMessage({width:innerWidth,error:error.message},'*');}
 }
@@ -206,7 +222,7 @@ test('build actions stay visible and remedies reveal the affected control across
     await fs.writeFile(path.join(dir,'view.html'),'<!doctype html><html lang="en"><meta charset="utf-8">'+head+
       header+'<main id="main" class="native-grid"></main>'+
       '<script>const commands=[],host={postMessage:m=>commands.push(m)},send=(action,id)=>commands.push({action,id});</script>'+body+
-      '<script>const studioArgumentDrafts=new Map();let targetPicker;'+exercisePickerRefresh.toString()+exerciseReadiness.toString()+';('+exerciseBuild.toString()+')();</script></html>');
+      '<script>const studioArgumentDrafts=new Map(),displayModuleState=()=>{},model={env:{}},stored=()=>({}),studioView={leave(){}},$=s=>document.querySelector(s);let targetPicker;'+exercisePickerRefresh.toString()+exerciseReadiness.toString()+';('+exerciseBuild.toString()+')();</script></html>');
     const runner = path.join(dir,'index.html');
     const widths = [360,612,1440];
     await fs.writeFile(runner,'<!doctype html><pre id="reports"></pre><script>const results=[];'+
