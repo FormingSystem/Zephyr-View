@@ -73,6 +73,13 @@
 .uml-zoom output {font-variant-numeric:tabular-nums; text-align:center; min-width:3em; color:var(--vscode-descriptionForeground);}
 .uml-footer {justify-content:center; padding:.3rem;}
 .uml-footer[hidden] {display:none;}
+.uml-relationship-seek {flex:0 0 100%; min-width:0; position:relative; text-align:center;}
+.uml-relationship-seek input[type=range] {width:min(38rem,100%); min-width:0; margin:0; padding:0; border:0;
+  background:transparent; accent-color:var(--uml-action); cursor:pointer;}
+.uml-relationship-seek span {position:absolute; bottom:calc(100% + .4em); left:50%; transform:translateX(-50%);
+  max-width:100%; width:max-content; box-sizing:border-box; padding:.4em .7em; pointer-events:none;
+  border:1px solid var(--uml-border); border-radius:.35em; font-variant-numeric:tabular-nums; color:var(--uml-ink);
+  background:var(--vscode-editorHoverWidget-background,var(--vscode-editor-background,Canvas)); overflow-wrap:anywhere;}
 .uml-canvas {position:relative; container-type:inline-size; overflow:auto; min-height:0; max-height:75vh; border:1px solid var(--uml-border); border-radius:5px; outline-offset:-2px;
   background-color:var(--vscode-editor-background); cursor:grab;}
 .ps-relations .uml-canvas {flex:1; max-height:none;}

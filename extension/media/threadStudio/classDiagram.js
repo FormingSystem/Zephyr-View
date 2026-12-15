@@ -545,6 +545,41 @@ globalThis.ZephyrClassDiagram = (() => {
     };
   }
 
+  // Preview from the page plan or the current filtered list. Dragging only
+  // updates the caption. Commit once on release (or a native keyboard step).
+  function relationshipSeek(view,total,title,describe,move) {
+    if (total<5) return;
+    const slider=el('input',''),caption=el('span','');
+    slider.type='range';slider.min='1';slider.max=String(total);
+    slider.setAttribute('aria-label',title);
+    caption.hidden=true;caption.setAttribute('aria-hidden','true');
+    const root=el('div','uml-relationship-seek',slider,caption);
+    function preview(at) {
+      const text=(at+1)+' / '+total+' · '+describe(at);
+      caption.textContent=text;
+      slider.setAttribute('aria-valuetext',text);
+    }
+    slider.oninput=()=>{
+      preview(slider.valueAsNumber-1);
+      caption.hidden=slider.value===slider.defaultValue;
+    };
+    slider.onchange=()=>{
+      caption.hidden=true;
+      if (!view.stale && view.foot.contains(root)) move(slider.valueAsNumber-1);
+    };
+    return {root,slider,update(at){
+      caption.hidden=true;
+      slider.disabled=view.stale;slider.defaultValue=slider.value=String(at+1);preview(at);
+    }};
+  }
+
+  function groupCaption(index,{groups}) {
+    const first=groups[0],last=groups.at(-1);
+    const start=first[1][0].edge.label || index.labels.get(first[0]);
+    const end=last[1].at(-1).edge.label || index.labels.get(last[0]);
+    return start===end?start:start+' … '+end;
+  }
+
   // Reuse the footer for the active list. The controls stay in the same
   // position as labels change, even when the next edge is on another page.
   function adjacentWalk(view,rows) {
@@ -588,7 +623,13 @@ globalThis.ZephyrClassDiagram = (() => {
     close.title=t('结束关系浏览','End relationship navigation');close.setAttribute('aria-label',close.title);
     const bar=el('div','uml-adjacent-walk',step(-1,t('上一条关系','Previous relationship')),find,
       step(1,t('下一条关系','Next relationship')),close);
-    return {bar,rows,position,update(at){
+    const seek=relationshipSeek(view,rows.length,t('定位匹配关系','Go to matching relationship'),at=>rows[at].name,at=>{
+      const {kind,query}=view.adjacentFilter;
+      view.locateAdjacent(rows,at,kind,query,'seek');
+    });
+    if (seek) seek.slider.dataset.linkStep='seek';
+    return {bar,rows,position,seek,update(at){
+      seek?.update(at);
       const current=rows[at];
       count.textContent=direction+' '+(at+1)+' / '+rows.length;
       name.textContent=current.name;
@@ -1062,28 +1103,32 @@ globalThis.ZephyrClassDiagram = (() => {
       this.page=Math.min(this.page,last);
       const notes=[];
       const current=pages[this.page];
-      if (this.adjacentWalk) notes.push(this.adjacentWalk.bar);
-      else if (last) {
+      if (this.adjacentWalk) {
+        if (this.adjacentWalk.seek) notes.push(this.adjacentWalk.seek.root);
+        notes.push(this.adjacentWalk.bar);
+      } else if (last) {
         const range=current.total?t('关系','Links')+' '+(current.start+1)+'–'+(current.start+current.count)+' / '+current.total+' · ':'';
         const text=range+(this.page+1)+' / '+(last+1);
         const find=button(text,()=>this.openLocal({adjacent:adjacentRows(this)}),'uml-adjacent-find');
         find.title=t('查找相邻关系','Find adjacent relationships');
         find.setAttribute('aria-label',find.title+' · '+text);
         find.setAttribute('aria-haspopup','dialog');find.disabled=this.stale;
-        notes.push(find);
-      }
-      if (last && !this.adjacentWalk) {
-        const move=by=>{
+        const move=(page,selector)=>{
           this.endPath();
-          this.page+=by;
+          this.page=page;
           if (current.total || pages[this.page].total) this.selected=undefined;
           this.canvas.scrollTo(0,0);
           this.render();
-          this.foot.querySelector('button:enabled')?.focus();
+          const active=this.foot.querySelector(selector) || this.foot.querySelector('button:enabled');
+          active?.focus({preventScroll:true});
         };
-        const prev=this.action('chevron-left',t('上一组关系','Previous relationships'),()=>move(-1));prev.disabled=!this.page;
-        const next=this.action('chevron-right',t('下一组关系','Next relationships'),()=>move(1));next.disabled=this.page===last;
-        notes.unshift(prev);notes.push(next);
+        const seek=relationshipSeek(this,pages.length,t('定位关系组','Go to relationship group'),
+          at=>groupCaption(this.index,pages[at]),at=>move(at,'.uml-relationship-seek input'));
+        if (seek) {seek.update(this.page);notes.push(seek.root);}
+        const prev=this.action('chevron-left',t('上一组关系','Previous relationships'),()=>move(this.page-1,'button:first-of-type:enabled'));
+        const next=this.action('chevron-right',t('下一组关系','Next relationships'),()=>move(this.page+1,'button:last-of-type:enabled'));
+        prev.disabled=!this.page;next.disabled=this.page===last;
+        notes.push(prev,find,next);
       }
       const omitted=Object.values(this.diagram.omitted||{}).some(Boolean);
       if (omitted) notes.push(el('small','',t('已达到分析数量上限。','Diagram analysis limit reached.')));

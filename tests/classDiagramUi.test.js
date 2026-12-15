@@ -522,6 +522,24 @@ function check_parallel_fields(check,t) {
   const plan=view.index.pages.get('hub');
   check(plan.length===240 && !view.index.rows && !view.index.adjacent && view.connections.length===5 &&
     view.grid.querySelectorAll('.uml-hit').length===5 && view.grid.clientHeight<1200,'bound a 1200-field pair before building search rows');
+  const seek=()=>q('.uml-relationship-seek input');
+  const preview=value=>{
+    seek().value=String(value);
+    seek().dispatchEvent(new Event('input'));
+    return seek().getAttribute('aria-valuetext');
+  };
+  const commit=()=>seek().dispatchEvent(new Event('change'));
+  const field=q('[data-uml-member]');
+  check(seek().max==='240' && preview(240).includes('rx_1196 … rx_1200') && q('[data-uml-member]')===field &&
+    !q('.uml-relationship-seek span').hidden && view.page===0 && !view.index.rows && !view.index.adjacent,
+    'dragging previews the page plan without drawing or indexing');
+  preview(1);
+  check(q('.uml-relationship-seek span').hidden,'returning to the original group dismisses preview without a change event');
+  preview(240);
+  commit();
+  check(view.page===239 && q('[data-uml-member]').dataset.memberIndex==='1195' && seek()===document.activeElement &&
+    !view.back.length && !jumps.length && seek().getBoundingClientRect().width>100,'commit once and keep the group slider focused');
+  preview(1);commit();
   q('.uml-footer button:last-child').click();
   check(q('.uml-adjacent-find').textContent.includes('6–10 / 1200') && q('[data-uml-member]').dataset.memberIndex==='5' &&
     q('button[data-uml-edge]').dataset.umlEdge==='5' && view.index.pages.get('hub')===plan,'advance the compact declarations with the wires');
@@ -540,8 +558,15 @@ function check_parallel_fields(check,t) {
   search.value='#240';search.dispatchEvent(new Event('input'));
   q('[data-result="edge:1199"]').click();
   check(q('.uml-evidence').dataset.memberIndex==='1199' && view.page===239 && !view.index.rows,'pick the exact last declaration locally');
+  const depth=view.back.length;
+  check(seek().max==='5' && seek().value==='5' && preview(2).includes('rx_1197') && view.selected==='edge:1199',
+    'preview is limited to matching links');
+  commit();
+  check(view.selected==='edge:1196' && seek()===document.activeElement && q('.uml-evidence').dataset.memberIndex==='1196' &&
+    view.back.length===depth,'seek in the filtered list without adding history');
+  preview(5);commit();
   q('[data-link-step="1"]').click();
-  check(q('.uml-hit.picked').dataset.umlEdge==='1195','walk just the final batch');
+  check(q('.uml-hit.picked').dataset.umlEdge==='1195' && seek().value==='1','walk just the final batch and synchronize the slider');
   q('[data-uml-pivot="port"]').click();
   check(view.page===239 && q('.uml-hit.picked').dataset.umlEdge==='1195','pivot to the reverse page of a parallel pair');
   q('.uml-back').click();
