@@ -222,6 +222,40 @@ function runStudio(t,input,exercise) {
 test('application studio opens nested per-site function bodies, folds branches, and retains project and native navigation',browser_required,t=>
   runStudio(t,application(),exercise));
 
+test('re-indexing rebinds the exact source path and drops it if that call moved',browser_required,t=>{
+  const files={'main.c':['int main(void) {','  run(1); run(2);','  return 0;','}'],'run.c':['void run(int x) { sink(x); }']};
+  const extra={'first.c':['void other(void) { missing(); }']};
+  const moved={'main.c':['int main(void) {','  run(1);  run(2);','  return 0;','}']};
+  return runStudio(t,[application(files),application({...extra,...files}),application({...extra,...files,...moved})],inputs=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=({graphs})=>{
+      const request=messages.findLast(m=>m.op==='controlFlow');
+      receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    };
+    const load=i=>{
+      if (i) receive({type:'projectFlow',status:'loading'});
+      receive({...inputs[i].model,revision:10+i});answer(inputs[i]);
+    };
+    receive({type:'openProjectStudio',application:'Refresh',trusted:true});
+    load(0);
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const click=selector=>path.querySelector(selector).click();
+    const next=()=>{click('.call-down');path.querySelectorAll('.call-site')[1].click();click('.call-name');};
+    next();answer(inputs[0]);
+    const site=i=>inputs[i].model.functions.find(f=>f.name==='main').calls[1].id;
+    check(site(0)!==site(1),'fixture must invalidate numeric references');
+    load(1);
+    check(path.querySelector('[aria-current]').textContent==='run' && path.querySelectorAll('.call-level').length===2,
+      'matching source identities keep the selected path after a loading state');
+    click('.call-parent');
+    check(messages.at(-1).id===site(1) && messages.at(-1).revision===11,'return uses the current handle at column 11');
+    answer(inputs[1]);next();load(2);
+    check(path.querySelector('[aria-current]').textContent==='run' && path.querySelectorAll('.call-level').length===1,
+      'an edited call site is not reattached by ordinal or name');
+  });
+});
+
 test('call path groups repeated calls and follows the exact occurrence, even on a shared source line',browser_required,t=>
   runStudio(t,application({'main.c':['int main(int x) {',' printf("a"); printf("b");',' if (x) printf("yes");',' else printf("no");',' return x;','}']}),({model,graphs})=>{
     const check=(ok,why)=>{if (!ok) throw Error(why);};

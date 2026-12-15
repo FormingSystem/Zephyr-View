@@ -303,7 +303,7 @@
     pathsAvailable=Boolean(panorama.appGraph && panorama.scope==='application' && !panorama.scopes.hidden && panorama.main!==undefined);
     const opening=changed || !showPath;
     showPath=pathsAvailable && preferredLevel!=='relations';
-    if (showPath && opening && !preferredLevel) {
+    if (showPath && opening && !preferredLevel && !overview.control.pathNav?.resumesTarget()) {
       const atCursor=cursor && model.functions.find(fn=>fn.uri===cursor.uri && fn.line<=cursor.line && cursor.line<=fn.end && panorama.appGraph.nodes.has(fn.id));
       overview.choose(atCursor?.id ?? panorama.main);
     } else if (showPath && !panorama.catalog.nodes.has(overview.selected)) overview.choose(panorama.main);

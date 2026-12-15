@@ -3,6 +3,7 @@
 /** A reading path is an explicit choice of call sites, not the runtime stack. */
 globalThis.ZephyrCallNavigation=(()=>{
   const position=site=>'L'+site.line+':'+(site.column+1);
+  const identity=site=>site && JSON.stringify([site.uri,site.line,site.column,site.name,site.signature]);
 
   class navigation {
     constructor(view) {
@@ -25,6 +26,7 @@ globalThis.ZephyrCallNavigation=(()=>{
     sync() {
       const {model,selected,inline}=this.view;
       if (this.model!==model) {
+        if (this.path.length) this.resume=this.snapshot();
         this.model=model;
         this.index=this.pending=this.buttons=this.drawer=undefined;
         this.path=[];
@@ -34,7 +36,8 @@ globalThis.ZephyrCallNavigation=(()=>{
         this.index??=ZephyrCallPath.index(model);
         if (this.path.at(-1)?.fn.id!==selected) {
           this.pending=undefined;
-          this.reset(this.index.path(selected));
+          if (!this.restore(this.resume)) this.reset(this.index.path(selected));
+          this.resume=undefined;
         }
       }
       this.visibility();
@@ -56,21 +59,34 @@ globalThis.ZephyrCallNavigation=(()=>{
     }
 
     snapshot() {
-      if (this.model) return {revision:this.model.revision,steps:this.path.map(({fn,via})=>[fn.id,via?.id]),
-        selected:this.selectedSite?.id};
+      if (this.model) return {app:this.model.applicationUri,steps:this.path.map(({fn,via})=>[identity(fn),identity(via)]),
+        selected:identity(this.selectedSite)};
+    }
+
+    resumesTarget() {
+      const {model,selected,by_id}=this.view;
+      return !!this.resume && this.resume.app===model?.applicationUri &&
+        this.resume.steps.at(-1)?.[0]===identity(by_id.get(selected));
     }
 
     restore(snapshot) {
-      if (!snapshot || snapshot.revision!==this.model?.revision || snapshot.steps.at(-1)?.[0]!==this.view.selected) return;
-      const path=[];
-      for (const [id,site] of snapshot.steps) {
-        const fn=this.view.by_id.get(id);
-        const via=path.at(-1)?.fn.calls?.find(call=>call.id===site && call.targets?.[0]===id);
-        if (!fn || (path.length && !via)) return;
-        path.push({fn,via});
+      // Refresh can renumber every handle. Bind each link again from the target,
+      // abandoning the saved route if even one call no longer resolves uniquely.
+      if (!snapshot || !this.index || snapshot.app!==this.model.applicationUri) return false;
+      const target=this.view.by_id.get(this.view.selected),{steps}=snapshot;
+      if (!target || steps.at(-1)?.[0]!==identity(target)) return false;
+      const path=[{fn:target}];
+      for (let i=steps.length-1;i>0;i--) {
+        const previous=this.index.up(path.at(-1).fn.id).filter(group=>identity(group.fn)===steps[i-1][0]);
+        if (previous.length!==1) return false;
+        const matches=previous[0].sites.filter(site=>identity(site)===steps[i][1]);
+        if (matches.length!==1) return false;
+        path.at(-1).via=matches[0];
+        path.push({fn:previous[0].fn});
       }
-      this.reset(path);
-      this.selectedSite=path.at(-1)?.fn.calls?.find(site=>site.id===snapshot.selected);
+      this.reset(path.reverse());
+      if (snapshot.selected) this.selectedSite=target.calls?.find(site=>identity(site)===snapshot.selected);
+      return true;
     }
 
     // Set the path before choose(): a cached graph can be drawn synchronously.
