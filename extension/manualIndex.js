@@ -119,6 +119,38 @@ function candidateMask(bits,words,guides) {
   return mask;
 }
 
+// Enumerate the surviving bits in file order, including bit 31. Visiting
+// every row defeats most of the filter's benefit on sparse symbol lookups.
+function matchingRows(mask) {
+  const ids=[];
+  for (let block=0;block<mask.length;block++) {
+    let bits=mask[block];
+    while (bits) {
+      ids.push(block*32+31-Math.clz32(bits & -bits));
+      bits &= bits-1;
+    }
+  }
+  return ids;
+}
+
+// Offsets are UTF-16 indices, like editor columns. Only the section being
+// stepped through keeps a line table, even if many result pages are cached.
+function lineStarts(body) {
+  const starts=[0];
+  for (let i=body.indexOf('\n');i!==-1;i=body.indexOf('\n',i+1)) starts.push(i+1);
+  return Uint32Array.from(starts);
+}
+
+function sourcePoint(starts,offset) {
+  let low=0,high=starts.length;
+  while (low+1<high) {
+    const mid=(low+high)>>>1;
+    if (starts[mid]>offset) high=mid;
+    else low=mid;
+  }
+  return {line:low,column:offset-starts[low]};
+}
+
 class ManualIndex {
   constructor() {
     this.rows = [];
@@ -256,8 +288,7 @@ class ManualIndex {
     const mask=this.filter && candidates===this.contents.all
       ? candidateMask(this.filter,translated,original!==english && this.contents.guide) : undefined;
     const ids = [];
-    for (const id of candidates) {
-      if (mask && !(mask[id>>>5] & (1<<(id&31)))) continue;
+    for (const id of mask ? matchingRows(mask) : candidates) {
       const row = this.rows[id];
       const words = row.kind === 'guide' ? terms : translated;
       if (!words.every(word => row.search.includes(word) || row.name.includes(word))) continue;
@@ -339,15 +370,20 @@ class ManualIndex {
       let i=0, match;
       while ((match=re.exec(row.body))) offsets[i++]=match.index;
       if (i!==offsets.length) return;
-      this.active={item,offsets};
+      this.active={item,offsets,starts:lineStarts(row.body)};
     }
-    return this.preview(item.id,item.match,this.active.offsets[at],{...item.point,at});
+    const offset=this.active.offsets[at];
+    return this.preview(item.id,item.match,offset,{...item.point,at},sourcePoint(this.active.starts,offset));
   }
 
-  preview(id,match,found,point) {
+  preview(id,match,found,point,position) {
     const {kind,file,title,line,body}=this.rows[id];
-    const location = kind==='api' || found<0 ? line : line+body.slice(0,found).split('\n').length-1;
-    if (point) point.column=found-body.lastIndexOf('\n',found-1)-1;
+    let location=line;
+    if (position) location+=position.line;
+    else if (kind!=='api' && found>0) {
+      for (let pos=body.indexOf('\n');pos>=0 && pos<found;pos=body.indexOf('\n',pos+1)) location++;
+    }
+    if (point) point.column=position?.column ?? found-body.lastIndexOf('\n',found-1)-1;
     const begin = Math.max(0,found-600);
     const preview = body.slice(begin,begin+3400);
     const references = new Set(), settings = new Set();

@@ -223,6 +223,39 @@ test('trigram filtering preserves ranked substrings, aliases, file order and sav
   assert.equal(index.rank('task_1031').all.length,0);
 });
 
+test('dense positions retain source order across bit boundaries and skip a masked full scan',async()=>{
+  const index=new ManualIndex();
+  const headers=Array.from({length:1050},(_,i)=>'# Tasks '+i+'\n'+(i<64 || i===1049?'k_example\n':''));
+  index.add('doc','tasks.md',headers.join(''));
+  await index.prepare();
+  let reads=0;
+  const list=index.contents.all;
+  index.contents.all=new Proxy(list,{get(target,key){
+    if (typeof key==='string' && /^\d+$/.test(key)) reads++;
+    return target[key];
+  }});
+  assert.deepEqual(index.rank('k_example').all,[...Array.from({length:64},(_,i)=>i),1049]);
+  assert.equal(reads,0,'a mask supplies ordered candidate IDs without walking all row IDs');
+  assert.equal(index.rank('k').all.length,1050,'short terms use the full index');
+  assert.ok(reads>=1050);
+});
+
+test('only the current manual section keeps line offsets, including blank lines and same-line matches',()=>{
+  const index=new ManualIndex();
+  index.add('doc','guide.md','# A\nitem item\n'+'\n'.repeat(8000)+' item\n# B\nitem item');
+  const [a,b]=index.search({query:'item'}).items;
+  const last=index.occurrence(a,2);
+  assert.equal(last.line,8003);
+  assert.equal(last.point.column,1);
+  const cached=index.active;
+  assert.equal(index.occurrence(a,1).point.column,5);
+  assert.equal(index.active,cached);
+  assert.equal(index.occurrence(b,0).line,8005);
+  assert.notEqual(index.active,cached);
+  index.add('guide','other.md','# Welcome');
+  assert.equal(index.active,undefined);
+});
+
 test('a saved chapter reuses untouched rows, including when sections move and IDs shift',async t=>{
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'zv-manual-save-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
