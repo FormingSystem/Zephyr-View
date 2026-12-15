@@ -227,6 +227,33 @@ test('API previews use the complete signature and flag excerpts cut inside a des
   }
 });
 
+test('return-code lookup keeps exact documented labels, reasons and raw header positions across saves',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-errors-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const index=new ManualIndex();
+  index.add('api','kernel.h',[
+    '/** @brief May mention -EBUSY.',' * @retval -EBUSY_OTHER Different.',' */ int mention(void);',
+    '/**',' * @code',' * @retval -EBUSY Example.',' * @endcode',' */ int snippet(void);',
+    '/** Lock.',' * @retval -EBUSY Lock held',' *   by @p owner.',' * @retval -EIO Device fault.',' */',
+    '__syscall int k_mutex_lock(void);','  /** \\retval -EBUSY Resource busy. */ int device(void);'
+  ].join('\r\n'));
+  index.add('doc','kernel.rst','-EBUSY mutex');
+  const scope={kind:'error',query:'ebusy'};
+  assert.equal(index.search({query:'-EBUSY'}).counts.error,2);
+  const result=index.search(scope);
+  assert.deepEqual(result.items.map(row=>row.title),['k_mutex_lock','device']);
+  assert.deepEqual(result.items.map(row=>[row.line,row.error.column]),[[10,11],[15,14]]);
+  assert.equal(result.items[0].snippet,'-EBUSY Lock held by owner.');
+  assert.equal(index.search({...scope,query:'-EBUSY 互斥锁'}).counts.error,1);
+  assert.equal(index.search({...scope,query:'-EIO'}).items[0].line,12);
+  assert.equal(index.search({...scope,query:'-EBUS'}).counts.error,0);
+  assert.equal(index.search({query:'k_mutex_lock'}).items[0].line,14);
+  await fs.writeFile(path.join(root,'kernel.h'),'\n/** @retval -EIO Retry. */\nint device(void);');
+  assert.equal(await index.updateFile(root,'kernel.h'),true);
+  assert.equal(index.search(scope).counts.error,0);
+  assert.equal(index.search({...scope,query:'EIO'}).items[0].line,2);
+});
+
 test('full phrases locate the matching line and Chinese terms prefer the relevant chapter',()=>{
   const index=new ManualIndex();
   index.add('guide','guide.md','# Activity\nActivity diagrams\n\nShow Activity nodes here.');
@@ -557,7 +584,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
   await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n\n.. code-block:: c\n\n    lock(a);\n');
   await write('doc/releases/old.rst','k_mutex_lock');
-  await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(void);\n/** Release. */ int unlock(void);\n/** @} */\n/** Other. */ int other(void);');
+  await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(void);\n/** @retval -EPERM Wrong owner. */ int unlock(void);\n/** @} */\n/** Other. */ int other(void);');
   const opened=[], queue=[], listeners={}, copied=[];
   const event=key=>cb=>{listeners[key]=cb;return {dispose(){delete listeners[key];}};};
   const panel={
@@ -614,6 +641,12 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await listeners.receive({type:'search',query:'',kind:'api',page:0,within:initial.items[0].file,group:'mutex_apis'});
   const group=await results();
   assert.equal(group.groupTitle,'Mutex APIs');
+  await listeners.receive({type:'search',kind:'error',query:'-EPERM',page:0});
+  const denied=await results();
+  assert.equal(denied.items[0].title,'unlock');
+  await listeners.receive({type:'open',id:denied.items[0].id,session:denied.session,sequence:denied.sequence,line:999});
+  const returnJump=opened.pop().options.selection;
+  assert.deepEqual([returnJump.start.line,returnJump.start.character,returnJump.end.character],[2,12,18]);
   assert.deepEqual(group.items.map(row=>row.title),['k_mutex_lock','unlock']);
   await listeners.receive({type:'search',query:'k_mutex_lock',kind:'all',page:0});
   await results();
@@ -930,6 +963,14 @@ function exercise() {
       'return codes keep links');
     check(document.querySelector('.section-warning') && !document.querySelector('bad_tag'),'warning is text only');
     check(document.documentElement.scrollWidth<=innerWidth,'API tables fit the split');
+    showApi({...formatted,errorCodes:['-EBUSY']},10);
+    document.querySelector('.find-error').click();
+    check(messages.at(-1).kind==='error' && messages.at(-1).query==='-EBUSY','follow an exact return code');
+    send({...data,query:'-EBUSY',kind:'error',counts:{...data.counts,error:1},
+      items:[{...formatted,snippet:'-EBUSY Try K_FOREVER.',error:{code:'-EBUSY'},line:22}]});
+    check(document.querySelector('.return-reason').textContent==='-EBUSY Try K_FOREVER.','return reason precedes signature');
+    document.querySelector('.bar button').click();
+    check(messages.at(-1).query==='k_mutex_lock','return to API after inspecting error');
     showApi({...formatted,preview:formatted.preview+'\n@code\n@param fake\n@endcode'},10);
     check(!document.querySelector('dl') && document.querySelector('.preview pre').textContent.includes('@param fake'),
       'do not turn an example into parameter documentation');

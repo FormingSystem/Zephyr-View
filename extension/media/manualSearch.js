@@ -42,7 +42,7 @@
   setting.hidden=true;
   setting.setAttribute('role','status');
   const examples = el('div','examples');
-  const kinds = {all:t('全部','All'),doc:t('Zephyr 文档','Zephyr docs'),api:'API',guide:t('插件手册','User guide'),example:t('代码示例','Examples')};
+  const kinds = {all:t('全部','All'),doc:t('Zephyr 文档','Zephyr docs'),api:'API',guide:t('插件手册','User guide'),example:t('代码示例','Examples'),error:t('错误码','Error codes')};
   let kind = 'all', page = 0, timer, current, session, openFirst = false;
   const filters = new Map();
   for (const [key,label] of Object.entries(kinds)) {
@@ -53,6 +53,7 @@
       search();
     });
     if (key==='example') tab.title=t('只查文档和手册中的完整代码块','Search complete code blocks in docs and guides');
+    if (key==='error') tab.title=t('只看文档明确列出该返回值的接口','Only APIs documenting this exact return code');
     filters.set(key,tab);
     tabs.append(tab);
   }
@@ -116,6 +117,7 @@
 
   function selectTab() {
     for (const [key,tab] of filters) tab.setAttribute('aria-pressed',String(kind===key));
+    filters.get('error').hidden=kind!=='error';
     matches.classList.toggle('file-list',!!within);
     tabs.hidden=!!within;
     examples.hidden=!!within || !!input.value;
@@ -125,6 +127,7 @@
     fileName.title=group ? within+' · '+group : within || '';
     if (!current) fileCount.textContent='';
     input.placeholder=group ? t('在同组接口中查找','Find in this API group') : within ? t('在此文件中查找','Find in this file')
+      : kind==='error' ? t('输入错误码，可加关键词，如 -EAGAIN mutex','Error code and optional terms, e.g. -EAGAIN mutex')
       : kind==='example' ? t('在示例中查找','Find in examples') : globalPrompt;
     input.setAttribute('aria-label',input.placeholder);
   }
@@ -255,6 +258,15 @@
     within=group=undefined;
     input.value=item.title;
     kind='example';
+    showIndex(0);
+    input.focus({preventScroll:true});
+  }
+  function findError(item,label) {
+    if (current?.loading || !current?.items.includes(item)) return;
+    remember();
+    within=group=undefined;
+    input.value=label;
+    kind='error';
     showIndex(0);
     input.focus({preventScroll:true});
   }
@@ -420,7 +432,12 @@
           body.append(list);
         }
         const term=el('dt','');
-        highlight(term,label,item.match);
+        if (tag==='retval' && item.errorCodes?.includes(label) && item.error?.code!==label && !current.loading) {
+          const find=button(label,()=>findError(item,label));
+          find.className='api-reference find-error';
+          find.title=t('查看哪些接口会返回','Find APIs returning')+' '+label;
+          term.append(find);
+        } else highlight(term,label,item.match);
         if (direction) term.append(el('small','direction',direction));
         block=el('dd','');
         list.append(term,block);
@@ -682,6 +699,11 @@
       source.append(find);
     }
     box.append(tools,source);
+    if (item.error) {
+      const note=el('div','return-reason');
+      note.append(el('strong','',item.error.code),' ',item.snippet.slice(item.error.code.length).trim());
+      box.append(note);
+    }
     if (item.clipped) box.append(el('small','address',t('仅显示匹配片段，打开原文查看完整内容。','Excerpt only. Open the file for the full text.')));
     if (item.settings?.length) box.append(sectionControl(item,previous));
     const formatted=item.kind==='api' && apiPreview(item);
@@ -802,6 +824,7 @@
     }
     progress.hidden = !data.loading;
     const total = data.counts[kind];
+    filters.get('error').hidden=kind!=='error' && !data.counts.error;
     if (group) fileName.textContent=data.groupTitle || group;
     if (within) fileCount.textContent=input.value ? t(total+' 项匹配',total+' matches') : t(total+' 项',total+' entries');
     for (const [key,tab] of filters) {
@@ -814,6 +837,8 @@
       ? t('组内没有匹配的接口。可清空搜索框或返回原来的结果。','No matching APIs in this group. Clear the search or go back.')
       : within
       ? t('本文件内没有匹配项。清空搜索框查看目录，或返回原来的结果。','No matches in this file. Clear the search to browse it, or go back to the results.')
+      : kind==='error'
+      ? t('没有接口明确列出此返回值。试试 -EAGAIN 或切换到「全部」查找正文。','No matching documented return values. Try -EAGAIN or choose All to search the text.')
       : kind==='example'
       ? t('没有匹配的完整示例。可切换到「全部」查找说明和原文。','No complete examples match. Choose All to include descriptions and source text.')
       : data.setting

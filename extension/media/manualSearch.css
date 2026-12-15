@@ -108,6 +108,12 @@ mark.current-hit {
 .api-body h3 {font-size:1em;margin:1.15em 0 .35em;}
 .api-body p {margin:.55em 0;}
 .api-body .section-warning,.api-body .section-deprecated {color:var(--vscode-editorWarning-foreground,inherit);}
+.return-reason {
+  margin:.4em;padding:.45em .65em;line-height:1.5;
+  background:var(--vscode-textCodeBlock-background,rgba(128,128,128,.1));
+  border-inline-start:3px solid var(--vscode-editorWarning-foreground,GrayText);
+}
+.return-reason strong {font-family:var(--vscode-editor-font-family,monospace);}
 .api-fields {display:grid;grid-template-columns:fit-content(35%) minmax(0,1fr);margin:0;}
 .api-fields dt,.api-fields dd {padding:.45em .2em;margin:0;border-top:1px solid var(--rule);}
 .api-fields dt {padding-right:1.1em;color:var(--vscode-symbolIcon-variableForeground,var(--vscode-editor-foreground));font-family:var(--vscode-editor-font-family,monospace);}

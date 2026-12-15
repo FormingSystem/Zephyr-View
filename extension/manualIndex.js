@@ -75,10 +75,40 @@ function headerGroups() {
   }};
 }
 
+// Keep Doxygen return locations in the original header coordinates. The
+// normalized preview strips indentation, leading stars and blank lines.
+function documentedErrors(raw,line,column) {
+  const errors=new Map();
+  let block,active;
+  for (const source of raw.split(/\r?\n/)) {
+    const text=source.replace(/^\s*\*?\s*/,'');
+    if (block) {
+      if (block.test(text)) block=undefined;
+    } else if (/^[@\\](code|verbatim)\b/.test(text) || /^(~~~|```)/.test(text)) {
+      active=undefined;
+      block=text.startsWith('```') ? /^```/ : text.startsWith('~~~') ? /^~~~/ :
+        text.includes('verbatim') ? /^[@\\]endverbatim\b/ : /^[@\\]endcode\b/;
+    } else if (/^[@\\]/.test(text)) {
+      const code=text.match(/^[@\\]retval\s+(-E[A-Z][A-Z0-9_]+)(?=\s|$)/)?.[1];
+      active=undefined;
+      if (code && !errors.has(code)) {
+        const start=source.indexOf(code);
+        active={code,line,column:column+start,reason:source.slice(start+code.length).trim().slice(0,220)};
+        errors.set(code,active);
+      }
+    } else if (active && text && active.reason.length<220) {
+      active.reason=(active.reason+' '+text.trim()).trim().slice(0,220);
+    } else if (!text) active=undefined;
+    line++;
+    column=0;
+  }
+  return errors.size ? errors : undefined;
+}
+
 // Documentation anchors only. Type resolution and definition lookup remain
 // with the C/C++ providers. Never treat a function call as an API declaration.
 function parseHeader(text, emit) {
-  let offset = 0, line = 1;
+  let offset = 0, line = 1, lineStart = 0;
   const scope=headerGroups();
   for (const match of text.matchAll(/\/\*\*([\s\S]*?)\*\//g)) {
     // The group opener may also document the first declaration.
@@ -96,9 +126,14 @@ function parseHeader(text, emit) {
       signature.match(/^(?!typedef\b)[a-zA-Z_][\w\s*]*?[\s*]([A-Za-z_]\w*)\s*\((?!\s*\*)/)?.[1];
     if (!name || name === '__attribute__') continue;
     const position = after + tail.search(/\S/);
-    while (offset < position) if (text[offset++] === '\n') line++;
+    let errors;
+    if (match[1].includes('retval')) {
+      while (offset < match.index) if (text[offset++] === '\n') {line++;lineStart=offset;}
+      errors=documentedErrors(match[1],line,match.index+3-lineStart);
+    }
+    while (offset < position) if (text[offset++] === '\n') {line++;lineStart=offset;}
     const comment = match[1].replace(/^\s*\* ?/gm, '').replace(/@brief\s+/, '').trim();
-    scope.record(emit({title:name, line, body:signature.replace(/\s*\{$/, '') + '\n\n' + comment}));
+    scope.record(emit({title:name, line, errors, body:signature.replace(/\s*\{$/, '') + '\n\n' + comment}));
   }
   return scope.groups;
 }
@@ -363,14 +398,14 @@ class ManualIndex {
     this.cache.clear();
     this.pages.clear();
     this.lastExamples=this.active=undefined;
-    const emit = ({title, line, body, depth}) => {
+    const emit = ({title, line, body, depth, errors}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
       if (kind === 'api') this.addSymbol(title);
       const name = normalize(title);
       const chapter = kind === 'doc' && path.basename(file,path.extname(file)).replace(/[_-]/g,' ') === name;
       this.contents.all.push(this.rows.length);
       this.contents[kind].push(this.rows.length);
-      this.rows.push({kind, file, title, line, body, depth, name, chapter, search:(file+'\n'+body).toLowerCase()});
+      this.rows.push({kind, file, title, line, body, depth, name, chapter, errors, search:(file+'\n'+body).toLowerCase()});
       return this.rows.length-start-1;
     };
     let groups;
@@ -551,7 +586,8 @@ class ManualIndex {
     const terms = term.split(' ').filter(Boolean).slice(0,12);
     const translated = terms.map(word => aliases.get(word) || word);
     const examples=kind==='example' && within===undefined;
-    const scope = (examples || Object.hasOwn(this.contents,kind)) ? kind : 'all';
+    const errors=kind==='error' && within===undefined;
+    const scope = (examples || errors || Object.hasOwn(this.contents,kind)) ? kind : 'all';
     const pageNumber = Math.max(0,Math.trunc(page) || 0);
     // A cached page can outlive its ranking. Check before computing either
     // the file subset or a fresh global ranking.
@@ -566,12 +602,24 @@ class ManualIndex {
       : this.inFile(within,this.sources.get(within)?.kind==='guide' ? terms : translated,group);
     const setting=settingPattern(term);
     const exactExample=examples && /^\w+$/.test(term) && (!!setting || hits.api.some(id=>this.rows[id].name===term));
-    const ids = examples ? this.exampleHits(hits,terms,translated,exactExample) : hits[scope];
+    const code=within===undefined && /^-?e[a-z][a-z0-9_]+$/.test(terms[0] || '')
+      ? '-'+terms[0].replace(/^-/,'').toUpperCase() : undefined;
+    const returned=code ? hits.api.filter(id=>this.rows[id].errors?.has(code)) : [];
+    const ids = errors ? returned : examples ? this.exampleHits(hits,terms,translated,exactExample) : hits[scope];
     const start = Math.max(0, Math.min(Math.ceil(ids.length / 20) - 1, pageNumber)) * 20;
     const counts = Object.fromEntries(Object.entries(hits).map(([key,list]) => [key,list.length]));
     if (examples) counts.example=ids.length;
+    if (errors || returned.length) counts.error=returned.length;
     const items = ids.slice(start, start+20).map(id => {
       const {kind,body} = this.rowFor(id);
+      if (errors) {
+        const error=this.rows[id].errors.get(code);
+        const preview=this.preview(id,code,0);
+        preview.error=error;
+        preview.line=error.line;
+        preview.snippet=code+' '+error.reason.replace(/[@\\](a|p|c)\s+(?=\w)/g,'');
+        return preview;
+      }
       const words = kind === 'guide' ? terms : translated;
       const lower = body.toLowerCase();
       let match = words.join(' ');
@@ -617,7 +665,7 @@ class ManualIndex {
   }
 
   preview(id,match,found,point,position) {
-    const {kind,file,title,line,body,depth,block,section,group}=this.rowFor(id);
+    const {kind,file,title,line,body,depth,block,section,group,errors}=this.rowFor(id);
     let location=line;
     if (position) location+=position.line;
     else if (kind!=='api' && found>0) {
@@ -646,6 +694,7 @@ class ManualIndex {
     const source=this.sources.get(file);
     return {id, kind, file, title:title.slice(0,180), line:location, match,
       ...(group && {group}),
+      ...(errors && {errorCodes:[...errors.keys()]}),
       ...(source.count>1 && {outline:{index:(section ?? id)-source.start,total:source.count,depth}}),
       ...(point && {point:{firstLine:location,...point,offset:found-begin}}),
       snippet:summary || excerpt(body,found),preview,references:[...references],
