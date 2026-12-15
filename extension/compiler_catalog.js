@@ -107,9 +107,32 @@ function testedArchitecture(expression) {
   if (literal) return literal[1] || literal[2];
 }
 
+// Accept only alternative literal architectures. A guard involving an
+// unrelated variable is not evidence that the SDK supports a board.
+function architectureChoices(expression) {
+  const names=expression.split(/\s+OR\s+/).map(testedArchitecture);
+  return names.every(Boolean) ? names : [];
+}
+
 function condition(expression, facts, triple) {
-  const target=testedArchitecture(expression);
-  if (target) return facts.arch===target;
+  if (/"|\bSTREQUAL\b/.test(expression)) {
+    const names=architectureChoices(expression);
+    return names.length ? names.includes(facts.arch) : undefined;
+  }
+  // Flat AND/OR chains of build flags occur inside the architecture
+  // branches. Preserve an unknown operand unless the result is certain.
+  const terms=expression.split(/\s+(AND|OR)\s+/);
+  let value=flagValue(terms[0],facts,triple);
+  for (let i=1;i<terms.length;i+=2) {
+    const other=flagValue(terms[i+1],facts,triple);
+    const decisive=terms[i]==='OR';
+    if (value===decisive || other===decisive) value=decisive;
+    else if (value===undefined || other===undefined) value=undefined;
+  }
+  return value;
+}
+
+function flagValue(expression,facts,triple) {
   if (triple && /^DEFINED\s+triple$/.test(expression)) return true;
   const test=/^(NOT\s+)?(DEFINED\s+)?(CONFIG_\w+)$/.exec(expression);
   if (!test) return;
@@ -271,7 +294,7 @@ async function sdk_metadata(sdk, base) {
   // from unrelated CONFIG_* tests or commented-out targets.
   const llvmRules=targetRules(llvm);
   const architectures=new Set(llvmRules.filter(rule=>['if','elseif'].includes(rule.command))
-    .map(rule=>testedArchitecture(rule.value)).filter(Boolean));
+    .flatMap(rule=>architectureChoices(rule.value)));
   // Some SDKs only declare triple. Once the C target is written explicitly,
   // an unrelated helper is never a fallback for an unresolved assignment.
   const direct=llvmRules.some(rule=>['set','unset'].includes(rule.command) && /^CMAKE_C_COMPILER_TARGET\b/.test(rule.value));
