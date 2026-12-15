@@ -47,11 +47,42 @@ function parseGuide(file, text, emit) {
   flush(lines.length);
 }
 
+// Only balanced Doxygen blocks in this header establish a group. Offsets
+// stay relative to the file when a save shifts all the following global IDs.
+function headerGroups() {
+  const groups=new Map(), stack=[];
+  let pending;
+  function directive(comment) {
+    const start=comment.match(/[@\\](?:defgroup|addtogroup|weakgroup)\s+([\w.-]+)([^\r\n@\\]*)/);
+    if (start) pending={id:start[1],title:start[2].trim().slice(0,100),indices:[]};
+    const markers=comment.match(/[@\\][{}]/g);
+    for (const marker of markers || []) {
+      if (marker[1]==='{') stack.push(pending);
+      else {
+        const block=stack.pop();
+        if (block?.indices.length) {
+          const group=groups.get(block.id);
+          if (!group) groups.set(block.id,block);
+          else for (const index of block.indices) group.indices.push(index);
+        }
+      }
+      pending=undefined;
+    }
+    if (!start) pending=undefined;
+  }
+  return {groups,directive,record(index) {
+    if (index!==undefined) stack.at(-1)?.indices.push(index);
+  }};
+}
+
 // Documentation anchors only. Type resolution and definition lookup remain
 // with the C/C++ providers. Never treat a function call as an API declaration.
 function parseHeader(text, emit) {
   let offset = 0, line = 1;
+  const scope=headerGroups();
   for (const match of text.matchAll(/\/\*\*([\s\S]*?)\*\//g)) {
+    // The group opener may also document the first declaration.
+    scope.directive(match[1]);
     const after = match.index + match[0].length;
     const tail = text.slice(after, after + 800);
     const declaration = tail.match(/^\s*(#\s*define\s+[A-Za-z_]\w*[^\n]*|[^#;{}\/]*?[;{])/);
@@ -67,8 +98,9 @@ function parseHeader(text, emit) {
     const position = after + tail.search(/\S/);
     while (offset < position) if (text[offset++] === '\n') line++;
     const comment = match[1].replace(/^\s*\* ?/gm, '').replace(/@brief\s+/, '').trim();
-    emit({title:name, line, body:signature.replace(/\s*\{$/, '') + '\n\n' + comment});
+    scope.record(emit({title:name, line, body:signature.replace(/\s*\{$/, '') + '\n\n' + comment}));
   }
+  return scope.groups;
 }
 
 const normalize = value => value.trim().toLowerCase().replace(/\(\s*\)$/, '').replace(/\s+/g, ' ');
@@ -339,10 +371,19 @@ class ManualIndex {
       this.contents.all.push(this.rows.length);
       this.contents[kind].push(this.rows.length);
       this.rows.push({kind, file, title, line, body, depth, name, chapter, search:(file+'\n'+body).toLowerCase()});
+      return this.rows.length-start-1;
     };
-    if (kind === 'api') parseHeader(text, emit);
-    else parseGuide(file, text, emit);
-    this.sources.set(file,{kind,start,count:this.rows.length-start,bytes});
+    let groups;
+    if (kind === 'api') {
+      groups=parseHeader(text,emit);
+      for (const {id,title,indices} of groups.values()) {
+        if (indices.length<2) continue;
+        indices.forEach((offset,index)=>{
+          this.rows[start+offset].group={id,title:title || id,index,total:indices.length};
+        });
+      }
+    } else parseGuide(file, text, emit);
+    this.sources.set(file,{kind,start,count:this.rows.length-start,bytes,groups});
   }
 
   // Preserve the original file order and reuse the other parsed rows. A
@@ -369,6 +410,7 @@ class ManualIndex {
     }
     this.bytes += update.bytes - source.bytes;
     source.bytes = update.bytes;
+    source.groups = update.sources.get(file).groups;
     if (source.count === update.rows.length) {
       update.rows.forEach((row,i)=>{
         const id=source.start+i;
@@ -455,12 +497,13 @@ class ManualIndex {
 
   // A file key only selects an existing range in the parsed index. Keep the
   // source order, ignore path-only hits and never fall back to a global scan.
-  inFile(file,words) {
+  inFile(file,words,group) {
     const source=this.sources.get(file);
     const hits={all:[], api:[], doc:[], guide:[]};
     if (!source) return hits;
     const {start,count,kind}=source;
-    const ids=this.contents.all.slice(start,start+count);
+    const ids=group===undefined ? this.contents.all.slice(start,start+count)
+      : (source.groups?.get(group)?.indices || []).map(offset=>start+offset);
     hits.all=hits[kind]=words.length ? ids.filter(id=>{
       const {name,search}=this.rows[id];
       const body=search.indexOf('\n')+1;
@@ -503,7 +546,7 @@ class ManualIndex {
     return {...row,section,block,line:row.line+block.first,body:row.body.slice(block.from,block.to)};
   }
 
-  search({query = '', kind = 'all', page = 0, within} = {}) {
+  search({query = '', kind = 'all', page = 0, within, group} = {}) {
     const term = normalize(query.slice(0, 120));
     const terms = term.split(' ').filter(Boolean).slice(0,12);
     const translated = terms.map(word => aliases.get(word) || word);
@@ -512,7 +555,7 @@ class ManualIndex {
     const pageNumber = Math.max(0,Math.trunc(page) || 0);
     // A cached page can outlive its ranking. Check before computing either
     // the file subset or a fresh global ranking.
-    const key = JSON.stringify([term,scope,pageNumber,within]);
+    const key = JSON.stringify([term,scope,pageNumber,within,group]);
     const cached = this.pages.get(key);
     if (cached) {
       this.pages.delete(key);
@@ -520,7 +563,7 @@ class ManualIndex {
       return cached.partial===this.partial ? cached : {...cached,partial:this.partial};
     }
     const hits = within === undefined ? this.rank(term)
-      : this.inFile(within,this.sources.get(within)?.kind==='guide' ? terms : translated);
+      : this.inFile(within,this.sources.get(within)?.kind==='guide' ? terms : translated,group);
     const setting=settingPattern(term);
     const exactExample=examples && /^\w+$/.test(term) && (!!setting || hits.api.some(id=>this.rows[id].name===term));
     const ids = examples ? this.exampleHits(hits,terms,translated,exactExample) : hits[scope];
@@ -548,7 +591,8 @@ class ManualIndex {
       while (re.test(body)) total++;
       return this.preview(id,match,first.index,{at:0,total,exact});
     });
-    const result = {counts, items, start, files:this.files, partial:this.partial};
+    const groupTitle=group && this.sources.get(within)?.groups?.get(group)?.title;
+    const result = {counts, items, start, files:this.files, partial:this.partial,...(groupTitle && {groupTitle})};
     if (this.pages.size >= 24) this.pages.delete(this.pages.keys().next().value);
     this.pages.set(key,result);
     return result;
@@ -573,7 +617,7 @@ class ManualIndex {
   }
 
   preview(id,match,found,point,position) {
-    const {kind,file,title,line,body,depth,block,section}=this.rowFor(id);
+    const {kind,file,title,line,body,depth,block,section,group}=this.rowFor(id);
     let location=line;
     if (position) location+=position.line;
     else if (kind!=='api' && found>0) {
@@ -601,6 +645,7 @@ class ManualIndex {
       ? excerpt(body.slice(declaration+2),0).replace(/@(a|p|c)\s+(?=\w)/g,'') : '';
     const source=this.sources.get(file);
     return {id, kind, file, title:title.slice(0,180), line:location, match,
+      ...(group && {group}),
       ...(source.count>1 && {outline:{index:(section ?? id)-source.start,total:source.count,depth}}),
       ...(point && {point:{firstLine:location,...point,offset:found-begin}}),
       snippet:summary || excerpt(body,found),preview,references:[...references],

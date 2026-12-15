@@ -51,6 +51,40 @@ test('callback declarations use their typedef and API lookups prioritize explana
   assert.deepEqual(list[2].references,['k_mutex_lock']);
 });
 
+test('API peers use the nearest documented group and keep file-local order after an edit',async t=>{
+  const index=new ManualIndex();
+  const header=[
+    '/** @defgroup locks Mutex APIs', ' * @ingroup kernel', ' * @{', ' */',
+    '/** Init. */ int setup(void);',
+    '/** @defgroup other Nested group @{ */','/** Child. */ int k_mutex_child(void);','/** @} */',
+    '/** Lock. */ int k_mutex_lock(void);','/** Release. */ int finish(void);','/** @} */',
+    '/** Unrelated. */ int k_mutex_extra(void);',
+    '/** \\addtogroup locks */','/** @{ */','/** Wrapper. */ int more(void);','/** @} */',
+    '/** @defgroup open Incomplete @{ */','/** Orphan. */ int orphan(void);','/** Second. */ int second(void);'
+  ].join('\n');
+  index.add('api','codes.h','/** @defgroup codes Types @{ */\n#define KEY_T 1\n/** Value. */\n#define VALUE_T 2\n/** @} */');
+  assert.deepEqual(index.search({kind:'api',within:'codes.h',group:'codes'}).items.map(row=>row.title),['KEY_T','VALUE_T']);
+  index.add('api','kernel.h',header);
+  index.add('api','other.h','/** @defgroup locks Another @{ */\n/** Other. */ int outside(void);\n/** @} */');
+  const query={kind:'api',within:'kernel.h',group:'locks'};
+  const names=result=>result.items.map(item=>item.title);
+  assert.deepEqual(names(index.search(query)),['setup','k_mutex_lock','finish','more']);
+  assert.deepEqual(index.search({query:'k_mutex_lock'}).items[0].group,
+    {id:'locks',title:'Mutex APIs',index:1,total:4});
+  assert.deepEqual(names(index.search({...query,query:'release'})),['finish']);
+  assert.deepEqual(names(index.search({...query,group:'missing'})),[]);
+  assert.equal(index.search({...query,group:undefined}).items.length,8);
+  assert.equal(index.search({query:'orphan'}).items[0].group,undefined);
+  assert.equal(index.search({query:'k_mutex_extra'}).items[0].group,undefined);
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-group-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  await fs.writeFile(path.join(root,'kernel.h'),header.replace('defgroup locks','defgroup changed'));
+  assert.equal(await index.updateFile(root,'kernel.h'),true);
+  assert.deepEqual(names(index.search(query)),['more']);
+  assert.deepEqual(names(index.search({...query,group:'changed'})),['setup','k_mutex_lock','finish']);
+  assert.equal(index.search({query:'k_mutex_lock'}).items[0].group.id,'changed');
+});
+
 test('exact configuration references in Zephyr take priority over guide examples and longer names',()=>{
   const index=new ManualIndex();
   index.add('guide','guide.md','# Look up CONFIG_SERIAL\nCONFIG_SERIAL');
@@ -523,7 +557,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
   await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n\n.. code-block:: c\n\n    lock(a);\n');
   await write('doc/releases/old.rst','k_mutex_lock');
-  await write('include/zephyr/kernel.h','/** @brief Take the mutex */\nint k_mutex_lock(void);');
+  await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(void);\n/** Release. */ int unlock(void);\n/** @} */\n/** Other. */ int other(void);');
   const opened=[], queue=[], listeners={}, copied=[];
   const event=key=>cb=>{listeners[key]=cb;return {dispose(){delete listeners[key];}};};
   const panel={
@@ -577,6 +611,12 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(opened[0].file,path.join(source,'include/zephyr/kernel.h'));
   assert.equal(opened[0].options.selection.start.line,1);
   assert.equal(opened[0].options.viewColumn,3,'open the result without adding another group');
+  await listeners.receive({type:'search',query:'',kind:'api',page:0,within:initial.items[0].file,group:'mutex_apis'});
+  const group=await results();
+  assert.equal(group.groupTitle,'Mutex APIs');
+  assert.deepEqual(group.items.map(row=>row.title),['k_mutex_lock','unlock']);
+  await listeners.receive({type:'search',query:'k_mutex_lock',kind:'all',page:0});
+  await results();
   await write('include/zephyr/kernel.h','/** @brief New declaration */\nint k_mutex_unlock(void);');
   listeners.save({uri:{scheme:'file',fsPath:opened[0].file}});
   const saved=await results();
@@ -1052,7 +1092,29 @@ function exercise() {
     check(!outline.hidden && current()==='Last section','restore file on forward');
     key(input,'Escape');
     check(outline.hidden && input.value==='mutex','Escape leaves the outline');
-    showApi(formatted,33);
+    const grouped={...formatted,group:{id:'mutex_apis',title:'Mutex APIs',index:1,total:2},outline:{index:21,total:40}};
+    showApi(grouped,33);
+    document.querySelector('.browse-group').click();
+    const scope={group:'mutex_apis',within:grouped.file,kind:'api',query:'',page:0};
+    check(messages.at(-1).group===scope.group && !messages.at(-1).page,'browse by group position');
+    const peers={...data,...scope,groupTitle:'Mutex APIs',sequence:34,start:0,counts:{all:2,api:2},
+      items:[{...grouped,id:55,title:'k_mutex_init',group:{...grouped.group,index:0}},grouped]};
+    send({...peers,group:undefined});
+    check(!document.querySelector('details'),'discard late header response');
+    send(peers);
+    check(current()===grouped.title && outline.textContent.includes('Mutex APIs'),'peer selection');
+    check(!document.querySelector('.browse-group') && document.documentElement.scrollWidth<=innerWidth,'group fits');
+    document.querySelector('summary').click();
+    check(current()==='k_mutex_init','inspect another API in the group');
+    outline.querySelector('button').click();
+    check(!messages.at(-1).group && input.value==='k_mutex_lock','leave group');
+    send({...data,items:[grouped],sequence:35});
+    check(current()===grouped.title,'restore original API');
+    forward.click();
+    send(peers);
+    check(current()==='k_mutex_init','restore peer selection');
+    key(input,'Escape');
+    send({...data,items:[grouped],sequence:36});
     document.querySelector('.find-examples').click();
     check(messages.at(-1).kind==='example' && !messages.at(-1).within,'example lookup by symbol');
     const examplePage={...chapter,kind:'example',sequence:34,counts:{...chapter.counts,example:1},

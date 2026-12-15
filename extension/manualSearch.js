@@ -178,6 +178,7 @@ function createManual(api,context,target) {
     request.page = 0;
     // A new checkout must never inherit a file scope from the last checkout.
     delete request.within;
+    delete request.group;
     post({type:'index',root,version,session});
     const active = worker = new Worker(path.join(__dirname,'manualIndex.js'),{
       workerData:{task:'zephyr-view:manual',root,extension:context.extensionUri.fsPath,chinese,request},execArgv:[]
@@ -247,7 +248,7 @@ function createManual(api,context,target) {
   async function receive(message) {
     if (message?.type === 'ready') {
       ready = true;
-      post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within});
+      post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group});
       return refresh(true);
     }
     if (!ready || !message) return;
@@ -255,6 +256,8 @@ function createManual(api,context,target) {
     if (message.type === 'search' && typeof message.query === 'string' &&
         ['all','api','doc','guide','example'].includes(message.kind)) {
       request = {query:message.query.slice(0,120), kind:message.kind, page:Number.isSafeInteger(message.page) ? message.page : 0,
+        group:message.kind==='api' && typeof message.within==='string' && typeof message.group==='string'
+          && /^[\w.-]+$/.test(message.group) ? message.group : undefined,
         within:message.kind!=='example' && typeof message.within==='string' ? message.within : undefined,
         sequence:request.sequence+1};
       section=undefined;
@@ -346,7 +349,7 @@ function createManual(api,context,target) {
       const coversDiagram = fromStudio && resource.diagramColumn && panel.viewColumn === resource.diagramColumn;
       panel.reveal(coversDiagram ? beside : panel.viewColumn);
       if (ready) {
-        post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within});
+        post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group});
         if (query) worker?.postMessage(request);
         return refresh().catch(fail);
       }

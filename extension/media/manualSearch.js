@@ -36,7 +36,7 @@
   const exitOutline = button(t('返回结果','Back to results'),()=>navigate(history,future));
   outline.append(fileName,fileCount,exitOutline);
   const pageSize=20;
-  let within, fileIndex;
+  let within, group, fileIndex;
   const location = el('div','context');
   const setting = el('div','manual-setting');
   setting.hidden=true;
@@ -121,10 +121,10 @@
     examples.hidden=!!within || !!input.value;
     outline.hidden=!within;
     status.hidden=!!within;
-    fileName.textContent=within?.split('/').at(-1) || '';
-    fileName.title=within || '';
+    fileName.textContent=group || within?.split('/').at(-1) || '';
+    fileName.title=group ? within+' · '+group : within || '';
     if (!current) fileCount.textContent='';
-    input.placeholder=within ? t('在此文件中查找','Find in this file')
+    input.placeholder=group ? t('在同组接口中查找','Find in this API group') : within ? t('在此文件中查找','Find in this file')
       : kind==='example' ? t('在示例中查找','Find in examples') : globalPrompt;
     input.setAttribute('aria-label',input.placeholder);
   }
@@ -135,7 +135,7 @@
     current = undefined;
     selectTab();
     clearPage();
-    host.postMessage({type:'search',query:input.value,kind,page,within});
+    host.postMessage({type:'search',query:input.value,kind,page,within,group});
   }
   function open(item) {
     if (current?.items.includes(item)) host.postMessage({type:'open', id:item.id,session,sequence:current.sequence,at:item.point?.at});
@@ -216,7 +216,7 @@
   }
   function bookmark() {
     if (restore?.query!==undefined) return restore;
-    return {query:current?.query ?? input.value,kind,page,within,fileIndex,selected,section:comparisonView(),at:selectedItem()?.point?.at,
+    return {query:current?.query ?? input.value,kind,page,within,group,fileIndex,selected,section:comparisonView(),at:selectedItem()?.point?.at,
       scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
   function remember() {
@@ -239,19 +239,20 @@
     search(Math.floor(index/pageSize));
     restore={index,focus};
   }
-  function browse(item) {
-    if (!current?.items.includes(item) || current.loading || within) return;
+  function browse(item,peers) {
+    if (!current?.items.includes(item) || current.loading) return;
     remember();
     within=item.file;
+    group=peers?.id;
     kind=item.kind;
     input.value='';
-    showIndex(item.outline.index);
+    showIndex((peers || item.outline).index);
     input.focus({preventScroll:true});
   }
   function findExamples(item) {
     if (current?.loading || !current?.items.includes(item)) return;
     remember();
-    within=undefined;
+    within=group=undefined;
     input.value=item.title;
     kind='example';
     showIndex(0);
@@ -260,7 +261,7 @@
   function follow(term) {
     if (!current) return;
     remember();
-    within=undefined;
+    within=group=undefined;
     input.value=term;
     kind=/^CONFIG_\w+$/.test(term)?'all':'api';
     search();
@@ -276,6 +277,7 @@
     input.value=previous.query;
     kind=previous.kind;
     within=previous.within;
+    group=previous.group;
     fileIndex=previous.fileIndex;
     search(previous.page);
     restore=previous;
@@ -659,6 +661,13 @@
     const address=item.file+' · L'+item.line+(item.point ? ':'+(item.point.column+1) : '');
     const source=el('div','source');
     source.append(el('small','address',address));
+    if (item.group && !group && !current.loading) {
+      const peers=button(t('同组接口','API group')+' · '+item.group.total,()=>browse(item,item.group));
+      peers.className='browse-group';
+      peers.title=item.group.title+' · '+item.file;
+      peers.setAttribute('aria-label',peers.textContent+' · '+item.group.title);
+      source.append(peers);
+    }
     if (item.outline && !within && !current.loading) {
       const label=item.kind==='api' ? t('同一头文件','Header APIs') : t('本篇目录','Contents');
       const browseFile=button(label+' · '+item.outline.total,()=>browse(item));
@@ -701,7 +710,7 @@
     selected=row.dataset.key;
     row.open=true;
     const item=current.items[Number(row.dataset.index)];
-    if (within) fileIndex=item.outline?.index;
+    if (within) fileIndex=group ? item.group?.index : item.outline?.index;
     const box=previewOf(item,previous);
     if (wide.matches) {
       reader.append(box);
@@ -783,7 +792,7 @@
   }
 
   function display(data) {
-    if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within) return;
+    if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within || data.group!==group) return;
     current = data;
     displaySetting(data);
     if (openFirst && !data.loading) {
@@ -793,6 +802,7 @@
     }
     progress.hidden = !data.loading;
     const total = data.counts[kind];
+    if (group) fileName.textContent=data.groupTitle || group;
     if (within) fileCount.textContent=input.value ? t(total+' 项匹配',total+' matches') : t(total+' 项',total+' entries');
     for (const [key,tab] of filters) {
       tab.textContent=kinds[key]+(data.counts[key]===undefined ? '' : ' '+data.counts[key]);
@@ -800,7 +810,9 @@
     status.textContent = (data.loading?t('建立索引中','Indexing'):t('已索引','Indexed'))+' · '+
       t(data.files+' 个文件',data.files+' files')+(data.partial?t(' · 部分文件未收录',' · Some files omitted'):'');
     showPage(data);
-    if (!total && !data.loading) results.append(el('p','empty',within
+    if (!total && !data.loading) results.append(el('p','empty',group
+      ? t('组内没有匹配的接口。可清空搜索框或返回原来的结果。','No matching APIs in this group. Clear the search or go back.')
+      : within
       ? t('本文件内没有匹配项。清空搜索框查看目录，或返回原来的结果。','No matches in this file. Clear the search to browse it, or go back to the results.')
       : kind==='example'
       ? t('没有匹配的完整示例。可切换到「全部」查找说明和原文。','No complete examples match. Choose All to include descriptions and source text.')
@@ -821,7 +833,7 @@
     if (data.type==='query') {
       clearTimeout(timer);
       openFirst=false;
-      if (input.value!==data.query || kind!==data.kind || page!==data.page || within!==data.within) {
+      if (input.value!==data.query || kind!==data.kind || page!==data.page || within!==data.within || group!==data.group) {
         remember();
         current=undefined;
         clearPage();
@@ -829,13 +841,13 @@
       input.value=data.query;
       input.focus();
       input.select();
-      kind=data.kind;page=data.page;within=data.within;
+      kind=data.kind;page=data.page;within=data.within;group=data.group;
       selectTab();
     } else if (data.type==='index') {
       if (session!==undefined) openFirst=false;
       session=data.session;
       page=0;
-      within=fileIndex=undefined;
+      within=group=fileIndex=undefined;
       selectTab();
       current=undefined;
       progress.hidden=false;
