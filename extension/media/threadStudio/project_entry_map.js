@@ -17,7 +17,7 @@ globalThis.ZephyrEntryMap=(()=>{
     const {nav,t,action}=sources;
     const {fn,compileState}=entry;
     const {work,caption}=sources.entryLabel(entry);
-    const item=action('',()=>link?sources.apply(suffix(link)):sources.continue([{fn}],sources.trace.truncated),
+    const item=action('',()=>link?sources.apply(suffix(link)):sources.continue([{fn}],item,sources.trace.truncated),
       link?'call-map-entry':'call-map-choice');
     item.dataset.fn=fn.id;
     if (work) item.append(el('span','work-tag',t('工作项','Work item')));

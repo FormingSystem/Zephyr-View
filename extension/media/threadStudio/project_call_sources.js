@@ -42,6 +42,7 @@ globalThis.ZephyrCallSources=(()=>{
     cancel() {
       this.asyncSources=false;
       this.trace=undefined;
+      this.entryRows=undefined;
       this.mapPage=undefined;
       this.choices=[];
       this.scope=undefined;
@@ -66,25 +67,58 @@ globalThis.ZephyrCallSources=(()=>{
       this.redraw();
     }
 
-    compare(prefix) {
+    // Keep the reading point with this decision. Save identities, never live
+    // controls, so a stale click cannot commit a path after backtracking.
+    choose(choice,item) {
+      const list=item.closest('.call-list');
+      const body=list.querySelector('.call-results');
+      const shown=body.childElementCount-(body.querySelector('.call-more-results')?1:0);
+      choice.reading={
+        query:this.query,
+        // A partially filled page must still scan past the final match.
+        limit:Math.ceil(shown/pageSize)*pageSize,
+        offset:item.getBoundingClientRect().top-list.getBoundingClientRect().top,
+        expanded:!!list.querySelector('.call-prefix[open]'),
+        kind:item.classList[0],site:item.dataset.site,fn:item.dataset.fn
+      };
+      this.choices.push(choice);
+      this.redraw();
+    }
+
+    previous() {
+      const {reading}=this.choices.pop();
+      this.restoreCount=reading.limit;
+      this.redraw(reading.query);
+      this.restoreCount=undefined;
+      const list=this.nav.root.querySelector('.call-list');
+      const item=[...list.getElementsByClassName(reading.kind)].find(button=>
+        button.dataset.site===reading.site && button.dataset.fn===reading.fn);
+      if (!item) return;
+      const prefix=list.querySelector('.call-prefix');
+      if (prefix) prefix.open=reading.expanded;
+      // Clamp to the visible area when the split was resized inside a branch.
+      const box=item.getBoundingClientRect(),area=list.getBoundingClientRect();
+      const top=Math.max(list.querySelector('.call-summary').offsetHeight,
+        Math.min(reading.offset,list.clientHeight-box.height));
+      list.scrollTop+=box.top-area.top-top;
+      item.focus({preventScroll:true});
+    }
+
+    compare(prefix,item) {
       const choice=this.trace.compare(prefix);
       const complete=choice.path.at(-1)?.fn.id===this.nav.view.selected;
       // Opening the comparison is always a preview, even for a single path.
       if (complete && this.choices.length && !choice.truncated) return this.apply(choice.path);
-      this.choices.push({...choice,compare:true,complete,query:this.query});
-      this.redraw();
+      this.choose({...choice,compare:true,complete},item);
     }
 
-    continue(path,confirm=false) {
+    continue(path,item,confirm=false) {
       const {nav,trace}=this;
       const root=path[0].fn.id;
       while (path.at(-1).fn.id!==nav.view.selected) {
         const groups=trace.options(root,path.at(-1).fn.id);
         if (confirm || groups.length!==1 || groups[0].sites.length!==1) {
-          // Store only the prefix at each decision. Backtracking never issues
-          // a new control-flow request or commits a partial path.
-          this.choices.push({path,groups,query:this.query});
-          this.redraw();
+          this.choose({path,groups},item);
           return;
         }
         path.push({fn:groups[0].fn,via:groups[0].sites[0]});
@@ -478,11 +512,11 @@ globalThis.ZephyrCallSources=(()=>{
       }
       const key=({fn,label})=>words(label,fn.name,fn.path,at(fn));
       if (mapped) return ZephyrEntryMap.draw(this,list,key,pageSize);
-      this.rows(list,trace.roots.map(entry=>({
+      this.entryRows??=trace.roots.map(entry=>({
         key:key(entry),
         build:()=>{
           const {fn,distance,compileState}=entry;
-          const item=this.action('',()=>this.continue([{fn}]),'call-origin');
+          const item=this.action('',()=>this.continue([{fn}],item),'call-origin');
           item.dataset.fn=fn.id;
           item.setAttribute('aria-pressed',String(fn.id===nav.path[0].fn.id));
           item.title=nav.view.label(fn)+' · '+t('沿最短路径追溯','Follow a shortest path');
@@ -493,23 +527,22 @@ globalThis.ZephyrCallSources=(()=>{
           item.append(el('span','call-distance',distance?t('最短 '+distance+' 层','Shortest · '+distance+(distance===1?' call':' calls')):
             t('当前函数','Current function')));
           if (!distance) return item;
-          const compare=this.action(t('比较路径','Compare paths'),()=>this.compare([{fn}]),'call-compare');
+          const compare=this.action(t('比较路径','Compare paths'),()=>this.compare([{fn}],compare),'call-compare');
           compare.dataset.fn=fn.id;
           compare.title=t('从此入口逐段比较可达路径','Compare routes from this entry one branch at a time');
           compare.setAttribute('aria-label',compare.textContent+' · '+caption);
           return el('div','call-origin-row',item,compare);
         }
-      })));
+      }));
+      this.rows(list,this.entryRows);
     }
 
     drawChoices(list,bar) {
-      const {el}=ThreadStudioUI,{t,nav,trace}=this;
+      const {el}=ThreadStudioUI,{t}=this;
       const choice=this.choices.at(-1);
       const {path,groups,compare}=choice;
       const back=this.choices.length===1?t('重选入口','Change entry'):t('退回上次选择','Previous choice');
-      bar.append(this.action(back,()=>{
-        this.redraw(this.choices.pop().query);
-      },'call-previous'));
+      bar.append(this.action(back,()=>this.previous(),'call-previous'));
       if (compare) {
         this.drawComparison(list,choice);
         if (!groups.length) return;
@@ -520,9 +553,16 @@ globalThis.ZephyrCallSources=(()=>{
         summary.title=path.map(row=>row.fn.name).join(' → ');
         list.append(summary);
       }
+      // Sort and index each draft layer once, even when revisiting a prefix.
+      choice.rows??=this.branchRows(choice);
+      this.rows(list,choice.rows);
+    }
+
+    branchRows({groups,compare,path}) {
+      const {el}=ThreadStudioUI,{t,nav,trace}=this;
       const alternatives=groups.flatMap(group=>group.sites.map(site=>({group,site})));
       alternatives.sort(compare?(a,b)=>a.group.distance-b.group.distance || byLocation(a,b):byLocation);
-      this.rows(list,alternatives.map(({group,site})=>{
+      return alternatives.map(({group,site})=>{
         const guard=site.guards?.at(-1);
         const branch=guard?.branch==='true'?t('是','Yes'):guard?.branch==='false'?t('否','No'):'';
         const condition=[guard?.label,branch].filter(Boolean).join(' · ');
@@ -531,8 +571,8 @@ globalThis.ZephyrCallSources=(()=>{
           build:()=>{
             const item=this.action('',()=>{
               const next=[...path,{fn:group.fn,via:site}];
-              if (compare) this.compare(next);
-              else this.continue(next);
+              if (compare) this.compare(next,item);
+              else this.continue(next,item);
             },'call-branch');
             item.dataset.site=site.id;
             item.setAttribute('aria-pressed',String(nav.path.some(row=>row.via===site)));
@@ -546,7 +586,7 @@ globalThis.ZephyrCallSources=(()=>{
             return item;
           }
         };
-      }));
+      });
     }
 
     drawComparison(list,{path,groups,complete,truncated}) {
@@ -606,7 +646,7 @@ globalThis.ZephyrCallSources=(()=>{
 
     // Render the first page only. Search also inspects the sites of groups
     // outside the visible page, including columns on shared source lines.
-    rows(list,rows,count=rows.length,firstPage=pageSize) {
+    rows(list,rows,count=rows.length,firstPage=this.restoreCount || pageSize) {
       const {el}=ThreadStudioUI,{nav,t}=this;
       const body=el('div','call-results');
       const render=()=>{

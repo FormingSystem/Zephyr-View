@@ -884,6 +884,71 @@ test('large caller and entry lists can be filtered beyond the initial page',brow
   });
 });
 
+test('backtracking a draft restores paged entries, exact columns and focus without re-indexing the fork',browser_required,t=>{
+  const jobs=Array.from({length:32},(_,i)=>'worker_'+String(i).padStart(2,'0'));
+  const files={'sink.c':['void sink(void) { publish(); }'],'stage.c':['void stage(void) { sink(); sink(); }']};
+  for (const name of jobs) files[name+'.c']=['void '+name+'(void) {',
+    ...Array(name==='worker_31'?130:1).fill('  stage(); stage();'),'}',
+    'K_THREAD_DEFINE(job_'+name+', 512, '+name+', 0, 0, 0, 3, 0, 0);'];
+  return runStudio(t,application(files),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const fn=name=>model.functions.find(row=>row.name===name),target=fn('sink'),worker=fn('worker_31');
+    receive({type:'openProjectStudio',application:'Workers',trusted:true});receive(model);
+    receive({type:'projectLocation',uri:target.uri,line:1,column:6});
+    const req=messages.findLast(m=>m.op==='controlFlow');
+    receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    const path=document.querySelector('.pan-path .pan-call-path'),before=messages.length;
+    const one=s=>path.querySelector(s),all=s=>[...path.querySelectorAll(s)];
+    const filter=value=>{
+      const input=one('.call-filter');
+      input.value=value;input.dispatchEvent(new Event('input'));
+    };
+    const choose=item=>{
+      const list=one('.call-list');
+      list.scrollTop+=item.getBoundingClientRect().top-list.getBoundingClientRect().top-list.clientHeight/2;
+      const offset=item.getBoundingClientRect().top-list.getBoundingClientRect().top;
+      item.click();
+      return offset;
+    };
+    const restored=(item,offset)=>item && document.activeElement===item &&
+      Math.abs(item.getBoundingClientRect().top-one('.call-list').getBoundingClientRect().top-offset)<2;
+    one('.call-up').click();one('.call-origins').click();
+    filter('job_worker');one('.call-more-results').click();
+    const compare='.call-compare[data-fn="'+worker.id+'"]';
+    let reads=0;
+    for (const site of worker.calls) {
+      const guards=site.guards;
+      Object.defineProperty(site,'guards',{get(){ reads++;return guards; }});
+    }
+    const entryOffset=choose(one(compare));
+    check(reads>=260 && all('.call-branch').length===24,'index the fork once and page the DOM');
+    filter('stage');one('.call-more-results').click();
+    const stale=all('.call-branch')[29],site=worker.calls[29];
+    const branchOffset=choose(stale);
+    check(all('.call-branch').length===2,'descend into the next fork');
+    reads=0;
+    one('.call-previous').click();stale.click();
+    const item=all('.call-branch')[29];
+    check(reads===0 && all('.call-branch').length===48 && one('.call-filter').value==='stage',
+      'reuse the sorted index on return without reading the 260 guard records again');
+    check(restored(item,branchOffset) && item.dataset.site===String(site.id) &&
+      item.textContent.includes('L'+site.line+':'+(site.column+1)),'restore the second invocation on its line');
+    filter('L16:');one('.call-branch').click();one('.call-previous').click();
+    check(all('.call-branch').length===2 && !one('.call-more-results'),'no empty extra page for a narrow filter');
+    filter('');check(all('.call-branch').length===24,'a new search starts on the first page');
+    one('.call-previous').click();
+    check(one('.call-filter').value==='job_worker' && restored(one(compare),entryOffset),
+      'return to the comparison button on the second page');
+    const origin='.call-origin[data-fn="'+worker.id+'"]';
+    const offset=choose(one(origin));
+    one('.call-previous').click();
+    check(restored(one(origin),offset) && messages.length===before,'distinguish the two actions and keep the editor still');
+    one('.call-direct').click();one('.call-origins').click();
+    check(all('.call-origin').length===24 && !one('.call-filter').value,'a new trace has no stale reading point');
+  });
+});
+
 test('switch between function groups and source order without moving the editor or losing the active call',browser_required,t=>
   runStudio(t,application({
     'main.c':['int main(int rc) {','  emit(1); log_state(2); emit(3);','  if (rc) log_state(4);','  else emit(5);',
