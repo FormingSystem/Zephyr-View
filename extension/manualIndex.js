@@ -146,24 +146,34 @@ const rowLimit = 50000;
 // candidate and ranks them in file order, including partial identifiers.
 // 2048 slots take at most 12.3 MiB for the 50,000-row limit.
 const slots=2048;
-function slot(text,i) {
-  return ((text.charCodeAt(i-2)*137+text.charCodeAt(i-1))*137+text.charCodeAt(i)) & (slots-1);
+function slot(a,b,c) {
+  return ((a*137+b)*137+c) & (slots-1);
 }
 
 function indexRow(bits,row,id) {
-  const block=(id>>>5)*slots, bit=1<<(id&31);
+  const block=id>>>5, bit=1<<(id&31), stride=bits.length/slots;
   for (const text of [row.name,row.search]) {
-    for (let i=2;i<text.length;i++) bits[block+slot(text,i)]|=bit;
+    // Adjacent triples share two UTF-16 code units.
+    let a=text.charCodeAt(0), b=text.charCodeAt(1);
+    for (let i=2;i<text.length;i++) {
+      const c=text.charCodeAt(i);
+      bits[slot(a,b,c)*stride+block]|=bit;
+      a=b;
+      b=c;
+    }
   }
 }
 
 function candidateMask(bits,words,guides) {
+  const size=bits.length/slots;
   let mask;
   for (const term of words) {
     for (let i=2;i<term.length;i++) {
-      if (!mask) mask=new Uint32Array(bits.length/slots).fill(0xffffffff);
-      const key=slot(term,i);
-      for (let j=0;j<mask.length;j++) mask[j]&=bits[j*slots+key];
+      // Keep the row bits for a single trigram consecutive. Each step now
+      // reads a short slice instead of jumping across the entire index.
+      const start=slot(term.charCodeAt(i-2),term.charCodeAt(i-1),term.charCodeAt(i))*size;
+      if (!mask) mask=bits.slice(start,start+size);
+      else for (let j=0;j<size;j++) mask[j]&=bits[start+j];
     }
   }
   // Translated keywords search the checkout, but the extension guide uses
@@ -212,6 +222,7 @@ class ManualIndex {
     this.contents = {all:[], api:[], doc:[], guide:[]};
     this.sources = new Map();
     this.symbols = new Set();
+    this.duplicates = new Map();
     this.bytes = 0;
     this.files = 0;
     this.partial = false;
@@ -238,6 +249,20 @@ class ManualIndex {
     this.preparing=undefined;
   }
 
+  // Only multiply declared symbols need a count. Updating a header must
+  // preserve the other declarations without walking every indexed API.
+  addSymbol(name) {
+    if (this.symbols.has(name)) this.duplicates.set(name,(this.duplicates.get(name) || 1)+1);
+    else this.symbols.add(name);
+  }
+
+  removeSymbol(name) {
+    const count=this.duplicates.get(name);
+    if (!count) this.symbols.delete(name);
+    else if (count===2) this.duplicates.delete(name);
+    else this.duplicates.set(name,count-1);
+  }
+
   add(kind, file, text) {
     this.filter=this.preparing=undefined;
     const start = this.rows.length;
@@ -249,7 +274,7 @@ class ManualIndex {
     this.active=undefined;
     const emit = ({title, line, body, depth}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
-      if (kind === 'api') this.symbols.add(title);
+      if (kind === 'api') this.addSymbol(title);
       const name = normalize(title);
       const chapter = kind === 'doc' && path.basename(file,path.extname(file)).replace(/[_-]/g,' ') === name;
       this.contents.all.push(this.rows.length);
@@ -280,22 +305,20 @@ class ManualIndex {
     this.active=undefined;
     this.preparing=undefined;
     if (source.kind === 'api') {
-      // A symbol may occur in more than one conditional declaration.
-      this.symbols.clear();
-      for (const id of this.contents.api) {
-        if (this.rows[id].file !== file) this.symbols.add(this.rows[id].title);
-      }
-      for (const symbol of update.symbols) this.symbols.add(symbol);
+      for (let i=0;i<source.count;i++) this.removeSymbol(this.rows[source.start+i].title);
+      for (const row of update.rows) this.addSymbol(row.title);
     }
     this.bytes += update.bytes - source.bytes;
     source.bytes = update.bytes;
     if (source.count === update.rows.length) {
       update.rows.forEach((row,i)=>{
         const id=source.start+i;
+        const previous=this.rows[id];
         this.rows[id]=row;
-        if (!this.filter) return;
-        const block=(id>>>5)*slots, clear=~(1<<(id&31));
-        for (let key=0;key<slots;key++) this.filter[block+key]&=clear;
+        // Source locations can change even if the indexed text is unchanged.
+        if (!this.filter || (previous.search===row.search && previous.name===row.name)) return;
+        const block=id>>>5, clear=~(1<<(id&31)), stride=this.filter.length/slots;
+        for (let pos=block;pos<this.filter.length;pos+=stride) this.filter[pos]&=clear;
         indexRow(this.filter,row,id);
       });
       return true;

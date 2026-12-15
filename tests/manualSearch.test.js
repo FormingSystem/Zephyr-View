@@ -276,6 +276,38 @@ test('trigram filtering preserves ranked substrings, aliases, file order and sav
   assert.equal(index.rank('task_1031').all.length,0);
 });
 
+test('updating duplicate declarations only touches the saved header and its search bits',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'zv-symbols-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
+  const index=new ManualIndex();
+  const decl=name=>'/** API */ void '+name+'(void);\n';
+  const bulk=Array.from({length:1054},(_,i)=>decl('other_'+i)).join('');
+  index.add('api','rest.h',bulk+decl('common'));
+  index.add('api','changed.h',decl('common')+decl('common')+decl('last'));
+  index.add('api','separate.h',decl('other_end'));
+  await index.prepare();
+  const bits=index.filter;
+  const replace=async(source)=>{
+    await fs.writeFile(path.join(root,'changed.h'),source);
+    assert.ok(await index.updateFile(root,'changed.h'));
+    assert.equal(index.filter,bits);
+  };
+  const untouched=index.rows[0];
+  Object.defineProperty(index.rows,0,{configurable:true,get(){assert.fail('unrelated row visited');}});
+  await replace('\n'+decl('common')+decl('renamed')+decl('last'));
+  await replace(decl('renamed')+decl('renamed')+decl('last'));
+  assert.ok(index.symbols.has('common'));
+  assert.equal(index.duplicates.get('renamed'),2);
+  await replace('\n\n'+decl('kept')+decl('kept')+decl('last'));
+  assert.ok(!index.symbols.has('renamed'));
+  Object.defineProperty(index.rows,0,{value:untouched,writable:true});
+  assert.deepEqual(index.rank('common').api,[1054]);
+  assert.deepEqual(index.rank('renamed').api,[]);
+  assert.deepEqual(index.rank('kept').api,[1055,1056]);
+  assert.equal(index.search({query:'last'}).items[0].line,5);
+  assert.deepEqual(index.rank('other_end').api,[1058]);
+});
+
 test('dense positions retain source order across bit boundaries and skip a masked full scan',async()=>{
   const index=new ManualIndex();
   const headers=Array.from({length:1050},(_,i)=>'# Tasks '+i+'\n'+(i<64 || i===1049?'k_example\n':''));
