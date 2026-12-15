@@ -50,10 +50,13 @@ function parseHeader(text, emit) {
     const declaration = tail.match(/^\s*(#\s*define\s+[A-Za-z_]\w*[^\n]*|[^#;{}\/]*?[;{])/);
     if (!declaration) continue;
     const signature = declaration[1].trim();
-    const name = signature.match(/^#\s*define\s+(\w+)/)?.[1] ||
-      signature.match(/^([a-zA-Z_][\w\s*]*?[\s*])([A-Za-z_]\w*)\s*\(/)?.[2] ||
-      signature.match(/^(?:struct|enum|union)\s+(\w+)\s*\{/)?.[1];
-    if (!name) continue;
+    // In a callback typedef the name is inside (*name). Treating the
+    // return type as a function would turn every "int" in a guide into a link.
+    const callback = signature.match(/^typedef\s+[\w\s*]+?\(\s*\*\s*(\w+)\s*\)\s*\(/)?.[1];
+    const name = callback || signature.match(/^#\s*define\s+(\w+)/)?.[1] ||
+      signature.match(/^(?:struct|enum|union)\s+(\w+)\s*\{/)?.[1] ||
+      signature.match(/^(?!typedef\b)[a-zA-Z_][\w\s*]*?[\s*]([A-Za-z_]\w*)\s*\((?!\s*\*)/)?.[1];
+    if (!name || name === '__attribute__') continue;
     const position = after + tail.search(/\S/);
     while (offset < position) if (text[offset++] === '\n') line++;
     const comment = match[1].replace(/^\s*\* ?/gm, '').replace(/@brief\s+/, '').trim();
@@ -82,6 +85,7 @@ class ManualIndex {
     this.cache = new Map();
     this.contents = {all:[], api:[], doc:[], guide:[]};
     this.sources = new Map();
+    this.symbols = new Set();
     this.bytes = 0;
     this.files = 0;
     this.partial = false;
@@ -95,6 +99,7 @@ class ManualIndex {
     this.cache.clear();
     const emit = ({title, line, body}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
+      if (kind === 'api') this.symbols.add(title);
       const name = normalize(title);
       const chapter = kind === 'doc' && path.basename(file,path.extname(file)).replace(/[_-]/g,' ') === name;
       this.contents.all.push(this.rows.length);
@@ -121,6 +126,14 @@ class ManualIndex {
     update.add(source.kind,file,await fs.readFile(resolved,'utf8'));
     if (update.partial || this.rows.length-source.count+update.rows.length > rowLimit) return false;
     this.cache.clear();
+    if (source.kind === 'api') {
+      // A symbol may occur in more than one conditional declaration.
+      this.symbols.clear();
+      for (const id of this.contents.api) {
+        if (this.rows[id].file !== file) this.symbols.add(this.rows[id].title);
+      }
+      for (const symbol of update.symbols) this.symbols.add(symbol);
+    }
     this.bytes += update.bytes - source.bytes;
     source.bytes = update.bytes;
     if (source.count === update.rows.length) {
@@ -149,8 +162,11 @@ class ManualIndex {
     const terms = query.split(' ').filter(Boolean).slice(0, 12);
     const translated = terms.map(term=>aliases.get(term) || term);
     const hits = {all:[], api:[], doc:[], guide:[]};
-    const buckets = Array.from({length:7}, () => []);
+    const buckets = Array.from({length:8}, () => []);
     const original = terms.join(' '), english = translated.join(' ');
+    // Prefer an explanatory cross-reference in a Zephyr chapter to a
+    // mention in a code sample. Sphinx roles are part of the RST source.
+    const roles = ['func','macro','type','struct','enum'].map(role=>':c:'+role+':\x60'+english+'\x60');
     for (const [id, row] of this.rows.entries()) {
       const words = row.kind === 'guide' ? terms : translated;
       if (!words.every(word => row.search.includes(word) || row.name.includes(word))) continue;
@@ -158,8 +174,9 @@ class ManualIndex {
       // Prefer the relevant chapter over short headings in unrelated guides.
       const chapter = row.chapter && (row.name === phrase || row.name === phrase+'s' || row.name === phrase+'es');
       const score = chapter || (row.kind === 'api' && row.name === phrase) ? 0 :
-        row.name === phrase ? 1 : row.name.startsWith(phrase) ? 2 : row.name.includes(phrase) ? 3 :
-        words.every(word => row.name.includes(word)) ? 4 : row.search.includes(phrase) ? 5 : 6;
+        row.kind === 'doc' && roles.some(role=>row.search.includes(role)) ? 1 :
+        row.name === phrase ? 2 : row.name.startsWith(phrase) ? 3 : row.name.includes(phrase) ? 4 :
+        words.every(word => row.name.includes(word)) ? 5 : row.search.includes(phrase) ? 6 : 7;
       buckets[score].push(id);
     }
     for (const bucket of buckets) for (const id of bucket) {
@@ -190,9 +207,15 @@ class ManualIndex {
         found = match ? lower.indexOf(match) : -1;
       }
       const location = kind === 'api' || found < 0 ? line : line + body.slice(0, found).split('\n').length - 1;
+      const begin = Math.max(0,found-600);
+      const preview = body.slice(begin,begin+3400);
+      const references = new Set();
+      for (const [name] of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
+        if (name !== title && this.symbols.has(name)) references.add(name);
+        if (references.size === 16) break;
+      }
       return {id, kind, file, title:title.slice(0,180), line:location, match,
-        snippet:excerpt(body,found),
-        preview:body.slice(Math.max(0, found-600), Math.max(0, found-600)+3400)};
+        snippet:excerpt(body,found),preview,references:[...references]};
     });
     return {counts, items, start, files:this.files, partial:this.partial};
   }

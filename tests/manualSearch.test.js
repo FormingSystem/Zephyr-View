@@ -26,12 +26,29 @@ test('guide search keeps code fences, native line numbers and stable API ranking
   const doc = result.items.find(row=>row.kind==='doc');
   assert.equal(doc.title,'Locking');
   assert.equal(doc.line,4);
+  assert.deepEqual(doc.references,['k_mutex_lock']);
+  assert.deepEqual(result.items[0].references,[]);
   assert.equal(doc.snippet,'Locking Try k_mutex_lock here.');
   const guide = result.items.find(row=>row.kind==='guide');
   assert.equal(guide.title,'Reading');
   assert.equal(guide.line,5);
   assert.equal(index.search({kind:'api',query:'互斥锁'}).items[1].line,5);
   assert.equal(index.search({query:'K_MUTEX_DEFINE'}).items[0].title,'K_MUTEX_DEFINE');
+});
+
+test('callback declarations use their typedef and API lookups prioritize explanatory documentation',()=>{
+  const index=new ManualIndex();
+  index.add('doc','doc/sample.rst','Example\n=======\nint rc = k_mutex_lock(lock, timeout);');
+  index.add('doc','doc/mutexes.rst','Locking\n=======\nUse :c:func:\x60k_mutex_lock\x60.');
+  index.add('api','include/zephyr/kernel.h',[
+    '/** Lock */','int k_mutex_lock(void);',
+    '/** Iterate over threads */','typedef void (*k_thread_user_cb_t)(struct k_thread *thread, void *user_data);',
+    '/** Callback */','typedef int ( *visit_device_t )(int);',
+    '/** Unsupported field */','int (*get)(void);'].join('\n'));
+  assert.deepEqual([...index.symbols],['k_mutex_lock','k_thread_user_cb_t','visit_device_t']);
+  const list=index.search({query:'k_mutex_lock'}).items;
+  assert.deepEqual(list.map(row=>row.title),['k_mutex_lock','Locking','Example']);
+  assert.deepEqual(list[2].references,['k_mutex_lock']);
 });
 
 test('full phrases locate the matching line and Chinese terms prefer the relevant chapter',()=>{
@@ -67,10 +84,12 @@ test('a saved chapter reuses untouched rows, including when sections move and ID
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'zv-manual-save-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
   const index=new ManualIndex();
-  index.add('guide','guide.md','# Notes');
+  index.add('guide','guide.md','# Notes about k_mutex_lock and k_mutex_unlock');
+  const mentions=()=>index.search({kind:'guide'}).items[0].references;
   index.add('doc','first.rst','Lock\n====\nold_term');
   index.add('api','kernel.h','/** Initial comment */\nint k_mutex_lock(void);');
   const before=index.rows.at(-1);
+  assert.deepEqual(mentions(),['k_mutex_lock']);
   assert.equal(index.search({query:'old_term'}).counts.doc,1);
   await fs.writeFile(path.join(root,'first.rst'),'New\n===\nnew_term\n\nExtra\n=====\nanother');
   assert.equal(await index.updateFile(root,'first.rst'),true);
@@ -83,6 +102,7 @@ test('a saved chapter reuses untouched rows, including when sections move and ID
   assert.equal(await index.updateFile(root,'kernel.h'),true);
   assert.equal(index.search({query:'k_mutex_lock'}).counts.api,0);
   assert.equal(index.search({query:'k_mutex_unlock'}).items[0].id,3);
+  assert.deepEqual(mentions(),['k_mutex_unlock']);
   await fs.writeFile(path.join(root,'first.rst'),'');
   assert.equal(await index.updateFile(root,'first.rst'),true);
   assert.equal(index.search({query:'k_mutex_unlock'}).items[0].id,1);
@@ -206,11 +226,17 @@ function exercise() {
       snippet:'<img src="x"> k_mutex_lock',preview:'int k_mutex_lock(void);'};
     const data={type:'results',sequence:1,query:'k_mutex_lock',kind:'all',session:4,page:0,items:[item],
       counts:{all:1,api:1,guide:0,doc:0},files:7,loading:false,start:0};
+    send({...data,loading:true,items:[{...item,id:20,title:'temporary'}]});
+    const field=document.querySelector('input');
+    field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+    check(!messages.some(message=>message.type==='open'),'never open a provisional top result on Enter');
     send(data);
+    check(messages.at(-1).type==='open' && messages.at(-1).id===1,'wait for indexed API before jumping');
+    if (innerWidth>=820) check(document.querySelector('.preview-title').textContent==='k_mutex_lock','refresh provisional preview');
     document.querySelector('summary').click();
     check(document.querySelector('details').open && !document.querySelector('img'),'safe inline preview');
     send({...data,session:3,items:[]});
-    document.querySelector('.hit button').click();
+    document.querySelector('.preview button').click();
     check(messages.at(-1).type==='open' && messages.at(-1).id===1,'open by result ID');
     document.querySelectorAll('nav button')[2].click();
     check(messages.at(-1).type==='search' && messages.at(-1).kind==='api','change scope');
@@ -229,8 +255,46 @@ function exercise() {
     send({...data,query:'second',sequence:2,kind:'api',items:[{...item,id:2}]});
     check(messages.at(-1).type==='open' && messages.at(-1).id===2,'queued Enter opens correct hit');
     send({...data,query:'second',sequence:2,kind:'api'});
-    check(messages.filter(m=>m.type==='open').length===3,'do not open twice');
+    check(messages.filter(m=>m.type==='open').length===4,'do not open twice');
+    const wide=innerWidth>=820;
+    const doc={id:8,kind:'doc',title:'Using a mutex',file:'doc/mutexes.rst',line:77,match:'mutex',
+      preview:'A mutex. Another mutex.\nUse k_mutex_lock and <bad_tag>.\n'+'x\n'.repeat(120),
+      references:['k_mutex_lock'],snippet:'See k_mutex_lock'};
+    const list={...data,items:[item,doc],counts:{all:2,doc:1,api:1,guide:0},sequence:4,query:'mutex'};
+    send({type:'query',query:'mutex',kind:'all',page:0});
+    send(list);
+    check(!!document.querySelector('aside .preview')===wide,'auto preview only on wide screens');
+    const key=(node,key,extra)=>node.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...extra}));
+    key(input,'ArrowDown');
+    key(document.activeElement,'ArrowDown');
+    const current=()=>document.querySelector('details[open] strong')?.textContent;
+    check(current()==='Using a mutex','arrow keys preview the next hit');
+    check(document.querySelectorAll('.preview').length===1 && document.querySelectorAll('.preview pre mark').length===2,
+      'one preview with highlighted matches');
+    check(!document.querySelector('bad_tag'),'reference text stays inert');
+    check(!!document.querySelector('details .preview')!==wide,'narrow window uses the selected row');
+    const reader=document.querySelector('aside');
+    if (wide) {
+      check(reader.getBoundingClientRect().left>=document.querySelector('.matches').getBoundingClientRect().right-1,
+        'preview sits beside results');
+      reader.scrollTop=88;
+    }
+    document.querySelector('.api-reference').click();
+    check(input.value==='k_mutex_lock' && messages.at(-1).kind==='api','follow a documented reference');
+    send({...data,kind:'api',sequence:5});
+    check(current()==='k_mutex_lock','show the referenced API directly');
+    key(window,'ArrowLeft',{altKey:true});
+    check(input.value==='mutex' && messages.at(-1).kind==='all','back restores the query and category');
+    send({...list,sequence:6});
+    check(current()==='Using a mutex' && (!wide || reader.scrollTop===88),'back restores selection and reading position');
+    document.querySelector('.api-reference').click();
+    send({...data,kind:'api',sequence:7});
+    document.querySelector('.bar button').click();
+    send({...list,sequence:8});
+    check(current()==='Using a mutex','mouse back returns to the article');
     check(document.documentElement.scrollWidth<=innerWidth,'no horizontal overflow');
+    send({type:'index',session:5,root:'/other'});
+    check(!document.querySelector('.preview') && document.querySelector('.bar button').hidden,'switch clears stale preview');
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
 }

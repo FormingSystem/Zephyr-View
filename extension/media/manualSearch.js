@@ -44,9 +44,27 @@
   for (const term of ['k_mutex_lock',t('消息队列','message queue'),'UML',t('调试','debug')]) {
     examples.append(button(term,()=>{input.value=term;kind='all';search();input.focus();}));
   }
-  bar.append(input,reload);
+  const wide=window.matchMedia('(min-width: 820px) and (min-height: 450px)');
+  const workspace=el('div','workspace');
+  const matches=el('div','matches');
+  const reader=el('aside','reader');
+  reader.setAttribute('aria-label',t('原文预览','Preview'));
+  const back=button('←',goBack);
+  back.hidden=true;
+  bar.append(back,input,reload);
   header.append(bar,tabs,examples,status,progress);
-  main.append(header,location,results,pages);
+  matches.append(results,pages);
+  workspace.append(matches,reader);
+  main.append(header,location,workspace);
+  function clearPage() {
+    selected=restore=undefined;
+    automatic=true;
+    results.replaceChildren();
+    reader.replaceChildren();
+    pages.replaceChildren();
+    matches.scrollTop=0;
+    window.scrollTo(0,0);
+  }
 
   function selectTab() {
     for (const [key,tab] of filters) tab.setAttribute('aria-pressed',String(kind===key));
@@ -58,9 +76,7 @@
     page = next;
     current = undefined;
     selectTab();
-    results.replaceChildren();
-    pages.replaceChildren();
-    window.scrollTo(0,0);
+    clearPage();
     host.postMessage({type:'search',query:input.value,kind,page});
   }
   function open(item) {
@@ -76,44 +92,190 @@
   input.addEventListener('keydown',event=>{
     if (event.isComposing) return;
     if (event.key==='Enter') {
-      if (current?.items.length) open(current.items[0]);
-      else if (!current || current.loading) {
+      if (current?.loading) openFirst=true;
+      else if (current?.items.length) open(current.items[0]);
+      else if (!current) {
         search();
         openFirst = true;
       }
     }
-    if (event.key==='ArrowDown') {event.preventDefault();results.querySelector('summary')?.focus();}
+    if (event.key==='ArrowDown' && current) {
+      event.preventDefault();
+      const first=results.querySelector('summary');
+      if (first) {first.focus();selectResult(first.parentElement,true);}
+    }
   });
   results.addEventListener('keydown',event=>{
-    if (!event.target.matches('summary') || !['ArrowUp','ArrowDown'].includes(event.key)) return;
+    if (!event.target.matches('summary') || !current) return;
+    if (event.key==='Enter' && event.target.parentElement.open) {
+      event.preventDefault();
+      open(current.items[Number(event.target.parentElement.dataset.index)]);
+      return;
+    }
+    if (!['ArrowUp','ArrowDown'].includes(event.key)) return;
     event.preventDefault();
     const item = event.target.parentElement;
     const next = event.key==='ArrowDown' ? item.nextElementSibling : item.previousElementSibling;
+    if (next) selectResult(next,true);
     (next?.querySelector('summary') || input).focus();
   });
+  // Keep the source position stable when a header edit shifts result IDs.
+  const identity = item => JSON.stringify([item.kind,item.file,item.title,item.line]);
+  const history = [];
+  let selected, restore, automatic=true;
+  function updateBack() {
+    back.hidden = !history.length;
+    back.title = t('返回上次查阅','Back to previous result')+' (Alt+←) · '+(history.at(-1)?.query || t('目录','Contents'));
+    back.setAttribute('aria-label',back.title);
+  }
+  function follow(term) {
+    if (!current) return;
+    history.push({query:current.query,kind,page,selected,scroll:matches.scrollTop,
+      offset:wide.matches?reader.scrollTop:window.scrollY});
+    if (history.length>24) history.shift();
+    updateBack();
+    input.value=term;
+    kind='api';
+    search();
+    restore={symbol:term};
+    input.focus({preventScroll:true});
+  }
+  function goBack() {
+    if (!history.length) return;
+    const previous=history.pop();
+    updateBack();
+    input.value=previous.query;
+    kind=previous.kind;
+    search(previous.page);
+    restore=previous;
+  }
+  window.addEventListener('keydown',event=>{
+    if (event.key==='ArrowLeft' && event.altKey && !event.ctrlKey && !event.metaKey && history.length) {
+      event.preventDefault();
+      goBack();
+    }
+  });
+
   function highlight(node,text,match) {
-    const term = match || input.value.trim().replace(/\(\s*\)$/,'');
-    const index = term && text.toLowerCase().indexOf(term.toLowerCase());
-    if (term && index>=0) node.append(text.slice(0,index),el('mark','',text.slice(index,index+term.length)),text.slice(index+term.length));
-    else node.textContent = text;
+    const term = (match || input.value.trim().replace(/\(\s*\)$/,'')).toLowerCase();
+    if (!term) {node.append(text);return;}
+    const lower = text.toLowerCase();
+    let begin = 0;
+    for (let count=0;count<64;count++) {
+      const index = lower.indexOf(term,begin);
+      if (index<0) break;
+      node.append(text.slice(begin,index),el('mark','',text.slice(index,index+term.length)));
+      begin=index+term.length;
+    }
+    node.append(text.slice(begin));
   }
 
-  function result(item) {
+  function previewText(item) {
+    if (item.kind==='api') return item.preview.replace(/@(a|p|c)\s+(?=\w)/g,'');
+    return item.preview
+      .replace(/^([=~^*#"+_-])\1{2,}\s*$/gm,'')
+      .replace(/:[\w:]+:\x60([^\x60]+)\x60/g,'$1')
+      .replace(/^\s*#{1,6}\s+(.+)$/gm,'$1');
+  }
+
+  function previewOf(item) {
+    const box=el('div','preview');
+    const tools=el('div','preview-tools');
+    const jump=button(t('打开原文','Open file')+' ↗',()=>open(item));
+    jump.setAttribute('aria-label',jump.textContent+' · '+item.file+' · L'+item.line);
+    tools.append(el('strong','preview-title',item.title),jump);
+    box.append(tools,el('small','address',item.file+' · L'+item.line));
+    const preview=el('pre','');
+    const source=previewText(item);
+    const refs=new Set(item.references);
+    let start=0;
+    for (const match of source.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
+      const name=match[0];
+      if (!refs.delete(name)) continue;
+      highlight(preview,source.slice(start,match.index),item.match);
+      const link=button(name,()=>follow(name));
+      link.className='api-reference';
+      link.title=t('查阅接口','Look up API')+' · '+name;
+      preview.append(link);
+      start=match.index+name.length;
+    }
+    highlight(preview,source.slice(start),item.match);
+    box.append(preview);
+    return box;
+  }
+
+  function selectResult(row,scroll=false) {
+    if (scroll) automatic=false;
+    const last=results.querySelector('[open]');
+    if (last) {
+      last.open=false;
+      last.querySelector('.preview')?.remove();
+    }
+    reader.replaceChildren();
+    selected=undefined;
+    if (!row || !current) return;
+    selected=row.dataset.key;
+    row.open=true;
+    const box=previewOf(current.items[Number(row.dataset.index)]);
+    if (wide.matches) {
+      reader.append(box);
+      reader.scrollTop=0;
+    } else row.append(box);
+    if (scroll) row.querySelector('summary').scrollIntoView({block:wide.matches?'nearest':'start'});
+  }
+  wide.addEventListener('change',()=>{
+    const active=results.querySelector('[open]') || (wide.matches && results.firstElementChild);
+    if (active?.matches('.hit')) selectResult(active,true);
+  });
+
+  function result(item,index) {
     const row = el('details','hit');
-    row.dataset.id = item.id;
+    row.dataset.key=identity(item);
+    row.dataset.index=index;
     const head = el('summary','');
     const name = el('strong','');
     highlight(name,item.title,item.match);
     const snippet = el('div','excerpt');
     highlight(snippet,item.snippet,item.match);
-    const address = item.file+' · L'+item.line;
-    head.append(el('small','kind '+item.kind,kinds[item.kind]),name,snippet,el('small','where',address));
-    const jump = button(t('打开原文','Open file')+' ↗',()=>open(item));
-    jump.setAttribute('aria-label',jump.textContent+' · '+address);
-    const preview = el('pre','');
-    highlight(preview,item.preview,item.match);
-    row.append(head,jump,preview);
+    head.append(el('small','kind '+item.kind,kinds[item.kind]),name,snippet,el('small','where',item.file+' · L'+item.line));
+    head.addEventListener('click',event=>{
+      event.preventDefault();
+      if (wide.matches && row.open) {automatic=false;return;}
+      selectResult(row.open ? undefined : row,true);
+    });
+    row.append(head);
     return row;
+  }
+
+  function showPage(data) {
+    const active=document.activeElement;
+    const focus=active.closest('.hit')?.dataset.key;
+    const reading=active.closest('.preview');
+    const offset=reader.scrollTop;
+    const rows=data.items.map(result);
+    const previous=restore;
+    const key=previous?.selected || (automatic && !reading ? undefined : selected);
+    let row=key && rows.find(candidate=>candidate.dataset.key===key);
+    if (previous?.symbol && data.items[0]?.title===previous.symbol) {
+      row=rows[0];restore=undefined;
+    }
+    if (!row && wide.matches) row=rows[0];
+    results.replaceChildren(...rows);
+    selectResult(row);
+    if (key && key===selected) {
+      if (previous) {
+        matches.scrollTop=previous.scroll;
+        if (!wide.matches) window.scrollTo(0,previous.offset);
+        restore=undefined;
+      }
+      reader.scrollTop=previous?.offset ?? offset;
+      if (reading) {
+        const buttons=[...document.querySelectorAll('.preview button')];
+        buttons.find(button=>button.textContent===active.textContent)?.focus({preventScroll:true});
+      }
+    }
+    if (!data.loading) {restore=undefined;automatic=false;}
+    if (focus && !reading) rows.find(row=>row.dataset.key===focus)?.querySelector('summary')?.focus({preventScroll:true});
   }
 
   function display(data) {
@@ -128,24 +290,16 @@
     for (const [key,tab] of filters) tab.textContent = kinds[key]+' '+data.counts[key];
     status.textContent = (data.loading?t('建立索引中','Indexing'):t('已索引','Indexed'))+' · '+
       t(data.files+' 个文件',data.files+' files')+(data.partial?t(' · 部分文件未收录',' · Some files omitted'):'');
-    const expanded = new Set([...results.querySelectorAll('[open]')].map(row=>row.dataset.id));
-    const focus = document.activeElement.closest('.hit')?.dataset.id;
-    const tag = document.activeElement.tagName;
-    const rows = data.items.map(item=>{
-      const row=result(item);
-      row.open=expanded.has(row.dataset.id);
-      return row;
-    });
-    results.replaceChildren(...rows);
-    if (focus) rows.find(row=>row.dataset.id===focus)?.querySelector(tag)?.focus({preventScroll:true});
+    showPage(data);
     if (!total && !data.loading) results.append(el('p','empty',t('未找到结果，试试更短的词或切换分类。','No matches. Try a shorter term or another category.')));
     pages.replaceChildren();
     if (total>20) {
-      const prev = button(t('上一页','Previous'),()=>search(page-1));
-      const next = button(t('下一页','Next'),()=>search(page+1));
+      const currentPage = data.start/20;
+      const prev = button(t('上一页','Previous'),()=>search(currentPage-1));
+      const next = button(t('下一页','Next'),()=>search(currentPage+1));
       prev.disabled = !data.start;
-      next.disabled = data.start+rows.length>=total;
-      pages.append(prev,el('span','',(data.start+1)+'–'+(data.start+rows.length)+' / '+total),next);
+      next.disabled = data.start+data.items.length>=total;
+      pages.append(prev,el('span','',(data.start+1)+'–'+(data.start+data.items.length)+' / '+total),next);
     }
   }
   window.addEventListener('message',({data})=>{
@@ -154,9 +308,7 @@
       openFirst=false;
       if (input.value!==data.query || kind!==data.kind || page!==data.page) {
         current=undefined;
-        results.replaceChildren();
-        pages.replaceChildren();
-        window.scrollTo(0,0);
+        clearPage();
       }
       input.value=data.query;
       input.focus();
@@ -169,8 +321,11 @@
       page=0;
       current=undefined;
       progress.hidden=false;
-      results.replaceChildren();pages.replaceChildren();
+      history.length=0;
+      updateBack();
+      clearPage();
       location.textContent=data.root || t('未关联本地 Zephyr 源码树，当前只查插件手册。','No local Zephyr checkout. Searching the bundled guide only.');
+      location.title=location.textContent;
       status.textContent=t('正在读取手册…','Reading manuals…');
     } else if (data.type==='updating' && data.session===session) {
       current=undefined;
@@ -181,8 +336,7 @@
     else if (data.type==='error') {
       openFirst=false;
       current=undefined;
-      results.replaceChildren();
-      pages.replaceChildren();
+      clearPage();
       progress.hidden=true;
       status.textContent=data.message;
     }
