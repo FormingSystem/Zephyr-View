@@ -646,9 +646,32 @@ function exercise(view) {
   const body=flow.root.getBoundingClientRect(),cards=all('.function-graph-grid > .function-node').map(n=>n.getBoundingClientRect());
   check(cards.every(box=>box.width>0 && box.left>=body.left && box.right<=body.right+.1),'graph fits within its actual panel width');
   const library=Array.from({length:2201},(_,i)=>({...main,id:3000+i,name:'fn_'+i,line:1,end:2,calls:[]}));
+  library[11]={...library[11],name:'open_bus',path:'drivers/spi/a.c',uri:'file:///drivers/spi/a.c'};
+  library[12]={...library[12],name:'open_bus',path:'drivers/uart/a.c',uri:'file:///drivers/uart/a.c'};
   flow.update({...view,functions:library,entries:[]});
   const picker=q('.flow-tools select'),find=q('.flow-tools input');
   check(picker.options.length<=102 && picker.querySelector('[value=next]'),'large indexes page the visible picker');
+  const cachedOption=picker.querySelector('[value="3011"]');
+  let unrelatedReads=0;
+  const unrelated=library[1890];
+  const originalUri=unrelated.uri;
+  Object.defineProperty(unrelated,'uri',{configurable:true,get(){unrelatedReads++;return originalUri;}});
+  flow.focus_file(library[11].uri,1,1);
+  flow.focus_file(library[12].uri,1,1);
+  check(!unrelatedReads && owner()===3012 && picker.querySelector('[value="3011"]')===cachedOption,
+    'cursor switches use only one file and reuse the live picker page');
+  Object.defineProperty(unrelated,'uri',{value:originalUri,writable:true});
+  const filterName=value=>{find.value=value;find.dispatchEvent(new Event('input'));};
+  filterName('open_bus');
+  check(picker.options.length===2,'same named functions are kept distinct');
+  let reads=0;
+  const originalName=unrelated.name;
+  Object.defineProperty(unrelated,'name',{configurable:true,get(){reads++;return originalName;}});
+  filterName('OPEN_BUS Drivers\\Uart a.c');
+  check(picker.options.length===1 && picker.value==='3012','disambiguate by path regardless of slash style and case');
+  filterName('open_bus');
+  check(picker.options.length===2 && !reads,'refinement and backspace reuse the name index');
+  Object.defineProperty(unrelated,'name',{value:originalName,writable:true});
   find.value='fn_2200';find.dispatchEvent(new Event('input'));
   check(picker.querySelectorAll('option:not(:disabled)').length===1 && picker.selectedOptions[0].disabled,'search the whole index and prompt for an explicit choice');
   choose(library.at(-1));check(owner()===5200,'definition past two thousand remains reachable');
@@ -667,6 +690,15 @@ function exercise(view) {
     {id:2,name:'',kind:'end',line:3,column:0}],entry:0,edges:[{from:0,to:1,label:''},{from:1,to:2,label:'yes'},{from:1,to:1,label:'no'}]};
   flow.receive_control({...req,request:req.request-1,graph:chart});check(!q('.pan-node.decision'),'obsolete control graph ignored');
   flow.receive_control({...req,graph:chart});
+  const nodes=flow.control.data.nodes,values=nodes.values;
+  let scans=0;
+  nodes.values=function(){scans++;return values.call(this);};
+  flow.focus={uri:library.at(-1).uri,line:2,column:2};
+  flow.follow_statement();
+  const initialScans=scans;
+  for (let i=0;i<100;i++) {flow.focus.column=i+2;flow.follow_statement();}
+  check(initialScans<=2 && scans===initialScans,'moving the cursor reuses the active statement line index');
+  delete nodes.values;
   const condition=q('.pan-node.decision');check(condition && q('.diagram-branch-label') && q('.function-calls').hidden,'control flow drawn in its own mode');
   condition.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
   check(sent.at(-1)[0]==='flowLocation' && sent.at(-1)[1].step===1 && sent.at(-1)[1].id===5200,'control flow jumps carry the selected owner and statement');
@@ -678,7 +710,12 @@ function exercise(view) {
     flow.receive_control({...req,graph:chart});
     check(!q('.pan-node.decision'),'a delayed control-flow result cannot restore obsolete statements');
   }
+  library[12]={...library[12],path:'other.c',uri:'file:///other.c'};
   flow.update({...view,functions:library,entries:[],revision:43});
+  filterName('open_bus drivers/uart');
+  check(!picker.options.length && !flow.functionsIn('file:///drivers/uart/a.c').length,
+    'a refreshed revision drops old file ranges and paths');
+  filter.querySelector('button').click();
   check(!find.disabled && !picker.disabled && picker.value==='5200' && owner()===5200,'a refreshed index restores the selected function and picker page');
   flow.update({...view,functions:[],entries:[],scanned:0});check(q('.function-empty').textContent.includes('No indexed functions'),'index emptied after refresh');
 }

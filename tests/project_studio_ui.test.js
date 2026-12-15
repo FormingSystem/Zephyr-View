@@ -171,5 +171,6 @@ test('the project flow and current file share a native editor and a scoped file 
     function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>state,setState:s=>state=s};}
     globalThis.ZephyrProjectFlow={mount:({send,history})=>({root:document.createElement('section'),status:document.createElement('p'),graph:{root:document.createElement('section')},control:{},
       model:{functions:[{uri:'file:///project/src/main.c',line:1,column:4,id:1,name:'main'}]},choose(){},set_mode(mode){messages.push({testMode:mode});},
+      functionsIn(uri){return this.model.functions.filter(fn=>fn.uri===uri);},
       bookmark(){history.visit('function',()=>{});},present_path(){},update(){},focus_file(){},refresh(){send('refresh');}})};
     </script>`,exercise,input:inspect_buffer('main.c','int main(void) {\n  return poll();\n}').graph}));

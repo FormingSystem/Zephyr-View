@@ -70,7 +70,7 @@
         if (scope==='project' && file) {
           const line=cursor?.uri===file.uri?cursor.line:1;
           if (overview.inline) {
-            const symbols=overview.model.functions.filter(fn=>fn.uri===file.uri);
+            const symbols=overview.functionsIn(file.uri);
             const fn=symbols.find(fn=>fn.line<=line && line<=fn.end) || symbols[0];
             if (fn) {open_path(fn);return;}
             open_relations();
@@ -273,7 +273,7 @@
   const picker=new file_picker();
   const relations=ZephyrSourceRelations.mount({nav,container:data,t,onLine:reveal,
     onFlow:(symbol,doc)=>{
-      const fn=overview.model?.functions.find(f=>f.uri===doc.uri && f.name===symbol.name && f.line===symbol.line && f.column===symbol.column);
+      const fn=overview.functionsIn(doc.uri).find(f=>f.name===symbol.name && f.line===symbol.line && f.column===symbol.column);
       if (!fn) {notice.textContent=t('工程索引尚未定位此函数，请等待刷新。','Waiting for the project index to locate this function.');overview.refresh();return;}
       navigation.visit(JSON.stringify(['file',doc.uri,fn.line,fn.column]),()=>{
         if (file?.uri!==doc.uri) return false;
@@ -307,7 +307,7 @@
     const opening=changed || !showPath;
     showPath=pathsAvailable && preferredLevel!=='relations';
     if (showPath && opening && !preferredLevel && !overview.control.pathNav?.resumesTarget()) {
-      const atCursor=cursor && model.functions.find(fn=>fn.uri===cursor.uri && fn.line<=cursor.line && cursor.line<=fn.end && panorama.appGraph.nodes.has(fn.id));
+      const atCursor=cursor && overview.functionsIn(cursor.uri).find(fn=>fn.line<=cursor.line && cursor.line<=fn.end && panorama.appGraph.nodes.has(fn.id));
       overview.choose(atCursor?.id ?? panorama.main);
     } else if (showPath && !panorama.catalog.nodes.has(overview.selected)) overview.choose(panorama.main);
     render_level();
@@ -332,7 +332,7 @@
     if (node.kind==='fn' || Number.isInteger(row.step)) {
       if (overview.by_id.has(row.id)) target={kind:'activity',id:row.id,key:row.step};
     } else if (['site','ref','library'].includes(node.kind)) {
-      const owner=overview.model.functions.find(fn=>fn.uri===row.uri && fn.line<=row.line && row.line<=fn.end &&
+      const owner=overview.functionsIn(row.uri).find(fn=>fn.line<=row.line && row.line<=fn.end &&
         fn.calls.some(site=>site.id===row.id));
       if (owner) target={kind:'activity',id:owner.id,site:row};
     } else {

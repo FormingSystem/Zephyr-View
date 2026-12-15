@@ -6,6 +6,27 @@ globalThis.ZephyrProjectFlow=(()=>{
   const contains=(range,site)=>(site.line>range.line || site.line===range.line && site.column>=range.column) &&
     (site.line<range.endLine || site.line===range.endLine && site.column<range.endColumn);
 
+  // A projection can be replaced when an inline call expands or a block
+  // folds. Keep its locations only as long as that node map is alive.
+  const statementIndex=new WeakMap();
+  function statementsAt(nodes,uri,line) {
+    let files=statementIndex.get(nodes);
+    if (!files) {
+      files=new Map();
+      for (const node of nodes.values()) {
+        const row=node.row;
+        if (!Number.isInteger(row.step)) continue;
+        let lines=files.get(row.uri);
+        if (!lines) files.set(row.uri,lines=new Map());
+        let candidates=lines.get(row.line);
+        if (!candidates) lines.set(row.line,candidates=[]);
+        candidates.push(node);
+      }
+      statementIndex.set(nodes,files);
+    }
+    return files.get(uri)?.get(line) || [];
+  }
+
   function paused_step(nodes,location) {
     const file=uri=>location.caseInsensitive?uri?.toLowerCase():uri;
     let match;
@@ -113,7 +134,7 @@ globalThis.ZephyrProjectFlow=(()=>{
       this.back=button(toolIcon('chevron-left'),()=>this.navigation.go(-1));
       this.back.title=t('后退 (Alt+←)','Back (Alt+←)');this.back.setAttribute('aria-label',this.back.title);
       this.onChoose=onChoose;this.onTrack=onTrack;
-      this.search.type='search';this.search.placeholder=t('搜索函数名','Search function names');
+      this.search.type='search';this.search.placeholder=t('搜索函数名，可加文件路径','Function name and optional path');
       this.search.setAttribute('aria-label',this.search.placeholder);
       this.search.disabled=true;this.functions.disabled=true;
       this.filterMessage=el('span');this.filterMessage.setAttribute('role','status');
@@ -392,21 +413,63 @@ globalThis.ZephyrProjectFlow=(()=>{
       this.graph.follow(undefined);this.draw_picker(true);this.graph.set_owner(fn);this.request_control();
       if (navigate) this.bookmark();
     }
-    draw_picker(follow=false) {
-      const query=this.search.value.trim().toLowerCase(),matches=this.model.functions.filter(fn=>fn.name.toLowerCase().includes(query));
-      const position=follow?matches.findIndex(fn=>fn.id===this.selected):-1;
-      if (position>=0) this.picker_start=Math.floor(position/picker_page)*picker_page;
-      if (this.picker_start>=matches.length) this.picker_start=0;
-      const option=(value,label)=>{const item=el('option','',label);item.value=String(value);return item;};
-      const end=this.picker_start+picker_page;
-      const page=matches.slice(this.picker_start,end).map(fn=>option(fn.id,this.label(fn)));
-      if (this.picker_start) page.unshift(option('previous',this.t('上一页函数','Previous functions')));
-      if (end<matches.length) page.push(option('next',this.t('下一页函数','Next functions')));
-      const visible=page.some(item=>item.value===String(this.selected));
-      if (!visible && matches.length) {
-        const prompt=option('',this.t('选择匹配的函数…','Choose a matching function…'));prompt.disabled=true;page.unshift(prompt);
+    // Build once per snapshot. A cursor event should never visit functions
+    // in other translation units. Keep the original order for overlapping ranges.
+    indexFunctions(functions) {
+      this.by_id=new Map();
+      this.by_key=new Map();
+      this.byFile=new Map();
+      this.ordinals=new Map();
+      this.queries=new Map();
+      this.labels=new WeakMap();
+      this.pickerPage=undefined;
+      for (const [i,fn] of functions.entries()) {
+        this.by_id.set(fn.id,fn);
+        this.by_key.set(this.key(fn),fn);
+        this.ordinals.set(fn.id,i);
+        let group=this.byFile.get(fn.uri);
+        if (!group) this.byFile.set(fn.uri,group=[]);
+        group.push(fn);
       }
-      this.functions.replaceChildren(...page);
+    }
+
+    functionsIn(uri) {
+      return this.byFile?.get(uri) || [];
+    }
+
+    matchingFunctions(query) {
+      if (!query) return this.model.functions;
+      const cached=this.queries.get(query);
+      if (cached) return cached;
+      let candidates=this.model.functions;
+      for (const [prefix,rows] of this.queries)
+        if (query.startsWith(prefix) && rows.length<candidates.length) candidates=rows;
+      const [name,...paths]=query.split(/\s+/);
+      const matches=candidates.filter(fn=>{
+        let label=this.labels.get(fn);
+        if (!label) this.labels.set(fn,label={name:fn.name.toLowerCase()});
+        if (!label.name.includes(name)) return false;
+        if (!paths.length) return true;
+        label.path??=(fn.path || '').toLowerCase().replaceAll('\\','/');
+        return paths.every(part=>label.path.includes(part));
+      });
+      if (this.queries.size===6) this.queries.delete(this.queries.keys().next().value);
+      this.queries.set(query,matches);
+      return matches;
+    }
+
+    draw_picker(follow=false) {
+      const query=this.search.value.trim().toLowerCase().replaceAll('\\','/');
+      const matches=this.matchingFunctions(query);
+      const position=query ? matches.findIndex(fn=>fn.id===this.selected) : this.ordinals.get(this.selected) ?? -1;
+      if (follow && position>=0) this.picker_start=Math.floor(position/picker_page)*picker_page;
+      if (this.picker_start>=matches.length) this.picker_start=0;
+      const visible=position>=this.picker_start && position<this.picker_start+picker_page;
+      const previous=this.pickerPage;
+      if (previous?.matches!==matches || previous.start!==this.picker_start || previous.visible!==visible) {
+        this.draw_options(matches,visible);
+        this.pickerPage={matches,start:this.picker_start,visible};
+      }
       this.functions.value=visible?String(this.selected):'';
       this.functions.disabled=!matches.length;
       this.filterState.hidden=!query;
@@ -418,12 +481,24 @@ globalThis.ZephyrProjectFlow=(()=>{
       }
     }
 
+    draw_options(matches,visible) {
+      const option=(value,label)=>{const item=el('option','',label);item.value=String(value);return item;};
+      const end=this.picker_start+picker_page;
+      const page=matches.slice(this.picker_start,end).map(fn=>option(fn.id,this.label(fn)));
+      if (this.picker_start) page.unshift(option('previous',this.t('上一页函数','Previous functions')));
+      if (end<matches.length) page.push(option('next',this.t('下一页函数','Next functions')));
+      if (!visible && matches.length) {
+        const prompt=option('',this.t('选择匹配的函数…','Choose a matching function…'));prompt.disabled=true;page.unshift(prompt);
+      }
+      this.functions.replaceChildren(...page);
+    }
+
     focus_file(uri,line,column) {
       const moved=!this.focus || this.focus.uri!==uri || this.focus.line!==line || this.focus.column!==column;
       if (moved) this.focus={uri,line,column};
       if (!this.model) return;
       if (this.inline || this.mode==='flow' && !this.graph.root.hidden && !this.root.hidden) {
-        const match=this.model.functions.find(fn=>fn.uri===uri && fn.line<=line && line<=fn.end);
+        const match=this.functionsIn(uri).find(fn=>fn.line<=line && line<=fn.end);
         const expanded=match && this.control.inlineCalls.entries().some(entry=>entry.fn.id===match.id && entry.status==='ready');
         if (match && match.id!==this.selected && !expanded) this.choose(match.id);
         if (moved) this.follow_statement();
@@ -431,7 +506,7 @@ globalThis.ZephyrProjectFlow=(()=>{
       }
       const visible=this.graph.site_at(uri,line,column);
       if (visible) {this.graph.follow(visible);return;}
-      const matches=this.model.functions.filter(fn=>fn.uri===uri && fn.line<=line && line<=fn.end);
+      const matches=this.functionsIn(uri).filter(fn=>fn.line<=line && line<=fn.end);
       if (matches.length===1) {
         if (matches[0].id!==this.selected) this.choose(matches[0].id);
         // 在调用方视图中选择函数自己的调用行时，切到能显示该证据的方向。
@@ -443,7 +518,7 @@ globalThis.ZephyrProjectFlow=(()=>{
     follow_statement() {
       if (!this.control.data || !this.focus || (!this.inline && this.mode!=='flow')) return;
       const {uri,line,column}=this.focus;
-      const candidates=[...this.control.data.nodes.values()].filter(n=>Number.isInteger(n.row.step) && n.row.uri===uri && n.row.line===line);
+      const candidates=statementsAt(this.control.data.nodes,uri,line);
       const selected=this.control.data.nodes.get(this.control.selected);
       const path=JSON.stringify(selected?.row.inlinePath);
       const nearest=candidates.filter(n=>n.row.column<=column).sort((a,b)=>b.row.column-a.row.column ||
@@ -483,7 +558,7 @@ globalThis.ZephyrProjectFlow=(()=>{
         this.status.textContent=messages[message.status] || this.t('正在读取工程源码…','Reading project sources…');
         this.status.removeAttribute('title');
         if (old) this.restoreKey=this.key(old);
-        this.model=undefined;this.selected=undefined;this.by_id.clear();this.by_key?.clear();
+        this.model=undefined;this.selected=undefined;this.indexFunctions([]);this.object_uses=undefined;
         this.control.pathNav?.sync();
         this.graph.set_model([]);this.graph.set_owner(undefined);this.show_mode();
         this.search.disabled=true;this.functions.disabled=true;this.functions.replaceChildren();this.filterState.hidden=true;
@@ -494,17 +569,16 @@ globalThis.ZephyrProjectFlow=(()=>{
         this.charts.clear();
         this.control_request=undefined;
       }
-      this.model=message;this.by_id=new Map(message.functions.map(fn=>[fn.id,fn]));
+      this.model=message;this.indexFunctions(message.functions);
       this.object_uses=new Map();
       for (const item of message.trackedObjects || []) for (const use of item.uses) if (use.owner!==undefined) {
         if (!this.object_uses.has(use.owner)) this.object_uses.set(use.owner,[]);
         this.object_uses.get(use.owner).push([use,item]);
       }
-      this.by_key=new Map(message.functions.map(fn=>[this.key(fn),fn]));
       const previous=this.by_key.get(old?this.key(old):this.restoreKey);
       this.restoreKey=undefined;this.search.disabled=!message.functions.length;this.show_mode();
       this.selected=(previous || message.functions.find(fn=>fn.name==='main') || message.functions[0])?.id;
-      this.report_status(message);this.draw_picker(Boolean(previous));this.graph.set_model(message.functions);
+      this.report_status(message);this.draw_picker(Boolean(previous));this.graph.set_model(message.functions,this.by_id);
       this.graph.active_site=undefined;this.graph.set_owner(this.by_id.get(this.selected));
       if (previous && selection) this.graph.restore_selection(selection);
       // Replaying a previously observed cursor on refresh would replace the

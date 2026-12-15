@@ -31,8 +31,8 @@ globalThis.ZephyrProjectFunctionGraph=(()=>{
       this.resize=new ResizeObserver(()=>this.draw_wires());this.resize.observe(this.grid);
     }
 
-    set_model(functions) {
-      this.by_id=new Map(functions.map(fn=>[fn.id,fn]));this.incoming=new Map();this.outgoing=new Map();
+    set_model(functions,byId) {
+      this.by_id=byId || new Map(functions.map(fn=>[fn.id,fn]));this.incoming=new Map();this.outgoing=new Map();
       for (const caller of functions) {
         const outgoing=[];this.outgoing.set(caller.id,outgoing);
         for (const site of caller.calls) {
