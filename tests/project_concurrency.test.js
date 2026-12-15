@@ -839,10 +839,16 @@ test('shared registrations align both access paths and expose the first differen
       check(!split().length && note().includes('Choose call sites'),'do not guess an unresolved branch');
       picks()[1].click();
       check(split().length===2 && split().every(el=>el.textContent.includes('routeL5:')) &&
-        split()[0].textContent!==split()[1].textContent && note().includes('process'),'same callee but distinct columns');
+        split()[0].textContent!==split()[1].textContent && note().includes('process') &&
+        !q('.concurrency-common-step'),'same callee but distinct columns');
       q('.concurrency-route-change').click();picks()[1].click();
       check(split().length===2 && note().includes('route') && split().every(el=>el.textContent.includes('L4:')),
         'changing a branch moves the first divergence');
+      check(all('.concurrency-common-step').length===3 && all('.concurrency-route-change').every(node=>!node.getClientRects().length),
+        'merge the exact selected call only once');
+      q('.concurrency-common-toggle').click();
+      check(all('.concurrency-route-change').every(node=>node.getClientRects().length),'both branches remain independently editable');
+      q('.concurrency-common-toggle').click();
       group('shared').click();options()[0].click();
       check(!picks().length && selected().includes('worker_0') && split().length===2,
         'a new registration of the same handler retains both choices');
@@ -857,6 +863,59 @@ test('shared registrations align both access paths and expose the first differen
       check(panel.root.scrollWidth<=panel.root.clientWidth+1,'the entry picker fits at narrow and desktop widths');
       options()[0].dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
       check(!options().length && document.activeElement===group('shared') && panel.pinned===pin,'Escape closes only the picker');
+    }});
+});
+
+test('sync either selected shared entry and collapse only confirmed common calls',browser_required,async t=>{
+  const model=view([file('src/signals.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void wait(void) { k_sem_take(&done,K_NO_WAIT); }',
+    'void dispatch(void) { post(); wait(); }',
+    'void stage0(void) { dispatch(); }',
+    'void stage1(void) { stage0(); }',
+    'void stage2(void) { stage1(); }',
+    'void process(void) { stage2(); }',
+    'K_THREAD_DEFINE(first,1024,process,0,0,0,5,0,0);',
+    'K_THREAD_DEFINE(second,1024,process,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,post,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const history=ZephyrProjectDiagram.history(window),check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const sent=[],panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,history,send:(op,row)=>sent.push(row)});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const all=s=>[...panel.root.querySelectorAll(s)],q=s=>panel.root.querySelector(s);
+      const sync=()=>all('.concurrency-sync'),calls=()=>all('.concurrency-route-call').filter(node=>node.getClientRects().length);
+      const selected=name=>all('.concurrency-site-origin[aria-pressed=true]').filter(node=>node.textContent.includes(name)).length;
+      all('.concurrency-site').find(el=>el.textContent.includes('post')).click();
+      q('.concurrency-site-origin[data-kind=irq]').click();
+      const pin=panel.pinned,messages=sent.length;
+      q('.concurrency-compare').click();
+      check(!sync().length,'an exclusive registration cannot be copied');
+      q('.concurrency-compare-side:first-child .concurrency-site-origin[data-kind=thread]').click();
+      check(sync().length===1,'one shortcut from the selected side');
+      sync()[0].click();
+      check(selected('first')===2 && !sync().length && panel.pinned===pin && sent.length===messages,'align without source navigation');
+      const links=all('.concurrency-common-step');
+      check(links.length===4 && q('.concurrency-common').textContent.includes('+2') && calls().length===2 &&
+        calls().every(node=>node.classList.contains('concurrency-split')),'summarize a long prefix and keep both forks visible');
+      links.at(-1).click();
+      check(sent.at(-1).id===model.functions.find(fn=>fn.name==='stage0').calls[0].id && sent.at(-1).preserveFocus,
+        'open the exact final common call');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'shared path fits a narrow inspector');
+      q('.concurrency-common-toggle').click();
+      check(calls().length===10 && links.every(node=>!node.getClientRects().length),'expand both complete paths');
+      q('.concurrency-common-toggle').click();
+      all('.concurrency-compare-side:last-child .concurrency-site-origin')[1].click();
+      check(sync().length===2 && !q('.concurrency-common-step') && !q('.concurrency-split'),'different registrations stay separate');
+      const stale=sync()[0];
+      sync()[1].click();stale.click();links[0].click();
+      check(selected('second')===2 && calls().length===2 && sent.length===messages+1,'reverse alignment and ignore stale links');
+      history.go(-1);
+      check(selected('first')===1 && selected('second')===1 && sync().length===2,'one visit restores independent registrations');
     }});
 });
 

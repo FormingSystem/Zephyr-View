@@ -807,7 +807,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.list=el('div','concurrency-entry-options');
       this.filter=new entry_query(finder,this.list,()=>this.page(0),finder.panel.t('筛选本组入口','Filter this group'));
       this.note=el('output','concurrency-note');
-      this.root=el('section','concurrency-entry-comparison',this.tabs,this.filter.root,this.list,this.note);
+      this.shortcuts=el('div','concurrency-origin-types');
+      this.common=el('section','concurrency-common');
+      this.root=el('section','concurrency-entry-comparison',this.tabs,this.shortcuts,this.filter.root,this.list,this.note,this.common);
       this.root.onkeydown=event=>{
         if (event.key!=='Escape' || !this.active || event.isComposing) return;
         event.preventDefault();event.stopPropagation();
@@ -827,6 +829,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         }
         const rest=new Set(right),shared=[],only=[];
         for (const entry of left) (rest.delete(entry)?shared:only).push(entry);
+        this.shared=new Set(shared);
         this.group('shared',t('共同入口','Shared entries'),shared,[current,other]);
         this.group('current',t('仅当前','Current only'),only,[current]);
         this.group('peer',t('仅对照','Comparison only'),[...rest],[other]);
@@ -837,7 +840,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     reset() {
       this.clear_marks();
       this.filter.show();
-      this.active=this.left=this.right=undefined;
+      this.active=this.left=this.right=this.shared=undefined;
+      this.expanded=false;
       this.tabs.replaceChildren();this.list.replaceChildren();
     }
 
@@ -894,6 +898,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     clear_marks() {
+      this.shortcuts.replaceChildren();
+      this.common.replaceChildren();
+      this.pair.root.classList.remove('concurrency-folded');
       for (const node of this.marks || []) {
         node.classList.remove('concurrency-split');
         node.removeAttribute('aria-description');
@@ -901,12 +908,71 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.marks=undefined;
     }
 
+    sync(source,target,label) {
+      const entry=source.origin?.entry;
+      if (!this.shared.has(entry)) return;
+      const {panel}=this.pair,name=entry.name || irq_name(entry);
+      const pick=button(label+' · '+name,()=>{
+        if (!this.pair.live() || !this.shortcuts.contains(pick)) return;
+        target.locate_entry(entry);
+        if (this.active) this.collapse();
+        this.tabs.firstElementChild.focus({preventScroll:true});
+        panel.bookmark();
+      },'concurrency-sync');
+      pick.title=pick.textContent+' · '+entry.path+' · '+position(entry);
+      this.shortcuts.append(pick);
+    }
+
+    // A prefix is shared only through identical call sites, never by matching
+    // function names. Keep the original branches intact for independent edits.
+    prefix(entry,steps,count) {
+      const {panel}=this.pair,{t}=panel;
+      const line=el('div','concurrency-route-line');
+      const append=node=>{
+        if (line.childElementCount) line.append(el('span','concurrency-arrow','›'));
+        line.append(node);
+      };
+      const link=(row,name)=>{
+        const node=button(el('code','',name),()=>{
+          if (this.pair.live() && this.common.contains(node) && !line.hidden) panel.finder.origin.reveal(row,node);
+        },'concurrency-common-step');
+        node.append(el('small','',position(row)));
+        node.title=name+' · '+row.path+' · '+position(row);
+        append(node);
+      };
+      if (entry.api!=='main') link(entry,entry.name || irq_name(entry));
+      link(steps[0].caller,steps[0].caller.name);
+      const call=i=>link(steps[i].row,steps[i+1].caller.name);
+      if (count>3) {
+        call(0);
+        append(el('span','concurrency-note','… +'+(count-2)));
+        call(count-1);
+      } else for (let i=0;i<count;i++) call(i);
+      const toggle=button('',()=>{
+        if (!this.pair.live() || !this.common.contains(toggle)) return;
+        this.expanded=!this.expanded;
+        apply();
+      },'concurrency-common-toggle');
+      const apply=()=>{
+        this.pair.root.classList.toggle('concurrency-folded',!this.expanded);
+        line.hidden=this.expanded;
+        toggle.setAttribute('aria-expanded',String(this.expanded));
+        toggle.textContent=this.expanded?t('合并共用路径','Merge shared path'):t('展开两侧路径','Expand both paths');
+      };
+      apply();
+      this.common.append(el('strong','',t('共用路径','Shared path')),line,toggle);
+    }
+
     compare() {
       if (!this.tabs.childElementCount) return;
       this.clear_marks();
       const {current,other,panel}=this.pair,{t}=panel;
       this.note.textContent=t('只比较已确认的静态调用路径，不表示执行顺序。','Confirmed static paths only. Execution order is unknown.');
-      if (!current.origin || current.origin.entry!==other.origin?.entry) return;
+      if (!current.origin || current.origin.entry!==other.origin?.entry) {
+        this.sync(current,other,t('同步当前入口','Use current entry for both'));
+        this.sync(other,current,t('同步对照入口','Use comparison entry for both'));
+        return;
+      }
       const left=current.path.steps,right=other.path.steps;
       for (let i=0;i<Math.min(left.length,right.length);i++) {
         const a=left[i],b=right[i];
@@ -918,6 +984,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         }
         this.note.textContent=t('静态路径分歧','Selected static paths diverge at')+' · '+a.caller.name+
           ' · '+position(a.row)+' / '+position(b.row);
+        if (i) this.prefix(current.origin.entry,left,i);
         return;
       }
       const complete=left.at(-1)?.row===current.item.row && right.at(-1)?.row===other.item.row;
