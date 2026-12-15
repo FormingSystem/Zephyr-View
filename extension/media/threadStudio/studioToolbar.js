@@ -135,16 +135,22 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.reveal=button(this.position,()=>this.select(this.current || this.visible[0],true));
       this.root=el('div','studio-change-nav',this.previous,this.reveal,this.next);
       this.root.setAttribute('role','group');
-      this.root.setAttribute('aria-label',t('定位可见变化','Navigate visible changes'));
+      this.setMode(false);
+      this.reset();
+    }
+    setMode(frames) {
+      if (this.frames===frames) return;
+      this.frames=frames;
+      const {t}=this;
+      this.root.setAttribute('aria-label',frames ? t('定位帧间差异','Navigate frame differences') : t('定位可见变化','Navigate visible changes'));
       for (const [item,label,key] of [
-        [this.previous,t('上一项变化','Previous change'),'ArrowUp'],
-        [this.next,t('下一项变化','Next change'),'ArrowDown']
+        [this.previous,frames ? t('上一项差异','Previous difference') : t('上一项变化','Previous change'),'ArrowUp'],
+        [this.next,frames ? t('下一项差异','Next difference') : t('下一项变化','Next change'),'ArrowDown']
       ]) {
         item.title=label+' · '+item.textContent+' · Home / End';
         item.setAttribute('aria-label',label);
         item.setAttribute('aria-keyshortcuts',key);
       }
-      this.reset();
     }
     attach(panel,tools) {
       this.panel=panel;
@@ -179,8 +185,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       const total=this.visible.length;
       this.position.textContent=(row ? row.index+1 : total ? '–' : '0')+' / '+total;
       this.reveal.disabled=!total;
-      this.reveal.title=row ? this.t('定位当前变化','Reveal current change')+' · '+row.key :
-        this.t('定位第一项变化','Reveal first change');
+      const current=this.frames ? this.t('定位当前差异','Reveal current difference') : this.t('定位当前变化','Reveal current change');
+      const first=this.frames ? this.t('定位第一项差异','Reveal first difference') : this.t('定位第一项变化','Reveal first change');
+      this.reveal.title=row ? current+' · '+row.key : first;
       this.reveal.setAttribute('aria-label',this.reveal.title+' · '+this.position.textContent);
       this.previous.disabled=!total || row?.index===0;
       this.next.disabled=!total || row?.index===total-1;
@@ -1068,10 +1075,11 @@ globalThis.ZephyrStudioToolbar = (() => {
         control.lastChild.textContent=' '+groups[key].count;
       }
       const {count,total,changes}=groups[this.group];
-      const line=this.model.previousLine;
-      this.changes.hidden=line===undefined || !(groups.all.changes || this.onlyChanges);
-      this.summary.textContent=this.changes.hidden ? '' : this.t('上一步 L','Previous step L')+line+
-        ' · '+changes+this.t(' 项变化',' changed');
+      const line=this.model.previousLine,frames=this.baseDepth!==undefined;
+      this.changes.hidden=frames ? this.group==='watches' : line===undefined || !(groups.all.changes || this.onlyChanges);
+      this.summary.textContent=this.changes.hidden ? '' : frames ?
+        this.t('对照 #','vs #')+this.baseDepth+' · '+changes+this.t(' 项差异',changes===1?' difference':' differences') :
+        this.t('上一步 L','Previous step L')+line+' · '+changes+this.t(' 项变化',' changed');
       this.values.hidden=this.group==='watches';
       this.watchForm.hidden=this.group==='variables';
       this.clear.hidden=!this.onlyChanges && !this.search.value && this.group==='all';
@@ -1080,6 +1088,7 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     filterChanges(enabled,refocus=false) {
       this.endWatchVisit(false);
+      if (this.baseDepth!==undefined && this.group==='watches') enabled=false;
       this.onlyChanges=enabled;
       this.filter.setAttribute('aria-pressed',String(enabled));
       const query=this.search.value.trim().toLowerCase();
@@ -1103,6 +1112,13 @@ globalThis.ZephyrStudioToolbar = (() => {
     display(row,prefix='') {
       const value=row.error ?? row.value;
       if (row.previous===undefined) return el('code','',prefix+value);
+      if (this.baseDepth!==undefined && !prefix) {
+        const pair=el('code','studio-value-pair studio-frame-pair',
+          el('span','',el('small','','#'+this.baseDepth),' ',row.previous),
+          el('strong','',el('small','','#'+this.framePicker.index),' ',value));
+        pair.setAttribute('aria-label',row.name+' · '+pair.firstChild.textContent+' · '+pair.lastChild.textContent);
+        return pair;
+      }
       const before=el('span','studio-value-before',row.previous);
       before.title=this.t('上一步','Previous step');
       const after=el('strong','',value);
@@ -1127,6 +1143,10 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.pinBar.replaceChildren();
       }
       const changedFrame=state.token===this.token && this.frameId!==undefined && model && model.frameId!==this.frameId;
+      // An async inspection first sends an empty, busy model. Carry the
+      // differences filter only when that exact frame becomes the baseline.
+      if (!this.framePicker) this.pendingBase=undefined;
+      else if (changedFrame) this.pendingBase=this.onlyChanges && this.baseDepth!==undefined ? this.frameId : undefined;
       const leavingCaller=state.token!==this.token && this.inspectingCaller;
       const reset=!trusted || !state.active || state.sessionId!==this.session || (state.paused && this.panel.hidden) || leavingCaller ||
         changedFrame || (thread!==undefined && thread!==this.thread);
@@ -1140,6 +1160,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       // Watches can arrive later or be edited without replacing that table.
       const reuse=!reset && state.token===this.token && model?.viewId!==undefined &&
         model.viewId===this.model?.viewId && model.previousLine===this.model.previousLine &&
+        model.comparedFrameId===this.model.comparedFrameId &&
         model.followFrom===this.model.followFrom && this.editable===caps.supportsSetVariable;
       const visit=reuse && this.watchVisit;
       if (visit) visit.focused=visit.item.contains(document.activeElement);
@@ -1184,9 +1205,16 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.framePicker??=new FramePicker(this,thread);
         this.framePicker.update(frames,model.frameId);
       }
-      if (!reuse) this.variableChanges=this.renderVariables(model);
+      if (!reuse) {
+        this.baseDepth=this.framePicker?.byId.get(model.comparedFrameId)?.index;
+        this.jump.setMode(this.baseDepth!==undefined);
+        this.filter.textContent=this.baseDepth!==undefined ? t('仅看差异','Differences only') : t('仅看变化','Changes only');
+        this.variableChanges=this.renderVariables(model);
+      }
       this.watchChanges=this.renderWatches(model.watches);
-      if (model.previousLine===undefined) this.onlyChanges=false;
+      if (this.baseDepth!==undefined && model.comparedFrameId===this.pendingBase) this.onlyChanges=true;
+      if (!model.busy || this.baseDepth!==undefined) this.pendingBase=undefined;
+      if (model.previousLine===undefined && this.baseDepth===undefined) this.onlyChanges=false;
       this.filters.hidden=!trusted || (!this.rows.length && model.busy);
       this.filterChanges(Boolean(this.onlyChanges),refocus);
       if (visit) this.revealWatch(visit.expression,visit.quick,visit);

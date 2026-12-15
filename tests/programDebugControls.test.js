@@ -292,6 +292,93 @@ test('the inspector skips intervening frames by name and source without losing d
       check(q('.studio-inspected-frame select').length===frames.length,'new stop clears the frame filter');
     }}));
 
+test('direct same-source frame switches compare only readable unambiguous root locals without extra DAP requests',async()=>{
+  const h=fixture(),a=h.connect('gdb');
+  const frame=(id,path,line)=>({id,name:'walk',line,source:{path}});
+  a.results.threads=()=>({threads:[{id:4,name:'a'},{id:5,name:'b'}]});
+  a.results.stackTrace=()=>({stackFrames:[frame(0,'D:\\src\\walk.cc',19),frame(51,'D:/lib/walk.cc',15),
+    frame(4,'D:/src/walk.cc',12)]});
+  a.results.scopes=({frameId})=>({scopes:[{name:'Locals',variablesReference:frameId+1},
+    {name:'Registers',variablesReference:99}]});
+  a.results.variables=({variablesReference:ref})=>{
+    const top=ref===1,value=top?'33':'34';
+    const row=(name,extra)=>({name,type:'int',value,...extra});
+    const rows=[row('input'),row('same',{value:'42'}),row('hidden'),row('pending',{presentationHint:{lazy:top}}),
+      row('bad',{value:top?'<optimized out>':value}),row('error',{error:top?'not readable':undefined}),
+      row('typed',{type:top?'int':'long'}),row('scoped',{evaluateName:top?'a::v':'b::v'}),
+      {name:'noIdentity',value},row('ptr',{variablesReference:700,value:'0'})];
+    if (top) rows.push(row('hidden'));
+    return {variables:top?rows:rows.reverse()};
+  };
+  a.event('stopped',{threadId:4,allThreadsStopped:true});await turn();
+  const inspect=async id=>{await h.command('inspect',undefined,id);return h.state().inspection;};
+  const changes=model=>model.variables.filter(row=>row.previous!==undefined).map(row=>[row.name,row.previous,row.value]);
+  await inspect(0);
+  const start=h.calls.length;
+  const caller=await inspect(4);
+  assert.deepEqual(h.calls.slice(start).map(call=>call[1]),['scopes','variables']);
+  assert.equal(caller.previousLine,undefined);
+  assert.equal(caller.comparedFrameId,0);
+  assert.deepEqual(changes(caller),[['input','33','34']]);
+  await h.browse('expand',0);
+  assert.equal(h.state().inspection.comparedFrameId,undefined);
+  await h.browse('parent',0);
+  assert.deepEqual(changes(h.state().inspection),[['input','33','34']]);
+  const back=await inspect(0);
+  assert.equal(back.comparedFrameId,4);
+  assert.deepEqual(changes(back),[['input','34','33']]);
+  a.tracker.onDidSendMessage({type:'response',command:'setVariable',success:true});
+  assert.equal((await inspect(4)).comparedFrameId,undefined);
+  assert.equal((await inspect(51)).comparedFrameId,undefined);
+  assert.equal((await inspect(0)).comparedFrameId,undefined);
+  await h.browse('scope',1);
+  assert.equal((await inspect(4)).comparedFrameId,undefined);
+  await h.command('thread',undefined,5);
+  assert.equal(h.state().thread.id,5);
+  assert.equal(h.state().inspection.comparedFrameId,undefined);
+  assert.equal((await inspect(4)).comparedFrameId,0);
+  a.event('continued',{threadId:5,allThreadsContinued:true});
+  a.event('stopped',{threadId:5});await turn();
+  assert.equal(h.state().inspection.comparedFrameId,undefined);
+});
+
+test('the inspector labels, filters and navigates frame differences separately from step changes',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const root=document.getElementById('commands'),actions=[];
+      const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,action)=>actions.push(action));
+      const frames=[0,40,13,14].map((id,index)=>({id,name:index===1?'relay':'walk',path:'src/tree.cc',line:index+10}));
+      const paused={active:true,paused:true,token:'s1',sessionId:'A',thread:{id:4},frame:frames[0],frames};
+      const show=(frameId,extra={})=>bar.update({...paused,inspection:{
+        frameId,viewId:frameId,path:[],scopes:[],variables:[],watches:[{expression:'t',value:'4'}],...extra}});
+      const variables=[{name:'a',previous:'33',value:'34'},{name:'same',value:'42'},
+        {name:'b',previous:'long_'.repeat(55),value:'new'}];
+      const q=s=>root.querySelector(s),check=(ok,why)=>{if(!ok)throw Error(why);};
+      bar.trust(true);bar.update(paused);q('[data-debug-panel=inspector]').click();show(0);
+      const panel=q('.studio-inspector'),tools=q('.studio-step-changes'),filter=tools.querySelector('button');
+      panel.style.width='min(100%,290px)';
+      q('.studio-frame-matches').click();q('.studio-frame-next').click();
+      show(13,{busy:true});show(13,{comparedFrameId:0,variables});
+      check(!tools.hidden && tools.textContent.includes('vs #0 · 2 differences') &&
+        filter.textContent==='Differences only' && q('.studio-frame-pair').getAttribute('aria-label')==='a · #0 33 · #2 34',
+        'reference is real depth zero, no step or renumbering');
+      filter.click();
+      check(root.querySelectorAll('dd:not([hidden])').length===2 && q('.studio-watch-row').hidden,'filter only comparable locals');
+      q('[aria-label="Next difference"]').click();
+      check(q('dd[aria-current]').textContent.includes('33') && panel.scrollWidth<=panel.clientWidth,'local navigation fits');
+      q('.studio-frame-next').click();show(14,{busy:true});show(14,{comparedFrameId:13,variables});
+      check(filter.getAttribute('aria-pressed')==='true' && tools.textContent.includes('vs #2') &&
+        actions.length===3,'carry the filter through a busy notification without extra requests');
+      q('[data-values=watches]').click();
+      check(tools.hidden && !q('.studio-watch-row').hidden,'watches are never filtered as frame differences');
+      q('[data-values=all]').click();
+      show(14,{variables:[{name:'a',value:'34'}]});
+      check(tools.hidden && !q('.studio-frame-pair'),'unchanged view id cannot retain an invalidated baseline');
+      show(0,{previousLine:6,variables});
+      check(filter.textContent==='Changes only' && tools.textContent.includes('Previous step L6') &&
+        q('.studio-value-pair').textContent.includes('33 → 34'),'restore step semantics');
+    }}));
+
 test('a debugger-owned source uses its session reference; only the latest frame click at that stop may finish',async()=>{
   const h=fixture(),a=h.connect('gdb'),pending=[];
   a.results.stackTrace=()=>({stackFrames:[

@@ -30,11 +30,12 @@ function followable(model,scope) {
 
 // Keep only comparable text, never handles. Two locals with the same spelling
 // may be shadowing one another and must not be paired by their array position.
-function readings(rows) {
+function readings(rows,frame=false) {
   const values=new Map();
   for (const row of rows) {
     const key=row.expression ?? row.name;
     const readable=key && !values.has(key) && !row.error && !row.presentationHint?.lazy &&
+      (!frame || ((row.type || row.evaluateName) && row.value && row.value!==row.type)) &&
       typeof row.value==='string' && !/^(?:…|\.\.\.|<optimized out>|<unavailable>|<not available>)$/i.test(row.value);
     values.set(key,readable ? {value:row.value,type:row.type,evaluateName:row.evaluateName} : undefined);
   }
@@ -48,6 +49,19 @@ function compare(rows,now,then) {
     return before && after && before.type===after.type && before.evaluateName===after.evaluateName &&
       before.value!==after.value ? {...row,previous:before.value} : row;
   });
+}
+
+// The old current() predicate is bound to the same stopped thread and stack.
+// Keep only one set of readable root locals, never handles or expanded fields.
+function frameBaseline(inspector,record,frame) {
+  const {model,frame:prior,session,cache}=inspector;
+  if (!model || model.busy || model.error || model.path.length!==1 || model.variables.length>4096 ||
+      session!==record.session || !inspector.current() || cache.version!==record.valueVersion ||
+      prior.id===frame.id || prior.name!==frame.name || !frame.name || /^(?:\?+|<?unknown>?)$/i.test(frame.name)) return;
+  const source=item=>item.sourceReference>0 ? item.sourceReference : item.path?.replaceAll('\\','/');
+  const scope=localScope(model);
+  if (!scope || !source(frame) || source(prior)!==source(frame)) return;
+  return {id:prior.id,scope,version:record.valueVersion,values:readings(model.variables,true)};
 }
 
 // Keep source positions on the host. Only pins in the webview keep value
@@ -85,6 +99,7 @@ class StudioDebugInspector {
   }
 
   release(keepSample=false) {
+    this.frame=this.baseline=undefined;
     this.model=this.current=this.publish=this.cache=this.version=undefined;
     if (!keepSample) this.sample=undefined;
   }
@@ -95,6 +110,8 @@ class StudioDebugInspector {
     const previous=this.session===session && context?.from && this.sample?.token===context.from &&
       this.sample.key===context.key && this.sample.version===record.valueVersion ? this.sample : undefined;
     const interrupted=this.session===session && (this.sample?.followingPending || this.sample?.follow && !previous);
+    this.baseline=previous ? undefined : frameBaseline(this,record,frame);
+    this.frame=frame;
     this.sample=context;
     if (context) {
       context.version=record.valueVersion;
@@ -107,7 +124,7 @@ class StudioDebugInspector {
     this.current=()=>this.model===model && current();
     this.version=()=>record.valueVersion;
     this.cache=new Map();
-    let candidateRows,shownPath;
+    let candidateRows,shownPath,compared;
     this.publish=()=>{
       if (context && context.version!==record.valueVersion && model.following) {
         this.stopFollowing('write');
@@ -119,14 +136,22 @@ class StudioDebugInspector {
         shownPath=model.path;
         model.viewId=++this.nextViewId;
       }
+      const base=this.baseline;
+      if (base && (record.valueVersion!==base.version || model.error)) this.baseline=compared=undefined;
       if (candidateRows!==model.variables) {
         candidateRows=model.variables;
         model.watchCandidates=watchCandidates(model.variables);
         this.candidateVersion=this.cache.version;
+        compared=undefined;
+        if (this.baseline && model.path.length===1 && localScope(model)===base.scope) {
+          const rows=compare(model.variables,readings(model.variables,true),base.values);
+          if (rows.some(row=>row.previous!==undefined)) compared=rows;
+        }
       }
+      const display=()=>compared ? publish({...model,variables:compared,comparedFrameId:base.id}) : publish(model);
       delete model.watchStep;
       if (!context || this.sample!==context || context.version!==record.valueVersion ||
-          (!previous && (model.busy || model.error))) return publish(model);
+          (!previous && (model.busy || model.error))) return display();
       const scope=localScope(model);
       model.canFollow=followable(model,scope);
       const root=model.path.length===1;
@@ -139,7 +164,7 @@ class StudioDebugInspector {
         model.watchStep=watchStep(context,previous,model.watches);
         if (scope && root) Object.assign(context,{scope,locals});
       }
-      if (!previous) return publish(model);
+      if (!previous) return display();
       const before=root ? scope===previous.scope && previous.locals :
         model.followFrom && previous.follow?.values;
       publish({...model,previousLine:previous.line,
@@ -354,7 +379,7 @@ class StudioDebugInspector {
         this.cache.clear();
         this.stopFollowing(model.following ? 'write' : undefined);
         model.canFollow=false;
-        this.sample=undefined;
+        this.sample=this.baseline=undefined;
         model.variables=[];
         model.watches=[];
         delete model.listing;

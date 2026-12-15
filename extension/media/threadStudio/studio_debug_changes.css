@@ -246,6 +246,9 @@
   box-shadow:inset 0 1px var(--vscode-focusBorder,Highlight),inset 0 -1px var(--vscode-focusBorder,Highlight);
 }
 .studio-inspector .studio-value-pair {cursor:pointer;}
+.studio-frame-pair {display:flex;align-items:baseline;gap:.2em .9em;flex-wrap:wrap;}
+.studio-frame-pair > * {min-width:0;}
+.studio-frame-pair small {font-weight:normal;color:var(--vscode-descriptionForeground);white-space:nowrap;}
 #commands .studio-current-change:focus-visible {outline-offset:-2px;}
 .studio-value-before {color:var(--vscode-descriptionForeground);}
 .studio-value-pair strong {color:var(--vscode-debugTokenExpression-value,var(--vscode-editor-foreground));}
