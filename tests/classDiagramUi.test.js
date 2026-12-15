@@ -150,6 +150,78 @@ async function check_header_navigation(check,t) {
   q('[data-studio-mode="design"]').click();fixture.remove();
 }
 
+function check_class_finder(check,t) {
+  const events=[];
+  const view=ZephyrClassDiagram.mount({t,onLine:(...args)=>events.push(args)});
+  const q=selector=>view.root.querySelector(selector);
+  const show=()=>q('.uml-find').click();
+  const choose=kind=>q('.uml-find-kinds [data-kind="'+kind+'"]').click();
+  const results=()=>[...view.root.querySelectorAll('.uml-find-results button')];
+  const query=value=>{
+    const input=q('.uml-finder input');input.value=value;
+    input.dispatchEvent(new Event('input'));
+  };
+  const members=Array.from({length:72},(_,i)=>({name:'int data'+i,line:i+3}));
+  members.push({name:'struct Buffer *active, backup',line:99});
+  const nodes=[{id:'a',name:'Screen',line:1,kind:'class',members},
+    ...['bus','frame','app','owner','buffer'].map((id,n)=>({id,name:id,kind:'struct',members:[],line:120+n})),
+    {id:'h',name:'Screen',file:'file:///api%20v1.h',line:99,kind:'class',members:[{name:'int data71',line:100}]}];
+  const edges=nodes.slice(1,5).map((node,i)=>({from:'a',to:node.id,kind:'association',label:node.id,line:80+i}));
+  for (const label of ['active','backup']) edges.push({from:'a',to:'buffer',member:72,line:100,label,kind:'association'});
+  const diagram={nodes,edges};
+  document.body.append(view.root);
+  view.update(diagram,false,'file:///src/frame.cpp',1);
+  check(!q('.uml-finder'),'lazy search index');
+  show();
+  const dialog=q('.uml-finder'),input=q('.uml-finder input');
+  check(dialog.open && document.activeElement===input && results().length===10,'paged search opened');
+  q('.uml-finder .uml-find-bar:last-child button:last-child').click();
+  check(q('.uml-finder output').textContent.startsWith('11–20'),'browse without typing');
+  check(dialog.scrollWidth<=dialog.clientWidth+1,'search stays within the split');
+  choose('relations');check(results().length===6,'one row per relationship');
+  query('active frame.CPP L100');
+  check(results().length===1 && results()[0].dataset.result==='edge:4','distinct grouped declarators on the same line');
+  results()[0].click();
+  check(!dialog.open && q('.uml-hit.picked').dataset.umlEdge==='4','select the exact wire on page two');
+  check(q('.uml-evidence').dataset.line==='99' && q('[data-more]').getAttribute('aria-expanded')==='true','expand the corresponding multiline declaration');
+  check(document.activeElement.dataset.umlEdge==='4' && !events.length,'locate in the canvas without opening source');
+  q('.uml-back').click();
+  check(q('[data-more]').getAttribute('aria-expanded')==='false' && !q('button[data-uml-edge="4"]'),'restore the previous page and collapsed members');
+  q('.uml-forward').click();show();
+  check(dialog===q('.uml-finder') && input.value==='active frame.CPP L100' && results()[0].hasAttribute('aria-current'),'resume the same search');
+  choose('members');query('backup L99');
+  results()[0].click();
+  check(document.activeElement.dataset.line==='99' && q('.uml-hit.picked').dataset.umlEdge==='5','member and wire stay linked');
+  show();query('data71 l74');
+  check(results().length===1,'exact member line');
+  input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+  check(q('.uml-card .picked').dataset.umlMember==='int data71','keyboard opens an ordinary field');
+  show();query('L7');
+  check(results().length===1,'line 7 does not match line 70');
+  query('no-match');check(!results().length,'no fallback selection');
+  q('.uml-find-bar button').click();
+  check(!dialog.open && q('.uml-card .picked').dataset.umlMember==='int data71','cancel keeps the current selection');
+  show();choose('types');query('v1.h Screen');
+  check(results().length===1 && results()[0].textContent.includes('api v1.h'),'identify duplicate type from header');
+  results()[0].click();
+  check(q('[data-uml-focus]').value==='h' && !events.length,'locate the header type');
+  q('.uml-card .picked').click();
+  check(events.length===1 && events[0][0]===99 && events[0][1]===nodes.at(-1).file,'source is still an explicit click');
+  show();view.update(diagram,true,'file:///src/frame.cpp',1);
+  check(!dialog.open && !dialog.isConnected && q('.uml-find').disabled,'discard stale hits');
+  view.update(diagram,false,'file:///src/frame.cpp',2);show();
+  check(!q('.uml-finder input').value,'new revision starts fresh');
+  const large={...nodes[0],members:Array.from({length:5000},(_,i)=>({name:'int slot'+i,line:i+2}))};
+  view.update({nodes:[large],edges:[]},false,'file:///src/frame.cpp',3);
+  show();query('slot4999');
+  results()[0].click();
+  check(q('.uml-card .picked').dataset.umlMember==='int slot4999' && view.root.querySelectorAll('[data-uml-member]').length===5,
+    'a deep field does not mount the entire project record');
+  check(q('.uml-range').textContent==='4996–5000 / 5000','show the exact range for a large record');
+  q('.uml-back').click();check(!q('.uml-range') && q('[data-uml-member]').dataset.umlMember==='int slot0','return to compact view');
+  view.dispose();view.root.remove();
+}
+
 async function exercise() {
   const q=s=>document.querySelector(s);
   const check=(condition,detail)=>{if (!condition) throw Error(detail);};
@@ -232,6 +304,7 @@ async function exercise() {
     view.update({...state,uri:'other.h',version:2,current:2,graph:{...model,class_diagram:{nodes:[],edges:[]}}});
     check(q('.uml-layout.empty') && !q('[data-uml-member]'),'empty source');
     q('[data-mode="signals"]').click();check(!q('.uml-workspace'),'switch away');
+    check_class_finder(check,t);
     await check_header_navigation(check,t);
     result.ok=true;
   } catch(error) {result.error=error.message;}
@@ -250,7 +323,7 @@ test('UML canvas links declarations and directional edges to source at narrow an
     for (const theme of themes) {
       const page='<!doctype html><html data-theme="'+theme+'"><meta charset="utf-8">'+styles+
         '<style>html{--vscode-font-size:14px;--vscode-font-family:sans-serif;--vscode-editor-background:'+(theme==='dark'?'#222':'#fff')+'}</style>'+
-        '<body><nav></nav><main></main>'+scripts+'<script>'+check_header_navigation.toString()+';('+exercise.toString()+')()</script></body></html>';
+        '<body><nav></nav><main></main>'+scripts+'<script>'+check_header_navigation.toString()+';'+check_class_finder.toString()+';('+exercise.toString()+')()</script></body></html>';
       await fs.writeFile(path.join(dir,theme+'.html'),page);
     }
     const frames=themes.flatMap(theme=>widths.map(width=>'<iframe width="'+width+'" height="680" src="'+theme+'.html"></iframe>'));

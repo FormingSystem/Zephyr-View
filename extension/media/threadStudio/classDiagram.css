@@ -14,6 +14,30 @@
 .uml-type-nav {display:flex; align-items:center; min-width:0; max-width:100%; gap:2px;}
 .uml-type-nav button {flex:none;}
 .uml-type-nav button:disabled {opacity:.45; cursor:default;}
+.uml-type-nav .uml-find {color:var(--uml-action);}
+.uml-finder {
+  box-sizing:border-box; width:min(38rem,94vw); max-height:85vh; margin:7vh auto auto; padding:.7rem; border:1px solid var(--uml-border); border-radius:6px;
+  font:inherit; color:var(--uml-ink); background:var(--vscode-quickInput-background,var(--vscode-editor-background,Canvas));
+  box-shadow:0 5px 20px var(--vscode-widget-shadow,#0003);
+}
+.uml-finder::backdrop {background:#0003;}
+.uml-finder[open] {display:flex; flex-direction:column; gap:.45rem;}
+.uml-find-bar,.uml-find-kinds {display:flex; align-items:center; gap:.2em;}
+.uml-find-bar {justify-content:space-between;}
+.uml-find-kinds {flex-wrap:wrap;}
+.uml-finder input {min-width:0; flex:none; font:inherit; border:1px solid var(--uml-border); border-radius:3px; padding:.38em .5em;
+  color:var(--vscode-input-foreground,inherit); background:var(--vscode-input-background,var(--vscode-editor-background));}
+.uml-finder button {padding:.32em .5em;}
+.uml-finder button:disabled {opacity:.45; cursor:default;}
+.uml-finder .uml-find-kinds button[aria-pressed=true],.uml-finder .uml-find-results button[aria-current] {background:var(--vscode-list-activeSelectionBackground,#176cab); color:var(--vscode-list-activeSelectionForeground,white);}
+.uml-find-results {overflow:auto; min-height:2em; border-block:1px solid var(--uml-border); padding-block:3px;}
+.uml-find-results button {display:block; width:100%; text-align:start; overflow-wrap:anywhere; white-space:normal; line-height:1.4; outline-offset:-2px;}
+.uml-find-results button span {display:block; font-family:var(--vscode-editor-font-family,monospace);}
+.uml-find-results small {color:var(--vscode-descriptionForeground);}
+.uml-find-results button[aria-current] small {color:inherit;}
+@media (max-width:420px) {
+  .uml-find-kinds button {padding-inline:.28em; font-size:.93em;}
+}
 .uml-tools select {max-width:min(100%,24em); min-width:0; padding:.28em .5em; font:inherit; background:var(--vscode-dropdown-background); color:var(--vscode-dropdown-foreground); border:1px solid var(--uml-border); border-radius:4px;}
 .uml-tools button,.uml-footer button {padding:.26em .48em;}
 .uml-zoom {margin-inline-start:auto; flex-wrap:nowrap; gap:1px;}
@@ -46,6 +70,7 @@
 .uml-origin {margin-inline-start:.6em; color:var(--vscode-textLink-foreground); overflow-wrap:anywhere;}
 .uml-conditional {display:inline; margin-inline-start:.35em; color:var(--vscode-editorWarning-foreground);}
 .uml-card button[data-more] {color:var(--uml-action); font-size:.92em;}
+.uml-card .uml-range {padding:.25em .75em; font-variant-numeric:tabular-nums;}
 .uml-lane {display:flex; flex-direction:column; align-items:center; align-self:center; padding:10px 26px; grid-column:2; gap:12px; pointer-events:none;}
 .uml-lane button[data-uml-edge] {z-index:1; pointer-events:auto; max-width:100%; overflow-wrap:anywhere; white-space:normal; font: .95em/1.3 var(--vscode-editor-font-family,monospace); text-align:center; padding:3px 6px; border:1px solid var(--uml-border); border-radius:4px; background:var(--vscode-editor-background);}
 .uml-kind {display:block; font:.88em var(--vscode-font-family); color:var(--vscode-descriptionForeground);}
