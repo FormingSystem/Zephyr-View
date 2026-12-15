@@ -75,11 +75,11 @@ function headerGroups() {
   }};
 }
 
-// Keep Doxygen return locations in the original header coordinates. The
+// Keep Doxygen tag locations in the original header coordinates. The
 // normalized preview strips indentation, leading stars and blank lines.
-function documentedErrors(raw,line,column) {
+function documentedTags(raw,line,column) {
   const errors=new Map();
-  let block,active;
+  let block,active,isr;
   for (const source of raw.split(/\r?\n/)) {
     const text=source.replace(/^\s*\*?\s*/,'');
     if (block) {
@@ -89,6 +89,12 @@ function documentedErrors(raw,line,column) {
       block=text.startsWith('```') ? /^```/ : text.startsWith('~~~') ? /^~~~/ :
         text.includes('verbatim') ? /^[@\\]endverbatim\b/ : /^[@\\]endcode\b/;
     } else if (/^[@\\]/.test(text)) {
+      // Only standalone tags are evidence. An example or a mention in
+      // prose says nothing about the documented call context.
+      if (!isr && /^[@\\]isr_ok\s*$/.test(text)) {
+        const marker=text.trimEnd();
+        isr={marker,line,column:column+source.indexOf(marker)};
+      }
       const code=text.match(/^[@\\]retval\s+(-E[A-Z][A-Z0-9_]+)(?=\s|$)/)?.[1];
       active=undefined;
       if (code && !errors.has(code)) {
@@ -102,7 +108,7 @@ function documentedErrors(raw,line,column) {
     line++;
     column=0;
   }
-  return errors.size ? errors : undefined;
+  return {errors:errors.size ? errors : undefined,isr};
 }
 
 // Lexical references in a documented prototype, never inferred aliases.
@@ -143,15 +149,15 @@ function parseHeader(text, emit) {
       signature.match(/^(?!typedef\b)[a-zA-Z_][\w\s*]*?[\s*]([A-Za-z_]\w*)\s*\((?!\s*\*)/)?.[1];
     if (!name || name === '__attribute__') continue;
     const position = after + tail.search(/\S/);
-    let errors;
-    if (match[1].includes('retval')) {
+    let tags;
+    if (match[1].includes('retval') || match[1].includes('isr_ok')) {
       while (offset < match.index) if (text[offset++] === '\n') {line++;lineStart=offset;}
-      errors=documentedErrors(match[1],line,match.index+3-lineStart);
+      tags=documentedTags(match[1],line,match.index+3-lineStart);
     }
     while (offset < position) if (text[offset++] === '\n') {line++;lineStart=offset;}
     const comment = match[1].replace(/^\s*\* ?/gm, '').replace(/@brief\s+/, '').trim();
     const types=signatureTypes(signature,name,position-lineStart);
-    scope.record(emit({title:name, line, errors, types, body:signature.replace(/\s*\{$/, '') + '\n\n' + comment}));
+    scope.record(emit({title:name, line, ...tags, types, body:signature.replace(/\s*\{$/, '') + '\n\n' + comment}));
   }
   return scope.groups;
 }
@@ -356,6 +362,7 @@ class ManualIndex {
     this.pages = new Map();
     this.blocks = new WeakMap();
     this.signatureHits=new WeakMap();
+    this.isrHits=new WeakMap();
     this.contents = {all:[], api:[], doc:[], guide:[]};
     this.sources = new Map();
     this.symbols = new Set();
@@ -416,15 +423,16 @@ class ManualIndex {
     this.bytes += bytes;
     this.cache.clear();
     this.pages.clear();
+    this.isrHits.delete(this.contents);
     this.lastExamples=this.active=undefined;
-    const emit = ({title, line, body, depth, errors, types}) => {
+    const emit = ({title, line, body, depth, errors, types, isr}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
       if (kind === 'api') this.addSymbol(title);
       const name = normalize(title);
       const chapter = kind === 'doc' && path.basename(file,path.extname(file)).replace(/[_-]/g,' ') === name;
       this.contents.all.push(this.rows.length);
       this.contents[kind].push(this.rows.length);
-      this.rows.push({kind, file, title, line, body, depth, name, chapter, errors, types, search:(file+'\n'+body).toLowerCase()});
+      this.rows.push({kind, file, title, line, body, depth, name, chapter, errors, types, isr, search:(file+'\n'+body).toLowerCase()});
       return this.rows.length-start-1;
     };
     let groups;
@@ -456,6 +464,7 @@ class ManualIndex {
     if (update.partial || this.rows.length-source.count+update.rows.length > rowLimit) return false;
     this.cache.clear();
     this.pages.clear();
+    this.isrHits.delete(this.contents);
     this.lastExamples=this.active=undefined;
     this.preparing=this.pendingMove=undefined;
     if (source.kind === 'api') {
@@ -614,7 +623,8 @@ class ManualIndex {
     const examples=kind==='example' && within===undefined;
     const errors=kind==='error' && within===undefined;
     const byType=kind==='type' && within===undefined;
-    const scope = (examples || byType || errors || Object.hasOwn(this.contents,kind)) ? kind : 'all';
+    const interrupts=kind==='isr' && within===undefined;
+    const scope = (examples || interrupts || byType || errors || Object.hasOwn(this.contents,kind)) ? kind : 'all';
     const pageNumber = Math.max(0,Math.trunc(page) || 0);
     // A cached page can outlive its ranking. Check before computing either
     // the file subset or a fresh global ranking.
@@ -633,11 +643,19 @@ class ManualIndex {
       ? '-'+terms[0].replace(/^-/,'').toUpperCase() : undefined;
     const returned=code ? hits.api.filter(id=>this.rows[id].errors?.has(code)) : [];
     const typed=this.signatureHits.get(hits) || [];
-    const ids = byType ? typed : errors ? returned : examples ? this.exampleHits(hits,terms,translated,exactExample) : hits[scope];
+    // The tab count, paging and filtering share this ranking. In-file subsets
+    // are transient and do not expose global filters.
+    let marked=this.isrHits.get(hits);
+    if (within===undefined && !marked) {
+      marked=hits.api.filter(id=>this.rows[id].isr);
+      this.isrHits.set(hits,marked);
+    }
+    const ids = interrupts ? marked : byType ? typed : errors ? returned : examples ? this.exampleHits(hits,terms,translated,exactExample) : hits[scope];
     const start = Math.max(0, Math.min(Math.ceil(ids.length / 20) - 1, pageNumber)) * 20;
     const counts = Object.fromEntries(Object.entries(hits).map(([key,list]) => [key,list.length]));
     if (examples) counts.example=ids.length;
     if (byType || typed.length) counts.type=typed.length;
+    if (interrupts || marked?.length) counts.isr=marked.length;
     if (errors || returned.length) counts.error=returned.length;
     const items = ids.slice(start, start+20).map(hit => {
       if (byType) {
@@ -704,7 +722,7 @@ class ManualIndex {
   }
 
   preview(id,match,found,point,position) {
-    const {kind,file,title,line,body,depth,block,section,group,errors,types}=this.rowFor(id);
+    const {kind,file,title,line,body,depth,block,section,group,errors,types,isr}=this.rowFor(id);
     let location=line;
     if (position) location+=position.line;
     else if (kind!=='api' && found>0) {
@@ -734,6 +752,7 @@ class ManualIndex {
     return {id, kind, file, title:title.slice(0,180), line:location, match,
       ...(group && {group}),
       ...(types && {signatureTypes:types.map(type=>type.name)}),
+      ...(isr && {isr}),
       ...(errors && {errorCodes:[...errors.keys()]}),
       ...(source.count>1 && {outline:{index:(section ?? id)-source.start,total:source.count,depth}}),
       ...(point && {point:{firstLine:location,...point,offset:found-begin}}),

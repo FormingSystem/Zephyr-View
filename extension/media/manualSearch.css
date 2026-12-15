@@ -58,6 +58,12 @@ small,.context,.empty {font-size:.95em;color:var(--vscode-descriptionForeground,
 .outline span {color:var(--vscode-descriptionForeground,GrayText);font-variant-numeric:tabular-nums;}
 .outline button,.source button {flex-shrink:0;}
 .source {flex-wrap:wrap;margin:0 .45em .85em;}
+.source .isr-tag {font-family:var(--vscode-editor-font-family,monospace);}
+.isr-condition {
+  border-inline-start:3px solid var(--vscode-editorInfo-foreground,Highlight);
+  background:var(--vscode-textBlockQuote-background,rgba(128,128,128,.08));
+  padding:.4em .7em;
+}
 .source .address {flex:1 1 16em;min-width:0;}
 .signature-types {display:flex;flex-wrap:wrap;align-items:baseline;gap:.25em .7em;margin:0 .45em .8em;}
 .signature-types button {font-family:var(--vscode-editor-font-family,monospace);overflow-wrap:anywhere;min-width:0;}

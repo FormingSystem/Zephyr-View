@@ -254,6 +254,43 @@ test('return-code lookup keeps exact documented labels, reasons and raw header p
   assert.equal(index.search({...scope,query:'EIO'}).items[0].line,2);
 });
 
+test('ISR lookup follows only explicit documentation tags, including across page and header edits',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-isr-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
+  const index=new ManualIndex();
+  const lines=[
+    '/** A mention of @isr_ok. */ int prose(void);',
+    '/** @isr_ok_extra */ int different(void);',
+    '/** @code',' * @isr_ok',' * @endcode */ int example(void);',
+    '/** ~~~',' * @isr_ok',' * ~~~ */ int fence(void);',
+    '/** Take.','\t * @note Use K_NO_WAIT from ISR.','\t * @isr_ok  ',
+    ' * @retval -EBUSY Try later. */','int k_sem_take(struct k_sem *sem);',
+    '/** \\isr_ok */ int k_sem_give(struct k_sem *sem);'
+  ];
+  index.add('api','sem.h',lines.join('\r\n'));
+  const all={kind:'isr'};
+  assert.deepEqual(index.search(all).items.map(row=>row.title),['k_sem_take','k_sem_give']);
+  index.add('api','queue.h',Array.from({length:20},(_,i)=>'/** @isr_ok */ int enqueue'+i+'(void);').join('\n'));
+  const input={kind:'isr',query:'k_sem'};
+  assert.equal(index.search(all).counts.isr,22);
+  assert.equal(index.search({...all,page:1}).items.length,2);
+  assert.equal(index.search({query:'k_sem'}).counts.isr,2);
+  const [take,give]=index.search(input).items;
+  assert.deepEqual(take.isr,{line:11,column:4,marker:'@isr_ok'});
+  assert.deepEqual(give.isr,{line:14,column:4,marker:'\\isr_ok'});
+  assert.equal(take.line,13);
+  assert.equal(index.search({...input,query:'k_sem K_NO_WAIT'}).counts.isr,1);
+  assert.equal(index.search({kind:'error',query:'EBUSY'}).items[0].isr.line,11);
+  await fs.writeFile(path.join(root,'sem.h'),lines.join('\n').replace('@isr_ok  ','No tag'));
+  assert.ok(await index.updateFile(root,'sem.h'));
+  assert.equal(index.search(all).counts.isr,21);
+  assert.equal(index.search(input).items[0].title,'k_sem_give');
+  await fs.writeFile(path.join(root,'sem.h'),'/** Another. */ int noop(void);');
+  assert.ok(await index.updateFile(root,'sem.h'));
+  assert.equal(index.search(input).counts.isr,0);
+  assert.equal(index.search(all).items[0].id,1);
+});
+
 test('type uses match exact names inside documented signatures across headers, saves and pages',async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-types-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
@@ -619,7 +656,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
   await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n\n.. code-block:: c\n\n    lock(a);\n');
   await write('doc/releases/old.rst','k_mutex_lock');
-  await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(struct k_mutex *lock);\n/** @retval -EPERM Wrong owner. */ int unlock(void);\n/** @} */\n/** Other. */ int other(void);');
+  await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(struct k_mutex *lock);\n/** @retval -EPERM Wrong owner. */ int unlock(void);\n/** @} */\n/** @isr_ok */ int other(void);');
   const opened=[], queue=[], listeners={}, copied=[];
   const event=key=>cb=>{listeners[key]=cb;return {dispose(){delete listeners[key];}};};
   const panel={
@@ -689,6 +726,13 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   const returnJump=opened.pop().options.selection;
   assert.deepEqual([returnJump.start.line,returnJump.start.character,returnJump.end.character],[2,12,18]);
   assert.deepEqual(group.items.map(row=>row.title),['k_mutex_lock','unlock']);
+  await listeners.receive({type:'search',kind:'isr',query:'',page:0});
+  const annotated=await results();
+  assert.equal(annotated.items[0].title,'other');
+  await listeners.receive({type:'open',id:annotated.items[0].id,session:annotated.session,
+    sequence:annotated.sequence,annotation:'isr',line:999,column:222});
+  const marker=opened.pop().options.selection;
+  assert.deepEqual([marker.start.line,marker.start.character,marker.end.character],[4,4,11]);
   await listeners.receive({type:'search',query:'k_mutex_lock',kind:'all',page:0});
   await results();
   await write('include/zephyr/kernel.h','/** @brief New declaration */\nint k_mutex_unlock(void);');
@@ -1004,6 +1048,20 @@ function exercise() {
       'return codes keep links');
     check(document.querySelector('.section-warning') && !document.querySelector('bad_tag'),'warning is text only');
     check(document.documentElement.scrollWidth<=innerWidth,'API tables fit the split');
+    const tagged={...formatted,isr:{line:27,column:3,marker:'@isr_ok'},
+      preview:formatted.preview+'\n@isr_ok\n@note Use K_NO_WAIT in an ISR.'};
+    send({...data,counts:{...data.counts,isr:1},items:[tagged]});
+    const isr=Array.from(document.querySelectorAll('nav button')).find(tab=>tab.textContent==='中断标注 1');
+    check(isr && !isr.hidden,'ISR filter for tagged results');
+    isr.click();
+    check(messages.at(-1).kind==='isr' && messages.at(-1).query===data.query,'scope ISR results to search');
+    send({...data,kind:'isr',counts:{...data.counts,isr:1},items:[tagged]});
+    if (!document.querySelector('.preview')) document.querySelector('summary').click();
+    check(document.querySelector('.isr-condition')?.textContent.includes('K_NO_WAIT') &&
+      document.querySelectorAll('dl.api-fields').length===2,'ISR condition shown with structured fields');
+    document.querySelector('.isr-tag').click();
+    check(messages.at(-1).annotation==='isr' && messages.at(-1).type==='open','open the ISR tag explicitly');
+    check(document.documentElement.scrollWidth<=innerWidth,'ISR header fits the split');
     showApi({...formatted,signatureTypes:['k_mutex','k_timeout_t']},10);
     document.querySelector('.signature-types button').click();
     check(messages.at(-1).kind==='type' && messages.at(-1).query==='k_mutex','follow type from prototype');
