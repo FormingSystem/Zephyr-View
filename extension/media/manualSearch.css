@@ -273,7 +273,8 @@ pre.manual-prose {
 .example-walk code {flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-family:var(--vscode-editor-font-family,monospace);}
 .example-walk button {white-space:nowrap;padding:.3em;min-width:1.8em;}
 .example-walk button:last-child {border-inline-start:1px solid var(--rule);padding-inline-start:.6em;}
-.example-locate {grid-column:1/-1;justify-self:start;padding:.2em 0;}
+.example-locate,.example-related {padding:.2em 0;}
+.example-related {margin-inline-start:auto;}
 .example-name.is-located {outline:2px solid var(--vscode-focusBorder,Highlight);outline-offset:1px;}
 .example-caption {padding:.5em .6em 0;font-weight:600;overflow-wrap:anywhere;}
 .example-tools {display:flex;align-items:center;flex-wrap:wrap;gap:.25em;padding:.15em .6em;border-bottom:1px solid var(--rule);}
@@ -283,19 +284,19 @@ pre.manual-prose {
 .example-apis::before {content:"▸ ";}
 .example-apis[aria-expanded=true]::before {content:"▾ ";}
 .example-signature {
-  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.35em;
+  display:flex;flex-wrap:wrap;align-items:center;gap:.35em .65em;
   padding:.55em .65em;border-bottom:1px solid var(--rule);
   border-inline-start:3px solid var(--vscode-textLink-foreground,LinkText);
   background:var(--vscode-editorWidget-background,Canvas);
 }
 .example-signature select {
-  width:100%;padding:.28em;border-radius:3px;border:1px solid var(--vscode-dropdown-border,var(--rule));
+  flex:1;min-width:6em;padding:.28em;border-radius:3px;border:1px solid var(--vscode-dropdown-border,var(--rule));
   color:var(--vscode-dropdown-foreground,FieldText);background:var(--vscode-dropdown-background,Field);
   font:inherit;font-family:var(--vscode-editor-font-family,monospace);
 }
-.example-prototype,.example-signature button:last-child {grid-column:1/-1;}
+.example-prototype,.example-signature button:last-child {flex:0 0 100%;min-width:0;overflow-wrap:anywhere;}
 .example-prototype {font-family:var(--vscode-editor-font-family,monospace);line-height:1.5;white-space:pre-wrap;tab-size:4;}
-.example-signature button:last-child {justify-self:start;text-align:start;padding:.15em 0;font-size:.95em;}
+.example-signature button:last-child {text-align:start;padding:.15em 0;font-size:.95em;}
 .manual-example pre {margin:0;background:transparent;tab-size:4;}
 .example-name {
   display:inline;padding:0;border:0;font:inherit;white-space:inherit;overflow-wrap:anywhere;

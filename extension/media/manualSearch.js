@@ -829,7 +829,7 @@
   matchDialog.append(matchHeader,matchSearch,terms,companions,matchRows,matchPages,applySubset);
   main.append(matchDialog);
   let listScope,pendingList,lastMatches,matchTimer;
-  function openList(item,edit=false) {
+  function openList(item,edit=false,preset) {
     if (!current || current.loading || pendingPoint || (edit && (!subset || !current.originalCount))) return;
     const selected=selectedItem();
     const index=selected ? current.start+current.items.indexOf(selected) : undefined;
@@ -849,7 +849,10 @@
       : kind==='example' ? t('标题、文件、#序号或 @接口名','Title, file, #number or @API')
       : t('标题、文件名或 #序号','Title, file or #number');
     matchFilter.setAttribute('aria-label',matchFilter.placeholder);
-    requestMatches((edit ? index : listScope.index) ?? current.start,!item);
+    // A new term can reduce the list below the current rank. Send just
+    // the first filtered request, anchored to the original selection.
+    if (preset) matchFilter.value=preset;
+    requestMatches(preset ? 0 : (edit ? index : listScope.index) ?? current.start,!item);
     if (!item) matchFilter.focus();
   }
   function filterStart() {
@@ -1285,6 +1288,26 @@
       });
     });
     locate.className='example-locate';
+    let relatedFilter;
+    const related=button('',()=>{
+      if (apiPanel?.item!==item || !current?.items.includes(item) || pendingPoint) return;
+      if (relatedFilter) openList(undefined,Boolean(subset),relatedFilter);
+      else lookup(item,'example',picker.value);
+    });
+    related.className='example-related';
+    function updateRelated(name) {
+      const examples=kind==='example';
+      const same=examples && current.query.trim().toLowerCase()===name.toLowerCase();
+      related.hidden=same && !subset;
+      const term='@'+name;
+      const next=subset ? subset+' '+term : term;
+      const refine=examples && !same && current.counts.example>1 &&
+        next.length<=matchFilter.maxLength && !subset?.split(/\s+/).includes(term);
+      relatedFilter=refine ? next : undefined;
+      related.textContent=refine ? t('按此接口筛选','Filter by API') : t('查全部示例','Find all examples');
+      related.title=related.textContent+' · '+name;
+      related.setAttribute('aria-label',related.title);
+    }
     function stopWalking() {
       endWalk?.();
       endWalk=undefined;
@@ -1314,6 +1337,7 @@
       picker.value=name;
       choice=next;
       mark(name);
+      updateRelated(name);
       const row=signatures.get(name+':'+choice);
       render(row);
       if (!row) host.postMessage({type:'exampleApi',session,sequence:current.sequence,id:item.id,index,
@@ -1334,7 +1358,7 @@
       toggle.focus();
     };
     panel.addEventListener('keydown',escape);
-    panel.append(picker,other,signature,locate,source);
+    panel.append(picker,other,signature,locate,related,source);
     card.querySelector('.example-tools').after(panel);
     toggle.setAttribute('aria-expanded','true');
     apiPanel={item,toggle,close,inspect(name,link) {

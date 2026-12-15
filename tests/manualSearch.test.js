@@ -2193,6 +2193,7 @@ function exercise(markdown) {
     send(firstDecl);
     const prototype=document.querySelector('.example-prototype');
     check(prototype.textContent===declaration.signature,'show the API next to its example');
+    check(document.querySelector('.example-related').hidden,'do not repeat the active example search');
     document.querySelector('.example-signature button').click();
     check(messages.at(-1).choice===1,'cycle duplicate declaration');
     send(firstDecl);
@@ -2242,6 +2243,7 @@ function exercise(markdown) {
       names[1].matches('.is-inspected') && !names[2].matches('.is-inspected'),'inspect a different name in the card');
     send({...messages.at(-1),declaration:{...declaration,signature:'void mutex_init(int a);'}});
     check(document.querySelector('.example-prototype').textContent==='void mutex_init(int a);','show second name');
+    check(document.querySelector('.example-related').textContent==='查全部示例','single result can branch to all examples');
     names[0].click();
     check(document.querySelector('.example-prototype').textContent===declaration.signature &&
       document.querySelector('.manual-example pre').textContent===examplePage.items[0].examples[0].code,
@@ -2278,6 +2280,18 @@ function exercise(markdown) {
     const third={...another,id:'8:2',line:91};
     send({...examplePage,items:[shownExample,another,third],counts:{...examplePage.counts,example:3}});
     nextItem.click();
+    const inspectAnother=()=>document.querySelector('.manual-example .example-name:nth-of-type(2)').click();
+    inspectAnother();
+    const related=document.querySelector('.example-related');
+    const pendingCount=messages.length;
+    check(related.title==='按此接口筛选 · mutex_init','offer exact API filter in the list');
+    related.focus();
+    related.click();
+    check(messages.length===pendingCount+1 && messages.at(-1).filter==='@mutex_init' && messages.at(-1).anchor===1 &&
+      lineSearch.value==='@mutex_init' && messages.at(-1).at===0,'skip the unfiltered round trip and start at first page');
+    key(lineSearch,'Escape');
+    check(!picker.open && document.activeElement===related && locateItem.textContent==='示例 2 / 3','cancel returns to inspected API');
+    key(related,'Escape');
     resultToggle.click();
     check(messages.at(-1).anchor===1,'retain selected example in the picker');
     send({...messages.at(-1),start:0,total:3,rows:[{...shownExample,at:0},{...another,at:1},{...third,at:2}],
@@ -2304,6 +2318,9 @@ function exercise(markdown) {
       originalRanks:[0,1],sequence:36});
     check(locateItem.textContent==='示例 2 / 2','keep the example after narrowing');
     check(document.querySelector('.clear-subset').textContent.includes('@mutex_init'),'show selected name');
+    inspectAnother();
+    check(document.querySelector('.example-related').textContent==='查全部示例','avoid duplicate applied API term');
+    key(document.querySelector('.example-related'),'Escape');
     const editFilter=document.querySelector('.edit-subset');
     editFilter.click();
     const editRequest=messages.at(-1);
