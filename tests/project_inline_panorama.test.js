@@ -2417,6 +2417,26 @@ test('entry map pages bound entries before drawing and unfolds long private runs
     check(messages.length===returned && returned>start,'pagination, search and expand are local');
     visit();
     check(one('.call-filter').value==='thread_25' && all('.call-map-row').length===9,'restore query and only the filtered branch');
+    const beforeFind=messages.length;
+    search('phase');
+    const step=()=>all('.call-map-step')[1].click();
+    const active=()=>one('.call-map-hit[aria-current=location]');
+    const key=(node,key,shiftKey=false)=>node.dispatchEvent(new KeyboardEvent('keydown',{key,shiftKey,bubbles:true,cancelable:true}));
+    step();
+    check(active().dataset.fn===String(fn('phase0').id) && one('.call-map-index').textContent==='1 / 7','first hit in this page');
+    const beforeStep=one('.call-map-site');
+    key(one('.call-filter'),'F3',true);
+    check(active().dataset.fn===String(fn('phase6').id) && one('.call-map-index').textContent==='7 / 7','wrap to last match');
+    key(one('.call-filter'),'Enter');
+    check(document.activeElement===active().querySelector('.call-map-site'),'enter focuses the current source link without opening it');
+    key(document.activeElement,'F3');
+    check(active().dataset.fn===String(fn('phase0').id) && beforeStep.isConnected,'navigate without rebuilding the tree');
+    click('.call-map-fold');
+    check(one('.call-map-index').textContent==='1 / 1','collapsed match represented once');
+    click('.call-map-index');
+    check(document.activeElement===one('.call-map-fold'),'focus the collapsed group to reopen it');
+    search('unknown');
+    check(one('.call-map-find').hidden && !active() && messages.length===beforeFind,'discard old matches without moving editor');
     search('phase4 helpers.c');
     check(one('.call-map-fold[aria-expanded=true]') && one('.call-map-hit .call-map-name').textContent==='phase4' &&
       all('.call-map-entry').length===1,'find an invisible call and expose only its matching route');

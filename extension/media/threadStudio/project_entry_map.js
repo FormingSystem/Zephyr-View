@@ -87,6 +87,7 @@ globalThis.ZephyrEntryMap=(()=>{
         rows[0].querySelector('button').focus({preventScroll:true});
       }
     },'call-map-fold');
+    if (hit) fold.dataset.fn=hit.node.fn.id;
     let rows;
     function update() {
       const expanded=page.open.has(head);
@@ -128,18 +129,89 @@ globalThis.ZephyrEntryMap=(()=>{
     return block;
   }
 
+  // A shared call occurs once in the displayed tree. Move only within
+  // this page and leave the chosen route, editor and flow camera alone.
+  function matchControls(sources,list,body) {
+    const {action,t}=sources;
+    const summary=list.querySelector('.call-summary');
+    const bar=el('div','call-map-search');
+    const tools=el('span','call-map-find');
+    const counter=action('',()=>move(0,true),'call-map-index');
+    counter.title=t('定位本页匹配','Locate match on this page');
+    const arrow=(label,title,delta)=>{
+      const button=action(label,()=>move(delta,false),'call-map-step');
+      button.title=title;
+      button.setAttribute('aria-label',title);
+      return button;
+    };
+    tools.append(arrow('↑',t('本页上一处匹配','Previous match on page'),-1),counter,
+      arrow('↓',t('本页下一处匹配','Next match on page'),1));
+    let page,targets=[],current=-1;
+    function select(index) {
+      targets[current]?.removeAttribute('aria-current');
+      current=index;
+      const selected=targets[index];
+      if (selected) {
+        selected.setAttribute('aria-current','location');
+        page.current=selected.dataset.fn;
+      }
+      counter.textContent=(index<0?'–':index+1)+' / '+targets.length;
+      counter.setAttribute('aria-label',counter.title+' · '+counter.textContent);
+    }
+    function collect(result) {
+      page=result;
+      targets=page?.hits ? [...body.querySelectorAll(
+        '.call-map-hit,.call-map-choice,.call-map-fold[data-fn][aria-expanded=false]')] : [];
+      tools.hidden=!targets.length;
+      select(targets.findIndex(row=>row.dataset.fn===page.current));
+    }
+    function move(delta,focus) {
+      if (!targets.length) return;
+      const count=targets.length;
+      const at=current<0 ? (delta<0?count-1:0) : (current+delta+count)%count;
+      select(at);
+      const row=targets[at];
+      const button=row.querySelector('.call-map-site') || row.querySelector('button') || row;
+      const top=summary.getBoundingClientRect().bottom;
+      const rect=button.getBoundingClientRect();
+      list.scrollTop+=rect.top-top-(list.getBoundingClientRect().bottom-top-rect.height)/2;
+      if (focus) button.focus({preventScroll:true});
+    }
+    body.addEventListener('click',event=>{
+      if (event.target.closest('.call-map-fold')) collect(page);
+    });
+    body.addEventListener('focusin',event=>{
+      const index=targets.findIndex(row=>row.contains(event.target));
+      if (index>=0 && index!==current) select(index);
+    });
+    list.addEventListener('keydown',event=>{
+      if (!targets.length || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+      const search=event.target.matches('.call-filter');
+      if (event.key!=='F3' && !(search && ['Enter','ArrowUp','ArrowDown'].includes(event.key))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const back=event.key==='ArrowUp' || event.shiftKey;
+      move(event.key==='Enter'?0:back?-1:1,event.key==='Enter' || !search);
+    });
+    return {collect,mount(){
+      bar.append(list.querySelector('.call-filter'),tools);
+      summary.append(bar);
+    }};
+  }
+
   function draw(sources,list,size) {
     const {t,action,trace}=sources;
     list.classList.add('call-map-view');
     const body=el('div','call-results call-map-body');
     const rows=trace.roots;
+    const controls=matchControls(sources,list,body);
     // Keep four recent trees in this drawer only. Remount the buttons so a
     // detached control can never address a different filter or build.
     const pages=new Map();
     let query,matches,hits;
     const render=filtered=>{
       body.replaceChildren();
-      if (filtered) sources.mapPage=0;
+      if (filtered) {sources.mapPage=0;list.scrollTop=0;}
       const text=sources.query.trim().toLowerCase();
       if (query!==text) {
         query=text;
@@ -148,6 +220,7 @@ globalThis.ZephyrEntryMap=(()=>{
         matches=routes ? rows.filter(entry=>routes.via.has(entry)) : rows;
       }
       if (!matches.length) {
+        controls.collect();
         body.append(el('small','call-empty',t('没有匹配项','No matches')));
         return;
       }
@@ -184,8 +257,10 @@ globalThis.ZephyrEntryMap=(()=>{
         for (const entry of choices) unresolved.append(entryButton(sources,entry));
         body.append(unresolved);
       }
+      controls.collect(result);
     };
     sources.results(list,body,true,render);
+    controls.mount();
   }
 
   // Restore only the page the walk came from. A changed build can invalidate

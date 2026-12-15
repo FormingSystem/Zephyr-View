@@ -297,7 +297,10 @@ globalThis.ZephyrCallPath=(()=>{
       }
       for (const [entry,key] of keys) {
         const hit=steps.get(entry.fn)?.hit;
-        if (hit || matches(key)) via.set(entry,hit || entry.fn);
+        if (matches(key)) {
+          via.set(entry,entry.fn);
+          hits.add(entry.fn);
+        } else if (hit) via.set(entry,hit);
       }
       previous={text,hits,via};
       return previous;

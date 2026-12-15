@@ -123,6 +123,16 @@
 .diagram-pane-expanded>.pan-call-path:has(.call-map-view) {display:flex;flex-direction:column;max-height:48%;}
 .diagram-pane-expanded>.pan-call-path:has(.call-map-view)>.call-bar {flex:none;}
 .call-map-view .call-summary {border-bottom:1px solid var(--diagram-border);}
+.call-map-search {
+  display:flex;align-items:center;gap:.4em;flex:1 1 21em;min-width:0;
+}
+.call-map-search .call-filter {min-width:0;flex:1;}
+.call-map-find {display:flex;align-items:center;flex:none;font-variant-numeric:tabular-nums;}
+.pan-call-path .call-map-find button {min-width:1.7em;padding:.22em .28em;}
+.call-map-body [aria-current=location] {
+  outline:1px solid var(--diagram-accent);outline-offset:-1px;
+  background:var(--vscode-editor-findMatchBackground,var(--vscode-editor-inactiveSelectionBackground));
+}
 .call-map-body {
   --muted-rail:color-mix(in srgb,var(--diagram-accent) 58%,var(--diagram-paper));
   padding:.1em .4em .4em;overflow-wrap:anywhere;
