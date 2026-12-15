@@ -86,16 +86,30 @@ globalThis.ZephyrSourceUml=(()=>{
       }
     }
     rows.sort(source_order);
-    function find(query) {
-      if (!query) return rows;
+    // Reuse the ordered rows for one-hop searches. A shared IRQ or a
+    // bidirectional access does not establish a caller/callee direction.
+    const incoming=new Map(),outgoing=new Map(),positions=new Map();
+    function append(index,key,item) {
+      if (!index.has(key)) index.set(key,[]);
+      index.get(key).push(item);
+    }
+    for (const [i,item] of rows.entries()) {
+      positions.set(item.link,i);
+      const {from,to,kind}=item.pair;
+      if (from===to || kind==='overlap' || kind==='readwrite') continue;
+      append(incoming,to,item);
+      append(outgoing,from,item);
+    }
+    function find(query,scope=rows) {
+      if (!query) return scope;
       const tests=query.toLowerCase().split(/\s+/).map(term=>{
         const at=/^l(\d+)(?::(\d+))?$/.exec(term);
         if (!at) return item=>item.search.includes(term);
         return ({row})=>row.line===Number(at[1]) && (!at[2] || row.column+1===Number(at[2]));
       });
-      return rows.filter(item=>tests.every(test=>test(item)));
+      return scope.filter(item=>tests.every(test=>test(item)));
     }
-    return {rows,find};
+    return {rows,positions,find,incoming,outgoing};
   }
 
   // Index the layout, not the mounted cards. Offscreen cards are virtualized

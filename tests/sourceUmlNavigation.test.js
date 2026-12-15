@@ -126,8 +126,78 @@ test('UML full message index joins endpoints and evidence per site, with exact l
   assert.deepEqual(index.find('one two'),[]);
   assert.deepEqual(index.find('L12:3').map(item=>item.pair),[call,reverse]);
   assert.deepEqual(index.find('L1'),[]);
+  assert.deepEqual(index.incoming.get(0).map(item=>item.pair),[reverse]);
+  assert.deepEqual(index.outgoing.get(0).map(item=>item.link),[first,second,later]);
+  assert.deepEqual(index.find('L12:3',index.incoming.get(1)).map(item=>item.link),[first]);
+  assert.equal(index.outgoing.get(0)[1],index.rows[index.positions.get(second)]);
   assert.deepEqual(call.links,[later,second,first]);
 });
+
+test('UML full message directions exclude undirected links, self references and unrelated names',()=>{
+  const nodes=new Map([0,1,2].map(key=>[key,{name:'ping'}]));
+  const pairs=new Map(['call','overlap','readwrite','call'].map((kind,i)=>[i,{
+    from:i===3?0:1,to:i===0?2:0,kind,links:[{row:{line:1,column:1,path:'ping.c'}}]
+  }]));
+  const index=message_index({nodes},{pairs},()=>'');
+  assert.deepEqual([...index.incoming.keys()],[2]);
+  assert.deepEqual([...index.outgoing.keys()],[1]);
+  assert.equal(index.find('ping').length,4);
+});
+
+test('UML full message hops preview one direction, preserve duplicate sites and return to the exact reading position',
+  browser_required,t=>exercise_uml(t,({model})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    const reveals=[],overview={model,by_id:new Map(),reveal:(row,preserve)=>reveals.push({row,preserve})};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);
+    view.communication.click();
+    const canvas=view.canvas(),{navigator:nav,root,layout,camera}=canvas,{directory:dir}=nav;
+    root.style.width='320px';
+    const search=text=>{dir.query.value=text;dir.query.dispatchEvent(new Event('input'));};
+    const escape=()=>dir.query.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    const chosen=()=>dir.results.querySelector('[aria-current=step]');
+    const click=()=>dir.results.querySelector('.uml-site').click();
+    dir.trigger.click();
+    check(dir.positions===dir.index.positions,'full message positions already indexed');
+    search('push_pixels L2');click();
+    const original=dir.selected;
+    check(dir.up.textContent.includes('35') && dir.down.textContent.includes('1'),'counts sites at the correct end');
+    dir.up.click();
+    check(dir.rows.length===35 && dir.results.childElementCount===20 && !chosen(),'only direct incoming sites, paged');
+    check(reveals.length===1 && dir.selected===original && document.activeElement===dir.query,'no jump on preview');
+    search('main.c L6');click();
+    check(dir.path.textContent.includes('main → update_panel → push_pixels') && dir.up.disabled,'chain order');
+    check(root.scrollWidth<=root.clientWidth+1 && dir.panel.scrollWidth<=dir.panel.clientWidth+1,'narrow path and controls');
+    const repeated=dir.selected;
+    check(repeated.row.args==='2' && nav.messages.index===1,'second call selected');
+    const {x,y,scale}=camera,width=canvas.viewport.clientWidth;
+    dir.down.click();click();
+    check(dir.selected===original && dir.rows.length===1,'only outgoing evidence from the receiver');
+    dir.down.click();click();
+    check(dir.down.disabled && dir.path.textContent.includes('update_panel → push_pixels → flush'),'leaf reached');
+    dir.back.click();
+    check(dir.selected===original && chosen() && dir.rows.length===1,'back to scoped selection');
+    root.style.width='640px';
+    dir.back.click();
+    check(dir.selected===repeated && nav.messages.index===1 && dir.query.value==='main.c L6','restore exact message and filter');
+    check(camera.x===x+(canvas.viewport.clientWidth-width)/2 && camera.y===y && camera.scale===scale &&
+      reveals.at(-1).preserve,'restore viewport-relative camera and editor');
+    escape();
+    check(dir.rows.length===35 && !dir.query.value,'clear query within this hop');
+    dir.next.click();
+    const row=dir.results.lastElementChild;
+    row.querySelector('.uml-site').click();
+    const site=dir.selected,scroll=dir.results.scrollTop;
+    dir.down.click();
+    escape();
+    check(dir.selected===site && dir.start===20 && dir.results.scrollTop===scroll,'restore page and list position');
+    escape();
+    check(dir.selected===original && dir.query.value==='push_pixels L2' && dir.back.hidden,'return to global result');
+    check(layout===canvas.layout && reveals.at(-1).row===original.row,'no relayout and source follows');
+    dir.up.click();
+    overview.model=undefined;view.sync();
+    check(!dir.steps.length && dir.hops.hidden && !dir.index,'discard old messages when the graph changes');
+  }));
 
 test('UML full diagram finds an exact call anywhere, synchronizes its endpoints and follows the reader across pages',
   browser_required,t=>{
