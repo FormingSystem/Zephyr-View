@@ -107,6 +107,82 @@ test('source lookup is lazy and shared but compile-state validation repeats for 
   assert.equal(selectedReads,1);
 });
 
+const shared=(left,right)=>({shared:true,left,right});
+const difference=(left,right)=>({shared:false,left,right});
+
+function callChain(...functions) {
+  return functions.map((fn,i)=>{
+    if (!i) return {fn};
+    const via=functions[i-1].calls.find(site=>site.targets?.[0]===fn.id);
+    assert.ok(via,'missing fixture call to '+fn.name);
+    return {fn,via};
+  });
+}
+
+test('alignment keeps the incoming call into each join and shares an unchanged middle and tail',()=>{
+  const {functions}=build_project_flow([file('storage.c',[
+    'int main(void) { save(); commit(); return 0; }',
+    'void commit(void) { save(); }',
+    'void save(void) { write_file(); }',
+    'void write_file(void) { audit(); flush(); }',
+    'void audit(void) { flush(); }',
+    'void flush(void) { finish(); }',
+    'void finish(void) {}'
+  ])]);
+  const [main,commit,save,write,audit,flush,finish]=functions;
+  const direct=callChain(main,save),indirect=callChain(main,commit,save);
+  assert.deepEqual(ZephyrCallPath.align(direct,indirect),[
+    shared(0,0),difference([1,2],[1,3]),shared(1,2)
+  ]);
+  const left=callChain(main,save,write,audit,flush,finish);
+  const right=callChain(main,commit,save,write,flush,finish);
+  assert.deepEqual(ZephyrCallPath.align(left,right),[
+    shared(0,0),difference([1,2],[1,3]),shared(1,2),shared(2,3),
+    difference([3,5],[4,5]),shared(4,4),shared(5,5)
+  ]);
+});
+
+test('alignment distinguishes calls on one line after rebinding pins, even with identical function sequences',()=>{
+  const snapshot=saveReadingPath(readingModel()),model=readingModel(true);
+  const [,main,step,value]=model.functions,index=ZephyrCallPath.index(model);
+  const left=index.resolve(snapshot).path,right=callChain(main,step,value);
+  assert.equal(left[1].via.line,right[1].via.line);
+  assert.notEqual(left[1].via.column,right[1].via.column);
+  assert.deepEqual(ZephyrCallPath.align(left,right),[
+    shared(0,0),difference([1,2],[1,2]),shared(1,1),shared(2,2)
+  ]);
+  assert.deepEqual(ZephyrCallPath.align(left,index.resolve(snapshot).path),[shared(0,0),shared(1,1),shared(2,2)]);
+});
+
+test('alignment handles different starts, one-sided tails and unrelated definitions with the same name',()=>{
+  const [main,step,value,other]=readingModel().functions;
+  const path=callChain(main,step,value),suffix=callChain(step,value);
+  assert.deepEqual(ZephyrCallPath.align(path,suffix),[difference([0,2],[0,1]),shared(1,0),shared(2,1)]);
+  assert.deepEqual(ZephyrCallPath.align(path,callChain(main)),[shared(0,0),difference([1,3],[1,1])]);
+  assert.deepEqual(ZephyrCallPath.align(callChain(main),path),[shared(0,0),difference([1,1],[1,3])]);
+  assert.equal(step.name,other.name);
+  assert.deepEqual(ZephyrCallPath.align(path,callChain(other)),[difference([0,3],[0,1])]);
+});
+
+test('crossing call orders align forwards without dropping a longer common chain or walking recursive edges',()=>{
+  const {functions}=build_project_flow([file('cycle.c',[
+    'int main(void) { a(); b(); return 0; }',
+    'void a(void) { b(); sink(); }',
+    'void b(void) { c(); }',
+    'void c(void) { a(); sink(); }',
+    'void sink(void) { sink(); }'
+  ])]);
+  const [main,a,b,c,sink]=functions;
+  const left=callChain(main,a,b,c,sink),right=callChain(main,b,c,a,sink);
+  const recursive=callChain(sink,sink);
+  for (const fn of functions) Object.defineProperty(fn,'calls',{get(){throw Error('unexpected graph search');}});
+  assert.deepEqual(ZephyrCallPath.align(left,right),[
+    shared(0,0),difference([1,3],[1,2]),shared(2,1),shared(3,2),
+    difference([4,5],[3,5]),shared(4,4)
+  ]);
+  assert.deepEqual(ZephyrCallPath.align(recursive,recursive),[shared(0,0),shared(1,1)]);
+});
+
 test('source-order groups preserve repeated sites, their guards and the exact selected route',()=>{
   const model=build_project_flow([
     file('main.c',['int main(void) { run(); return 0; }']),

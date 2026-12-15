@@ -17,6 +17,58 @@ globalThis.ZephyrCallPath=(()=>{
     return sources;
   }
 
+  // Match definitions by object identity in the same index. Pair occurrences
+  // in order so even a recursive visit can consume each step at most once.
+  function sharedSteps(left,right) {
+    const positions=new Map();
+    for (let i=right.length-1;i>=0;i--) {
+      const {fn}=right[i];
+      if (!positions.has(fn)) positions.set(fn,[]);
+      positions.get(fn).push(i);
+    }
+
+    // A and B may occur in opposite order on two valid paths. The longest
+    // increasing sequence of right-hand positions keeps shared nodes in order
+    // without visiting the call graph or building a quadratic alignment table.
+    const tails=[];
+    for (const [i,{fn}] of left.entries()) {
+      const j=positions.get(fn)?.pop();
+      if (j===undefined) continue;
+      let low=0,high=tails.length;
+      while (low<high) {
+        const mid=Math.floor((low+high)/2);
+        if (tails[mid].j<j) low=mid+1;
+        else high=mid;
+      }
+      tails[low]={i,j,previous:tails[low-1]};
+    }
+    const steps=[];
+    for (let step=tails.at(-1);step;step=step.previous) {
+      steps.push({shared:true,left:step.i,right:step.j});
+    }
+    return steps.reverse();
+  }
+
+  // A step carries its incoming call site. Half-open difference ranges include
+  // that call into the shared target when the two routes reach it differently.
+  function align(left,right) {
+    const result=[];
+    let startLeft=0,startRight=0;
+    for (const step of sharedSteps(left,right)) {
+      const {left:i,right:j}=step;
+      if (i!==startLeft || j!==startRight || left[i].via!==right[j].via) {
+        result.push({shared:false,left:[startLeft,i+1],right:[startRight,j+1]});
+      }
+      result.push(step);
+      startLeft=i+1;
+      startRight=j+1;
+    }
+    if (startLeft<left.length || startRight<right.length) {
+      result.push({shared:false,left:[startLeft,left.length],right:[startRight,right.length]});
+    }
+    return result;
+  }
+
   function unresolved(site) {
     if (site.direction==='unexpanded') return 'macro';
     if (site.direction==='indirect' || site.shadowed) return 'indirect';
@@ -351,5 +403,5 @@ globalThis.ZephyrCallPath=(()=>{
     return {up,down,entry,path,resolve,origins,workFor,submittedFrom,workState};
   }
 
-  return {index,identity};
+  return {index,identity,align};
 })();
