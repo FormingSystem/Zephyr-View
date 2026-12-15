@@ -1056,6 +1056,81 @@ test('paired pins match exact stops across loop iterations, late pins and gaps w
       }});
   });
 
+test('watch comparison can follow another pin at the exact pair without rebuilding a debugger session',
+  browser_required,async t=>{
+    const h=await pausedCounter(t),frames=h.frames;
+    h.frames=()=>{const rows=frames();rows[0].line=20;return rows;};
+    h.results.evaluate=({expression})=>{
+      if (expression==='count * 2') return {result:h.line<23?'4':'6'};
+      if (expression==='late') return {result:h.line<22?'10':h.line<24?'11':'12'};
+      if (expression==='gap' && h.line===22) return {result:'<unavailable>'};
+      return {result:'9'};
+    };
+    for (const name of ['s0','s1','s2','s3','gap','late']) await h.act('watchAdd',name);
+    const ready=h.state(),steps=[];
+    for (let i=0;i<4;i++) {await h.step();steps.push(h.state());}
+    await h.step({threadId:9});
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial:h.initial,ready,steps,other:h.state()},
+      exercise:({initial,ready,steps,other})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        bar.update(ready);
+        const {panel,history,pinBar}=bar.inspector;
+        panel.style.width='min(100%,300px)';
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(0,300));};
+        const rows=()=>[...history.list.querySelectorAll('.studio-pair-watch')];
+        const row=name=>rows().find(item=>item.firstChild.textContent===name);
+        const shiftClick=node=>node.dispatchEvent(new MouseEvent('click',{shiftKey:true,bubbles:true}));
+        const open=button=>{button.click();history.together.click();};
+        const pin=i=>panel.querySelectorAll('.studio-pin-watch')[i].click();
+        for (let i=0;i<6;i++) pin(i);
+        bar.update(steps[0]);pin(6);
+        for (const step of steps.slice(1)) bar.update(step);
+        pinBar.scrollLeft=0;
+        open(pinBar.querySelector('.studio-history-button'));
+        history.older.click();
+        history.list.querySelector('.studio-pair-steady').click();
+        const stale=row('late');
+        stale.click();
+        expect(!history.pivot.hidden && history.together.hidden && panel.scrollWidth<=panel.clientWidth,
+          'offer a reference switch only while visiting another pin');
+        history.list.firstElementChild.click();
+        expect(actions[1].id.stop===steps[3].token,'an explicit source visit can be outside the comparison');
+        history.pivot.click();
+        expect(rows()[0]===row('late') && document.activeElement===row('late') && rows().length===7 &&
+          row('late').lastChild.textContent==='11→11' && row('count * 2').lastChild.textContent==='4→6',
+          'keep both original loop stops and expanded peers, independent of source selection');
+        expect(history.jumps.childElementCount===3 && history.name.textContent==='late' &&
+          !history.previousChange.disabled && !history.nextChange.disabled,'rebuild change navigation for the late pin');
+        shiftClick(row('gap'));shiftClick(stale);
+        history.previousChange.click();
+        expect(history.older.disabled && row('late').lastChild.textContent==='10→11','stop at first retained peer pair');
+        history.nextChange.click();
+        expect(history.newer.disabled && row('late').lastChild.textContent==='11→12','skip the unchanged pair');
+        history.back.click();
+        const last=pinBar.lastElementChild.querySelector('.studio-history-button');
+        expect(document.activeElement===last && last.getBoundingClientRect().right<=pinBar.getBoundingClientRect().right+1,
+          'return to the new reference even outside the initial horizontal viewport');
+        open(last);history.older.click();
+        shiftClick(row('count * 2'));
+        expect(rows()[0]===row('count * 2') && history.jumps.childElementCount===4 &&
+          row('count * 2').lastChild.textContent==='4→6','shift-click a peer to switch directly');
+        row('count * 2').click();
+        expect(history.pivot.hidden,'do not offer to switch to the same watch');
+        history.back.click();
+        history.list.querySelector('.studio-pair-steady').click();row('late').click();
+        expect(actions.length===2,'comparison switches must not request source or debugger data');
+        bar.update(other);
+        history.pivot.click();
+        expect(history.root.hidden && !rows().length && actions.length===2,'ignore a stale switch while waiting for a frame');
+        bar.update({...other,thread:{id:9}});
+        history.pivot.click();
+        expect(!history.pin && history.root.hidden && actions.length===2,'clear the comparison when the thread changes');
+      }});
+  });
+
 test('a large watch comparison folds only verified unchanged peers, preserving focus and the local choice',
   browser_required,async t=>{
     const h=await pausedCounter(t),prefix='v'.repeat(300);

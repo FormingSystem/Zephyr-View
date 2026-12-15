@@ -141,6 +141,7 @@
   .studio-pair-track {grid-column:1;}
 }
 #commands .studio-watch-history .studio-inspector-header > button,
+#commands .studio-value-groups .studio-pair-pivot:enabled,
 .studio-stop-list button > span:not(.studio-pair-values) {color:var(--vscode-textLink-foreground,LinkText);}
 #commands .studio-stop-list button:where(:not(.studio-pair-watch,.studio-pair-steady)) {
   display:grid;grid-template-columns:3.5em minmax(4em,max-content) minmax(0,1fr);

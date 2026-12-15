@@ -209,7 +209,10 @@ globalThis.ZephyrStudioToolbar = (() => {
         'Compare stops before and after each value change. Select either side to reveal source.');
       this.together=button(t('对照监视','Compare watches'),()=>this.show(false,true));
       this.together.title=t('对照同一对停点的所有固定监视','Compare all pins across the same two stops');
-      const modes=el('div','studio-value-groups',this.all,this.changes,this.together);
+      this.pivot=button(t('改用此项对照','Compare from this watch'),()=>this.compareFrom(this.review),'studio-pair-pivot');
+      this.pivot.title=t('保持这两个停点，按此监视的变化跳转',
+        'Keep both stops and navigate changes to this watch');
+      const modes=el('div','studio-value-groups',this.all,this.changes,this.pivot,this.together);
       modes.setAttribute('role','group');
       modes.setAttribute('aria-label',t('监视历史','Watch history'));
       this.back=button('',()=>this.leave());
@@ -294,14 +297,32 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.render();
       this.back.focus({preventScroll:true});
     }
-    // Keep the comparison anchored to its original pin. A peer may have
-    // fewer stops, and revealing its source must not change the return pair.
-    reviewPair(peer,before,after,row) {
+    reviewPair(peer,before,after,row,switchNow) {
       const {inspector}=this;
       if (!row.isConnected || row.disabled || inspector.inputs.disabled || this.timeline.hidden) return;
-      this.review={peer,before,after,top:inspector.panel.scrollTop};
+      const review={peer,before,after,top:inspector.panel.scrollTop};
+      if (switchNow && peer!==this.pin) return this.compareFrom(review);
+      this.review=review;
       this.refreshMode(false,false);
       this.list.querySelector('.studio-pair-stop').focus({preventScroll:true});
+    }
+    compareFrom(review) {
+      const {pin,inspector,pair}=this;
+      if (!review || !pin || this.root.hidden || inspector.inputs.disabled) return;
+      const {peer,before,after}=review;
+      if (peer===pin || peer.history.hidden || inspector.pins.get(peer.expression)!==peer) return;
+      // A late pin can have a shorter history. Match both observed stops,
+      // independent of loop line numbers or a source location opened in review.
+      const index=peer.samples.indexOf(after);
+      if (index<0 || peer.samples[index+1]!==before || pin.samples[pair]?.stop!==after.stop ||
+          pin.samples[pair+1]?.stop!==before.stop) return;
+      this.pin=peer;
+      this.latest=peer.samples[0];
+      this.pair=index;
+      this.selected=review.selected;
+      this.review=undefined;
+      this.refreshMode(false,true);
+      this.focusPeer(peer.expression);
     }
     leave() {
       if (!this.review) return this.close(true);
@@ -368,6 +389,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.back.textContent=this.review?t('‹ 返回对照','‹ Back to comparison'):t('‹ 返回检查','‹ Back to inspector');
       this.back.title=this.back.textContent+' · Esc';
       this.together.hidden=!!this.review || this.pinCount<2;
+      this.pivot.hidden=!this.review || pin===this.pin;
       this.name.textContent=this.name.title=pin.expression;
       this.source.title=inspector.sourcePath;
       this.source.textContent=inspector.sourcePath.split(/[\\/]/).pop();
@@ -524,11 +546,13 @@ globalThis.ZephyrStudioToolbar = (() => {
       const {t}=this.inspector;
       const value=row=>row?el('code','',row.value):el('small','',t('未记录','Not recorded'));
       const values=el('span','studio-pair-values',value(before),'→',value(after));
-      const row=button(el('code','',peer.expression),()=>this.reviewPair(peer,before,after,row),'studio-pair-watch');
+      const row=button(el('code','',peer.expression),event=>this.reviewPair(peer,before,after,row,event.shiftKey),'studio-pair-watch');
       row.append(values);
       row.disabled=!before || !after;
       row.title=row.disabled ? t('这两个停点的记录不完整','Both stops must be recorded') :
         t('在历史中查看这两个停点','Show this pair in watch history')+' · '+peer.expression;
+      if (!row.disabled && peer!==this.pin)
+        row.title+=' · '+t('Shift+单击改用此项对照','Shift+click to compare from this watch');
       if (before && after?.changed) {
         row.classList.add('studio-value-change');
         if (before.value===after.value)
@@ -593,7 +617,7 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     close(restore) {
       if (!this.pin) return;
-      const {history}=this.pin;
+      const {history,item}=this.pin;
       this.pin=this.latest=this.selected=this.review=undefined;
       this.showSteady=undefined;
       this.comparing=false;
@@ -605,6 +629,11 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.list.replaceChildren();
       if (!restore) return;
       this.inspector.panel.scrollTop=this.scroll;
+      // The new reference can be outside the visible part of the horizontal pin bar.
+      const {pinBar}=this.inspector;
+      const bounds=pinBar.getBoundingClientRect(),chip=item.getBoundingClientRect();
+      if (chip.left<bounds.left) pinBar.scrollLeft+=chip.left-bounds.left;
+      else if (chip.right>bounds.right) pinBar.scrollLeft+=chip.right-bounds.right;
       history.focus({preventScroll:true});
     }
   }
