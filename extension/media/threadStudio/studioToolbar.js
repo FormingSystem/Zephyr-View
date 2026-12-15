@@ -766,7 +766,7 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     enabled() {
       const {inspector}=this;
-      return inspector.framePicker===this && !inspector.inputs.disabled && !inspector.panel.hidden &&
+      return inspector.framePicker===this && !inspector.frameSlot.disabled && !inspector.panel.hidden &&
         inspector.history.root.hidden && this.thread===inspector.thread && this.index>=0;
     }
     inspect(index) {
@@ -862,7 +862,9 @@ globalThis.ZephyrStudioToolbar = (() => {
   class DebugInspector {
     constructor(t,send) {
       this.t=t;this.send=send;
-      this.frameSlot=el('div','studio-inspected-frame');this.values=el('div','studio-inspector-values');this.watchRows=el('div');
+      this.frameSlot=el('fieldset','studio-inspected-frame');
+      this.frameSlot.setAttribute('aria-label',t('检查栈帧','Inspect frame'));
+      this.values=el('div','studio-inspector-values');this.watchRows=el('div');
       this.watchButtons=new Map();
       this.watched=new Map();
       this.pins=new Map();
@@ -921,6 +923,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.pathBar=el('div','studio-path-bar',this.trail,this.follow);
       this.followNotice=el('small');this.followNotice.setAttribute('role','status');
       this.watchStatus=el('small','studio-watch-status');this.watchStatus.setAttribute('role','status');
+      this.watchStatus.title=t('监视刷新期间仍可切换栈帧或定位源码','You can switch frames or reveal source while watches refresh.');
       this.writeStatus=el('small');this.writeStatus.hidden=true;this.writeStatus.setAttribute('role','status');
       this.filters=el('div','studio-value-tools',searchBar,this.groups,this.watchStatus,this.changes,this.pathBar,
         this.followNotice,this.writeStatus,this.pinBar);
@@ -950,9 +953,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.assembly=button(t('反汇编','Disassemble'),()=>at('assembly'));
       this.addressRow=el('div','studio-inspector-input',this.address,this.memory,this.assembly);
       this.listing=el('pre');this.message=el('small');this.message.setAttribute('role','status');
-      this.inputs=el('fieldset','studio-inspector-controls',this.frameSlot,this.values,this.watchForm,this.watchRows,this.addressRow,this.listing);
+      this.inputs=el('fieldset','studio-inspector-controls',this.values,this.watchForm,this.watchRows,this.addressRow,this.listing);
       this.history=new WatchHistory(this);
-      this.panel=el('section','studio-inspector studio-stack-content',this.tools,this.inputs,this.message,this.history.root);
+      this.panel=el('section','studio-inspector studio-stack-content',this.tools,this.frameSlot,this.inputs,this.message,this.history.root);
       this.panel.addEventListener('focusin',event=>{
         if (!this.watchForm.contains(event.target)) this.pendingWatch=undefined;
         if (!this.editing?.form.contains(event.target)) this.pendingWrite=undefined;
@@ -1368,6 +1371,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.session=state.sessionId;
       if (thread!==undefined) this.thread=thread;
       this.filters.hidden=!model || !trusted;
+      // The stack and locals already belong to the confirmed stop while
+      // watches refresh. Keep mutations locked in their own fieldset.
+      this.frameSlot.disabled=!hasFrames || state.stopping || (model.busy && model.watchProgress===undefined);
       this.inputs.disabled=!trusted || !model || model.busy || state.stopping;
       this.changes.hidden=true;
       this.memory.hidden=!caps.supportsReadMemoryRequest;this.assembly.hidden=!caps.supportsDisassembleRequest;

@@ -4,7 +4,7 @@
 const {isDebugMotion}=require('./threadDebug');
 const stack_page_size = 32;
 const retainedFrames = 8 * stack_page_size;
-const {StudioDebugInspector}=require('./studio_debug_inspector');
+const {StudioDebugInspector,frameReady}=require('./studio_debug_inspector');
 
 // Keep only the preceding thread's stack pages, never its inspection or an
 // old lookup object whose in-flight replies could become current again.
@@ -220,7 +220,7 @@ class ProgramDebugControls {
     if (op==='inspect') return this.inspect_frame(record,location,id ?? location.data.frame?.id);
     if (op==='inspectBack') {
       const shown=location.data.inspection;
-      if (!this.inspecting || threadId!==thread.id || !shown?.back || shown.busy ||
+      if (!this.inspecting || threadId!==thread.id || !shown?.back || !frameReady(shown) ||
           shown.viewId!==id?.viewId || shown.back.viewId!==id?.backViewId) return;
       return this.inspect_frame(record,location,shown.back.frameId,true);
     }

@@ -51,11 +51,18 @@ function compare(rows,now,then) {
   });
 }
 
+// A watch refresh starts only after the scopes and variables are complete.
+// Their handles can already be used for frame navigation, but a pending
+// write, scope change or explicit add-watch action must still finish first.
+function frameReady(model) {
+  return Boolean(model && (!model.busy || model.watchProgress!==undefined));
+}
+
 // The old current() predicate is bound to the same stopped thread and stack.
 // Keep only one set of readable root locals, never handles or expanded fields.
 function frameBaseline(inspector,record,frame) {
   const {model,frame:prior,session,cache}=inspector;
-  if (!model || model.busy || model.error || model.path.length!==1 || model.variables.length>4096 ||
+  if (!frameReady(model) || model.error || model.path.length!==1 || model.variables.length>4096 ||
       session!==record.session || !inspector.current() || cache.version!==record.valueVersion ||
       prior.id===frame.id || prior.name!==frame.name || !frame.name || /^(?:\?+|<?unknown>?)$/i.test(frame.name)) return;
   const source=item=>item.sourceReference>0 ? item.sourceReference : item.path?.replaceAll('\\','/');
@@ -133,7 +140,7 @@ class StudioDebugInspector {
   // selection never inherits the old view's handles, watches or step chain.
   rememberFrame(record) {
     const {model,cache}=this;
-    if (!model || model.busy || model.error || !this.current() || this.session!==record.session ||
+    if (!frameReady(model) || model.error || !this.current() || this.session!==record.session ||
         !model.path.length || model.path.length>32 || cache.version!==record.valueVersion ||
         cache.get(model.path.at(-1).ref)!==model.variables) return;
     const {frameId,viewId,scopes,path}=model;
@@ -363,7 +370,7 @@ class StudioDebugInspector {
   async readWatches(model,valid) {
     const expressions=[...this.watches];
     model.watches=expressions.map(expression=>({expression,value:'…'}));
-    if (expressions.length>1) model.watchProgress=0;
+    model.watchProgress=0;
     // A slow evaluation must not hide faster replies. Batch only unfinished
     // reads and let the final, ordered snapshot own comparisons and history.
     const read=async active=>{
@@ -507,4 +514,4 @@ class StudioDebugInspector {
   }
 }
 
-module.exports={StudioDebugInspector};
+module.exports={StudioDebugInspector,frameReady};

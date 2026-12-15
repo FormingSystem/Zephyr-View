@@ -7,7 +7,7 @@
 .studio-stack-thread {min-width:0;max-width:100%;}
 .studio-stack-thread strong {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .studio-stack-thread select {max-width:100%;}
-.studio-inspected-frame {display:flex;align-items:center;gap:.25em;min-width:0;}
+.studio-inspected-frame {display:flex;align-items:center;gap:.25em;min-width:0;margin:0 0 .5rem;padding:0;border:0;}
 .studio-inspected-frame:empty {display:none;}
 .studio-inspected-frame select {min-width:0;flex:1;}
 #commands .studio-inspected-frame button:enabled {color:var(--vscode-textLink-foreground,LinkText);}

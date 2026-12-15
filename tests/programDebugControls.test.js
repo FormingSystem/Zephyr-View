@@ -829,6 +829,69 @@ test('watch edits only evaluate new expressions and delayed replies cannot repla
   assert.deepEqual(h.state().inspection.watches,[{expression:'total',value:'fresh'}]);
 });
 
+test('navigate verified frames during one pending watch, without repeating locals or accepting its stale result',
+  browser_required,async t=>{
+    const h=inspecting(t);
+    h.results.stackTrace=()=>({stackFrames:[4,7].map(id=>({id,name:'process',line:id,source:{path:'src/main.c'}}))});
+    h.results.variables=({variablesReference})=>({variables:[
+      {name:'index',evaluateName:'index',value:String(variablesReference),type:'int'}]});
+    h.event('stopped',{threadId:4});await turn();
+    const initial=h.state();
+    await h.act('inspect');
+    await h.controls.handle({op:'watchVariable',token:initial.token,threadId:4,
+      id:{frameId:4,ref:14,index:0,expression:'index'}});
+    const first=h.state();
+    let release;
+    h.results.evaluate=()=>new Promise(resolve=>{release=resolve;});
+    const pending=h.act('inspect',7);await turn();
+    const reading=h.state();
+    assert.equal(reading.inspection.watchProgress,0);
+    assert.equal(reading.inspection.busy,true);
+    await h.controls.handle({...frameReturn(reading),threadId:8});
+    await h.browse('scope',0);
+    assert.equal(h.state(),reading);
+    h.results.evaluate=({frameId})=>({result:'fresh@'+frameId});
+    await h.controls.handle(frameReturn(reading));
+    const swapped=h.state();
+    assert.equal(swapped.inspection.restoredViewId,first.inspection.viewId);
+    assert.equal(swapped.inspection.variables[0].previous,'17');
+    assert.equal(swapped.inspection.back.viewId,reading.inspection.viewId);
+    await h.controls.handle(frameReturn(swapped));
+    const ready=h.state();
+    assert.equal(ready.inspection.restoredViewId,reading.inspection.viewId);
+    assert.equal(ready.inspection.watches[0].value,'fresh@7');
+    assert.equal(h.calls('scopes').length,2);
+    assert.equal(h.calls('variables').length,2);
+    release({result:'late@7'});await pending;
+    assert.equal(h.state(),ready,'the same thread and frame can now have a new view');
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial,first,reading,swapped},
+      exercise:({initial,first,reading,swapped})=>{
+        const host=document.getElementById('commands'),actions=[];
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        const click=key=>host.querySelector('[data-debug-panel="'+key+'"]').click();
+        bar.trust(true);bar.update(initial);click('inspector');bar.update(first);
+        const {panel,framePicker:picker,watchStatus,watchForm,search}=bar.inspector;
+        const check=(ok,why)=>{if (!ok) throw Error(why+' '+JSON.stringify(actions));};
+        panel.style.width='min(100%,305px)';
+        search.value='index';search.dispatchEvent(new Event('input'));
+        picker.next.click();bar.update(reading);
+        check(picker.enabled() && watchStatus.innerText==='Reading watches 0/1','show single pending watch');
+        check(watchForm.querySelector('input').matches(':disabled') && panel.scrollWidth<=panel.clientWidth,'value lock and fit');
+        picker.source.click();
+        check(actions.at(-1).op==='frame' && actions.at(-1).id===7,'source available');
+        click('stack');check(panel.hidden,'stack preview');
+        click('inspector');check(!panel.hidden && actions.length===3,'return without closing the inspector');
+        picker.back.click();
+        check(actions.at(-1).op==='inspectBack' && actions.at(-1).id.viewId===reading.inspection.viewId,'return before watch');
+        bar.update(swapped);
+        check(search.value==='index' && watchStatus.hidden,'return with filter');
+        bar.update({...swapped,inspection:{...swapped.inspection,busy:true}});
+        picker.source.click();picker.next.click();picker.back.click();
+        check(!picker.enabled() && actions.length===4,'other reads and mutations remain exclusive');
+      }});
+  });
+
 test('a slow watch does not hide ready watches, pins, or filtered results while a frame is still loading',
   browser_required,async t=>{
     const h=inspecting(t);

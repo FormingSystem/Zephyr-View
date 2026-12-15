@@ -145,6 +145,38 @@ async function followRealMember(h,waitLine,targets) {
     assert.equal(opened.id,state.frame.id);
     assert.equal(state.inspection,parent);
     assert.equal(state.frame.name,'transform');
+    // Hold one real evaluate reply after GDB has answered. Both frames
+    // have confirmed locals, so navigation need not wait or reread them.
+    const request=h.session.customRequest,reads=[];
+    let release,waiting=false;
+    const gate=new Promise(resolve=>{release=resolve;});
+    h.session.customRequest=async(op,args)=>{
+      if (op==='scopes' || op==='variables') reads.push(op);
+      const reply=await request(op,args);
+      if (op==='evaluate' && args.frameId===written.frameId && args.expression===peer) {
+        waiting=true;await gate;
+      }
+      return reply;
+    };
+    const back=()=>act('inspectBack',{viewId:state.inspection.viewId,backViewId:state.inspection.back.viewId});
+    const blocked=back();
+    try {
+      assert.equal(state.inspection.frameId,written.frameId);
+      assert.equal(state.inspection.busy,true);
+      assert.equal(state.inspection.watchProgress,0);
+      assert.equal(state.inspection.variables[edit.index].value,'31');
+      for (let i=0;!waiting && i<150;i++) await new Promise(resolve=>setTimeout(resolve,20));
+      assert.equal(waiting,true,'GDB returned a watch value held for frame navigation');
+      await back();
+      assert.equal(state.inspection.frameId,caller.id);
+      assert.equal(state.inspection.restoredViewId,parent.viewId);
+      assert.deepEqual(reads,[]);
+    } finally {
+      release();await blocked;
+      h.session.customRequest=request;
+    }
+    assert.equal(state.inspection.frameId,caller.id);
+    assert.ok(state.inspection.watches[0].error);
     await act('inspectClose');
     assert.equal(state.inspection,undefined);
   } finally {controls.dispose();}
