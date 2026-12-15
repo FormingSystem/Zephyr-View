@@ -22,6 +22,14 @@ input {flex:1;min-width:6em;background:var(--vscode-input-background,Field);colo
 :focus-visible {outline:1px solid var(--vscode-focusBorder,Highlight);outline-offset:1px;}
 small,.context,.empty {font-size:.95em;color:var(--vscode-descriptionForeground,GrayText);}
 .context {padding:.55em 0;}
+.manual-setting {
+  display:flex;align-items:center;flex-wrap:wrap;gap:.28em .8em;
+  padding:.42em .7em;margin-bottom:.6em;border-inline-start:3px solid var(--vscode-focusBorder,Highlight);
+  background:var(--vscode-textCodeBlock-background,rgba(128,128,128,.1));
+  max-height:26vh;overflow:auto;flex-shrink:0;
+}
+.manual-setting code {font:600 1em var(--vscode-editor-font-family,monospace);white-space:pre-wrap;min-width:0;}
+.manual-setting button {margin-inline-start:auto;white-space:nowrap;}
 .examples button {border-color:var(--rule);padding:.16em .48em;}
 progress {position:absolute;width:100%;inset:auto 0 -2px;height:3px;accent-color:var(--vscode-progressBar-background);}
 .hit {border-bottom:1px solid var(--rule);scroll-margin-top:15em;}

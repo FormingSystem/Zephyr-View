@@ -66,6 +66,10 @@ function parseHeader(text, emit) {
 
 const normalize = value => value.trim().toLowerCase().replace(/\(\s*\)$/, '').replace(/\s+/g, ' ');
 
+function settingPattern(term) {
+  return /^config_\w+$/.test(term) ? new RegExp('\\b'+term+'\\b') : undefined;
+}
+
 function excerpt(body, found) {
   const start = found > 90 ? found - 65 : 0;
   let text = body.slice(start,start+280);
@@ -171,6 +175,8 @@ class ManualIndex {
     // Prefer an explanatory cross-reference in a Zephyr chapter to a
     // mention in a code sample. Sphinx roles are part of the RST source.
     const roles = ['func','macro','type','struct','enum'].map(role=>':c:'+role+':\x60'+english+'\x60');
+    const setting=settingPattern(english);
+    if (setting) roles.push(':kconfig:option:\x60'+english+'\x60');
     // Reuse the narrowest safe prefix, in file order, never in the old
     // ranking order. Completing a Chinese alias can change the entire word.
     let candidates = this.contents.all;
@@ -188,7 +194,8 @@ class ManualIndex {
       const chapter = row.chapter && (row.name === phrase || row.name === phrase+'s' || row.name === phrase+'es');
       const score = chapter || (row.kind === 'api' && row.name === phrase) ? 0 :
         row.kind === 'doc' && roles.some(role=>row.search.includes(role)) ? 1 :
-        row.name === phrase ? 2 : row.name.startsWith(phrase) ? 3 : row.name.includes(phrase) ? 4 :
+        row.name === phrase ? 2 : setting && row.kind==='doc' && setting.test(row.search) ? 3 :
+        row.name.startsWith(phrase) ? 3 : row.name.includes(phrase) ? 4 :
         words.every(word => row.name.includes(word)) ? 5 : row.search.includes(phrase) ? 6 : 7;
       ids.push(id);
       buckets[score].push(id);
@@ -220,12 +227,13 @@ class ManualIndex {
     const counts = Object.fromEntries(Object.entries(hits).map(([key,list]) => [key,list.length]));
     const terms = term.split(' ').slice(0,12);
     const translated = terms.map(word => aliases.get(word) || word);
+    const setting=settingPattern(term);
     const items = ids.slice(start, start+20).map(id => {
       const {kind, file, title, line, body} = this.rows[id];
       const words = kind === 'guide' ? terms : translated;
       const lower = body.toLowerCase();
       let match = words.join(' ');
-      let found = lower.indexOf(match);
+      let found = setting ? lower.search(setting) : lower.indexOf(match);
       if (found < 0) {
         match = words.find(word=>lower.includes(word)) || '';
         found = match ? lower.indexOf(match) : -1;
@@ -235,7 +243,7 @@ class ManualIndex {
       const preview = body.slice(begin,begin+3400);
       const references = new Set();
       for (const [name] of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
-        if (name !== title && this.symbols.has(name)) references.add(name);
+        if (name !== title && (this.symbols.has(name) || /^CONFIG_\w+$/.test(name))) references.add(name);
         if (references.size === 16) break;
       }
       const complete = !begin && body.length === preview.length;

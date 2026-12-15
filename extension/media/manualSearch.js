@@ -32,6 +32,9 @@
   const pages = el('footer','');
   const tabs = el('nav','');
   const location = el('div','context');
+  const setting = el('div','manual-setting');
+  setting.hidden=true;
+  setting.setAttribute('role','status');
   const examples = el('div','examples');
   const kinds = {all:t('全部','All'),doc:t('Zephyr 文档','Zephyr docs'),api:'API',guide:t('插件手册','User guide')};
   let kind = 'all', page = 0, timer, current, session, openFirst = false;
@@ -46,7 +49,7 @@
     filters.set(key,tab);
     tabs.append(tab);
   }
-  for (const term of ['k_mutex_lock',t('消息队列','message queue'),'UML',t('调试','debug')]) {
+  for (const term of ['k_mutex_lock','CONFIG_SERIAL',t('消息队列','message queue'),'UML',t('调试','debug')]) {
     examples.append(button(term,()=>{remember();input.value=term;kind='all';search();input.focus();}));
   }
   const wide=window.matchMedia('(min-width: 820px) and (min-height: 450px)');
@@ -61,8 +64,38 @@
   header.append(bar,tabs,examples,status,progress);
   matches.append(results,pages);
   workspace.append(matches,reader);
-  main.append(header,location,workspace);
+  main.append(header,location,setting,workspace);
+
+  function openSetting(data) {
+    if (current===data && data.setting?.line) host.postMessage({type:'openSetting',session,sequence:data.sequence});
+  }
+
+  function displaySetting(data) {
+    const row=data?.setting;
+    setting.hidden=!row;
+    setting.replaceChildren();
+    if (!row) return;
+    const states={
+      unavailable:t('无匹配的构建配置','No matching build configuration'),
+      absent:t('此构建未记录','Not listed in this build'),
+      ambiguous:t('配置不唯一或格式异常','Multiple or invalid entries'),
+      hidden:t('值已隐藏','Value hidden')
+    };
+    const value=row.state==='found' ? ' = '+row.value : '';
+    const state=states[row.state] || (row.value==='y' ? t('已启用','Enabled') : row.value==='n' ? t('已关闭','Disabled') : '');
+    const target=[row.app,row.board].filter(Boolean).join(' · ');
+    setting.append(el('strong','',t('当前构建','Current build')),el('code','',row.name+value));
+    if (state) setting.append(el('span','',state));
+    if (target) setting.append(el('small','',target));
+    if (row.line) {
+      const jump=button('.config · L'+row.line+' ↗',()=>openSetting(data));
+      jump.title=t('打开生成的配置','Open generated configuration')+' · '+row.name;
+      setting.append(jump);
+    }
+  }
+
   function clearPage() {
+    displaySetting();
     selected=restore=undefined;
     automatic=true;
     results.replaceChildren();
@@ -95,6 +128,7 @@
     editing=true;
     openFirst = false;
     current = undefined;
+    displaySetting();
     clearTimeout(timer);
     if (!event.isComposing) timer = setTimeout(search,110);
   });
@@ -104,7 +138,8 @@
       editing=false;
       if (current?.loading) openFirst=true;
       else if (current?.items.length) open(current.items[0]);
-      else if (!current) {
+      else if (current) openSetting(current);
+      else {
         search();
         openFirst = true;
       }
@@ -163,7 +198,7 @@
     if (!current) return;
     remember();
     input.value=term;
-    kind='api';
+    kind=/^CONFIG_\w+$/.test(term)?'all':'api';
     search();
     restore={symbol:term};
     input.focus({preventScroll:true});
@@ -213,11 +248,12 @@
     let start=0;
     for (const match of source.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
       const name=match[0];
-      if (!refs.delete(name)) continue;
+      if (!refs.delete(name) || name===input.value.trim()) continue;
       highlight(node,source.slice(start,match.index),item.match);
       const link=button(name,()=>follow(name));
       link.className='api-reference';
-      link.title=t('查阅接口','Look up API')+' · '+name;
+      const label=/^CONFIG_\w+$/.test(name) ? t('查构建配置','Look up build setting') : t('查阅接口','Look up API');
+      link.title=label+' · '+name;
       node.append(link);
       start=match.index+name.length;
     }
@@ -321,7 +357,11 @@
       reader.append(box);
       reader.scrollTop=0;
     } else row.append(box);
-    if (scroll) row.querySelector('summary').scrollIntoView({block:wide.matches?'nearest':'start'});
+    if (scroll) {
+      // Keep the setting and the first paragraph together on a narrow split.
+      if (!wide.matches && !setting.hidden && row===results.firstElementChild) window.scrollTo(0,0);
+      else row.querySelector('summary').scrollIntoView({block:wide.matches?'nearest':'start'});
+    }
   }
   wide.addEventListener('change',()=>{
     const active=results.querySelector('[open]') || (wide.matches && results.firstElementChild);
@@ -386,9 +426,11 @@
   function display(data) {
     if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page) return;
     current = data;
+    displaySetting(data);
     if (openFirst && !data.loading) {
       openFirst = false;
       if (data.items.length) open(data.items[0]);
+      else openSetting(data);
     }
     progress.hidden = !data.loading;
     const total = data.counts[kind];
@@ -396,7 +438,9 @@
     status.textContent = (data.loading?t('建立索引中','Indexing'):t('已索引','Indexed'))+' · '+
       t(data.files+' 个文件',data.files+' files')+(data.partial?t(' · 部分文件未收录',' · Some files omitted'):'');
     showPage(data);
-    if (!total && !data.loading) results.append(el('p','empty',t('未找到结果，试试更短的词或切换分类。','No matches. Try a shorter term or another category.')));
+    if (!total && !data.loading) results.append(el('p','empty',data.setting
+      ? t('该分类没有匹配的手册条目。','No manual entries in this category.')
+      : t('未找到结果，试试更短的词或切换分类。','No matches. Try a shorter term or another category.')));
     pages.replaceChildren();
     if (total>20) {
       const currentPage = data.start/20;
@@ -436,6 +480,7 @@
       location.title=location.textContent;
       status.textContent=t('正在读取手册…','Reading manuals…');
     } else if (data.type==='updating' && data.session===session) {
+      displaySetting();
       current=undefined;
       openFirst=false;
       progress.hidden=false;

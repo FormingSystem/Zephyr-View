@@ -51,6 +51,18 @@ test('callback declarations use their typedef and API lookups prioritize explana
   assert.deepEqual(list[2].references,['k_mutex_lock']);
 });
 
+test('exact configuration references in Zephyr take priority over guide examples and longer names',()=>{
+  const index=new ManualIndex();
+  index.add('guide','guide.md','# Look up CONFIG_SERIAL\nCONFIG_SERIAL');
+  index.add('doc','doc/related.rst','Console\n=======\nCONFIG_SERIAL_OTHER');
+  index.add('doc','doc/serial.rst','Serial\n======\nCONFIG_SERIAL_OTHER\nCONFIG_SERIAL=y');
+  index.add('doc','doc/options.rst','Options\n=======\n:kconfig:option:\x60CONFIG_SERIAL\x60');
+  const list=index.search({query:'config_serial'}).items;
+  assert.deepEqual(list.slice(0,2).map(item=>item.title),['Options','Serial']);
+  assert.equal(list[1].line,4);
+  assert.deepEqual(list[1].references,['CONFIG_SERIAL_OTHER','CONFIG_SERIAL']);
+});
+
 test('API previews use the complete signature and flag excerpts cut inside a description',()=>{
   const index=new ManualIndex();
   index.add('api','include/zephyr/locks.h',[
@@ -194,7 +206,8 @@ test('the manual worker follows the active checkout and refuses stale result IDs
     workspace:{isTrusted:true,onDidChangeWorkspaceFolders:event('workspace'),onDidSaveTextDocument:event('save')},
     Uri:{file:String,joinPath:(base,...parts)=>path.join(base.fsPath || base,...parts)},ViewColumn:{Beside:2,Active:1},env:{language:'en'},
     window:{createWebviewPanel:(type,title,column)=>{panel.viewColumn=column;return panel;},showTextDocument:(file,options)=>opened.push({file,options})},
-    Range:class {constructor(start){this.start=start;}},Position:class {constructor(line){this.line=line;}}
+    Range:class {constructor(start,end){this.start=start;this.end=end;}},
+    Position:class {constructor(line,character){this.line=line;this.character=character;}}
   };
   const target={folder:()=>({uri:{scheme:'file',fsPath:root}}),onDidChangeTreeData:event('change'),
     buildDir:async()=>root,targetSnapshot:async()=>({target:{zephyrBase:source}})};
@@ -273,6 +286,41 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await listeners.save({uri:{scheme:'file',fsPath:versionFile}});
   assert.equal(queue.find(row=>row.type==='index').version,'3.7.1');
   assert.notEqual((await results()).session,switched.session);
+  let image='a';
+  const file=()=>path.join(source,image,'zephyr','.config');
+  target.targetSnapshot=async()=>({setup:{cacheStatus:'current'},target:{generated:true,zephyrBase:other,
+    buildDir:{scheme:'file',fsPath:path.join(source,image)},app:{fsPath:path.join(root,image)}}});
+  await write('a/zephyr/.config','CONFIG_SERIAL=y\n');
+  await write('b/zephyr/.config','\r\n# CONFIG_SERIAL is not set\r\nCONFIG_PASSWORD="keep private"\r\n');
+  await manual.open({...lookup,apiName:'CONFIG_SERIAL'});
+  const first=await results();
+  assert.equal(first.setting.value,'y');
+  assert.equal(first.setting.line,1);
+  const jump=data=>listeners.receive({type:'openSetting',session:data.session,sequence:data.sequence,file:'elsewhere',line:91});
+  const previous=opened.length;
+  image='b';
+  await listeners.change();
+  const second=await results();
+  assert.equal(first.session,second.session,'switching images reuses the same documentation worker');
+  assert.equal(second.setting.value,'n');
+  assert.equal(second.setting.app,'b');
+  assert.ok(!JSON.stringify(second).includes('keep private'));
+  await jump(first);
+  assert.equal(opened.length,previous,'old build cannot be opened');
+  await jump(second);
+  assert.equal(opened.at(-1).file,file());
+  const {selection,viewColumn}=opened.at(-1).options;
+  assert.equal(viewColumn,3);
+  assert.equal(selection.start.line,1);
+  assert.equal(selection.start.character,2);
+  assert.equal(selection.end.character,15);
+  await write('b/zephyr/.config','CONFIG_LOG=n\nCONFIG_UART=y\nCONFIG_SERIAL=y\n');
+  await jump(second);
+  assert.equal(opened.length,previous+1,'do not reveal a stale line during rebuild');
+  assert.equal((await results()).setting.line,3);
+  await write('b/zephyr/.config','CONFIG_LOG=y\n');
+  listeners.save({uri:{scheme:'file',fsPath:file()}});
+  assert.equal((await results()).setting.state,'absent');
   api.workspace.isTrusted=false;
   await listeners.change();
   const local=await results();
@@ -413,6 +461,36 @@ function exercise() {
     showApi({...formatted,clipped:true},11);
     check(!document.querySelector('dl') && document.querySelector('.preview').textContent.includes('仅显示匹配片段'),
       'truncation stays explicit');
+    const symbol='CONFIG_SERIAL';
+    showApi({...item,preview:'See CONFIG_SERIAL.',references:[symbol]},20);
+    document.querySelector('.api-reference').click();
+    check(messages.at(-1).kind==='all' && field.value===symbol,'configuration links search all categories');
+    const hit={...data,query:symbol,sequence:21,items:[],counts:{all:0,api:0,doc:0,guide:0},
+      setting:{name:symbol,state:'found',value:'n',line:7,app:'hello_world',board:'mps2/an386'}};
+    send({...hit,loading:true});
+    const setting=document.querySelector('.manual-setting');
+    check(!setting.hidden && setting.textContent.includes('已关闭'),'show explicit n even while indexing');
+    send(hit);
+    send({...hit,items:[doc],counts:list.counts});
+    if (!wide) {
+      document.querySelector('summary').click();
+      check(setting.getBoundingClientRect().top>=document.querySelector('header').getBoundingClientRect().bottom,
+        'first narrow preview keeps the build value visible');
+    }
+    const button=setting.querySelector('button');
+    button.click();
+    check(messages.at(-1).type==='openSetting' && messages.at(-1).sequence===21,'open generated line');
+    const previous=messages.length;
+    send({...hit,setting:{name:symbol,state:'absent'}});
+    button.click();
+    check(messages.length===previous && !setting.querySelector('button') && setting.textContent.includes('未记录'),
+      'missing symbol is distinct from disabled, stale action ignored');
+    send({...hit,setting:{name:symbol,state:'found',value:'<bad_tag>'+'X'.repeat(172),line:1}});
+    check(!document.querySelector('bad_tag') && document.documentElement.scrollWidth<=innerWidth,'long literal is inert and wraps');
+    send({...hit,setting:{name:symbol,state:'hidden',line:8}});
+    check(setting.textContent.includes('值已隐藏') && !setting.textContent.includes('bad_tag'),'no previous value');
+    send({type:'updating',session:4});
+    check(setting.hidden && !setting.childElementCount,'drop settings on target refresh');
     send({type:'index',session:5,root:'/other'});
     check(!document.querySelector('.preview') && document.querySelector('.bar button').hidden,'switch clears stale preview');
     document.documentElement.dataset.result='pass';

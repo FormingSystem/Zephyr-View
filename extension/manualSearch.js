@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const {Worker} = require('node:worker_threads');
 const {randomBytes} = require('node:crypto');
 const {isZephyrSource} = require('./checkout');
+const {ManualConfiguration,configurationSource,settingName} = require('./manualConfiguration');
 
 function selectedTerm(editor, resource) {
   if (!editor || !['c','cpp'].includes(editor.document.languageId)) return '';
@@ -20,9 +21,17 @@ function selectedTerm(editor, resource) {
 }
 
 async function sourceRoot(target, folder, trusted) {
+  return (await manualTarget(target,folder,trusted))?.root;
+}
+
+async function manualTarget(target,folder,trusted) {
   if (!trusted || folder?.uri.scheme !== 'file') return;
   const build = await target.buildDir(folder);
   const snapshot = await target.targetSnapshot(folder,build);
+  return {root:await checkoutRoot(snapshot,folder),snapshot};
+}
+
+async function checkoutRoot(snapshot,folder) {
   // Do not silently fall back to the last application's cache if the
   // chosen SDK disappeared, or import a conflicting build from another app.
   const buildSource = snapshot.setup?.cacheStatus==='conflict' ? undefined : snapshot.target?.zephyrBase;
@@ -68,11 +77,22 @@ function createManual(api,context,target) {
   const chinese = /^zh\b/i.test(api.env.language);
   const t = (zh,en) => chinese ? zh : en;
   let panel, worker, ready, session = 0, root, items = new Map(), revision = 0;
-  let pendingRefresh, fromDiagram;
+  let pendingRefresh, fromDiagram, setting, latestPage;
+  const configuration = new ManualConfiguration(api,refreshSetting);
   let request = {query:'',kind:'all',page:0,sequence:0};
   const post = message => panel?.webview.postMessage(message);
+  function refreshSetting() {
+    if (!ready || !worker || !settingName(request.query)) return;
+    setting = undefined;
+    request = {...request,sequence:request.sequence+1};
+    items.clear();
+    post({type:'updating',session});
+    worker.postMessage(request);
+  }
   function stop() {
     session++;
+    configuration.select(undefined);
+    setting = undefined;
     items.clear();
     worker?.terminate();
     worker = undefined;
@@ -89,13 +109,19 @@ function createManual(api,context,target) {
   async function updateIndex(force) {
     if (!ready) return;
     const folder = target.folder(), current = ++revision;
-    const base = await sourceRoot(target,folder,api.workspace.isTrusted).catch(()=>undefined);
+    const {root:base,snapshot} = await manualTarget(target,folder,api.workspace.isTrusted).catch(()=>undefined) || {};
     if (!ready || current !== revision) return;
-    if (!force && worker && base === root) return;
+    const image = await configurationSource(snapshot,base);
+    if (!ready || current !== revision) return;
+    if (!force && worker && base === root) {
+      if (configuration.select(image)) refreshSetting();
+      return;
+    }
     const version = await sourceVersion(base);
     if (!ready || current !== revision) return;
     stop();
     root = base;
+    configuration.select(image);
     request.page = 0;
     post({type:'index',root,version,session});
     const active = worker = new Worker(path.join(__dirname,'manualIndex.js'),{
@@ -116,14 +142,21 @@ function createManual(api,context,target) {
   async function publishPage(active,data) {
     // A query can finish while the build selection is changing. Only the
     // worker belonging to the final resolved checkout may publish that page.
-    let pending;
+    if (worker !== active || data.sequence !== request.sequence) return;
+    const page=latestPage=Symbol();
+    const name = settingName(request.query);
+    let pending,row;
     do {
       pending = pendingRefresh;
       await pending;
+      if (worker !== active || data.sequence !== request.sequence || page !== latestPage) return;
+      // The .config lookup is independent of the full documentation scan.
+      if (name) row=await configuration.lookup(name);
     } while (pending !== pendingRefresh);
-    if (worker !== active || data.sequence !== request.sequence) return;
+    if (worker !== active || data.sequence !== request.sequence || page !== latestPage) return;
+    setting = row && {sequence:data.sequence,row};
     items = new Map(data.items.map(item=>[item.id,item]));
-    post({...data,...request,type:'results',session});
+    post({...data,...request,type:'results',session,setting:row});
   }
 
   async function receive(message) {
@@ -142,19 +175,33 @@ function createManual(api,context,target) {
       worker?.postMessage(request);
       return;
     }
-    if (message.type !== 'open') return;
+    if (message.type !== 'open' && message.type !== 'openSetting') return;
     // A workspace switch can still be resolving the new source tree.
     const pending = pendingRefresh;
     await pending;
     if (pending !== pendingRefresh || message.session !== session || message.sequence !== request.sequence) return;
+    if (message.type==='openSetting') {
+      const hit=setting;
+      if (!api.workspace.isTrusted || hit?.sequence!==request.sequence || !hit.row.line) return;
+      const fresh=await configuration.lookup(settingName(request.query));
+      if (pending!==pendingRefresh || hit.sequence!==request.sequence || message.session!==session || !api.workspace.isTrusted) return;
+      if (fresh.line!==hit.row.line || fresh.column!==hit.row.column || fresh.name!==hit.row.name ||
+          fresh.state!==hit.row.state || fresh.value!==hit.row.value) return refreshSetting();
+      return reveal(api.Uri.file(configuration.source.file),fresh.line,fresh.column,fresh.name.length);
+    }
     const row = items.get(message.id);
     if (!row || (row.kind !== 'guide' && (!root || !api.workspace.isTrusted))) return;
     const base = row.kind === 'guide' ? context.extensionUri : api.Uri.file(root);
     const uri = api.Uri.joinPath(base,...row.file.split('/'));
-    const pos = new api.Position(row.line-1,0);
+    return reveal(uri,row.line,0,0);
+  }
+
+  async function reveal(uri,line,column,width) {
+    const pos = new api.Position(line-1,column);
+    const end = width ? new api.Position(line-1,column+width) : pos;
     const visible = api.window.visibleTextEditors?.find(editor=>editor.document.uri.toString()===uri.toString());
     const viewColumn = visible?.viewColumn ?? (fromDiagram ? panel.viewColumn : undefined) ?? api.ViewColumn.Beside;
-    await api.window.showTextDocument(uri,{selection:new api.Range(pos,pos),viewColumn,preview:true});
+    await api.window.showTextDocument(uri,{selection:new api.Range(pos,end),viewColumn,preview:true});
   }
 
   function open(resource) {
@@ -185,7 +232,7 @@ function createManual(api,context,target) {
     const update = () => refresh().catch(fail);
     const listeners = [
       panel.webview.onDidReceiveMessage(message=>receive(message).catch(error=>{
-        if (message?.type === 'open') return api.window.showWarningMessage(error.message);
+        if (message?.type === 'open' || message?.type === 'openSetting') return api.window.showWarningMessage(error.message);
         fail(error);
       })),
       target.onDidChangeTreeData(update),
@@ -197,6 +244,10 @@ function createManual(api,context,target) {
           return;
         }
         if (!root) return;
+        const source=configuration.source;
+        if (source && !path.relative(source.file,document.uri.fsPath)) {
+          return configuration.invalidate();
+        }
         const file = path.relative(root,document.uri.fsPath).split(path.sep).join('/');
         if (file==='VERSION') return refresh(true).catch(fail);
         if (!/^(doc\/.*\.(rst|md)|include\/zephyr\/.*\.h)$/.test(file) ||

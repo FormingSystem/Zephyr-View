@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const path = require('node:path');
 const yaml = require('js-yaml');
 const {cacheEntries}=require('./cmake_cache');
+const {hasCurrentBuild}=require('./buildVariables');
 
 async function readText(uri) {
   try {
@@ -122,10 +123,6 @@ async function readKconfigFiles(app, buildDir, cmake, cache) {
   const inputs = [...files.values()];
   const exists = await Promise.all(inputs.map(hasFile));
   return {files: inputs.filter((_, index) => exists[index]), kconfigSourcesKnown};
-}
-
-function hasCurrentBuild({setup, target}) {
-  return setup.cacheStatus === 'current' && Boolean(target?.generated) && !setup.readiness?.build?.includes('configureFailed');
 }
 
 function taskScope(s) {

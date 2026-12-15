@@ -66,6 +66,10 @@ function cacheStatus(target, application, board, buildDirectory, selectedBase) {
   return 'current';
 }
 
+function hasCurrentBuild({setup, target}) {
+  return setup.cacheStatus === 'current' && Boolean(target?.generated) && !setup.readiness?.build?.includes('configureFailed');
+}
+
 function commandInputs(snapshot, method, environment, westGenerator) {
   const {app, board, projectBoard, plan} = snapshot.setup;
   const inputs = new Map();
@@ -121,4 +125,4 @@ function buildVariables(snapshot, method, environment, westGenerator) {
   return {status, rows};
 }
 
-module.exports = {buildVariables, cacheSourceConflict, cacheStatus, parseDefinition, previewPlan};
+module.exports = {displayedValue, hasCurrentBuild, buildVariables, cacheSourceConflict, cacheStatus, parseDefinition, previewPlan};
