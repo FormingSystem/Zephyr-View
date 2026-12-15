@@ -65,6 +65,7 @@ globalThis.ZephyrPathPins=(()=>{
 
     sync(model) {
       this.cancel();
+      this.walk=undefined;
       if (model && this.app!==model.applicationUri) {
         this.app=model.applicationUri;
         this.entries.clear();
@@ -100,40 +101,51 @@ globalThis.ZephyrPathPins=(()=>{
       return [...inline,location(site || source.row),label].join(' · ');
     }
 
-    pin() {
+    capture() {
       const current=this.current();
       const {nav}=this;
       if (!current || !nav.index.resolve(current.route,nav.states)) return;
       const {key,route,position}=current;
+      const reading={...nav.plot.captureReading(),selected:nav.plot.selected,edge:nav.plot.edge};
+      return {key,route,position,expanded:nav.expanded,reading,detail:this.describe(current)};
+    }
+
+    pin() {
+      const saved=this.capture();
+      if (!saved) return;
+      const {nav}=this,{key}=saved;
       const entry=nav.index.entry(nav.path[0].fn.id);
       const prefix=entry && entry!==nav.path[0].fn.name?entry+' · ':'';
       const trail=prefix+nav.path.map(({fn,via})=>(via?at(via)+' → ':'')+fn.name).join(' ');
       const files=nav.path.map(({fn},i)=>fn.name+' · '+location(nav.path[i+1]?.via || fn)).join(' → ');
-      const detail=this.describe(current);
+      if (key===this.walk?.pin.key) this.walk=undefined;
       this.entries.delete(key);
-      const reading={...nav.plot.captureReading(),selected:nav.plot.selected,edge:nav.plot.edge};
-      this.entries.set(key,{route,position,trail,files,detail,expanded:nav.expanded,reading});
+      this.entries.set(key,{...saved,trail,files});
+      // New or updated pins move to the front. Keep the comparison within
+      // the restored page even if its row used to be the last visible one.
+      if (this.walk) this.walk.display.count++;
       nav.sources.redraw();
     }
 
-    open(pin) {
+    open(pin,restored) {
       const {nav}=this,{view}=nav;
       const resolved=nav.index.resolve(pin.route,nav.states);
       if (!resolved) return nav.render();
+      this.walk=undefined;
       view.bookmark();
       view.focus=undefined;
       nav.reset(resolved.path);
       nav.expanded=pin.expanded;
-      this.pending=pin;
+      this.pending={pin,restored};
       view.choose(resolved.path.at(-1).fn.id);
       // A different cached target invokes ready() synchronously. Staying in the
       // same function skips the request and does not invoke ready() at all.
       if (this.pending && view.charts.has(view.selected)) this.finish();
-      nav.root.querySelector('.call-saved')?.focus({preventScroll:true});
+      if (!restored) nav.root.querySelector('.call-saved')?.focus({preventScroll:true});
     }
 
     finish() {
-      const pin=this.pending;
+      const {pin,restored}=this.pending;
       this.cancel();
       const {nav,t}=this,{view,plot}=nav;
       if (!view.inline || view.focus || nav.path.at(-1)?.fn.id!==view.selected) return;
@@ -165,6 +177,7 @@ globalThis.ZephyrPathPins=(()=>{
       }
       if (pin.reading && (node || edge)) plot.restoreCamera(pin.reading);
       view.bookmark();
+      if (node || edge) restored?.();
     }
 
     notice(text) {
@@ -194,9 +207,13 @@ globalThis.ZephyrPathPins=(()=>{
       list.append(el('div','call-summary',el('span','',t('当前会话','This session')),
         nav.action(t('固定当前位置','Pin current position'),()=>this.pin(),'call-pin')));
       if (!this.entries.size) list.append(el('small','call-empty',t('固定后可在不同调用路径间切换。','Pin a position to switch between call paths.')));
-      else nav.sources.rows(list,[...this.entries].reverse().map(([key,pin])=>({
-        key:[pin.trail,pin.files,pin.detail].join(' ').toLowerCase(),build:()=>this.row(key,pin)
-      })));
+      else {
+        const rows=[...this.entries].reverse().map(([key,pin])=>({
+          key:[pin.trail,pin.files,pin.detail].join(' ').toLowerCase(),build:()=>this.row(key,pin)
+        }));
+        nav.sources.rows(list,rows,rows.length,this.visibleRows);
+        this.visibleRows=undefined;
+      }
       return list;
     }
 
@@ -209,6 +226,7 @@ globalThis.ZephyrPathPins=(()=>{
       if (open.disabled) open.append(el('small','call-warning',t('路径已失效','Path unavailable')));
       else if (!pin.reading) open.append(el('small','call-pin-detail',t('索引已更新，按源码重新定位','New index. Locate by source.')));
       const compare=nav.action(t('对照','Compare'),()=>{
+        this.walk=undefined;
         this.preview=ZephyrPathComparison.show(this,pin,compare);
         this.highlight();
       },'call-diff');
@@ -216,6 +234,7 @@ globalThis.ZephyrPathPins=(()=>{
       compare.setAttribute('aria-label',compare.textContent+' · '+pin.trail+' · '+pin.detail);
       nav.buttons.set(key,{open,compare});
       const remove=nav.action(t('取消固定','Unpin'),()=>{
+        if (key===this.walk?.pin.key) this.walk=undefined;
         this.entries.delete(key);
         nav.sources.redraw(this.entries.size?nav.sources.query:'');
       },'call-unpin');

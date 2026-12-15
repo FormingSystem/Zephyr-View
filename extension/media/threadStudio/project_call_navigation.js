@@ -109,6 +109,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       const view=this.view,fn=path.at(-1).fn;
       view.bookmark();
       view.focus=undefined;
+      this.pins.walk?.ascend(path,site);
       this.reset(path);
       this.pending=site;
       view.choose(fn.id);
@@ -158,6 +159,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (!this.view.inline || !this.path.length) return;
       const site=this.pending;
       this.pending=undefined;
+      if (this.pins.walk && !this.pins.walk.routes()) return this.pins.walk.end(true);
       if (site) this.locate(site);
       else this.follow(this.plot.data?.nodes.get(this.plot.selected));
       if (this.drawer) this.render();
@@ -243,6 +245,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         picker(this.t('已固定','Pinned'),'saved',this.pins.entries.size));
       this.root.replaceChildren(bar);
       this.pins.preview=undefined;
+      if (this.pins.walk && !this.drawer) this.root.append(this.pins.walk.bar());
       if (this.work.crossing) this.root.append(this.work.context());
       this.buttons=new Map();
       if (this.drawer) {

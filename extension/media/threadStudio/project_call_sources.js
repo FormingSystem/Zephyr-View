@@ -263,7 +263,7 @@ globalThis.ZephyrCallSources=(()=>{
 
     // Render the first page only. Search also inspects the sites of groups
     // outside the visible page, including columns on shared source lines.
-    rows(list,rows,count=rows.length) {
+    rows(list,rows,count=rows.length,firstPage=pageSize) {
       const {el}=ThreadStudioUI,{nav,t}=this;
       const body=el('div','call-results');
       const render=()=>{
@@ -273,7 +273,8 @@ globalThis.ZephyrCallSources=(()=>{
         let cursor=0,more;
         const append=()=>{
           more?.remove();
-          let remaining=pageSize;
+          let remaining=firstPage;
+          firstPage=pageSize;
           while (cursor<rows.length && remaining) {
             const row=rows[cursor++];
             let sites=row.sites;

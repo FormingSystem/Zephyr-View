@@ -140,6 +140,29 @@
 .call-diff-point,.call-diff-stop {padding:.32em .45em;font-size:.95em;}
 .call-diff-more summary {text-align:center;padding:.3em;color:var(--vscode-textLink-foreground,LinkText);cursor:pointer;}
 .call-diff-more summary:focus-visible {outline:1px solid var(--diagram-accent);outline-offset:-2px;}
+.call-walk {
+  --lane:var(--vscode-charts-blue,var(--diagram-accent));
+  display:flex;align-items:center;gap:.3em;flex-wrap:wrap;
+  border-inline-start:3px solid var(--lane);border-radius:3px;padding:.2em .35em;
+  background:color-mix(in srgb,var(--lane) 7%,var(--diagram-paper));
+}
+.call-walk[data-side=right] {--lane:var(--vscode-charts-purple,var(--diagram-irq));}
+.call-walk-count {font-weight:600;font-variant-numeric:tabular-nums;color:color-mix(in srgb,var(--lane) 65%,var(--diagram-text));}
+.pan-call-path .call-walk-point {
+  flex:1 1 10ch;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:start;
+  color:var(--diagram-text);font-family:var(--vscode-editor-font-family,monospace);
+}
+.call-walk-tools {display:flex;align-items:center;flex-wrap:wrap;margin-inline-start:auto;gap:.1em;}
+.pan-call-path .call-walk-switch {border-color:var(--diagram-border);}
+.pan-call-path .call-walk-close {font-size:1.18em;line-height:1;padding:.28em .4em;}
+.call-diff-view .call-diff-hop[aria-current=step] {
+  border-color:var(--lane,var(--diagram-accent));
+  background:color-mix(in srgb,var(--lane,var(--diagram-accent)) 16%,var(--diagram-paper));
+}
+@container (max-width: 640px) {
+  .call-walk-tools {flex-basis:100%;justify-content:flex-end;}
+  .pan-call-path .call-walk-tools button {padding-inline:.34em;}
+}
 .pan-call-path .call-compare {border-color:var(--diagram-border);}
 .call-comparison .call-apply {margin-inline-start:auto;}
 .call-prefix {min-width:0;}

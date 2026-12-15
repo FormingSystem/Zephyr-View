@@ -212,7 +212,7 @@ function exercise({model,graphs}) {
 
 function runStudio(t,input,exercise) {
   return exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_walk','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
     'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram','flowRouteColors'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
@@ -1366,6 +1366,10 @@ test('pin comparison handles separate roots and keeps a long common chain collap
     check(all('.call-diff-more .call-diff-hop').length===3 && messages.length===events,'expand exact shared call sites in place');
     click('.call-diff-more .call-diff-hop');
     check(messages.at(-1).id===fn('main').calls[0].id,'shared hop opens its caller');
+    click('.call-walk-next');click('.call-walk-return');
+    check(one('.call-diff-more').open && one('.call-diff-more .call-diff-hop[aria-current=step]')?.dataset.site===
+      String(fn('a').calls[0].id),'return expands and focuses the shared step reached while walking');
+    click('.call-diff-back');click('.call-saved');
     receive({type:'projectLocation',uri:fn('unrelated').uri,line:1,column:9});answer();
     click('.call-saved');click('.call-diff');
     const lanes=all('.call-diff-lane');
@@ -1419,4 +1423,130 @@ test('pin comparison separates repeated splits, same-line columns, and the exact
     stale.click();click('.call-diff');
     check(one('.call-diff').disabled && one('.call-restore').disabled && !one('.call-diff-view') &&
       messages.length===events,'rebuilt inactive calls cannot be compared or opened from an old panel');
+  }));
+
+test('walk calls along a comparison, switch at the same caller, and return to an unsaved selection',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {','  if (dirty) commit_config();','  else save_config();','  return 0;','}'],
+    'store.c':['void commit_config(void) {','  save_config(); save_config();','}',
+      'void save_config(void) {','  int x = 1;','  ++x;','  flush();','}'],
+    'other.c':['void unrelated(void) { other(); }']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    const fn=name=>model.functions.find(f=>f.name===name);
+    const main=fn('main'),commit=fn('commit_config'),target=fn('save_config'),second=commit.calls[1];
+    const move=(owner,line)=>receive({type:'projectLocation',uri:owner.uri,line,column:3});
+    receive({type:'openProjectStudio',application:'Walk',trusted:true});receive(model);answer();
+    move(target,5);answer();
+    const path=document.querySelector('.pan-path .pan-call-path'),page=path.parentNode;
+    const all=s=>[...path.querySelectorAll(s)],one=s=>path.querySelector(s);
+    const click=s=>{
+      const b=one(s);check(b && !b.disabled,'enabled button '+s);b.click();
+    };
+    const selected=()=>page.querySelector('.flow-step[aria-pressed=true]')?.textContent;
+    const reveal=site=>messages.at(-1).op==='reveal' && messages.at(-1).id===site.id;
+    const origins=()=>{click('.call-up');click('.call-origins');};
+    origins();click('.call-origin');click('.call-saved');click('.call-pin');
+    origins();click('.call-compare');click('.call-branch[data-site="'+main.calls[0].id+'"]');
+    click('.call-branch[data-site="'+second.id+'"]');
+    move(target,6);
+    const scene=page.querySelector('.pan-scene'),port=page.querySelector('.pan-viewport');
+    port.dispatchEvent(new WheelEvent('wheel',{deltaY:48,deltaX:21,cancelable:true}));
+    port.dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-80,cancelable:true}));
+    const camera=scene.style.transform;
+    click('.call-saved');click('.call-diff');
+    const hop=site=>click('.call-diff-hop[data-site="'+site.id+'"]');
+    hop(second);
+    const late=messages.findLast(m=>m.op==='controlFlow');
+    check(late.id===commit.id,'start loading the intermediate caller');
+    click('.call-walk-return');
+    receive({...late,type:'projectControlFlow',graph:graphs[late.id]});
+    check(one('.call-diff-view') && selected()?.includes('++x') && scene.style.transform===camera,
+      'a late reply cannot replace the original selection or the reopened comparison');
+    hop(second);answer();
+    const stale=one('.call-walk-return');
+    check(one('.call-walk-count').textContent==='Original 2/2' && one('.call-walk-next').disabled &&
+      !one('.call-walk-switch'),'the second call is the last and has no alternate caller here');
+    click('.call-walk-prev');
+    check(reveal(main.calls[0]) && one('.call-walk-prev').disabled,'go up to the exact first call');
+    click('.call-walk-switch');
+    check(reveal(main.calls[1]) && one('.call-walk-count').textContent==='Pinned 1/1' &&
+      one('.call-walk-next').disabled && one('.call-walk-prev').disabled,'short route has only one call');
+    click('.call-walk-switch');click('.call-walk-next');
+    check(reveal(second) && one('.call-link').title.includes('main.c'),'switch back retains the exact original second invocation');
+    click('.call-walk-point');check(reveal(second),'recenter and reveal the current call');
+    const count=messages.length;stale.click();check(messages.length===count,'detached walkthrough controls are inert');
+    move(fn('unrelated'),1);answer();
+    check(one('.call-walk-return') && one('.call-level[aria-current]').textContent==='unrelated','detour in the editor keeps a return point');
+    click('.call-walk-return');
+    check(!one('.call-walk') && one('.call-diff-view') && one('.call-saved').textContent==='Pinned 1','return never pins the live side');
+    check(selected()?.includes('++x') && scene.style.transform===camera && messages.at(-1).op==='flowLocation' &&
+      messages.at(-1).id===target.id && graphs[target.id].nodes[messages.at(-1).step].line===6,
+      'source statement, selection and camera restored together');
+    const marked=one('.call-diff-hop[aria-current=step]');
+    check(marked?.dataset.site===String(second.id) && document.activeElement===marked,'last inspected call is highlighted and focused');
+    hop(main.calls[0]);click('.call-walk-switch');click('.call-walk-return');
+    check(one('.call-diff-hop[aria-current=step]')?.dataset.site===String(main.calls[1].id),'switching sides also updates the return marker');
+    hop(second);click('.call-parent');
+    check(reveal(main.calls[0]) && one('.call-walk-count').textContent==='Original 1/2','ordinary breadcrumbs stay in sync');
+    const before=messages.length;
+    click('.call-walk-close');
+    check(!one('.call-walk') && !one('.call-diff-view') && messages.length===before &&
+      one('.call-level[aria-current]').textContent==='main','end the walkthrough without jumping or creating another pin');
+  }));
+
+test('walkthrough restores a filtered second page and expires on unpin or reindex',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) { calc(); return 0; }'],
+    'calc.c':['void calc(void) {',...Array.from({length:31},(_,i)=>'  count = '+i+';'),'}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    const fn=model.functions.find(f=>f.name==='calc');
+    const move=line=>receive({type:'projectLocation',uri:fn.uri,line,column:2});
+    receive({type:'openProjectStudio',application:'Paging',trusted:true});receive(model);answer();
+    move(2);answer();
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const all=s=>[...path.querySelectorAll(s)],one=s=>path.querySelector(s);
+    const click=s=>{
+      const b=one(s);check(b && !b.disabled,'enabled button '+s);b.click();
+    };
+    click('.call-saved');
+    for (let i=2;i<=31;i++) {move(i);click('.call-pin');}
+    move(32);
+    const filter=one('.call-filter');
+    filter.value='main';
+    filter.dispatchEvent(new Event('input'));
+    click('.call-more-results');
+    const list=one('.call-list');
+    list.scrollTop=list.scrollHeight;
+    const scroll=list.scrollTop;
+    check(scroll>0 && all('.call-diff').length===30,'second page of pins');
+    all('.call-diff').at(-1).click();click('.call-diff-hop');click('.call-walk-return');
+    click('.call-diff-back');
+    check(one('.call-filter').value==='main' && all('.call-diff').length===30 && one('.call-list').scrollTop===scroll &&
+      document.activeElement===all('.call-diff').at(-1),'filter, list scroll, page and focus restored together');
+    all('.call-diff').at(-1).click();click('.call-diff-hop');
+    click('.call-saved');click('.call-pin');click('.call-saved');
+    click('.call-walk-return');
+    check(one('.call-diff-view') && one('.call-saved').textContent==='Pinned 31','a new pin does not displace the original comparison');
+    click('.call-diff-back');
+    click('.call-diff');click('.call-diff-hop');click('.call-saved');click('.call-unpin');click('.call-saved');
+    check(!one('.call-walk'),'unpinning the comparison ends the walkthrough');
+    move(32);click('.call-saved');click('.call-diff');click('.call-diff-hop');
+    const stale=one('.call-walk-return');
+    receive({type:'projectFlow',status:'loading'});
+    receive({...model,revision:21});answer();
+    const events=messages.length;
+    stale.click();
+    check(!one('.call-walk') && !one('.call-diff-view') && messages.length===events,'refresh drops stale navigation');
   }));

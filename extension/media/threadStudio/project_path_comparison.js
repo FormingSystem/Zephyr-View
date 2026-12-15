@@ -11,6 +11,7 @@ globalThis.ZephyrPathComparison=(()=>{
     const {nav,t}=pins;
     const list=trigger.closest('.call-list'),scroll=list.scrollTop;
     const panel=el('section','call-list call-diff-view');
+    const chains=[];
     const body=el('div','call-diff-body'),summary=el('span','call-diff-summary');
     const back=nav.action(t('返回列表','Back to list'),()=>{
       pins.preview=undefined;
@@ -30,16 +31,19 @@ globalThis.ZephyrPathComparison=(()=>{
 
     // The source belongs to the caller. Keep the prefix from the clicked
     // side, including every chosen column when returning up another level.
-    function hop(side,index,joins) {
+    function hop(side,index,joins,sharedRight) {
       const {fn,via}=side.path[index];
       if (!via) return joins?el('small','call-diff-stop',t('从这里开始','Starts here')):
         el('div','call-diff-root',el('strong','',fn.name),el('small','',location(fn)));
       const button=nav.action('',()=>{
-        const path=resolve(side.route);
-        if (!path) return nav.render();
-        nav.go(path.slice(0,index),path[index].via);
+        ZephyrCallWalk.start(pins,pin,side.key,index,{
+          query:nav.sources.query,count:nav.buttons.size,listScroll:scroll,scroll:panel.scrollTop,
+          expanded:chains.map(chain=>chain.more.open)
+        });
       },'call-diff-hop');
       button.dataset.site=via.id;
+      button.dataset[side.key]=index;
+      if (sharedRight!==undefined) button.dataset.right=sharedRight;
       const guards=ZephyrProjectDiagram.guard_text(via,t);
       const title=location(via)+' → '+nav.view.label(fn);
       button.title=[title,guards].filter(Boolean).join('\n');
@@ -72,13 +76,14 @@ globalThis.ZephyrPathComparison=(()=>{
       const label=joins && splits?t('汇合后分开','Join and split'):joins?t('汇合','Join'):
         splits?t('分开','Split'):t('共同','Shared');
       const node=el('div','call-diff-node',el('span','call-diff-tag',label));
-      if (rows[i-1]?.shared) node.append(hop(side,step,false));
+      if (rows[i-1]?.shared) node.append(hop(side,step,false,rows[i].right));
       else node.append(el('strong','',fn.name),el('small','',location(fn)));
       return node;
     }
 
     function draw(left,right) {
       const rows=ZephyrCallPath.align(left.path,right.path);
+      chains.length=0;
       const count=rows.filter(row=>!row.shared).length;
       summary.textContent=count?t(count+' 段路径不同',count+(count===1?' different segment':' different segments')):
         t('相同路径','Same path');
@@ -98,10 +103,13 @@ globalThis.ZephyrPathComparison=(()=>{
           const n=last-i-1;
           const more=el('details','call-diff-more',el('summary','',t('展开 '+n+' 处共同调用','Show '+n+' shared calls')));
           const start=i+1;
-          more.addEventListener('toggle',()=>{
+          const populate=()=>{
             if (more.open && more.childElementCount===1)
               for (let k=start;k<last;k++) more.append(shared(left,rows,k));
-          });
+          };
+          const contains=(side,index)=>rows[start][side]<=index && index<=rows[last-1][side];
+          chains.push({more,populate,contains});
+          more.addEventListener('toggle',populate);
           body.append(more);
           i=last-1;
         }
@@ -110,16 +118,34 @@ globalThis.ZephyrPathComparison=(()=>{
         JSON.stringify(left.position)!==JSON.stringify(right.position))) body.append(lanes(null,false,true));
     }
 
+    function reveal(side,index,display) {
+      for (const [i,{more,populate,contains}] of chains.entries()) {
+        if (display.expanded[i] || contains(side,index)) {
+          more.open=true;
+          populate();
+        }
+      }
+      panel.scrollTop=display.scroll;
+      const step=panel.querySelector('.call-diff-hop[data-'+side+'="'+index+'"]');
+      if (!step) return;
+      step.setAttribute('aria-current','step');
+      const box=step.getBoundingClientRect(),bottom=panel.getBoundingClientRect().bottom;
+      const top=panel.querySelector('.call-summary').getBoundingClientRect().bottom;
+      if (box.top<top || box.bottom>bottom) panel.scrollTop+=box.top-top;
+      step.focus({preventScroll:true});
+    }
+
     let previous;
-    return {update(current) {
+    function update(current) {
       const left=current && resolve(current.route),right=resolve(pin.route);
       if (!left || !right) return back.click();
       if (previous===current.key) return;
       previous=current.key;
       body.replaceChildren();
-      draw({path:left,route:current.route,position:current.position,label:t('当前','Current'),detail:pins.describe(current)},
-        {path:right,route:pin.route,position:pin.position,label:t('已固定','Pinned'),detail:pin.detail});
-    }};
+      draw({key:'left',path:left,route:current.route,position:current.position,label:t('当前','Current'),detail:pins.describe(current)},
+        {key:'right',path:right,route:pin.route,position:pin.position,label:t('已固定','Pinned'),detail:pin.detail});
+    }
+    return {update,reveal};
   }
 
   return {show};

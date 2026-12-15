@@ -31,7 +31,7 @@ function sources(extra={}) {
 }
 
 test('flow and UML checks locate specific exits and expose compiler errors without a graph',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation',
+  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_walk','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation',
     'flowRoutePalette','project_inline_flow','project_panorama','project_function_graph','project_flow_checks','project_flow','source_uml_model','source_uml_view'],
     styles:['project_panorama','project_studio','project_flow','project_diagram'],input:sources({
       'probe.cpp':['int probe(bool ok) {','  if (ok) return 7;','}']
@@ -65,7 +65,7 @@ test('flow and UML checks locate specific exits and expose compiler errors witho
     }}));
 
 test('bare returns end their own branches, link exact source lines and resume the specific expanded caller',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation',
+  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_walk','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation',
     'flowRoutePalette','project_inline_flow','project_panorama','project_function_graph','project_flow','source_uml_model','source_uml_view'],
     styles:['project_panorama','project_studio','project_flow','project_diagram'],input:sources({
       'main.c':['int main(int x) {','  stop(x);','  stop(x);','  return x;','}'],
@@ -124,7 +124,7 @@ test('bare returns end their own branches, link exact source lines and resume th
     }}));
 
 test('flow reader follows the chosen path, inline call instances, source locations and UML activity',browser_required,t=>
-  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation',
+  exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_walk','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation',
     'flowRoutePalette','project_inline_flow','project_panorama','project_function_graph','project_flow','source_uml_model','source_uml_view'],
     styles:['project_panorama','project_flow','project_diagram'],input:sources(),exercise:({model,graphs})=>{
       const check=(value,why)=>{if (!value) throw Error(why);};
@@ -211,7 +211,7 @@ test('flow reader follows the chosen path, inline call instances, source locatio
 
 test('a delayed step cursor acknowledgement preserves the newer path, and a manual editor selection takes effect',browser_required,t=>
   exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_walk','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
     'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['project_panorama','project_flow','project_studio','project_diagram'],input:sources(),
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
@@ -240,7 +240,7 @@ test('a delayed step cursor acknowledgement preserves the newer path, and a manu
 
 test('a long call path retains its chosen origin through history and rejects obsolete source handles',browser_required,t=>
   exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_call_path',
-    'project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama','project_function_graph','project_flow'],
+    'project_call_walk','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama','project_function_graph','project_flow'],
     styles:['project_panorama','project_studio','project_flow','project_diagram'],body:'<main id="project-studio"></main>',
     input:sources({
       'main.c':['int main(void) {','  watch_runtime_run(1);','  watch_runtime_run(2);','  return 0;','}'],
