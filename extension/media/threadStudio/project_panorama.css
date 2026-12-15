@@ -128,6 +128,7 @@
 }
 .call-map-search .call-filter {min-width:0;flex:1;}
 .call-map-find {display:flex;align-items:center;flex:none;font-variant-numeric:tabular-nums;}
+.call-map-position {color:var(--diagram-muted);white-space:nowrap;padding-inline-end:.45em;border-inline-end:1px solid var(--diagram-border);}
 .pan-call-path .call-map-find button {min-width:1.7em;padding:.22em .28em;}
 .call-map-body [aria-current=location] {
   outline:1px solid var(--diagram-accent);outline-offset:-1px;

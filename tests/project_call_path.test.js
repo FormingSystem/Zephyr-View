@@ -538,6 +538,13 @@ test('entry maps share exact suffixes and count only requested origins, includin
   const via=trace.filterEntries('worker1');
   assert.deepEqual([...via.via.keys()],[root(1)],'binding labels name an entry only');
   assert.equal(trace.filterEntries(' WORKER1 '),via);
+  const second=trace.filterEntries('worker2');
+  trace.filterEntries('worker3');
+  trace.filterEntries('worker4');
+  assert.equal(trace.filterEntries('worker1'),via,'backspacing reuses the recent search');
+  trace.filterEntries('worker5');
+  assert.notEqual(trace.filterEntries('worker2'),second,'discard the least recently used query');
+  assert.equal(trace.filterEntries('worker1'),via);
   assert.equal(reads,before,'paging and searching reuse the settled shortest paths');
 });
 

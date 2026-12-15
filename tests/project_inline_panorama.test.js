@@ -2422,6 +2422,26 @@ test('entry map pages bound entries before drawing and unfolds long private runs
     const step=()=>all('.call-map-step')[1].click();
     const active=()=>one('.call-map-hit[aria-current=location]');
     const key=(node,key,shiftKey=false)=>node.dispatchEvent(new KeyboardEvent('keydown',{key,shiftKey,bubbles:true,cancelable:true}));
+    search('reader_');
+    const input=one('.call-filter');
+    key(input,'ArrowUp');
+    check(one('.call-map-index').textContent==='24 / 24' && one('.call-map-position').textContent.includes('1/2'),
+      'start at the last hit on this page');
+    step();
+    check(active()===one('.call-map-hit') && one('.call-map-index').textContent==='1 / 2' &&
+      one('.call-map-position').textContent.includes('2/2') && input.isConnected,'forward across pages');
+    key(input,'F3',true);
+    check(one('.call-map-index').textContent==='24 / 24','back to last hit on previous page');
+    key(input,'Enter');
+    key(document.activeElement,'F3');
+    check(document.activeElement===active().querySelector('.call-map-site') && one('.call-map-index').textContent==='1 / 2',
+      'focus follows keyboard navigation across page boundaries');
+    step();step();
+    check(one('.call-map-index').textContent==='1 / 24','wrap from last page to first');
+    click('.call-map-step');
+    check(one('.call-map-index').textContent==='2 / 2','wrap from first page to last without using an old cursor');
+    search('phase');
+    check(one('.call-map-position').hidden && messages.length===beforeFind,'single page hides page number, editor untouched');
     step();
     check(active().dataset.fn===String(fn('phase0').id) && one('.call-map-index').textContent==='1 / 7','first hit in this page');
     const beforeStep=one('.call-map-site');

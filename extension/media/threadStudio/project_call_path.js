@@ -284,10 +284,17 @@ globalThis.ZephyrCallPath=(()=>{
       const {fn,label}=entry;
       keys.set(entry,normalize([label,fn.name,fn.path,location(fn)].join(' ')));
     }
-    let previous;
+    // Editing a search or switching between the list and map often
+    // revisits the same terms. Never share results across build traces.
+    const recent=new Map();
     return query=>{
-      const text=normalize(query.trim());
-      if (previous?.text===text) return previous;
+      const text=normalize(query.trim()).replace(/\s+/g,' ');
+      const cached=recent.get(text);
+      if (cached) {
+        recent.delete(text);
+        recent.set(text,cached);
+        return cached;
+      }
       const terms=text.split(/\s+/);
       const matches=key=>terms.every(term=>/^l\d+:\d+$/.test(term)?key.endsWith(' '+term):key.includes(term));
       const hits=new Set(),via=new Map();
@@ -302,8 +309,10 @@ globalThis.ZephyrCallPath=(()=>{
           hits.add(entry.fn);
         } else if (hit) via.set(entry,hit);
       }
-      previous={text,hits,via};
-      return previous;
+      const result={text,hits,via};
+      recent.set(text,result);
+      if (recent.size>4) recent.delete(recent.keys().next().value);
+      return result;
     };
   }
 

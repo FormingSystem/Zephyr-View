@@ -129,13 +129,14 @@ globalThis.ZephyrEntryMap=(()=>{
     return block;
   }
 
-  // A shared call occurs once in the displayed tree. Move only within
-  // this page and leave the chosen route, editor and flow camera alone.
-  function matchControls(sources,list,body) {
+  // Count visible rows per page. A shared suffix can appear on several
+  // pages, and unfolding a chain can reveal more hits on the same page.
+  function matchControls(sources,list,body,turn) {
     const {action,t}=sources;
     const summary=list.querySelector('.call-summary');
     const bar=el('div','call-map-search');
     const tools=el('span','call-map-find');
+    const position=el('small','call-map-position');
     const counter=action('',()=>move(0,true),'call-map-index');
     counter.title=t('定位本页匹配','Locate match on this page');
     const arrow=(label,title,delta)=>{
@@ -144,9 +145,9 @@ globalThis.ZephyrEntryMap=(()=>{
       button.setAttribute('aria-label',title);
       return button;
     };
-    tools.append(arrow('↑',t('本页上一处匹配','Previous match on page'),-1),counter,
-      arrow('↓',t('本页下一处匹配','Next match on page'),1));
-    let page,targets=[],current=-1;
+    tools.append(position,arrow('↑',t('上一处匹配 · Shift+F3','Previous match · Shift+F3'),-1),counter,
+      arrow('↓',t('下一处匹配 · F3','Next match · F3'),1));
+    let page,targets=[],current=-1,pageCount=1;
     function select(index) {
       targets[current]?.removeAttribute('aria-current');
       current=index;
@@ -158,8 +159,14 @@ globalThis.ZephyrEntryMap=(()=>{
       counter.textContent=(index<0?'–':index+1)+' / '+targets.length;
       counter.setAttribute('aria-label',counter.title+' · '+counter.textContent);
     }
-    function collect(result) {
+    function collect(result,total=pageCount) {
       page=result;
+      pageCount=total;
+      position.hidden=!result || total<=1;
+      if (!position.hidden) {
+        const range=(result.index+1)+'/'+total;
+        position.textContent=t('页 '+range,'Page '+range);
+      }
       targets=page?.hits ? [...body.querySelectorAll(
         '.call-map-hit,.call-map-choice,.call-map-fold[data-fn][aria-expanded=false]')] : [];
       tools.hidden=!targets.length;
@@ -167,8 +174,14 @@ globalThis.ZephyrEntryMap=(()=>{
     }
     function move(delta,focus) {
       if (!targets.length) return;
-      const count=targets.length;
-      const at=current<0 ? (delta<0?count-1:0) : (current+delta+count)%count;
+      let at=current<0 ? (delta<0?targets.length-1:0) : current+delta;
+      if (at<0 || at>=targets.length) {
+        // Rendering a new page replaces only the tree, keeping the input
+        // and mouse controls mounted. Ignore its previous local cursor.
+        if (pageCount>1) turn((page.index+delta+pageCount)%pageCount);
+        if (!targets.length) return;
+        at=delta<0 ? targets.length-1 : 0;
+      }
       select(at);
       const row=targets[at];
       const button=row.querySelector('.call-map-site') || row.querySelector('button') || row;
@@ -204,7 +217,10 @@ globalThis.ZephyrEntryMap=(()=>{
     list.classList.add('call-map-view');
     const body=el('div','call-results call-map-body');
     const rows=trace.roots;
-    const controls=matchControls(sources,list,body);
+    const controls=matchControls(sources,list,body,index=>{
+      sources.mapPage=index;
+      render();
+    });
     // Keep four recent trees in this drawer only. Remount the buttons so a
     // detached control can never address a different filter or build.
     const pages=new Map();
@@ -257,7 +273,7 @@ globalThis.ZephyrEntryMap=(()=>{
         for (const entry of choices) unresolved.append(entryButton(sources,entry));
         body.append(unresolved);
       }
-      controls.collect(result);
+      controls.collect(result,Math.ceil(matches.length/size));
     };
     sources.results(list,body,true,render);
     controls.mount();
