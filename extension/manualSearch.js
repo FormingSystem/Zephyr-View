@@ -254,11 +254,11 @@ function createManual(api,context,target) {
     if (!ready || !message) return;
     if (message.type === 'reload') return refresh(true);
     if (message.type === 'search' && typeof message.query === 'string' &&
-        ['all','api','doc','guide','example','error','type','isr','dependency'].includes(message.kind)) {
+        ['all','api','doc','guide','example','error','type','isr','dependency','backlink'].includes(message.kind)) {
       request = {query:message.query.slice(0,120), kind:message.kind, page:Number.isSafeInteger(message.page) ? message.page : 0,
         group:message.kind==='api' && typeof message.within==='string' && typeof message.group==='string'
           && /^[\w.-]+$/.test(message.group) ? message.group : undefined,
-        within:!['example','error','type','isr','dependency'].includes(message.kind) && typeof message.within==='string' ? message.within : undefined,
+        within:!['example','error','type','isr','dependency','backlink'].includes(message.kind) && typeof message.within==='string' ? message.within : undefined,
         sequence:request.sequence+1};
       section=undefined;
       items.clear();
@@ -332,7 +332,8 @@ function createManual(api,context,target) {
       if (row.isr) return reveal(uri,row.isr.line,row.isr.column,row.isr.marker.length);
       return;
     }
-    if (row.typeRef) return reveal(uri,row.line,row.typeRef.column,row.typeRef.name.length);
+    const ref=row.linkRef || row.typeRef;
+    if (ref) return reveal(uri,row.line,ref.column,ref.name.length);
     if (row.error) return reveal(uri,row.error.line,row.error.column,row.error.code.length);
     return reveal(uri,row.line,row.point?.column ?? 0,row.point ? row.match.length : 0);
   }

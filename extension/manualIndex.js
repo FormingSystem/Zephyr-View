@@ -77,9 +77,9 @@ function headerGroups() {
 
 // Keep Doxygen tag locations in the original header coordinates. The
 // normalized preview strips indentation, leading stars and blank lines.
-function documentedTags(raw,line,column) {
+function documentedTags(raw,line,column,owner) {
   const errors=new Map();
-  let block,active,isr,dependencies;
+  let block,active,isr,dependencies,links;
   for (const source of raw.split(/\r?\n/)) {
     const text=source.replace(/^\s*\*?\s*/,'');
     if (block) {
@@ -88,7 +88,19 @@ function documentedTags(raw,line,column) {
       active=undefined;
       block=text.startsWith('```') ? /^```/ : text.startsWith('~~~') ? /^~~~/ :
         text.includes('verbatim') ? /^[@\\]endverbatim\b/ : /^[@\\]endcode\b/;
-    } else if (/^[@\\]/.test(text)) {
+    } else {
+      // Keep a single source anchor per owner and target. Inline code and
+      // escaped commands are examples, not Doxygen cross-references.
+      const commands=source.matchAll(/\x60+[^\x60]*\x60+|(?<![\w@\\])[@\\](?:see|sa|ref)\s+([A-Za-z_]\w*)\b(?!::)/g);
+      for (const token of commands) {
+        const name=token[1];
+        if (!name || name===owner || name.length>120 || links?.has(name)) continue;
+        links??=new Map();
+        const start=token.index+token[0].length-name.length;
+        links.set(name,{name,line,column:column+start,snippet:excerpt(text,start-(source.length-text.length)).replace(/^[@\\]retval\s+\S+\s+/,'')});
+      }
+    }
+    if (!block && /^[@\\]/.test(text)) {
       // Only standalone tags are evidence. An example or a mention in
       // prose says nothing about the documented call context.
       if (!isr && /^[@\\]isr_ok\s*$/.test(text)) {
@@ -117,7 +129,7 @@ function documentedTags(raw,line,column) {
     line++;
     column=0;
   }
-  return {errors:errors.size ? errors : undefined,isr,dependencies:dependencies?.size ? [...dependencies.values()] : undefined};
+  return {links,errors:errors.size ? errors : undefined,isr,dependencies:dependencies?.size ? [...dependencies.values()] : undefined};
 }
 
 // Lexical references in a documented prototype, never inferred aliases.
@@ -159,9 +171,9 @@ function parseHeader(text, emit) {
     if (!name || name === '__attribute__') continue;
     const position = after + tail.search(/\S/);
     let tags;
-    if (match[1].includes('retval') || match[1].includes('isr_ok') || match[1].includes('kconfig_dep')) {
+    if (/[@\\](?:retval|isr_ok|kconfig_dep|see|sa|ref)\b/.test(match[1])) {
       while (offset < match.index) if (text[offset++] === '\n') {line++;lineStart=offset;}
-      tags=documentedTags(match[1],line,match.index+3-lineStart);
+      tags=documentedTags(match[1],line,match.index+3-lineStart,name);
     }
     while (offset < position) if (text[offset++] === '\n') {line++;lineStart=offset;}
     const comment = match[1].replace(/^\s*\* ?/gm, '').replace(/@brief\s+/, '').trim();
@@ -375,6 +387,7 @@ class ManualIndex {
     this.contents = {all:[], api:[], doc:[], guide:[]};
     this.sources = new Map();
     this.symbols = new Set();
+    this.backlinks = new Map();
     this.duplicates = new Map();
     this.bytes = 0;
     this.files = 0;
@@ -412,12 +425,20 @@ class ManualIndex {
 
   // Only multiply declared symbols need a count. Updating a header must
   // preserve the other declarations without walking every indexed API.
-  addSymbol(name) {
+  // Only the edited file changes its counts. Targets may be indexed after
+  // their referrers, so check for a real declaration at query time.
+  addSymbol(name,links) {
+    if (links) for (const key of links.keys()) this.backlinks.set(key,(this.backlinks.get(key) || 0)+1);
     if (this.symbols.has(name)) this.duplicates.set(name,(this.duplicates.get(name) || 1)+1);
     else this.symbols.add(name);
   }
 
-  removeSymbol(name) {
+  removeSymbol({title:name,links}) {
+    if (links) for (const key of links.keys()) {
+      const remaining=this.backlinks.get(key)-1;
+      if (remaining) this.backlinks.set(key,remaining);
+      else this.backlinks.delete(key);
+    }
     const count=this.duplicates.get(name);
     if (!count) this.symbols.delete(name);
     else if (count===2) this.duplicates.delete(name);
@@ -434,14 +455,14 @@ class ManualIndex {
     this.pages.clear();
     this.annotationHits.delete(this.contents);
     this.lastExamples=this.active=undefined;
-    const emit = ({title, line, body, depth, errors, types, isr, dependencies}) => {
+    const emit = ({title, line, body, depth, errors, types, isr, dependencies, links}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
-      if (kind === 'api') this.addSymbol(title);
+      if (kind === 'api') this.addSymbol(title,links);
       const name = normalize(title);
       const chapter = kind === 'doc' && path.basename(file,path.extname(file)).replace(/[_-]/g,' ') === name;
       this.contents.all.push(this.rows.length);
       this.contents[kind].push(this.rows.length);
-      this.rows.push({kind, file, title, line, body, depth, name, chapter, errors, types, isr, dependencies, search:(file+'\n'+body).toLowerCase()});
+      this.rows.push({kind, file, title, line, body, depth, name, chapter, errors, types, isr, dependencies, links, search:(file+'\n'+body).toLowerCase()});
       return this.rows.length-start-1;
     };
     let groups;
@@ -477,8 +498,8 @@ class ManualIndex {
     this.lastExamples=this.active=undefined;
     this.preparing=this.pendingMove=undefined;
     if (source.kind === 'api') {
-      for (let i=0;i<source.count;i++) this.removeSymbol(this.rows[source.start+i].title);
-      for (const row of update.rows) this.addSymbol(row.title);
+      for (let i=0;i<source.count;i++) this.removeSymbol(this.rows[source.start+i]);
+      for (const row of update.rows) this.addSymbol(row.title,row.links);
     }
     this.bytes += update.bytes - source.bytes;
     source.bytes = update.bytes;
@@ -634,11 +655,14 @@ class ManualIndex {
     const byType=kind==='type' && within===undefined;
     const interrupts=kind==='isr' && within===undefined;
     const dependency=kind==='dependency' && within===undefined;
-    const scope = (examples || interrupts || dependency || byType || errors || Object.hasOwn(this.contents,kind)) ? kind : 'all';
+    const references=kind==='backlink' && within===undefined;
+    const target=within===undefined && query.slice(0,120).trim().match(/^([a-zA-Z_]\w*)(?:\(\s*\))?(?=\s|$)/)?.[1];
+    const symbol=target && this.symbols.has(target) && this.backlinks.has(target) ? target : undefined;
+    const scope = (examples || references || interrupts || dependency || byType || errors || Object.hasOwn(this.contents,kind)) ? kind : 'all';
     const pageNumber = Math.max(0,Math.trunc(page) || 0);
     // A cached page can outlive its ranking. Check before computing either
     // the file subset or a fresh global ranking.
-    const key = JSON.stringify([term,scope,pageNumber,within,group]);
+    const key = JSON.stringify([term,scope,pageNumber,within,group,symbol]);
     const cached = this.pages.get(key);
     if (cached) {
       this.pages.delete(key);
@@ -658,7 +682,7 @@ class ManualIndex {
     const option=/^config_\w+$/.test(terms[0]) ? terms[0] : undefined;
     let tags=this.annotationHits.get(hits);
     if (within===undefined && !tags) {
-      tags={isr:[],dependency:[]};
+      tags={isr:[],dependency:[],backlinks:new Map()};
       for (const id of hits.api) {
         const row=this.rows[id];
         if (row.isr) tags.isr.push(id);
@@ -667,7 +691,12 @@ class ManualIndex {
       }
       this.annotationHits.set(hits,tags);
     }
-    const ids = interrupts || dependency ? tags[scope] : byType ? typed : errors ? returned :
+    // The main ranking ignores case, but two distinct C symbols can share
+    // that ranking. Cache their exact references independently across pages.
+    if (symbol && !tags.backlinks.has(symbol))
+      tags.backlinks.set(symbol,hits.api.filter(id=>this.rows[id].links?.has(symbol)));
+    const linked=tags?.backlinks.get(symbol) || [];
+    const ids = references ? linked : interrupts || dependency ? tags[scope] : byType ? typed : errors ? returned :
       examples ? this.exampleHits(hits,terms,translated,exactExample) : hits[scope];
     const start = Math.max(0, Math.min(Math.ceil(ids.length / 20) - 1, pageNumber)) * 20;
     const counts = Object.fromEntries(Object.entries(hits).map(([key,list]) => [key,list.length]));
@@ -675,6 +704,7 @@ class ManualIndex {
     if (byType || typed.length) counts.type=typed.length;
     if (interrupts || tags?.isr.length) counts.isr=tags.isr.length;
     if (dependency || (option && tags?.dependency.length)) counts.dependency=tags.dependency.length;
+    if (references || linked.length) counts.backlink=linked.length;
     if (errors || returned.length) counts.error=returned.length;
     const items = ids.slice(start, start+20).map(hit => {
       if (byType) {
@@ -688,6 +718,11 @@ class ManualIndex {
       }
       const id=hit;
       const {kind,body}=this.rowFor(id);
+      if (references) {
+        const {name,line,column,snippet}=this.rows[id].links.get(symbol);
+        const preview=this.preview(id,name,Math.max(0,body.indexOf(name)));
+        return {...preview,line,linkRef:{name,column},snippet};
+      }
       if (errors) {
         const error=this.rows[id].errors.get(code);
         const preview=this.preview(id,code,0);
@@ -770,6 +805,7 @@ class ManualIndex {
     const source=this.sources.get(file);
     return {id, kind, file, title:title.slice(0,180), line:location, match,
       ...(group && {group}),
+      ...(kind==='api' && this.backlinks.has(title) && {backlinks:this.backlinks.get(title)}),
       ...(types && {signatureTypes:types.map(type=>type.name)}),
       ...(isr && {isr}),
       ...(dependencies && {dependencies}),

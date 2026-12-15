@@ -42,7 +42,7 @@
   setting.hidden=true;
   setting.setAttribute('role','status');
   const examples = el('div','examples');
-  const kinds = {all:t('全部','All'),doc:t('Zephyr 文档','Zephyr docs'),api:'API',guide:t('插件手册','User guide'),example:t('代码示例','Examples'),error:t('错误码','Error codes'),type:t('类型引用','Type uses'),isr:t('中断标注','ISR tag'),dependency:t('依赖接口','Dependent APIs')};
+  const kinds = {all:t('全部','All'),doc:t('Zephyr 文档','Zephyr docs'),api:'API',guide:t('插件手册','User guide'),example:t('代码示例','Examples'),error:t('错误码','Error codes'),type:t('类型引用','Type uses'),isr:t('中断标注','ISR tag'),dependency:t('依赖接口','Dependent APIs'),backlink:t('文档引用','API references')};
   let kind = 'all', page = 0, timer, current, session, openFirst = false;
   const filters = new Map();
   for (const [key,label] of Object.entries(kinds)) {
@@ -53,6 +53,7 @@
       search();
     });
     if (key==='example') tab.title=t('只查文档和手册中的完整代码块','Search complete code blocks in docs and guides');
+    if (key==='backlink') tab.title=t('列出用 @ref、@see 或 @sa 引用此标识符的接口','APIs referencing this identifier via @ref, @see or @sa');
     if (key==='dependency') tab.title=t('仅列出 @kconfig_dep 中明确标注的配置依赖','Only dependencies explicitly listed in @kconfig_dep');
     if (key==='isr') tab.title=t('只看明确标有 @isr_ok 的接口，使用条件见接口文档','APIs tagged @isr_ok. Check each API for conditions.');
     if (key==='type') tab.title=t('在接口签名中查找结构体、枚举、联合体和 _t 名称','Search prototypes for struct, enum, union and _t names');
@@ -120,7 +121,7 @@
 
   function selectTab() {
     for (const [key,tab] of filters) tab.setAttribute('aria-pressed',String(kind===key));
-    for (const key of ['error','type','isr','dependency']) filters.get(key).hidden=kind!==key;
+    for (const key of ['error','type','isr','dependency','backlink']) filters.get(key).hidden=kind!==key;
     matches.classList.toggle('file-list',!!within);
     tabs.hidden=!!within;
     examples.hidden=!!within || !!input.value;
@@ -130,6 +131,7 @@
     fileName.title=group ? within+' · '+group : within || '';
     if (!current) fileCount.textContent='';
     input.placeholder=group ? t('在同组接口中查找','Find in this API group') : within ? t('在此文件中查找','Find in this file')
+      : kind==='backlink' ? t('区分大小写的 API 名，可加关键词','Exact API name and optional keywords')
       : kind==='dependency' ? t('配置名或接口关键词，如 CONFIG_RTC_ALARM','Option or API, e.g. CONFIG_RTC_ALARM')
       : kind==='isr' ? t('筛选带 @isr_ok 标注的接口，如 k_sem','Filter APIs tagged @isr_ok, e.g. k_sem')
       : kind==='type' ? t('类型名，可加关键词，如 k_mutex wait','Type and optional keywords, e.g. k_mutex wait')
@@ -311,13 +313,14 @@
   });
 
   function highlight(node,text,match) {
-    const term = (match || input.value.trim().replace(/\(\s*\)$/,'')).toLowerCase();
+    const symbol=match || input.value.trim().replace(/\(\s*\)$/,'');
+    const term=kind==='backlink' ? symbol : symbol.toLowerCase();
     if (!term) {node.append(text);return;}
-    const lower = text.toLowerCase();
+    const lower=kind==='backlink' ? text : text.toLowerCase();
     let begin = 0;
     for (let count=0;count<64;count++) {
       let index = lower.indexOf(term,begin);
-      if (kind==='type') {
+      if (kind==='type' || kind==='backlink') {
         while (index>=0 && (/\w/.test(lower[index-1] || '') || /\w/.test(lower[index+term.length] || '')))
           index=lower.indexOf(term,index+term.length);
       }
@@ -703,7 +706,8 @@
     jump.setAttribute('aria-label',jump.textContent+' · '+item.file+' · L'+item.line);
     tools.append(el('strong','preview-title',item.title),jump);
     if (item.point?.total>1 && !current.loading) tools.append(matchTools(item));
-    const address=item.file+' · L'+item.line+(item.typeRef ? ':'+(item.typeRef.column+1) : item.point ? ':'+(item.point.column+1) : '');
+    const point=item.linkRef || item.typeRef || item.point;
+    const address=item.file+' · L'+item.line+(point ? ':'+(point.column+1) : '');
     const source=el('div','source');
     source.append(el('small','address',address));
     if (item.group && !group && !current.loading) {
@@ -725,6 +729,12 @@
       find.className='find-examples';
       find.title=t('查看完整代码示例','Browse complete examples')+' · '+item.title;
       source.append(find);
+      if (item.backlinks) {
+        const related=button(t('引用此 API','Referenced by')+' · '+item.backlinks,()=>lookup(item,'backlink',item.title));
+        related.className='find-backlinks';
+        related.title=filters.get('backlink').title+' · '+item.title;
+        source.append(related);
+      }
     }
     box.append(tools,source);
     if (item.isr && !current.loading) {
@@ -748,6 +758,11 @@
         links.append(find);
       }
       box.append(links);
+    }
+    if (item.linkRef) {
+      const note=el('div','return-reason');
+      highlight(note,item.snippet,item.linkRef.name);
+      box.append(note);
     }
     if (item.error) {
       const note=el('div','return-reason');
@@ -874,7 +889,7 @@
     }
     progress.hidden = !data.loading;
     const total = data.counts[kind];
-    for (const key of ['error','type','isr','dependency']) filters.get(key).hidden=kind!==key && !data.counts[key];
+    for (const key of ['error','type','isr','dependency','backlink']) filters.get(key).hidden=kind!==key && !data.counts[key];
     if (group) fileName.textContent=data.groupTitle || group;
     if (within) fileCount.textContent=input.value ? t(total+' 项匹配',total+' matches') : t(total+' 项',total+' entries');
     for (const [key,tab] of filters) {
@@ -887,6 +902,8 @@
       ? t('组内没有匹配的接口。可清空搜索框或返回原来的结果。','No matching APIs in this group. Clear the search or go back.')
       : within
       ? t('本文件内没有匹配项。清空搜索框查看目录，或返回原来的结果。','No matches in this file. Clear the search to browse it, or go back to the results.')
+      : kind==='backlink'
+      ? t('没有找到明确引用。请检查 API 的大小写，或切换到「全部」查找正文。','No explicit references. Check the case of the API name or choose All to search the text.')
       : kind==='dependency'
       ? t('未找到匹配的 @kconfig_dep 标注。切换到「全部」查找正文。','No matching @kconfig_dep annotations. Choose All to search the text.')
       : kind==='isr'

@@ -254,6 +254,40 @@ test('return-code lookup keeps exact documented labels, reasons and raw header p
   assert.equal(index.search({...scope,query:'EIO'}).items[0].line,2);
 });
 
+test('documented API backlinks distinguish case, retain original anchors and retire edited pages',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-refs-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
+  const index=new ManualIndex();
+  const line='\t * 示例 🎯 @ref send() and @see send.';
+  index.add('api','calls.h',[
+    '/** See send(), @ref send_one, \x60@ref send\x60. */ int prose(void);',
+    '/** @code',' * @see send',' * @endcode */ void example(void);',
+    '/** Link',line,' */ int caller(void);',
+    '/** \\sa SEND */ int upper(void);',
+    '/** @see group_label */ int group(void);'
+  ].join('\r\n'));
+  const input={kind:'backlink',query:'send'};
+  assert.equal(index.search(input).counts.backlink,0,'no declaration yet');
+  index.add('api','decl.h','/** @ref send */ int send(void);\n/** Upper */ int SEND(void);');
+  assert.equal(index.search({query:'send'}).counts.backlink,1);
+  assert.equal(index.search({query:'send'}).items.find(row=>row.title==='send').backlinks,1);
+  const item=index.search(input).items[0];
+  assert.deepEqual([item.title,item.line,item.linkRef],['caller',6,{name:'send',column:line.indexOf('send')}]);
+  assert.equal(index.search({...input,query:'SEND'}).items[0].title,'upper');
+  assert.equal(index.search({...input,query:'group_label'}).counts.backlink,0);
+  index.add('api','more.h',Array.from({length:22},(_,i)=>'/** @see send */ int extra'+i+'(void);').join('\n'));
+  assert.equal(index.search({...input,query:'send extra'}).counts.backlink,22);
+  assert.equal(index.search({...input,page:1}).items.length,3);
+  await fs.writeFile(path.join(root,'calls.h'),'/** @ref SEND */ void replacement(void);');
+  assert.ok(await index.updateFile(root,'calls.h'));
+  assert.equal(index.search({...input,page:1}).items.length,2);
+  assert.equal(index.search(input).items[0].linkRef.column,9);
+  await fs.writeFile(path.join(root,'decl.h'),'/** Removed */ void SEND(void);');
+  assert.ok(await index.updateFile(root,'decl.h'));
+  assert.equal(index.search(input).counts.backlink,0);
+  assert.equal(index.search({...input,query:'SEND'}).items[0].title,'replacement');
+});
+
 test('API dependencies require exact documented options and survive header edits and paging',async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-deps-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
@@ -695,7 +729,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
   await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n\n.. code-block:: c\n\n    lock(a);\n');
   await write('doc/releases/old.rst','k_mutex_lock');
-  await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(struct k_mutex *lock);\n/** @retval -EPERM Wrong owner. */ int unlock(void);\n/** @} */\n/** @isr_ok\n * @kconfig_dep{CONFIG_FAST,CONFIG_OTHER}\n */ int other(void);');
+  await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(struct k_mutex *lock);\n/** @retval -EPERM Wrong owner. */ int unlock(void);\n/** @} */\n/** @isr_ok\n * @kconfig_dep{CONFIG_FAST,CONFIG_OTHER}\n * @see k_mutex_lock()\n */ int other(void);');
   const opened=[], queue=[], listeners={}, copied=[];
   const event=key=>cb=>{listeners[key]=cb;return {dispose(){delete listeners[key];}};};
   const panel={
@@ -771,6 +805,13 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await listeners.receive({type:'open',id:annotated.items[0].id,session:annotated.session,
     sequence:annotated.sequence,annotation:'isr',line:999,column:222});
   const marker=opened.pop().options.selection;
+  await listeners.receive({type:'search',kind:'backlink',query:'k_mutex_lock',page:0});
+  const linked=await results();
+  assert.equal(linked.items[0].title,'other');
+  await listeners.receive({type:'open',id:linked.items[0].id,session:linked.session,
+    sequence:linked.sequence,line:999,column:999});
+  const link=opened.pop().options.selection;
+  assert.deepEqual([link.start.line,link.start.character,link.end.character],[6,8,20]);
   assert.deepEqual([marker.start.line,marker.start.character,marker.end.character],[4,4,11]);
   await listeners.receive({type:'search',kind:'dependency',query:'CONFIG_OTHER',page:0});
   const dependency=await results();
@@ -1098,6 +1139,14 @@ function exercise() {
       'return codes keep links');
     check(document.querySelector('.section-warning') && !document.querySelector('bad_tag'),'warning is text only');
     check(document.documentElement.scrollWidth<=innerWidth,'API tables fit the split');
+    showApi({...formatted,backlinks:2},10);
+    document.querySelector('.find-backlinks').click();
+    check(messages.at(-1).kind==='backlink' && input.value==='k_mutex_lock','find APIs referencing this declaration');
+    send({...data,kind:'backlink',counts:{...data.counts,backlink:1},items:[{...formatted,
+      title:'unlock',snippet:'@see k_mutex_lock',match:'k_mutex_lock',linkRef:{name:'k_mutex_lock',column:8}}]});
+    check(document.querySelector('.return-reason mark')?.textContent==='k_mutex_lock','highlight the referenced identifier');
+    document.querySelector('.bar button').click();
+    check(messages.at(-1).kind==='all','return from the backlink list');
     const configured={...formatted,dependencies:[{name:'CONFIG_CUSTOM_LONG_OPTION_FOR_THIN_PANELS',line:83,column:5}],
       preview:formatted.preview+'\n@kconfig_dep{CONFIG_CUSTOM_LONG_OPTION_FOR_THIN_PANELS}'};
     showApi(configured,10);
