@@ -2066,6 +2066,53 @@ test('filter a large direct fork by exact column and align either side without s
     }});
 });
 
+test('distinguish and search same-line concurrent calls by arguments and decision',browser_required,async t=>{
+  const model=view([file('src/dispatch.cpp',[
+    'K_SEM_DEFINE(ready,0,1);',
+    'void publish(int channel) { k_sem_give(&ready); }',
+    'void dispatch(void) {',
+    ...Array.from({length:48},(_,i)=>'  if (online_'+i+') publish(TX_'+i+'); else publish(RX_'+i+');'),
+    '}',
+    'K_THREAD_DEFINE(display,1024,dispatch,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,dispatch,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const history=ZephyrProjectDiagram.history(window),cn=innerWidth<700;
+      const calls=model.functions.find(fn=>fn.name==='dispatch').calls;
+      calls[0].args+=', '+('long_argument'.repeat(48));
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>cn?zh:en,send:(op,row)=>sent.push(row),history});
+      document.body.append(panel.root);panel.update(model);
+      if (cn) panel.root.style.width='260px';
+      const q=s=>panel.root.querySelector(s);
+      q('.concurrency-site').click();q('.concurrency-compare-entries').click();
+      const side=i=>panel.root.querySelectorAll('.concurrency-compare-side')[i];
+      const step=(name,i=0)=>side(i).querySelector('.concurrency-route-'+name);
+      const search=(i,value)=>{
+        const input=side(i).querySelector('.concurrency-route input');
+        input.value=value;input.dispatchEvent(new Event('input'));
+        return [...side(i).querySelectorAll('.concurrency-route-choice')];
+      };
+      const before=sent.length;
+      check(step('choice').title.includes(calls[0].args) && step('choice').clientHeight<110 &&
+        panel.root.scrollWidth<=panel.root.clientWidth+1,'long arguments remain inspectable without stretching the list');
+      check(!search(0,'RX_47 online_47 L50').length,'exact line still applies');
+      const result=search(0,'rx_47 online_47 L51');
+      check(result.length===1 && result[0].textContent.includes('publish(RX_47)') &&
+        result[0].textContent.includes((cn?'假':'False')+' · if (online_47)'),'arguments and branch are visible');
+      const peer=search(1,'TX_47 '+(cn?'真':'True'));
+      check(peer.length===1 && sent.length===before,'both filters remain independent without navigating');
+      result[0].click();
+      check(sent.at(-1).id===calls.at(-1).id && step('call').title.includes('RX_47') &&
+        step('prev').title.includes('TX_47'),'preview previous argument before switching');
+      step('prev').click();
+      check(sent.at(-1).id===calls.at(-2).id && step('call').textContent.includes('publish(TX_47)') &&
+        step('call').textContent.includes(cn?'真':'True') && step('choice',1)===peer[0] &&
+        panel.root.scrollWidth<=panel.root.clientWidth+1,'change call column and keep the peer in view');
+    }});
+});
+
 test('step through adjacent call columns in place, preserving the peer and unresolved choices',browser_required,async t=>{
   const model=view([file('src/notify.c',[
     'K_SEM_DEFINE(ready,0,1);',

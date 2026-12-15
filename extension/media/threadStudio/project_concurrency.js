@@ -505,6 +505,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
   }
 
+  function call_label(name,site) {
+    return site.args?name+'('+site.args+')':name;
+  }
+
   class call_choices {
     constructor(path,fn,sites,choose,edit) {
       const {t}=path.finder.panel;
@@ -513,16 +517,17 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.peer=el('div','concurrency-route-peer');
       this.header=el('div','concurrency-route-line',el('strong','',t('选择调用点','Choose call site')),this.peer);
       if (edit) {
-        const label=t('原调用点','Previous call')+' · '+this.named(edit.site).name+' · '+position(edit.site);
+        const name=this.named(edit.site).name;
+        const label=t('原调用点','Previous call')+' · '+name+' · '+position(edit.site);
         const previous=el('small','concurrency-note',label);
-        previous.title=edit.site.path+' · '+position(edit.site);
+        previous.title=call_label(name,edit.site)+'\n'+edit.site.path+' · '+position(edit.site);
         this.header.append(previous,button(t('取消改选','Cancel change'),edit.cancel,'concurrency-route-cancel'));
       }
       path.root.append(this.header,this.list);
       if (sites.length>result_page) {
         this.search=el('input','concurrency-entry-search');
         this.search.type='search';
-        this.search.placeholder=t('函数、文件或 L12:3','Function, file or L12:3');
+        this.search.placeholder=t('函数、实参、条件、文件或 L12:3','Function, argument, condition, file or L12:3');
         this.search.setAttribute('aria-label',t('筛选调用点','Filter call sites')+' · '+fn.name);
         this.search.oninput=()=>this.filter();
         this.search.onkeydown=event=>{
@@ -556,7 +561,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (!accepts(site)) return false;
         if (!viaText.has(site)) {
           const child=this.named(site);
-          viaText.set(site,[child.name,child.path,this.fn.name,site.path,position(site)].join(' ').toLowerCase());
+          viaText.set(site,[call_label(child.name,site),child.path,this.fn.name,site.path,position(site),
+            D.guard_text(site,this.path.finder.panel.t)].join(' ').toLowerCase());
         }
         const text=viaText.get(site);
         return terms.every(term=>text.includes(term));
@@ -640,13 +646,23 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     step(name,row,title,style,select) {
-      const node=button(el('code','',name),()=>{
+      const call=style==='choice' || style==='call' || style==='align';
+      const label=call?call_label(name,row):name;
+      const node=button(el('code','',label),()=>{
         if (this.finder.panel.finder!==this.finder || !this.root.contains(node) || !this.root.isConnected || this.root.closest('[hidden]')) return;
         if (select) select(node);
         else this.finder.origin.reveal(row,node);
       },'concurrency-route-'+style);
       node.append(el('small','',position(row)));
       node.title=title+' · '+row.path+' · '+position(row);
+      if (call) {
+        // Keep the nearest decision on the path. The full nesting stays in the tooltip and search index.
+        const {t}=this.finder.panel,guard=row.guards?.at(-1);
+        if (guard) node.append(el('small','concurrency-route-guard',D.branch_label(guard.branch,t)+' · '+guard.label));
+        if (row.args) node.title+='\n'+label;
+        const details=D.guard_text(row,t);
+        if (details) node.title+='\n'+details;
+      }
       node.setAttribute('aria-label',node.title);
       return node;
     }
@@ -736,7 +752,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       group.setAttribute('aria-label',t('调用点','Call sites')+' · '+fn.name);
       group.setAttribute('aria-keyshortcuts','ArrowLeft ArrowRight Home End');
       const describe=(node,label,site)=>{
-        node.title=site?label+' · '+fn.name+' → '+panel.data.functions.get(site.targets[0]).name+' · '+position(site):label;
+        node.title=site?label+' · '+fn.name+' → '+call_label(panel.data.functions.get(site.targets[0]).name,site)+' · '+position(site):label;
         node.setAttribute('aria-label',node.title);
         node.disabled=!site;
       };
