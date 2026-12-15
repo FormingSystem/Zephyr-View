@@ -83,6 +83,37 @@ const fileLimit = 1024*1024;
 const byteLimit = 48*1024*1024;
 const rowLimit = 50000;
 
+// A small trigram index for substring searches. Each bit represents a row.
+// Collisions only add candidates. The original matcher still verifies every
+// candidate and ranks them in file order, including partial identifiers.
+// 2048 slots take at most 12.3 MiB for the 50,000-row limit.
+const slots=2048;
+function slot(text,i) {
+  return ((text.charCodeAt(i-2)*137+text.charCodeAt(i-1))*137+text.charCodeAt(i)) & (slots-1);
+}
+
+function indexRow(bits,row,id) {
+  const block=(id>>>5)*slots, bit=1<<(id&31);
+  for (const text of [row.name,row.search]) {
+    for (let i=2;i<text.length;i++) bits[block+slot(text,i)]|=bit;
+  }
+}
+
+function candidateMask(bits,words,guides) {
+  let mask;
+  for (const term of words) {
+    for (let i=2;i<term.length;i++) {
+      if (!mask) mask=new Uint32Array(bits.length/slots).fill(0xffffffff);
+      const key=slot(term,i);
+      for (let j=0;j<mask.length;j++) mask[j]&=bits[j*slots+key];
+    }
+  }
+  // Translated keywords search the checkout, but the extension guide uses
+  // the original translation. Keep those rows even for short Chinese terms.
+  if (mask && guides) for (const id of guides) mask[id>>>5]|=1<<(id&31);
+  return mask;
+}
+
 class ManualIndex {
   constructor() {
     this.rows = [];
@@ -96,7 +127,29 @@ class ManualIndex {
     this.partial = false;
   }
 
+  // Build after the first page, in short slices. Until the final slice the
+  // ordinary search remains available. A save cancels any obsolete build.
+  async prepare() {
+    if (this.rows.length<1024 || this.filter || this.preparing) return;
+    const token=this.preparing=Symbol();
+    await new Promise(resolve=>setImmediate(resolve));
+    if (token!==this.preparing) return;
+    const bits=new Uint32Array(Math.ceil(this.rows.length/32)*slots);
+    let deadline=Date.now()+4;
+    for (let id=0;id<this.rows.length;id++) {
+      indexRow(bits,this.rows[id],id);
+      if (Date.now()>=deadline) {
+        await new Promise(resolve=>setImmediate(resolve));
+        if (token!==this.preparing) return;
+        deadline=Date.now()+4;
+      }
+    }
+    this.filter=bits;
+    this.preparing=undefined;
+  }
+
   add(kind, file, text) {
+    this.filter=this.preparing=undefined;
     const start = this.rows.length;
     const bytes = kind === 'guide' ? 0 : Buffer.byteLength(text);
     this.files++;
@@ -133,6 +186,7 @@ class ManualIndex {
     if (update.partial || this.rows.length-source.count+update.rows.length > rowLimit) return false;
     this.cache.clear();
     this.pages.clear();
+    this.preparing=undefined;
     if (source.kind === 'api') {
       // A symbol may occur in more than one conditional declaration.
       this.symbols.clear();
@@ -144,9 +198,17 @@ class ManualIndex {
     this.bytes += update.bytes - source.bytes;
     source.bytes = update.bytes;
     if (source.count === update.rows.length) {
-      update.rows.forEach((row,i)=>{this.rows[source.start+i]=row;});
+      update.rows.forEach((row,i)=>{
+        const id=source.start+i;
+        this.rows[id]=row;
+        if (!this.filter) return;
+        const block=(id>>>5)*slots, clear=~(1<<(id&31));
+        for (let key=0;key<slots;key++) this.filter[block+key]&=clear;
+        indexRow(this.filter,row,id);
+      });
       return true;
     }
+    this.filter=undefined;
     const tail = this.rows.slice(source.start + source.count);
     this.rows = this.rows.slice(0,source.start).concat(update.rows,tail);
     source.count = update.rows.length;
@@ -184,8 +246,11 @@ class ManualIndex {
       if (entry.ids.length < candidates.length && query.startsWith(prefix) &&
           entry.translated.every((word,i)=>translated[i]?.startsWith(word))) candidates = entry.ids;
     }
+    const mask=this.filter && candidates===this.contents.all
+      ? candidateMask(this.filter,translated,original!==english && this.contents.guide) : undefined;
     const ids = [];
     for (const id of candidates) {
+      if (mask && !(mask[id>>>5] & (1<<(id&31)))) continue;
       const row = this.rows[id];
       const words = row.kind === 'guide' ? terms : translated;
       if (!words.every(word => row.search.includes(word) || row.name.includes(word))) continue;
@@ -347,6 +412,7 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
     }
     updating = false;
     reply();
+    index.prepare().catch(()=>{index.preparing=undefined;});
   }
   const failed = error => parentPort.postMessage({error:error.message});
   parentPort.on('message', ({changed,...next}) => {

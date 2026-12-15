@@ -149,6 +149,52 @@ test('extending a query keeps source order and honors aliases without revisiting
   assert.equal(index.search({query:'k_mutex_l'}).counts.doc,3);
 });
 
+test('trigram filtering preserves ranked substrings, aliases, file order and saves while yielding to readers',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'zv-trigrams-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
+  const index=new ManualIndex();
+  index.add('guide','guide.md','# 工作队列\n互斥锁\n串口\n消息队列\n');
+  await index.prepare();
+  assert.equal(index.filter,undefined,'a small guide does not allocate a filter');
+  const section=id=>'# Section '+id+'\n'+(id%13===0?'UART workqueue mutex message queue ':'')+
+    (id%29===0?'CONFIG_LOG_LEVEL ':'')+'k_task_'+id+'\n';
+  index.add('doc','scheduler.md',Array.from({length:1050},(_,id)=>section(id)).join(''));
+  const pending=index.prepare();
+  assert.equal(index.filter,undefined);
+  assert.ok(index.rank('mutex').all.length>1,'search usable while building');
+  index.add('api','queue.h','/** Queue\n */ void k_queue_append(void);');
+  await pending;
+  assert.equal(index.filter,undefined,'adding rows invalidates the pending build');
+  const terms=['串口','互斥锁','工作队列','消息队列','uart','task_1023','k_task_30','k_task_31','k_task_32',
+    '_102','level','config_log','config_log_level','k_task_2 uart','que','queue.h','scheduler.md',
+    'e','is','section','absent','k_queue_append','task_1','task_10','task_106','task_1061'];
+  const expected=terms.map(term=>index.rank(term));
+  index.cache.clear();
+  await index.prepare();
+  const bits=index.filter;
+  assert.equal(bits.byteLength,Math.ceil(index.rows.length/32)*2048*4);
+  const original=index.rows[100];
+  let reads=0;
+  Object.defineProperty(index.rows,100,{configurable:true,get(){reads++;return original;}});
+  assert.equal(index.rank('zzzzzzzzzz').all.length,0);
+  assert.equal(reads,0,'unrelated row skipped');
+  Object.defineProperty(index.rows,100,{writable:true,value:original});
+  assert.deepEqual(terms.map(term=>index.rank(term)),expected);
+  const header=path.join(root,'queue.h');
+  await fs.writeFile(header,'/** Queue */ void k_unique_new(void);');
+  assert.equal(await index.updateFile(root,'queue.h'),true);
+  assert.equal(index.filter,bits,'replace just the changed row');
+  assert.equal(index.rank('k_queue_append').all.length,0);
+  assert.equal(index.rank('k_unique_new').all.length,1);
+  await fs.writeFile(path.join(root,'scheduler.md'),Array.from({length:1027},(_,id)=>section(id)).join(''));
+  assert.equal(await index.updateFile(root,'scheduler.md'),true);
+  assert.equal(index.filter,undefined,'shifted row IDs invalidate the bitset');
+  await index.prepare();
+  assert.notEqual(index.filter,bits);
+  assert.equal(index.rank('k_unique_new').all[0],1028);
+  assert.equal(index.rank('task_1031').all.length,0);
+});
+
 test('a saved chapter reuses untouched rows, including when sections move and IDs shift',async t=>{
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'zv-manual-save-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
