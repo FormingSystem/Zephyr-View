@@ -203,12 +203,19 @@ globalThis.ZephyrStudioToolbar = (() => {
       const {t}=inspector;
       this.name=el('code');
       this.source=el('small','studio-history-source');
-      this.summary=el('small');
+      this.all=button('',()=>this.show(false));
+      this.changes=button('',()=>this.show(true));
+      this.changes.title=t('对照数值变化前后的停点，点任一侧定位源码',
+        'Compare stops before and after each value change. Select either side to reveal source.');
+      const modes=el('div','studio-value-groups',this.all,this.changes);
+      modes.setAttribute('role','group');
+      modes.setAttribute('aria-label',t('监视历史','Watch history'));
       this.back=button(t('‹ 返回检查','‹ Back to inspector'),()=>this.close(true));
       this.back.title=this.back.textContent+' · Esc';
       this.list=el('div','studio-stop-list');
-      const title=el('div','studio-inspector-header',this.back,this.name,this.source,this.summary);
-      this.root=el('section','studio-watch-history',title,this.list);
+      this.title=el('div','studio-inspector-header',this.back,this.name,this.source,modes);
+      this.root=el('section','studio-watch-history',this.title,this.list);
+      this.list.addEventListener('keydown',event=>this.navigate(event));
       this.root.hidden=true;
       this.root.addEventListener('keydown',event=>{
         if (event.key!=='Escape' || event.isComposing) return;
@@ -248,6 +255,23 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.render();
       this.back.focus({preventScroll:true});
     }
+    navigate(event) {
+      if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.isComposing) return;
+      const sites=[...this.list.querySelectorAll('button')];
+      const index=sites.indexOf(event.target);
+      if (index<0) return;
+      const width=this.comparing ? 2 : 1, column=index%width;
+      const next={ArrowUp:index-width,ArrowDown:index+width,Home:column,End:sites.length-width+column};
+      if (this.comparing) {
+        next.ArrowLeft=index-column;
+        next.ArrowRight=index-column+1;
+      }
+      const target=sites[next[event.key]];
+      if (!target) return;
+      event.preventDefault();
+      target.focus({preventScroll:true});
+      revealRow(this.inspector.panel,this.title,target);
+    }
     render() {
       const {pin,inspector}=this;
       if (!pin) return;
@@ -259,32 +283,67 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (pin.history.hidden) return this.close(false);
       if (!this.root.hidden && this.latest===pin.samples[0]) return;
       this.latest=pin.samples[0];
+      this.selected=undefined;
       this.root.hidden=false;
       const {t}=inspector;
       this.name.textContent=this.name.title=pin.expression;
       this.source.title=inspector.sourcePath;
       this.source.textContent=inspector.sourcePath.split(/[\\/]/).pop();
-      this.summary.textContent=t('最近 ','Last ')+pin.samples.length+t(' 个停点 · 点选定位源码',' stops · Select to reveal source');
+      // The host compared complete values. Identical clipped prefixes can
+      // still represent a change, but an evicted predecessor cannot be shown.
+      let count=0;
+      for (let i=0;i<pin.samples.length-1;i++) if (pin.samples[i].changed) count++;
+      this.all.textContent=t('全部 ','All ')+pin.samples.length;
+      this.changes.textContent=t('仅看变化 ','Changes only ')+count;
+      this.changes.disabled=!count;
+      this.show(this.comparing && count>0);
+    }
+    show(comparing=false) {
+      if (!this.pin || this.root.hidden) return;
+      this.comparing=comparing;
+      this.all.setAttribute('aria-pressed',String(!comparing));
+      this.changes.setAttribute('aria-pressed',String(comparing));
+      const {samples}=this.pin;
       this.list.replaceChildren();
-      for (const [index,sample] of pin.samples.entries()) {
-        const site=button(el('small','',index?'−'+index:t('当前','Now')),()=>{
-          if (!site.isConnected || this.pin!==pin || inspector.inputs.disabled) return;
-          this.list.querySelector('[aria-current]')?.removeAttribute('aria-current');
-          site.setAttribute('aria-current','true');
-          const {frameId,viewId}=inspector.model;
-          inspector.send('watchSource',{frameId,viewId,expression:pin.expression,stop:sample.stop},inspector.thread);
-        });
-        site.append(el('span','','L'+sample.line),el('code','',sample.value));
-        site.title=t('仅定位源码，保持当前暂停位置','Reveal source without moving execution')+' · L'+sample.line;
-        if (sample.changed && index+1<pin.samples.length) site.classList.add('studio-value-change');
-        this.list.append(site);
+      for (const [index,sample] of samples.entries()) {
+        const changed=sample.changed && index+1<samples.length;
+        if (!comparing) this.list.append(this.site(index,changed));
+        else if (changed) {
+          const arrow=el('b','','→');
+          arrow.setAttribute('aria-hidden','true');
+          const before=this.site(index+1,false),after=this.site(index,true);
+          if (sample.value===samples[index+1].value) {
+            after.querySelector('code').append(el('small','',this.inspector.t('（变化在省略部分）',' (change in omitted text)')));
+          }
+          this.list.append(el('div','studio-stop-pair',before,arrow,after));
+        }
       }
-      inspector.panel.scrollTop=0;
+      const current=this.list.querySelector('[aria-current]');
+      if (current) revealRow(this.inspector.panel,this.title,current);
+      else this.inspector.panel.scrollTop=0;
+    }
+    site(index,changed) {
+      const {pin,inspector}=this,{t}=inspector;
+      const sample=pin.samples[index];
+      const site=button(el('small','',index?'−'+index:t('当前','Now')),()=>{
+        if (!site.isConnected || this.pin!==pin || inspector.inputs.disabled) return;
+        this.list.querySelector('[aria-current]')?.removeAttribute('aria-current');
+        this.selected=sample.stop;
+        site.setAttribute('aria-current','true');
+        const {frameId,viewId}=inspector.model;
+        inspector.send('watchSource',{frameId,viewId,expression:pin.expression,stop:sample.stop},inspector.thread);
+      });
+      site.append(el('span','','L'+sample.line),el('code','',sample.value));
+      site.title=t('仅定位源码，保持当前暂停位置','Reveal source without moving execution')+' · L'+sample.line;
+      if (changed) site.classList.add('studio-value-change');
+      if (this.selected===sample.stop && !this.list.querySelector('[aria-current]')) site.setAttribute('aria-current','true');
+      return site;
     }
     close(restore) {
       if (!this.pin) return;
       const {history}=this.pin;
-      this.pin=this.latest=undefined;
+      this.pin=this.latest=this.selected=undefined;
+      this.comparing=false;
       this.root.hidden=true;
       this.name.textContent=this.name.title='';
       this.source.textContent=this.source.title='';

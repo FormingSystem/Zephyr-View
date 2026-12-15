@@ -876,6 +876,60 @@ test('pin history distinguishes loop stops, caps samples and clears on a failed 
       }});
   });
 
+test('pin history compares consecutive stops, skips plateaus and reveals either line without another read',
+  browser_required,async t=>{
+    const h=await pausedCounter(t),ready=h.state(),frames=h.frames;
+    // Consecutive iterations stop on the same source line.
+    h.frames=()=>{const rows=frames();rows[0].line=Math.min(h.line,22);return rows;};
+    const prefix='a'.repeat(300),steps=[];
+    for (const result of ['4','6','6','8','9',prefix+'a',prefix+'b',...Array(11).fill('stable')]) {
+      h.results.evaluate=()=>({result});
+      await h.step();steps.push(h.state());
+    }
+    await h.step({threadId:9});
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial:h.initial,ready,steps,other:h.state()},
+      exercise:({initial,ready,steps,other})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        bar.update(ready);
+        const {panel,history}=bar.inspector;
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(0,270));};
+        const pairs=()=>[...history.list.querySelectorAll('.studio-stop-pair')];
+        const sites=()=>[...history.list.querySelectorAll('button')];
+        const key=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+        panel.style.width='min(100%,320px)';
+        panel.querySelector('.studio-pin-watch').click();
+        bar.update(steps[0]);panel.querySelector('.studio-history-button').click();
+        expect(history.changes.disabled && sites().length===2,'unchanged stops stay readable');
+        for (const state of steps.slice(1,5)) bar.update(state);
+        expect(history.changes.textContent==='Changes only 3','count transitions, not distinct values or lines');
+        history.changes.click();
+        expect(pairs().length===3 && sites().map(s=>s.querySelector('code').textContent).join()==='8,9,6,8,4,6',
+          'show the actual predecessors in newest first order');
+        const [before,after,older]=sites();
+        before.focus();key('ArrowRight');expect(document.activeElement===after,'after');
+        key('ArrowLeft');key('ArrowDown');expect(document.activeElement===older,'before in an older pair');
+        key('End');expect(document.activeElement===sites()[4],'earliest before');
+        key('Home');expect(document.activeElement===before && actions.length===1,'focus alone makes no requests');
+        before.click();after.click();older.click();
+        expect(actions.slice(1).every(a=>a.op==='watchSource' && a.token===steps[4].token) &&
+          actions.slice(1).map(a=>a.id.stop).join()===[steps[3],steps[4],steps[2]].map(s=>s.token).join(),
+          'the last unchanged stop before a change is a distinct target');
+        history.all.click();
+        expect(sites().length===6 && sites()[2].hasAttribute('aria-current'),'keep selected stop on return to list');
+        history.changes.click();
+        bar.update(steps[5]);bar.update(steps[6]);
+        expect(pairs()[0].textContent.includes('change in omitted text') && panel.scrollWidth<=panel.clientWidth,
+          'use full-value evidence even when displayed prefixes match');
+        for (const state of steps.slice(7)) bar.update(state);
+        expect(pairs().length===1 && history.changes.textContent==='Changes only 1','exclude evicted changes');
+        bar.update(other);before.click();after.click();
+        expect(history.root.hidden && !sites().length && actions.length===4,'no stale jumps on another thread');
+      }});
+  });
+
 test('quick watch accepts named fields and registers but never guesses shadowed or missing expressions',async t=>{
   const h=inspecting(t);
   h.results.variables=()=>({variables:[
