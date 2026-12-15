@@ -113,6 +113,34 @@ function incompatible_sdk(host_tools,version_script,installed) {
     (maximum!==undefined && (exclusive==='<'?upper>=0:upper>0));
 }
 
+// Workspace variants describe checkout capabilities. Only the board-specific
+// compiler picker should claim that a matching compiler is actually installed.
+async function toolchain_variants(base,root=base) {
+  if (!root) return ['cross-compile','zephyr'];
+  return probeCompilerPath('variants',JSON.stringify([base,root]),async()=>{
+    const location=path.join(root,'cmake','toolchain');
+    const [dirs,host]=await Promise.all([
+      entries(location),base ? text(path.join(base,'cmake','modules','FindHostTools.cmake')) : ''
+    ]);
+    const choices=new Set(root===base?['cross-compile','zephyr']:[]);
+    const families=host.replace(/#[^\n]*/g,'').includes('TOOLCHAIN_VARIANT_COMPILER');
+    const pending=dirs.filter(d=>d.isDirectory() && /^[\w][\w.+-]*$/.test(d.name)).values();
+    async function worker() {
+      for(const {name} of pending) {
+        const integration=await text(path.join(location,name,'generic.cmake'));
+        if(!integration)continue;
+        choices.add(name);
+        if(!families)continue;
+        const rules=integration.replace(/#[^\n]*/g,'');
+        const comparisons=/\b(?:if|elseif)\s*\(\s*(?:TOOLCHAIN_VARIANT_COMPILER|"?\$\{TOOLCHAIN_VARIANT_COMPILER\}"?)\s+STREQUAL\s+(?:"([\w.+-]+)"|([\w.+-]+))(?=[\s)])/gi;
+        for(const [,quoted,bare] of rules.matchAll(comparisons))choices.add(name+'/'+(quoted || bare));
+      }
+    }
+    await Promise.all(Array.from({length:Math.min(dirs.length,4)},worker));
+    return [...choices].sort();
+  });
+}
+
 // A checkout determines which SDK versions and compiler families it can use.
 // Resolve these gates before touching optional toolchains on a slow mount.
 async function sdk_metadata(sdk, base) {
@@ -276,4 +304,4 @@ async function select_sdk(hint,preferred) {
   return match;
 }
 
-module.exports = {board_facts,platform_architecture,sdk_directory,sdk_catalog,sdk_triplet,incompatible_sdk,cross_catalog,cross_prefix,executable};
+module.exports = {toolchain_variants,board_facts,platform_architecture,sdk_directory,sdk_catalog,sdk_triplet,incompatible_sdk,cross_catalog,cross_prefix,executable};

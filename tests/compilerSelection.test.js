@@ -9,7 +9,7 @@ const {test} = require('node:test');
 
 const vscode = {workspace:{isTrusted:true}, l10n:{t:value=>value}, window:{}};
 const loader=Module._load;
-let selection,catalog;
+let selection,catalog,environment;
 try{
   Module._load=function(name,parent,...rest){
     if(name==='vscode')return vscode;
@@ -19,6 +19,7 @@ try{
   };
   selection=require('../extension/compiler_selection');
   catalog=require('../extension/compiler_catalog');
+  environment=require('../extension/environment');
 }finally{Module._load=loader;}
 
 test('configure accepts equivalent boolean cache values while preserving explicit strings', () => {
@@ -500,4 +501,38 @@ test('an LLVM-only SDK can be applied explicitly, with no GNU or architecture su
   s.target.cache.set('CMAKE_C_COMPILER',clang);
   s.target.cache.set('TOOLCHAIN_VARIANT_COMPILER','llvm');
   assert.equal(plan().conflict,false);
+});
+
+test('workspace variant discovery follows checkout rules and verified out-of-tree toolchain roots',async t=>{
+  const {s,context,base,root}=await fixture(t);
+  const variants=()=>environment.variants(s);
+  const choose=(name,current)=>environment.configure(context,s,'ZEPHYR_TOOLCHAIN_VARIANT',false,name,false,current);
+  const value=()=>environment.overrides(context,s.folder).ZEPHYR_TOOLCHAIN_VARIANT;
+  await put(base,'cmake/toolchain/armclang/generic.cmake','set(COMPILER armclang)');
+  await put(base,'cmake/toolchain/docs/README','not a variant');
+  await put(base,'cmake/toolchain/host/generic.cmake',[
+    'if(TOOLCHAIN_VARIANT_COMPILER STREQUAL "gnu" OR NOT DEFINED TOOLCHAIN_VARIANT_COMPILER)',
+    'elseif(TOOLCHAIN_VARIANT_COMPILER STREQUAL "llvm")','endif()',
+    '# if(TOOLCHAIN_VARIANT_COMPILER STREQUAL "unused")'
+  ].join('\n'));
+  assert.deepEqual(await variants(),['armclang','cross-compile','host','host/gnu','host/llvm','zephyr','zephyr/llvm']);
+  await choose('host/llvm');
+  assert.equal(value(),'host/llvm');
+  await choose('host/other');
+  assert.equal(value(),'host/llvm');
+  let current=0;
+  await choose('zephyr/llvm',()=>++current===1);
+  assert.equal(value(),'host/llvm','ignore the result if the selected workspace changed');
+  s.environment.TOOLCHAIN_ROOT=path.join(root,'vendor tools');
+  await put(s.environment.TOOLCHAIN_ROOT,'cmake/toolchain/vendor/generic.cmake',
+    'if(TOOLCHAIN_VARIANT_COMPILER STREQUAL dsp)\nendif()');
+  assert.deepEqual(await variants(),['vendor','vendor/dsp']);
+  await choose('vendor/dsp');
+  assert.equal(value(),'vendor/dsp');
+  await put(base,'cmake/modules/FindHostTools.cmake','# no TOOLCHAIN_VARIANT_COMPILER');
+  assert.deepEqual(await variants(),['vendor']);
+  delete s.environment.ZEPHYR_BASE;
+  delete s.environment.TOOLCHAIN_ROOT;
+  s.checkout=base;
+  assert.deepEqual(await variants(),['armclang','cross-compile','host','zephyr']);
 });

@@ -38,7 +38,9 @@ const setupViews=(()=>{
       (installable?installActions(name,disabled):'')+(override?b(tr('恢复继承','Inherit'),'setup:inherit:'+name,'plain','',disabled):'');
     const status=cacheOnly?tr('构建缓存','Build cache'):v?tr('已识别','Detected'):variant?tr('自动','Automatic'):tr('未指定','Unset');
     const display = data.tools[name] ? ZephyrPathDisplay.path(v) : v;
-    return environmentField(label,display||(variant?tr('由 Zephyr 选择','Selected by Zephyr'):'—'),source,actions,badge(status,v?'':'neutral'));
+    const note=variant?tr('此处列出工具链方案。请在构建页核对当前目标可用的编译器。',
+      'Toolchain variants are listed here. Check the Build page for compilers available to this target.'):'';
+    return environmentField(label,display||(variant?tr('由 Zephyr 选择','Selected by Zephyr'):'—'),source,actions,badge(status,v?'':'neutral'),note);
   }
   function installActions(name,disabled){
     return b(tr('安装…','Install…'),'setup:installComponent:'+name,'plain','',disabled)+

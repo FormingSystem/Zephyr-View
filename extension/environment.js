@@ -4,6 +4,7 @@ const path=require('node:path');
 const fs=require('node:fs/promises');
 const {hostEnvironment}=require('./environmentValues');
 const {compiler_choices,select_compiler,choose_external_compiler,pick_cross_compiler,cmake_prefix}=require('./compiler_selection');
+const {toolchain_variants}=require('./compiler_catalog');
 const {board_roots, distinct_roots, selected_root} = require('./boardRoots');
 const variables=['ZEPHYR_BASE','ZEPHYR_TOOLCHAIN_VARIANT','ZEPHYR_SDK_INSTALL_DIR','CROSS_COMPILE','BOARD_ROOT'];
 const programs=['cmake','ninja','git','west','python','dtc','gperf','wget',...(process.platform==='win32'?['7z']:[])];
@@ -32,13 +33,11 @@ function resolve(context,s){
   return {environment,saved,environmentOrigins};
 }
 async function variants(s){
-  const choices=new Set(['zephyr','cross-compile']);
-  const base=s.environment.ZEPHYR_BASE||s.target?.zephyrBase;
-  if(base){
-    const dirs=await fs.readdir(path.join(base,'cmake','toolchain'),{withFileTypes:true}).catch(()=>[]);
-    for(const d of dirs)if(d.isDirectory())choices.add(d.name);
-  }
-  return [...choices].sort();
+  if(!vscode.workspace.isTrusted || !s.folder)return [];
+  const base=s.environment.ZEPHYR_BASE || s.checkout || s.target?.zephyrBase;
+  const root=s.environment.TOOLCHAIN_ROOT;
+  const app=s.setup?.app || s.folder.uri.fsPath;
+  return toolchain_variants(base && path.resolve(app,base),root ? path.resolve(app,root) : undefined);
 }
 async function change_board_roots(context, s, {reset, remove, typed}, still_current) {
   if (!s.folder || !vscode.workspace.isTrusted || !still_current()) return;
@@ -69,11 +68,8 @@ async function configure(context,s,name,reset,variant,typed,still_current = () =
   const saved={...overrides(context,s.folder)};
   if(reset)delete saved[name];
   else if(name==='ZEPHYR_TOOLCHAIN_VARIANT'){
-    if(!(await variants(s)).includes(variant)){
-      if(!/^zephyr\/(gnu|llvm)$/.test(variant))return;
-      const catalog=await compiler_choices(context,s);
-      if(!catalog.options.some(option=>option.variant===variant))return;
-    }
+    const current=await variants(s);
+    if(!still_current() || !current.includes(variant))return;
     saved[name]=variant;
   }else if(name==='CROSS_COMPILE'){
     const selected=await pick_cross_compiler(s,typed);

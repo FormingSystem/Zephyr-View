@@ -138,8 +138,8 @@ function definition_matches(cache,entry,types) {
 function default_variant(s, cache) {
   const requested=s.environment[variant_key];
   const cached=cache?.get(variant_key), family=cache?.get(family_key);
-  if ((!requested || requested==='zephyr') && cached==='zephyr' && family && family!=='default')
-    return 'zephyr/'+family;
+  if ((!requested || requested===cached) && cached && !cached.includes('/') && family && family!=='default')
+    return cached+'/'+family;
   return requested || cached || 'zephyr';
 }
 
