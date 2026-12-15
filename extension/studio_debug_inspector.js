@@ -10,11 +10,16 @@ function localScope(model) {
 // Never replay a DAP reference or a row number at a later stop. Preserve
 // only adapter-supplied identities and limit automatic reads to four levels.
 const maxFollowDepth=4;
-function childKey(rows,index) {
+function childKey(rows,index,parent) {
   const row=rows[index];
-  if (!row?.name || !row.evaluateName || !row.type || row.presentationHint?.lazy ||
-      !(row.variablesReference>0) || /^(?:<optimized out>|<unavailable>|<not available>)$/i.test(row.value) ||
-      rows.some((other,i)=>i!==index && (other.name===row.name || other.evaluateName===row.evaluateName))) return;
+  if (!row?.name || !row.type || row.presentationHint?.lazy || !(row.variablesReference>0) ||
+      /^(?:<optimized out>|<unavailable>|<not available>)$/i.test(row.value)) return;
+  // GDB/MI reports fields and array indices relative to their parent. Only
+  // accept these below an identified local, never as an expression to run.
+  const relative=parent?.key && row.evaluateName==null && /^(?:[a-zA-Z_]\w*|\d+|\[\d+\])$/.test(row.name);
+  if (!row.evaluateName && !relative) return;
+  if (rows.some((other,i)=>i!==index && (other.name===row.name ||
+      (row.evaluateName && other.evaluateName===row.evaluateName)))) return;
   return JSON.stringify([row.evaluateName,row.type,row.memoryReference]);
 }
 
@@ -170,7 +175,11 @@ class StudioDebugInspector {
       const row=(scope ? model.scopes : model.variables)[id.index];
       if (!(row?.variablesReference>0) || (!scope && this.candidateVersion!==this.version())) return;
       const item={name:row.name,ref:row.variablesReference};
-      path=scope ? [item] : [...model.path,{...item,index:id.index,key:childKey(model.variables,id.index)}];
+      if (!scope) {
+        item.index=id.index;
+        item.key=childKey(model.variables,id.index,model.path.at(-1));
+      }
+      path=scope ? [item] : [...model.path,item];
     }
     this.stopFollowing();
     const ref=path.at(-1).ref;
@@ -206,7 +215,7 @@ class StudioDebugInspector {
     for (const {name,key} of follow.steps) {
       if (this.sample.version!==this.version()) return 'write';
       const index=variables.findIndex(row=>row.name===name);
-      if (childKey(variables,index)!==key) return 'missing';
+      if (childKey(variables,index,path.at(-1))!==key) return 'missing';
       path.push({name,index,key,ref:variables[index].variablesReference});
       variables=await this.variables(path);
       if (!valid()) return;

@@ -6,6 +6,7 @@ const path=require('node:path');
 const fs=require('node:fs/promises');
 const {pathToFileURL}=require('node:url');
 const {setImmediate:turn}=require('node:timers/promises');
+const {ProgramDebugControls}=require('../extension/programDebugControls');
 const {ThreadDebug}=require('../extension/threadDebug');
 const {StudioDebugPause}=require('../extension/studio_debug_pause');
 const {StudioObjectRuntime}=require('../extension/studio_object_runtime');
@@ -29,7 +30,7 @@ function fixture(t,app,customRequest,workspace={},config={}) {
   const view=new StudioDebugPause(api,runtime,folder,folder.uri,m=>messages.push(m),async()=>image);
   t.after(()=>{view.dispose();runtime.dispose();});
   const event=(event,body)=>tracker.onDidSendMessage({type:'event',event,body});
-  return {messages,tracker,event,view,session,api};
+  return {messages,tracker,event,view,session,api,runtime,folder};
 }
 
 test('only the stopped thread and matching application image supply a pause line; resumed requests cannot repaint it',async t=>{
@@ -49,8 +50,47 @@ test('only the stopped thread and matching application image supply a pause line
   h.event('terminated',{});assert.equal(h.messages.at(-1).location,null);
 });
 
+async function followRealMember(h,waitLine,target) {
+  let state;
+  const controls=new ProgramDebugControls({runtime:h.runtime,folder:h.folder,
+    send:message=>{state=message;},report:message=>assert.fail(message)});
+  const act=(op,id)=>controls.handle({op,id,token:state.token,threadId:state.thread?.id});
+  const ready=async()=>{
+    for (let i=0;i<250;i++) {
+      if (state.inspection && !state.inspection.busy) {
+        assert.ifError(state.inspection.error);
+        return state.inspection;
+      }
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    assert.fail('Inspector did not become ready: '+JSON.stringify(state));
+  };
+  try {
+    controls.refresh();
+    await act('inspect');
+    for (const name of ['packet','fields','1']) {
+      const {viewId,frameId,variables}=await ready();
+      const index=variables.findIndex(row=>row.name===name);
+      assert.notEqual(index,-1,JSON.stringify(variables));
+      await act('expand',{viewId,frameId,index});
+    }
+    const {viewId,frameId,variables}=await ready();
+    assert.equal(variables.find(row=>row.name==='value').value,'20');
+    await act('followPath',{viewId,frameId,enabled:true});
+    assert.equal(state.inspection.following,true,JSON.stringify(state.inspection.path));
+    await act('next');
+    await waitLine(target);
+    const next=await ready();
+    assert.equal(next.following,true,JSON.stringify(next));
+    assert.notEqual(next.frameId,frameId);
+    assert.deepEqual(next.path.map(item=>item.name),['Locals','packet','fields','1']);
+    const field=next.variables.find(row=>row.name==='value');
+    assert.deepEqual([field.previous,field.value],['20','21']);
+  } finally {controls.dispose();}
+}
+
 const {ZEPHYR_TEST_GCC:gcc,ZEPHYR_TEST_GDB:gdbPath,ZEPHYR_TEST_QEMU:serverpath}=process.env;
-test('ARM GDB and QEMU expose the real top line through the Studio host and clear it when the core resumes',
+test('ARM GDB and QEMU expose the top line, follow a local array member across a step and clear on resume',
   {skip:!gcc || !gdbPath || !serverpath?'Set ZEPHYR_TEST_GCC, ZEPHYR_TEST_GDB and ZEPHYR_TEST_QEMU':false},async t=>{
     const cache=path.resolve(__dirname,'../.cache');
     await fs.mkdir(cache,{recursive:true});
@@ -60,7 +100,13 @@ test('ARM GDB and QEMU expose the real top line through the Studio host and clea
     const input=await fs.readFile(fixtureFile,'utf8');
     await fs.writeFile(source,input.replace('volatile uint32_t gate;','volatile uint32_t gate;\nstatic volatile uint32_t *watch_target;')
       .replace('    gate = 0;','    gate = 0;\n    watch_target = &observed;')
-      .replace('    observed = result;','    volatile uint32_t *local_target = watch_target;\n    observed = result;')
+      .replace('    observed = result;',[
+        '    volatile uint32_t *local_target = watch_target;',
+        '    struct sample { int value; };',
+        '    volatile struct { struct sample fields[2]; } packet = {{{10}, {20}}};',
+        '    packet.fields[1].value = 21;',
+        '    observed = result;'
+      ].join('\n'))
       .replace('    wait_for_gate();','    watch_target = &gate;\n    wait_for_gate();'));
     const lines=(await fs.readFile(source,'utf8')).split(/\r?\n/);
     const line=statement=>{const n=lines.findIndex(l=>l.trim()===statement)+1;assert.ok(n);return n;};
@@ -107,12 +153,13 @@ test('ARM GDB and QEMU expose the real top line through the Studio host and clea
       await request('launch',{request:'launch',cwd:app,executable:elf,gdbPath,serverpath,servertype:'qemu',
         machine:'mps2-an386',cpu:'cortex-m4',runToEntryPoint:'main'});
       await request('configurationDone');await waitLine(line('observed = 0;'));
-      const target=line('observed = result;');
+      const target=line('packet.fields[1].value = 21;');
       const second=line('while (gate == 0) {');
       const points=await request('setBreakpoints',{source:{path:source},breakpoints:[{line:target},{line:second}]});
       assert.equal(points.breakpoints[0].verified,true);
       await request('continue',{threadId:1});await waitLine(target);
       const first=await waitTarget('observed');
+      await followRealMember(h,waitLine,line('observed = result;'));
       runtime.select({...globalSelection,owner:{row:{name:'transform'}},item:{owner:1,key:'local',name:'local_target',
         isPointer:true,scope:{startLine:line('volatile uint32_t *local_target = watch_target;'),endLine:line('return result;')}}});
       const local=await waitTarget('observed');assert.equal(local.key,'local');

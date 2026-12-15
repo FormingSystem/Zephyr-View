@@ -635,6 +635,39 @@ test('following a nested local resolves fresh handles by identity, compares fiel
   assert.equal(h.calls('variables').length,count+9);
 });
 
+test('relative members need a verified root and unique typed names, and never become watch expressions',async t=>{
+  const h=await followFixture(t);
+  const tree=h.tree;
+  let rootKnown=true, member='samples', duplicate=false;
+  h.tree=()=>{
+    const rows=tree(), base=h.line*100;
+    if (!rootKnown) delete rows[h.line+10][0].evaluateName;
+    rows[base][0].name=member;
+    for (const ref of [base,base+1]) for (const row of rows[ref]) delete row.evaluateName;
+    if (duplicate) rows[base+1][1].name=rows[base+1][0].name;
+    return rows;
+  };
+  const open=async()=>{
+    await h.step();
+    for (const i of [0,0,h.line%2 ? 1 : 0]) await h.browse('expand',i);
+    await h.follow();
+    return h.state().inspection;
+  };
+  assert.equal((await open()).following,true);
+  const next=await h.step();
+  assert.equal(next.following,true);
+  assert.equal(next.variables[0].previous,'22');
+  duplicate=true;
+  assert.equal((await h.step()).followNotice,'missing');
+  duplicate=false;
+  member='get()';
+  assert.equal((await open()).canFollow,false);
+  member='samples';
+  rootKnown=false;
+  assert.equal((await open()).canFollow,false);
+  assert.equal(h.calls('evaluate').length,1);
+});
+
 test('following stops on a missing, shadowed, lazy, moved or retyped child before reading the wrong item',async t=>{
   for (const replacement of [[],[{},{}],[{name:'[8]'}],[{type:'other'}],[{evaluateName:undefined}],
     [{memoryReference:'0x4012'}],[{presentationHint:{lazy:true}}],[{variablesReference:0}]]) {
