@@ -44,6 +44,8 @@ globalThis.ZephyrCallSources=(()=>{
       this.trace=undefined;
       this.mapPage=undefined;
       this.choices=[];
+      this.scope=undefined;
+      this.file='';
       this.query='';
     }
 
@@ -307,11 +309,49 @@ globalThis.ZephyrCallSources=(()=>{
       return picker;
     }
 
+    // The reverse index owns the groups. Reuse the buckets and the option
+    // nodes when choosing another call site rebuilds the drawer.
+    fileScope(groups) {
+      if (this.scope?.groups===groups) return this.scope;
+      const files=new Map(),{t,nav}=this;
+      for (const group of groups) {
+        const {uri,path}=group.fn,key=uri || path;
+        if (!files.has(key)) files.set(key,{key,path,rows:[],count:0});
+        const file=files.get(key);
+        file.rows.push(group);
+        file.count+=group.sites.length;
+      }
+      if (files.size<2) return null;
+      const picker=ThreadStudioUI.el('select','call-file-scope');
+      picker.setAttribute('aria-label',t('按调用方文件筛选','Filter by caller file'));
+      picker.add(new Option(t('全部文件','All files')+' · '+files.size,''));
+      const ordered=[...files.values()].sort((a,b)=>b.count-a.count || a.path.localeCompare(b.path));
+      const labels=new Map();
+      for (const file of ordered) {
+        const name=file.path.split(/[\\/]/).at(-1);
+        labels.set(name,(labels.get(name) || 0)+1);
+      }
+      for (const file of ordered) {
+        const name=file.path.split(/[\\/]/).at(-1);
+        const label=labels.get(name)>1 ? file.path : name;
+        const option=new Option(label+' · '+file.count,file.key);
+        option.title=file.path;
+        picker.append(option);
+      }
+      picker.addEventListener('change',()=>{
+        if (!nav.root.contains(picker) || nav.model!==nav.view.model) return;
+        this.file=picker.value;
+        nav.render();
+        picker.focus({preventScroll:true});
+      });
+      this.scope={groups,files,picker};
+      return this.scope;
+    }
+
     draw(groups,callers,jobs) {
       const {el}=ThreadStudioUI,{t}=this;
       const list=el('section','call-list');
       const bar=el('div','call-summary');
-      const count=groups.reduce((n,group)=>n+group.sites.length,0);
       if (this.trace || this.asyncSources) {
         list.append(bar);
         bar.append(this.action(t('直接调用者','Direct callers'),()=>{
@@ -329,6 +369,17 @@ globalThis.ZephyrCallSources=(()=>{
         return list;
       }
 
+      let count=groups.reduce((n,group)=>n+group.sites.length,0);
+      const scope=callers && (groups.length>=4 || count>=10) && this.fileScope(groups);
+      if (scope) {
+        const file=scope.files.get(this.file);
+        scope.picker.value=this.file;
+        scope.picker.title=file?.path || scope.picker.getAttribute('aria-label');
+        if (file) {
+          groups=file.rows;
+          count=file.count;
+        }
+      }
       const sortable=!callers && groups.length>1;
       const ordered=sortable && this.sourceOrder;
       if (sortable) bar.append(this.orderPicker());
@@ -348,6 +399,7 @@ globalThis.ZephyrCallSources=(()=>{
         list.append(el('small','call-empty',t('索引中没有直接调用者。','No direct callers in the index.')));
         return list;
       }
+      if (scope) list.append(el('div','call-scope',scope.picker));
       const active=callers?this.nav.path.at(-1)?.via:this.nav.selectedSite;
       const rows=groups.map(group=>({
         key:words(group.name,group.fn?.path,group.sites[0].path),
@@ -569,13 +621,18 @@ globalThis.ZephyrCallSources=(()=>{
 
     results(list,body,searchable,render) {
       const {nav,t}=this;
-      if (this.query || searchable) {
+      const scope=list.querySelector('.call-scope');
+      if (this.query || searchable || scope) {
         const search=ThreadStudioUI.el('input','call-filter');
         search.type='search';
         search.placeholder=list.classList.contains('call-direct-list')
           ? t('函数、参数、条件、文件或 L12:3','Call, argument, condition, file or L12:3')
           : t('筛选函数、路径或行列','Filter by function, path or location');
         search.setAttribute('aria-label',search.placeholder);
+        if (scope) {
+          search.title=search.placeholder;
+          search.placeholder=t('函数、参数或行列','Function, argument or line');
+        }
         search.value=this.query;
         search.addEventListener('keydown',event=>{
           if (event.key!=='Escape' || event.isComposing || !search.value) return;
@@ -589,7 +646,7 @@ globalThis.ZephyrCallSources=(()=>{
           this.query=search.value;
           render(true);
         });
-        list.append(search);
+        (scope || list).append(search);
         if (list.classList.contains('call-direct-list')) {
           const reveal=this.action('',()=>{
             const site=nav.drawer==='up' ? nav.path.at(-1)?.via : nav.selectedSite;
@@ -597,6 +654,7 @@ globalThis.ZephyrCallSources=(()=>{
             // Rebuild from the selected site, even when its group was beyond
             // the first page. Leave the source cursor and flow camera alone.
             this.query='';
+            this.file='';
             nav.render();
             nav.buttons.get(site)?.focus({preventScroll:true});
           },'call-find-selected');

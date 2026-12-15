@@ -88,6 +88,13 @@
   color:var(--vscode-textLink-foreground,LinkText);border-inline-start:3px solid var(--diagram-accent);
   background:var(--vscode-editor-inactiveSelectionBackground);
 }
+.call-scope {display:flex;gap:.35em;flex-wrap:wrap;align-items:stretch;}
+.call-scope .call-file-scope {
+  flex:1 1 10em;min-width:0;max-width:100%;font:inherit;padding:.25em;
+  color:var(--vscode-dropdown-foreground,var(--diagram-text));background:var(--vscode-dropdown-background,var(--diagram-paper));
+  border:1px solid var(--vscode-dropdown-border,var(--diagram-border));text-overflow:ellipsis;
+}
+.call-scope .call-filter {flex:2 1 13em;min-width:0;}
 .call-list .call-filter {
   width:100%;box-sizing:border-box;padding:.32em .5em;border:1px solid var(--vscode-input-border,var(--diagram-border));
   color:var(--vscode-input-foreground,var(--diagram-text));background:var(--vscode-input-background,var(--diagram-paper));

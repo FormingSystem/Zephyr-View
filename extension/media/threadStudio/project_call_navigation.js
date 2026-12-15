@@ -313,12 +313,12 @@ globalThis.ZephyrCallNavigation=(()=>{
       const item=this.buttons.get(active);
       const reveal=this.root.querySelector('.call-find-selected');
       if (reveal) {
-        reveal.hidden=!active || !!item || !this.sources.query.trim() ||
+        reveal.hidden=!active || !!item || !(this.sources.query.trim() || this.sources.file) ||
           (this.drawer==='down' && !this.listedSite(active));
         if (!reveal.hidden) reveal.textContent=this.t('定位已选调用','Show selected call')+' · '+position(active);
       }
       const list=item?.closest('.call-direct-list');
-      if (!list?.isConnected || list.querySelector('.call-filter:focus')) return;
+      if (!list?.isConnected || list.querySelector(':is(.call-filter,.call-file-scope):focus')) return;
       // Follow the editor inside the drawer without scrolling the flow canvas.
       const area=list.getBoundingClientRect(),box=item.getBoundingClientRect();
       const header=item.closest('.call-group')?.querySelector('.call-site-header');

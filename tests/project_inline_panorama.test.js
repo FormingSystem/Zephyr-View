@@ -800,6 +800,57 @@ test('entry routes reuse build evidence, mark uncertain conditions and never inv
       'an unreferenced symbol alone is not an entry');
   }));
 
+test('caller file scope distinguishes equal basenames and retains a specific site across filters',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) { target(0); return 0; }'],
+    'drivers/io.c':['void reset(void) { target(1); target(2); }','void start(void) { target(3); }'],
+    'ui/io.c':['void draw(void) { target(2); }'],
+    'target.c':['void target(int n) { tick(); }']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Origins',trusted:true});receive(model);
+    const target=model.functions.find(fn=>fn.name==='target');
+    receive({type:'projectLocation',uri:target.uri,line:target.line,column:target.column});
+    const req=messages.findLast(m=>m.op==='controlFlow');
+    receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    const root=document.querySelector('.pan-path .pan-call-path');
+    const q=s=>root.querySelector(s),all=s=>[...root.querySelectorAll(s)];
+    const choose=i=>{
+      const picker=q('.call-file-scope');
+      picker.selectedIndex=i;picker.dispatchEvent(new Event('change'));
+    };
+    q('.call-up').click();
+    const picker=q('.call-file-scope');
+    check(picker.options.length===4 && picker.options[1].text.includes('drivers/') &&
+      picker.options[1].text.endsWith(' · 3'),'group by file and rank by total sites');
+    const before=messages.length;
+    choose(1);
+    check(q('.call-file-scope')===picker && document.activeElement===picker &&
+      all('.call-group').length===2 && all('.call-site').length===3,'reuse file picker, focus, and grouped sites');
+    const input=q('.call-filter');
+    input.value='target(2)';input.dispatchEvent(new Event('input'));
+    check(all('.call-site').length===1 && q('.call-name').textContent==='reset','file and arguments must both match');
+    q('.call-site').click();
+    const id=q('.call-site').dataset.site;
+    check(q('.call-site[aria-pressed=true]')?.dataset.site===id && picker.selectedIndex===1,'preserve filter on selection');
+    choose([...picker.options].findIndex(o=>o.text.includes('ui/')));
+    check(q('.call-name').textContent==='draw' && q('.call-filter').value==='target(2)' &&
+      !q('.call-find-selected').hidden,'disambiguate duplicate names without losing search');
+    q('.call-filter').value='';q('.call-filter').dispatchEvent(new Event('input'));
+    check(!q('.call-find-selected').hidden,'file scope alone can hide a selected call');
+    q('.call-find-selected').click();
+    check(picker.selectedIndex===0 && all('.call-group').length===4 &&
+      q('.call-site[aria-pressed=true]')?.dataset.site===id && messages.length===before,'restore exact site locally');
+    choose(1);q('.call-origins').click();
+    check(!q('.call-file-scope') && q('.call-origin'),'entry search is independent of a direct caller file');
+    q('.call-direct').click();
+    check(!picker.isConnected && q('.call-file-scope').selectedIndex===0 && all('.call-group').length===4,
+      'return from origins without stale scope');
+    picker.selectedIndex=1;picker.dispatchEvent(new Event('change'));
+    check(all('.call-group').length===4,'a detached picker cannot change the current drawer');
+  }));
+
 test('large caller and entry lists can be filtered beyond the initial page',browser_required,t=>{
   const names=Array.from({length:40},(_,i)=>'worker_'+i);
   const sources={'main.c':['int main(void) { target(); return 0; }'],'leaf.c':['void target(void) { tick(); }']};
