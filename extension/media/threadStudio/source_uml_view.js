@@ -101,6 +101,98 @@ globalThis.ZephyrSourceUmlView=(()=>{
     }
   }
 
+  // Search the selected wire without replacing an open directory or changing
+  // the diagram's filter. The ordinal belongs to the visible range, not the
+  // full wire. Previewing a page never moves the editor or records history.
+  class message_picker {
+    constructor(reader) {
+      this.reader=reader;
+      const {nav:{canvas,t},state,count,subset,filtered}=reader;
+      const guard=row=>ZephyrProjectDiagram.guard_text(row,t);
+      state.lookup??=state.ordered.map((link,cursor)=>({cursor,link,row:link.row,
+        search:ZephyrSourceUml.messageText(link,guard)}));
+      this.rows=filtered?subset.map((i,cursor)=>({...state.lookup[i],cursor})):state.lookup;
+      this.query=el('input');this.query.type='search';
+      this.query.placeholder=t('参数、条件、文件、L12:3 或 #21','Argument, condition, file, L12:3 or #21');
+      this.query.setAttribute('aria-label',this.query.placeholder);
+      this.query.oninput=event=>{if (!event.isComposing) this.search();};
+      this.query.oncompositionend=()=>this.search();
+      this.results=el('div','uml-index-results');
+      this.status=el('small');this.status.setAttribute('role','status');
+      const action=(symbol,title,click)=>{
+        const item=button(symbol,click);
+        item.title=title;item.setAttribute('aria-label',title);return item;
+      };
+      this.prev=action('‹',t('上一页','Previous page'),()=>this.page(this.start-pageSize));
+      this.next=action('›',t('下一页','Next page'),()=>this.page(this.start+pageSize));
+      const close=action('×',t('关闭','Close'),()=>this.dialog.close());
+      const caption=canvas.edgeName(canvas.layout.pairs.get(canvas.edge));
+      this.dialog=el('dialog','uml-message-picker',
+        el('div','uml-directory-bar',el('strong','',caption),this.prev,this.status,this.next,close),
+        this.query,this.results);
+      this.dialog.setAttribute('aria-label',count.title+' · '+caption);
+      this.dialog.onclose=()=>this.dialog.remove();
+      this.dialog.onkeydown=event=>this.keydown(event);
+      canvas.info.append(this.dialog);
+      this.dialog.showModal();
+      this.query.focus({preventScroll:true});
+      this.search();
+    }
+    keydown(event) {
+      // Escape belongs to this dialog, even with an expanded editor pane.
+      event.stopPropagation();
+      const {target,key}=event;
+      if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      if (!this.matches.length || (target!==this.query && !this.results.contains(target))) return;
+      if (target===this.query && key==='Enter') return this.results.firstElementChild.click();
+      if (!['ArrowDown','ArrowUp'].includes(key)) return;
+      event.preventDefault();
+      const down=key==='ArrowDown';
+      const at=target===this.query?(down?this.start:this.end-1):
+        this.start+[...this.results.children].indexOf(target)+(down?1:-1);
+      if (at<0 || at>=this.matches.length) return this.query.focus();
+      if (at<this.start || at>=this.end) this.page(at-at%pageSize);
+      this.results.children[at-this.start].focus();
+    }
+    search() {
+      const term=this.query.value.trim();
+      if (this.term===term) return;
+      this.term=term;
+      const ordinal=/^#(\d+)$/.exec(term);
+      this.matches=ordinal?[this.rows[Number(ordinal[1])-1]].filter(Boolean):ZephyrSourceUml.findRows(this.rows,term);
+      const current=this.matches.indexOf(this.rows[this.reader.cursor]);
+      this.page(current<0?0:current-current%pageSize);
+    }
+    page(start) {
+      const {reader,results,matches}=this,{canvas,t}=reader.nav;
+      this.start=start;
+      const end=this.end=Math.min(start+pageSize,matches.length);
+      this.prev.disabled=!start;this.next.disabled=end===matches.length;
+      this.prev.hidden=this.next.hidden=matches.length<=pageSize;
+      this.status.textContent=this.prev.hidden?String(matches.length):(start+1)+'–'+end+' / '+matches.length;
+      results.replaceChildren();
+      for (let i=start;i<end;i++) {
+        const {cursor,row,link}=matches[i];
+        const item=button(el('span','',link.detail),()=>{
+          if (!this.dialog.open || !canvas.info.contains(this.dialog) || !results.contains(item)) return;
+          this.dialog.close();
+          reader.move(cursor);
+        },'uml-message-hit');
+        const where=row.path+' · '+location(row);
+        item.prepend(el('small','','#'+(cursor+1)));
+        const guard=ZephyrProjectDiagram.guard_text(row,t);
+        if (guard) item.append(el('small','',guard));
+        item.append(el('small','',where));
+        item.title=[link.detail,guard,where].filter(Boolean).join('\n');
+        if (reader.cursor===cursor) item.setAttribute('aria-current','step');
+        results.append(item);
+      }
+      if (!matches.length) results.append(el('small','uml-index-empty',t('没有匹配项','No matches')));
+      results.scrollTop=0;
+      results.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
+    }
+  }
+
   // The local layouts share the full diagram's immutable message lists.
   // Sort only a selected list, without changing the order used by the export.
   class message_reader {
@@ -114,7 +206,10 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.list=el('div','uml-message-list');
       this.prev=button(t('上一处','Previous'),()=>this.move(this.cursor-1),'uml-message-prev');
       this.next=button(t('下一处','Next'),()=>this.move(this.cursor+1),'uml-message-next');
-      this.count=el('output','uml-message-count');
+      this.count=button('',()=>{
+        if (nav.canvas.info.contains(this.count) && !nav.canvas.info.querySelector('dialog[open]')) new message_picker(this);
+      },'uml-message-count');
+      this.count.setAttribute('aria-haspopup','dialog');
       this.toggle=button('',()=>this.switchRange(),'uml-message-range');
       const controls=el('div','uml-message-controls',this.toggle,this.prev,this.count,this.next);
       controls.setAttribute('role','group');
@@ -198,6 +293,8 @@ globalThis.ZephyrSourceUmlView=(()=>{
       if (this.filtered!==filtered) this.start=undefined;
       this.filtered=filtered;
       this.length=filtered?subset.length:state.ordered.length;
+      this.count.disabled=this.length===1;
+      this.count.title=this.count.disabled?'':t('查找此连线的消息','Find messages on this connection');
       this.prev.hidden=this.next.hidden=this.length===1;
       this.toggle.hidden=!subset;
       if (subset) this.toggle.textContent=filtered?t('全部 ','All ')+state.ordered.length:

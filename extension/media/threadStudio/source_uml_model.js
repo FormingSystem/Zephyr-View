@@ -140,6 +140,10 @@ globalThis.ZephyrSourceUml=(()=>{
     return rows.filter(item=>tests.every(test=>test(item)));
   }
 
+  function messageText({row,detail},guards,ends=[]) {
+    return [...ends,detail,row.path,location(row),guards(row)].join(' ').toLowerCase();
+  }
+
   // The same call can contribute several relationships. Index the actual
   // message object, not just its source position or the wire it belongs to.
   function message_index(data,layout,guards) {
@@ -148,7 +152,7 @@ globalThis.ZephyrSourceUml=(()=>{
       const ends=[data.nodes.get(pair.from).name,data.nodes.get(pair.to).name];
       for (const link of pair.links) {
         const {row}=link;
-        const search=[...ends,link.detail,row.path,location(row),guards(row)].join(' ').toLowerCase();
+        const search=messageText(link,guards,ends);
         rows.push({pair,link,row,search});
       }
     }
@@ -408,7 +412,7 @@ globalThis.ZephyrSourceUml=(()=>{
   }
 
   return {activity,communication,plantuml,outline,directions,peer_pages,neighborhood,location,source_order,message_index,
-    message_owner,activity_step,activity_calls,call_message};
+    findRows,messageText,message_owner,activity_step,activity_calls,call_message};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=globalThis.ZephyrSourceUml;
 

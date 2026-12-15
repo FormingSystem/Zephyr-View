@@ -210,7 +210,7 @@
   display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto) auto auto;align-items:center;gap:.38em;padding:.35em 0;
 }
 .source-uml .uml-index-bar:has(select[hidden]) {grid-template-columns:minmax(0,1fr) auto auto;}
-.source-uml .uml-index :is(input,select) {
+.source-uml :is(.uml-index,.uml-message-picker) :is(input,select) {
   box-sizing:border-box;min-width:0;max-width:100%;padding:.34em .45em;border-radius:3px;
   color:var(--vscode-input-foreground,CanvasText);background:var(--vscode-input-background,Canvas);
   border:1px solid var(--vscode-input-border,var(--diagram-border));
@@ -292,6 +292,29 @@
 }
 .source-uml .uml-message-controls button:disabled {color:var(--diagram-muted);opacity:.65;cursor:default;}
 .source-uml .uml-message-controls button[hidden] {display:none;}
+.source-uml .uml-message-count:enabled::after {content:" ▾";}
+.source-uml .uml-message-picker[open] {
+  position:fixed;display:flex;flex-direction:column;box-sizing:border-box;gap:.45em;
+  margin:12vh auto 0;width:min(40em,94vw);max-height:76vh;padding:.55em .75em .75em;
+  color:var(--diagram-text);background:var(--diagram-paper);border:1px solid var(--diagram-border);
+  border-radius:.4em;box-shadow:0 6px 20px var(--vscode-widget-shadow,transparent);
+}
+.source-uml .uml-message-picker::backdrop {background:rgba(0,0,0,.27);}
+.source-uml .uml-message-picker .uml-directory-bar button {min-width:1.7em;min-height:1.7em;}
+.source-uml .uml-message-picker strong {
+  flex:1;min-width:3em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+.source-uml .uml-message-picker .uml-message-hit {
+  display:grid;width:100%;grid-template-columns:auto minmax(0,1fr);align-items:baseline;
+  text-align:start;gap:.15em .75em;padding:.46em;border-inline-start:3px solid transparent;
+}
+.source-uml .uml-message-hit span {font-family:var(--vscode-editor-font-family,monospace);}
+.source-uml .uml-message-hit small:not(:first-child) {grid-column:2;}
+.source-uml .uml-message-hit small:first-child {font-variant-numeric:tabular-nums;}
+.source-uml .uml-message-picker .uml-message-hit[aria-current] {
+  border-inline-start-color:var(--diagram-accent);
+  background:var(--vscode-list-inactiveSelectionBackground,color-mix(in srgb,var(--diagram-accent) 12%,transparent));
+}
 .source-uml .uml-message-list {min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;}
 .source-uml .uml-message-list .pan-link {padding:.25em .4em;border-inline-start:3px solid transparent;row-gap:.15em;}
 .source-uml .uml-message-list [aria-current=step] {

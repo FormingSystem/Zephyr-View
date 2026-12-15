@@ -921,6 +921,74 @@ test('UML message navigation preserves the exact occurrence through filters, ful
     check(reveals.length===opened,'detached message rows cannot jump');
   }));
 
+test('UML wire picker seeks exact columns or ordinals without losing filters, camera or history',
+  browser_required,t=>exercise_uml(t,({model,main})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    const history=ZephyrProjectDiagram.history(window),sources=[];
+    const view=ZephyrSourceUmlView.mount({overview:{model,reveal:row=>sources.push(row)},t:(_zh,en)=>en,history,
+      activate:kind=>{view.set_kind(kind);view.sync();},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);
+    view.communication.click();
+    const canvas=view.canvas(),nav=canvas.navigator,{root}=canvas;
+    const get=selector=>root.querySelector(selector);
+    const open=()=>{get('.uml-message-count').click();return get('.uml-message-picker[open]');};
+    const here=()=>get('.uml-message-count').textContent;
+    const camera=()=>[canvas.camera.x,canvas.camera.y,canvas.camera.scale].join(',');
+    const search=(field,value)=>{field.value=value;field.dispatchEvent(new Event('input'));};
+    const hits=()=>root.querySelectorAll('.uml-message-picker[open] .uml-message-hit');
+    const update=[...canvas.data.nodes.values()].find(n=>n.name==='update_panel');
+    const pair=[...canvas.layout.pairs.values()].find(p=>p.from===main.id && p.links.length>20);
+    canvas.select(update.key);
+    nav.links.click();
+    search(nav.query,'main');
+    canvas.selectEdge(pair);
+    canvas.camera.zoom(1.23);
+    const frame=camera(),layout=canvas.layout;
+    let picker=open();
+    check(hits().length===20 && hits()[0].hasAttribute('aria-current'),'bound initial page to source order');
+    const lookup=nav.messages.state.lookup;
+    const press=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
+    press('ArrowUp');press('ArrowDown');
+    check(document.activeElement===hits()[0],'keyboard preview crosses page boundary');
+    check(hits()[0].textContent.includes('#21') && !sources.length,'preview has no side effects');
+    const stale=hits()[0];
+    search(picker.querySelector('input'),'#0');
+    check(!hits().length && picker.querySelector('.uml-index-empty'),'out-of-range ordinal');
+    stale.click();
+    check(picker.open && !sources.length,'ignore stale results');
+    picker.querySelector('[aria-label="Close"]').click();
+    check(here()==='1 / 48' && camera()===frame && !sources.length,'cancel leaves exact position');
+    picker=open();
+    search(picker.querySelector('input'),'main.c update_panel(4) L7:3');
+    check(!hits().length,'same-line mismatched arguments');
+    search(picker.querySelector('input'),'MAIN.C update_panel(4) L7:20');
+    check(hits().length===1 && hits()[0].textContent.includes('L7:20'),'choose exact column');
+    hits()[0].click();
+    check(!picker.open && here()==='4 / 48' && sources.at(-1).column===19,'open correct occurrence');
+    check(nav.messages.state.lookup===lookup && nav.query.value==='main' && camera()===frame &&
+      canvas.layout===layout && canvas.edge===pair.key,'reuse search and preserve diagram');
+    history.go(-1);check(here()==='1 / 48','history records selection only');
+    history.go(1);check(here()==='4 / 48','return to chosen column');
+    get('.uml-focus-toggle').click();
+    get('[data-scope=in]').click();
+    if (nav.panel.hidden) nav.links.click();
+    search(nav.query,'main update_panel(1)');
+    get('.uml-index-link').click();
+    check(here()==='1 / 23','matched sites only');
+    picker=open();
+    search(picker.querySelector('input'),'#22');
+    check(hits().length===1 && hits()[0].innerText.includes('L48:3'),'ordinal within matches only');
+    hits()[0].click();
+    check(here()==='22 / 23' && sources.at(-1).line===48,'jump to correct matching row');
+    picker=open();
+    check(hits().length===3 && hits()[1].hasAttribute('aria-current'),'reopen current page');
+    search(picker.querySelector('input'),'update_panel(2)');
+    check(!hits().length,'search does not escape filter');
+    picker.close();
+    get('.uml-message-range').click();
+    check(here()==='45 / 48','preserve absolute index on range change');
+  },fixture(['  update_panel(3); update_panel(4);',...Array.from({length:44},(_,i)=>'  update_panel('+(i%2?2:1)+');')])));
+
 test('UML repeated calls page in source order including columns, without rebuilding the diagram',
   browser_required,t=>exercise_uml(t,({model,main})=>{
     const check=(value,reason)=>{if (!value) throw Error(reason);};
