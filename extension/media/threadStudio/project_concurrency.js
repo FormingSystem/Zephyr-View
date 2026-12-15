@@ -1201,6 +1201,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     unmark() {
+      this.context?.remove();this.context=undefined;
       this.matches[this.at]?.fold?.mark(false);
       for (const step of this.marked || []) step.node.classList.remove('concurrency-join');
       for (const node of this.forks || []) node.classList.remove('concurrency-fork-point');
@@ -1233,6 +1234,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
             other?other.caller.name:second.name || irq_name(second),second,'concurrency-join-source'));
       }
       if (this.forks?.[0]===a.node && this.forks[1]===b.node) return;
+      this.context?.remove();this.context=undefined;
       for (const node of this.forks || []) node.classList.remove('concurrency-fork-point');
       this.forks=[a.node,b.node];
       const same=a.row===b.row || same_use(a.row,b.row);
@@ -1245,6 +1247,50 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.fork.replaceChildren(el('strong','',title+' · '+split),
         this.source(t('当前','Current'),a.row.name,a.row,'concurrency-fork-source'),
         this.source(t('对照','Comparison'),b.row.name,b.row,'concurrency-fork-source'));
+      if (!same) {
+        const locate=button(t('在路径中定位','Locate in paths'),()=>this.linkPaths(a,b,locate),'concurrency-locate-fork');
+        this.fork.append(locate);
+      }
+    }
+
+    // The indexed steps already have exact DOM anchors, including two
+    // calls on the same line. Move just one shortcut between those steps.
+    linkPaths(a,b,locate) {
+      const {pair}=this,{t}=pair.panel;
+      const live=()=>pair.live() && this.fork.contains(locate);
+      if (!live()) return;
+      this.context?.remove();
+      const move=(here,there)=>{
+        if (!live() || !here.node.isConnected) return;
+        const label=there===b?t('查看对照','Show comparison'):t('查看当前','Show current');
+        other.textContent=label+' · '+position(there.row);
+        other.title=label+' · '+there.caller.name+' → '+there.row.name+' · '+there.row.path+' · '+position(there.row);
+        other.setAttribute('aria-label',other.title);
+        const change=here.node.nextElementSibling;
+        const anchor=change?.classList.contains('concurrency-route-change')?change:here.node;
+        anchor.after(context);
+        other.focus({preventScroll:true});
+        here.node.scrollIntoView({block:'center'});
+        context.scrollIntoView({block:'nearest'});
+      };
+      const back=button(t('返回分歧','Back to split'),()=>{
+        if (!live() || !context.isConnected) return;
+        context.remove();this.context=undefined;
+        locate.focus({preventScroll:true});
+        locate.scrollIntoView({block:'nearest'});
+      },'concurrency-return-fork');
+      const other=button('',()=>{
+        if (!live() || !context.isConnected) return;
+        if (pair.current.root.contains(context)) move(b,a);
+        else move(a,b);
+      },'concurrency-other-fork');
+      const context=this.context=el('span','concurrency-fork-context',other,back);
+      context.onkeydown=event=>{
+        if (event.key!=='Escape' || event.isComposing) return;
+        event.stopPropagation();event.preventDefault();
+        back.click();
+      };
+      move(a,b);
     }
 
     calls(offset) {

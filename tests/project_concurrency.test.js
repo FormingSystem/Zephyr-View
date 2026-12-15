@@ -1729,7 +1729,24 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
       const forks=()=>all('.concurrency-fork-source');
       check(!q('.concurrency-shared-call') && forks().length===2 &&
         forks()[0].textContent!==forks()[1].textContent,'different columns of update diverge immediately');
+      const locate=q('.concurrency-locate-fork'),sides=all('.concurrency-compare-side');
+      const points=all('.concurrency-fork-point'),[first,second]=fn('route').calls;
+      const pos=site=>'L'+site.line+':'+(site.column+1);
+      locate.click();
+      const other=q('.concurrency-other-fork');
+      check(document.activeElement===other && sides[0].contains(other) && other.textContent.includes(pos(second)),
+        'preview begins at the current call and identifies the other column');
+      other.click();
+      check(document.activeElement===other && sides[1].contains(other) && other.textContent.includes(pos(first)),
+        'reuse the control beside the corresponding call');
+      key(other,'Escape');
+      check(!other.isConnected && document.activeElement===locate && sent.length===messages+3 &&
+        all('.concurrency-fork-point').every((node,i)=>node===points[i]) && panel.pinned===pin,
+        'Escape returns to the same split without changing the selected source or rebuilding paths');
+      locate.click();
       forks()[1].focus();key(forks()[1],'ArrowRight');
+      locate.click();
+      check(!q('.concurrency-other-fork'),'changing the shared segment drops the inline controls and stale shortcut');
       check(document.activeElement===forks()[1] && q('.concurrency-shared-call').textContent.includes('dispatch') &&
         forks()[0].textContent.includes('post') && forks()[1].textContent.includes('wait'),
         'after rejoining at update, keep the same outgoing side and show the next fork at dispatch');
@@ -2028,6 +2045,14 @@ test('fold long shared calls in both paths and keep each split and selected colu
         calls(0).filter(visible).length===calls(0).length-14 && controls(0,'route-end').every(visible),
         'keep incoming links, first and last shared calls, forks and access endpoints');
       const joins=q('.concurrency-joins');
+      q('.concurrency-locate-fork').click();
+      const move=q('.concurrency-other-fork');
+      move.click();
+      check(side(1).contains(move) && q('.concurrency-fork-point').textContent.includes('draw') &&
+        left[0].getAttribute('aria-expanded')==='false' && sent.length===count,
+        'find a split after a folded segment on the other entry path');
+      q('.concurrency-return-fork').click();
+      check(!move.isConnected && document.activeElement===q('.concurrency-locate-fork'),'return to summary by mouse');
       right[1].click();
       check(left[1].getAttribute('aria-expanded')==='true' && visible(middle) && left[1].getAttribute('aria-current')==='step' &&
         right[0].getAttribute('aria-current')==='false' && left[1].getAttribute('aria-label').includes('store_7 → publish') &&

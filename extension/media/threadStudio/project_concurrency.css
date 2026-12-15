@@ -363,7 +363,13 @@
 .concurrency-joins small {font-variant-numeric:tabular-nums;}
 .concurrency-joins .concurrency-shared-call {border-color:var(--diagram-io);}
 .concurrency-joins .concurrency-fork-source {border-inline-start:3px solid var(--diagram-accent);}
-.concurrency-joins .concurrency-fork-source:last-child {border-inline-start:3px dashed var(--diagram-irq);}
+.concurrency-joins .concurrency-fork-source:nth-child(3) {border-inline-start:3px dashed var(--diagram-irq);}
+.concurrency-joins .concurrency-locate-fork {border-color:var(--concurrency-border);}
+.concurrency-fork-context {
+  display:inline-flex;align-items:center;gap:.3rem;flex-wrap:wrap;min-width:0;
+  padding-inline-start:.45rem;border-inline-start:2px solid var(--diagram-irq);
+}
+.concurrency-route .concurrency-other-fork {font-variant-numeric:tabular-nums;border-color:var(--diagram-accent);}
 .concurrency-route button.concurrency-fork-point {box-shadow:inset 0 -2px var(--diagram-irq);}
 .concurrency-route button.concurrency-join:not(:focus-visible) {outline:1px dashed var(--diagram-accent);outline-offset:1px;}
 /* Hide the duplicated prefix in each primary route, keeping the split, the
