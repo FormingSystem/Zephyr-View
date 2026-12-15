@@ -179,6 +179,18 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (this.drawer) this.render();
     }
 
+    // A single walk has no second route to frame. Use only the other
+    // explicit arm of this same if, never a later join or a nearby call.
+    oppositeArm(node) {
+      const {data,layout}=this.plot,arm=node.inlineArm;
+      if (!arm || data.nodes.get(arm.owner)?.control!=='if') return;
+      for (const [key,direction] of layout.adjacent.get(arm.owner) || []) {
+        if (direction!==1 || key===node.key) continue;
+        const peer=data.nodes.get(key);
+        if (peer?.inlineArm?.owner===arm.owner && peer.inlineArm.arm!==arm.arm) return peer;
+      }
+    }
+
     locate(site) {
       const plot=this.plot;
       const find=call=>{
@@ -193,8 +205,10 @@ globalThis.ZephyrCallNavigation=(()=>{
       }
       this.selectedSite=site;
       if (node) {
-        const split=this.pins.walk?.split;
-        const peer=split?.via===site?find(split.peer):undefined;
+        const walk=this.pins.walk;
+        let peer;
+        if (walk?.split?.via===site) peer=find(walk.split.peer);
+        else if (walk && !walk.pin) peer=this.oppositeArm(node);
         plot.select(node.key,!peer,false);
         if (peer) {
           const {positions}=plot.layout;

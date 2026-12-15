@@ -1623,8 +1623,16 @@ test('walk a single chosen path from any caller and recover the unpinned stateme
     all('.call-route-hop')[1].click();
     check(at(second) && one('.call-walk-return').textContent.includes('Back to position') && !one('.call-walk-switch'),
       'opening the chosen column starts a single walk');
+    port.style.width='680px';
     click('.call-walk-prev');
     check(at(first) && one('.call-walk-prev').disabled && all('.call-level').length===1,'reach the root');
+    const siblings=[...scene.querySelectorAll('.flow-step')].filter(n=>n.textContent.includes('_config('));
+    const viewport=port.getBoundingClientRect();
+    const boxes=siblings.map(n=>n.getBoundingClientRect()).sort((a,b)=>a.left-b.left);
+    check(boxes.length===2 && boxes[0].left>=viewport.left && boxes[1].right<=viewport.right &&
+      Math.abs((boxes[0].left-viewport.left)-(viewport.right-boxes[1].right))<3,
+      'a single walk keeps both arms of the immediate if in a balanced frame');
+    port.style.width='';
     click('.call-route');
     check(route()==='main/commit_config/save_config' && one('.call-route-hop[aria-current=step]').dataset.site===String(first.id),
       'root keeps the entire route and marks its invocation');
