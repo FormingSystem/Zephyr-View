@@ -30,6 +30,14 @@ Opening **Callers** lists direct callers by default. Choosing **Trace to entry**
 
 Selecting an entry name follows a shortest synchronous path by default. Suppose `main` calls `commit_config` through either `sync_now` or `retry_save`. In turn, `commit_config` calls the target `save_config` at two sites. All four paths take three calls. Select `main` and choose one of the two callees. Studio fills in the link to `commit_config`, then asks which call site to use by line and column.
 
+### Finding paths shared by several entries
+
+When a trace finds at least two bound entry functions, switch from **Entry list** to **Entry map**. Studio draws the map on demand using the shortest paths from that trace. Entries at the top lead down to the target. Paths merge only where every remaining call site matches. Each junction counts the entry functions that use it on the current filtered page, up to 24 per page. Call frequency requires runtime measurement.
+
+Hover over an entry name or focus it with the keyboard to highlight the entire path to the target. Select the name to use that path without changing the target or viewport. Select a file, line and column to start a walkthrough. A shared section keeps only the known path from that call to the target. **Back to position** restores the original position. Entries with equally short paths or multiple call sites appear under **Needs confirmation · Choose call site**. Select each branch in turn or go back and choose again.
+
+The map excludes calls known to be compiled out and flags paths with uncertain build conditions. A work handler appears as a separate entry with no link from the asynchronous submission.
+
 ### Comparing paths from the same entry
 
 Adding a direct call to `save_config` in `main` changes the entry distance from 3 to 1. Selecting `main` now follows that direct path. To explore the longer paths, choose **Compare paths** on the same row.
@@ -105,6 +113,7 @@ The work item, registration site and handler must each resolve uniquely within t
 12. Compare from an unpinned position. Switch between lines 81 and 83 and verify the previous caller on each path. Look at other code, then choose **Back to comparison** and check the original chart selection, zoom, pan and editor position as well as the marked call site in the comparison. Enter again and choose **End walkthrough**. Check that the editor remains at the last site visited.
 13. Refresh the index during a walkthrough. Check that the bar closes and that valid and invalid pins are distinguishable. Move one call and verify that its old pin cannot be compared or used to jump to the other call. Unpin that position and check that the others remain. Switch applications or close and reopen Studio and verify that the list is empty.
 14. Leave `++writes;` unpinned. On the three-function path, start separate walkthroughs from the list, **Up one level**, an earlier function and a line number. In `main`, check that the list still shows all three functions, select any call site and choose **Back to position**. Check the statement, editor position, zoom and pan. Verify that no comparison opens and no pin is added. Select the last function name and verify that it opens at its entry.
+15. Have `main` and `save_work_fn` reach `save_config` through the same call in `commit_config`. Check that the shared section shows 2. Test highlighting by hovering and by keyboard focus. Select the shared call site, check that the walkthrough starts at `commit_config` and return to the original position. Add a retry call and verify that both entries require a choice. With 25 entries, check counts after paging and filtering, then switch back to the entry list.
 
 ## First-screen acceptance for hello_world
 

@@ -79,7 +79,15 @@ With a valid path selected, choose **Up one level** to start at the immediate ca
 
 To find which entry points can call the current function synchronously, open **Callers** and choose **Trace to entry**. Only then does Studio search for known bindings such as `main`, thread entry functions, interrupt handlers and work handlers. The distance beside each entry is the fewest calls needed to reach the target.
 
-Suppose `main` can call `save_config` directly or through `commit_config`. Choose which path to follow on the row for `main`.
+**See where entries meet.** When Studio finds at least two bound entry functions, choose **Entry map**. Read down from each entry to the current target along the shortest paths. Choose **Entry list** to switch back. Both views use the same trace results.
+
+Suppose `main` and the work handler `save_work_fn` both reach `save_config` through the call in `commit_config` at `storage.c L8:9`. Paths merge only where every remaining call site matches. “2 entries” at the junction means two entry functions on the current filtered page use that section. Each page holds up to 24 entries. Call frequency requires runtime measurement. The work handler is a separate entry. The map omits the asynchronous submission.
+
+- Hover over an entry or focus it with the keyboard to highlight its path to the target. Select the entry name to use that path and keep the target and viewport in place.
+- Select a file, line and column to start a walkthrough. On a shared section, the walkthrough follows only the known path from that call to the target, leaving the entry unspecified. Choose **Back to position** to resume reading.
+- For equally short paths or multiple call sites, select the entry under **Needs confirmation · Choose call site**, then choose by line and column. Use **Change entry** or **Previous choice** to try another route.
+
+**Compare paths from one entry.** If `main` can also call `save_config` directly, choose a path on the row for `main` in the entry list.
 
 - Select the entry name `main` to follow the shortest path, `main → save_config`. If several paths tie for shortest, choose the call site.
 - Choose **Compare paths** beside the entry to explore `main → commit_config → save_config`. The direct call is marked “Direct”. The route through `commit_config` shows “Min. 2 calls”, including this call. Each fork lists only calls that can reach the target. Each call site gets its own row with a line and column and any known condition. After choosing `commit_config`, use the line and column to distinguish the initial call from a retry.
