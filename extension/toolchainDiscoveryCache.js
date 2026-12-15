@@ -7,6 +7,7 @@ const registeredSdks = new ProbeCache(4, 5000);
 const westModuleDiscovery = new ProbeCache(16, 5000);
 const compilerDirectories = new ProbeCache(128, 5000);
 const toolchainDeclarations = new ProbeCache(128, 5000);
+const toolchainFamilies = new ProbeCache(32, 5000);
 const sdkTargetRules = new ProbeCache(16, 5000);
 const platformDescriptors = new ProbeCache(128, 5000);
 const compilerImages = new ProbeCache(128, 5000);
@@ -21,9 +22,9 @@ function probeCompilerPath(kind, file, load) {
 
 function clearToolchainDiscovery() {
   const caches = [singleBoards, registeredSdks, compilerDirectories, compilerProbes, toolchainDeclarations,
-    westModuleDiscovery, platformDescriptors, buildArchitectures, compilerImages, sdkTargetRules];
+    westModuleDiscovery, platformDescriptors, buildArchitectures, compilerImages, toolchainFamilies, sdkTargetRules];
   for (const cache of caches) cache.clear();
 }
 
 module.exports = {singleBoards, registeredSdks, compilerDirectories, toolchainDeclarations, probeCompilerPath, westModuleDiscovery,
-  platformDescriptors, buildArchitectures, compilerImages, sdkTargetRules, clearToolchainDiscovery};
+  platformDescriptors, buildArchitectures, compilerImages, toolchainFamilies, sdkTargetRules, clearToolchainDiscovery};

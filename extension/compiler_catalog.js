@@ -6,7 +6,7 @@ const {hostBinDirectories} = require('./hostExecutables');
 const {readBoards} = require('./boardCatalog');
 const {platformTarget, readPlatformArchitectures} = require('./platformArchitecture');
 const {hasCurrentBuild} = require('./target');
-const {compilerDirectories,compilerImages,toolchainDeclarations,buildArchitectures,sdkTargetRules,probeCompilerPath} = require('./toolchainDiscoveryCache');
+const {compilerDirectories,compilerImages,toolchainDeclarations,buildArchitectures,sdkTargetRules,toolchainFamilies,probeCompilerPath} = require('./toolchainDiscoveryCache');
 
 const unavailable = error=>['ENOENT','ENOTDIR','EACCES','EPERM','EISDIR'].includes(error.code);
 
@@ -242,9 +242,13 @@ function targetRules(script) {
 
 // Script contents are independent of paths and build flags. Keep only
 // small programs and evaluate each board against its own generated flags.
+function parsedScript(cache,script,parse) {
+  if (!script || script.length>65536 || Buffer.byteLength(script)>65536) return parse(script);
+  return cache.read(script,()=>parse(script));
+}
+
 function readTargetRules(script) {
-  if (!script || script.length>65536 || Buffer.byteLength(script)>65536) return targetRules(script);
-  return sdkTargetRules.read(script,()=>targetRules(script));
+  return parsedScript(sdkTargetRules,script,targetRules);
 }
 
 function targetValue(word,facts,triple) {
@@ -320,7 +324,6 @@ function* compilerTests(args) {
 // The selector can be on either side of STREQUAL. Only positive
 // comparisons with an explicit family name are picker candidates.
 function* compilerFamilies(script) {
-  if (!script.includes('TOOLCHAIN_VARIANT_COMPILER')) return;
   const selector=/^(?:TOOLCHAIN_VARIANT_COMPILER|\$\{TOOLCHAIN_VARIANT_COMPILER\}|"\$\{TOOLCHAIN_VARIANT_COMPILER\}")$/;
   for (const {command,args} of cmakeCommands(script)) {
     if (command!=='if' && command!=='elseif') continue;
@@ -350,8 +353,11 @@ async function toolchain_variants(base,root=base) {
         const integration=await declaration(path.join(location,name,'generic.cmake'));
         if(!integration)continue;
         choices.add(name);
-        if(!families)continue;
-        for (const family of compilerFamilies(integration)) choices.add(name+'/'+family);
+        if (!families || !integration.includes('TOOLCHAIN_VARIANT_COMPILER')) continue;
+        // Only the literal family names are shared. The root, variant name
+        // and support in this checkout still come from the current refresh.
+        const names=await parsedScript(toolchainFamilies,integration,script=>[...new Set(compilerFamilies(script))]);
+        for (const family of names) choices.add(name+'/'+family);
       }
     }
     await Promise.all(Array.from({length:Math.min(dirs.length,4)},worker));

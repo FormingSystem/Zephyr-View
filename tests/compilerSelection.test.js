@@ -909,6 +909,34 @@ test('an LLVM-only SDK can be applied explicitly, with no GNU or architecture su
   assert.equal(plan().conflict,false);
 });
 
+test('variant pickers share parsed families by content but recheck each integration and checkout',async t=>{
+  const {base,root}=await fixture(t);
+  const {toolchainFamilies}=require('../extension/toolchainDiscoveryCache');
+  clearToolchainDiscovery();
+  t.after(clearToolchainDiscovery);
+  let parsed=0;
+  const read=toolchainFamilies.read.bind(toolchainFamilies);
+  t.mock.method(toolchainFamilies,'read',(key,load)=>read(key,()=>{parsed++;return load();}));
+  const generic='if(TOOLCHAIN_VARIANT_COMPILER STREQUAL llvm)\nendif()';
+  await put(root,'cmake/toolchain/first/generic.cmake',generic);
+  const second=await put(root,'cmake/toolchain/second/generic.cmake',generic);
+  const variants=()=>catalog.toolchain_variants(base,root);
+  const expected=['first','first/llvm','second','second/llvm'];
+  assert.deepEqual(await variants(),expected);
+  assert.deepEqual(await variants(),expected);
+  assert.equal(parsed,1);
+  await fs.writeFile(second,generic.replace('llvm','armclang'));
+  assert.deepEqual(await variants(),['first','first/llvm','second','second/armclang']);
+  assert.equal(parsed,2);
+  await fs.unlink(second);
+  assert.deepEqual(await variants(),['first','first/llvm']);
+  clearToolchainDiscovery();
+  assert.deepEqual(await variants(),['first','first/llvm']);
+  assert.equal(parsed,3);
+  await put(base,'cmake/modules/FindHostTools.cmake','# legacy checkout');
+  assert.deepEqual(await variants(),['first']);
+});
+
 test('vendor family discovery follows balanced condition groups and skips negated tests and quoted examples',async t=>{
   const {base,root}=await fixture(t);
   const file='cmake/toolchain/vendor/generic.cmake';
