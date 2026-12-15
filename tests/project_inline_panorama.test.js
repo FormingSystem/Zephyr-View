@@ -212,7 +212,7 @@ function exercise({model,graphs}) {
 
 function runStudio(t,input,exercise) {
   return exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_path_pins','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
     'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram','flowRouteColors'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
@@ -1235,4 +1235,188 @@ test('pinned list stays searchable after removal and a later editor selection wi
     receive({...model,applicationUri:'file:///another',revision:21});
     check(messages.at(-1).op==='controlFlow' && messages.at(-1).id===fn('calc').id,'reused revision requests a new chart across applications');
     answer();click('.call-saved');check(!rows().length,'pins do not cross applications even with identical revision numbers');
+  }));
+
+test('compare a pin with an unsaved route, preview guards, and navigate a precise branch without losing its prefix',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {','  if (dirty) commit_config();','  else save_config();','  return 0;','}'],
+    'store.c':['void commit_config(void) {','  save_config(); save_config();','}',
+      'void save_config(void) {','  flush();','}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    const fn=name=>model.functions.find(f=>f.name===name);
+    const main=fn('main'),commit=fn('commit_config'),target=fn('save_config'),second=commit.calls[1];
+    receive({type:'openProjectStudio',application:'Compare pins',trusted:true});receive(model);answer();
+    receive({type:'projectLocation',uri:target.uri,line:5,column:3});answer();
+    const path=document.querySelector('.pan-path .pan-call-path'),scene=path.parentNode.querySelector('.pan-scene');
+    const all=s=>[...path.querySelectorAll(s)],one=s=>path.querySelector(s);
+    const click=s=>{
+      const b=one(s);check(b && !b.disabled,'enabled button '+s);b.click();
+    };
+    const trace=()=>{click('.call-up');click('.call-origins');};
+    const levels=()=>all('.call-level').map(b=>b.dataset.fn).join('/');
+    trace();click('.call-origin');click('.call-saved');click('.call-pin');
+    check(one('.call-diff').disabled,'current pin does not compare to itself');
+    trace();click('.call-compare');click('.call-branch[data-site="'+main.calls[0].id+'"]');
+    click('.call-branch[data-site="'+second.id+'"]');
+    const long=[main.id,commit.id,target.id].join('/'),short=[main.id,target.id].join('/');
+    check(levels()===long,'entered longer path');
+    const camera=scene.style.transform,count=messages.length;
+    click('.call-saved');click('.call-diff');
+    check(all('.call-diff-node').map(n=>n.querySelector('strong').textContent).join('/')==='main/save_config',
+      'common endpoints shown once');
+    const [left,right]=all('.call-diff-lane');
+    check(left.textContent.includes('Current') && left.textContent.includes('commit_config') &&
+      left.textContent.includes('if (dirty)') && left.textContent.includes('True') &&
+      right.textContent.includes('Pinned') && right.textContent.includes('False'),'both sides show the exact guarding branch');
+    check(all('.call-diff-hop').map(b=>b.dataset.site).join('/')===[main.calls[0].id,second.id,main.calls[1].id].join('/'),
+      'unequal routes do not invent or duplicate hops');
+    check(left.textContent.includes('L2:'+(second.column+1)) && path.scrollWidth<=path.clientWidth+1,'call columns fit');
+    const detached=one('.call-diff-hop');
+    one('.call-diff-back').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(one('.call-restore') && document.activeElement===one('.call-diff'),'escape returns focus to the same compare action');
+    detached.click();
+    check(levels()===long && messages.length===count && scene.style.transform===camera,'preview and dismissal never navigate');
+    dispatchEvent(new KeyboardEvent('keydown',{altKey:true,key:'ArrowLeft'}));
+    check(levels()===short,'preview did not add a history entry');
+    dispatchEvent(new KeyboardEvent('keydown',{altKey:true,key:'ArrowRight'}));
+    check(levels()===long,'route restored for navigation');
+    click('.call-saved');click('.call-diff');click('.call-diff-open');
+    check(levels()===short && !one('.call-list'),'restore directly from preview');
+    dispatchEvent(new KeyboardEvent('keydown',{altKey:true,key:'ArrowLeft'}));
+    click('.call-saved');click('.call-pin');
+    click('.call-restore:not([aria-pressed=true])');check(levels()===short,'short route current');
+    click('.call-saved');click('.call-diff:enabled');
+    click('.call-diff-hop[data-site="'+second.id+'"]');
+    check(levels()===[main.id,commit.id].join('/') && messages.at(-1).op==='reveal' && messages.at(-1).id===second.id,
+      'pinned side navigates to the exact second invocation in its own caller');
+    answer();click('.call-down');
+    check(one('.call-site[aria-pressed=true]')?.dataset.site===String(second.id),'selected call synced with caller flow');
+    click('.call-parent');
+    check(messages.at(-1).id===main.calls[0].id,'the preceding link is the one from the clicked side');
+  }));
+
+test('pin comparison preserves filters and live statement changes without exposing outdated controls',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {','  int x = 1;','  x = 2;','  x = 3;','  x = 4;','  x = 5;','  x = 6;','  return x;','}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    receive({type:'openProjectStudio',application:'Positions',trusted:true});receive(model);answer();
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const all=s=>[...path.querySelectorAll(s)],one=s=>path.querySelector(s);
+    const click=s=>one(s).click();
+    const move=line=>receive({type:'projectLocation',uri:model.functions[0].uri,line,column:2});
+    click('.call-saved');
+    for (let i=2;i<=7;i++) {move(i);click('.call-pin');}
+    const filter=one('.call-filter');
+    filter.value='L4:3';filter.dispatchEvent(new Event('input'));
+    click('.call-diff');
+    check(one('.call-diff-summary').textContent==='Same path' && !one('.call-diff-hop'),'same route has no extra call');
+    const points=()=>all('.call-diff-point').map(b=>b.textContent);
+    check(points()[0].includes('x = 6') && points()[1].includes('x = 3'),'different statement positions appear side by side');
+    move(6);
+    check(points()[0].includes('x = 5') && points()[1].includes('x = 3'),'a live editor move only changes the current side');
+    click('.call-diff-back');
+    check(one('.call-filter').value==='L4:3' && all('.call-restore').length===1,'return retains the filtered list');
+    click('.call-diff');
+    const stale=one('.call-diff-open'),staleBack=one('.call-diff-back');
+    receive({type:'projectFlow',status:'loading'});receive({...model,revision:42});answer();
+    const events=messages.length;
+    stale.click();staleBack.click();
+    check(messages.length===events && !one('.call-list'),'detached comparison cannot navigate or replace the refreshed panel');
+  }));
+
+test('pin comparison handles separate roots and keeps a long common chain collapsible',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) { return a(); }','int a(void) { return b(); }','int b(void) { return c(); }',
+      'int c(void) { return d(); }','int d(void) {','  if (ok) return sink(0);','  return sink(1);','}'],
+    'sink.c':['int sink(int x) { return x; }'],'other.c':['int unrelated(void) { return 7; }']
+  }),async ({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    receive({type:'openProjectStudio',application:'Common chain',trusted:true});receive(model);answer();
+    const fn=name=>model.functions.find(f=>f.name===name);
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const all=s=>[...path.querySelectorAll(s)],one=s=>path.querySelector(s);
+    const click=s=>one(s).click();
+    for (const name of ['main','a','b','c','d']) {
+      click('.call-down');click('.call-site[data-site="'+fn(name).calls[0].id+'"]');click('.call-name');answer();
+    }
+    click('.call-saved');click('.call-pin');
+    click('.call-up');click('.call-site[data-site="'+fn('d').calls[1].id+'"]');
+    click('.call-saved');click('.call-diff');
+    check(one('.call-diff-more') && !one('.call-diff-more').open && all('.call-diff-lanes').length===1,
+      'common middle kept out of the way of the differing calls');
+    const events=messages.length;
+    click('.call-diff-more summary');await new Promise(resolve=>setTimeout(resolve,10));
+    check(all('.call-diff-more .call-diff-hop').length===3 && messages.length===events,'expand exact shared call sites in place');
+    click('.call-diff-more .call-diff-hop');
+    check(messages.at(-1).id===fn('main').calls[0].id,'shared hop opens its caller');
+    receive({type:'projectLocation',uri:fn('unrelated').uri,line:1,column:9});answer();
+    click('.call-saved');click('.call-diff');
+    const lanes=all('.call-diff-lane');
+    check(lanes.length===2 && !one('.call-diff-node') && lanes[0].textContent.includes('unrelated') &&
+      lanes[1].textContent.includes('sink'),'different roots and destinations receive no false shared function');
+  }));
+
+test('pin comparison separates repeated splits, same-line columns, and the exact branch on a common route',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {','  stage(0); stage(1);','  return 0;','}'],
+    'stage.c':['void stage(int x) {','  if (x) finish(0);','  else finish(1);','}'],
+    'finish.c':['void finish(int x) {','  if (x) report(1);','  else report(0);','}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    const fn=name=>model.functions.find(f=>f.name===name);
+    receive({type:'openProjectStudio',application:'Two splits',trusted:true});receive(model);answer();
+    const path=document.querySelector('.pan-path .pan-call-path'),page=path.parentNode;
+    const all=s=>[...path.querySelectorAll(s)],one=s=>path.querySelector(s),click=s=>one(s).click();
+    const arm=name=>page.querySelector('.diagram-edge[data-arm="'+name+'"]').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+    const down=name=>{
+      click('.call-down');click('.call-site[data-site="'+fn(name).calls[0].id+'"]');click('.call-name');answer();
+    };
+    down('main');down('stage');framePanorama(page);arm('yes');
+    click('.call-saved');click('.call-pin');arm('no');click('.call-diff');
+    check(all('.call-diff-point').length===2 && all('.call-diff-point')[0].textContent.includes('report(0)') &&
+      all('.call-diff-point')[1].textContent.includes('report(1)'),'distinct branch endpoints on this same path');
+    click('.call-diff-open');framePanorama(page);
+    check(page.querySelector('.diagram-edge[data-arm=yes][aria-pressed=true]'),'saved branch restored from comparison');
+    click('.call-up');click('.call-origins');click('.call-compare');
+    for (const name of ['main','stage']) click('.call-branch[data-site="'+fn(name).calls[1].id+'"]');
+    click('.call-saved');click('.call-diff');
+    const main=fn('main'),stage=fn('stage');
+    check(all('.call-diff-node').map(n=>n.querySelector('strong').textContent).join('/')==='main/stage/finish',
+      'consecutive split and join share a single middle function');
+    check(all('.call-diff-lanes').length===2 && all('.call-diff-hop').map(b=>b.dataset.site).join('/')===
+      [main.calls[1].id,main.calls[0].id,stage.calls[1].id,stage.calls[0].id].join('/'),'both branches paired by call site');
+    check(all('.call-diff-site').slice(0,2).map(b=>b.textContent).join('/')==='main.c L2:13/main.c L2:3','display both columns');
+    path.style.width='315px';
+    check(one('.call-diff-view').scrollWidth<=one('.call-diff-view').clientWidth+1 &&
+      all('.call-diff-lane')[0].getBoundingClientRect().bottom<=all('.call-diff-lane')[1].getBoundingClientRect().top,
+      'narrow comparison stacks both routes without horizontal overflow');
+    const stale=one('.call-diff-hop');
+    receive({type:'projectFlow',status:'loading'});stage.calls[0].compileState='inactive';
+    receive({...model,revision:23});answer();click('.call-saved');
+    const events=messages.length;
+    stale.click();click('.call-diff');
+    check(one('.call-diff').disabled && one('.call-restore').disabled && !one('.call-diff-view') &&
+      messages.length===events,'rebuilt inactive calls cannot be compared or opened from an old panel');
   }));

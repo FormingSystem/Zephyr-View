@@ -60,6 +60,7 @@ globalThis.ZephyrPathPins=(()=>{
 
     cancel() {
       this.pending=undefined;
+      this.preview=undefined;
     }
 
     sync(model) {
@@ -87,23 +88,28 @@ globalThis.ZephyrPathPins=(()=>{
         position.branch=branch(edge);
       }
       const key=JSON.stringify([route,position]);
-      return {key,route,position,source,site,label:edge?plot.edgeName(edge):node.name};
+      const label=edge?[plot.edgeName(edge),edge.links[0].detail].filter(Boolean).join(' · '):node.name;
+      return {key,route,position,source,site,label};
+    }
+
+    describe({source,site,label}) {
+      const inline=(source.row.inlinePath || []).map((_,i)=>{
+        const call=this.nav.plot.inlineCalls.get(source.row.inlinePath.slice(0,i+1));
+        return call.site.name+' '+at(call.site);
+      });
+      return [...inline,location(site || source.row),label].join(' · ');
     }
 
     pin() {
       const current=this.current();
       const {nav}=this;
       if (!current || !nav.index.resolve(current.route,nav.states)) return;
-      const {key,route,position,label,source,site}=current;
+      const {key,route,position}=current;
       const entry=nav.index.entry(nav.path[0].fn.id);
       const prefix=entry && entry!==nav.path[0].fn.name?entry+' · ':'';
       const trail=prefix+nav.path.map(({fn,via})=>(via?at(via)+' → ':'')+fn.name).join(' ');
       const files=nav.path.map(({fn},i)=>fn.name+' · '+location(nav.path[i+1]?.via || fn)).join(' → ');
-      const inline=(source.row.inlinePath || []).map((_,i)=>{
-        const call=nav.plot.inlineCalls.get(source.row.inlinePath.slice(0,i+1));
-        return call.site.name+' '+at(call.site);
-      });
-      const detail=[...inline,location(site || source.row),label].join(' · ');
+      const detail=this.describe(current);
       this.entries.delete(key);
       const reading={...nav.plot.captureReading(),selected:nav.plot.selected,edge:nav.plot.edge};
       this.entries.set(key,{route,position,trail,files,detail,expanded:nav.expanded,reading});
@@ -169,12 +175,17 @@ globalThis.ZephyrPathPins=(()=>{
 
     highlight() {
       const {nav,t}=this;
+      if (this.preview) return this.preview.update(this.current());
       const save=nav.root.querySelector('.call-pin');
       if (!save) return;
       const current=this.current();
       save.textContent=this.entries.has(current?.key)?t('更新当前位置','Update current position'):t('固定当前位置','Pin current position');
       save.disabled=!current || !nav.index.resolve(current.route,nav.states);
-      for (const [key,button] of nav.buttons) button.setAttribute('aria-pressed',String(key===current?.key));
+      for (const [key,{open,compare}] of nav.buttons) {
+        const active=key===current?.key;
+        open.setAttribute('aria-pressed',String(active));
+        compare.disabled=active || save.disabled || open.disabled;
+      }
     }
 
     draw() {
@@ -197,13 +208,19 @@ globalThis.ZephyrPathPins=(()=>{
       open.disabled=!nav.index.resolve(pin.route,nav.states);
       if (open.disabled) open.append(el('small','call-warning',t('路径已失效','Path unavailable')));
       else if (!pin.reading) open.append(el('small','call-pin-detail',t('索引已更新，按源码重新定位','New index. Locate by source.')));
-      nav.buttons.set(key,open);
+      const compare=nav.action(t('对照','Compare'),()=>{
+        this.preview=ZephyrPathComparison.show(this,pin,compare);
+        this.highlight();
+      },'call-diff');
+      compare.title=t('与当前阅读位置对照','Compare with the current position');
+      compare.setAttribute('aria-label',compare.textContent+' · '+pin.trail+' · '+pin.detail);
+      nav.buttons.set(key,{open,compare});
       const remove=nav.action(t('取消固定','Unpin'),()=>{
         this.entries.delete(key);
         nav.sources.redraw(this.entries.size?nav.sources.query:'');
       },'call-unpin');
       remove.setAttribute('aria-label',remove.textContent+' · '+pin.trail+' · '+pin.detail);
-      return el('div','call-pin-row',open,remove);
+      return el('div','call-pin-row',open,compare,remove);
     }
   }
 

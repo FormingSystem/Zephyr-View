@@ -89,6 +89,7 @@
 .call-position {color:var(--diagram-text);min-width:6ch;}
 .call-distance {margin-inline-start:auto;color:var(--diagram-muted);}
 .call-origin-row,.call-pin-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.4em;}
+.call-pin-row {grid-template-columns:minmax(0,1fr) auto auto;}
 .call-origin-row+.call-origin-row,.call-pin-row+.call-pin-row {border-top:1px solid var(--diagram-border);}
 .pan-call-path .call-restore {
   display:grid;gap:.22em;white-space:normal;text-align:start;overflow-wrap:anywhere;
@@ -96,6 +97,49 @@
 }
 .call-pin-detail {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--diagram-muted);}
 .call-restore[aria-pressed=true] {box-shadow:inset 3px 0 var(--diagram-accent);}
+.pan-call-path .call-diff:enabled {border-color:var(--diagram-border);}
+.call-list.call-diff-view {max-height:min(35vh,24rem);}
+.diagram-pane-expanded>.pan-call-path:has(.call-diff-view) {display:flex;flex-direction:column;max-height:44%;}
+.diagram-pane-expanded>.pan-call-path:has(.call-diff-view)>.call-bar {flex:none;}
+.call-diff-view .call-summary {border-bottom:1px solid var(--diagram-border);}
+.call-diff-summary {margin-inline-start:auto;}
+.call-diff-body {overflow-wrap:anywhere;line-height:1.35;}
+.call-diff-body :is(strong,.call-diff-site,.call-diff-point) {font-family:var(--vscode-editor-font-family,monospace);}
+.call-diff-node,.call-diff-root {display:flex;align-items:baseline;flex-wrap:wrap;gap:.18em .7em;padding:.3em .55em;}
+.call-diff-node {justify-content:center;}
+.call-diff-node small,.call-diff-root small,.call-diff-stop {color:var(--diagram-muted);}
+.call-diff-lanes {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55em;margin:.12em 0;}
+.call-diff-lane {
+  --lane:var(--vscode-charts-blue,var(--diagram-accent));
+  display:flex;flex-direction:column;min-width:0;padding:.18em .35em .3em;
+  border-inline-start:3px solid var(--lane);border-radius:3px;
+  background:color-mix(in srgb,var(--lane) 6%,var(--diagram-paper));
+}
+.call-diff-lane+.call-diff-lane {--lane:var(--vscode-charts-purple,var(--diagram-irq));}
+.call-diff-tag {font-size:.9em;font-weight:600;color:var(--diagram-muted);}
+.call-diff-lane .call-diff-tag {
+  display:flex;flex-wrap:wrap;justify-content:space-between;gap:.4em;
+  padding:.14em .5em;color:color-mix(in srgb,var(--lane) 68%,var(--diagram-text));
+}
+.call-diff-distance {color:var(--diagram-muted);font-weight:400;}
+.pan-call-path .call-diff-hop {
+  display:flex;align-items:baseline;flex-wrap:wrap;gap:.08em .6em;
+  text-align:start;white-space:normal;overflow-wrap:anywhere;min-width:0;padding:.24em .4em;
+}
+.call-diff-lane .call-diff-hop {position:relative;padding-inline-start:1.6em;}
+.call-diff-lane .call-diff-hop::before {
+  content:"";position:absolute;inset-inline-start:.5em;top:.69em;
+  width:.5em;height:.5em;background:var(--lane);border-radius:50%;
+}
+.call-diff-hop:has(+.call-diff-hop)::after {
+  content:"";position:absolute;inset-inline-start:.75em;top:1.19em;
+  height:calc(100% - .5em + 2px);border-inline-start:1px solid var(--lane);
+}
+.call-diff-hop strong,.call-diff-root,.call-diff-point {color:var(--diagram-text);}
+.call-diff-condition {flex-basis:100%;color:var(--diagram-muted);white-space:pre-line;}
+.call-diff-point,.call-diff-stop {padding:.32em .45em;font-size:.95em;}
+.call-diff-more summary {text-align:center;padding:.3em;color:var(--vscode-textLink-foreground,LinkText);cursor:pointer;}
+.call-diff-more summary:focus-visible {outline:1px solid var(--diagram-accent);outline-offset:-2px;}
 .pan-call-path .call-compare {border-color:var(--diagram-border);}
 .call-comparison .call-apply {margin-inline-start:auto;}
 .call-prefix {min-width:0;}
@@ -114,6 +158,10 @@
 @container (max-width: 430px) {
   .call-origin-row {gap:.1em;}
   .pan-call-path .call-compare {white-space:normal;max-width:10ch;overflow-wrap:anywhere;}
+  .call-pin-row {gap:.1em;}
+  .call-diff-lanes {grid-template-columns:minmax(0,1fr);gap:.22em;}
+  .call-diff-summary {order:1;flex-basis:100%;padding-inline-start:.55em;}
+  .call-diff-view .call-summary {gap:0;}
 }
 .call-warning {color:var(--vscode-editorWarning-foreground,var(--diagram-irq));}
 .call-list>.call-warning {display:block;padding:.4em .55em;}

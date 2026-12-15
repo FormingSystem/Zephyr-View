@@ -23,6 +23,8 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.root.addEventListener('keydown',event=>{
         if (event.key!=='Escape' || !this.drawer) return;
         event.stopPropagation();
+        const back=this.root.querySelector('.call-diff-back');
+        if (back) return back.click();
         this.toggle(this.drawer);
       });
     }
@@ -240,6 +242,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         picker(this.t('下一层','Next level'),'down',down.length+jobs.length),
         picker(this.t('已固定','Pinned'),'saved',this.pins.entries.size));
       this.root.replaceChildren(bar);
+      this.pins.preview=undefined;
       if (this.work.crossing) this.root.append(this.work.context());
       this.buttons=new Map();
       if (this.drawer) {

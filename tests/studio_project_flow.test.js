@@ -678,7 +678,7 @@ test('function nodes, directed call edges and native source locations in compact
     file('app/probe.c',['void probe(void) { start_driver(10); }'])
   ];
   const {locations,...data}=build_project_flow(files);
-  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_call_path','project_path_pins','project_work_links','project_call_sources','project_call_navigation','project_panorama','project_function_graph','project_flow'],
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_call_path','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation','project_panorama','project_function_graph','project_flow'],
     styles:['project_flow','project_panorama','project_diagram'],exercise,
     input:{...data,status:'ready',revision:42,mode:'application',scanned:files.length,parsed:1,reused:3}});
 });
@@ -734,7 +734,7 @@ test('a statement drills down across files and one Alt+Left restores that exact 
   const graphs=Object.fromEntries(model.functions.map(fn=>{
     const {file,row}=locations.get(fn.id);return [fn.id,function_flow(file.text,row)];
   }));
-  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_call_path','project_path_pins','project_work_links','project_call_sources','project_call_navigation','project_panorama','project_function_graph','project_flow'],
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_layout','project_call_path','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation','project_panorama','project_function_graph','project_flow'],
     styles:['project_flow','project_panorama','project_diagram'],input:{model:{...model,status:'ready',revision:1},graphs},
     exercise:({model,graphs})=>{
       const sent=[],flow=ZephyrProjectFlow.mount({t:(_,en)=>en,send:(op,request)=>sent.push([op,request])});
@@ -777,7 +777,7 @@ test('the application panorama opens and navigates the indexed function path in 
   }));
   const model={...flow,type:'projectFlow',status:'ready',mode:'database',revision:1,scanned:2,applicationUri:'vscode-remote://workspace/work/app'};
   await exercise_webview(t,{frameGraphs:true,scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_path_pins','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules','project_panorama','project_function_graph',
     'project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['project_studio','project_flow','project_panorama','project_diagram'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
