@@ -22,7 +22,7 @@ test('the diagram sends only the current, trusted call name to its own workspace
     [3,{row:{operation:'k_mutex_lock',direction:'in'}}],
     [4,{row:{operation:'thread_entry',direction:'call'}}]
   ])};
-  const panel={visible:true,webview:{postMessage:value=>notices.push(value)}};
+  const panel={visible:true,viewColumn:1,webview:{postMessage:value=>notices.push(value)}};
   const studio={api,flow,panel,folder,target:{folder:()=>folder}};
   const lookup=(id,revision=8)=>Studio.prototype.handle.call(studio,
     {action:'projectFlow',op:'manual',revision,id,operation:'untrusted_name'});
@@ -35,9 +35,17 @@ test('the diagram sends only the current, trusted call name to its own workspace
   assert.equal(commands.length,0);
   assert.match(notices[0].notice,/workspace/);
   studio.target.folder=()=>folder;
+  const source='file:///app/main.c';
+  flow.locations.get(3).file={uri:source};
+  api.workspace.getWorkspaceFolder=uri=>uri.startsWith('file:///app/') ? folder : {uri:'file:///other'};
+  const editor=(viewColumn,uri,languageId='c')=>({viewColumn,document:{uri,languageId}});
+  api.window={visibleTextEditors:[editor(1,source),editor(2,'file:///other/a.c'),editor(3,'file:///app/doc.md','markdown')]};
+  await lookup(3);
+  api.window.visibleTextEditors.push(editor(4,'file:///app/b.cpp','cpp'),editor(5,source));
   await lookup(3);await lookup(2);
   assert.deepEqual(commands,[
-    ['zephyrWorkbench.searchManual',{apiName:'k_mutex_lock'}],
-    ['zephyrWorkbench.searchManual',{apiName:'k_mutex_unlock'}]
+    ['zephyrWorkbench.searchManual',{apiName:'k_mutex_lock',diagramColumn:1,sourceColumn:undefined}],
+    ['zephyrWorkbench.searchManual',{apiName:'k_mutex_lock',diagramColumn:1,sourceColumn:5}],
+    ['zephyrWorkbench.searchManual',{apiName:'k_mutex_unlock',diagramColumn:1,sourceColumn:4}]
   ]);
 });

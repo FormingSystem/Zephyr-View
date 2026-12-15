@@ -127,10 +127,17 @@ function createManual(api,context,target) {
   function open(resource) {
     const fromStudio = typeof resource?.apiName === 'string' && /^[A-Za-z_]\w{0,119}$/.test(resource.apiName);
     const query = fromStudio ? resource.apiName : selectedTerm(api.window.activeTextEditor,resource);
+    // Beside is relative to the active group, which may already be the source pane.
+    const sourceColumn = fromStudio && Number.isInteger(resource.sourceColumn) &&
+      resource.sourceColumn > 0 && resource.sourceColumn <= 9 && resource.sourceColumn !== resource.diagramColumn
+      ? resource.sourceColumn : undefined;
+    const beside = sourceColumn ?? api.ViewColumn.Beside;
     if (query) request = {query,kind:'all',page:0,sequence:request.sequence+1};
     else if (!panel) request = {query:'',kind:'all',page:0,sequence:0};
     if (panel) {
-      panel.reveal(panel.viewColumn);
+      if (fromStudio) fromDiagram = true;
+      const coversDiagram = fromStudio && resource.diagramColumn && panel.viewColumn === resource.diagramColumn;
+      panel.reveal(coversDiagram ? beside : panel.viewColumn);
       if (ready) {
         post({type:'query',query:request.query,kind:request.kind,page:request.page});
         if (query) worker?.postMessage(request);
@@ -141,7 +148,7 @@ function createManual(api,context,target) {
     fromDiagram = fromStudio;
     const media = api.Uri.joinPath(context.extensionUri,'media');
     panel = api.window.createWebviewPanel('zephyrWorkbench.manual',t('Zephyr 手册','Zephyr manual'),
-      fromStudio ? api.ViewColumn.Beside : api.ViewColumn.Active,{enableScripts:true,localResourceRoots:[media],retainContextWhenHidden:true});
+      fromStudio ? beside : api.ViewColumn.Active,{enableScripts:true,localResourceRoots:[media],retainContextWhenHidden:true});
     const update = () => refresh().catch(fail);
     const listeners = [
       panel.webview.onDidReceiveMessage(message=>receive(message).catch(error=>{

@@ -143,7 +143,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   const event=key=>cb=>{listeners[key]=cb;return {dispose(){delete listeners[key];}};};
   const panel={
     webview:{asWebviewUri:String,cspSource:'file:',onDidReceiveMessage:event('receive'),postMessage:data=>queue.push(data)},
-    onDidDispose:event('disposed'),dispose(){listeners.disposed();},reveal(){}
+    onDidDispose:event('disposed'),dispose(){listeners.disposed();},reveal(column){this.viewColumn=column;}
   };
   const api={
     workspace:{isTrusted:true,onDidChangeWorkspaceFolders:event('workspace'),onDidSaveTextDocument:event('save')},
@@ -170,6 +170,15 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   }
   manual.open({apiName:'k_mutex_lock'});
   assert.equal(panel.viewColumn,api.ViewColumn.Beside,'keep the calling diagram visible');
+  manual.dispose();
+  const lookup={apiName:'k_mutex_lock',diagramColumn:1,sourceColumn:3};
+  manual.open(lookup);
+  assert.equal(panel.viewColumn,3,'reuse the existing source group');
+  panel.viewColumn=1;
+  manual.open(lookup);
+  assert.equal(panel.viewColumn,3,'move a hidden manual off the diagram');
+  manual.open({...lookup,sourceColumn:4});
+  assert.equal(panel.viewColumn,3,'keep a separate manual where the user placed it');
   assert.equal(queue.length,0,'no indexing before the view is ready');
   await listeners.receive({type:'ready'});
   assert.equal(queue.find(row=>row.type==='query').query,'k_mutex_lock');
@@ -180,6 +189,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await listeners.receive(open);
   assert.equal(opened[0].file,path.join(source,'include/zephyr/kernel.h'));
   assert.equal(opened[0].options.selection.start.line,1);
+  assert.equal(opened[0].options.viewColumn,3,'open the result without adding another group');
   await write('include/zephyr/kernel.h','/** @brief New declaration */\nint k_mutex_unlock(void);');
   listeners.save({uri:{scheme:'file',fsPath:opened[0].file}});
   const saved=await results();

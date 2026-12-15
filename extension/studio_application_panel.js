@@ -18,6 +18,15 @@ const {uri_key}=require('./sourceHeaderDiscovery');
 const {export_source_uml,origin_function}=require('./studioSourceUml');
 const {has_cpp_service,cpp_id,clangd_id}=require('./studio_language_service');
 
+function manual_source_column(api,folder,diagramColumn,source) {
+  const editors=(api.window?.visibleTextEditors || []).filter(editor=>
+    editor.viewColumn && editor.viewColumn!==diagramColumn);
+  const exact=editors.find(editor=>editor.document.uri.toString()===source?.toString());
+  const local=exact || editors.find(({document})=>['c','cpp'].includes(document.languageId) &&
+    api.workspace.getWorkspaceFolder(document.uri)?.uri.toString()===folder.uri.toString());
+  return local?.viewColumn;
+}
+
 function configured_application(api,folder,target,context) {
   const key=folder.uri.toString(),selection=target.selection;
   const configured=api.workspace.getConfiguration('zephyrWorkbench',folder.uri).get('locations')?.application;
@@ -158,14 +167,17 @@ class studio_application_panel {
       const {revision,id}=message;
       if (this.disposed || !this.api.workspace.isTrusted || revision!==this.flow.revision ||
           revision!==this.flow.serial || !Number.isSafeInteger(id)) return;
-      const site=this.flow.locations?.get(id)?.row;
+      const location=this.flow.locations?.get(id);
+      const site=location?.row;
       if (!site || !['in','out','access'].includes(site.direction) ||
           typeof site.operation!=='string' || !/^[A-Za-z_]\w{0,119}$/.test(site.operation)) return;
       if (this.target.folder()?.uri.toString()!==this.folder.uri.toString()) {
         return this.panel.webview.postMessage({notice:this.api.env.language.startsWith('zh')?
           '请先选中本工作区，再查询对应的 Zephyr 手册。':'Select this workspace before looking up its Zephyr API.'});
       }
-      return this.api.commands.executeCommand('zephyrWorkbench.searchManual',{apiName:site.operation});
+      const diagramColumn=this.panel.viewColumn;
+      const sourceColumn=manual_source_column(this.api,this.folder,diagramColumn,location.file?.uri);
+      return this.api.commands.executeCommand('zephyrWorkbench.searchManual',{apiName:site.operation,diagramColumn,sourceColumn});
     }
     if (action==='projectFlow' && op==='objectWrappers') return this.wrappers.handle(message);
     if (action==='projectFlow' && (op==='objectLocation' || op==='objectFocus')) return this.flow.object_location(message);
