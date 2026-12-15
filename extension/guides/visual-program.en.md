@@ -80,7 +80,14 @@ Studio fills in unambiguous steps and pauses at the next fork. If only one path 
 
 Tracing uses the current index and build information from functions already analyzed. It does not verify every build condition in the project. Studio excludes calls known to be compiled out and flags paths with uncertain conditions. To avoid recursion, path comparison skips functions already on the path. If the search stops at a limit, the list may be incomplete. Synchronous paths exclude asynchronous wakeups. A function with no known callers still needs an entry binding to appear here.
 
-On refresh, Studio restores the path only if the files, functions and every call site match uniquely in the same application. Otherwise it infers the path again.
+**Pin multiple reading positions.** To compare `main → save_config` with `main → commit_config → save_config`, follow the first path and select a statement or edge in the chart. Open **Pinned** on the path bar and choose **Pin current position**. Follow the other path and pin it too. You can also pin positions in different target functions.
+
+- The number beside **Pinned** counts saved positions. Select a row to return to it. In a long list, filter by function name, file path or line and column. While the index stays the same, Studio restores the exact call site, the selected statement or edge, callees expanded inline, collapsed conditional blocks, zoom and pan.
+- After adjusting the canvas, choose **Update current position** to update the existing pin if the path and selection are unchanged. Choose **Unpin** on a row to remove just that position.
+
+After the index refreshes, Studio checks source files, function signatures and call sites by line and column. If the current browsing path no longer matches uniquely, Studio infers it again. Pins marked “Path unavailable” cannot be opened. You can still open pins marked “New index. Locate by source.” If Studio cannot verify the original statement or edge, it takes you to the verified target function’s entry. Expand callees again as needed.
+
+Pins stay in memory for the current application in this Studio session. Closing the Studio page or switching applications clears the list.
 
 **Move between a work submission and its handler.** For example, `K_WORK_DEFINE(save_work, save_work_fn)` registers the handler for a work item. The interrupt handler `key_isr` calls `k_work_submit(&save_work)` to request execution. When invoked, `save_work_fn` calls `commit_config`.
 

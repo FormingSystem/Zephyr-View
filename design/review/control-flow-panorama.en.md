@@ -33,7 +33,17 @@ Applying a path closes the list, keeps `save_config` as the current target and l
 
 Tracing and comparison use the current index and build information from functions already analyzed. They do not verify every build condition in the project. Studio excludes calls known to be compiled out and flags paths with uncertain conditions. Comparison skips functions already on the current path to avoid cycles. A notice indicates when the search reaches a limit and results may be incomplete. A function with no known callers still needs an entry binding to appear in the list. Asynchronous wakeups do not count as synchronous calls.
 
-When the index refreshes for the same application, Studio checks each file, function and call site starting at the target. It restores the path only if every step has a unique exact match. If any step is missing or ambiguous, Studio infers a path again from the current target and leaves any choice of call sites to the reader.
+### Pinning and restoring reading positions
+
+Open **Pinned** on the call path bar and choose **Pin current position**. You can pin paths from one entry to different targets. You can also pin the first call and the retry from `commit_config` into `save_config` separately. Even with identical function names along both paths, the line and column distinguish the two calls.
+
+**Pinned** shows the number of saved positions. Select a row to return to it. In a long list, filter by function name, path or line and column. With the same path and selection, choose **Update current position** to save canvas adjustments without increasing the count. Choose **Unpin** on a row to remove only that position. Pins stay in memory for this Studio session. Closing the Studio page or switching applications clears them.
+
+| State when restoring | Behavior |
+| --- | --- |
+| The current application’s index is unchanged | Restore the path and exact call sites, the selected statement or edge, callees expanded inline, collapsed conditional blocks, zoom and pan. |
+| Studio has indexed the same application again | Check the target and each call against the source file, function signature, line and column. Each link must match uniquely. Discard temporary identifiers and inline expansions from the old chart. If the path is valid but Studio cannot verify the original statement or edge, open the verified target function at its entry. |
+| A saved function or call site is missing, ambiguous or compiled out, or a call now resolves to a different function | Mark the pin as invalid and disable navigation to it. Studio can infer the current browsing path again from its target while leaving the invalid pin available for removal. |
 
 ### Following asynchronous work submissions
 
@@ -63,10 +73,8 @@ The work item, registration site and handler must each resolve uniquely within t
 7. Submit `save_work` from both `key_isr` and another function. In **Async sources** on the handler path, verify one registration and two submissions. Visit each submission and return. Then open the handler from the submitter and check that returning selects the exact submission. Verify that submitting work did not add `key_isr` to the synchronous entries.
 8. Register `retry_work` with `k_work_init_delayable`, schedule it on a specific queue and verify that the link follows the second argument. Add another initialization site and verify that Studio no longer links the work item to a guessed handler.
 9. Keep one path to the target and add a recursive call to an earlier function on the path. Check that comparison avoids revisiting the same function and that the preview replaces the original path only after you choose **Use path**.
-
-## Future proposals for review
-
-- **Remember multiple paths.** Consider preserving the target, selected call site and expansion state for each entry point so readers can switch between paths.
+10. Enter `save_config` from lines 81 and 83 in turn and pin the same statement in the chart. Restore each pin and choose **Up one level** to verify the exact call site. Pin an edge in another target and update the canvas. Check the count and the restored selection, expanded calls, collapsed blocks, zoom and pan.
+11. Refresh the index and check that valid and invalid pins are distinguishable. Move one call and verify that its old pin cannot jump to the other call. Unpin that position and check that the others remain. Switch applications or close and reopen Studio and verify that the list is empty.
 
 ## First-screen acceptance for hello_world
 
