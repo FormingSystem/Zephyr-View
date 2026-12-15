@@ -67,6 +67,11 @@ function exercise(graph) {
   const query=last();check(query.query==='smn' && query.op==='list','filter over the project');
   const page=(request,label)=>receive({type:'projectChoices',request,offset:0,total:1,files:[{label,uri}]});
   page(before.request,'old');check(!q('.project-file-results li'),'late file search');page(query.request,'src/main.c');
+  const move=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+  move('ArrowDown');
+  check(document.activeElement===q('.project-file-results li button'),'file query moves to the first result');
+  move('ArrowUp');
+  check(document.activeElement===input && last()===query,'return to file query without a new search');
   q('.project-file-results li button').click();const pick=last();check(pick.op==='pick' && pick.uri===uri,'pick authorized result');
   receive({type:'projectPathResult',request:pick.request,ok:true});
   check(!q('.project-file-pane').checkVisibility() && !q('.project-file-results').checkVisibility(),'keep the project graph when opening a file');
@@ -131,6 +136,33 @@ function exercise(graph) {
   occurrence.click();check(last().op==='objectLocation' && last().key===object.key && last().use===1 && last().revision===8 && last().trace,'exact native object evidence and trace highlighting');
   check(document.documentElement.scrollWidth<=innerWidth,'fits current width');
 }
+
+test('shared picker keyboard paging preserves focus, reuses labels and invalidates replaced data',browser_required,t=>
+  exercise_webview(t,{scripts:['ui','resultList'],exercise:()=>{
+    const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+    const picker=new ZephyrResultList((cn,en)=>en,'Symbols',()=>{});
+    document.body.append(picker.root);
+    const key=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+    const filter=query=>{picker.search.value=query;picker.search.dispatchEvent(new Event('input'));};
+    let reads=0;
+    const rows=Array.from({length:65},(_,i)=>({label:'row'+i,get detail(){reads++;return 'source.c';}}));
+    picker.set(rows);
+    picker.search.focus();key('ArrowDown');key('End');key('ArrowDown');
+    check(picker.shown===64 && document.activeElement.textContent.startsWith('row32'),'step into next batch');
+    key('End');key('ArrowDown');key('ArrowDown');
+    check(picker.shown===65 && document.activeElement.textContent.startsWith('row64'),'remain on last row');
+    key('Home');key('ArrowUp');
+    check(document.activeElement===picker.search,'return to input');
+    filter('row6');reads=0;filter('row64');
+    check(reads<=2 && picker.filtered[0]===rows[64],'query extension reuses candidate text');
+    filter('row');
+    check(picker.filtered.length===65,'backspace recovers earlier matches');
+    rows[0].label='new';
+    picker.set(rows);
+    check(picker.filtered.length===64,'replaced labels are indexed again');
+    filter('');
+    check(picker.filtered.length===65,'clearing a filter restores every row');
+  }}));
 
 test('the project flow and current file share a native editor and a scoped file picker',browser_required,t=>
   exercise_webview(t,{scripts:['ui','studioToolbar','resultList','classDiagram','call_paths','projectCallTree','sourceRelations','project_diagram','project_panorama_model','project_panorama_layout','project_panorama_modules','project_panorama','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_object_transfer','project_studio'],

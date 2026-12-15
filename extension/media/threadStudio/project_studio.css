@@ -42,6 +42,9 @@
 }
 #project-studio .zv-symbol-results {list-style:none;padding:0;margin:.15em 0;max-height:32vh;overflow:auto;}
 #project-studio .zv-symbol-results button {display:grid;text-align:start;max-width:100%;width:100%;overflow-wrap:anywhere;}
+#project-studio .zv-symbol-results button:focus-visible {
+  outline-offset:-2px;background:var(--vscode-list-focusBackground);color:var(--vscode-list-focusForeground);
+}
 #project-studio .zv-symbol-results small,.project-status,.project-feedback,.zv-symbol-footer {color:var(--vscode-descriptionForeground);}
 #project-studio .zv-symbol-footer {display:flex;align-items:center;gap:.5em;}
 .project-feedback:empty,.project-status:empty {display:none;}

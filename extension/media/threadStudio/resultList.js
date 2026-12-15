@@ -9,8 +9,7 @@ globalThis.ZephyrResultList=(()=>{
     return search;
   }
 
-  function matches(text,words) {
-    const value=text.toLowerCase();
+  function matches(value,words) {
     return words.every(word=>{
       let index=-1;
       for (const char of word) {
@@ -31,14 +30,44 @@ globalThis.ZephyrResultList=(()=>{
       this.more=button(t('显示更多','Show more'),()=>this.load(this.shown));
       this.footer=el('div','zv-symbol-footer',this.count,this.more);
       this.root=el('div','zv-symbol-list',this.search,this.items,this.footer);
+      this.search.addEventListener('keydown',event=>{
+        if (event.key!=='ArrowDown' || event.isComposing || event.defaultPrevented || event.altKey ||
+            event.shiftKey || event.ctrlKey || event.metaKey) return;
+        const first=this.items.querySelector('button');
+        if (!first?.checkVisibility()) return;
+        event.preventDefault();
+        first.focus();
+      });
+      this.items.addEventListener('keydown',event=>this.move(event));
       this.set([]);
     }
 
+    move(event) {
+      if (event.isComposing || event.defaultPrevented || event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return;
+      const row=event.target.closest('li');
+      if (!row || row.parentElement!==this.items) return;
+      let target;
+      switch (event.key) {
+        case 'ArrowUp': target=row.previousElementSibling;break;
+        case 'ArrowDown': target=row.nextElementSibling;break;
+        case 'Home': target=this.items.firstElementChild;break;
+        case 'End': target=this.items.lastElementChild;break;
+        default: return;
+      }
+      event.preventDefault();
+      if (target) target.querySelector('button').focus();
+      else if (event.key==='ArrowUp') this.search.focus();
+      else if (!this.more.hidden && !this.more.disabled) this.more.click();
+    }
     set(entries) {
+      this.text=new WeakMap();
+      this.query='';
       this.request_page=undefined;this.entries=entries;this.load(0);
     }
     remote(request_page) {
-      this.request_page=request_page;this.entries=[];this.load(0);
+      this.request_page=request_page;
+      this.entries=this.filtered=[];
+      this.load(0);
     }
     load(offset) {
       if (this.request_page) {
@@ -46,8 +75,14 @@ globalThis.ZephyrResultList=(()=>{
         this.more.disabled=true;this.request_page(offset);return;
       }
       if (!offset) {
-        const words=this.search.value.trim().toLowerCase().split(/\s+/);
-        this.filtered=this.entries.filter(entry=>matches(entry.label+' '+(entry.detail || ''),words));
+        const query=this.search.value.trim().toLowerCase();
+        const words=query.split(/\s+/);
+        const candidates=this.query && query.startsWith(this.query) ? this.filtered : this.entries;
+        this.query=query;
+        this.filtered=!query ? this.entries : candidates.filter(entry=>{
+          if (!this.text.has(entry)) this.text.set(entry,(entry.label+' '+(entry.detail || '')).toLowerCase());
+          return matches(this.text.get(entry),words);
+        });
       }
       this.page(this.filtered.slice(offset,offset+32),offset,this.filtered.length);
     }

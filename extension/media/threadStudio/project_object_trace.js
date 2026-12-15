@@ -101,6 +101,7 @@ globalThis.ZephyrProjectObjectTrace=(()=>{
       this.search.search.addEventListener('focus',()=>this.results.hidden=false);
       this.search.search.addEventListener('click',()=>this.results.hidden=false);
       this.search.root.onkeydown=e=>{
+        if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
         if (e.key==='Escape') {this.search.search.focus();this.results.hidden=true;}
         if (e.key==='ArrowDown' && e.target===this.search.search) {this.results.hidden=false;this.search.items.querySelector('button')?.focus();e.preventDefault();}
         if (e.key==='Enter' && e.target===this.search.search && this.search.filtered.length===1) this.choose(this.search.filtered[0].key);

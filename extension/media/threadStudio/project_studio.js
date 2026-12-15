@@ -29,6 +29,7 @@
       for (const type of ['click','focus']) input.addEventListener(type,()=>this.show());
       input.addEventListener('input',()=>{this.path_request=undefined;this.error.textContent='';this.go.disabled=!input.value.trim();this.show();});
       input.addEventListener('keydown',event=>{
+        if (event.isComposing || event.defaultPrevented || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
         if (event.key==='Enter' && input.value.trim()) {event.preventDefault();this.open_path();}
         if (event.key==='ArrowDown') {event.preventDefault();this.show();this.files.items.querySelector('button')?.focus();}
       });
