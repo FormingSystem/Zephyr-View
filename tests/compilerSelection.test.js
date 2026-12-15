@@ -280,6 +280,50 @@ test('manual prefixed GCC selection checks the host executable, file prefix and 
   assert.deepEqual(selection.compiler_request(context,s,s.setup,[]).args,[]);
 });
 
+test('SDK views share target flags until the generated configuration changes',async t=>{
+  const {s,root}=await fixture(t);
+  s.setup.cacheStatus='current';
+  s.target.generated=true;
+  s.target.buildDir=uri(path.join(root,'image'));
+  const image=arch=>[
+    'CONFIG_ARCH="'+arch+'"','CONFIG_BOARD_TARGET="example/soc/cpu"',
+    'CONFIG_SOC_TOOLCHAIN_NAME="dsp"','CONFIG_64BIT=y','CONFIG_APP_TEXT="private"'
+  ].join('\r\n');
+  const file=await put(s.target.buildDir.fsPath,'zephyr/.config',image('arm'));
+  const read=fs.readFile;
+  let reads=0;
+  t.mock.method(fs,'readFile',(path,...args)=>{
+    if (path===file) reads++;
+    return read(path,...args);
+  });
+  const scan=()=>catalog.board_facts(s,s.environment);
+  const [first,second]=await Promise.all([scan(),scan()]);
+  assert.equal(first.arch,'arm');
+  assert.equal(first.target,'example/soc/cpu');
+  assert.equal(first.config.get('CONFIG_SOC_TOOLCHAIN_NAME'),'dsp');
+  assert.equal(first.config.get('CONFIG_64BIT'),'y');
+  assert.equal(first.config.get('CONFIG_APP_TEXT'),'');
+  assert.equal(first,second);
+  assert.equal(await scan(),first);
+  assert.equal(reads,1);
+  clearToolchainDiscovery();
+  assert.equal((await scan()).arch,'arm');
+  assert.equal(reads,2);
+  await put(root,'reconfigured',image('arc'));
+  await fs.rename(path.join(root,'reconfigured'),file);
+  assert.equal((await scan()).arch,'arc','same size replacement takes effect immediately');
+  assert.equal(reads,3);
+  s.setup.readiness={build:['configureFailed']};
+  assert.notEqual((await scan()).source,'.config');
+  s.setup.readiness=undefined;
+  await fs.unlink(file);
+  assert.notEqual((await scan()).source,'.config');
+  await fs.writeFile(file,'CONFIG_APP_TEXT="partial"');
+  assert.notEqual((await scan()).source,'.config');
+  await fs.writeFile(file,image('riscv'));
+  assert.equal((await scan()).arch,'riscv');
+});
+
 test('conditional SDK triplets remain unknown until their Kconfig conditions are known',()=>{
   const script='if(CONFIG_ISA_ARCV3)\nset(CROSS_COMPILE_TARGET_arc arc64-zephyr-elf)\nelse()\nset(CROSS_COMPILE_TARGET_arc arc-zephyr-elf)\nendif()';
   assert.equal(catalog.sdk_triplet(script,{arch:'arc'}),undefined);

@@ -6,13 +6,17 @@ const {hostBinDirectories} = require('./hostExecutables');
 const {readBoards} = require('./boardCatalog');
 const {platformTarget, readPlatformArchitectures} = require('./platformArchitecture');
 const {hasCurrentBuild} = require('./target');
-const {compilerDirectories,toolchainDeclarations,probeCompilerPath} = require('./toolchainDiscoveryCache');
+const {compilerDirectories,toolchainDeclarations,buildArchitectures,probeCompilerPath} = require('./toolchainDiscoveryCache');
 
 const unavailable = error=>['ENOENT','ENOTDIR','EACCES','EPERM','EISDIR'].includes(error.code);
 
 async function text(file) {
   try {return await fs.readFile(file, 'utf8');}
   catch (error) {if (unavailable(error)) return ''; throw error;}
+}
+
+function fileVersion(file,info) {
+  return JSON.stringify([file,...[info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].map(String)]);
 }
 
 // Share small SDK and checkout declarations between the environment picker
@@ -25,8 +29,7 @@ async function declaration(file) {
   catch (error) {if (unavailable(error)) return ''; throw error;}
   if (!info.isFile()) return '';
   if (info.size>64n*1024n) return text(source);
-  const version=[info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].map(String);
-  return toolchainDeclarations.read(JSON.stringify([source,...version]),()=>text(source),Boolean);
+  return toolchainDeclarations.read(fileVersion(source,info),()=>text(source),Boolean);
 }
 
 async function entries(directory) {
@@ -59,13 +62,34 @@ async function platform_architecture(record, board) {
   return architecture(board);
 }
 
+// Only the three target fields and flag states are needed for SDK
+// selection. Keep unrelated application values out of the shared cache.
+async function buildFacts(file) {
+  let info;
+  try {info=await fs.stat(file,{bigint:true});}
+  catch (error) {if (unavailable(error)) return; throw error;}
+  if (!info.isFile() || !info.size) return;
+  const key=fileVersion(probe_path(file),info);
+  return buildArchitectures.read(key,async()=>{
+    const output=await text(file);
+    const selected=new Map();
+    for (const [,name,raw] of output.matchAll(/^(CONFIG_\w+)=(.*)$/gm)) {
+      const value=raw.trim();
+      if (['CONFIG_ARCH','CONFIG_BOARD_TARGET','CONFIG_SOC_TOOLCHAIN_NAME'].includes(name))
+        selected.set(name,value.replace(/^"(.*)"$/,'$1'));
+      else selected.set(name,value==='y' ? 'y' : '');
+    }
+    const arch=selected.get('CONFIG_ARCH');
+    if (!arch) return;
+    const config=Object.freeze({get:name=>selected.get(name),has:name=>selected.has(name)});
+    return Object.freeze({arch,source:'.config',config,target:selected.get('CONFIG_BOARD_TARGET')});
+  },value=>Boolean(value) && info.size<=4n*1024n*1024n);
+}
+
 async function board_facts(s, env) {
   if (hasCurrentBuild(s)) {
-    const output = await text(path.join((s.target.buildDir || s.build).fsPath,'zephyr','.config'));
-    const config = new Map([...output.matchAll(/^(CONFIG_\w+)=(.*)$/gm)].map(([,key,value]) =>
-      [key,value.trim().replace(/^"(.*)"$/,'$1')]));
-    if (config.get('CONFIG_ARCH')) return {arch:config.get('CONFIG_ARCH'),source:'.config',config,
-      target:config.get('CONFIG_BOARD_TARGET')};
+    const facts=await buildFacts(path.join((s.target.buildDir || s.build).fsPath,'zephyr','.config'));
+    if (facts) return facts;
   }
   if (!s.setup.board) return {};
   const name = s.setup.board.split(/[@/]/,1)[0];

@@ -9,6 +9,7 @@ const compilerDirectories = new ProbeCache(128, 5000);
 const toolchainDeclarations = new ProbeCache(128, 5000);
 const platformDescriptors = new ProbeCache(128, 5000);
 const compilerProbes = new ProbeCache(128, 0);
+const buildArchitectures = new ProbeCache(16, 5000);
 
 // Share only unfinished I/O. A subsequent refresh must see a newly created
 // bin directory or a replaced compiler even if the cached names are unchanged.
@@ -18,9 +19,9 @@ function probeCompilerPath(kind, file, load) {
 
 function clearToolchainDiscovery() {
   const caches = [singleBoards, registeredSdks, compilerDirectories, compilerProbes, toolchainDeclarations,
-    westModuleDiscovery, platformDescriptors];
+    westModuleDiscovery, platformDescriptors, buildArchitectures];
   for (const cache of caches) cache.clear();
 }
 
 module.exports = {singleBoards, registeredSdks, compilerDirectories, toolchainDeclarations, probeCompilerPath, westModuleDiscovery,
-  platformDescriptors, clearToolchainDiscovery};
+  platformDescriptors, buildArchitectures, clearToolchainDiscovery};
