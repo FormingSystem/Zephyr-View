@@ -6,6 +6,7 @@ const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
+const {clearToolchainDiscovery} = require('../extension/toolchainDiscoveryCache');
 
 const vscode = {workspace:{isTrusted:true}, l10n:{t:value=>value}, window:{}};
 const loader=Module._load;
@@ -309,6 +310,7 @@ test('SDK version constraints and recorded SDK family remain visible to discover
 test('concurrent SDK catalogs share scripts and image checks while preserving target configurations and paths',async t=>{
   const {sdk,base,gcc}=await fixture(t);
   const alias=process.platform==='win32'?sdk.replace(/^[A-Z]:/,drive=>drive.toLowerCase()):sdk+'/.';
+  await put(sdk,'cmake/Zephyr-sdkConfigVersion.cmake','# package version');
   const wide=await put(sdk,'gnu/aarch64-zephyr-elf/bin/aarch64-zephyr-elf-gcc'+exe,host_image);
   const clang=await put(sdk,'llvm/bin/clang'+exe,host_image);
   const read=fs.readFile,open=fs.open;
@@ -332,7 +334,72 @@ test('concurrent SDK catalogs share scripts and image checks while preserving ta
   await fs.writeFile(gcc,'invalid');
   await fs.unlink(clang);
   assert.deepEqual((await scan()).options,[],'a fresh scan rechecks removal and replacement');
-  assert.equal(reads,14);
+  assert.equal(reads,7,'unchanged declarations survive a refresh even though executables are checked again');
+});
+
+test('checkout, package and compiler views share only current declarations across SDK refreshes',async t=>{
+  const {base,root,sdk}=await fixture(t);
+  const host=await put(base,'cmake/modules/FindHostTools.cmake',
+    'find_package(Zephyr-sdk 1.0)\nset(TOOLCHAIN_VARIANT_COMPILER gnu)');
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const vendor=path.join(root,'external');
+  const script=await put(vendor,'cmake/toolchain/vendor/generic.cmake','if(TOOLCHAIN_VARIANT_COMPILER STREQUAL dsp)');
+  const version=path.join(sdk,'sdk_version');
+  const reads=new Map(),read=fs.readFile;
+  t.mock.method(fs,'readFile',(file,...rest)=>{
+    reads.set(file,(reads.get(file)||0)+1);
+    return read(file,...rest);
+  });
+  const scan=()=>catalog.sdk_catalog(sdk,base,{arch:'arm',config:new Map()});
+  const external=()=>catalog.toolchain_variants(base,vendor);
+  const refresh=()=>Promise.all([catalog.toolchain_variants(base),external(),catalog.sdk_directories(root),scan()]);
+  const first=await refresh();
+  assert.ok(first[0].includes('zephyr/llvm'));
+  assert.deepEqual(first[1],['vendor','vendor/dsp']);
+  assert.deepEqual(first[2],[sdk]);
+  assert.deepEqual(first[3].options.map(row=>row.family),['gnu','llvm']);
+  assert.deepEqual(await refresh(),first);
+  for (const file of [host,script,version,path.join(base,'cmake/toolchain/zephyr/generic.cmake')])
+    assert.equal(reads.get(file),1,file);
+
+  await fs.writeFile(version,'0.9');
+  const later=new Date(Date.now()+5000);
+  await fs.utimes(version,later,later);
+  assert.equal((await scan()).reason,'unsupported','same-size metadata edit invalidates the version gate');
+  assert.equal(reads.get(version),2);
+  const other=path.join(root,'zephyr-sdk-second');
+  await put(other,'sdk_version','1.0');
+  const config=await put(other,'cmake/Zephyr-sdkConfig.cmake','# ready');
+  assert.deepEqual(new Set(await catalog.sdk_directories(root)),new Set([sdk,other]));
+  await fs.unlink(config);
+  assert.deepEqual(await catalog.sdk_directories(root),[sdk]);
+  await fs.unlink(script);
+  assert.deepEqual(await external(),[]);
+  await fs.writeFile(script,'if(TOOLCHAIN_VARIANT_COMPILER STREQUAL risc)');
+  assert.deepEqual(await external(),['vendor','vendor/risc']);
+  assert.equal(reads.get(host),1,'only changed declarations are read again');
+  clearToolchainDiscovery();
+  await external();
+  assert.equal(reads.get(host),2,'explicit refresh invalidates declaration snapshots too');
+});
+
+test('temporarily unreadable and oversized toolchain declarations cannot poison the next picker',async t=>{
+  const {base,root}=await fixture(t);
+  const file=await put(root,'cmake/toolchain/custom/generic.cmake','if(TOOLCHAIN_VARIANT_COMPILER STREQUAL local)');
+  let attempts=0;
+  const read=fs.readFile;
+  t.mock.method(fs,'readFile',async (source,...rest)=>{
+    if (source===file && ++attempts===1) throw Object.assign(Error('denied'),{code:'EACCES'});
+    return read(source,...rest);
+  });
+  const scan=()=>catalog.toolchain_variants(base,root);
+  assert.deepEqual(await scan(),[]);
+  assert.deepEqual(await scan(),['custom','custom/local']);
+  assert.equal(attempts,2);
+  await fs.writeFile(file,'#'+'x'.repeat(65536)+'\nif(TOOLCHAIN_VARIANT_COMPILER STREQUAL remote)');
+  assert.deepEqual(await scan(),['custom','custom/remote']);
+  assert.deepEqual(await scan(),['custom','custom/remote']);
+  assert.equal(attempts,4,'large files remain readable but do not occupy the metadata cache');
 });
 
 test('SDK gates are independent per checkout and installation and refresh without masking legacy targets',async t=>{

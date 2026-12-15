@@ -6,11 +6,27 @@ const {hostBinDirectories} = require('./hostExecutables');
 const {readBoards} = require('./boardCatalog');
 const {platformTarget, readPlatformArchitectures} = require('./platformArchitecture');
 const {hasCurrentBuild} = require('./target');
-const {compilerDirectories,probeCompilerPath} = require('./toolchainDiscoveryCache');
+const {compilerDirectories,toolchainDeclarations,probeCompilerPath} = require('./toolchainDiscoveryCache');
+
+const unavailable = error=>['ENOENT','ENOTDIR','EACCES','EPERM','EISDIR'].includes(error.code);
 
 async function text(file) {
   try {return await fs.readFile(file, 'utf8');}
-  catch (error) {if (['ENOENT','ENOTDIR','EACCES','EPERM','EISDIR'].includes(error.code)) return ''; throw error;}
+  catch (error) {if (unavailable(error)) return ''; throw error;}
+}
+
+// Share small SDK and checkout declarations between the environment picker
+// and the per-board compiler list. Always recheck the file version. Project
+// configuration, package listings and executable probes stay live.
+async function declaration(file) {
+  const source=probe_path(file);
+  let info;
+  try {info=await fs.stat(source,{bigint:true});}
+  catch (error) {if (unavailable(error)) return ''; throw error;}
+  if (!info.isFile()) return '';
+  if (info.size>64n*1024n) return text(source);
+  const version=[info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].map(String);
+  return toolchainDeclarations.read(JSON.stringify([source,...version]),()=>text(source),Boolean);
 }
 
 async function entries(directory) {
@@ -120,14 +136,14 @@ async function toolchain_variants(base,root=base) {
   return probeCompilerPath('variants',JSON.stringify([base,root]),async()=>{
     const location=path.join(root,'cmake','toolchain');
     const [dirs,host]=await Promise.all([
-      entries(location),base ? text(path.join(base,'cmake','modules','FindHostTools.cmake')) : ''
+      entries(location),base ? declaration(path.join(base,'cmake','modules','FindHostTools.cmake')) : ''
     ]);
     const choices=new Set(root===base?['cross-compile','zephyr']:[]);
     const families=host.replace(/#[^\n]*/g,'').includes('TOOLCHAIN_VARIANT_COMPILER');
     const pending=dirs.filter(d=>d.isDirectory() && /^[\w][\w.+-]*$/.test(d.name)).values();
     async function worker() {
       for(const {name} of pending) {
-        const integration=await text(path.join(location,name,'generic.cmake'));
+        const integration=await declaration(path.join(location,name,'generic.cmake'));
         if(!integration)continue;
         choices.add(name);
         if(!families)continue;
@@ -144,12 +160,12 @@ async function toolchain_variants(base,root=base) {
 // A checkout determines which SDK versions and compiler families it can use.
 // Resolve these gates before touching optional toolchains on a slow mount.
 async function sdk_metadata(sdk, base) {
-  const integration = await text(path.join(base,'cmake','toolchain','zephyr','generic.cmake'));
+  const integration = await declaration(path.join(base,'cmake','toolchain','zephyr','generic.cmake'));
   if (!integration) return;
   const [host_tools,version,version_script] = await Promise.all([
-    text(path.join(base,'cmake','modules','FindHostTools.cmake')),
-    text(path.join(sdk,'sdk_version')),
-    text(path.join(sdk,'cmake','Zephyr-sdkConfigVersion.cmake'))
+    declaration(path.join(base,'cmake','modules','FindHostTools.cmake')),
+    declaration(path.join(sdk,'sdk_version')),
+    declaration(path.join(sdk,'cmake','Zephyr-sdkConfigVersion.cmake'))
   ]);
   if (incompatible_sdk(host_tools,version_script,version.trim())) return {reason:'unsupported'};
   const rules = integration.replace(/#[^\n]*/g,'');
@@ -157,11 +173,11 @@ async function sdk_metadata(sdk, base) {
     rules.includes('TOOLCHAIN_VARIANT_COMPILER');
   const sdk_cmake = path.join(sdk,'cmake','zephyr');
   const [modern,llvm,arm64] = await Promise.all([
-    text(path.join(sdk_cmake,'gnu','target.cmake')),
-    families && rules.includes('/llvm/generic.cmake') ? text(path.join(sdk_cmake,'llvm','target.cmake')) : '',
-    text(path.join(base,'arch','arm64','Kconfig'))
+    declaration(path.join(sdk_cmake,'gnu','target.cmake')),
+    families && rules.includes('/llvm/generic.cmake') ? declaration(path.join(sdk_cmake,'llvm','target.cmake')) : '',
+    declaration(path.join(base,'arch','arm64','Kconfig'))
   ]);
-  const script = modern || await text(path.join(sdk_cmake,'target.cmake'));
+  const script = modern || await declaration(path.join(sdk_cmake,'target.cmake'));
   // Only a literal architecture test is evidence. Do not infer support
   // from unrelated CONFIG_* tests or commented-out targets.
   const tests=llvm.replace(/#[^\n]*/g,'').matchAll(
@@ -181,8 +197,8 @@ function probe_image(file) {
 
 async function sdk_catalog(sdk, base, facts) {
   if (!sdk || !facts.arch || !base) return {options:[]};
-  // Only coalesce unfinished I/O. Even two simultaneous builds for the
-  // same board can choose different triplets through Kconfig.
+  // Share an in-flight metadata query but resolve the triplet per build.
+  // Two simultaneous builds of the same board can differ through Kconfig.
   const key = JSON.stringify([probe_path(sdk),probe_path(base)]);
   const metadata = await probeCompilerPath('sdk-metadata',key,()=>sdk_metadata(sdk,base));
   if (!metadata) return {options:[]};
@@ -287,8 +303,8 @@ async function sdk_directories(hint,package_dir,all=true) {
 }
 
 async function select_sdk(hint,preferred,all) {
-  const valid=async dir=>dir && Boolean(await text(path.join(dir,'sdk_version'))) &&
-    Boolean(await text(path.join(dir,'cmake','Zephyr-sdkConfig.cmake')));
+  const valid=async dir=>dir && Boolean(await declaration(path.join(dir,'sdk_version'))) &&
+    Boolean(await declaration(path.join(dir,'cmake','Zephyr-sdkConfig.cmake')));
   if (await valid(hint)) return [hint];
   const matches=await valid(preferred)?[preferred]:[];
   if (!hint || (!all && matches.length)) return matches;
