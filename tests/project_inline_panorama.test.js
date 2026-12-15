@@ -935,6 +935,47 @@ test('selecting a later direct caller keeps both expanded lists and updates only
   });
 });
 
+test('choice filters match arguments and enclosing guards at one exact line and column',browser_required,t=>
+  runStudio(t,application({
+    'src/main.c':['int main(void) {','  if (ready) {','    if (enabled) emit(READY_ON); emit(READY_OFF);','  }',
+      ...Array.from({length:96},(_,i)=>'  emit('+i+');'),'  return 0;','}'],
+    'src/emit.c':['void emit(int value) { publish(value); }']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const target=model.functions.find(fn=>fn.name==='emit'),main=model.functions.find(fn=>fn.name==='main');
+    receive({type:'openProjectStudio',application:'Emitter',trusted:true});receive(model);
+    receive({type:'projectLocation',uri:target.uri,line:1,column:6});
+    const req=messages.findLast(m=>m.op==='controlFlow');
+    receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    const path=document.querySelector('.pan-path .pan-call-path'),before=messages.length;
+    const one=s=>path.querySelector(s),rows=()=>[...path.querySelectorAll('.call-branch')];
+    const filter=value=>{
+      const input=one('.call-filter');
+      input.value=value;input.dispatchEvent(new Event('input'));
+    };
+    one('.call-up').click();one('.call-origins').click();one('.call-compare').click();
+    filter('L3');
+    check(rows().length===2 && rows()[0].textContent.includes('emit(READY_ON)') &&
+      rows()[1].textContent.includes('emit(READY_OFF)'),'line 3 excludes lines 30 through 39 and shows both arguments');
+    const later=main.calls.at(-1),line=later.line;
+    let reads=0;
+    Object.defineProperty(later,'line',{get(){reads++;return line;}});
+    filter('ready_off enabled L3');
+    check(!rows().length,'an argument and condition on separate calls do not match');
+    const query='SRC\\main.c emit(READY_ON) ready L3:'+(main.calls[0].column+1);
+    filter(query);
+    check(rows().length===1 && rows()[0].title.includes('if (ready)') && rows()[0].title.includes('if (enabled)'),
+      'search by path, argument, outer condition and precise column');
+    filter('L3:1');check(!rows().length,'column 1 does not include column 18');
+    filter('L30');check(rows().length===1 && !reads,'reuse the line index on a new exact coordinate');
+    one('.call-previous').click();one('.call-origin').click();
+    filter('emit(READY_OFF) L3');
+    check(rows().length===1 && messages.length===before,'shortest-path selection shares the filter without editor jumps');
+    rows()[0].click();
+    check(one('.call-link').textContent==='L3:'+(main.calls[1].column+1),'apply the requested invocation');
+  }));
+
 test('backtracking a draft restores paged entries, exact columns and focus without re-indexing the fork',browser_required,t=>{
   const jobs=Array.from({length:32},(_,i)=>'worker_'+String(i).padStart(2,'0'));
   const files={'sink.c':['void sink(void) { publish(); }'],'stage.c':['void stage(void) { sink(); sink(); }']};

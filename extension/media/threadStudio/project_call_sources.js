@@ -555,6 +555,7 @@ globalThis.ZephyrCallSources=(()=>{
       }
       // Sort and index each draft layer once, even when revisiting a prefix.
       choice.rows??=this.branchRows(choice);
+      list.classList.add('call-choice-list');
       this.rows(list,choice.rows);
     }
 
@@ -563,11 +564,10 @@ globalThis.ZephyrCallSources=(()=>{
       const alternatives=groups.flatMap(group=>group.sites.map(site=>({group,site})));
       alternatives.sort(compare?(a,b)=>a.group.distance-b.group.distance || byLocation(a,b):byLocation);
       return alternatives.map(({group,site})=>{
-        const guard=site.guards?.at(-1);
-        const branch=guard?.branch==='true'?t('是','Yes'):guard?.branch==='false'?t('否','No'):'';
-        const condition=[guard?.label,branch].filter(Boolean).join(' · ');
+        const {expression,guards,key}=this.describe(site);
+        const condition=guards.at(-1);
         return {
-          key:words(group.name,group.fn.path,site.path,at(site),condition),
+          site,key:words(group.name,group.fn.path,site.path,key).replaceAll('\\','/'),
           build:()=>{
             const item=this.action('',()=>{
               const next=[...path,{fn:group.fn,via:site}];
@@ -576,8 +576,9 @@ globalThis.ZephyrCallSources=(()=>{
             },'call-branch');
             item.dataset.site=site.id;
             item.setAttribute('aria-pressed',String(nav.path.some(row=>row.via===site)));
-            item.title=site.path+' · '+at(site)+' → '+nav.view.label(group.fn);
-            item.append(el('span','call-position',at(site)),el('strong','',group.name));
+            item.title=[site.path+' · '+at(site)+' → '+nav.view.label(group.fn),expression,...guards].join('\n');
+            const label=site.args && group.sites.length>1?expression:group.name;
+            item.append(el('span','call-position',at(site)),el('strong','',label));
             if (compare) this.preview(item,group);
             if (condition) item.append(el('small','call-file',condition));
             this.badge(item,trace.state(site)==='unknown'?'unknown':group.compileState);
@@ -587,6 +588,32 @@ globalThis.ZephyrCallSources=(()=>{
           }
         };
       });
+    }
+
+    matchingBranches(choice,tokens) {
+      // One fork belongs to one caller. Build its line buckets only when a
+      // coordinate is requested, then narrow the same bucket by column.
+      const terms=[];
+      let rows=choice.rows;
+      for (const token of tokens) {
+        const location=/^l(\d+)(?::(\d+))?$/.exec(token);
+        if (!location) {
+          terms.push(token.replaceAll('\\','/'));
+          continue;
+        }
+        if (!choice.lines) {
+          choice.lines=new Map();
+          for (const row of choice.rows) {
+            const {line}=row.site;
+            if (!choice.lines.has(line)) choice.lines.set(line,[]);
+            choice.lines.get(line).push(row);
+          }
+        }
+        const line=Number(location[1]);
+        rows=rows===choice.rows?choice.lines.get(line) || []:rows.filter(row=>row.site.line===line);
+        if (location[2]) rows=rows.filter(row=>row.site.column+1===Number(location[2]));
+      }
+      return terms.length?rows.filter(row=>terms.every(term=>row.key.includes(term))):rows;
     }
 
     drawComparison(list,{path,groups,complete,truncated}) {
@@ -649,6 +676,7 @@ globalThis.ZephyrCallSources=(()=>{
     rows(list,rows,count=rows.length,firstPage=this.restoreCount || pageSize) {
       const {el}=ThreadStudioUI,{nav,t}=this;
       const body=el('div','call-results');
+      const choice=list.classList.contains('call-choice-list') && this.choices.at(-1);
       const render=()=>{
         nav.buttons.clear();
         nav.groups.clear();
@@ -656,16 +684,22 @@ globalThis.ZephyrCallSources=(()=>{
         if (list.classList.contains('call-ordered')) list.querySelector('.call-site-controls')?.remove();
         const query=this.query.trim().toLowerCase();
         const tokens=query.split(/\s+/);
+        // The most recent filtered batch belongs to this fork. Going back
+        // reuses the result without retaining controls from the old list.
+        if (query && choice && choice.filter?.query!==query) {
+          choice.filter={query,rows:this.matchingBranches(choice,tokens)};
+        }
+        const visible=query && choice?choice.filter.rows:rows;
         let cursor=0,more;
         const append=()=>{
           more?.remove();
           let remaining=firstPage;
           firstPage=pageSize;
-          while (cursor<rows.length && remaining) {
-            const row=rows[cursor++];
+          while (cursor<visible.length && remaining) {
+            const row=visible[cursor++];
             let sites=row.sites;
             if (query && row.direct) sites=this.matchingSites(row,tokens);
-            else if (query && !row.key.includes(query)) {
+            else if (query && !choice && !row.key.includes(query)) {
               sites=sites?.filter(site=>at(site).toLowerCase().includes(query));
               if (!sites) continue;
             }
@@ -673,7 +707,7 @@ globalThis.ZephyrCallSources=(()=>{
             body.append(row.build(sites));
             remaining--;
           }
-          if (cursor<rows.length) {
+          if (cursor<visible.length) {
             more=this.action(t('显示更多','Show more'),append,'call-more-results');
             body.append(more);
           }
@@ -692,7 +726,7 @@ globalThis.ZephyrCallSources=(()=>{
       if (this.query || searchable || scope) {
         const search=ThreadStudioUI.el('input','call-filter');
         search.type='search';
-        search.placeholder=list.classList.contains('call-direct-list')
+        search.placeholder=list.matches('.call-direct-list,.call-choice-list')
           ? t('函数、参数、条件、文件或 L12:3','Call, argument, condition, file or L12:3')
           : t('筛选函数、路径或行列','Filter by function, path or location');
         search.setAttribute('aria-label',search.placeholder);
