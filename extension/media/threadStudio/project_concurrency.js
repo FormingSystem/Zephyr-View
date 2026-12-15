@@ -52,12 +52,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         callers.get(id).add(fn.id);
       }
     }
-    // Breadth-first traversal shares the owner index. Keep distances for
-    // just one destination, regardless of the number of accesses in the app.
-    let destination,distances;
+    // Drawing the owner list must not fill the route cache. Only retain
+    // destinations actually walked, within both a target and a node budget.
+    const recent=new Map(),maxTargets=8,maxNodes=16384,maxSitesPerTarget=4096;
+    let nodes=0;
     function search(id) {
-      destination=id;
-      distances=new Map([[id,0]]);
+      const distances=new Map([[id,0]]);
       const starts=[];
       for (const [next,depth] of distances) {
         if (!available(functions.get(next))) continue;
@@ -65,17 +65,46 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         for (const caller of callers.get(next) || []) if (!distances.has(caller)) distances.set(caller,depth+1);
       }
       memo.set(id,starts);
-      return starts;
+      return distances;
     }
-    const owners=id=>memo.get(id) || search(id);
-    function route(entry,target) {
-      if (!entry || !owners(target.id).includes(entry)) return;
-      if (destination!==target.id) search(target.id);
-      const root=functions.get(entry.targets[0]);
+    function owners(id) {
+      if (!memo.has(id)) search(id);
+      return memo.get(id);
+    }
+    function routes(id) {
+      const cached=recent.get(id);
+      if (cached) {
+        recent.delete(id);recent.set(id,cached);
+        return cached;
+      }
+      const depth=search(id),choices=new Map();
+      let sites=0;
       // Each edge decreases distance. This excludes cycles and keeps every
       // same-length branch and every repeated call site in source order.
-      const depth=distances;
-      return {root,options:fn=>fn.calls.filter(site=>direct(site) && depth.get(site.targets[0])===depth.get(fn.id)-1)};
+      function options(fn) {
+        if (choices.has(fn)) return choices.get(fn);
+        const next=depth.get(fn.id)-1;
+        const result=fn.calls.filter(site=>direct(site) && depth.get(site.targets[0])===next);
+        if (sites+result.length<=maxSitesPerTarget) {
+          choices.set(fn,result);sites+=result.length;
+        }
+        return result;
+      }
+      const result={size:depth.size,options};
+      if (depth.size>maxNodes) return result;
+      while (recent.size>=maxTargets || nodes+depth.size>maxNodes) {
+        const oldest=recent.keys().next().value;
+        nodes-=recent.get(oldest).size;
+        recent.delete(oldest);
+      }
+      recent.set(id,result);nodes+=depth.size;
+      return result;
+    }
+    function route(entry,target) {
+      if (!entry) return;
+      const trace=routes(target.id);
+      if (!memo.get(target.id).includes(entry)) return;
+      return {root:functions.get(entry.targets[0]),options:trace.options};
     }
     return {owners,route};
   }

@@ -565,6 +565,38 @@ test('shortest access paths preserve equal branches and stop at indirect and def
     }});
 });
 
+test('multiple access paths reuse distances and choices within both cache budgets',browser_required,async t=>{
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:view([file('src/main.c','int main(void) { return 0; }')]),exercise:model=>{
+      const panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,send:()=>{}});
+      const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const entry=model.entries[0],root=model.functions[0];
+      let visits=0,scans=0;
+      const call=fn=>({direction:'call',targets:[fn.id],get inBuild(){scans++;return true;}});
+      const targets=Array.from({length:10},(_,i)=>({id:i+10000,calls:[]}));
+      const branches=Array.from({length:2999},(_,i)=>({id:i+100,get inBuild(){visits++;return true;},
+        calls:targets.slice(0,6).map(call)}));
+      root.calls=branches.map(call);
+      model.functions.push(...branches,...targets);
+      panel.update(model);
+      const route=i=>panel.data.route(entry,targets[i]);
+      const read=i=>route(i).options(root);
+      for (let i=0;i<4;i++) check(read(i).length===branches.length,'all equally short options');
+      visits=scans=0;
+      for (let i=0;i<160;i++) check(read(i%4).length===branches.length,'stable choices');
+      check(!visits && !scans,'warm alternation does not revisit nodes or scan caller sites');
+      read(4);read(0);read(5);
+      visits=0;read(0);check(!visits,'recently read target stays cached');
+      read(1);check(visits>0,'total node budget evicts the oldest target');
+      root.calls=targets.map(call);
+      panel.update({...model,functions:[root,...targets],revision:8});
+      const first=read(0);
+      check(first.length===1 && first[0]===root.calls[0],'a new model never reuses the previous graph');
+      for (let i=1;i<9;i++) read(i);
+      scans=0;read(0);check(scans>0,'target count bounds small graphs too');
+    }});
+});
+
 test('a resolved extern focuses the same queue and both task sites across files',browser_required,async t=>{
   const sources={
     'queues.h':'extern struct k_msgq samples;\nextern struct k_msgq unbound;',
