@@ -91,6 +91,19 @@ function watchCandidates(variables) {
     typeof value==='string' && value!==type && !/^(?:|…|\.\.\.|<.*>)$/.test(value) ? name : null);
 }
 
+// DAP setVariable addresses a child by name, not by its displayed index.
+// An adapter cannot distinguish two children with the same name here.
+function blockedEdits(variables) {
+  const first=new Map(),blocked=new Set();
+  for (const [i,{name,value,presentationHint}] of variables.entries()) {
+    if (!name || typeof value!=='string' || presentationHint?.attributes?.includes('readOnly')) blocked.add(i);
+    if (first.has(name)) {
+      blocked.add(first.get(name));blocked.add(i);
+    } else first.set(name,i);
+  }
+  return [...blocked];
+}
+
 /** Own the Studio inspector's frame handles for one suspension, and watches for one session. */
 class StudioDebugInspector {
   constructor(reportWatches) {
@@ -159,6 +172,8 @@ class StudioDebugInspector {
       if (candidateRows!==model.variables) {
         candidateRows=model.variables;
         model.watchCandidates=watchCandidates(model.variables);
+        delete model.editStale;
+        if (record.capabilities?.supportsSetVariable) model.blockedEdits=blockedEdits(model.variables);
         this.candidateVersion=this.cache.version;
         compared=undefined;
         if (this.baseline && model.path.length===1 && localScope(model)===base.scope) {
@@ -428,10 +443,19 @@ class StudioDebugInspector {
       this.watches.add(expression);
       return this.read(async()=>({watches:[...model.watches,await this.watch(expression,model.frameId)]}));
     }
-    if (op==='setValue' && capabilities.supportsSetVariable && typeof id?.value==='string' &&
-        model.variables.some(row=>row.name===id.name) && model.path.length) {
+    if (op==='setValue' && capabilities.supportsSetVariable) {
+      if (!id || id.frameId!==model.frameId || id.viewId!==model.viewId || !id.ref ||
+          id.ref!==model.path.at(-1)?.ref || !Number.isSafeInteger(id.index) ||
+          typeof id.value!=='string' || !id.value.trim() ||
+          (model.blockedEdits ?? blockedEdits(model.variables)).includes(id.index)) return;
+      const row=model.variables[id.index];
+      if (!row || row.name!==id.name || row.value===id.value) return;
+      if (this.candidateVersion!==this.version()) {
+        model.editStale=true;
+        return this.publish();
+      }
       return this.read(async valid=>{
-        await session.customRequest('setVariable',{variablesReference:model.path.at(-1).ref,name:id.name,value:id.value});
+        await session.customRequest('setVariable',{variablesReference:id.ref,name:row.name,value:id.value});
         if (!valid()) return;
         this.cache.clear();
         this.stopFollowing(model.following ? 'write' : undefined);

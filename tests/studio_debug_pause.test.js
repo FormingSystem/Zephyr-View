@@ -113,6 +113,22 @@ async function followRealMember(h,waitLine,targets) {
     await act('watchSource',{expression,stop:from,viewId:latest.viewId,frameId:latest.frameId});
     assert.equal(opened.line,lineBefore);
     assert.equal(state.frame.line,targets[2]);
+    // Mutate the selected child only after the step comparisons. A rejected
+    // expression must leave this view usable for the corrected write.
+    const edit={frameId:latest.frameId,viewId:latest.viewId,ref:latest.path.at(-1).ref,
+      index:latest.variables.findIndex(row=>row.name==='value'),name:'value'};
+    await act('setValue',{...edit,value:'22'});
+    assert.equal(state.inspection.watchStep.count,4);
+    await act('setValue',{...edit,value:'unknown_probe_symbol'});
+    assert.ok(state.inspection.error);
+    assert.equal(state.inspection.viewId,latest.viewId);
+    await act('setValue',{...edit,value:'31'});
+    const written=await ready();
+    assert.equal(written.variables[edit.index].value,'31');
+    assert.deepEqual(written.watches,[{expression,value:'31'},{expression:peer,value:'11'}]);
+    assert.notEqual(written.viewId,edit.viewId);
+    await act('setValue',{...edit,value:'99'});
+    assert.equal(state.inspection.variables[edit.index].value,'31');
     const caller=state.frames.find(frame=>frame.name==='main');
     assert.ok(caller);
     await act('inspect',caller.id);

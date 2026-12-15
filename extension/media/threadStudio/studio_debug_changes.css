@@ -244,6 +244,12 @@
 }
 .studio-inspector :is(dd,.studio-watch-row) {flex-wrap:wrap;}
 .studio-inspector :is(dt,code,dd > form) {overflow-wrap:anywhere;min-width:0;max-width:100%;}
+.studio-debug-values .studio-edit-value {flex:1 1 18rem;flex-wrap:wrap;gap:.25rem;}
+.studio-debug-values .studio-edit-value input {flex:1 1 8rem;font-family:var(--vscode-editor-font-family,monospace);}
+.studio-edit-value small {flex:1 0 100%;min-width:0;color:var(--vscode-errorForeground);}
+@container (max-width:32rem) {
+  .studio-debug-values dd:has(> .studio-edit-value) {grid-column:1 / -1;}
+}
 .studio-inspector .studio-value-change {
   background:color-mix(in srgb,var(--vscode-editorInfo-foreground,#3794ff) 11%,transparent);
 }

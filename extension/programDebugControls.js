@@ -224,9 +224,9 @@ class ProgramDebugControls {
           shown.viewId!==id?.viewId || shown.back.viewId!==id?.backViewId) return;
       return this.inspect_frame(record,location,shown.back.frameId,true);
     }
-    if (this.inspecting && threadId===thread.id && ['scope','expand','parent','watchVariable','followPath'].includes(op))
+    if (this.inspecting && threadId===thread.id && ['scope','expand','parent','watchVariable','followPath','setValue'].includes(op))
       return this.inspector.act(op,id,record.capabilities);
-    if (this.inspecting && ['watchAdd','watchRemove','setValue','memory','assembly'].includes(op))
+    if (this.inspecting && ['watchAdd','watchRemove','memory','assembly'].includes(op))
       return this.inspector.act(op,id,record.capabilities);
     if (op==='moreFrames' && threadId===thread.id && location.data.hasMore)
       return this.read_stack(record,location).catch(error=>this.failed(location,error));

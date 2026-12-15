@@ -624,6 +624,12 @@ test('a hung adapter thread query cannot block exit; its late reply cannot inter
   assert.equal(h.state().sessionId,'replacement');
 });
 
+function editRequest(state,index,value) {
+  const {token,thread,inspection:{frameId,viewId,variables,path}}=state;
+  return {op:'setValue',token,threadId:thread.id,
+    id:{frameId,viewId,ref:path.at(-1).ref,index,name:variables[index].name,value}};
+}
+
 test('the studio inspector addresses the requested frame and scope, updates watches, and discards stale memory data',async()=>{
   const h=fixture(),a=h.connect('arm');let value='5';
   a.tracker.onDidSendMessage({type:'response',command:'initialize',success:true,body:{
@@ -639,7 +645,7 @@ test('the studio inspector addresses the requested frame and scope, updates watc
   const act=(op,id)=>h.controls.handle({op,id,token:h.state().token});
   await act('inspect',12);assert.equal(h.state().inspection.variables[0].name,'counter');
   await h.browse('scope',1);assert.equal(h.state().inspection.variables[0].name,'r0');
-  await h.browse('scope',0);await act('watchAdd','counter');await act('setValue',{name:'counter',value:'7'});
+  await h.browse('scope',0);await act('watchAdd','counter');await h.controls.handle(editRequest(h.state(),0,'7'));
   assert.equal(h.state().inspection.watches[0].value,'7');
   assert.equal(h.state().inspection.variables[0].value,'7');
   await act('assembly','');assert.deepEqual(h.state().inspection.listing,['0x2000  mov r0, r1']);
@@ -902,6 +908,89 @@ test('fast watches have no progress traffic and obsolete batches cannot overwrit
   assert.equal(h.state().inspection,undefined);
 });
 
+test('editing a local requires a unique writable child in the exact paused thread and variable view',async t=>{
+  const h=inspecting(t);
+  h.tracker.onDidSendMessage({type:'response',command:'initialize',success:true,body:{supportsSetVariable:true}});
+  h.results.variables=()=>({variables:[
+    {name:'x',value:'1'},{name:'y',value:'0',presentationHint:{attributes:['readOnly']}},
+    {name:'z',value:'3'},{name:'x',value:'5'}]});
+  h.event('stopped',{threadId:4});await turn();await h.act('inspect');
+  const state=h.state(),write=editRequest(state,2,'7');
+  assert.deepEqual([...state.inspection.blockedEdits].sort(),[0,1,3]);
+  const apply=request=>h.controls.handle(request);
+  for (const index of [0,1,3]) await apply(editRequest(state,index,'7'));
+  await apply({...write,threadId:9});
+  for (const change of [{frameId:7},{viewId:0},{ref:88},{name:'x'},{index:3},{value:'3'},{value:'  '}])
+    await apply({...write,id:{...write.id,...change}});
+  await h.act('inspect',7);
+  await apply(write);
+  assert.equal(h.calls('setVariable').length,0);
+  assert.equal(h.calls('variables').length,2);
+  const updated=editRequest(h.state(),2,'7');
+  h.results.setVariable=()=>{throw Error('Invalid value');};
+  await apply(updated);
+  assert.deepEqual(h.calls('setVariable'),[{variablesReference:17,name:'z',value:'7'}]);
+  assert.equal(h.state().inspection.error,'Invalid value');
+  assert.equal(h.state().inspection.viewId,updated.id.viewId);
+  h.tracker.onDidSendMessage({type:'response',command:'setExpression',success:true});
+  await apply(updated);
+  assert.equal(h.state().inspection.editStale,true);
+  assert.equal(h.calls('setVariable').length,1);
+});
+
+test('inline editing preserves values and supports cancel, retry and stale draft rejection',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',
+    exercise:()=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+      const frame={id:5,name:'process',line:10,path:'/src/main.c'};
+      const state={phase:'stopped',active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],
+        thread:{id:9},capabilities:{supportsSetVariable:true}};
+      const inspection={frameId:5,viewId:11,variables:[{name:'count',value:'20',previous:'18'},{name:'ro',value:'3'}],
+        blockedEdits:[1],scopes:[],path:[{name:'Locals',ref:88}],watches:[],previousLine:9};
+      const update=patch=>bar.update({...state,inspection:{...inspection,...patch}});
+      bar.trust(true);bar.update(state);host.querySelector('[data-debug-panel=inspector]').click();update();
+      const {panel}=bar.inspector;
+      const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(0,180));};
+      const edits=panel.querySelectorAll('.studio-edit-variable'),edit=edits[0];
+      expect(edits.length===1,'read-only child');
+      for (const width of [300,840]) {
+        panel.style.width=width+'px';
+        edit.click();
+        const {form,value}=bar.inspector.editing;
+        expect(value===document.activeElement && value.selectionEnd===2 && value.value==='20','focus and select');
+        expect(form.parentElement.querySelector('code').innerText.includes('18 → 20'),'preserve comparison');
+        expect(panel.scrollWidth<=panel.clientWidth && value.clientWidth>70,'usable width');
+        value.value='7';form.querySelector('button[type=button]').click();
+        expect(!form.isConnected && document.activeElement===edit && actions.length===1,'cancel locally');
+      }
+      edit.click();bar.inspector.editing.form.requestSubmit();
+      edit.click();bar.inspector.editing.value.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      expect(document.activeElement===edit && !panel.hidden && actions.length===1,'Escape and unchanged value');
+      edit.click();
+      const {form,value,save}=bar.inspector.editing;
+      value.value='bad';form.requestSubmit();form.requestSubmit();
+      const action=actions[1];
+      expect(actions.length===2 && action.op==='setValue' && action.threadId===9 && action.id.viewId===11 &&
+        action.id.name==='count' && action.id.index===0 && action.id.frameId===5 && action.id.ref===88,'send once');
+      update({busy:true});update({error:'Invalid value'});
+      expect(form.innerText.includes('Invalid value') && value.value==='bad' && !save.disabled,'retain failed input');
+      value.value='22';form.requestSubmit();
+      expect(actions.length===3 && actions[2].id.value==='22','retry');
+      update({viewId:12});
+      form.dispatchEvent(new Event('submit',{cancelable:true}));
+      expect(!form.isConnected && !bar.inspector.editing && actions.length===3,'discard old view');
+      const current=panel.querySelector('.studio-edit-variable');
+      current.click();
+      const draft=bar.inspector.editing;
+      draft.value.value='9';draft.form.requestSubmit();
+      update({viewId:12,editStale:true});
+      expect(draft.value.readOnly && draft.save.disabled && draft.error.innerText.includes('Reopen'),'external write');
+      draft.form.querySelector('button[type=button]').click();
+      expect(current.disabled && panel.innerText.includes('Reopen'),'reinspect before writing again');
+    }}));
+
 test('a successful write followed by a failed local refresh clears old values and refreshes watches',async t=>{
   const h=inspecting(t);
   h.tracker.onDidSendMessage({type:'response',command:'initialize',success:true,body:{
@@ -914,7 +1003,7 @@ test('a successful write followed by a failed local refresh clears old values an
   h.results.setVariable=()=>({value:'9'});
   h.results.variables=()=>{throw Error('Locals unavailable');};
   h.results.evaluate=()=>({result:'9'});
-  await h.act('setValue',{name:'counter',value:'9'});
+  await h.controls.handle(editRequest(h.state(),0,'9'));
   assert.equal(h.state().inspection.error,'Locals unavailable');
   assert.equal(h.state().inspection.listing,undefined);
   assert.equal(h.state().inspection.unreadableBytes,undefined);
@@ -1092,7 +1181,7 @@ test('a scope and its children share only the current frame reads, with invalida
   await h.browse('expand',0);await h.browse('parent',0);await h.browse('expand',0);
   assert.equal(h.calls('variables').length,2);
   h.results.setVariable=()=>{value='2';return {value};};
-  await h.act('setValue',{name:'count',value:'2'});await h.browse('parent',0);await h.browse('expand',0);
+  await h.controls.handle(editRequest(h.state(),0,'2'));await h.browse('parent',0);await h.browse('expand',0);
   assert.equal(h.state().inspection.variables[0].value,'2');
   assert.equal(h.calls('variables').length,4);
   value='3';

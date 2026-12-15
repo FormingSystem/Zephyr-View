@@ -1325,14 +1325,17 @@ globalThis.ZephyrStudioToolbar = (() => {
         new Set(model.watchStep.unreadable.map(index=>model.watches[index].expression)) : undefined;
       // The host changes viewId whenever the variable rows or path change.
       // Watches can arrive later or be edited without replacing that table.
-      const reuse=!reset && state.token===this.token && model?.viewId!==undefined &&
-        model.viewId===this.model?.viewId && model.previousLine===this.model.previousLine &&
+      const sameView=!reset && state.token===this.token && model?.viewId!==undefined &&
+        model.viewId===this.model?.viewId && this.editable===caps.supportsSetVariable;
+      const reuse=sameView && model.previousLine===this.model.previousLine &&
         model.comparedFrameId===this.model.comparedFrameId &&
-        model.followFrom===this.model.followFrom && this.editable===caps.supportsSetVariable;
+        model.followFrom===this.model.followFrom;
+      const draft=sameView && this.editing;
       const visit=reuse && this.watchVisit;
       if (visit) visit.focused=visit.item.contains(document.activeElement);
       if (!reuse) {
         this.pendingWatch=undefined;
+        this.editing=undefined;
         this.jump.reset();
         this.endWatchVisit(false);
         this.localMatches=undefined;
@@ -1392,6 +1395,14 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (model.previousLine===undefined && this.baseDepth===undefined) this.onlyChanges=false;
       this.filters.hidden=!trusted || (!this.rows.length && model.busy);
       this.filterChanges(Boolean(this.onlyChanges),refocus);
+      if (draft && !reuse) {
+        // A failed write may drop a frame comparison while keeping the
+        // same variable handles. Retain the input only for this exact view.
+        const cell=this.rows[draft.index]?.nodes[1];
+        const edit=cell?.querySelector('.studio-edit-variable');
+        if (edit) this.beginEdit(draft.index,edit,draft);
+      }
+      this.updateEdit(model);
       if (visit) this.revealWatch(visit.expression,visit.quick,visit);
       this.history.render();
       this.locateAddedWatch();
@@ -1404,6 +1415,77 @@ globalThis.ZephyrStudioToolbar = (() => {
         focus?.focus({preventScroll:true});
       }
     }
+    cancelEdit(restore=true) {
+      if (!this.editing) return;
+      const {actions,edit,form,top,error}=this.editing;
+      this.editing=undefined;
+      form.remove();
+      actions.hidden=false;
+      if (this.model.editStale) this.message.textContent=error.textContent;
+      if (restore) {
+        this.panel.scrollTop=top;
+        edit.focus({preventScroll:true});
+      }
+    }
+    beginEdit(index,edit,prior) {
+      const {model,t}=this,row=model.variables[index];
+      if (!edit.isConnected || (!prior && (this.inputs.disabled || model.editStale))) return;
+      this.cancelEdit(false);
+      const actions=edit.parentElement,cell=actions.parentElement;
+      const value=el('input');value.value=prior?.value.value ?? row.value;
+      value.setAttribute('aria-label',row.name);
+      const save=el('button','',t('设置','Set'));
+      const cancel=button(t('取消','Cancel'),()=>{
+        if (this.editing===draft) this.cancelEdit();
+      });
+      cancel.setAttribute('aria-keyshortcuts','Escape');
+      const error=el('small');error.hidden=true;error.setAttribute('role','alert');
+      const form=el('form','studio-inspector-input studio-edit-value',value,save,cancel,error);
+      const draft={index,actions,edit,form,value,save,error,top:prior?.top ?? this.panel.scrollTop,
+        pending:prior?.pending};
+      this.editing=draft;
+      actions.hidden=true;
+      cell.append(form);
+      form.onkeydown=event=>{
+        if (this.editing!==draft || event.key!=='Escape' || event.isComposing) return;
+        event.preventDefault();event.stopPropagation();this.cancelEdit();
+      };
+      value.oninput=()=>{save.disabled=draft.pending || !value.value.trim();error.hidden=true;};
+      form.onsubmit=event=>{
+        event.preventDefault();
+        if (this.editing!==draft || !form.isConnected || this.inputs.disabled ||
+            this.model.editStale || draft.pending || !value.value.trim()) return;
+        if (value.value===row.value) return this.cancelEdit();
+        draft.pending=true;
+        save.disabled=true;
+        error.hidden=true;
+        this.send('setValue',{frameId:model.frameId,viewId:model.viewId,ref:model.path.at(-1).ref,
+          index,name:row.name,value:value.value},this.thread);
+      };
+      if (prior) return;
+      value.focus({preventScroll:true});value.select();
+      revealRow(this.panel,this.tools,form);
+    }
+    updateEdit(model) {
+      const draft=this.editing;
+      if (model.editStale) {
+        this.message.textContent=this.t('值已失效，请重新打开检查状态','Values changed. Reopen Inspect state.');
+        for (const edit of this.values.querySelectorAll('.studio-edit-variable')) edit.disabled=true;
+      }
+      if (!draft?.pending || model.busy) return;
+      draft.pending=false;
+      draft.save.disabled=Boolean(model.editStale);
+      draft.value.readOnly=Boolean(model.editStale);
+      if (!model.error && !model.editStale) return;
+      draft.error.textContent=this.message.textContent;
+      draft.error.hidden=false;
+      this.message.textContent='';
+      if (!draft.form.closest('[hidden]') &&
+          (document.activeElement===document.body || draft.form.contains(document.activeElement))) {
+        draft.value.focus({preventScroll:true});
+        revealRow(this.panel,this.tools,draft.form);
+      }
+    }
     renderVariables(model) {
       const {t,send,thread}=this;
       const scopes=el('div','studio-inspector-scopes');
@@ -1414,6 +1496,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       }
       this.values.append(scopes);
       const table=el('dl','studio-debug-values');
+      const blocked=new Set(model.blockedEdits);
       let changed=0;
       for (const [index,row] of model.variables.entries()) {
         const name=row.variablesReference>0 ? button('▸ '+row.name,()=>this.visit(model,'expand',index)) : row.name;
@@ -1432,13 +1515,8 @@ globalThis.ZephyrStudioToolbar = (() => {
           this.labelWatch(expression,false);
           actions.append(quick);
         }
-        if (this.editable) {
-          const edit=button(t('编辑','Edit'),()=>{
-            const value=el('input');value.value=row.value;value.setAttribute('aria-label',row.name);
-            const form=el('form','studio-inspector-input',value,el('button','',t('设置','Set')));
-            form.onsubmit=e=>{e.preventDefault();send('setValue',{name:row.name,value:value.value});};
-            cell.replaceChildren(form);value.focus();value.select();
-          });
+        if (this.editable && !blocked.has(index)) {
+          const edit=button(t('编辑','Edit'),()=>this.beginEdit(index,edit),'studio-edit-variable');
           actions.append(edit);
         }
         if (actions.childElementCount) cell.append(actions);
