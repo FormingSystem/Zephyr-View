@@ -9,7 +9,10 @@ function selectedTerm(editor, resource) {
   if (!editor || !['c','cpp'].includes(editor.document.languageId)) return '';
   const {document,selection} = editor;
   if (resource && resource.toString() !== document.uri.toString()) return '';
-  if (!selection.isEmpty && selection.isSingleLine) return document.getText(selection).trim().slice(0,120);
+  if (!selection.isEmpty && selection.isSingleLine) {
+    const text = document.getText(selection).trim();
+    return text.match(/^([a-zA-Z_]\w{0,119})\s*\(.*\)\s*;?$/)?.[1] || text.slice(0,120);
+  }
   if (!resource) return '';
   const range = document.getWordRangeAtPosition(selection.active);
   return range ? document.getText(range).slice(0,120) : '';
@@ -39,7 +42,7 @@ function createManual(api,context,target) {
   const chinese = /^zh\b/i.test(api.env.language);
   const t = (zh,en) => chinese ? zh : en;
   let panel, worker, ready, session = 0, root, items = new Map(), revision = 0;
-  let pendingRefresh;
+  let pendingRefresh, fromDiagram;
   let request = {query:'',kind:'all',page:0,sequence:0};
   const post = message => panel?.webview.postMessage(message);
   function stop() {
@@ -110,15 +113,18 @@ function createManual(api,context,target) {
     const base = row.kind === 'guide' ? context.extensionUri : api.Uri.file(root);
     const uri = api.Uri.joinPath(base,...row.file.split('/'));
     const pos = new api.Position(row.line-1,0);
-    await api.window.showTextDocument(uri,{selection:new api.Range(pos,pos),viewColumn:api.ViewColumn.Beside,preview:true});
+    const visible = api.window.visibleTextEditors?.find(editor=>editor.document.uri.toString()===uri.toString());
+    const viewColumn = visible?.viewColumn ?? (fromDiagram ? panel.viewColumn : undefined) ?? api.ViewColumn.Beside;
+    await api.window.showTextDocument(uri,{selection:new api.Range(pos,pos),viewColumn,preview:true});
   }
 
   function open(resource) {
-    const query = selectedTerm(api.window.activeTextEditor,resource);
+    const fromStudio = typeof resource?.apiName === 'string' && /^[A-Za-z_]\w{0,119}$/.test(resource.apiName);
+    const query = fromStudio ? resource.apiName : selectedTerm(api.window.activeTextEditor,resource);
     if (query) request = {query,kind:'all',page:0,sequence:request.sequence+1};
     else if (!panel) request = {query:'',kind:'all',page:0,sequence:0};
     if (panel) {
-      panel.reveal();
+      panel.reveal(panel.viewColumn);
       if (ready) {
         post({type:'query',query:request.query,kind:request.kind,page:request.page});
         if (query) worker?.postMessage(request);
@@ -126,9 +132,10 @@ function createManual(api,context,target) {
       }
       return;
     }
+    fromDiagram = fromStudio;
     const media = api.Uri.joinPath(context.extensionUri,'media');
     panel = api.window.createWebviewPanel('zephyrWorkbench.manual',t('Zephyr 手册','Zephyr manual'),
-      api.ViewColumn.Active,{enableScripts:true,localResourceRoots:[media],retainContextWhenHidden:true});
+      fromStudio ? api.ViewColumn.Beside : api.ViewColumn.Active,{enableScripts:true,localResourceRoots:[media],retainContextWhenHidden:true});
     const update = () => refresh().catch(fail);
     const listeners = [
       panel.webview.onDidReceiveMessage(message=>receive(message).catch(error=>{

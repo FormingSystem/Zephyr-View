@@ -154,6 +154,19 @@ class studio_application_panel {
     }
     if (action==='projectFlow' && op==='refresh') return this.flow.refresh(message.includeDependencies);
     if (action==='projectFlow' && op==='analyzeApplication') return this.flow.analyze_application();
+    if (action==='projectFlow' && op==='manual') {
+      const {revision,id}=message;
+      if (this.disposed || !this.api.workspace.isTrusted || revision!==this.flow.revision ||
+          revision!==this.flow.serial || !Number.isSafeInteger(id)) return;
+      const site=this.flow.locations?.get(id)?.row;
+      if (!site || !['in','out','access'].includes(site.direction) ||
+          typeof site.operation!=='string' || !/^[A-Za-z_]\w{0,119}$/.test(site.operation)) return;
+      if (this.target.folder()?.uri.toString()!==this.folder.uri.toString()) {
+        return this.panel.webview.postMessage({notice:this.api.env.language.startsWith('zh')?
+          '请先选中本工作区，再查询对应的 Zephyr 手册。':'Select this workspace before looking up its Zephyr API.'});
+      }
+      return this.api.commands.executeCommand('zephyrWorkbench.searchManual',{apiName:site.operation});
+    }
     if (action==='projectFlow' && op==='objectWrappers') return this.wrappers.handle(message);
     if (action==='projectFlow' && (op==='objectLocation' || op==='objectFocus')) return this.flow.object_location(message);
     if (action==='projectFlow' && op==='objectTraceClear') return this.flow.clear_object_trace();

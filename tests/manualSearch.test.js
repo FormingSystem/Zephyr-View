@@ -100,6 +100,8 @@ test('context search only uses the active C/C++ selection or clicked identifier'
   assert.equal(selectedTerm(editor,'file:///main.cpp'),'k_sem_take');
   editor.selection={isEmpty:false,isSingleLine:true};
   assert.equal(selectedTerm(editor),'k_sem_take');
+  editor.document.getText=()=> 'k_mutex_lock(&fs_lock, K_FOREVER);';
+  assert.equal(selectedTerm(editor),'k_mutex_lock');
   editor.document.languageId='plaintext';
   assert.equal(selectedTerm(editor),'');
 });
@@ -126,7 +128,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   const api={
     workspace:{isTrusted:true,onDidChangeWorkspaceFolders:event('workspace'),onDidSaveTextDocument:event('save')},
     Uri:{file:String,joinPath:(base,...parts)=>path.join(base.fsPath || base,...parts)},ViewColumn:{Beside:2,Active:1},env:{language:'en'},
-    window:{createWebviewPanel:()=>panel,showTextDocument:(file,options)=>opened.push({file,options})},
+    window:{createWebviewPanel:(type,title,column)=>{panel.viewColumn=column;return panel;},showTextDocument:(file,options)=>opened.push({file,options})},
     Range:class {constructor(start){this.start=start;}},Position:class {constructor(line){this.line=line;}}
   };
   const target={folder:()=>({uri:{scheme:'file',fsPath:root}}),onDidChangeTreeData:event('change'),
@@ -146,10 +148,11 @@ test('the manual worker follows the active checkout and refuses stale result IDs
     }
     throw Error('Worker did not return results');
   }
-  manual.open();
+  manual.open({apiName:'k_mutex_lock'});
+  assert.equal(panel.viewColumn,api.ViewColumn.Beside,'keep the calling diagram visible');
   assert.equal(queue.length,0,'no indexing before the view is ready');
   await listeners.receive({type:'ready'});
-  await listeners.receive({type:'search',kind:'all',query:'k_mutex_lock',page:0});
+  assert.equal(queue.find(row=>row.type==='query').query,'k_mutex_lock');
   const initial=await results();
   assert.equal(initial.counts.doc,1,'archived release notes not mixed into current docs');
   assert.equal(initial.items[0].kind,'api');
