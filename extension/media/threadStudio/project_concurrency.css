@@ -76,6 +76,23 @@
 .concurrency-origin-head {display:grid;grid-template-columns:1.4fr 1fr 1fr 1.13fr;gap:.7em;padding:.35em .45em;color:var(--diagram-muted);}
 .concurrency-origin-head span:last-child {text-align:right;}
 .concurrency-directions .concurrency-origin-clear {border-color:var(--diagram-accent);}
+.concurrency-route:empty {display:none;}
+.concurrency-route {
+  display:grid;min-width:0;gap:.35rem;padding:.42rem .55rem;border-inline-start:3px solid var(--diagram-accent);
+  background:color-mix(in srgb,var(--diagram-accent) 4%,var(--diagram-paper));
+}
+.concurrency-route>strong {font-size:.9em;}
+.concurrency-route-line {display:flex;align-items:center;gap:.25em;flex-wrap:wrap;min-width:0;}
+.concurrency-route .concurrency-arrow {color:var(--diagram-muted);}
+.concurrency-route button {
+  display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:.35em;padding:.22em .45em;
+  border-color:var(--concurrency-border);background:var(--diagram-paper);
+}
+.concurrency-route button code {font-family:var(--vscode-editor-font-family,monospace);overflow-wrap:anywhere;min-width:0;}
+.concurrency-route button small {color:var(--diagram-muted);font-variant-numeric:tabular-nums;}
+.concurrency-route button.concurrency-route-end {border-color:var(--diagram-io);}
+.concurrency-route button.concurrency-route-choice {border-style:dashed;}
+.concurrency-route button.concurrency-current {border-color:var(--diagram-accent);background:color-mix(in srgb,var(--diagram-accent) 12%,var(--diagram-paper));}
 .concurrency-footer {justify-content:space-between;}
 .concurrency-walk[hidden],.concurrency-pages:empty {display:none;}
 .concurrency-walk button {border-color:var(--concurrency-border);padding:.22em .48em;}

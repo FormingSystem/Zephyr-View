@@ -441,7 +441,8 @@ test('object origins distinguish IRQs, shared handlers and unproven entries acro
     'void post(void) { k_sem_give(&done); k_sem_give(&done); }',
     'void produce(void) { post(); post(); k_sem_give(&other); }',
     'void receive(void) { k_sem_take(&done,K_FOREVER); }',
-    'void notify(void) { post(); }',
+    'void relay(void) { post(); }',
+    'void notify(void) { relay(); }',
     'void unknown(void) { k_sem_give(&done); }',
     'K_THREAD_DEFINE(worker_a,1024,produce,0,0,0,5,0,0);',
     'K_THREAD_DEFINE(worker_b,1024,produce,0,0,0,5,0,0);',
@@ -485,15 +486,30 @@ test('object origins distinguish IRQs, shared handlers and unproven entries acro
       click(origin('worker_a'));
       check(hits().length===2 && hits().every(n=>n.textContent.includes('post')) && all('.origin-access').length===1,
         'indirect helper accessed by thread');
+      const produce=model.functions.find(fn=>fn.name==='produce'),options=()=>all('.concurrency-route-choice');
+      check(options().length===2 && options()[0].textContent!==options()[1].textContent && !q('.concurrency-route-end'),
+        'preview asks for a specific source column before completing the path');
       click(q('.concurrency-direction[data-kind=give]'));click(hits()[1]);
       const calls=model.functions.find(fn=>fn.name==='post').calls;
       check(sent.at(-1).id===calls[1].id && card===q('.concurrency-site'),'precise source and stable graph');
+      click(options()[0]);check(sent.at(-1).id===produce.calls[0].id,'first same-line call');
+      click(q('.concurrency-route-change'));click(options()[1]);
+      check(sent.at(-1).id===produce.calls[1].id && sent.at(-1).preserveFocus,'change to the second call');
+      click(q('.concurrency-route-handler'));check(sent.at(-1).id===produce.id,'handler definition');
+      click(q('.concurrency-route-end'));check(sent.at(-1).id===calls[1].id,'path ends at the selected access');
       click(origin('IRQ 7'));click(hits()[1]);
+      const trail=()=>all('.concurrency-route-call'),relay=model.functions.find(fn=>fn.name==='relay');
+      check(trail().length===2 && trail()[0].textContent.includes('relay') && trail()[1].textContent.includes('post'),'two direct steps');
+      click(trail()[1]);check(sent.at(-1).id===relay.calls[0].id,'intermediate step opens the exact call in its parent');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'direct path fits a narrow pane');
       history.go(-1);
       check(origin('worker_a').getAttribute('aria-pressed')==='true' && hits()[1].getAttribute('aria-pressed')==='true',
         'the same site visited under another origin has distinct history');
+      click(trail()[0]);check(sent.at(-1).id===produce.calls[1].id,'back restores a chosen call point');
       history.go(1);click(q('.concurrency-match-prev'));
       check(sent.at(-1).id===calls[0].id && origin('IRQ 7').getAttribute('aria-pressed')==='true','walk within IRQ evidence');
+      const oldStep=trail()[1];
+      click(q('.concurrency-route-end'));check(sent.at(-1).id===calls[0].id,'endpoint follows the new match');
       click(origin('consumer'));
       check(!hits().length && q('.concurrency-direction[data-kind=give]').getAttribute('aria-pressed')==='true',
         'changing entry does not silently broaden an active direction');
@@ -501,12 +517,51 @@ test('object origins distinguish IRQs, shared handlers and unproven entries acro
       check(hits().length===1 && hits()[0].textContent.includes('receive'),'receive at the original object only');
       click(q('.concurrency-direction[data-kind=all]'));click(origin(unknown));
       check(hits().length===1 && hits()[0].textContent.includes('unknown'),'do not guess ambiguous roots');
+      check(q('.concurrency-route .concurrency-note') && !q('.concurrency-route button'),'no path asserted for unconfirmed sources');
       click(q('.concurrency-origin-clear'));
       check(!q('.origin-access') && hits().some(n=>n.textContent.includes('other')),'clearing the origin returns to the previous scope');
       check(panel.root.scrollWidth<=panel.root.clientWidth+1,'the origin table fits the narrow panel');
       const stale=source('worker_a'),pick=origin('worker_a'),before=sent.length;
-      panel.update({...model,revision:8});stale.click();pick.click();
+      panel.update({...model,revision:8});stale.click();pick.click();oldStep.click();
       check(!panel.finder.rows && sent.length===before,'discard stale origin controls');
+    }});
+});
+
+test('shortest access paths preserve equal branches and stop at indirect and deferred work',browser_required,async t=>{
+  const model=view([file('src/pipeline.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void left(void) { left(); post(); }',
+    'void right(void) { post(); }',
+    'void slower(void) { left(); }',
+    'void start(void) { slower(); left(); right(); }',
+    'void deferred(void) { k_sem_give(&done); }',
+    'K_WORK_DEFINE(job,deferred);',
+    'void submit(void) { k_work_submit(&job); }',
+    'K_THREAD_DEFINE(writer,1024,start,0,0,0,5,0,0);',
+    'K_THREAD_DEFINE(submitter,1024,submit,0,0,0,5,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const check=(ok,msg)=>{if (!ok) throw Error(msg);},sent=[];
+      const panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,send:(op,x)=>sent.push(x)});
+      document.body.append(panel.root);
+      const fn=name=>model.functions.find(fn=>fn.name===name);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const open=()=>{
+        panel.update(model);q('.concurrency-origins').click();
+        check(!q('.concurrency-origin-list').textContent.includes('submitter'),'a submission is not a direct call into deferred');
+        all('.concurrency-origin').find(node=>node.textContent.includes('writer')).click();
+      };
+      open();
+      const choices=all('.concurrency-route-choice');
+      check(choices.map(node=>node.querySelector('code').textContent).join(',')==='left,right','exclude longer and cyclic detours');
+      choices[1].click();
+      check(sent.at(-1).id===fn('start').calls[2].id,'right branch opens the call in start');
+      all('.concurrency-route-call')[1].click();
+      check(sent.at(-1).id===fn('right').calls[0].id,'right suffix is not confused with the left one');
+      fn('start').calls[2].direction='indirect';open();
+      check(!q('.concurrency-route-choice') && q('.concurrency-route-call').textContent.includes('left'),'single target indirect calls are not direct links');
     }});
 });
 
