@@ -35,6 +35,11 @@
 #commands .studio-stack-frames .studio-inspect-frame {flex:none;}
 #commands :is(.studio-inspect-frame,.studio-stack-tools button,.studio-back-stack):enabled {color:var(--vscode-textLink-foreground,LinkText);}
 .studio-stack li:focus-within {background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);}
+.studio-stack li[aria-current] {
+  background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);
+  box-shadow:inset .2em 0 var(--vscode-focusBorder,Highlight);
+}
+.studio-stack li[aria-current] .studio-frame-index {font-weight:700;}
 .studio-stack-frames li:first-child .studio-frame-index {color:var(--vscode-debugIcon-startForeground,var(--vscode-textLink-foreground));font-weight:700;}
 .studio-stack-content {container-type:inline-size;}
 @container (min-width:34rem) {

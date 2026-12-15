@@ -42,18 +42,26 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.search.value='';this.filter(true);this.search.focus();
     }
     filter(resetScroll) {
-      const terms=this.search.value.toLowerCase().replaceAll('\\','/').split(/\s+/).filter(Boolean);
-      const checks=terms.map(term=>{
-        if (/^#\d+$/.test(term)) return row=>row.depth===term;
-        if (/^l\d+$/.test(term)) return row=>row.line===term;
-        return row=>row.text.includes(term);
-      });
-      let count=0;
-      for (const row of this.rows) {
-        const hidden=!checks.every(matches=>matches(row));
-        if (!hidden) count++;
+      // The stack only grows within this stop. A status update or another
+      // page should not search every existing row again.
+      const query=this.search.value;
+      if (this.filtered?.query!==query) {
+        const terms=query.toLowerCase().replaceAll('\\','/').split(/\s+/).filter(Boolean);
+        const checks=terms.map(term=>{
+          if (/^#\d+$/.test(term)) return row=>row.depth===term;
+          if (/^l\d+$/.test(term)) return row=>row.line===term;
+          return row=>row.text.includes(term);
+        });
+        this.filtered={query,checks,count:0,length:0};
+      }
+      const result=this.filtered;
+      while (result.length<this.rows.length) {
+        const row=this.rows[result.length++];
+        const hidden=!result.checks.every(matches=>matches(row));
+        if (!hidden) result.count++;
         if (row.node.hidden!==hidden) row.node.hidden=hidden;
       }
+      const {count}=result;
       this.matches.textContent=count+' / '+this.rows.length+(this.hasMore ? '+' : '');
       this.clear.hidden=!this.search.value;
       this.notice.textContent=this.status || (count ? '' : this.rows.length ?
@@ -65,7 +73,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       const {t}=this;
       const source=button('',()=>{
         if (!source.isConnected || this.panel.hidden) return;
-        this.close();this.send('frame',frame.id,this.threadId);
+        if (!this.current) this.close();
+        this.send('frame',frame.id,this.threadId);
       });
       const inspect=button(t('检查','Inspect'),()=>{
         if (inspect.isConnected && !this.panel.hidden) this.inspect(frame.id,inspect);
@@ -82,8 +91,19 @@ globalThis.ZephyrStudioToolbar = (() => {
       source.disabled=inspect.disabled || !hasFrameSource(frame);
       const node=el('li','',el('span','studio-frame-index',depth),source,inspect);
       const text=[frame.name,frame.path,file].join('\n').replaceAll('\\','/').toLowerCase();
-      this.rows.push({node,depth,line:'l'+frame.line,text});
+      this.rows.push({node,inspect,depth,line:'l'+frame.line,text});
       this.list.append(node);
+    }
+    locate(depth) {
+      this.current=this.rows[depth];
+      const {node,inspect}=this.current;
+      node.setAttribute('aria-current','true');
+      inspect.focus({preventScroll:true});
+      revealRow(this.panel,this.tools,node);
+    }
+    clearLocation() {
+      this.current?.node.removeAttribute('aria-current');
+      this.current=undefined;
     }
     update(state,trusted) {
       const {t}=this, threadId=state.thread?.id, enabled=trusted && !state.stopping;
@@ -94,7 +114,7 @@ globalThis.ZephyrStudioToolbar = (() => {
           threadId!==this.threadId || this.enabled!==enabled) {
         this.token=state.token;this.session=state.sessionId;this.threadId=threadId;this.enabled=enabled;
         this.search.value='';
-        this.list.replaceChildren();this.rows=[];
+        this.list.replaceChildren();this.rows=[];this.filtered=undefined;
         this.threadSlot.replaceChildren();
         this.panel.scrollTop=0;
       }
@@ -1149,7 +1169,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.t('，当前值 ', ', current value ')+value);
       return pair;
     }
-    update(state,trusted) {
+    update(state,trusted,preview=false) {
       const {t,send}=this, model=state.inspection, caps=state.capabilities || {};
       const thread=state.thread?.id;
       const frames=state.frames || [];
@@ -1177,7 +1197,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (!this.framePicker) this.pendingBase=undefined;
       else if (changedFrame) this.pendingBase=this.onlyChanges && this.baseDepth!==undefined ? this.frameId : undefined;
       const leavingCaller=state.token!==this.token && this.inspectingCaller;
-      const reset=!trusted || !state.active || state.sessionId!==this.session || (state.paused && this.panel.hidden) || leavingCaller ||
+      const reset=!trusted || !state.active || state.sessionId!==this.session || (state.paused && this.panel.hidden && !preview) || leavingCaller ||
         changedFrame || (thread!==undefined && thread!==this.thread);
       if (reset) {
         this.history.close(false);
@@ -1361,35 +1381,75 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.backToStack.title=this.backToStack.textContent+' · Esc';
       this.backToStack.setAttribute('aria-keyshortcuts','Escape');
       this.inspector.tools.prepend(this.backToStack);
+      this.backToInspector=button('',()=>this.resumeInspection(),'studio-back-inspector');
+      this.backToInspector.setAttribute('aria-keyshortcuts','Escape');
+      this.stack.tools.prepend(this.backToInspector);
       this.panelButtons={};
       this.panels=el('div','studio-debug-panels',this.stack.panel,this.inspector.panel);
       for (const [key,name] of [['stack',t('调用栈','Call stack')],['inspector',t('检查状态','Inspect state')]]) {
         const panel=this[key].panel;
         panel.id='studio-debug-'+key;panel.setAttribute('aria-label',name);
-        const toggle=button(name,()=>this.set_panel(this.openPanel===key?undefined:key));
+        const toggle=button(name,()=>this.togglePanel(key));
         toggle.dataset.debugPanel=key;toggle.setAttribute('aria-controls',panel.id);
         this.panelButtons[key]=toggle;
       }
       this.panels.addEventListener('keydown',event=>{
         if (event.key!=='Escape' || event.isComposing) return;
         event.preventDefault();
-        if (this.returnFrame) this.set_panel('stack');
+        if (this.preview) this.resumeInspection();
+        else if (this.returnFrame) this.set_panel('stack');
         else this.close_panel();
       });
       this.root=el('div','studio-debug',this.sessionSlot,this.label,this.start,this.buttons.continue,this.buttons.pause,this.buttons.stop,
         this.steps,...Object.values(this.panelButtons));
       this.update({});
     }
+    // The toolbar opens the current frame in context. "Back to stack" still
+    // returns to the original search result, even after several frame hops.
+    togglePanel(key) {
+      if (this.preview) {
+        if (key==='inspector') return this.resumeInspection();
+        return this.close_panel();
+      }
+      const picker=this.inspector.framePicker;
+      if (key!=='stack' || this.openPanel!=='inspector' || !picker?.enabled())
+        return this.set_panel(this.openPanel===key?undefined:key);
+      this.preview={length:picker.options.length,frameId:this.inspector.frameId,
+        query:this.stack.search.value,top:this.inspector.panel.scrollTop};
+      this.backToInspector.textContent=this.t('‹ 返回检查 #','‹ Back to inspection #')+picker.index;
+      this.stack.search.value='';
+      this.render_panels();
+      this.stack.update(this.state,this.trusted);
+      this.stack.locate(picker.index);
+    }
+    endPreview() {
+      if (!this.preview) return;
+      this.stack.search.value=this.preview.query;
+      this.stack.clearLocation();
+      this.preview=undefined;
+    }
+    resumeInspection(id) {
+      const preview=this.preview;
+      if (!preview) return;
+      this.endPreview();
+      this.render_panels();
+      const change=id!==undefined && id!==preview.frameId;
+      this.inspector.panel.scrollTop=change ? 0 : preview.top;
+      this.panelButtons.stack.focus({preventScroll:true});
+      if (change) this.dispatch('inspect',id,this.state.thread.id);
+    }
     close_panel() {
-      this.panelButtons[this.openPanel]?.focus();this.set_panel(undefined);
+      this.panelButtons[this.preview?'stack':this.openPanel]?.focus();this.set_panel(undefined);
     }
     inspectCaller(id,control) {
+      if (this.preview) return this.resumeInspection(id);
       this.returnFrame={control,scroll:this.stack.panel.scrollTop};
       this.set_panel('inspector',id);
       this.inspector.panel.scrollTop=0;
       this.backToStack.focus({preventScroll:true});
     }
     set_panel(key,frameId) {
+      this.endPreview();
       const previous=this.openPanel;
       const target=this.returnFrame;
       if (key!=='inspector') this.returnFrame=undefined;
@@ -1413,18 +1473,25 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     render_panels() {
       this.backToStack.hidden=!this.returnFrame;
+      this.backToInspector.hidden=!this.preview;
+      const visible=this.preview ? 'stack' : this.openPanel;
       for (const [key,toggle] of Object.entries(this.panelButtons)) {
-        const open=Boolean(this.state.paused && this.openPanel===key);
+        const open=Boolean(this.state.paused && visible===key);
         toggle.hidden=!this.state.paused;toggle.setAttribute('aria-expanded',String(open));
         this[key].panel.hidden=!open;
       }
       this.panels.hidden=!this.openPanel || !this.state.paused;
     }
     dispatch(op,id,threadId) {
+      if (op==='thread' && this.preview) this.set_panel('stack');
       if(this.trusted) this.send('debug',{op,token:this.state.token,sessionId:this.state.sessionId,launchId:this.state.launchId,id,threadId});
     }
     trust(value){if(this.trusted!==value){this.trusted=value;this.update(this.state);}}
     update(state){
+      if (this.preview && (!state.paused || state.stopping || !this.trusted || state.token!==this.state.token ||
+          state.sessionId!==this.state.sessionId || state.thread?.id!==this.state.thread?.id ||
+          state.inspection?.frameId!==this.preview.frameId ||
+          (state.frames?.length || 0)<this.preview.length)) this.endPreview();
       // Capture scroll before hiding the inspector while the target runs.
       if (!state.paused && this.inspector.followView) this.inspector.resetPath(false);
       this.state=state;
@@ -1435,7 +1502,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.returnFrame=undefined;
         this.backToStack.hidden=true;
       }
-      this.inspector.update(state,this.trusted);
+      this.inspector.update(state,this.trusted,Boolean(this.preview));
       const active=Boolean(state.active),stopped=Boolean(state.paused || state.phase==='stopped');
       const starting=state.phase==='starting';
       this.start.hidden=active || starting || Boolean(state.stopping);this.start.disabled=!this.trusted || starting || Boolean(state.stopping);

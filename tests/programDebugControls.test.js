@@ -181,6 +181,59 @@ test('filter loaded frames, inspect an exact recursion depth and return to its r
       check(!back.checkVisibility() && !stack.querySelector('li'),'no stale return after resume');
     }}));
 
+test('the stack toolbar reveals the inspected frame in context without replacing the filtered entry point',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const root=document.getElementById('commands'),actions=[];
+      const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,a)=>actions.push(a));
+      const frames=Array.from({length:64},(_,i)=>({id:63-i,name:i%2?'relay':'visit',path:'src/log.c',line:i+1}));
+      const paused={active:true,paused:true,token:'s1',sessionId:'a',thread:{id:7,name:'worker'},frame:frames[0],frames};
+      const show=depth=>bar.update({...paused,inspection:{frameId:frames[depth].id,viewId:depth,
+        path:[{name:'Locals',ref:4},{name:'request',ref:10}],scopes:[],watches:[],
+        variables:Array.from({length:40},(_,i)=>({name:'item'+i,value:String(i)}))}});
+      const q=s=>root.querySelector(s),check=(ok,why)=>{if(!ok)throw Error(why+' '+JSON.stringify(actions));};
+      const stack=q('.studio-stack'),panel=q('.studio-inspector'),inspect=q('[data-debug-panel=inspector]');
+      const toggle=q('[data-debug-panel=stack]'),search=q('.studio-stack input'),query=q('.studio-value-tools input');
+      const type=(input,text)=>{input.value=text;input.dispatchEvent(new Event('input'));};
+      const back=q('.studio-back-inspector'),escape=()=>back.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      bar.trust(true);bar.update(paused);toggle.click();type(search,'#4');
+      stack.style.width='min(100%,295px)';
+      const origin=q('[data-frame="59"]').parentNode.querySelector('.studio-inspect-frame');
+      origin.click();show(4);
+      const choice=q('.studio-inspected-frame select');
+      choice.value='18';choice.dispatchEvent(new Event('change'));show(45);
+      type(query,'item');panel.scrollTop=86;
+      const table=q('.studio-debug-values');
+      toggle.click();
+      const current=q('.studio-stack [aria-current]');
+      check(current.contains(q('[data-frame="18"]')) && current.contains(document.activeElement) &&
+        back.textContent.includes('#45') && !search.value && !stack.hidden && panel.hidden,'real inspected depth outside query');
+      check(current.getBoundingClientRect().top>=q('.studio-stack-tools').getBoundingClientRect().bottom &&
+        current.getBoundingClientRect().bottom<=stack.getBoundingClientRect().bottom &&
+        stack.scrollWidth<=stack.clientWidth,'highlight fits below sticky search');
+      type(search,'relay');show(45);back.click();
+      check(panel.scrollTop===86 && !panel.hidden && table===q('.studio-debug-values') && query.value==='item' &&
+        choice.value==='18' && search.value==='#4' && !current.hasAttribute('aria-current'),'restore both views');
+      toggle.click();escape();toggle.click();inspect.click();
+      toggle.click();current.querySelector('.studio-inspect-frame').click();
+      check(actions.map(a=>a.op).join()==='inspect,inspect' && !panel.hidden,'all return paths avoid extra DAP requests');
+      toggle.click();q('[data-frame="0"]').parentNode.querySelector('.studio-inspect-frame').click();
+      check(actions.at(-1).id===0 && actions.at(-1).threadId===7 && actions.length===3,'select a different frame once');
+      show(63);toggle.click();check(back.textContent.includes('#63'),'zero handle is a real frame');back.click();
+      q('.studio-back-stack').click();
+      check(!stack.hidden && search.value==='#4' && document.activeElement===origin && actions.at(-1).op==='inspectClose',
+        'explicit back still restores the original filtered row and closes inspection');
+      origin.click();show(4);toggle.click();
+      bar.update({...paused,paused:false,token:'s2'});bar.update({...paused,token:'s3'});
+      check(back.hidden && !stack.querySelector('li') && !search.value,'no stale row, query or return after resume');
+      paused.token='s4';paused.threads=[paused.thread,{id:9,name:'main'}];
+      show(4);toggle.click();
+      const thread=q('.studio-stack-thread select');
+      thread.value='9';thread.dispatchEvent(new Event('change'));
+      check(actions.at(-2).op==='inspectClose' && actions.at(-1).op==='thread' && actions.at(-1).id===9 &&
+        back.hidden && !stack.hidden && !stack.querySelector('[aria-current]'),'thread selection ends the inspection');
+    }}));
+
 test('the inspector steps through loaded frames in stack order and reveals the inspected source without closing',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',exercise:()=>{
