@@ -37,21 +37,27 @@
   let kind = 'all', page = 0, timer, current, session, openFirst = false;
   const filters = new Map();
   for (const [key,label] of Object.entries(kinds)) {
-    const tab = button(label,()=>{kind=key;search();});
+    const tab = button(label,()=>{
+      if (key===kind && !page) return;
+      remember();
+      kind=key;
+      search();
+    });
     filters.set(key,tab);
     tabs.append(tab);
   }
   for (const term of ['k_mutex_lock',t('消息队列','message queue'),'UML',t('调试','debug')]) {
-    examples.append(button(term,()=>{input.value=term;kind='all';search();input.focus();}));
+    examples.append(button(term,()=>{remember();input.value=term;kind='all';search();input.focus();}));
   }
   const wide=window.matchMedia('(min-width: 820px) and (min-height: 450px)');
   const workspace=el('div','workspace');
   const matches=el('div','matches');
   const reader=el('aside','reader');
   reader.setAttribute('aria-label',t('原文预览','Preview'));
-  const back=button('←',goBack);
-  back.hidden=true;
-  bar.append(back,input,reload);
+  const back=button('←',()=>navigate(history,future));
+  const forward=button('→',()=>navigate(future,history));
+  back.hidden=forward.hidden=true;
+  bar.append(back,forward,input,reload);
   header.append(bar,tabs,examples,status,progress);
   matches.append(results,pages);
   workspace.append(matches,reader);
@@ -82,8 +88,11 @@
   function open(item) {
     if (current?.items.includes(item)) host.postMessage({type:'open', id:item.id,session,sequence:current.sequence});
   }
-  input.addEventListener('blur',()=>{openFirst=false;});
+  input.addEventListener('blur',()=>{openFirst=false;editing=false;});
   input.addEventListener('input',event=>{
+    // A typing session, including IME composition, is one navigation.
+    if (!editing) remember();
+    editing=true;
     openFirst = false;
     current = undefined;
     clearTimeout(timer);
@@ -92,6 +101,7 @@
   input.addEventListener('keydown',event=>{
     if (event.isComposing) return;
     if (event.key==='Enter') {
+      editing=false;
       if (current?.loading) openFirst=true;
       else if (current?.items.length) open(current.items[0]);
       else if (!current) {
@@ -121,39 +131,60 @@
   });
   // Keep the source position stable when a header edit shifts result IDs.
   const identity = item => JSON.stringify([item.kind,item.file,item.title,item.line]);
-  const history = [];
-  let selected, restore, automatic=true;
-  function updateBack() {
-    back.hidden = !history.length;
-    back.title = t('返回上次查阅','Back to previous result')+' (Alt+←) · '+(history.at(-1)?.query || t('目录','Contents'));
-    back.setAttribute('aria-label',back.title);
+  const history = [], future = [];
+  let selected, restore, automatic=true, editing=false;
+  function navigationButtons() {
+    const hidden=!history.length && !future.length;
+    for (const [control,stack,label] of [
+      [back,history,t('后退','Back')+' (Alt+←)'],[forward,future,t('前进','Forward')+' (Alt+→)']
+    ]) {
+      control.hidden=hidden;
+      control.disabled=!stack.length;
+      const dest=stack.at(-1);
+      control.title=dest ? label+' · '+(dest.query || t('目录','Contents'))+' · '+kinds[dest.kind] : label;
+      control.setAttribute('aria-label',control.title);
+    }
+  }
+  function bookmark() {
+    if (restore?.query!==undefined) return restore;
+    return {query:current?.query ?? input.value,kind,page,selected,
+      scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
+  }
+  function remember() {
+    editing=false;
+    if (current && !current.loading) {
+      history.push(bookmark());
+      if (history.length>24) history.shift();
+    }
+    future.length=0;
+    navigationButtons();
   }
   function follow(term) {
     if (!current) return;
-    history.push({query:current.query,kind,page,selected,scroll:matches.scrollTop,
-      offset:wide.matches?reader.scrollTop:window.scrollY});
-    if (history.length>24) history.shift();
-    updateBack();
+    remember();
     input.value=term;
     kind='api';
     search();
     restore={symbol:term};
     input.focus({preventScroll:true});
   }
-  function goBack() {
-    if (!history.length) return;
-    const previous=history.pop();
-    updateBack();
+  function navigate(from,to) {
+    if (!from.length) return;
+    editing=false;
+    to.push(bookmark());
+    const previous=from.pop();
+    navigationButtons();
     input.value=previous.query;
     kind=previous.kind;
     search(previous.page);
     restore=previous;
   }
   window.addEventListener('keydown',event=>{
-    if (event.key==='ArrowLeft' && event.altKey && !event.ctrlKey && !event.metaKey && history.length) {
-      event.preventDefault();
-      goBack();
-    }
+    if (event.isComposing || !event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return;
+    const control=event.key==='ArrowLeft' ? back : event.key==='ArrowRight' ? forward : undefined;
+    if (!control || control.disabled || control.hidden) return;
+    event.preventDefault();
+    control.click();
   });
 
   function highlight(node,text,match) {
@@ -274,7 +305,7 @@
   }
 
   function selectResult(row,scroll=false) {
-    if (scroll) automatic=false;
+    if (scroll) {automatic=false;editing=false;}
     const last=results.querySelector('[open]');
     if (last) {
       last.open=false;
@@ -332,16 +363,21 @@
     results.replaceChildren(...rows);
     selectResult(row);
     if (key && key===selected) {
-      if (previous) {
+      if (previous?.wide===wide.matches) {
         matches.scrollTop=previous.scroll;
         if (!wide.matches) window.scrollTo(0,previous.offset);
-        restore=undefined;
-      }
-      reader.scrollTop=previous?.offset ?? offset;
+        else reader.scrollTop=previous.offset;
+      } else if (previous) row.querySelector('summary').scrollIntoView({block:'nearest'});
+      else reader.scrollTop=offset;
+      restore=undefined;
       if (reading) {
         const buttons=[...document.querySelectorAll('.preview button')];
         buttons.find(button=>button.textContent===active.textContent)?.focus({preventScroll:true});
       }
+    }
+    if (previous && !previous.selected && previous.wide===wide.matches) {
+      if (wide.matches) matches.scrollTop=previous.scroll;
+      else window.scrollTo(0,previous.offset);
     }
     if (!data.loading) {restore=undefined;automatic=false;}
     if (focus && !reading) rows.find(row=>row.dataset.key===focus)?.querySelector('summary')?.focus({preventScroll:true});
@@ -364,8 +400,8 @@
     pages.replaceChildren();
     if (total>20) {
       const currentPage = data.start/20;
-      const prev = button(t('上一页','Previous'),()=>search(currentPage-1));
-      const next = button(t('下一页','Next'),()=>search(currentPage+1));
+      const prev = button(t('上一页','Previous'),()=>{remember();search(currentPage-1);});
+      const next = button(t('下一页','Next'),()=>{remember();search(currentPage+1);});
       prev.disabled = !data.start;
       next.disabled = data.start+data.items.length>=total;
       pages.append(prev,el('span','',(data.start+1)+'–'+(data.start+data.items.length)+' / '+total),next);
@@ -376,6 +412,7 @@
       clearTimeout(timer);
       openFirst=false;
       if (input.value!==data.query || kind!==data.kind || page!==data.page) {
+        remember();
         current=undefined;
         clearPage();
       }
@@ -390,8 +427,9 @@
       page=0;
       current=undefined;
       progress.hidden=false;
-      history.length=0;
-      updateBack();
+      history.length=future.length=0;
+      editing=false;
+      navigationButtons();
       clearPage();
       const version=data.version ? 'Zephyr '+data.version+' · ' : '';
       location.textContent=data.root ? version+data.root : t('未关联本地 Zephyr 源码树，当前只查插件手册。','No local Zephyr checkout. Searching the bundled guide only.');

@@ -11,6 +11,8 @@ main {max-width:70em; margin:auto; overflow-wrap:anywhere;}
 header {position:sticky;top:0;z-index:1;padding:1em 0 .5em;background:var(--vscode-editor-background,Canvas);border-bottom:1px solid var(--rule);}
 .bar,nav,.examples,footer {display:flex;align-items:center;gap:.45em;flex-wrap:wrap;margin-bottom:.5em;}
 .bar {flex-wrap:nowrap;}
+.bar button {flex:none;}
+.bar button:not(:last-child) {font-size:1.18em;line-height:1.2;padding:.22em .32em;}
 button,input {font:inherit;color:inherit;border:1px solid transparent;border-radius:4px;padding:.34em .65em;}
 button {background:none;color:var(--vscode-textLink-foreground,LinkText);cursor:pointer;}
 button:hover,summary:hover {background:var(--vscode-list-hoverBackground,rgba(128,128,128,.12));}
