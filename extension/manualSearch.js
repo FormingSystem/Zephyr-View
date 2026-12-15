@@ -82,6 +82,24 @@ async function checkoutRoot(snapshot,folder) {
   if (!manifest.invalid && manifest.checkout && await isZephyrSource(manifest.checkout)) return manifest.checkout;
 }
 
+function manualFile(root,filename) {
+  const file=path.relative(root,filename).split(path.sep).join('/');
+  if (file==='VERSION') return file;
+  if (!/^(doc\/.*\.(rst|md)|include\/zephyr\/.*\.h)$/.test(file) ||
+      file.split('/').slice(0,-1).some(dir=>/^[._]|^(build|releases|images)$/.test(dir))) return;
+  return file;
+}
+
+// A checkout opened through a junction may have editors using its real path
+// (and vice versa). Resolve only plausible manual saves outside the usual path.
+async function aliasedManualFile(root,filename) {
+  if (!/(?:^|[\\/])(?:VERSION|doc[\\/].*\.(?:md|rst)|include[\\/]zephyr[\\/].*\.h)$/i.test(filename)) return;
+  try {
+    const [base,file]=await Promise.all([fs.realpath(root),fs.realpath(filename)]);
+    return manualFile(base,file);
+  } catch { return; }
+}
+
 async function sourceVersion(root) {
   if (!root) return;
   const file = path.join(root,'VERSION');
@@ -346,7 +364,7 @@ function createManual(api,context,target) {
       })),
       target.onDidChangeTreeData(update),
       api.workspace.onDidChangeWorkspaceFolders(update),
-      api.workspace.onDidSaveTextDocument(document=>{
+      api.workspace.onDidSaveTextDocument(async document=>{
         if (!api.workspace.isTrusted || document.uri.scheme !== 'file') return;
         if (/(?:^|[\\/])(?:\.west[\\/]config|west\.yml)$/.test(document.uri.fsPath)) {
           update();
@@ -357,10 +375,10 @@ function createManual(api,context,target) {
         if (source && !path.relative(source.file,document.uri.fsPath)) {
           return configuration.invalidate();
         }
-        const file = path.relative(root,document.uri.fsPath).split(path.sep).join('/');
+        const active=worker;
+        const file=manualFile(root,document.uri.fsPath) || await aliasedManualFile(root,document.uri.fsPath);
+        if (!file || worker!==active || !api.workspace.isTrusted) return;
         if (file==='VERSION') return refresh(true).catch(fail);
-        if (!/^(doc\/.*\.(rst|md)|include\/zephyr\/.*\.h)$/.test(file) ||
-            file.split('/').slice(0,-1).some(dir=>/^[._]|^(build|releases|images)$/.test(dir))) return;
         request = {...request,sequence:request.sequence+1};
         items.clear();
         post({type:'updating',session});
