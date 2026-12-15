@@ -181,7 +181,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (!this.picker || ![...this.picker.options].some(option=>option.value===key)) {
         this.objects.replaceChildren();this.draw_objects(false);
       }
-      this.choose(key);
+      // Object trace already bookmarked the source. The previous selection
+      // in this hidden pane was never visited during the cross-view jump.
+      this.choose(key,false);
+      this.bookmark();
     }
 
     update(model) {

@@ -76,7 +76,17 @@ function exercise([{model:initial},{model:updated},{model:renamed,control}]) {
   window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true}));
   check(q('.trace-body').checkVisibility() && last('objectFocus').revision===7,'back resolves the object against the newest model');
   window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',altKey:true}));
-  check(q('.concurrency-object').checkVisibility(),'forward reopens the concurrency view');
+  check(q('.concurrency-object').checkVisibility() && selected()==='count','forward restores the requested object');
+  const picker=q('.concurrency-select select');
+  picker.value=[...picker.options].find(option=>option.text.startsWith('second ·')).value;
+  picker.dispatchEvent(new Event('change'));
+  check(selected()==='second','a manual selection still works');
+  tab('Object trace');
+  button('.trace-heading','Concurrency').click();
+  check(selected()==='count','the existing picker accepts the tracked object');
+  window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true}));
+  check(q('.trace-body').checkVisibility() && q('.trace-heading h2').textContent==='count',
+    'cross-view back skips the previously visible concurrency object even with a populated picker');
   tab('Project panorama');
   const request=last('controlFlow');
   tab('Call graph');
