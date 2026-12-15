@@ -205,6 +205,7 @@
   display:flex;align-items:center;gap:.35em;white-space:nowrap;font-variant-numeric:tabular-nums;
 }
 .source-uml .uml-message-controls button:disabled {color:var(--diagram-muted);opacity:.65;cursor:default;}
+.source-uml .uml-message-controls button[hidden] {display:none;}
 .source-uml .uml-message-list {min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;}
 .source-uml .uml-message-list .pan-link {padding:.25em .4em;border-inline-start:3px solid transparent;row-gap:.15em;}
 .source-uml .uml-message-list [aria-current=step] {

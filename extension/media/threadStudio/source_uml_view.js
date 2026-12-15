@@ -5,6 +5,8 @@ globalThis.ZephyrSourceUmlView=(()=>{
   const {el,button}=ThreadStudioUI;
   const pageSize=20;
   const {location}=ZephyrSourceUml;
+  const source_order=({row:a},{row:b})=>
+    (a.path || '').localeCompare(b.path || '') || a.line-b.line || (a.column??0)-(b.column??0);
 
   // The local layouts share the full diagram's immutable message lists.
   // Sort only a selected list, without changing the order used by the export.
@@ -15,10 +17,11 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const {t}=nav;
       this.heading=el('strong');
       this.list=el('div','uml-message-list');
-      this.prev=button(t('上一处','Previous'),()=>this.move(this.index-1),'uml-message-prev');
-      this.next=button(t('下一处','Next'),()=>this.move(this.index+1),'uml-message-next');
+      this.prev=button(t('上一处','Previous'),()=>this.move(this.cursor-1),'uml-message-prev');
+      this.next=button(t('下一处','Next'),()=>this.move(this.cursor+1),'uml-message-next');
       this.count=el('output','uml-message-count');
-      const controls=el('div','uml-message-controls',this.prev,this.count,this.next);
+      this.toggle=button('',()=>this.switchRange(),'uml-message-range');
+      const controls=el('div','uml-message-controls',this.toggle,this.prev,this.count,this.next);
       controls.setAttribute('role','group');
       controls.setAttribute('aria-label',t('按源码顺序查看消息','Messages in source order'));
       this.prev.setAttribute('aria-keyshortcuts','ArrowUp');this.next.setAttribute('aria-keyshortcuts','ArrowDown');
@@ -35,8 +38,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
     sequence(pair) {
       let state=this.cache.get(pair.links);
       if (!state) {
-        const ordered=pair.links.slice().sort(({row:a},{row:b})=>
-          (a.path || '').localeCompare(b.path || '') || a.line-b.line || (a.column??0)-(b.column??0));
+        const ordered=pair.links.slice().sort(source_order);
         state={ordered,index:0};
         this.cache.set(pair.links,state);
       }
@@ -47,44 +49,78 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const pair=canvas.layout?.pairs.get(canvas.edge);
       if (!pair || pair.links.length<2) {
         if (this.state) this.list.replaceChildren();
-        this.state=this.index=this.start=undefined;
+        this.state=this.index=this.start=this.matches=this.subset=undefined;
         return;
       }
       const state=this.sequence(pair);
-      if (this.state!==state) this.start=undefined;
+      if (this.state!==state || this.matches!==pair.sites) {
+        this.start=undefined;
+        this.matches=pair.sites;
+        this.subset=undefined;
+        if (pair.sites && pair.sites.length<state.ordered.length) {
+          const hits=new Set(pair.sites);
+          this.subset=[];
+          state.ordered.forEach((site,index)=>{if (hits.has(site)) this.subset.push(index);});
+        }
+      }
       this.state=state;
       this.heading.title=this.heading.textContent=canvas.edgeName(pair);
       canvas.info.append(this.bar,this.list);
-      this.show(state.index);
+      this.range();
       return true;
+    }
+    switchRange() {
+      const {focusMode:{path},canvas}=this.nav;
+      if (!this.subset || !path.current) return;
+      path.current={...path.current,allMessages:!path.current.allMessages};
+      this.range();canvas.bookmark();
+    }
+    range() {
+      const {state,subset,nav:{t,focusMode:{path}}}=this;
+      const filtered=subset && !path.current.allMessages;
+      if (this.filtered!==filtered) this.start=undefined;
+      this.filtered=filtered;
+      this.length=filtered?subset.length:state.ordered.length;
+      this.prev.hidden=this.next.hidden=this.length===1;
+      this.toggle.hidden=!subset;
+      if (subset) this.toggle.textContent=filtered?t('全部 ','All ')+state.ordered.length:
+        t('仅匹配 ','Matches ')+subset.length;
+      this.show(filtered?Math.max(0,subset.indexOf(state.index)):state.index);
+    }
+    // Keep absolute source indices in history, even when paging a subset.
+    absolute(cursor) {
+      return this.filtered?this.subset[cursor]:cursor;
     }
     page(start) {
       const {list,state:{ordered},nav:{canvas,t}}=this;
       this.start=start;
       list.replaceChildren();
       if (start) list.append(button(t('上一页','Previous page'),()=>this.move(start-1),'uml-message-page'));
-      const end=Math.min(start+pageSize,ordered.length);
+      const end=Math.min(start+pageSize,this.length);
       for (let i=start;i<end;i++) {
-        const row=canvas.messageRow(ordered[i]);
-        row.dataset.message=i;
+        const index=this.absolute(i);
+        const row=canvas.messageRow(ordered[index]);
+        row.dataset.message=index;
         // Open source and locate in panorama must remember the exact same row.
         row.addEventListener('click',event=>{
           if (!canvas.info.contains(row)) return event.stopPropagation();
-          if (event.target.closest('button') && i!==this.index) {
+          if (event.target.closest('button') && index!==this.index) {
             this.show(i);canvas.bookmark();
           }
         },true);
         list.append(row);
       }
-      if (end<ordered.length) list.append(button(t('下一页','Next page'),()=>this.move(end),'uml-message-page'));
+      if (end<this.length) list.append(button(t('下一页','Next page'),()=>this.move(end),'uml-message-page'));
     }
-    show(index) {
+    show(cursor) {
       const {state,list,nav:{focusMode:{path}}}=this;
+      this.cursor=cursor;
+      const index=this.absolute(cursor);
       state.index=this.index=index;
       if (path.current && path.current.message!==index) path.current={...path.current,message:index};
-      this.count.textContent=(index+1)+' / '+state.ordered.length;
-      this.prev.disabled=index===0;this.next.disabled=index===state.ordered.length-1;
-      const first=index-index%pageSize;
+      this.count.textContent=(cursor+1)+' / '+this.length;
+      this.prev.disabled=cursor===0;this.next.disabled=cursor===this.length-1;
+      const first=cursor-cursor%pageSize;
       if (first!==this.start) this.page(first);
       list.querySelector('[aria-current]')?.removeAttribute('aria-current');
       const row=list.querySelector('[data-message="'+index+'"]');
@@ -93,18 +129,23 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const y=row.getBoundingClientRect().top-list.getBoundingClientRect().top;
       if (y<0 || y+row.offsetHeight>list.clientHeight) list.scrollTop+=y;
     }
-    move(index) {
+    move(cursor) {
       const {canvas}=this.nav;
-      if (!canvas.info.contains(this.list) || !this.state.ordered[index] || index===this.index) return;
+      if (!canvas.info.contains(this.list) || cursor<0 || cursor>=this.length || cursor===this.cursor) return;
       const focused=document.activeElement;
-      this.show(index);
+      this.show(cursor);
       if (focused.disabled || !focused.isConnected) (this.next.disabled?this.prev:this.next).focus({preventScroll:true});
       canvas.bookmark();
-      canvas.reveal(this.state.ordered[index].row,true);
+      canvas.reveal(this.state.ordered[this.index].row,true);
     }
     keydown(event) {
       if (!this.state || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
-      const at={ArrowUp:this.index-1,ArrowDown:this.index+1,Home:0,End:this.state.ordered.length-1}[event.key];
+      if (event.key==='Escape' && this.nav.focusMode.path.current?.query) {
+        event.preventDefault();event.stopPropagation();
+        this.nav.focusMode.search('');this.nav.query.focus({preventScroll:true});
+        return;
+      }
+      const at={ArrowUp:this.cursor-1,ArrowDown:this.cursor+1,Home:0,End:this.length-1}[event.key];
       if (at===undefined) return;
       event.preventDefault();event.stopPropagation();this.move(at);
     }
@@ -265,7 +306,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const {current}=this.path;
       if (scope===current.scope) return;
       this.path.capture();
-      const {anchor,edge,view,frames,message,query,baseline,scroll,loaded}=current;
+      const {anchor,edge,view,frames,message,query,baseline,scroll,loaded,allMessages}=current;
       const saved=frames?.[scope];
       // Returning to a filter restores its own reading position. Prefer a newly
       // selected message if it also exists in the destination direction.
@@ -273,8 +314,8 @@ globalThis.ZephyrSourceUmlView=(()=>{
         (!saved?.query || this.matching([link],saved.query).length));
       const next=keep?edge:saved?.edge;
       const restore={...current,scope,edge:next,view:next===saved?.edge?saved?.view:undefined,
-        query:saved?.query,baseline:saved?.baseline,scroll:saved?.scroll,loaded:saved?.loaded,
-        message:keep?message:saved?.message,frames:{...frames,[current.scope]:{edge,view,message,query,baseline,scroll,loaded}}};
+        query:saved?.query,baseline:saved?.baseline,scroll:saved?.scroll,loaded:saved?.loaded,allMessages:saved?.allMessages,
+        message:keep?message:saved?.message,frames:{...frames,[current.scope]:{edge,view,message,query,baseline,scroll,loaded,allMessages}}};
       this.open(anchor,next,restore);
       this.canvas.bookmark();
     }
@@ -282,17 +323,29 @@ globalThis.ZephyrSourceUmlView=(()=>{
     search(query) {
       const {current}=this.path;
       if ((current.query || '')===query) return;
+      const rows=this.matching(this.links[this.scope],query);
+      // Typing more of the same name often leaves the exact same results.
+      // Keep the existing wires, inspector and camera in this case.
+      if (query && current.query && !current.allMessages && this.sameResults(rows)) {
+        this.path.current={...current,query};
+        this.nav.listQuery=query;
+        return;
+      }
       this.path.capture();
       const {anchor,edge,message,view,scroll,loaded}=current;
       // A temporary search must not replace a direction's original viewport.
       // Keep only scalar coordinates and keys in the history.
       const baseline=current.baseline || {edge,message,view,scroll,loaded};
-      const restore={...current,query,view:undefined,scroll:0,loaded:0,baseline:query?baseline:undefined};
-      if (!query && (edge===undefined || edge===baseline.edge)) {
-        Object.assign(restore,baseline);
-        if (edge!==undefined) restore.message=message;
-      }
-      this.open(anchor,restore.edge,restore);
+      const restore={...current,query,allMessages:false,view:undefined,scroll:0,loaded:0,baseline:query?baseline:undefined};
+      if (!query) Object.assign(restore,baseline);
+      this.open(anchor,restore.edge,restore,undefined,rows);
+    }
+    sameResults(rows) {
+      return rows.length===this.rows.length && rows.every((row,i)=>{
+        const old=this.rows[i];
+        return row===old || row.pair===old.pair && row.sites && old.sites && row.sites.length===old.sites.length &&
+          row.sites.every((site,n)=>site===old.sites[n]);
+      });
     }
     matches(item,term) {
       if (/^l\d+(?::\d+)?$/.test(term)) {
@@ -313,9 +366,10 @@ globalThis.ZephyrSourceUmlView=(()=>{
         if (!rest.length) rows.push(link);
         else {
           // Terms left over from the participant must match one source site.
-          // Keep the complete pair so the reader can still step between calls.
-          const site=link.pair.links.find(item=>rest.every(term=>this.matches(item,term)));
-          if (site) rows.push({...link,site});
+          // Collect only the hits. The complete pair still drives the canvas
+          // and we only sort the selected relationship in the message reader.
+          const sites=link.pair.links.filter(item=>rest.every(term=>this.matches(item,term)));
+          if (sites.length) rows.push({...link,sites});
         }
       }
       return rows;
@@ -334,7 +388,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
         return true;
       }
       if (this.path.current.edge!==canvas.edge) {
-        this.path.current={...this.path.current,edge:canvas.edge,message:undefined};
+        this.path.current={...this.path.current,edge:canvas.edge,message:undefined,allMessages:false};
         this.path.capture();
       }
       const count=canvas.data.nodes.size+' / '+full.data.nodes.size;
@@ -342,7 +396,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       canvas.caption.title=canvas.caption.textContent+' · '+t('可见参与者（含当前） / 全图参与者','Visible participants (including current) / full diagram');
     }
 
-    open(anchor,edge,restore,home) {
+    open(anchor,edge,restore,home,rows) {
       const {canvas}=this;
       if (!this.full) {
         const {selected,edge:chosen,camera:{x,y,scale}}=canvas;
@@ -366,11 +420,14 @@ globalThis.ZephyrSourceUmlView=(()=>{
       }
       this.anchor=anchor;
       const {data,layout}=this.full;
-      this.rows=this.matching(this.links[this.scope],this.path.current.query);
+      this.rows=rows || this.matching(this.links[this.scope],this.path.current.query);
       const local=ZephyrSourceUml.neighborhood(data,layout,index,anchor,canvas.viewport.clientWidth,this.scope,this.rows);
+      // Preview a unique result without opening source or adding a history
+      // entry on every keystroke. A partial line number can temporarily miss.
+      if (this.path.current.query && this.rows.length===1) edge=this.rows[0].pair.key;
       if (!local.layout.pairs.has(edge)) edge=undefined;
       Object.assign(canvas,local,{selected:edge===undefined?anchor:undefined,edge,main:anchor});
-      this.nav.messages.restore(edge,restore?.message);
+      if (restore?.edge===edge) this.nav.messages.restore(edge,restore?.message);
       if (restore?.view) canvas.camera.scale=restore.view.scale;
       this.center();
       if (restore?.view?.stacked===local.layout.stacked) {
@@ -604,14 +661,17 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.items.set(node.key,label);
       return label;
     }
-    connection({pair,peer,direction,site}) {
+    connection({pair,peer,direction,sites}) {
       const {canvas,t}=this;
       const arrow=direction==='out'?'→':direction==='in'?'←':pair.kind==='overlap'?'—':'↔';
       const jump=button(arrow+' '+peer.name,()=>this.focus(peer),'uml-index-peer');
       jump.title=[peer.name,peer.row.path,location(peer.row)].join(' · ');
-      const message=pair.links.length>1?t('消息','Messages')+' × '+pair.links.length:
+      const site=sites?.reduce((a,b)=>source_order(a,b)<=0?a:b);
+      const partial=sites && sites.length<pair.links.length;
+      const message=partial?t('匹配 ','Matched ')+sites.length+' / '+pair.links.length:
+        pair.links.length>1?t('消息','Messages')+' × '+pair.links.length:
         pair.links[0].detail || t('查看关系','Inspect link');
-      const inspect=button(site?location(site.row)+' · '+message:message,()=>{
+      const inspect=button(sites?.length===1?location(site.row)+' · '+message:message,()=>{
         const {positions}=canvas.layout;
         if (this.focusMode?.full) {
           this.focusMode.center(positions.get(peer.key));canvas.camera.apply();
@@ -691,6 +751,10 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const canvas=ZephyrProjectPanorama.mount({t:this.t,flow:kind==='activity',projection:true,history,
         activate:()=>this.activate(kind),reveal:(row,preserveFocus)=>this.reveal(row,preserveFocus),locateInProject:item=>this.locate(kind,item),
         edgeCaption:kind==='communication'?(pair,action,count)=>{
+          if (pair.sites && pair.sites.length<pair.links.length) {
+            const tally=pair.sites.length+'/'+pair.links.length;
+            return tally.length>5?tally:this.t('匹配 ','Hits ')+tally;
+          }
           if (count) return count;
           if (pair.kind==='call') return false;
           return pair.kind==='io'?pair.links[0].row.name:action;
@@ -717,7 +781,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const {focusMode:focus,messages,canvas}=this.canvases.get(kind).navigator;
       const anchor=focus?.anchor,home=focus?.home,step=focus?.path.current,revision=overview.model?.revision;
       const index=messages?.index,edge=canvas.edge;
-      const bookmark=anchor===undefined && index===undefined?key:JSON.stringify([key,anchor,step?.scope,index,step?.query]);
+      const bookmark=anchor===undefined && index===undefined?key:JSON.stringify([key,anchor,step?.scope,index,step?.query,step?.allMessages]);
       this.history.visit(bookmark,()=>{
         if (!overview.model || overview.model.applicationUri!==application) return false;
         if ((home || index!==undefined) && overview.model.revision!==revision) return false;

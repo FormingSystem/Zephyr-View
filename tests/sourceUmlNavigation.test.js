@@ -290,7 +290,7 @@ test('UML local search narrows the graph, jumps to a specific call and restores 
     check(get('.uml-index-link').innerText.includes('L6:3'),'preview precise site');
     get('.uml-index-link').click();
     const relation=canvas.edge;
-    check(get('.uml-message-count').textContent==='2 / 2' && !sources.length,'choose without moving the editor');
+    check(get('.uml-message-count').textContent==='1 / 1' && !sources.length,'choose without moving the editor');
     get('.uml-message-list [aria-current] button').click();
     check(sources.at(-1).line===6,'open matched source');
     canvas.camera.zoom(1.2);
@@ -298,7 +298,7 @@ test('UML local search narrows the graph, jumps to a specific call and restores 
     get('.uml-index-peer').click();
     get('.uml-path-back').click();
     check(nav.query.value==='main L6:3' && canvas.edge===relation && camera()===position,'restore search and camera');
-    check(get('.uml-message-count').textContent==='2 / 2','restore occurrence');
+    check(get('.uml-message-count').textContent==='1 / 1' && get('.uml-message-list [aria-current]').innerText.includes('L6:3'),'restore occurrence');
     get('[data-scope=out]').click();
     check(!nav.query.value && nav.status.textContent==='1','separate query for each direction');
     get('[data-scope=in]').click();
@@ -307,7 +307,7 @@ test('UML local search narrows the graph, jumps to a specific call and restores 
     check(get('.uml-index-empty') && canvas.data.nodes.size===1 && !canvas.edge,'no matching across separate calls');
     search('MAIN update_panel(1)');
     key('Enter');
-    check(canvas.edge===relation && get('.uml-message-count').textContent==='1 / 2','match by actual call');
+    check(canvas.edge===relation && get('.uml-message-count').textContent==='1 / 1','match by actual call');
     key('Escape');
     check(!nav.query.value && !nav.panel.hidden && canvas.data.nodes.size===35,'clear without closing');
     get('[data-scope=out]').click();
@@ -317,6 +317,63 @@ test('UML local search narrows the graph, jumps to a specific call and restores 
     nav.close();
     check(nav.panel.hidden && !nav.query.value,'no hidden filters');
   }));
+
+test('UML message search previews a unique pair, steps only through matches and returns to the original reading position',
+  browser_required,t=>exercise_uml(t,({model,main})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    const history=ZephyrProjectDiagram.history(window),sources=[];
+    const view=ZephyrSourceUmlView.mount({overview:{model,reveal:row=>sources.push(row)},t:(_zh,en)=>en,history,
+      activate:kind=>{view.set_kind(kind);view.sync();},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);
+    view.communication.click();
+    const canvas=view.canvas(),nav=canvas.navigator,root=canvas.root;
+    const get=selector=>root.querySelector(selector);
+    const search=value=>{nav.query.value=value;nav.query.dispatchEvent(new Event('input'));};
+    const click=selector=>get(selector).click();
+    const at=()=>get('.uml-message-count').textContent;
+    const here=()=>get('.uml-message-list [aria-current]').textContent;
+    const camera=()=>[canvas.camera.x,canvas.camera.y,canvas.camera.scale].join(',');
+    const update=[...canvas.data.nodes.values()].find(n=>n.name==='update_panel');
+    root.style.width='320px';
+    canvas.select(update.key);
+    click('.uml-focus-toggle');
+    click('[data-scope=in]');
+    nav.links.click();
+    const pair=[...canvas.layout.pairs.values()].find(p=>p.from===main.id);
+    canvas.selectEdge(pair);
+    click('.uml-message-next');
+    canvas.camera.zoom(1.23);
+    const position=camera();
+    check(at()==='2 / 46' && sources.length===1,'baseline');
+    search('main L1');
+    search('main L1:4');
+    check(!canvas.edge,'partial location can temporarily miss');
+    search('main L10:3');
+    check(canvas.edge===pair.key && at()==='1 / 1' && here().includes('L10:3'),'preview without a second click');
+    check(get('.uml-index-link').innerText.includes('Matched 1 / 46'),'one hit in a grouped relationship');
+    check(canvas.edgeCaption(canvas.layout.pairs.get(pair.key))==='Hits 1/46','wire reports the matched fraction');
+    const oldLayout=canvas.layout,row=get('.uml-message-list [aria-current]');
+    search('main.c L10:3');
+    check(oldLayout===canvas.layout && row===get('.uml-message-list [aria-current]'),'same result retains diagram and inspector');
+    search('main update_panel(1)');
+    check(at().endsWith('/ 23') && sources.length===1,'preview does not move editor');
+    click('.uml-index-link');
+    check(at()==='1 / 23' && here().includes('L4:5'),'start from first match');
+    click('.uml-message-next');
+    check(at()==='2 / 23' && sources.at(-1).line===7,'skip unrelated L6');
+    get('.uml-message-next').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}));
+    check(at()==='23 / 23' && sources.at(-1).line===49,'page through filtered source order');
+    click('.uml-message-range');
+    check(at()==='45 / 46' && here().includes('L49:3'),'same absolute call in all messages');
+    click('.uml-index-peer');
+    click('.uml-path-back');
+    check(at()==='45 / 46','retain range and absolute position after a hop');
+    click('.uml-message-range');
+    check(at()==='23 / 23','retain occurrence on narrowing');
+    get('.uml-message-prev').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(at()==='2 / 46' && here().includes('L6:3') && camera()===position,'escape restores exact original view');
+    check(nav.query.value==='' && root.scrollWidth<=root.clientWidth+1,'narrow search strip');
+  },fixture(Array.from({length:44},(_,i)=>'  update_panel('+(i%2?2:1)+');'))));
 
 test('UML drawers navigate offscreen participants, message evidence and activity steps without changing the export',
   browser_required,t=>exercise_uml(t,({model,main,graph})=>{
