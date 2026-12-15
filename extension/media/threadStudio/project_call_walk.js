@@ -149,6 +149,74 @@ globalThis.ZephyrCallWalk=(()=>{
     pins.walk.move('left',1);
   }
 
+  // Keep the whole route in view. Removing unmatched callers would draw
+  // false links between non-adjacent levels and change the step numbers.
+  function findLevel(nav,list,rows) {
+    const {t}=nav;
+    const field=el('input','call-filter');
+    field.type='search';
+    field.placeholder=t('函数、文件、条件、#层或 L12:3','Function, file, condition, #level or L12:3');
+    field.setAttribute('aria-label',field.placeholder);
+    const count=el('output','call-route-count');
+    const prev=nav.action('↑',()=>show(index-1),'call-route-prev');
+    const next=nav.action('↓',()=>show(index+1),'call-route-next');
+    prev.title=t('上一处匹配','Previous match')+' · Shift+Enter';
+    next.title=t('下一处匹配','Next match')+' · Enter';
+    for (const button of [prev,next]) button.setAttribute('aria-label',button.title);
+    const tools=el('div','call-route-find',field,count,prev,next);
+    let matches=[],index,selected,original;
+    const show=at=>{
+      selected?.classList.remove('call-route-match');
+      selected=undefined;
+      const n=matches.length;
+      prev.disabled=next.disabled=n<2;
+      if (!n) {
+        count.textContent=original===undefined?'':'0 / 0';
+        return;
+      }
+      index=(at+n)%n;
+      selected=matches[index].node;
+      selected.classList.add('call-route-match');
+      count.textContent=(index+1)+' / '+n;
+      const box=selected.getBoundingClientRect(),top=tools.getBoundingClientRect().bottom;
+      const room=list.clientHeight-tools.offsetHeight;
+      list.scrollTop+=box.top-top-Math.max(0,(room-box.height)/2);
+    };
+    const update=()=>{
+      if (!nav.root.contains(list)) return;
+      const query=field.value.trim().toLowerCase().replaceAll('\\','/');
+      if (!query) {
+        if (original!==undefined) list.scrollTop=original;
+        original=undefined;matches=[];show(0);
+        return;
+      }
+      original??=list.scrollTop;
+      const terms=query.split(/\s+/);
+      const level=terms.find(term=>/^#\d+$/.test(term));
+      const candidates=level?rows.slice(Number(level.slice(1))-1,Number(level.slice(1))):rows;
+      matches=candidates.filter(row=>terms.every(term=>{
+        if (term===level) return true;
+        if (/^l\d+(?::\d+)?$/.test(term)) return term===row.line || term===row.position;
+        row.text??=[row.fn.name,row.file,row.entry,row.guards,row.args].join(' ').toLowerCase().replaceAll('\\','/');
+        return row.text.includes(term);
+      }));
+      show(0);
+    };
+    field.oninput=update;
+    tools.onkeydown=event=>{
+      if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.key==='Escape' && field.value) {
+        field.value='';update();field.focus({preventScroll:true});
+      } else if (event.target===field && matches.length && ['Enter','ArrowUp','ArrowDown'].includes(event.key)) {
+        const back=event.key==='ArrowUp' || event.key==='Enter' && event.shiftKey;
+        show(index+(back?-1:1));
+      } else return;
+      event.preventDefault();event.stopPropagation();
+    };
+    show(0);
+    list.prepend(tools);
+  }
+
   // Each outgoing call belongs to the function above the next level. Read
   // the retained route here, even when the editor has moved up to its root.
   function routeList(nav) {
@@ -162,16 +230,23 @@ globalThis.ZephyrCallWalk=(()=>{
     }
     const available=current || nav.index.resolve(nav.snapshot(),nav.states);
     if (!available) list.append(el('small','call-warning',t('路径已失效','Path unavailable')));
+    const rows=path.length>=8?[]:undefined;
+    const record=(node,fn,via,entry,guards)=>{
+      if (!rows) return;
+      const source=via || fn;
+      rows.push({node,fn,entry,guards,args:via?.args,file:source.path,line:'l'+source.line,position:at(source).toLowerCase()});
+    };
     for (const [i,{fn}] of path.entries()) {
       const next=path[i+1],via=next?.via;
       const number=el('span','call-route-number',String(i+1));
       const label=el('strong','call-route-name',fn.name);
       label.title=nav.view.label(fn);
-      const entry=i===0 && nav.index.entry(fn.id);
+      const entry=i===0?nav.index.entry(fn.id):undefined;
       if (!via) {
         const end=el('div','call-route-end',number,label,
           el('small','call-route-tag',t('目标','Target')));
         if (!current) end.setAttribute('aria-current','step');
+        record(end,fn);
         list.append(end);
         break;
       }
@@ -192,8 +267,10 @@ globalThis.ZephyrCallWalk=(()=>{
       button.append(el('span','call-route-source',via.path.split(/[\\/]/).at(-1)+' '+at(via)));
       if (guards) button.append(el('small','call-route-guard',guards));
       if (current?.index===i+1) button.setAttribute('aria-current','step');
+      record(button,fn,via,entry,guards);
       list.append(button);
     }
+    if (rows) findLevel(nav,list,rows);
     return list;
   }
 

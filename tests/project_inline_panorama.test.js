@@ -2200,6 +2200,27 @@ test('a collapsed path opens at its start, keeps the inspected caller in view an
     check(all('.call-route-hop').length===31 && inside(one('.call-route-hop')) && messages.length===before,
       'the first caller is visible immediately without fetching intermediate graphs');
     const step=()=>one('.call-route-hop[data-site="'+middle.id+'"]');
+    const field=one('.call-route-find input'),count=()=>one('.call-route-count').textContent;
+    const filter=value=>{field.value=value;field.dispatchEvent(new Event('input'));};
+    const key=(key,shiftKey=false)=>field.dispatchEvent(new KeyboardEvent('keydown',{key,shiftKey,bubbles:true}));
+    const match=()=>one('.call-route-match');
+    const kept=step(),entry=one('.call-route-hop');
+    filter('#24 stage_22 MAIN.c L24:'+(middle.column+1));
+    check(match()===kept && inside(kept) && count()==='1 / 1' &&
+      kept.getBoundingClientRect().top>=field.getBoundingClientRect().bottom,'match one exact layer and column below the search bar');
+    filter('stage_22 L2');
+    check(!match() && count()==='0 / 0','L2 does not match L24');
+    filter('stage_2');
+    key('ArrowDown');check(count()==='2 / 11','find next caller');
+    key('Enter',true);key('ArrowUp');
+    check(count()==='11 / 11' && match().textContent.includes('stage_29'),'previous wraps to the last match');
+    one('.call-route-next').click();key('Enter');
+    check(count()==='2 / 11','mouse and keyboard share the same cursor');
+    filter('#32');
+    check(match()===one('.call-route-end') && inside(match()),'locate the target without jumping into the editor');
+    key('Escape');
+    check(!match() && field.value==='' && panel().scrollTop===0 && entry===one('.call-route-hop') &&
+      kept===step() && all('.call-route-hop').length===31 && messages.length===before,'restore unfiltered context without remounting');
     step().click();answer();
     check(one('.call-level[aria-current]').textContent==='stage_22' && one('.call-walk-count').textContent==='Call 24/31',
       'jump to the exact collapsed middle level');
