@@ -21,8 +21,7 @@
   const input = el('input','');
   input.type = 'search';
   input.maxLength = 120;
-  input.placeholder = t('搜索 API、主题或配置项','Search APIs, topics or settings');
-  input.setAttribute('aria-label',input.placeholder);
+  const globalPrompt = t('搜索 API、主题或配置项','Search APIs, topics or settings');
   const reload = button(t('重建索引','Reindex'),()=>host.postMessage({type:'reload'}));
   const status = el('small','status');
   status.setAttribute('role','status');
@@ -31,6 +30,13 @@
   const results = el('section','results');
   const pages = el('footer','');
   const tabs = el('nav','');
+  const outline = el('div','outline');
+  const fileName = el('strong','');
+  const fileCount = el('span','');
+  const exitOutline = button(t('返回结果','Back to results'),()=>navigate(history,future));
+  outline.append(fileName,fileCount,exitOutline);
+  const pageSize=20;
+  let within, fileIndex;
   const location = el('div','context');
   const setting = el('div','manual-setting');
   setting.hidden=true;
@@ -61,7 +67,8 @@
   const forward=button('→',()=>navigate(future,history));
   back.hidden=forward.hidden=true;
   bar.append(back,forward,input,reload);
-  header.append(bar,tabs,examples,status,progress);
+  header.append(bar,tabs,outline,examples,status,progress);
+  selectTab();
   matches.append(results,pages);
   workspace.append(matches,reader);
   main.append(header,location,setting,workspace);
@@ -108,7 +115,16 @@
 
   function selectTab() {
     for (const [key,tab] of filters) tab.setAttribute('aria-pressed',String(kind===key));
-    examples.hidden = !!input.value;
+    matches.classList.toggle('file-list',!!within);
+    tabs.hidden=!!within;
+    examples.hidden=!!within || !!input.value;
+    outline.hidden=!within;
+    status.hidden=!!within;
+    fileName.textContent=within?.split('/').at(-1) || '';
+    fileName.title=within || '';
+    if (!current) fileCount.textContent='';
+    input.placeholder=within ? t('在此文件中查找','Find in this file') : globalPrompt;
+    input.setAttribute('aria-label',input.placeholder);
   }
   function search(next=0) {
     clearTimeout(timer);
@@ -117,7 +133,7 @@
     current = undefined;
     selectTab();
     clearPage();
-    host.postMessage({type:'search',query:input.value,kind,page});
+    host.postMessage({type:'search',query:input.value,kind,page,within});
   }
   function open(item) {
     if (current?.items.includes(item)) host.postMessage({type:'open', id:item.id,session,sequence:current.sequence,at:item.point?.at});
@@ -125,20 +141,23 @@
   input.addEventListener('blur',()=>{openFirst=false;editing=false;});
   input.addEventListener('input',event=>{
     // A typing session, including IME composition, is one navigation.
-    if (!editing) remember();
+    if (!editing) rememberSearch();
     editing=true;
     openFirst = false;
     current = undefined;
     displaySetting();
     clearTimeout(timer);
-    if (!event.isComposing) timer = setTimeout(search,110);
+    if (!event.isComposing) timer=setTimeout(()=>{
+      if (within && !input.value) showIndex(fileIndex ?? 0);
+      else search();
+    },110);
   });
   input.addEventListener('keydown',event=>{
     if (event.isComposing) return;
     if (event.key==='Enter') {
       editing=false;
       if (current?.loading) openFirst=true;
-      else if (current?.items.length) open(current.items[0]);
+      else if (current?.items.length) open(within && !input.value ? selectedItem() || current.items[0] : current.items[0]);
       else if (current) openSetting(current);
       else {
         search();
@@ -147,7 +166,7 @@
     }
     if (event.key==='ArrowDown' && current) {
       event.preventDefault();
-      const first=results.querySelector('summary');
+      const first=(within && results.querySelector('[open] summary')) || results.querySelector('summary');
       if (first) {first.focus();selectResult(first.parentElement,true);}
     }
   });
@@ -162,8 +181,17 @@
     event.preventDefault();
     const item = event.target.parentElement;
     const next = event.key==='ArrowDown' ? item.nextElementSibling : item.previousElementSibling;
-    if (next) selectResult(next,true);
-    (next?.querySelector('summary') || input).focus();
+    if (next) {
+      selectResult(next,true);
+      next.querySelector('summary').focus({preventScroll:true});
+      return;
+    }
+    const down=event.key==='ArrowDown';
+    const index=current.start+(down ? current.items.length : -1);
+    if (!current.loading && index>=0 && index<current.counts[kind]) {
+      rememberSearch();
+      showIndex(index,true);
+    } else if (!down) input.focus();
   });
   // Keep the source position stable when a header edit shifts result IDs.
   const identity = item => JSON.stringify([item.kind,item.file,item.title,item.point?.firstLine ?? item.line]);
@@ -181,9 +209,12 @@
       control.setAttribute('aria-label',control.title);
     }
   }
+  function selectedItem() {
+    return current?.items.find(item=>identity(item)===selected);
+  }
   function bookmark() {
     if (restore?.query!==undefined) return restore;
-    return {query:current?.query ?? input.value,kind,page,selected,section:comparisonView(),at:current?.items.find(item=>identity(item)===selected)?.point?.at,
+    return {query:current?.query ?? input.value,kind,page,within,fileIndex,selected,section:comparisonView(),at:selectedItem()?.point?.at,
       scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
   function remember() {
@@ -195,9 +226,30 @@
     future.length=0;
     navigationButtons();
   }
+  function rememberSearch() {
+    // Filtering and paging through the same file are a single visit. One
+    // Back always restores the original global query, selection and scroll.
+    if (!within) return remember();
+    future.length=0;
+    navigationButtons();
+  }
+  function showIndex(index,focus=false) {
+    search(Math.floor(index/pageSize));
+    restore={index,focus};
+  }
+  function browse(item) {
+    if (!current?.items.includes(item) || current.loading || within) return;
+    remember();
+    within=item.file;
+    kind=item.kind;
+    input.value='';
+    showIndex(item.outline.index);
+    input.focus({preventScroll:true});
+  }
   function follow(term) {
     if (!current) return;
     remember();
+    within=undefined;
     input.value=term;
     kind=/^CONFIG_\w+$/.test(term)?'all':'api';
     search();
@@ -212,11 +264,24 @@
     navigationButtons();
     input.value=previous.query;
     kind=previous.kind;
+    within=previous.within;
+    fileIndex=previous.fileIndex;
     search(previous.page);
     restore=previous;
   }
   window.addEventListener('keydown',event=>{
-    if (event.isComposing || !event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return;
+    if (event.isComposing || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.metaKey) return;
+    if (event.key==='Escape' && within && !event.altKey) {
+      event.preventDefault();
+      if (input.value) {
+        input.value='';
+        rememberSearch();
+        showIndex(fileIndex ?? 0);
+      } else exitOutline.click();
+      input.focus({preventScroll:true});
+      return;
+    }
+    if (!event.altKey) return;
     const control=event.key==='ArrowLeft' ? back : event.key==='ArrowRight' ? forward : undefined;
     if (!control || control.disabled || control.hidden) return;
     event.preventDefault();
@@ -515,7 +580,7 @@
     comparison=undefined;
     const box=previewOf(item,previous);
     document.querySelector('.preview').replaceWith(box);
-    row.querySelector('.where').textContent=item.file+' · L'+item.line;
+    row.querySelector('.where').textContent=(within ? '' : item.file+' · ')+'L'+item.line;
     if (active) {
       const buttons=box.querySelector('.match-walk').children;
       (buttons[focus].disabled ? buttons[1] : buttons[focus]).focus({preventScroll:true});
@@ -581,7 +646,16 @@
     tools.append(el('strong','preview-title',item.title),jump);
     if (item.point?.total>1 && !current.loading) tools.append(matchTools(item));
     const address=item.file+' · L'+item.line+(item.point ? ':'+(item.point.column+1) : '');
-    box.append(tools,el('small','address',address));
+    const source=el('div','source');
+    source.append(el('small','address',address));
+    if (item.outline && !within && !current.loading) {
+      const label=item.kind==='api' ? t('同一头文件','Header APIs') : t('本篇目录','Contents');
+      const browseFile=button(label+' · '+item.outline.total,()=>browse(item));
+      browseFile.className='browse-file';
+      browseFile.title=t('按源码顺序浏览和搜索','Browse and search in source order')+' · '+item.file;
+      source.append(browseFile);
+    }
+    box.append(tools,source);
     if (item.clipped) box.append(el('small','address',t('仅显示匹配片段，打开原文查看完整内容。','Excerpt only. Open the file for the full text.')));
     if (item.settings?.length) box.append(sectionControl(item,previous));
     const formatted=item.kind==='api' && apiPreview(item);
@@ -610,6 +684,7 @@
     selected=row.dataset.key;
     row.open=true;
     const item=current.items[Number(row.dataset.index)];
+    if (within) fileIndex=item.outline?.index;
     const box=previewOf(item,previous);
     if (wide.matches) {
       reader.append(box);
@@ -633,9 +708,14 @@
     const head = el('summary','');
     const name = el('strong','');
     highlight(name,item.title,item.match);
-    const snippet = el('div','excerpt');
-    highlight(snippet,item.snippet,item.match);
-    head.append(el('small','kind '+item.kind,kinds[item.kind]),name,snippet,el('small','where',item.file+' · L'+item.line));
+    const tag=within ? String(current.start+index+1) : kinds[item.kind];
+    head.append(el('small','kind '+item.kind,tag),name);
+    if (!within || input.value) {
+      const snippet = el('div','excerpt');
+      highlight(snippet,item.snippet,item.match);
+      head.append(snippet);
+    } else if (item.outline?.depth) head.dataset.level=Math.min(3,item.outline.depth);
+    head.append(el('small','where',(within ? '' : item.file+' · ')+'L'+item.line));
     head.addEventListener('click',event=>{
       event.preventDefault();
       if (wide.matches && row.open) {automatic=false;return;}
@@ -657,9 +737,12 @@
     if (previous?.symbol && data.items[0]?.title===previous.symbol) {
       row=rows[0];restore=undefined;
     }
+    const target=previous?.index!==undefined && rows[previous.index-data.start];
+    if (target) row=target;
     if (!row && wide.matches) row=rows[0];
     results.replaceChildren(...rows);
-    selectResult(row);
+    selectResult(row,!!target);
+    if (target && previous.focus) target.querySelector('summary').focus({preventScroll:true});
     if (key && key===selected) {
       if (previous?.at && !data.loading) requestPoint(data.items[Number(row.dataset.index)],previous.at,previous);
       if (previous?.wide===wide.matches) {
@@ -683,7 +766,7 @@
   }
 
   function display(data) {
-    if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page) return;
+    if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within) return;
     current = data;
     displaySetting(data);
     if (openFirst && !data.loading) {
@@ -693,18 +776,21 @@
     }
     progress.hidden = !data.loading;
     const total = data.counts[kind];
+    if (within) fileCount.textContent=input.value ? t(total+' 项匹配',total+' matches') : t(total+' 项',total+' entries');
     for (const [key,tab] of filters) tab.textContent = kinds[key]+' '+data.counts[key];
     status.textContent = (data.loading?t('建立索引中','Indexing'):t('已索引','Indexed'))+' · '+
       t(data.files+' 个文件',data.files+' files')+(data.partial?t(' · 部分文件未收录',' · Some files omitted'):'');
     showPage(data);
-    if (!total && !data.loading) results.append(el('p','empty',data.setting
+    if (!total && !data.loading) results.append(el('p','empty',within
+      ? t('本文件内没有匹配项。清空搜索框查看目录，或返回原来的结果。','No matches in this file. Clear the search to browse it, or go back to the results.')
+      : data.setting
       ? t('该分类没有匹配的手册条目。','No manual entries in this category.')
       : t('未找到结果，试试更短的词或切换分类。','No matches. Try a shorter term or another category.')));
     pages.replaceChildren();
-    if (total>20) {
-      const currentPage = data.start/20;
-      const prev = button(t('上一页','Previous'),()=>{remember();search(currentPage-1);});
-      const next = button(t('下一页','Next'),()=>{remember();search(currentPage+1);});
+    if (total>pageSize) {
+      const currentPage = data.start/pageSize;
+      const prev = button(t('上一页','Previous'),()=>{rememberSearch();search(currentPage-1);});
+      const next = button(t('下一页','Next'),()=>{rememberSearch();search(currentPage+1);});
       prev.disabled = !data.start;
       next.disabled = data.start+data.items.length>=total;
       pages.append(prev,el('span','',(data.start+1)+'–'+(data.start+data.items.length)+' / '+total),next);
@@ -714,7 +800,7 @@
     if (data.type==='query') {
       clearTimeout(timer);
       openFirst=false;
-      if (input.value!==data.query || kind!==data.kind || page!==data.page) {
+      if (input.value!==data.query || kind!==data.kind || page!==data.page || within!==data.within) {
         remember();
         current=undefined;
         clearPage();
@@ -722,12 +808,14 @@
       input.value=data.query;
       input.focus();
       input.select();
-      kind=data.kind;page=data.page;
+      kind=data.kind;page=data.page;within=data.within;
       selectTab();
     } else if (data.type==='index') {
       if (session!==undefined) openFirst=false;
       session=data.session;
       page=0;
+      within=fileIndex=undefined;
+      selectTab();
       current=undefined;
       progress.hidden=false;
       history.length=future.length=0;
@@ -757,6 +845,7 @@
       current=undefined;
       clearPage();
       progress.hidden=true;
+      status.hidden=false;
       status.textContent=data.message;
     }
   });

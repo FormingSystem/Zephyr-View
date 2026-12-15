@@ -13,12 +13,13 @@ const aliases = new Map(Object.entries({
 function parseGuide(file, text, emit) {
   const lines = text.split(/\r?\n/);
   const rst = file.endsWith('.rst');
-  let title = path.basename(file, path.extname(file)), start = 0, fence;
+  const levels = new Map();
+  let title = path.basename(file, path.extname(file)), start = 0, depth = 0, fence;
   function flush(end) {
     if (end <= start) return;
     const body = lines.slice(start, end).join('\n');
     if (!body.trim() || (rst && !start && !body.replace(/^\s*\.\. _.*:\s*$/gm, '').trim())) return;
-    emit({title, body, line:start + 1});
+    emit({title, body, line:start + 1, depth});
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -34,6 +35,12 @@ function parseGuide(file, text, emit) {
       : line.match(/^#{1,6}\s+(.+)/)?.[1];
     if (!heading) continue;
     flush(i);
+    // RST assigns levels in order of first use of each underline style.
+    if (rst) {
+      const style=lines[i+1][0];
+      if (!levels.has(style)) levels.set(style,levels.size);
+      depth=levels.get(style);
+    } else depth=line.search(/\s/)-1;
     title = heading;
     start = i;
   }
@@ -240,14 +247,14 @@ class ManualIndex {
     this.cache.clear();
     this.pages.clear();
     this.active=undefined;
-    const emit = ({title, line, body}) => {
+    const emit = ({title, line, body, depth}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
       if (kind === 'api') this.symbols.add(title);
       const name = normalize(title);
       const chapter = kind === 'doc' && path.basename(file,path.extname(file)).replace(/[_-]/g,' ') === name;
       this.contents.all.push(this.rows.length);
       this.contents[kind].push(this.rows.length);
-      this.rows.push({kind, file, title, line, body, name, chapter, search:(file+'\n'+body).toLowerCase()});
+      this.rows.push({kind, file, title, line, body, depth, name, chapter, search:(file+'\n'+body).toLowerCase()});
     };
     if (kind === 'api') parseHeader(text, emit);
     else parseGuide(file, text, emit);
@@ -358,24 +365,42 @@ class ManualIndex {
     return hits;
   }
 
-  search({query = '', kind = 'all', page = 0} = {}) {
+  // A file key only selects an existing range in the parsed index. Keep the
+  // source order, ignore path-only hits and never fall back to a global scan.
+  inFile(file,words) {
+    const source=this.sources.get(file);
+    const hits={all:[], api:[], doc:[], guide:[]};
+    if (!source) return hits;
+    const {start,count,kind}=source;
+    const ids=this.contents.all.slice(start,start+count);
+    hits.all=hits[kind]=words.length ? ids.filter(id=>{
+      const {name,search}=this.rows[id];
+      const body=search.indexOf('\n')+1;
+      return words.every(word=>name.includes(word) || search.includes(word,body));
+    }) : ids;
+    return hits;
+  }
+
+  search({query = '', kind = 'all', page = 0, within} = {}) {
     const term = normalize(query.slice(0, 120));
-    const hits = this.rank(term);
-    const scope = Object.hasOwn(hits, kind) ? kind : 'all';
-    const ids = hits[scope];
-    const start = Math.max(0, Math.min(Math.ceil(ids.length / 20) - 1, Math.trunc(page) || 0)) * 20;
-    // Only retain small pages of excerpts in this checkout's worker. The
-    // envelope (sequence, loading and session) is always fresh on delivery.
-    const key = JSON.stringify([term,scope,start]);
+    const terms = term.split(' ').filter(Boolean).slice(0,12);
+    const translated = terms.map(word => aliases.get(word) || word);
+    const scope = Object.hasOwn(this.contents,kind) ? kind : 'all';
+    const pageNumber = Math.max(0,Math.trunc(page) || 0);
+    // A cached page can outlive its ranking. Check before computing either
+    // the file subset or a fresh global ranking.
+    const key = JSON.stringify([term,scope,pageNumber,within]);
     const cached = this.pages.get(key);
     if (cached) {
       this.pages.delete(key);
       this.pages.set(key,cached);
       return cached.partial===this.partial ? cached : {...cached,partial:this.partial};
     }
+    const hits = within === undefined ? this.rank(term)
+      : this.inFile(within,this.sources.get(within)?.kind==='guide' ? terms : translated);
+    const ids = hits[scope];
+    const start = Math.max(0, Math.min(Math.ceil(ids.length / 20) - 1, pageNumber)) * 20;
     const counts = Object.fromEntries(Object.entries(hits).map(([key,list]) => [key,list.length]));
-    const terms = term.split(' ').slice(0,12);
-    const translated = terms.map(word => aliases.get(word) || word);
     const setting=settingPattern(term);
     const items = ids.slice(start, start+20).map(id => {
       const {kind,body} = this.rows[id];
@@ -423,7 +448,7 @@ class ManualIndex {
   }
 
   preview(id,match,found,point,position) {
-    const {kind,file,title,line,body}=this.rows[id];
+    const {kind,file,title,line,body,depth}=this.rows[id];
     let location=line;
     if (position) location+=position.line;
     else if (kind!=='api' && found>0) {
@@ -448,7 +473,9 @@ class ManualIndex {
     // A cut-off parameter or return-code list must not look authoritative.
     const summary = declaration > 0 && found <= declaration
       ? excerpt(body.slice(declaration+2),0).replace(/@(a|p|c)\s+(?=\w)/g,'') : '';
+    const source=this.sources.get(file);
     return {id, kind, file, title:title.slice(0,180), line:location, match,
+      ...(source.count>1 && {outline:{index:id-source.start,total:source.count,depth}}),
       ...(point && {point:{firstLine:location,...point,offset:found-begin}}),
       snippet:summary || excerpt(body,found),preview,references:[...references],
       ...(settings.size && {settings:[...settings]}),

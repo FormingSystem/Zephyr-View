@@ -154,6 +154,39 @@ test('full phrases locate the matching line and Chinese terms prefer the relevan
   assert.equal(index.search().counts.all,3);
 });
 
+test('browse one indexed file in source order, with local filtering and no global ranking',()=>{
+  const index=new ManualIndex();
+  const within='doc/kernel/mutexes.rst';
+  index.add('guide','guide.md','# 互斥锁\n## 使用\t\n~~~c\n# ignored\n~~~\n### 互斥锁示例');
+  index.add('doc',within,[
+    '.. _mutexes_v2:', '', 'Mutexes','#######', 'mutex handling',
+    'Define','******','Choose a mutex.', 'Details','=======','Usage',
+    'Lock','****','mutex mutex', 'Unlock','******','Release'
+  ].join('\r\n'));
+  index.add('api','kernel.h',Array.from({length:46},(_,i)=>'/** mutex */ int test_'+i+'(void);').join('\n'));
+  assert.deepEqual(index.search({query:'details'}).items[0].outline,{index:2,total:5,depth:2});
+  const global=index.search({query:'互斥锁'});
+  index.rank=()=>assert.fail('do not rank the checkout');
+  const headings=index.search({within});
+  assert.deepEqual(headings.items.map(row=>row.outline.depth),[0,1,2,1,1]);
+  assert.deepEqual(headings.items.map(row=>row.line),[3,6,9,12,15]);
+  assert.equal(index.search({within,query:'kernel'}).items.length,0,'path is outside the local search');
+  const filtered=index.search({within,query:'互斥锁'});
+  assert.deepEqual(filtered.items.map(row=>row.title),['Mutexes','Define','Lock']);
+  assert.equal(index.occurrence(filtered.items[2],1).outline.index,3);
+  assert.equal(index.search({within:'guide.md',query:'互斥锁'}).counts.guide,2);
+  assert.equal(index.search({within:'guide.md'}).items[2].outline.depth,2);
+  assert.equal(index.search({within:'../other.h'}).counts.all,0);
+  assert.equal(index.search({within:'kernel.h',query:'test_2',kind:'doc'}).items.length,0);
+  const second=index.search({within:'kernel.h',page:1});
+  assert.equal(second.items[0].title,'test_20');
+  assert.equal(second.items.at(-1).outline.index,39);
+  assert.equal(second.counts.api,46);
+  assert.equal(index.search({within:'kernel.h',page:99}).items.length,6);
+  index.cache.clear();
+  assert.equal(index.search({query:'互斥锁'}),global,'a retained page needs no new ranking');
+});
+
 test('cached pages share one ranking and adding a new document invalidates it', () => {
   const index = new ManualIndex();
   for (let i=0;i<26;i++) index.add('doc','doc/'+i+'.rst','Thread '+i+'\n==========\nNotes');
@@ -287,9 +320,12 @@ test('a saved chapter reuses untouched rows, including when sections move and ID
   const before=index.rows.at(-1);
   assert.deepEqual(mentions(),['k_mutex_lock']);
   assert.equal(index.search({query:'old_term'}).counts.doc,1);
+  assert.equal(index.search({within:'first.rst'}).items.length,1);
   await fs.writeFile(path.join(root,'first.rst'),'New\n===\nnew_term\n\nExtra\n=====\nanother');
   assert.equal(await index.updateFile(root,'first.rst'),true);
   assert.equal(index.search({query:'old_term'}).counts.doc,0);
+  assert.equal(index.search({within:'first.rst'}).items.length,2);
+  assert.equal(index.search({within:'kernel.h'}).items[0].id,3);
   assert.equal(index.search({query:'new_term'}).counts.doc,1);
   assert.equal(index.rows.at(-1),before);
   assert.equal(index.search({query:'k_mutex_lock'}).items[0].id,3);
@@ -469,6 +505,11 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await again;
   const confirmed=await results();
   assert.equal(confirmed.session,saved.session,'the resolved checkout can still reuse its worker');
+  await listeners.receive({type:'search',query:'k_mutex_lock',kind:'doc',within:'doc/kernel/locks.rst',page:0});
+  const scoped=await results();
+  assert.equal(scoped.within,'doc/kernel/locks.rst');
+  assert.equal(scoped.items.length,1);
+  assert.equal(scoped.items[0].point.total,2);
   const switching=listeners.change();
   const lateOpen=listeners.receive({type:'open',session:confirmed.session,sequence:confirmed.sequence,
     id:confirmed.items.find(item=>item.kind==='doc').id});
@@ -477,6 +518,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await Promise.all([switching,lateOpen]);
   const switched=await results();
   assert.notEqual(switched.session,saved.session);
+  assert.equal(switched.within,undefined);
   assert.equal(opened.length,1,'do not jump to the old checkout while resolving the new target');
   await listeners.receive({type:'open',session:switched.session,sequence:switched.sequence,id:switched.items.find(item=>item.kind==='doc').id});
   assert.equal(opened.at(-1).file,path.join(other,'doc/kernel/locks.rst'));
@@ -811,6 +853,48 @@ function exercise() {
     check(messages.at(-1).type==='occurrence' && messages.at(-1).at===1,'restore the same occurrence on back');
     send({...moved,sequence:27});
     check(nav().children[1].textContent==='2 / 2','returned to the chosen hit');
+    const entry={...doc,outline:{index:20,total:21,depth:2}};
+    const initial={...list,items:[entry],sequence:28};
+    send({type:'query',query:'mutex',kind:'all',page:0});
+    send(initial);
+    if (!wide) document.querySelector('summary').click();
+    document.querySelector('.browse-file').click();
+    const within=entry.file;
+    check(messages.at(-1).within===within && messages.at(-1).page===1 && !input.value,'open contents at chapter');
+    const local={...data,within,kind:'doc',page:1,query:'',start:20,sequence:29,counts:{all:21,doc:21,api:0,guide:0},
+      items:[{...entry,title:'Last section',match:'',line:76}]};
+    send({...local,within:'other.rst'});
+    check(!document.querySelector('details'),'discard late file');
+    send(local);
+    const outline=document.querySelector('.outline');
+    check(current()==='Last section' && !outline.hidden && outline.textContent.includes('mutexes.rst') &&
+      document.querySelector('summary').dataset.level==='2' && !document.querySelector('.browse-file'),'outline selected');
+    check(document.querySelector('nav').hidden && document.documentElement.scrollWidth<=innerWidth,'compact outline');
+    key(input,'ArrowDown');
+    key(document.activeElement,'ArrowUp');
+    check(messages.at(-1).page===0 && messages.at(-1).within===within,'keyboard crosses page');
+    const initialPage={...local,page:0,start:0,sequence:30,
+      items:Array.from({length:20},(_,i)=>({...entry,title:'Topic '+i,line:i+1,id:100+i}))};
+    send(initialPage);
+    check(current()==='Topic 19' && document.activeElement.matches('summary'),'previous page ends at preceding item');
+    key(document.activeElement,'ArrowDown');
+    send({...local,sequence:31});
+    check(current()==='Last section' && document.activeElement.matches('summary'),'next page starts at following item');
+    input.value='lock';
+    input.dispatchEvent(new Event('input'));
+    key(input,'Escape');
+    check(!input.value && messages.at(-1).within===within && messages.at(-1).page===1,'Escape restores the unfiltered page');
+    send(local);
+    check(current()==='Last section','restore a selection after clearing a pending filter');
+    outline.querySelector('button').click();
+    check(input.value==='mutex' && !messages.at(-1).within,'one click returns from the scoped search');
+    send({...initial,sequence:32});
+    check(current()===entry.title && outline.hidden,'restore selection');
+    forward.click();
+    send(local);
+    check(!outline.hidden && current()==='Last section','restore file on forward');
+    key(input,'Escape');
+    check(outline.hidden && input.value==='mutex','Escape leaves the outline');
     send({type:'index',session:5,root:'/other'});
     check(!document.querySelector('.preview') && document.querySelector('.bar button').hidden,'switch clears stale preview');
     document.documentElement.dataset.result='pass';

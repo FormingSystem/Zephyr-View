@@ -51,7 +51,21 @@ small,.context,.empty {font-size:.95em;color:var(--vscode-descriptionForeground,
   .setting-entry {grid-template-columns:minmax(0,1fr) auto;}
   .setting-entry > :first-child {grid-column:1/-1;}
 }
-.examples button {border-color:var(--rule);padding:.16em .48em;}
+.examples button,.browse-file,.outline button {border-color:var(--rule);padding:.16em .48em;}
+.outline,.source {display:flex;align-items:center;gap:.35em .7em;}
+.outline {margin-bottom:.35em;}
+.outline strong {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.outline span {color:var(--vscode-descriptionForeground,GrayText);font-variant-numeric:tabular-nums;}
+.outline button,.browse-file {flex-shrink:0;}
+.source {flex-wrap:wrap;margin:0 .45em .85em;}
+.source .address {flex:1 1 16em;min-width:0;}
+.browse-file {margin-left:auto;}
+.file-list .hit summary {padding:.5em .45em;}
+.file-list summary[data-level="1"] {padding-inline-start:1.5em;}
+.file-list summary[data-level="2"] {padding-inline-start:2.55em;}
+.file-list summary[data-level="3"] {padding-inline-start:3.6em;}
+.file-list .hit .where {display:inline;margin-left:.6em;}
+.file-list .kind {font-variant-numeric:tabular-nums;}
 progress {position:absolute;width:100%;inset:auto 0 -2px;height:3px;accent-color:var(--vscode-progressBar-background);}
 .hit {border-bottom:1px solid var(--rule);scroll-margin-top:15em;}
 summary {cursor:pointer;padding:.65em .4em;}
@@ -85,7 +99,7 @@ mark.current-hit {
 @media (min-width:820px), (max-height:450px) { .preview-tools:has(.match-walk) {top:0;} }
 @media (max-height:450px) { .preview-tools:has(.match-walk) .preview-title {display:none;} }
 .preview-title {min-width:0;overflow-wrap:anywhere;}
-.address {display:block;margin:0 .45em .85em;font-family:var(--vscode-editor-font-family,monospace);}
+.address {display:block;font-family:var(--vscode-editor-font-family,monospace);}
 .reader {display:none;}
 .api-reference {display:inline;padding:0;border:0;text-decoration:underline;text-underline-offset:.18em;}
 .api-body {margin:.25em .4em 1.2em;line-height:1.55;container-type:inline-size;}
