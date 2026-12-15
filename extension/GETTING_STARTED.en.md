@@ -81,9 +81,13 @@ Use **‹** and **›** below the search field to step through results across pa
 
 You can also select **Examples** directly. Each result is one complete code block from the documentation or user guide. All search terms must occur in that block. A full indexed API name or `CONFIG_*` name matches whole identifiers only. Text matches can include comments. Use **All** to find blocks that exceed the preview limit, have no closing fence or use unsupported options.
 
+Try searching for `west spdx` in **Examples**. The results include indented RST code blocks in steps and notes. Choose **Show context** to check the preceding instructions. Captions appear above the code. **Copy example** copies just the code, and **Open file** uses the original line and column.
+
 Search for a full API or configuration name such as `k_mutex_lock` or `CONFIG_SERIAL`. The number beside **Examples** counts complete blocks. Two calls in one block count once. Choose **Find examples** beside the API declaration, then **Back** to return. You can search and copy fenced code inside Markdown lists. Copying removes list indentation, while opening the source preserves the original column.
 
 To find two names in the same code block, search for `k_mutex_lock` and choose **Examples → Find in results**. Select `K_FOREVER` to keep only blocks that also mention that macro. The picker suggests up to five names that narrow the results and shows the block count for each. You can also type a complete name such as `@k_mutex_unlock` to match an indexed API, macro or `CONFIG_*` option. Matching is case sensitive. Select **×** beside the filter to return to the same example in the original list.
+
+When you narrow the list, a result that still matches stays open at the same occurrence, including its section context and any open API declaration in the example. If the filter excludes it, the first matching result opens.
 
 In the first `k_mutex_lock` example, choose **API · 2** above the code. Use the dropdown to compare the declarations of `k_mutex_lock` and `K_FOREVER`. The count covers distinct identifiers matching indexed API or macro names with the same case, including mentions in comments. For multiple declarations of a name, choose **1 / 2 ›** to cycle through them. Select the header and line number to read that declaration’s documentation, then choose **Back** to return to the example.
 

@@ -38,6 +38,8 @@ Choose **Find** in the class diagram toolbar. Browse **Types**, **Members** or *
 
 To see which fields connect two types, choose **Find → Types** and select **Path · N** beside the destination. The number is the shortest path length. Use **Previous link** and **Next link**, or select a link and field in the dropdown. You can read a link in reverse while its arrow keeps the original direction. If several paths are equally short, the diagram shows the first in model order. Choose **Back to start** to restore the original selection and zoom.
 
+When a path has more than 10 field links, select the current link in the path bar to open **Find in type path**. Combine type, field, file, link number (`#3`) and line (`L42`) to filter the list. Each page shows up to 10 matches. Select **Current link** to clear the search and return to the selected link.
+
 To navigate from code, open **UML class diagram** under **Project source** and click the first line of a member declaration in the editor. The diagram opens the matching page, reveals the member and highlights its link. If several members share a line, choose **Find · 2** (the count varies) and pick the member. Clear the search field to search the whole diagram.
 
 Select the `host_props` relationship on `sd_card` to read the member declaration in `sd.h`. Select its target, `sdhc_host_props`, to see the host controller properties in `sdhc.h`. Use the source pane’s back button to return to `sd.h`. If a header is open with unsaved edits, the diagram reads the editor buffer.
@@ -120,6 +122,8 @@ When the call list and flowchart sit side by side, drag the divider to resize th
 - **Callers** lists the direct callers. Select a caller’s name to change the path while keeping the current target in view. Select **Go to caller** on that row to open the caller. If the path is unknown and several call sites are possible, choose one first. Even with just one caller, use column numbers to distinguish the two calls in `sample(1) + sample(2)`.
 
 For repeated calls, **Callers** and **Next level** show the location, expression and innermost condition together. Hover to see outer conditions. Try `update_led DONE` to find calls with `DONE` in the arguments. Add `L4:10` for an exact line and column. Filtering keeps the chart and editor in place.
+
+In **Callers**, select a call site or use `↑` and `↓`. The path bar and highlight update while your expanded callers and filters stay in place. **Up one level** returns to the last selected column, even for multiple calls on one line.
 
 **Callers** shows a file selector when direct calls span at least two files and there are at least 4 callers or 10 call sites. Files with more call sites come first. Use the directory to distinguish files with the same name. You can filter by both file and text. If the selected call disappears, choose **Show selected call** to clear both filters and find it again. The file filter leaves **Trace to entry** and **Async sources** unchanged.
 
@@ -252,6 +256,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
 
    When at least seven other accesses are available, select **Choose comparison site**. Choose an operation, then combine function, API, file, location and entry terms with spaces. For example, `collect IRQ 7 L101` finds line 101 reachable through direct calls from interrupt 7 and excludes interrupt 70. Each page lists six sites. Selecting one updates only the comparison side, keeping the current path and editor position. In the search box, press `↓` to focus the first result or `Enter` to choose it. Press `Esc` to clear the search, then again to close it.
 
+   After you select a result, **Previous comparison** and **Next comparison** visit only matching accesses. **Choose comparison site** reopens on the current page. Editing the query and closing without choosing a result keeps the prior filter. **Clear filter** preserves both positions. Changing the operation also clears the filter.
+
    To see where the paths first diverge, choose **Shared entries** and select a thread or IRQ to trace its paths to both accesses. Each registration has its own entry even when several threads or IRQs share a handler. If there are several possible calls, select a line and column on each side to highlight the first difference. Selecting an entry under **Current only** or **Comparison only** updates just that side. If either entry is unresolved, Studio cannot tell whether the two sites share an entry.
 
    If the entry selected on one side can also reach the other access, choose **Use current entry for both** or **Use comparison entry for both**. The editor stays in place. Matching calls before the first difference appear once under **Shared path**. Select a step to open its source. Choose **Expand both paths** to see any omitted steps and use **Change** to select a different call site on either side. Choose **Merge shared path** to collapse them again.
@@ -356,6 +362,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
 
    To compare several frames for the same function, filter the list and use **↑** and **↓** or the arrow keys to cycle through matches. Press `Enter` or select a function name to open its source while keeping the list open. Choose **Clear** or press `Esc` in the search field to show all loaded frames with the selected frame in view.
 4. Open **Inspect state**, select a frame under **Inspect frame**, enter an expression and choose **Add watch**. After stepping or changing frames, locals appear first. A watch showing `…` is still being evaluated. Adding a watch evaluates only the new expression. Choosing **Remove** leaves the other watches unchanged.
+
+   **Reading watches 1/2** means one of two evaluations has returned. Its value or error appears immediately in the list and on the pin, while pending rows show `…`. Changes and history update when all evaluations finish. Writing a variable during the read marks affected results as **Value invalidated**.
 
    Use **Previous frame** and **Next frame** to move through loaded frames in numerical order. Click the file and line to see the inspected frame in the editor with the inspector open. Choose **Reveal pause location** on the toolbar to see the source for frame `#0`.
 
