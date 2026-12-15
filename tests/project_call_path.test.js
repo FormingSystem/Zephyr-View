@@ -119,7 +119,7 @@ function callChain(...functions) {
   });
 }
 
-test('alignment keeps the incoming call into each join and shares an unchanged middle and tail',()=>{
+function storageFunctions() {
   const {functions}=build_project_flow([file('storage.c',[
     'int main(void) { save(); commit(); return 0; }',
     'void commit(void) { save(); }',
@@ -129,7 +129,11 @@ test('alignment keeps the incoming call into each join and shares an unchanged m
     'void flush(void) { finish(); }',
     'void finish(void) {}'
   ])]);
-  const [main,commit,save,write,audit,flush,finish]=functions;
+  return functions;
+}
+
+test('alignment keeps the incoming call into each join and shares an unchanged middle and tail',()=>{
+  const [main,commit,save,write,audit,flush,finish]=storageFunctions();
   const direct=callChain(main,save),indirect=callChain(main,commit,save);
   assert.deepEqual(ZephyrCallPath.align(direct,indirect),[
     shared(0,0),difference([1,2],[1,3]),shared(1,2)
@@ -181,6 +185,57 @@ test('crossing call orders align forwards without dropping a longer common chain
     difference([4,5],[3,5]),shared(4,4)
   ]);
   assert.deepEqual(ZephyrCallPath.align(recursive,recursive),[shared(0,0),shared(1,1)]);
+});
+
+test('walk follows adjacent calls and switches only where aligned callers split',()=>{
+  const {walk}=ZephyrCallPath;
+  const functions=storageFunctions();
+  const [main,commit,save,write,audit,flush,finish]=functions;
+  const left=callChain(main,save,write,audit,flush,finish);
+  const right=callChain(main,commit,save,write,flush,finish);
+  for (const fn of functions) Object.defineProperty(fn,'calls',{get(){throw Error('unexpected graph search');}});
+  assert.deepEqual(walk(left,right,'left',1),{previous:undefined,next:2,alternate:1});
+  assert.deepEqual(walk(left,right,'right',2),{previous:1,next:3,alternate:undefined});
+  assert.deepEqual(walk(left,right,'left',2),{previous:1,next:3,alternate:undefined});
+  assert.deepEqual(walk(left,right,'left',3),{previous:2,next:4,alternate:4});
+  assert.deepEqual(walk(left,right,'right',4),{previous:3,next:5,alternate:3});
+  assert.deepEqual(walk(left,right,'left',5),{previous:4,next:undefined,alternate:undefined});
+});
+
+test('walk distinguishes two columns on the same line, a later start and an early stop',()=>{
+  const {walk}=ZephyrCallPath;
+  const model=readingModel(),[main,step,value]=model.functions;
+  const full=ZephyrCallPath.index(model).resolve(saveReadingPath(model)).path;
+  const first=callChain(main,step,value),suffix=callChain(step,value);
+  assert.equal(full[1].via.line,first[1].via.line);
+  assert.notEqual(full[1].via.column,first[1].via.column);
+  assert.equal(walk(full,first,'left',1).alternate,1);
+  assert.equal(walk(full,suffix,'left',1).alternate,undefined);
+  assert.equal(walk(full,callChain(main,step),'left',2).alternate,undefined);
+  const second=[{fn:step},{fn:value,via:step.calls[1]}];
+  assert.deepEqual(walk(full,second,'right',1),{previous:undefined,next:undefined,alternate:2});
+  assert.equal(walk(full,second,'left',2).alternate,1);
+});
+
+test('walk never substitutes a similarly named caller in another file at the same depth',()=>{
+  const source=['static void step(void) { sink(); }'];
+  const {functions:[a,b,sink]}=build_project_flow([
+    file('left.c',source),file('right.c',source),file('sink.c',['void sink(void) {}'])
+  ]);
+  const left=callChain(a,sink),right=callChain(b,sink);
+  assert.equal(ZephyrCallPath.walk(left,right,'left',1).alternate,undefined);
+});
+
+test('walk rejects missing call sites, invalid sides and out-of-range call indices',()=>{
+  const {walk}=ZephyrCallPath;
+  const [main,step]=readingModel().functions;
+  const path=callChain(main,step);
+  for (const bad of [undefined,{},[],[{fn:main},{fn:step}],[null,path[1]],Array(2)]) {
+    assert.equal(walk(bad,path,'left',1),undefined);
+    assert.equal(walk(path,bad,'left',1),undefined);
+  }
+  for (const index of [0,-1,2,'1',1.2,NaN]) assert.equal(walk(path,path,'right',index),undefined);
+  assert.equal(walk(path,path,'other',1),undefined);
 });
 
 test('source-order groups preserve repeated sites, their guards and the exact selected route',()=>{
