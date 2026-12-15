@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const vscode = require('vscode');
-const {toolchainDirectory}=require('./environmentValues');
+const {toolchainDirectory,compilerVariant}=require('./environmentValues');
 const {compilerLanguages, toolPaths, sameToolPath, displayedValue, parseDefinition} = require('./buildVariables');
 const {hasCurrentBuild} = require('./target');
 const {boardCatalogBase} = require('./boardCatalog');
@@ -165,12 +165,14 @@ function definition_matches(cache,entry,types) {
   return (truthy.test(cached) && truthy.test(entry.value)) || (falsy.test(cached) && falsy.test(entry.value));
 }
 
-function default_variant(s, cache) {
-  const requested=s.environment[variant_key];
-  const cached=cache?.get(variant_key), family=cache?.get(family_key);
-  if ((!requested || requested===cached) && cached && !cached.includes('/') && family && family!=='default')
-    return cached+'/'+family;
-  return requested || cached || 'zephyr';
+function default_variant(s, cache, defs) {
+  const cached=cache?.get(variant_key);
+  const variant=defs?.get(variant_key) || s.environment[variant_key] || cached || 'zephyr';
+  // A combined variant already supplies the compiler. Reuse a cached
+  // family only when it belongs to the same toolchain as this request.
+  if (variant.includes('/')) return variant;
+  const family=defs?.get(family_key) ?? (cached===variant ? cache.get(family_key) : undefined);
+  return compilerVariant(variant,family) || variant;
 }
 
 function recommendation(options, variant, configured, env_prefix) {
@@ -234,7 +236,7 @@ async function compiler_choices(context,s) {
   const saved=effective_choice(record,replaced,s,defs);
   const requestedDefinitions=replaced.map(arg=>arg.slice(2)), requested=requestedDefinitions[0];
   const resetting=record?.reset_build && same_file(record.reset_build,s.build.fsPath);
-  const variant=saved?.variant || defs.get(variant_key) || default_variant(s,resetting?undefined:cache);
+  const variant=saved?.variant || default_variant(s,resetting?undefined:cache,defs);
   const result={scope:scope(s),target,mode:mode(variant),variant,requested,requestedDefinitions,overridden:Boolean(saved),options:[]};
   if(!vscode.workspace.isTrusted)return {...result,reason:'trust'};
   if(s.setup.cacheStatus==='current') {

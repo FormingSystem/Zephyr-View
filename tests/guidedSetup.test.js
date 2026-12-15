@@ -42,6 +42,15 @@ test('selected SDK architecture can require a toolchain in an existing minimal S
   assert.equal(missingComponents(beforeBoard,'CMake',empty).find(row=>row.id==='ZEPHYR_SDK_INSTALL_DIR').picked,false);
 });
 
+test('setup names the requested LLVM component when only the ARM GNU compiler is installed',()=>{
+  const compiler={mode:'sdk',variant:'zephyr/llvm',triplet:'arm-zephyr-eabi',options:[{source:'sdk',family:'gnu'}]};
+  const item=()=>missingComponents({...snapshot,compilerChoices:compiler},'CMake',{...empty,sdkFound:true})
+    .find(row=>row.id==='ZEPHYR_SDK_INSTALL_DIR');
+  assert.equal(item().description,'LLVM · Clang');
+  compiler.options.push({source:'sdk',family:'llvm'});
+  assert.equal(item(),undefined);
+});
+
 test('redetection skips satisfied steps, retains cancelled steps, and stops on an unverified install',async()=>{
   const items=['a','b','c','d'].map(id=>({id}));
   const calls=[];

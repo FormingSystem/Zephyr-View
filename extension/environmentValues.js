@@ -64,12 +64,15 @@ function toolchainDirectory(variant) {
 
 // FindHostTools splits e.g. zephyr/llvm into two cache entries. A cache-only
 // environment suggestion must round-trip the family, never just "zephyr".
-function qualifiedVariant(cache) {
-  const variant = cache?.get('ZEPHYR_TOOLCHAIN_VARIANT');
-  const family = cache?.get('TOOLCHAIN_VARIANT_COMPILER');
+function compilerVariant(variant, family) {
   const literal = value => value && /^[\w.+-]+$/.test(value) && !/(?:^|-)NOTFOUND$/.test(value);
   if (!literal(variant) || !literal(family) || family === 'default') return;
-  return {value: variant + '/' + family, source: 'ZEPHYR_TOOLCHAIN_VARIANT + TOOLCHAIN_VARIANT_COMPILER'};
+  return variant + '/' + family;
+}
+
+function qualifiedVariant(cache) {
+  const value=compilerVariant(cache?.get('ZEPHYR_TOOLCHAIN_VARIANT'),cache?.get('TOOLCHAIN_VARIANT_COMPILER'));
+  if (value) return {value, source: 'ZEPHYR_TOOLCHAIN_VARIANT + TOOLCHAIN_VARIANT_COMPILER'};
 }
 
 function environmentRows(state, taskEnvironment, platform = process.platform) {
@@ -102,4 +105,4 @@ function environmentRows(state, taskEnvironment, platform = process.platform) {
   return fields;
 }
 
-module.exports = {hostEnvironment, environmentRows, toolchainDirectories, toolchainDirectory, qualifiedVariant};
+module.exports = {hostEnvironment, environmentRows, toolchainDirectories, toolchainDirectory, compilerVariant, qualifiedVariant};

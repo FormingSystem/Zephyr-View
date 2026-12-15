@@ -63,7 +63,12 @@ function missingComponents(s,method,facts) {
     const detail=missing?.length?missing.join(', '):t('按源码的 requirements-base.txt 检查','Check requirements-base.txt from the checkout');
     add('dependencies',west?detail:detail+' · '+t('完整清单可能包含 west','The full list may include west'),west);
   }
-  if(suggestSdk(s,facts))add(sdk,s.compilerChoices?.triplet || t('使用 Zephyr SDK 的工具链','Toolchain using the Zephyr SDK'),!!s.setup.board);
+  if(suggestSdk(s,facts)){
+    const variant=s.compilerChoices?.variant || s.environment.ZEPHYR_TOOLCHAIN_VARIANT;
+    const description=variant==='zephyr/llvm' ? 'LLVM · Clang' :
+      s.compilerChoices?.triplet || t('使用 Zephyr SDK 的工具链','Toolchain using the Zephyr SDK');
+    add(sdk,description,!!s.setup.board);
+  }
   for(const id of targetTools)if(!tools[id])add(id,t('按目标需要选用','Optional for targets that use this tool'),false);
   return items;
 }

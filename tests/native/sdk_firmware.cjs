@@ -4,6 +4,7 @@
 // node tests/native/sdk_firmware.cjs <python> <cmsis module> <cmsis_6 module>
 // Set ZEPHYR_TEST_QEMU to qemu-system-arm to boot both images as well.
 // Set ZEPHYR_TEST_LLD_SINGLE_THREAD=1 to check the Windows LLD workaround on a fresh build.
+// Set ZEPHYR_TEST_SPLIT_FAMILY=1 to use project definitions instead of a picker override.
 const assert=require('node:assert/strict');
 const {execFile,spawn}=require('node:child_process');
 const {once}=require('node:events');
@@ -85,6 +86,7 @@ async function verifyBuild(build,app,selected,options,singleThread,context,s) {
   assert.equal(path.relative(expectedCpp,cpp),'');
   const readback=await selection.compiler_choices(context,{...s,
     setup:{...s.setup,cacheStatus:'current'},target:{...s.target,cache,generated:true}});
+  assert.equal(readback.variant,'zephyr/'+selected.family);
   const drivers=readback.drivers.map(({file,languages})=>({file:relative(file),languages}));
   for (const [language,key] of [['C','C'],['C++','CXX'],['ASM','ASM']]) {
     const recorded=cache.get('CMAKE_'+key+'_COMPILER');
@@ -142,18 +144,23 @@ async function buildFamily(work,env,tools,modules,family) {
   ];
   const singleThread=family==='llvm' && env.ZEPHYR_TEST_LLD_SINGLE_THREAD==='1';
   if(singleThread) definitions.push('CMAKE_EXE_LINKER_FLAGS_INIT='+lldFlag);
+  const split=env.ZEPHYR_TEST_SPLIT_FAMILY==='1';
+  const compiler='TOOLCHAIN_VARIANT_COMPILER:STRING='+family;
+  if(split) definitions.push('ZEPHYR_TOOLCHAIN_VARIANT=zephyr',compiler);
   await setup.saveArguments(context,s,definitions.join('\n'));
   s.setup=await setup.describe(context,s,'CMake');
   const catalog=await selection.compiler_choices(context,s);
   const id='sdk:'+family;
   const selected=catalog.options.find(row=>row.id===id);
   assert.ok(selected,JSON.stringify({family,arch:catalog.architecture,reason:catalog.reason,ids:catalog.options.map(row=>row.id)}));
-  assert.ok(await selection.select_compiler(context,s,id,catalog.scope));
+  if(split) assert.equal(catalog.variant,'zephyr/'+family);
+  else assert.ok(await selection.select_compiler(context,s,id,catalog.scope));
   s.setup=await setup.describe(context,s,'CMake');
   const {plan}=s.setup;
   assert.ok(s.setup.canConfigure,JSON.stringify(s.setup.readiness));
   const argument=plan.configure.find(arg=>arg.startsWith('-DZEPHYR_TOOLCHAIN_VARIANT='));
-  assert.equal(argument,'-DZEPHYR_TOOLCHAIN_VARIANT=zephyr/'+family);
+  assert.equal(argument,'-DZEPHYR_TOOLCHAIN_VARIANT=zephyr'+(split?'':'/'+family));
+  if (split) assert.ok(plan.configure.includes('-D'+compiler));
   const options={cwd:app,env:setup.taskEnvironment(context,s),windowsHide:true,maxBuffer:16*1024*1024};
   for (const args of [plan.configure,plan.build]) {
     console.error(family,args===plan.configure?'configuring':'building');

@@ -1050,6 +1050,29 @@ test('a shared SDK parent offers independent target pins and honors explicit pro
   assert.equal(await selection.select_compiler(context,s,llvm.id,initial.scope),false);
 });
 
+test('split CMake compiler definitions guide discovery without rewriting the project arguments',async t=>{
+  const {s,context}=await fixture(t);
+  const choices=async(...args)=>{
+    s.setup.argsText=args.join('\n');
+    const result=await selection.compiler_choices(context,s);
+    assert.deepEqual(result.requestedDefinitions,args);
+    const original=args.map(arg=>'-D'+arg);
+    assert.deepEqual(selection.compiler_request(context,s,s.setup,original).args,original);
+    return result;
+  };
+  const sdk='ZEPHYR_TOOLCHAIN_VARIANT=zephyr',clang='TOOLCHAIN_VARIANT_COMPILER:STRING=llvm';
+  assert.equal((await choices(sdk,clang)).variant,'zephyr/llvm');
+  assert.equal((await choices(clang)).variant,'zephyr/llvm');
+  assert.equal((await choices(sdk+'/gnu',clang)).variant,'zephyr/gnu');
+  const host=await choices('ZEPHYR_TOOLCHAIN_VARIANT=host',clang);
+  assert.equal(host.directoryKey,'LLVM_TOOLCHAIN_PATH');
+  s.setup.cacheStatus='current';
+  s.target.generated=true;
+  s.target.cache=new Map([['ZEPHYR_TOOLCHAIN_VARIANT','zephyr'],['TOOLCHAIN_VARIANT_COMPILER','gnu']]);
+  assert.equal((await choices(clang)).variant,'zephyr/llvm');
+  assert.equal((await choices('ZEPHYR_TOOLCHAIN_VARIANT=host')).variant,'host');
+});
+
 test('the effective target variant selects its directory without replacing the SDK LLVM root', async t => {
   const {s,context}=await fixture(t);
   s.environment.ZEPHYR_TOOLCHAIN_VARIANT='iar';
