@@ -196,20 +196,50 @@ test('only complete manual examples offer copying and preserve code indentation 
   const index=new ManualIndex();
   index.add('doc','doc/locks.rst',[
     'Mutex','=====','Use k_mutex_lock.','','.. code-block:: c','','    if (a) {','        k_mutex_lock(a);','    }',
-    '', 'Another example.', '', '.. code-block:: c', '    :linenos:', '', '    ignored();'
+    '', 'Another example.', '', '.. code-block:: c', '    :linenos:', '', '    numbered();'
   ].join('\r\n'));
   const first=index.search({query:'k_mutex_lock'}).items[0];
-  assert.equal(first.examples.length,1);
+  assert.equal(first.examples.length,2);
+  assert.equal(first.examples[1].code,'numbered();');
   assert.equal(first.examples[0].code,'if (a) {\n    k_mutex_lock(a);\n}');
   const selected=index.occurrence(first,1).examples[0];
   assert.equal(selected.code.slice(selected.active,selected.active+12),'k_mutex_lock');
-  assert.equal(index.search({query:'code-block'}).items[0].examples,undefined);
+  assert.deepEqual(index.search({query:'code-block'}).items[0].examples.map(b=>b.code),['numbered();']);
   index.add('guide','sample.md','# Demo\n~~~text\n# not a title\n~~~\n~~~c extra\nskipped\n~~~\n~~~c\nmissing end');
   const md=index.search({query:'demo'}).items[0];
   assert.equal(md.examples.length,1);
   assert.equal(md.examples[0].code,'# not a title');
   index.add('doc','doc/clip.rst','Testing\n=======\n.. code-block:: c\n\n    '+'call();\n    '.repeat(450));
   assert.equal(index.search({query:'testing'}).items[0].examples,undefined,'clipped code is not a complete example');
+});
+
+test('nested RST examples keep captions, original coordinates and complete source only',()=>{
+  const index=new ManualIndex();
+  index.add('doc','doc/steps.rst',[
+    'Steps','=====','#. Prepare:', '', '   .. code-block:: c++','      :caption: Try lock()','      :linenos:',
+    '      :emphasize-lines: 2,3','','      if (ready) {','          lock();','      }','',
+    '   Continue in prose.','','   .. sourcecode:: bash','','      west spdx','','.. note::','',
+    '   .. code:: bash','','      west spdx -d app','',
+    '.. code-block:: c','   :dedent: 4','','    lock();','','.. code-block:: c','','    lock();','  incomplete();',
+    '', '.. A comment','','   .. code-block:: c','','      lock();'
+  ].join('\r\n'));
+  const request={kind:'example',query:'lock'};
+  const {items}=index.search(request);
+  assert.equal(items.length,1);
+  const [item]=items;
+  assert.deepEqual([item.line,item.point.column,item.point.total],[11,10,1]);
+  const [card]=item.examples;
+  assert.equal(card.caption,'Try lock()');
+  assert.equal(card.language,'c++');
+  assert.equal(card.code,'if (ready) {\n    lock();\n}');
+  assert.equal(card.active,card.code.indexOf('lock'));
+  const context=index.occurrence(item,0,true);
+  assert.equal(context.currentExample,0);
+  assert.equal(context.examples[0].code,card.code);
+  assert.ok(context.preview.slice(context.examples[0].end).startsWith('   Continue in prose.'));
+  assert.deepEqual(index.search({kind:'example',query:'west spdx'}).items.map(i=>[i.line,i.examples[0].code]),
+    [[18,'west spdx'],[24,'west spdx -d app']]);
+  assert.equal(index.search({kind:'example',query:'Try'}).items.length,0);
 });
 
 test('example declarations use exact names, reuse one index, and move with edited headers',async t=>{
@@ -1932,10 +1962,11 @@ function exercise(markdown) {
     check(messages.at(-1).kind==='example' && !messages.at(-1).within,'example lookup by symbol');
     const examplePage={...chapter,kind:'example',sequence:34,counts:{...chapter.counts,example:1},
       items:[{...doc,id:'8:0',match:'k_mutex_lock',preview:'k_mutex_lock(a);',
-        examples:[{start:0,end:16,active:0,language:'c',code:'k_mutex_lock(a); mutex_init(a); k_mutex_lock(a); k_mutex_lock2(a);',
+        examples:[{start:0,end:16,active:0,language:'c',caption:'<img> '+ 'X'.repeat(100),code:'k_mutex_lock(a); mutex_init(a); k_mutex_lock(a); k_mutex_lock2(a);',
           apis:[{name:'mutex_init',total:1},{name:'k_mutex_lock',total:2}]}]}]};
     send(examplePage);
     check(walk.hidden,'omit navigation for a single result');
+    check(document.querySelector('.example-caption').textContent.startsWith('<img>'),'caption is plain text');
     check(document.querySelector('.manual-example .current-hit')?.textContent==='k_mutex_lock','automatically show first complete example');
     check(document.querySelector('nav button[aria-pressed=true]').textContent==='代码示例 1','block count');
     check(document.documentElement.scrollWidth<=innerWidth,'example tab fits');

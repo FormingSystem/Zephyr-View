@@ -1202,6 +1202,7 @@
     }
     const code=el('pre','');
     renderPassage(code,item,example.code,example.active,refs,true,inline);
+    if (example.caption) group.append(el('div','example-caption',example.caption));
     group.append(head,code);
     return group;
   }

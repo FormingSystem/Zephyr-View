@@ -189,28 +189,47 @@ const previewLimit=3400;
 // An explicit request may load one long Markdown section, never a whole
 // result page of them. Larger sections remain available in the source editor.
 const sectionLimit=64*1024;
-// Directive options, incomplete blocks and oversized examples stay readable
-// as prose but must not become partial copyable examples.
+// Keep source positions in the section, including indentation under list
+// items, tabs and admonitions. Only presentation options with no effect on
+// the copied source are safe to omit from a code card.
 function rstExamples(text) {
   const examples=[];
-  if (!text.includes('.. code-block::')) return examples;
+  if (!/\.\.[ \t]+(?:code-block|code|sourcecode)::/i.test(text)) return examples;
   const lines=[...text.matchAll(/^.*$/gm)];
   for (let i=0;i<lines.length;i++) {
-    const directive=/^\.\. code-block::[ \t]+([\w.+-]+)\s*$/.exec(lines[i][0]);
-    if (!directive || lines[i+1]?.[0].trim()!=='') continue;
-    const start=lines[i].index;
-    let first=i+2;
-    while (first<lines.length && !lines[first][0].trim()) first++;
-    const indent=lines[first]?.[0].match(/^ +/)?.[0].length;
-    if (!indent) continue;
+    const line=lines[i][0];
+    const directive=/^( *)\.\.[ \t]+(?:code-block|code|sourcecode)::[ \t]+([\w.+-]+)[ \t]*$/i.exec(line);
+    const comment=!directive && /^( *)\.\.(?:$|[ \t]+(?![ \t]|[\w-]+::|_|\[|\|))/.exec(line);
+    if (!directive && !comment) continue;
+    const base=(directive || comment)[1].length;
+    // Consume the whole region, even for an unsupported option or a literal
+    // example of RST syntax. Never promote its contents to another example.
+    let next=i+1;
+    while (next<lines.length && (!lines[next][0].trim() || lines[next][0].search(/\S/)>base)) next++;
+    const start=lines[i].index, end=lines[next]?.index ?? text.length;
+    let first=i+1;
+    i=next-1;
+    if (!directive) continue;
+    let caption;
+    while (first<next) {
+      const option=/^ +:(caption|linenos|lineno-start|emphasize-lines|name|class):[ \t]*(.*)$/i.exec(lines[first][0]);
+      if (!option) break;
+      if (option[1].toLowerCase()==='caption') caption=option[2].trim();
+      first++;
+    }
+    if (first>=next || lines[first][0].trim()) continue;
+    while (first<next && !lines[first][0].trim()) first++;
+    if (first===next) continue;
+    const indent=lines[first][0].match(/^ */)[0].length;
+    if (indent<=base) continue;
+    const prefix=' '.repeat(indent);
     let last=first;
-    while (last<lines.length && (!lines[last][0].trim() || lines[last][0].startsWith(' '.repeat(indent)))) last++;
-    if (/^\s/.test(lines[last]?.[0] || '')) continue;
-    i=last-1;
-    const end=lines[last]?.index ?? text.length;
+    while (last<next && (!lines[last][0].trim() || lines[last][0].startsWith(prefix))) last++;
+    if (last!==next) continue;
     while (last>first && !lines[last-1][0].trim()) last--;
     const from=lines[first].index,to=lines[last-1].index+lines[last-1][0].length;
-    if (to-from<=previewLimit) examples.push({start,end,from,to,first,indent,language:directive[1]});
+    if (to-from<=previewLimit && end-start<=previewLimit*2)
+      examples.push({start,end,from,to,first,indent,language:directive[2],caption});
   }
   return examples;
 }
@@ -222,7 +241,7 @@ function containsWords(text,words) {
 
 // Match and jump on original columns. Copy only the code after removing the
 // RST directive or Markdown list indentation, including short blank lines.
-function blockPreview(body,{language,indent,prefixes},offset) {
+function blockPreview(body,{language,indent,prefixes,caption},offset) {
   let active=offset,start=0;
   const code=body.split('\n').map((text,i)=>{
     const prefix=Math.min(text.length,prefixes?.[i] ?? indent);
@@ -230,7 +249,7 @@ function blockPreview(body,{language,indent,prefixes},offset) {
     start+=text.length+1;
     return text.slice(prefix);
   }).join('\n');
-  return {start:0,end:body.length,language,active,code};
+  return {start:0,end:body.length,language,active,code,...(caption && {caption})};
 }
 
 function codeExamples(blocks,text,begin,offset) {
