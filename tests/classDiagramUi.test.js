@@ -386,7 +386,16 @@ function check_class_finder(check,t) {
   q('.uml-member-dialog .uml-find-bar button:last-child').click();q('.uml-forward').click();searchMembers();
   check(linksOnly().getAttribute('aria-pressed')==='true' && q('.uml-member-dialog [aria-current]').dataset.result==='edge:2',
     'forward restores the relationship filter and last match');
-  q('.uml-member-dialog .uml-find-bar button:last-child').click();q('.uml-member-walk button:last-child').click();
+  q('.uml-member-dialog .uml-find-bar button:last-child').click();
+  const chosen=view.memberMatch.rows;
+  view.visit('a');view.visit('bus');q('.uml-history').click();
+  const saved=q('[data-history-step="-2"]');
+  check(saved.textContent.includes('#4998') && saved.textContent.includes('device') && saved.textContent.includes('L4999'),
+    'describe the exact relationship in diagram history');
+  saved.click();
+  check(view.memberMatch.rows===chosen && view.memberMatch.at===2 && member('.uml-evidence').dataset.memberIndex==='4997',
+    'resume cached field matches and the chosen range after a multi-step jump');
+  q('.uml-member-walk button:last-child').click();
   check(!q('.uml-member-walk') && !q('.uml-member-hit') && q('.uml-hit.picked').dataset.umlEdge==='2',
     'finish the walk without losing the selected line');
   searchMembers();
@@ -444,6 +453,13 @@ function check_type_path(check,t) {
     q('.uml-zoom output').textContent===zoom && jumps.length===1,'return to the original selection, page and zoom without opening source');
   q('.uml-forward').click();
   check(q('.uml-path select').value==='6','resume an exact path without replaying every link');
+  check(q('.uml-history').hidden,'a single step needs no history menu');
+  view.visit('rx');view.visit('tx');q('.uml-history').click();
+  check(q('.uml-history-dialog[open]') && q('[data-history-step="0"]').hasAttribute('aria-current') &&
+    q('[data-history-step="-2"]').textContent.includes('root.second → pipe'),'show the chosen path and the current location');
+  q('[data-history-step="-2"]').click();
+  check(q('.uml-path select').value==='6' && q('.uml-hit.picked').dataset.umlEdge==='6',
+    'return directly to the chosen parallel link in a type path');
   q('.uml-find').click();
   check(search.value==='end' && q('[data-kind=types]').getAttribute('aria-pressed')==='true','keep the type query');
   view.update(graph,false,source,2);
@@ -486,6 +502,37 @@ function check_type_path(check,t) {
   q('.uml-find-bar button').click();open();
   view.update(graph,true,source,3);
   check(!q('dialog') && !q('.uml-path'),'dismiss stale path results on diagram invalidation');
+  view.update(graph,false,source,4);
+  const go=id=>{const pick=q('[data-uml-focus]');pick.value=id;pick.dispatchEvent(new Event('change'));};
+  go('n0');go('n1');
+  q('[data-uml-member]').click();const sourceCalls=jumps.length;
+  for(let i=2;i<=26;i++) go('n'+i);
+  const render=view.render.bind(view);
+  let paints=0;
+  view.render=()=>{paints++;render();};
+  q('.uml-history').click();
+  const history=q('.uml-history-dialog'),filter=history.querySelector('input');
+  check(!view.index.rows && !view.index.lines && history.scrollWidth<=history.clientWidth+1,
+    'history fits narrow screens without indexing all declarations');
+  query(filter,'L2');
+  check(!q('[data-history-step]'),'line lookup excludes prefix collisions at lines 20–29');
+  query(filter,'not-present');
+  check(!q('[data-history-step]'),'unmatched history filters show no locations');
+  query(filter,'Layer1 nodes.h L11 #1');
+  check(history.querySelectorAll('[data-history-step]').length===1,'combine owner, file, member number and declaration line');
+  q('[data-history-step="-25"]').click();
+  check(view.focus==='n1' && q('[data-uml-member].picked') && paints===1 && !view.index.rows && jumps.length===sourceCalls,
+    'skip 25 snapshots with one render, restore the exact field and avoid opening source');
+  q('.uml-forward').click();check(view.focus==='n2','forward steps through the skipped positions');
+  q('.uml-history').click();q('[data-history-step="24"]').click();
+  check(view.focus==='n26' && paints===3 && q('.uml-forward').disabled,'jump forward in one render');
+  q('.uml-history').click();q('.uml-history-dialog .uml-find-bar button').click();
+  check(!q('.uml-history-dialog') && paints===3,'cancel without redrawing');
+  for(let i=25;i>=0;i--) go('n'+i);
+  q('.uml-history').click();
+  check(view.root.querySelectorAll('[data-history-step]').length===33,'retain only the current location and 32 saved snapshots');
+  view.update(graph,false,source,5);
+  check(!q('.uml-history-dialog') && q('.uml-history').hidden,'invalidate open history on a new revision');
   view.dispose();view.root.remove();
 }
 

@@ -14,6 +14,8 @@
 .uml-type-nav {display:flex; align-items:center; min-width:0; max-width:100%; gap:2px;}
 .uml-type-nav button {flex:none;}
 .uml-type-nav button:disabled {opacity:.45; cursor:default;}
+.uml-type-nav .uml-history {padding-inline:.22em; color:var(--uml-action);}
+.uml-type-nav .uml-history[hidden] {display:none;}
 .uml-type-nav .uml-find {color:var(--uml-action);}
 .uml-finder {
   box-sizing:border-box; width:min(38rem,94vw); max-height:85vh; margin:7vh auto auto; padding:.7rem; border:1px solid var(--uml-border); border-radius:6px;
@@ -35,6 +37,11 @@
 .uml-find-results button span {display:block; font-family:var(--vscode-editor-font-family,monospace);}
 .uml-find-results small {color:var(--vscode-descriptionForeground);}
 .uml-find-results button[aria-current] small {color:inherit;}
+.uml-history-dialog .uml-find-results button {display:grid; grid-template-columns:1.5em minmax(0,1fr); align-items:center;}
+.uml-history-dialog [data-history-step]::before {content:'→'; grid-row:1 / span 2; color:var(--uml-action);}
+.uml-history-dialog [data-history-step^="-"]::before {content:'←';}
+.uml-history-dialog [aria-current]::before {content:'●'; color:inherit; font-size:.76em;}
+.uml-history-dialog button:hover:not([aria-current]) {background:var(--vscode-list-hoverBackground);}
 .uml-type-result {display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.35em;}
 .uml-type-result .uml-trace {color:var(--uml-action); white-space:nowrap;}
 .uml-path {display:flex; align-items:center; gap:2px; margin-bottom:.55em; color:var(--uml-action);}

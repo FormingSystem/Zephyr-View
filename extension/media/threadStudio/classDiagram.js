@@ -161,6 +161,83 @@ globalThis.ZephyrClassDiagram = (() => {
     return files;
   }
 
+  // Format only the locations in the bounded history. Opening the menu should
+  // never build the diagram-wide member or source index.
+  function historyDetail(view,state) {
+    const {index,t}=view;
+    const {focus,selected='',path,memberMatch}=state;
+    const node=index.nodes.get(focus);
+    const edge=selected.startsWith('edge:')?view.diagram.edges[Number(selected.slice(5))]:undefined;
+    const field=selected.match(/^(.*):member:(\d+)$/);
+    const id=edge?.from ?? field?.[1] ?? (selected.startsWith('type:')?selected.slice(5):focus);
+    const owner=index.nodes.get(id) || node;
+    const number=edge?.member ?? (field?Number(field[2]):undefined);
+    const member=owner.members?.[number];
+    const line=edge?.line ?? member?.line ?? owner.line;
+    const info=[];
+    if (path) info.push(t('路径','Path')+' '+(path.step+1)+' / '+path.steps.length);
+    if (memberMatch?.rows.length>1) info.push(t('匹配','Match')+' '+(memberMatch.at+1)+' / '+memberMatch.rows.length);
+    if (member) info.push('#'+(number+1));
+    if (edge) info.push(owner.name+(edge.label?'.'+edge.label:'')+' → '+index.labels.get(edge.to));
+    else if (member) info.push((owner===node?'':owner.name+' · ')+member.name);
+    else if (owner!==node) info.push(owner.name);
+    if (state.page) info.push(t('关系组','Group')+' '+(state.page+1));
+    info.push(fileName(owner.file || view.uri),'L'+line);
+    return {detail:info.filter(Boolean).join(' · '),line,number};
+  }
+
+  function showHistory(view) {
+    const {t,back,forward}=view;
+    const entries=[...back,view,...forward.slice().reverse()];
+    const title=t('类图阅读记录','Diagram history');
+    const position=back.length;
+    const dismiss=()=>view.closeHistory();
+    const close=button(t('关闭','Close'),dismiss);
+    const header=el('div','uml-find-bar',el('strong','',title+' · '+(position+1)+' / '+entries.length),close);
+    const search=el('input',''),list=el('div','uml-find-results');
+    search.type='search';
+    search.placeholder=t('类型、字段、文件或 L42','Type, field, file or L42');
+    search.setAttribute('aria-label',search.placeholder);
+    const dialog=el('dialog','uml-finder uml-history-dialog',header,search,list);
+    dialog.setAttribute('aria-label',title);
+    const rows=entries.map((item,i)=>{
+      const name=view.index.labels.get(item.focus);
+      const {detail,line,number}=historyDetail(view,item);
+      const entry=button(el('span','',name),()=>{
+        if (!dialog.open) return;
+        dismiss();
+        if (i!==position) view.revisit(i<position?back:forward,Math.abs(i-position));
+      });
+      entry.append(el('small','',detail));
+      entry.dataset.historyStep=String(i-position);
+      if (i===position) entry.setAttribute('aria-current','location');
+      return {entry,key:(name+' '+detail).toLowerCase(),line,number};
+    });
+    const empty=el('small','',t('没有匹配项','No matches'));
+    list.append(...rows.map(row=>row.entry));
+    search.oninput=()=>{
+      const words=search.value.toLowerCase().match(/\S+/g) || [];
+      const matches=rows.filter(row=>words.every(word=>{
+        if (/^l\d+$/.test(word)) return row.line===Number(word.slice(1));
+        if (/^#\d+$/.test(word)) return row.number===Number(word.slice(1))-1;
+        return row.key.includes(word);
+      }));
+      list.replaceChildren(...(matches.length?matches.map(row=>row.entry):[empty]));
+      list.scrollTop=0;
+    };
+    search.onkeydown=event=>{
+      if (event.isComposing) return;
+      const first=list.querySelector('button');
+      if (event.key==='Enter') first?.click();
+      if (event.key==='ArrowDown' && first) {event.preventDefault();first.focus();}
+    };
+    dialog.addEventListener('cancel',dismiss,{once:true});
+    view.historyDialog=dialog;
+    view.root.append(dialog);
+    dialog.showModal();search.focus();
+    rows[position].entry.scrollIntoView({block:'center'});
+  }
+
   function finder(view,{route,members}={}) {
     const {t,index}=view;
     const entries=route?Array.from(route.choices.keys(),id=>index.byEdge[id]):members?.entries || findRows(view);
@@ -432,7 +509,14 @@ globalThis.ZephyrClassDiagram = (() => {
       this.bindCanvas();
     }
 
-    dispose() { this.endPath();this.finder?.dispose();this.memberPicker?.dispose();this.resize.disconnect(); }
+    dispose() { this.closeHistory();this.endPath();this.finder?.dispose();this.memberPicker?.dispose();this.resize.disconnect(); }
+
+    closeHistory() {
+      if (!this.historyDialog) return;
+      this.historyDialog.close();
+      this.historyDialog.remove();
+      this.historyDialog=undefined;
+    }
 
     bindCanvas() {
       const view=this.canvas;
@@ -462,6 +546,7 @@ globalThis.ZephyrClassDiagram = (() => {
     update(diagram,stale,uri,version) {
       const changed=this.uri!==uri || this.version!==version;
       if (changed || stale || this.diagram!==diagram || !diagram.nodes.length) {
+        this.closeHistory();
         this.finder?.dispose();this.finder=undefined;
         this.memberPicker?.dispose();this.memberPicker=undefined;
         this.ambiguous=undefined;
@@ -481,6 +566,10 @@ globalThis.ZephyrClassDiagram = (() => {
       const previous=this.uri===uri && this.index?.nodes.get(this.focus);
       if (changed || this.diagram!==diagram) {
         this.index=indexDiagram(diagram);
+        if (!changed) {
+          this.back=this.back.filter(item=>this.index.nodes.has(item.focus));
+          this.forward=this.forward.filter(item=>this.index.nodes.has(item.focus));
+        }
         this.picker=select(this.t('聚焦类型','Focus type'),this.index.labels,this.focus,id=>this.visit(id));
       }
       if (changed || !this.index.nodes.has(this.focus)) {
@@ -497,6 +586,7 @@ globalThis.ZephyrClassDiagram = (() => {
     }
 
     remember(stack) {
+      this.closeHistory();
       const {focus,page,selected,scale,canvas,path,memberMatch}=this;
       stack.push({focus,page,selected,scale,path,memberMatch,openCards:new Map(this.openCards),left:canvas.scrollLeft,top:canvas.scrollTop});
       if (stack.length>historyLimit) stack.shift();
@@ -538,10 +628,15 @@ globalThis.ZephyrClassDiagram = (() => {
       this.picker.focus({preventScroll:true});
     }
 
-    revisit(from) {
-      const item=from.pop();
+    revisit(from,distance=1) {
+      const item=from.at(-distance);
       if (!item || !this.index.nodes.has(item.focus)) return;
-      this.remember(from===this.back?this.forward:this.back);
+      const opposite=from===this.back?this.forward:this.back;
+      this.remember(opposite);
+      // Transfer intermediate snapshots as-is. Only the destination needs
+      // layout, even when it is dozens of types away.
+      for (let i=1;i<distance;i++) opposite.push(from.pop());
+      from.pop();
       const {left,top,...state}=item;
       Object.assign(this,state);
       if (!this.back.length) this.endPath();
@@ -688,7 +783,10 @@ globalThis.ZephyrClassDiagram = (() => {
       this.previousType=this.action('chevron-left','',()=>this.revisit(this.back));
       this.nextType=this.action('chevron-right','',()=>this.revisit(this.forward));
       this.previousType.className='uml-back';this.nextType.className='uml-forward';
-      const history=el('div','uml-type-nav',this.previousType,this.nextType,picker,find);
+      this.history=this.action('chevron-down',t('类图阅读记录','Diagram history'),()=>showHistory(this));
+      this.history.className='uml-history';
+      this.history.setAttribute('aria-haspopup','dialog');
+      const history=el('div','uml-type-nav',this.previousType,this.nextType,this.history,picker,find);
       const fit=this.action('target',t('定位当前类型','Center current type'),()=>{
         this.zoom(1);
         this.canvas.scrollTo(0,0);
@@ -719,6 +817,8 @@ globalThis.ZephyrClassDiagram = (() => {
       };
       step(this.previousType,this.back,t('返回上一个类型','Back to previous type'));
       step(this.nextType,this.forward,t('前进到下一个类型','Forward to next type'));
+      this.history.hidden=this.back.length+this.forward.length<2;
+      this.history.disabled=this.stale;
       this.showCandidates();this.find.disabled=this.stale;
       this.percent.textContent=Math.round(this.scale*100)+'%';
       if (this.exportButton) this.exportButton.disabled=this.stale;
@@ -804,6 +904,7 @@ globalThis.ZephyrClassDiagram = (() => {
       this.index.lines??=sourceIndex(this);
       const rows=this.index.lines.get(file)?.get(line);
       const row=rows?.length===1?rows[0]:rows?.find(item=>item.key===this.selected);
+      if (row?.key!==this.selected) this.closeHistory();
       if (!row) {
         if (this.ambiguous?.rows!==rows) this.showCandidates(rows,line);
         if (this.selected) {this.selected=undefined;this.highlight();}
