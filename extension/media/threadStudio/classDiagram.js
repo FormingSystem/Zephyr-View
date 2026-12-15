@@ -1095,7 +1095,8 @@ globalThis.ZephyrClassDiagram = (() => {
       if (edge?.member===undefined) return;
       const owner=this.index.nodes.get(edge.from);
       const card=this.grid.querySelector('[data-owner="'+CSS.escape(owner.id)+'"]');
-      if (card && (expand || owner.members?.length>autoExpandLimit) && !card.querySelector('[data-member-index="'+edge.member+'"]')) {
+      const compact=relationshipPages(this.index,this.focus)[this.page]?.total;
+      if (card && (expand || compact || owner.members?.length>autoExpandLimit) && !card.querySelector('[data-member-index="'+edge.member+'"]')) {
         this.followMemberPage(owner.id,edge.member,expand);
         this.members(card,owner);this.drawWires();
       }
@@ -1219,7 +1220,11 @@ globalThis.ZephyrClassDiagram = (() => {
     followMemberPage(id,index,autoExpand=false) {
       if (this.index.nodes.get(id).members?.length>autoExpandLimit) {
         if (this.openCards.has(id)) this.openCards.set(id,this.memberPage(index));
-      } else if (autoExpand && index>=compactMembers) this.openCards.set(id,0);
+      } else if (autoExpand && index>=compactMembers) {
+        // A dense pair already moves the compact member window with the
+        // selected wire. Only expand the whole card on explicit request.
+        if (!relationshipPages(this.index,this.focus)[this.page]?.total) this.openCards.set(id,0);
+      }
     }
 
     memberStart(node) {

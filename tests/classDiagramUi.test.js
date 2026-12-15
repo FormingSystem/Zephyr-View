@@ -557,6 +557,11 @@ function check_parallel_fields(check,t) {
   q('.uml-path-dialog [data-result="edge:1199"]').click();
   q('button[data-uml-edge].picked').click();
   check(view.page===239 && jumps.length===1 && jumps[0]===1299,'the route picker reaches every declaration, opening source only on click');
+  view.update({nodes:[{...nodes[0],members:members.slice(0,27)},nodes[1]],edges:edges.slice(0,27)},false,uri,2);
+  check(view.follow_line(126,uri) && q('.uml-evidence').dataset.memberIndex==='26' &&
+    view.root.querySelectorAll('[data-uml-member]').length===5,'a source hop into a medium pair keeps the compact window');
+  q('[data-more]').click();
+  check(view.root.querySelectorAll('[data-uml-member]').length===27,'an explicit expansion still shows all declarations');
   view.dispose();view.root.remove();
 }
 
