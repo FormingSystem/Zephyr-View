@@ -452,6 +452,31 @@ class StudioDebugInspector {
     }
   }
 
+  // A preview is a single explicit read. It must not lock the inspector,
+  // poll the target, or publish the whole variable table on completion.
+  async previewMemory(id) {
+    const {model,current,candidateVersion}=this;
+    if (!current?.() || !id || id.frameId!==model.frameId || id.viewId!==model.viewId ||
+        !Number.isSafeInteger(id.index) || !Number.isSafeInteger(id.request)) return;
+    // Only the adapter knows what this handle means. Never parse the
+    // displayed value, evaluate the name or accept an address from the UI.
+    const memoryReference=model.variables[id.index]?.memoryReference;
+    if (typeof memoryReference!=='string' || !memoryReference) return;
+    const {frameId,viewId,index,request}=id;
+    const reply={frameId,viewId,index,request};
+    if (model.busy || candidateVersion!==this.version()) return {...reply,stale:true};
+    let result;
+    try {
+      const {address,data}=await this.session.customRequest('readMemory',{memoryReference,count:16});
+      const bytes=Buffer.from(data || '','base64').subarray(0,16);
+      result={address,hex:bytes.toString('hex')};
+    } catch (error) {
+      result={error:String(error.message || error)};
+    }
+    if (!current() || model.viewId!==viewId) return;
+    return candidateVersion===this.version() ? {...reply,...result} : {...reply,stale:true};
+  }
+
   async act(op,id,capabilities) {
     if (!this.current?.() || this.model.busy) return;
     const {model,session}=this;

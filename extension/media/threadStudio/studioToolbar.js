@@ -862,12 +862,72 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
   }
 
+  class VariableMemory {
+    constructor(inspector) {
+      this.inspector=inspector;
+      this.request=0;
+      inspector.values.addEventListener('keydown',event=>{
+        if (event.key!=='Escape' || event.isComposing || !this.cell?.contains(event.target)) return;
+        event.preventDefault();event.stopPropagation();this.close(true);
+      });
+    }
+    control(index,name) {
+      const {t}=this.inspector;
+      const toggle=button(t('内存','Memory'),()=>this.open(toggle,index),'studio-peek-memory');
+      toggle.title=t('读取 16 字节内存','Read 16 bytes of memory')+' · '+name;
+      toggle.setAttribute('aria-label',toggle.title);
+      toggle.setAttribute('aria-expanded','false');
+      return toggle;
+    }
+    close(restore=false) {
+      if (!this.cell) return;
+      this.box.remove();
+      this.toggle.setAttribute('aria-expanded','false');
+      if (restore) this.toggle.focus({preventScroll:true});
+      this.cell=this.box=this.toggle=undefined;
+    }
+    open(toggle,index) {
+      const {t,send,thread,model,inputs,panel}=this.inspector;
+      if (!toggle.isConnected || inputs.disabled) return;
+      if (this.toggle===toggle) return this.close(true);
+      this.close();
+      this.toggle=toggle;
+      this.index=index;
+      this.cell=toggle.closest('dd');
+      this.box=el('div','studio-memory-preview',t('读取内存…','Reading memory…'));
+      this.box.setAttribute('role','status');
+      this.cell.append(this.box);
+      toggle.setAttribute('aria-expanded','true');
+      this.top=panel.scrollTop;
+      send('memoryVariable',{frameId:model.frameId,viewId:model.viewId,index,request:++this.request},thread);
+    }
+    update({token,sessionId,threadId,memoryPreview}) {
+      const {token:stop,session,thread,model,t,panel,tools}=this.inspector;
+      const {frameId,viewId,index,request,address,hex,error,stale}=memoryPreview;
+      if (!this.cell || token!==stop || sessionId!==session || threadId!==thread ||
+          frameId!==model?.frameId || viewId!==model.viewId || index!==this.index || request!==this.request) return;
+      if (stale) this.box.textContent=t('变量已失效，请重新检查','Variable expired. Inspect again.');
+      else if (!hex) this.box.textContent=error || t('无法读取内存','Memory unavailable');
+      else {
+        const bytes=hex.match(/../g);
+        this.box.replaceChildren(el('small','',address+' · '+bytes.length+' / 16 '+t('字节','bytes')));
+        for (let i=0;i<bytes.length;i+=8)
+          this.box.append(el('code','',bytes.slice(i,i+8).join(' ')));
+      }
+      // An adapter may reply after the reader moved to a different row.
+      if (document.activeElement===this.toggle && !panel.hidden && panel.scrollTop===this.top &&
+          this.box.getBoundingClientRect().bottom>panel.getBoundingClientRect().bottom)
+        revealRow(panel,tools,this.toggle);
+    }
+  }
+
   class DebugInspector {
     constructor(t,send) {
       this.t=t;this.send=send;
       this.frameSlot=el('fieldset','studio-inspected-frame');
       this.frameSlot.setAttribute('aria-label',t('检查栈帧','Inspect frame'));
       this.values=el('div','studio-inspector-values');this.watchRows=el('div');
+      this.preview=new VariableMemory(this);
       this.watchButtons=new Map();
       this.watched=new Map();
       this.pins=new Map();
@@ -1247,6 +1307,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const locals=this.localMatches;
       const watches=this.filterRows(size,this.rows.length,terms,this.group==='variables');
       this.updateGroups(locals,watches);
+      if (this.values.hidden || this.preview.cell?.hidden) this.preview.close();
       const variables=this.values.hidden ? [] : locals.changed;
       for (const row of watches.changed) row.index+=variables.length;
       this.jump.visible=variables.concat(watches.changed);
@@ -1341,7 +1402,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       // The host changes viewId whenever the variable rows or path change.
       // Watches can arrive later or be edited without replacing that table.
       const sameView=!reset && state.token===this.token && model?.viewId!==undefined &&
-        model.viewId===this.model?.viewId && this.editable===caps.supportsSetVariable;
+        model.viewId===this.model?.viewId && this.editable===caps.supportsSetVariable &&
+        this.readable===caps.supportsReadMemoryRequest;
       const reuse=sameView && model.previousLine===this.model.previousLine &&
         model.comparedFrameId===this.model.comparedFrameId &&
         model.followFrom===this.model.followFrom;
@@ -1349,6 +1411,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (reset || !state.paused || state.token!==this.token || state.stopping || this.panel.hidden ||
           (!sameView && model?.writeResult?.from!==this.pendingWrite?.from)) this.pendingWrite=undefined;
       const visit=reuse && this.watchVisit;
+      if (!reuse || model.busy || state.stopping) this.preview.close();
       if (visit) visit.focused=visit.item.contains(document.activeElement);
       if (!reuse) {
         this.pendingWatch=undefined;
@@ -1365,6 +1428,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.model=model;
       this.showWatchProgress();
       this.editable=caps.supportsSetVariable;
+      this.readable=caps.supportsReadMemoryRequest;
       const refocus=this.jump.current?.cell===document.activeElement;
       if (reset || !model || state.token!==this.token) this.resetPath(reset);
       if (reset) this.restoreFilters();
@@ -1510,6 +1574,7 @@ globalThis.ZephyrStudioToolbar = (() => {
     beginEdit(index,edit,prior) {
       const {model,t}=this,row=model.variables[index];
       if (!edit.isConnected || (!prior && (this.inputs.disabled || model.editStale))) return;
+      this.preview.close();
       this.cancelEdit(false);
       const actions=edit.parentElement,cell=actions.parentElement;
       const value=el('input');value.value=prior?.value.value ?? row.value;
@@ -1585,6 +1650,8 @@ globalThis.ZephyrStudioToolbar = (() => {
         if (style) changed++;
         const cell=el('dd',style,this.display(row));
         const actions=el('div','studio-variable-actions');
+        if (this.readable && typeof row.memoryReference==='string' && row.memoryReference)
+          actions.append(this.preview.control(index,row.name));
         const expression=model.watchCandidates?.[index];
         if (expression) {
           const quick=button('',()=>{
@@ -1790,6 +1857,10 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     trust(value){if(this.trusted!==value){this.trusted=value;this.update(this.state);}}
     update(state){
+      if (state.memoryPreview) {
+        if (this.trusted && this.state.paused && !this.state.stopping) this.inspector.preview.update(state);
+        return;
+      }
       if (state.watchBatch) {
         if (this.trusted && this.state.paused && !this.state.stopping) this.inspector.updateWatches(state);
         return;

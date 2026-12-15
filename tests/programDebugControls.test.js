@@ -1078,6 +1078,84 @@ test('editing a local requires a unique writable child in the exact paused threa
   assert.equal(h.calls('setVariable').length,1);
 });
 
+test('a variable preview reads only its adapter handle, without locking or republishing the table',async t=>{
+  const h=inspecting(t);
+  h.results.variables=()=>({variables:[{name:'address',value:'0x1010'},
+    {name:'buffer',value:'0x2020',memoryReference:'opaque:buffer'}]});
+  h.event('stopped',{threadId:4});await turn();await h.act('inspect');
+  const {token,inspection:{frameId,viewId}}=h.state();
+  const id={frameId,viewId,index:1,request:1};
+  const read=(overrides={},threadId=4)=>h.controls.handle({op:'memoryVariable',token,threadId,id:{...id,...overrides}});
+  await read();
+  h.event('capabilities',{capabilities:{supportsReadMemoryRequest:true}});
+  await read({},8);
+  for (const bad of [{index:0},{index:8},{index:'1'},{frameId:7},{viewId:-1},{request:'1'}]) await read(bad);
+  assert.deepEqual(h.calls('readMemory'),[]);
+  let finish;
+  h.results.readMemory=()=>new Promise(resolve=>{finish=resolve;});
+  const before=h.states.length;
+  const pending=read({memoryReference:'0x3000'});
+  assert.equal(h.states.length,before);
+  assert.deepEqual(h.calls('readMemory'),[{memoryReference:'opaque:buffer',count:16}]);
+  finish({address:'0x4040',data:'3q2+7w==',unreadableBytes:12});await pending;
+  assert.deepEqual(h.state(),{type:'debugState',token,threadId:4,sessionId:'arm',
+    memoryPreview:{...id,address:'0x4040',hex:'deadbeef'}});
+  const late=read();
+  await h.act('inspect',7);
+  finish({address:'0x2020',data:'AQ=='});await late;
+  assert.equal(h.state().inspection.frameId,7);
+  const other={frameId:7,viewId:h.state().inspection.viewId};
+  const written=read(other);
+  h.tracker.onDidSendMessage({type:'response',command:'writeMemory',success:true});
+  finish({address:'0x4040',data:'AQ=='});await written;
+  assert.deepEqual(h.state().memoryPreview,{...id,...other,stale:true});
+  await read(other);
+  assert.equal(h.calls('readMemory').length,3);
+});
+
+test('memory stays inline with its filtered variable, rejects late replies and closes without extra reads',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',
+    exercise:()=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+      const frame={id:4,name:'transform',line:16};
+      const state={phase:'stopped',active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],
+        thread:{id:9},capabilities:{supportsSetVariable:true},inspection:{frameId:4,viewId:13,
+          variables:[{name:'number',value:'0x400'},{name:'local_target',value:'0x20000000 <observed>',
+            memoryReference:'ptr:1'}],scopes:[],path:[{name:'Locals',ref:88}],watches:[]}};
+      const {panel,search,address}=bar.inspector;
+      const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText);};
+      const toggles=()=>panel.querySelectorAll('.studio-peek-memory');
+      const box=()=>panel.querySelector('.studio-memory-preview');
+      bar.trust(true);bar.update(state);host.querySelector('[data-debug-panel=inspector]').click();
+      bar.update(state);
+      expect(!toggles().length,'unsupported');
+      bar.update({...state,capabilities:{supportsReadMemoryRequest:true,supportsSetVariable:true}});
+      expect(toggles().length===1,'only explicit adapter references');
+      const toggle=toggles()[0];
+      address.value='0x5555';
+      search.value='local';search.dispatchEvent(new Event('input'));
+      toggle.click();
+      const first=actions.at(-1);
+      expect(first.op==='memoryVariable' && first.id.index===1 && first.threadId===9 && !first.id.memoryReference,'request identity');
+      toggle.click();toggle.click();
+      const reply=(id,change={})=>bar.update({token:state.token,sessionId:'A',threadId:9,
+        memoryPreview:{...id,address:'0x20000000',hex:'deadbeef',...change}});
+      reply(first.id);
+      expect(box().textContent==='Reading memory…','ignore cancelled');
+      search.focus();
+      reply(actions.at(-1).id);
+      expect(box().textContent.includes('4 / 16 bytes') && box().textContent.includes('de ad be ef'),'partial result');
+      expect(document.activeElement===search && address.value==='0x5555' && toggles()[0]===toggle,'preserve focus, draft and table');
+      toggle.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      expect(!box() && document.activeElement===toggle && !panel.hidden && search.value==='local','return to variable');
+      toggle.click();reply(actions.at(-1).id,{hex:'',error:'unmapped'});
+      expect(box().textContent==='unmapped','local error');
+      search.value='number';search.dispatchEvent(new Event('input'));
+      expect(!box() && toggle.getAttribute('aria-expanded')==='false' && actions.length===4,'filter closes without reading');
+    }}));
+
 test('narrow variable rows keep the identifier, address and actions readable through filtering and editing',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',

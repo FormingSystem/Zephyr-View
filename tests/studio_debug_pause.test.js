@@ -51,10 +51,13 @@ test('only the stopped thread and matching application image supply a pause line
 });
 
 async function followRealMember(h,waitLine,targets) {
-  let state,opened;
+  let state,opened,preview;
   const controls=new ProgramDebugControls({runtime:h.runtime,folder:h.folder,
     showFrame:(frame,folder,current)=>{if (current()) opened=frame;},
-    send:message=>{state=message;},report:message=>assert.fail(message)});
+    send:message=>{
+      if (message.memoryPreview) preview=message.memoryPreview;
+      else state=message;
+    },report:message=>assert.fail(message)});
   const act=(op,id)=>controls.handle({op,id,token:state.token,threadId:state.thread?.id});
   const ready=async()=>{
     for (let i=0;i<250;i++) {
@@ -69,6 +72,12 @@ async function followRealMember(h,waitLine,targets) {
   try {
     controls.refresh();
     await act('inspect');
+    const root=await ready(),pointer=root.variables.findIndex(row=>row.name==='local_target');
+    assert.notEqual(pointer,-1);
+    await act('memoryVariable',{frameId:root.frameId,viewId:root.viewId,index:pointer,request:1});
+    assert.equal(BigInt(preview.address),BigInt(root.variables[pointer].memoryReference));
+    assert.match(preview.hex,/^00000000[\da-f]{24}$/);
+    assert.equal(state.inspection,root);
     for (const name of ['packet','fields','1']) {
       const {viewId,frameId,variables}=await ready();
       const index=variables.findIndex(row=>row.name===name);

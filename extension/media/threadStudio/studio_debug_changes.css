@@ -72,6 +72,16 @@
 .studio-variable-path strong {color:var(--vscode-editor-foreground);padding:.25em .45em;}
 #commands .studio-variable-path :focus-visible {outline-offset:-2px;}
 .studio-variable-actions {display:flex;align-items:baseline;flex-wrap:wrap;margin-inline-start:auto;}
+.studio-memory-preview {
+  flex:1 0 100%;min-width:0;overflow-wrap:anywhere;box-sizing:border-box;
+  padding:.25em .55em;background:var(--vscode-textCodeBlock-background,#78888818);
+  border-inline-start:2px solid var(--vscode-focusBorder,Highlight);
+}
+.studio-memory-preview small {color:var(--vscode-descriptionForeground);}
+.studio-memory-preview code {display:block;font-variant-numeric:tabular-nums;}
+#commands .studio-peek-memory[aria-expanded=true] {
+  color:var(--vscode-textLink-foreground,LinkText);background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);
+}
 #commands :is(.studio-watch-variable:enabled,.studio-back-variable:enabled,.studio-value-tools button:enabled) {color:var(--vscode-textLink-foreground,LinkText);}
 #commands .studio-pin-watch:enabled {color:var(--vscode-textLink-foreground,LinkText);}
 #commands .studio-pin-watch[aria-pressed=true] {background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);}
@@ -271,7 +281,7 @@
   .studio-inspector .studio-variable-row dd {
     flex:100 1 max-content;min-width:0;max-width:100%;row-gap:.2em;align-items:center;
   }
-  .studio-variable-row dd:has(> .studio-edit-value) {flex-basis:100%;}
+  .studio-variable-row dd:has(> :is(.studio-edit-value,.studio-memory-preview)) {flex-basis:100%;}
   #commands .studio-variable-actions button {padding:.15em .38em;}
 }
 .studio-inspector .studio-value-change {

@@ -224,6 +224,12 @@ class ProgramDebugControls {
           shown.viewId!==id?.viewId || shown.back.viewId!==id?.backViewId) return;
       return this.inspect_frame(record,location,shown.back.frameId,true);
     }
+    if (op==='memoryVariable' && this.inspecting && threadId===thread.id && record.capabilities.supportsReadMemoryRequest) {
+      const memoryPreview=await this.inspector.previewMemory(id);
+      if (memoryPreview && this.location===location && this.current(token)===record)
+        this.send({type:'debugState',token,sessionId:record.session.id,threadId,memoryPreview});
+      return;
+    }
     if (this.inspecting && threadId===thread.id && ['scope','expand','parent','watchVariable','followPath','setValue'].includes(op))
       return this.inspector.act(op,id,record.capabilities);
     if (this.inspecting && ['watchAdd','watchRemove','memory','assembly'].includes(op))
