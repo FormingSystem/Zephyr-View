@@ -648,19 +648,28 @@ globalThis.ZephyrStudioToolbar = (() => {
     constructor(inspector,thread) {
       this.inspector=inspector;
       this.thread=thread;
+      this.options=[];
+      this.byId=new Map();
+      this.groups=new Map();
       const {t}=inspector;
-      this.previous=button('‹',()=>this.inspect(this.index-1),'studio-frame-previous');
-      this.next=button('›',()=>this.inspect(this.index+1),'studio-frame-next');
+      this.previous=button('‹',()=>this.inspect(this.depth(this.position-1)),'studio-frame-previous');
+      this.next=button('›',()=>this.inspect(this.depth(this.position+1)),'studio-frame-next');
+      this.matches=button('',()=>{
+        if (!this.enabled() || this.matches.hidden) return;
+        this.filtered=!this.filtered;
+        this.showOptions();
+        this.navigate();
+      },'studio-frame-matches');
       this.choice=select(t('检查栈帧','Inspect frame'),[],undefined,()=>{
-        const index=this.choice.selectedIndex;
-        this.choice.selectedIndex=this.index;
+        const index=this.depth(this.choice.selectedIndex);
+        this.choice.selectedIndex=this.position;
         this.inspect(index);
       });
       this.source=button('',()=>{
         if (this.enabled() && !this.source.disabled)
           inspector.send('frame',this.frames[this.index].id,thread);
       },'studio-frame-source');
-      inspector.frameSlot.replaceChildren(this.previous,this.next,this.choice,this.source);
+      inspector.frameSlot.replaceChildren(this.previous,this.next,this.matches,this.choice,this.source);
     }
     enabled() {
       const {inspector}=this;
@@ -672,20 +681,41 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (this.enabled() && index!==this.index && Number.isSafeInteger(frame?.id))
         this.inspector.send('inspect',frame.id,this.thread);
     }
-    update(frames,id) {
-      const {t}=this.inspector;
-      if (this.frames?.length===frames.length && this.frames[this.index]?.id===id) return;
-      this.frames=frames;
-      for (let i=this.choice.length;i<frames.length;i++) {
-        const option=el('option','','#'+i+' '+frames[i].name);
-        option.value=String(frames[i].id);
-        option.disabled=!Number.isSafeInteger(frames[i].id);
-        this.choice.append(option);
+    // Keep the DAP handle, actual stack depth and visible ordinal distinct.
+    append(frame,index) {
+      const option=el('option','','#'+index+' '+frame.name);
+      option.value=String(frame.id);
+      option.disabled=!Number.isSafeInteger(frame.id);
+      this.options.push(option);
+      const entry={index};
+      if (!option.disabled) this.byId.set(frame.id,entry);
+      const source=frame.sourceReference>0 ? frame.sourceReference : frame.path?.replaceAll('\\','/');
+      if (!option.disabled && source && frame.name && !/^(?:\?+|<?unknown>?)$/i.test(frame.name)) {
+        const key=JSON.stringify([source,frame.name]);
+        if (!this.groups.has(key)) this.groups.set(key,[]);
+        entry.group=this.groups.get(key);
+        entry.rank=entry.group.push(index)-1;
       }
-      const index=this.index=frames.findIndex(frame=>frame.id===id);
-      const frame=frames[index];
-      this.choice.selectedIndex=index;
-      this.choice.title=this.choice.options[index]?.textContent || '';
+      if (!this.filtered || entry.group===this.group) this.choice.append(option);
+    }
+    depth(position) {
+      return this.filtered ? this.group[position] : position;
+    }
+    showOptions() {
+      this.choice.replaceChildren(...(this.filtered ? this.group.map(i=>this.options[i]) : this.options));
+    }
+    navigate() {
+      const {frames,group,rank,index,filtered}=this,{t}=this.inspector;
+      this.matches.hidden=!(group?.length>1);
+      if (!this.matches.hidden) {
+        this.matches.textContent=t('同名帧 ','Matches ')+(rank+1)+'/'+group.length;
+        this.matches.title=filtered ? t('显示全部已加载栈帧','Show all loaded frames') :
+          t('只看同一源码中的同名帧','Show loaded frames with the same name and source');
+        this.matches.setAttribute('aria-pressed',String(Boolean(filtered)));
+      }
+      this.position=filtered ? rank : index;
+      this.choice.selectedIndex=this.position;
+      this.choice.title=this.options[index]?.textContent || '';
       const adjacent=(control,at,label)=>{
         const target=frames[at];
         control.hidden=frames.length<2;
@@ -693,8 +723,24 @@ globalThis.ZephyrStudioToolbar = (() => {
         control.title=label+(control.disabled?'':' · #'+at+' '+target.name);
         control.setAttribute('aria-label',control.title);
       };
-      adjacent(this.previous,index-1,t('上一帧','Previous frame'));
-      adjacent(this.next,index+1,t('下一帧','Next frame'));
+      adjacent(this.previous,this.depth(this.position-1),filtered ? t('上一个同名帧','Previous match') : t('上一帧','Previous frame'));
+      adjacent(this.next,this.depth(this.position+1),filtered ? t('下一个同名帧','Next match') : t('下一帧','Next frame'));
+    }
+    update(frames,id) {
+      const {t}=this.inspector;
+      if (this.options.length===frames.length && this.frames?.[this.index]?.id===id) return;
+      this.frames=frames;
+      for (let i=this.options.length;i<frames.length;i++) this.append(frames[i],i);
+      const {index=-1,group,rank}=this.byId.get(id) || {};
+      if (this.filtered && group!==this.group) {
+        this.filtered=false;
+        this.showOptions();
+      }
+      this.index=index;
+      this.group=group;
+      this.rank=rank;
+      this.navigate();
+      const frame=frames[index];
       const file=frame?.path || frame?.sourceName || '';
       this.source.disabled=!Number.isSafeInteger(frame?.id) || !hasFrameSource(frame);
       this.source.title=this.source.disabled ? t('无源码位置','No source location') :
@@ -1072,7 +1118,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const frames=state.frames || [];
       const hasFrames=trusted && state.paused && model && frames.length && Number.isSafeInteger(thread);
       if (this.framePicker && (!hasFrames || state.token!==this.token || state.sessionId!==this.session ||
-          thread!==this.thread || frames.length<this.framePicker.choice.length)) {
+          thread!==this.thread || frames.length<this.framePicker.options.length)) {
         this.framePicker=undefined;
         this.frameSlot.replaceChildren();
       }

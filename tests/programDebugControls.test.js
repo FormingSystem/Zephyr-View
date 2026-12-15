@@ -234,6 +234,64 @@ test('the inspector steps through loaded frames in stack order and reveals the i
         'a single frame with no source offers no unavailable navigation');
     }}));
 
+test('the inspector skips intervening frames by name and source without losing depth, selection or thread boundaries',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const root=document.getElementById('commands'),actions=[];
+      const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,action)=>actions.push(action));
+      const frames=[
+        {id:12,name:'walk',path:'D:\\src\\tree.cc',line:18},
+        {id:21,name:'relay',path:'D:/src/tree.cc',line:8},
+        {id:0,name:'walk',path:'D:/src/tree.cc',line:12},
+        {id:23,name:'walk',path:'D:/lib/tree.cc',line:18},
+        {id:35,name:'walk',sourceName:'tree.cc',line:12},
+        {id:13,name:'walk',path:'D:/src/tree.cc',line:21},
+        {id:37,name:'walk',sourceReference:7,sourceName:'tree.cc',line:12},
+        {id:38,name:'walk',sourceReference:8,sourceName:'tree.cc',line:12},
+        {id:39,name:'walk',sourceReference:7,sourceName:'tree.cc',line:21},
+        {id:40,name:'walk',sourceName:'tree.cc',line:12},
+        {id:41,name:'??',path:'D:/src/tree.cc',line:18},
+        {id:42,name:'??',path:'D:/src/tree.cc',line:21}
+      ];
+      const paused={active:true,paused:true,sessionId:'A',token:'s1',thread:{id:8},frame:frames[0],frames};
+      const show=(id,extra={})=>bar.update({...paused,inspection:{
+        frameId:id,viewId:1,path:[],scopes:[],variables:[],watches:[]},...extra});
+      const q=s=>root.querySelector(s);
+      const check=(ok,why)=>{if (!ok) throw Error(why+' '+JSON.stringify(actions));};
+      bar.trust(true);bar.update(paused);q('[data-debug-panel=inspector]').click();
+      show(12,{frames:frames.slice(0,3),hasMore:true});
+      const choice=q('.studio-inspected-frame select'),matches=q('.studio-frame-matches');
+      const next=q('.studio-frame-next'),previous=q('.studio-frame-previous'),first=choice.options[0];
+      check(matches.textContent==='Matches 1/2' && choice.length===3 && next.title.includes('#1 relay'),'default stack');
+      matches.click();
+      check(choice.length===2 && previous.disabled && next.title.includes('#2 walk') && actions.length===1,'filter locally');
+      next.click();
+      check(actions.at(-1).id===0 && actions.at(-1).threadId===8,'skip the relay using the real handle');
+      show(0,{frames:frames.slice(0,3),hasMore:true});
+      check(next.disabled && !previous.disabled && choice.selectedIndex===1,'stop at last loaded match');
+      show(0);
+      check(choice.length===3 && !next.disabled && matches.textContent==='Matches 2/3' &&
+        choice.options[2].textContent==='#5 walk' && first===choice.options[0],'append matches without renumbering');
+      choice.value='13';choice.dispatchEvent(new Event('change'));
+      check(actions.at(-1).id===13 && choice.value==='0','translate filtered ordinal and wait for confirmation');
+      show(13);
+      matches.click();
+      check(choice.length===frames.length && choice.selectedIndex===5 && matches.getAttribute('aria-pressed')==='false' &&
+        first===choice.options[0] && actions.length===3,'restore full stack and reuse selection without a read');
+      matches.click();show(37);
+      check(choice.length===frames.length && matches.textContent==='Matches 1/2','switching groups restores all frames');
+      matches.click();previous.click();
+      check(choice.length===2 && choice.options[1].value==='39' && actions.length===3,'match by adapter source handle');
+      show(35);check(matches.hidden && choice.length===frames.length,'source name alone cannot match');
+      show(41);check(matches.hidden,'unknown function names cannot match');
+      show(12);matches.click();show(12,{thread:{id:9}});
+      matches.click();next.click();
+      check(!choice.isConnected && q('.studio-inspected-frame select').length===frames.length && actions.length===3,
+        'stale filter and actions cannot cross threads');
+      q('.studio-frame-matches').click();show(12,{thread:{id:9},token:'s2'});
+      check(q('.studio-inspected-frame select').length===frames.length,'new stop clears the frame filter');
+    }}));
+
 test('a debugger-owned source uses its session reference; only the latest frame click at that stop may finish',async()=>{
   const h=fixture(),a=h.connect('gdb'),pending=[];
   a.results.stackTrace=()=>({stackFrames:[
