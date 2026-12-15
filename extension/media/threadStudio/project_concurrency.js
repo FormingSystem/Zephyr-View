@@ -1200,8 +1200,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (!this.root.hidden) this.select(0);
     }
 
-    unmark() {
+    clearContext() {
       this.context?.remove();this.context=undefined;
+    }
+
+    unmark() {
+      this.clearContext();
       this.matches[this.at]?.fold?.mark(false);
       for (const step of this.marked || []) step.node.classList.remove('concurrency-join');
       for (const node of this.forks || []) node.classList.remove('concurrency-fork-point');
@@ -1234,7 +1238,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
             other?other.caller.name:second.name || irq_name(second),second,'concurrency-join-source'));
       }
       if (this.forks?.[0]===a.node && this.forks[1]===b.node) return;
-      this.context?.remove();this.context=undefined;
+      this.clearContext();
       for (const node of this.forks || []) node.classList.remove('concurrency-fork-point');
       this.forks=[a.node,b.node];
       const same=a.row===b.row || same_use(a.row,b.row);
@@ -1255,9 +1259,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     // The indexed steps already have exact DOM anchors, including two
     // calls on the same line. Move just one shortcut between those steps.
-    linkPaths(a,b,locate) {
+    linkPaths(a,b,locate,owner=this.fork) {
       const {pair}=this,{t}=pair.panel;
-      const live=()=>pair.live() && this.fork.contains(locate);
+      const live=()=>pair.live() && owner.contains(locate);
       if (!live()) return;
       this.context?.remove();
       const move=(here,there)=>{
@@ -1275,7 +1279,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       };
       const back=button(t('返回分歧','Back to split'),()=>{
         if (!live() || !context.isConnected) return;
-        context.remove();this.context=undefined;
+        this.clearContext();
         locate.focus({preventScroll:true});
         locate.scrollIntoView({block:'nearest'});
       },'concurrency-return-fork');
@@ -1455,6 +1459,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     clear_marks() {
+      this.joins.clearContext();
+      this.note.replaceChildren();
       this.shortcuts.replaceChildren();
       this.common.replaceChildren();
       this.pair.root.classList.remove('concurrency-folded');
@@ -1544,8 +1550,13 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           node.classList.add('concurrency-split');
           node.setAttribute('aria-description',t('所选路径的首处分歧','First difference in the selected paths'));
         }
-        this.note.textContent=t('静态路径分歧','Selected static paths diverge at')+' · '+a.caller.name+
-          ' · '+position(a.row)+' / '+position(b.row);
+        // The first split need not lead to any shared callee. Use the
+        // original call anchors even if the common segment is folded.
+        const locate=button(position(a.row)+' / '+position(b.row),
+          ()=>this.joins.linkPaths(a,b,locate,this.note),'concurrency-first-split');
+        locate.title=t('在两侧路径中定位首处分歧','Locate the first split in both paths');
+        locate.setAttribute('aria-label',locate.title+' · '+a.caller.name+' · '+locate.textContent);
+        this.note.replaceChildren(t('静态路径分歧','Selected static paths diverge at')+' · '+a.caller.name+' · ',locate);
         if (i) this.prefix(current.origin.entry,left,i);
         return;
       }

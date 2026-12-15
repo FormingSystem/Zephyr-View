@@ -1604,11 +1604,27 @@ test('shared registrations align both access paths and expose the first differen
       check(split().length===2 && split().every(el=>el.textContent.includes('routeL5:')) &&
         split()[0].textContent!==split()[1].textContent && note().includes('process') &&
         !q('.concurrency-common-step'),'same callee but distinct columns');
+      const first=()=>q('.concurrency-first-split'),move=()=>q('.concurrency-other-fork');
+      const old=first();
+      old.click();
+      check(document.activeElement===move() && move().textContent.includes(old.textContent.split(' / ')[1]),
+        'the first split previews the opposite call column, independent of later shared callees');
       q('.concurrency-route-change').click();picks()[1].click();
+      old.click();
+      check(!move() && !old.isConnected,'a changed call invalidates the previous pair and both shortcuts');
       check(split().length===2 && note().includes('route') && split().every(el=>el.textContent.includes('L4:')),
         'changing a branch moves the first divergence');
       check(all('.concurrency-common-step').length===3 && all('.concurrency-route-change').every(node=>!node.getClientRects().length),
         'merge the exact selected call only once');
+      const points=split(),sides=all('.concurrency-compare-side'),beforeLocate=sent.length;
+      first().click();
+      check(sides[0].contains(move()) && !q('.concurrency-locate-fork'),'no later shared callee is required');
+      move().click();
+      check(sides[1].contains(move()) && move().textContent.includes(first().textContent.split(' / ')[0]) &&
+        points.every((node,i)=>node===split()[i] && node.getClientRects().length),'reuse both anchors after the merged prefix');
+      move().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(document.activeElement===first() && !move() && sent.length===beforeLocate && panel.pinned===pin &&
+        q('.concurrency-common-toggle').getAttribute('aria-expanded')==='false','return without a source jump or expanding the prefix');
       q('.concurrency-common-toggle').click();
       check(all('.concurrency-route-change').every(node=>node.getClientRects().length),'both branches remain independently editable');
       q('.concurrency-common-toggle').click();

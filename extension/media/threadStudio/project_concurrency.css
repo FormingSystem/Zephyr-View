@@ -326,6 +326,9 @@
 .concurrency-entry-comparison :is(.concurrency-origin-types,.concurrency-entry-options):empty {display:none;}
 .concurrency-entry-options {display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;flex-basis:100%;min-width:0;}
 .concurrency-entry-comparison button {padding:.24em .48em;border-color:var(--concurrency-border);}
+.concurrency-entry-comparison .concurrency-first-split {
+  font-variant-numeric:tabular-nums;max-width:100%;white-space:normal;overflow-wrap:anywhere;
+}
 .concurrency-entry-comparison button:disabled {cursor:default;opacity:.6;text-decoration:none;}
 .concurrency-entry-comparison button[aria-expanded=true] {
   border-color:var(--diagram-accent);color:var(--diagram-text);
