@@ -237,6 +237,49 @@ test('filter loaded frames, inspect an exact recursion depth and return to its r
       check(!back.checkVisibility() && !stack.querySelector('li'),'no stale return after resume');
     }}));
 
+test('filtered stacks walk loaded matches, open sources in place and reveal neighbours on clear',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const root=document.getElementById('commands'),actions=[];
+      const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,a)=>actions.push(a));
+      const frames=Array.from({length:48},(_,i)=>({id:47-i,name:i%2?'relay':'receive',path:i===2?'':'src/io.c',line:10+i}));
+      const show=(count,token='s1')=>bar.update({active:true,paused:true,sessionId:'gdb',token,
+        thread:{id:1,name:'sensor'},frames:frames.slice(0,count),hasMore:count<48});
+      bar.trust(true);show(32);root.querySelector('[data-debug-panel=stack]').click();
+      const q=s=>root.querySelector(s),panel=q('.studio-stack'),search=q('.studio-stack input');
+      panel.style.width='min(100%,280px)';
+      const nav=q('.studio-stack-nav'),[up,down]=nav.children;
+      const check=(ok,why)=>{if(!ok)throw Error(why+' '+JSON.stringify(actions));};
+      const type=value=>{search.value=value;search.dispatchEvent(new Event('input'));};
+      const hit=()=>q('.studio-stack-match')?.value;
+      const key=(target,key,options={})=>target.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,...options}));
+      type('receive');search.focus();
+      key(search,'ArrowDown',{isComposing:true});key(search,'ArrowDown',{shiftKey:true});
+      check(hit()===undefined && !nav.hidden,'respect IME and selection');
+      key(search,'ArrowUp');check(hit()===30 && document.activeElement===search,'wrap from first to last loaded match');
+      key(search,'Enter');check(!panel.hidden && actions.at(-1).id===17,'open source in place');
+      const row=q('.studio-stack-match'),top=panel.scrollTop;
+      show(48);check(q('.studio-stack-match')===row && panel.scrollTop===top,'append does not reset the match');
+      down.click();check(hit()===32,'pick up newly appended matches');
+      up.click();check(hit()===30,'go back');
+      const source=q('[data-frame="47"]');
+      source.click();check(hit()===0 && actions.at(-1).id===47,'start from a clicked result');
+      key(source,'ArrowDown');key(search,'Enter');
+      check(hit()===2 && actions.length===2,'no source request when location missing');
+      key(search,'ArrowUp');up.click();
+      check(hit()===46 && !actions.some(a=>a.op!=='frame'),'local navigation only');
+      key(search,'Escape');
+      const current=q('.studio-stack-match').getBoundingClientRect();
+      check(!search.value && !panel.hidden && nav.hidden && hit()===46 && panel.scrollWidth<=panel.clientWidth &&
+        current.top>=q('.studio-stack-tools').getBoundingClientRect().bottom &&
+        current.bottom<=panel.getBoundingClientRect().bottom,'clear keeps the frame in the complete stack');
+      type('#46');check(nav.hidden && hit()===undefined,'single result needs no arrows');
+      key(search,'Enter');check(hit()===46 && actions.at(-1).id===1,'enter selects the only match');
+      show(32,'s2');source.click();
+      check(hit()===undefined && !search.value && actions.length===3,'no stale frame or selection');
+      q('[data-frame="47"]').click();check(panel.hidden,'unfiltered source still closes the panel');
+    }}));
+
 test('only a confirmed stack return restores that thread’s search, scroll and selector focus',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',exercise:()=>{
@@ -311,7 +354,8 @@ test('the stack toolbar reveals the inspected frame in context without replacing
       check(actions.at(-1).id===0 && actions.at(-1).threadId===7 && actions.length===3,'select a different frame once');
       show(63);toggle.click();check(back.textContent.includes('#63'),'zero handle is a real frame');back.click();
       q('.studio-back-stack').click();
-      check(!stack.hidden && search.value==='#4' && document.activeElement===origin && actions.at(-1).op==='inspectClose',
+      check(!stack.hidden && search.value==='#4' && document.activeElement===origin &&
+        q('.studio-stack-match')===origin.parentNode && actions.at(-1).op==='inspectClose',
         'explicit back still restores the original filtered row and closes inspection');
       origin.click();show(4);toggle.click();
       bar.update({...paused,paused:false,token:'s2'});bar.update({...paused,token:'s3'});

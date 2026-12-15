@@ -31,10 +31,14 @@
 .studio-frame-source span {overflow:hidden;text-overflow:ellipsis;}
 .studio-stack-tools .studio-inspector-input {min-width:0;flex:1 1 20rem;}
 .studio-stack-tools [role=status] {color:var(--vscode-descriptionForeground);font-variant-numeric:tabular-nums;}
+.studio-stack-nav {display:flex;flex:none;gap:.15em;}
+#commands .studio-stack-nav button {width:1.7em;padding:.1em;font-size:1.15em;font-weight:600;}
 .studio-stack > small {display:block;overflow-wrap:anywhere;margin-block:.3em;}
 #commands .studio-stack-frames .studio-inspect-frame {flex:none;}
 #commands :is(.studio-inspect-frame,.studio-stack-tools button,.studio-back-stack):enabled {color:var(--vscode-textLink-foreground,LinkText);}
 .studio-stack li:focus-within {background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);}
+.studio-stack li.studio-stack-match {outline:1px solid var(--vscode-focusBorder,Highlight);outline-offset:-1px;}
+.studio-stack-match .studio-frame-index {font-weight:700;}
 .studio-stack li[aria-current] {
   background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);
   box-shadow:inset .2em 0 var(--vscode-focusBorder,Highlight);
