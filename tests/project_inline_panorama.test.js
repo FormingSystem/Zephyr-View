@@ -1736,11 +1736,25 @@ test('entry map joins precise shared calls only and walks the suffix without inv
     const trail=()=>all('.call-level').map(n=>model.functions.find(f=>String(f.id)===n.dataset.fn).name).join('/');
     const open=()=>{click('.call-up');click('.call-origins');click('.call-origin-map');};
     const port=page.querySelector('.pan-viewport'),scene=page.querySelector('.pan-scene');
+    page.querySelector('.diagram-pane-toggle').click();
     port.dispatchEvent(new WheelEvent('wheel',{deltaX:47,deltaY:32,cancelable:true}));
+    const selected=scene.querySelector('.flow-step[aria-pressed=true]'),height=port.clientHeight;
     const view=scene.style.transform,before=messages.length;
     click('.call-up');click('.call-origins');
     check(!one('.call-map-view') && all('.call-origin').length===3,'map is opt-in for multiple bound entries');
     click('.call-origin-map');
+    // A short split with a tall drawer would previously evict the entire
+    // scene. Drive the camera's resize paint synchronously at the same scale.
+    port.style.maxHeight=Math.floor(height*.55)+'px';
+    port.dispatchEvent(new WheelEvent('wheel',{cancelable:true}));
+    const reused=port.clientHeight<height*2/3 && selected.isConnected;
+    port.dispatchEvent(new WheelEvent('wheel',{deltaY:height*3,cancelable:true}));
+    const evicted=!selected.isConnected;
+    port.dispatchEvent(new WheelEvent('wheel',{deltaY:-height*3,cancelable:true}));
+    port.style.maxHeight='';
+    page.querySelector('.diagram-pane-toggle').click();
+    check(reused,'a covered canvas keeps its selected node while shrinking');
+    check(evicted && scene.querySelector('.flow-step[aria-pressed=true]'),'panning beyond the buffer still refreshes the scene');
     const entries=all('.call-map-entry'),rows=all('.call-map-row');
     check(entries.length===2 && one('.call-map-entry .work-tag') && one('.call-map-choice').textContent.includes('IRQ 18'),
       'work item is its own entry, a choice on another branch stays unmerged');

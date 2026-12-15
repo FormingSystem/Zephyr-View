@@ -748,8 +748,12 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (!layout || !c || !pane.viewport.clientWidth) return;
       const w=pane.viewport.clientWidth/c.scale,h=pane.viewport.clientHeight/c.scale,x=-c.x/c.scale,y=-c.y/c.scale;
       const old=pane.drawn;
-      if (old && old.w<=w*3 && old.h<=h*3 && x>=old.x && y>=old.y && x+w<=old.x+old.w && y+h<=old.y+old.h) return;
-      const r=pane.drawn={x:x-w/2,y:y-h/2,w:w*2,h:h*2};
+      // A call drawer borrows vertical space from the expanded canvas.
+      // Keep the covered scene at the same zoom until the drawer closes.
+      const reading=pane.pathNav?.drawer && old?.scale===c.scale;
+      if (old && old.w<=w*3 && (old.h<=h*3 || reading) &&
+          x>=old.x && y>=old.y && x+w<=old.x+old.w && y+h<=old.y+old.h) return;
+      const r=pane.drawn={x:x-w/2,y:y-h/2,w:w*2,h:h*2,scale:c.scale};
       const inView=b=>b.x+b.w>=r.x && b.y+b.h>=r.y && b.x<=r.x+r.w && b.y<=r.y+r.h;
       pane.closeTip();pane.scene.replaceChildren();
       pane.wires=D.layer('pan-wires');pane.wires.root.setAttribute('width',layout.w);pane.wires.root.setAttribute('height',layout.h);
