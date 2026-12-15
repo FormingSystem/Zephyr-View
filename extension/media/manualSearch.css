@@ -146,6 +146,13 @@ details[open] .where {display:none;}
 .match-walk button {padding:.26em .5em;min-width:1.9em;}
 .match-walk button:nth-child(2) {color:inherit;white-space:nowrap;}
 .preview-tools > .match-list-toggle {order:0;margin-left:0;padding:.3em;}
+.preview-tools > .clear-section {
+  display:flex;align-items:center;gap:.45em;order:0;margin-left:0;
+  max-width:min(100%,14em);padding:.16em .45em;border:1px solid var(--rule);
+  background:var(--vscode-badge-background,ButtonFace);color:var(--vscode-badge-foreground,ButtonText);
+}
+.clear-section span:first-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.preview:has(.clear-section) mark:not(.current-hit) {background:transparent;}
 .result-walk .result-list-toggle {border-inline-start:1px solid var(--rule);border-radius:0 4px 4px 0;}
 .result-location {display:grid;gap:.15em;min-width:0;text-align:start;overflow-wrap:anywhere;}
 .result-location strong {color:var(--vscode-editor-foreground,CanvasText);}

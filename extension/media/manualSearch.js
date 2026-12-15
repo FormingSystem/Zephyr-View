@@ -313,7 +313,7 @@
     const item=selectedItem();
     const line=item ? 'L'+item.line+(item.point ? ':'+(item.point.column+1) : '') : undefined;
     return {query:current?.query ?? input.value,kind,page,within,group,subset,fileIndex,selected,section:comparisonView(),
-      title:item?.title,file:item?.file ?? within,line,at:item?.point?.at,inSection:item?.inSection,api:apiPanel?.position(),
+      title:item?.title,file:item?.file ?? within,line,at:item?.point?.at,narrow:item?.narrow,inSection:item?.inSection,api:apiPanel?.position(),
       scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
   function closeHistory() {
@@ -435,7 +435,7 @@
     if (!item) return;
     (control.disabled ? position : control).focus({preventScroll:true});
     if (kind==='example' && Boolean(item.inSection)!==inSection)
-      requestPoint(item,item.point?.at ?? 0,undefined,inSection);
+      changeContext(item,inSection);
     else if (document.querySelector('.preview .current-hit,.is-current-example')) revealPoint();
     else if (wide.matches) reader.scrollTop=0;
   }
@@ -746,12 +746,15 @@
   }
 
   let pendingPoint;
-  function requestPoint(item,at,position,inSection=item.inSection) {
+  function changeContext(item,inSection) {
+    requestPoint(item,item.narrow?.at ?? item.point?.at ?? 0,undefined,inSection,item.narrow?.filter);
+  }
+  function requestPoint(item,at,position,inSection=item.inSection,filter) {
     if (!current || current.loading || !current.items.includes(item) ||
         at<0 || at>=(item.point?.total ?? (kind==='example' || item.expandable ? 1 : 0))) return;
     const {id}=item;
-    pendingPoint={id,at,position,inSection};
-    host.postMessage({type:'occurrence',session,sequence:current.sequence,id,at,inSection});
+    pendingPoint={id,at,position,inSection,filter};
+    host.postMessage({type:'occurrence',session,sequence:current.sequence,id,at,inSection,filter});
   }
 
   function revealPoint() {
@@ -801,13 +804,18 @@
     // The results list has changed, so reveal the new title instead of
     // replaying old scroll offsets. Keep the reading state on a surviving hit.
     if (previous) {
-      const {selected,at,inSection,api,section}=previous;
-      Object.assign(restore,{selected,at,inSection,api,section});
+      const {selected,at,narrow,inSection,api,section}=previous;
+      Object.assign(restore,{selected,at,narrow,inSection,api,section});
     }
   }
   const applySubset=button('',()=>{
-    if (!listScope || listScope.item || pendingList || applySubset.hidden) return;
-    changeSubset(lastMatches.filter || undefined,lastMatches.retained);
+    if (!listScope || pendingList || applySubset.hidden) return;
+    if (listScope.item) {
+      const {item}=listScope;
+      closeMatchList();
+      requestPoint(item,lastMatches.filter ? lastMatches.retained ?? 0 : item.point.at,
+        undefined,item.inSection,lastMatches.filter || undefined);
+    } else changeSubset(lastMatches.filter || undefined,lastMatches.retained);
   });
   applySubset.hidden=true;
   applySubset.className='apply-subset';
@@ -851,8 +859,10 @@
     matchFilter.setAttribute('aria-label',matchFilter.placeholder);
     // A new term can reduce the list below the current rank. Send just
     // the first filtered request, anchored to the original selection.
+    if (item?.narrow) matchFilter.value=item.narrow.filter;
     if (preset) matchFilter.value=preset;
-    requestMatches(preset ? 0 : (edit ? index : listScope.index) ?? current.start,!item);
+    const start=item?.narrow?.at ?? (edit ? index : listScope.index) ?? current.start;
+    requestMatches(preset ? 0 : start,!item);
     if (!item) matchFilter.focus();
   }
   function filterStart() {
@@ -988,11 +998,12 @@
       companions.append(pair);
     }
   }
-  function occurrenceChoice(item,row) {
+  function occurrenceChoice(item,row,rank) {
     const choice=button('',()=>{
+      const filter=item.narrow && lastMatches.filter ? lastMatches.filter : undefined;
       closeMatchList();
-      if (row.at===item.point.at) revealPoint();
-      else requestPoint(item,row.at);
+      if (row.at===item.point.at && filter===item.narrow?.filter) revealPoint();
+      else requestPoint(item,filter ? rank : row.at,undefined,item.inSection,filter);
     });
     const snippet=el('code','');
     snippet.append(row.before,el('mark','',row.match),row.after);
@@ -1067,13 +1078,17 @@
       return true;
     }
     const changed=listScope.edit ? filter!==subset : !subset && filter && total<listScope.total;
-    if (!item && changed && !/(^|\s)#\d+(\s|$)/.test(filter)) {
+    if (item && (item.narrow ? filter!==item.narrow.filter : filter && total<listScope.total)) {
+      applySubset.textContent=filter ? t('只看这 '+total+' 处','Show only '+total+(total===1?' match':' matches'))
+        : t('清除本节筛选','Clear section filter');
+      applySubset.hidden=false;
+    } else if (!item && changed && !/(^|\s)#\d+(\s|$)/.test(filter)) {
       applySubset.textContent=filter ? t('只看这 '+total+' 项','Show only '+total+(total===1?' result':' results'))
         : t('清除结果筛选','Clear result filter');
       applySubset.hidden=false;
     }
     rows.forEach((row,i)=>{
-      const choice=item ? occurrenceChoice(item,row) : resultChoice(row,start+i);
+      const choice=item ? occurrenceChoice(item,row,start+i) : resultChoice(row,start+i);
       if (row.at===index) choice.setAttribute('aria-current','true');
       matchRows.append(choice);
     });
@@ -1109,8 +1124,14 @@
   }
   function matchTools(item) {
     const group=el('div','match-walk');
-    const {at,total}=item.point;
-    const step=delta=>requestPoint(item,(pendingPoint?.id===item.id ? pendingPoint.at : at)+delta);
+    const {at,total,filter}=item.narrow ?? item.point;
+    function go(rank) {
+      if (rank>=0 && rank<total) requestPoint(item,rank,undefined,item.inSection,filter);
+    }
+    const step=delta=>{
+      const pending=pendingPoint?.id===item.id && pendingPoint.filter===filter;
+      go((pending ? pendingPoint.at : at)+delta);
+    };
     const previous=button('↑',()=>step(-1)), next=button('↓',()=>step(1));
     const counter=button((at+1)+' / '+total,revealPoint);
     previous.disabled=!at;
@@ -1128,8 +1149,8 @@
       switch (event.key) {
         case 'ArrowUp': step(-1); break;
         case 'ArrowDown': step(1); break;
-        case 'Home': requestPoint(item,0); break;
-        case 'End': requestPoint(item,total-1); break;
+        case 'Home': go(0); break;
+        case 'End': go(total-1); break;
         default: return;
       }
       event.preventDefault();
@@ -1142,14 +1163,15 @@
     const {item}=data;
     const index=current.items.findIndex(row=>row.id===item.id);
     if (index<0 || identity(current.items[index])!==identity(item)) return;
-    if (pendingPoint?.id===item.id && (pendingPoint.at!==(item.point?.at ?? 0) ||
+    if (pendingPoint?.id===item.id && (pendingPoint.filter!==item.narrow?.filter ||
+        pendingPoint.at!==(item.narrow?.at ?? item.point?.at ?? 0) ||
         Boolean(pendingPoint.inSection)!==Boolean(item.inSection))) return;
     current.items[index]=item;
     if (selected!==identity(item)) return;
     const position=pendingPoint?.position;
     pendingPoint=undefined;
     closeMatchList();
-    const listFocused=document.activeElement.matches('.match-list-toggle');
+    const listFocused=document.activeElement.matches('.match-list-toggle,.clear-section');
     const toggleFocused=document.activeElement.matches('.example-context');
     const active=document.activeElement.closest('.match-walk');
     const focus=active && [...active.children].indexOf(document.activeElement);
@@ -1165,7 +1187,10 @@
     restoreApi(item,box,api);
     row.querySelector('.where').textContent=(within ? '' : item.file+' · ')+'L'+item.line;
     if (toggleFocused) box.querySelector('.example-context')?.focus({preventScroll:true});
-    if (listFocused) box.querySelector('.match-list-toggle')?.focus({preventScroll:true});
+    if (listFocused) {
+      const control=item.narrow ? '.match-walk button:nth-child(2)' : '.match-list-toggle';
+      box.querySelector(control)?.focus({preventScroll:true});
+    }
     if (active) {
       const buttons=box.querySelector('.match-walk').children;
       (buttons[focus].disabled ? buttons[1] : buttons[focus]).focus({preventScroll:true});
@@ -1599,7 +1624,7 @@
       const label=example
         ? (item.inSection ? t('只看示例','Example only') : t('查看正文','Show context'))
         : (item.inSection ? t('收起本节','Collapse section') : t('展开本节','Expand section'));
-      const toggle=button(label,()=>requestPoint(item,item.point?.at ?? 0,undefined,!item.inSection));
+      const toggle=button(label,()=>changeContext(item,!item.inSection));
       toggle.className='example-context';
       toggle.setAttribute('aria-expanded',String(Boolean(item.inSection)));
       toggle.title=example ? t('在所属章节与当前示例之间切换，保留匹配位置','Toggle section context at the same example match')
@@ -1607,6 +1632,14 @@
       tools.append(toggle);
     }
     if (item.point?.total>1 && !current.loading) tools.append(matchTools(item),matchListToggle(item));
+    if (item.narrow) {
+      const clear=button('',()=>requestPoint(item,item.point.at));
+      clear.className='clear-section';
+      clear.title=t('清除本节筛选','Clear section filter')+' · '+item.narrow.filter;
+      clear.setAttribute('aria-label',clear.title);
+      clear.append(el('span','',item.narrow.filter),el('span','','×'));
+      tools.append(clear);
+    }
     const point=item.linkRef || item.typeRef || item.point;
     const address=item.file+' · L'+item.line+(point ? ':'+(point.column+1) : '');
     const source=el('div','source');
@@ -1775,8 +1808,9 @@
     if (target && previous.focus) target.querySelector('summary').focus({preventScroll:true});
     if (target && previous.walk && !data.loading) finishWalk(previous.walk.control,previous.walk.inSection);
     if (key && key===selected) {
-      if ((previous?.at || previous?.inSection) && !data.loading)
-        requestPoint(data.items[Number(row.dataset.index)],previous.at ?? 0,previous,previous.inSection);
+      if ((previous?.at || previous?.inSection || previous?.narrow) && !data.loading)
+        requestPoint(data.items[Number(row.dataset.index)],previous.narrow?.at ?? previous.at ?? 0,
+          previous,previous.inSection,previous.narrow?.filter);
       if (previous?.wide===wide.matches) {
         matches.scrollTop=previous.scroll;
         if (!wide.matches) window.scrollTo(0,previous.offset);
@@ -1894,6 +1928,8 @@
       walk.hidden=true;
       clearSubset.hidden=true;
       if (current) restore=bookmark();
+      // Rankings refer to the old text. Only absolute matches survive edits.
+      for (const visit of [...history,...future,restore]) if (visit) visit.narrow=undefined;
       if (comparison) {
         comparison.body.textContent=t('正在读取配置…','Reading settings…');
       }

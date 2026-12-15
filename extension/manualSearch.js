@@ -319,11 +319,12 @@ function createManual(api,context,target) {
       const canExpand=item?.expandable || (request.kind==='example' && typeof id==='string');
       if (!item || message.session!==session || sequence!==request.sequence || !Number.isSafeInteger(at) ||
           at<0 || at>=(item.point?.total ?? (canExpand ? 1 : 0))) return;
+      const {filter=''}=message;
+      if (typeof filter!=='string' || filter.length>120 || (filter && !item.point)) return;
       if (message.type==='matchPage') {
-        const {filter=''}=message;
-        if (item.point?.total>1 && typeof filter==='string' && filter.length<=120)
+        if (item.point?.total>1)
           worker?.postMessage({type:'matchPage',id,at,sequence,filter,anchor:message.anchor});
-      } else worker?.postMessage({type:'occurrence',id,at,sequence,inSection:Boolean(canExpand && message.inSection===true)});
+      } else worker?.postMessage({type:'occurrence',id,at,sequence,filter,inSection:Boolean(canExpand && message.inSection===true)});
       return;
     }
     if (message.type==='compareSettings') {

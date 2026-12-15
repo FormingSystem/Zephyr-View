@@ -1190,8 +1190,22 @@ class ManualIndex {
     return result;
   }
 
-  occurrence(item,at,inSection=false) {
-    if (!item || !Number.isInteger(at) || at<0 || at>=(item.point?.total ?? 1)) return;
+  occurrence(item,at,inSection=false,filter='') {
+    if (!item || !Number.isInteger(at) || at<0 || at>=(item.point?.total ?? 1) ||
+        typeof filter!=='string' || filter.length>120) return;
+    // Keep the full mapping in the worker. A filtered step needs a single
+    // request even across pages. Source commands still use the absolute at.
+    if (filter) {
+      if (!item.point) return;
+      const row=this.rowFor(item.id);
+      const positions=row && this.positions(item,row);
+      if (!positions) return;
+      const ids=matchingPositions(row,positions,filter);
+      if (at>=ids.length) return;
+      const hit=this.occurrence(item,ids[at],inSection);
+      if (hit) return {...hit,narrow:{filter,at,total:ids.length}};
+      return;
+    }
     const row=this.rowFor(item.id);
     if (!row || (!item.point && !row.block && !item.expandable)) return;
     if (item.point && !this.positions(item,row)) return;
@@ -1382,7 +1396,7 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
         if (page) parentPort.postMessage({type:'matchPage',sequence:request.sequence,id:next.id,...page});
         return;
       }
-      const item=index.occurrence(original,next.at,next.inSection===true);
+      const item=index.occurrence(original,next.at,next.inSection===true,next.filter);
       if (item) parentPort.postMessage({type:'occurrence',sequence:request.sequence,item});
       return;
     }

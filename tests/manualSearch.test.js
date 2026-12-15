@@ -1166,6 +1166,31 @@ test('section filter history stays bounded for dense matches',()=>{
   }
 });
 
+test('stepping a filtered section keeps real source positions and cached Markdown context independent',()=>{
+  const index=new ManualIndex();
+  index.add('guide','walk.md',['# FIFO','> ~~~c','> other(); bus();',
+    ...Array.from({length:21},()=>'> active(); bus(); bus();'),'> ~~~'].join('\n'));
+  const item=index.search({query:'bus',kind:'example'}).items[0];
+  const found=index.matchPage(item,12,'active',14);
+  const positions=index.active.filtered;
+  assert.equal(found.retained,13);
+  const row=found.rows[1];
+  const scoped=index.occurrence(item,13,true,'active');
+  assert.deepEqual(scoped.narrow,{filter:'active',at:13,total:42});
+  assert.equal(scoped.point.at,14);
+  assert.deepEqual([scoped.line,scoped.point.column],[row.line,row.column]);
+  assert.ok(scoped.inSection);
+  assert.equal(index.active.filtered,positions);
+  const original=index.occurrence(item,14,true);
+  assert.equal(original.narrow,undefined);
+  assert.equal(original.point.at,14);
+  assert.equal(original.preview,scoped.preview);
+  assert.equal(index.occurrence(item,41,false,'active').point.at,42);
+  assert.equal(index.occurrence(item,42,true,'active'),undefined);
+  assert.equal(index.occurrence(item,0,true,{}),undefined);
+  assert.equal(index.occurrence(item,0,true,'x'.repeat(121)),undefined);
+});
+
 test('match pages bound context per row and map code examples to original file coordinates',()=>{
   const index=new ManualIndex();
   index.add('guide','examples.md',['# Board','~~~c',...Array.from({length:27},(_,i)=>' '.repeat(i)+'k_LED();'),
@@ -1656,6 +1681,16 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   const matchResult=queue.shift();
   assert.equal(matchResult.filter,address);
   assert.deepEqual(matchResult.rows,[found.rows[1]]);
+  const walk={...resourceLink,type:'occurrence',filter:address,at:0};
+  await listeners.receive({...walk,filter:[]});
+  await listeners.receive({...walk,filter:'x'.repeat(121)});
+  await listeners.receive({...walk,at:1});
+  await listeners.receive(walk);
+  for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(queue.length,1);
+  const filteredLink=queue.shift().item;
+  assert.equal(filteredLink.point.at,1,'webview filter positions do not replace absolute source positions');
+  assert.deepEqual(filteredLink.narrow,{filter:address,at:0,total:1});
   await listeners.receive({...resourceLink,type:'occurrence',at:1});
   for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
   const secondLink=queue.shift().item;
@@ -2029,6 +2064,28 @@ function exercise(markdown) {
     check(nav().lastChild.disabled && nav().children[1].textContent==='2 / 2' &&
       marked().previousSibling.textContent.includes('then'),'next occurrence highlighted');
     check(document.activeElement===nav().children[1],'boundary focus on locate');
+    pickMatches();
+    lineSearch.value='L7:29';
+    lineSearch.dispatchEvent(new Event('input'));
+    key(lineSearch,'ArrowDown');
+    const oneMatch={...matchPage,anchor:1,retained:0,rows:[matchPage.rows[1]],total:1,filter:'L7:29'};
+    send(oneMatch);
+    picker.querySelector('.apply-subset').click();
+    check(!picker.open && messages.at(-1).filter==='L7:29' && messages.at(-1).at===0,'stay in section filter');
+    send({...moved,item:repeated});
+    check(nav().children[1].textContent==='2 / 2','unfiltered reply cannot overwrite a pending filtered move');
+    send({...moved,item:{...moved.item,narrow:{filter:'L7:29',at:0,total:1}}});
+    check(nav().children[1].textContent==='1 / 1' && nav().firstChild.disabled && nav().lastChild.disabled,
+      'filtered arrows are bounded by the matching lines');
+    document.querySelector('.preview-tools > button').click();
+    check(messages.at(-1).type==='open' && messages.at(-1).at===1,'open the original column in a filtered walk');
+    pickMatches();
+    check(lineSearch.value==='L7:29' && picker.querySelector('[aria-current]'),'reopen the active filter');
+    picker.dispatchEvent(new Event('cancel',{cancelable:true}));
+    document.querySelector('.clear-section').click();
+    check(messages.at(-1).at===1 && !messages.at(-1).filter,'clearing keeps the absolute source position');
+    send(moved);
+    check(!document.querySelector('.clear-section') && nav().children[1].textContent==='2 / 2','restore section count');
     document.querySelector('.preview-tools > button').click();
     check(messages.at(-1).type==='open' && messages.at(-1).at===1,'reveal selected source column');
     key(nav().children[1],'Home');
