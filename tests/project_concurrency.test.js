@@ -471,6 +471,9 @@ test('object origins distinguish IRQs, shared handlers and unproven entries acro
       click(q('.concurrency-origins'));
       const card=q('.concurrency-site'),irq=model.interrupts.bindings[0];
       const unknown=innerWidth<700?'入口待确认':'Unresolved entry';
+      const badge=origin('worker_b').querySelector('[data-kind=give]');
+      const sites=innerWidth<700?'2 处静态访问':'2 static access sites';
+      check(badge.title===sites && badge.getAttribute('aria-label').includes(sites),'explain static sites even without column headers');
       check(all('.concurrency-origin').length===5 && !origin('ambiguous') && !source(unknown),'unresolved registration gets no source link');
       check(origin('worker_a').textContent.includes('post') && origin('worker_b').querySelector('[data-kind=give]').textContent.endsWith(' 2'),
         'count sites, not paths or other objects the handler can access');

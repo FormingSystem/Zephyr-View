@@ -188,7 +188,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.body=el('section','concurrency-origin-panel',el('small','concurrency-note',
         t('按静态调用关系统计，同一访问可属于多个入口。','Static calls only. The same access can belong to multiple entries.')),
         el('small','concurrency-origin-head',el('span','',t('入口 → 处理函数','Entry → Handler')),
-          el('span','',t('访问函数','Accessing function')),el('span','',t('访问次数','Access counts')),el('span','',t('入口位置','Entry location'))),this.list);
+          el('span','',t('访问函数','Accessing function')),el('span','',t('访问点数','Access sites')),el('span','',t('入口位置','Entry location'))),this.list);
       this.clear.hidden=true;this.show(false);
     }
 
@@ -239,6 +239,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         const kinds=el('span','concurrency-origin-kinds');
         for (const [kind,count] of counts) {
           const badge=el('span','concurrency-action',t(...accessLabels[kind])+' '+count);
+          const sites=t(count+' 处静态访问',count===1?'1 static access site':count+' static access sites');
+          badge.title=sites;
+          badge.setAttribute('aria-label',t(...accessLabels[kind])+' · '+sites);
           badge.dataset.kind=kind;kinds.append(badge);
         }
         const summary=names.slice(0,3).join(', ')+(names.length>3?' +'+(names.length-3):'');
