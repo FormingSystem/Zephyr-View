@@ -166,6 +166,9 @@ details[open] .where {display:none;}
   display:flex;align-items:center;flex-wrap:wrap;gap:.3em;padding:.15em .25em .5em;
   border-bottom:1px solid var(--rule);max-height:24vh;overflow:auto;flex:none;
 }
+.companion-choice {display:flex;min-width:0;max-width:100%;}
+.companion-choice button:first-child {min-width:0;border-radius:4px 0 0 4px;}
+.companion-choice button:last-child {flex-shrink:0;border-radius:0 4px 4px 0;border-inline-start:none;}
 .example-companions button {
   display:flex;align-items:baseline;gap:.5em;max-width:100%;padding:.12em .45em;
   border-color:var(--rule);background:var(--vscode-badge-background,rgba(128,128,128,.1));

@@ -894,29 +894,62 @@ class ManualIndex {
       result.anchor=anchor;
       result.retained=retainedRank(indices,anchor);
     }
-    if (request.kind==='example' && !request.subset && !filter && total>1 && typeof ids[0]==='string') {
-      const {suggestions,byName}=this.exampleCompanions(ids);
-      result.companions=anchor===undefined ? suggestions : suggestions.map(item=>({
-        ...item,retained:retainedRank(byName.get(item.name).indices,anchor)
-      }));
-    }
+    if (request.kind==='example' && !request.subset && ids.length>1 &&
+        typeof ids[0]==='string' && !/(^|\s)#\d+(\s|$)/.test(filter))
+      result.companions=this.suggestExamples(ids,filter,indices,anchor);
     return result;
   }
 
+  suggestExamples(ids,filter,indices,anchor) {
+    const {byName,byBlock,suggestions,recent}=this.exampleCompanions(ids);
+    if (!filter) return anchor===undefined ? suggestions : suggestions.map(item=>({
+      ...item,retained:retainedRank(byName.get(item.name).indices,anchor)
+    }));
+    return reuseReading(recent,JSON.stringify([filter,anchor]),()=>{
+      // Complete only the trailing @prefix. Earlier names remain exact.
+      const last=/(?:^|\s)@(\w*)$/.exec(filter);
+      const complete=last && !byName.has(last[1]);
+      const base=complete ? filter.slice(0,last.index).trim() : filter;
+      const selected=complete ? (base ? this.resultIndices(ids,base).indices : undefined) : indices;
+      const size=selected?.length ?? ids.length;
+      const counts=new Map();
+      for (let i=0;i<size;i++) {
+        const index=selected ? selected[i] : i;
+        for (const name of byBlock[index]) {
+          if (complete && !name.startsWith(last[1])) continue;
+          if (!counts.has(name)) counts.set(name,{name,count:0});
+          const entry=counts.get(name);
+          if (index===anchor) entry.retained=entry.count;
+          entry.count++;
+        }
+      }
+      const prefix=base ? base+' @' : '@';
+      const used=new Set(base.split(/\s+/));
+      return [...counts.values()].filter(({name,count})=>prefix.length+name.length<=120 &&
+          (count<size || (complete && !used.has('@'+name))))
+        .sort((a,b)=>b.count-a.count).slice(0,5)
+        .map(entry=>({...entry,filter:prefix+entry.name}));
+    });
+  }
+
   // Build this only when the reader asks to narrow a set of examples.
-  // Keep one ranked set, with block positions only. Duplicate mentions
-  // inside one block share one position, even across multiple lines.
+  // Keep one ranked set. Index both directions so that narrowing the
+  // suggestions only visits distinct names in the surviving blocks.
   exampleCompanions(ids) {
     if (this.exampleFilter?.ids===ids) return this.exampleFilter;
-    const byName=new Map();
+    const byName=new Map(),byBlock=[];
     for (const [i,id] of ids.entries()) {
+      const names=[];
+      byBlock.push(names);
       const {body}=this.rowFor(id);
       // Leave one character for the @ in the 120-character result filter.
       for (const [name] of body.matchAll(/\b[A-Za-z_]\w{1,118}\b/g)) {
         if (!this.symbols.has(name) && !/^CONFIG_\w+$/.test(name)) continue;
         let entry=byName.get(name);
-        if (!entry) byName.set(name,entry={indices:[]});
-        if (entry.indices.at(-1)!==i) entry.indices.push(i);
+        if (!entry) byName.set(name,entry={name,indices:[]});
+        if (entry.indices.at(-1)===i) continue;
+        entry.indices.push(i);
+        names.push(entry.name);
       }
     }
     const suggestions=[];
@@ -925,7 +958,7 @@ class ManualIndex {
       suggestions.push({name,count:indices.length});
     }
     suggestions.sort((a,b)=>b.count-a.count);
-    this.exampleFilter={ids,byName,suggestions:suggestions.slice(0,5)};
+    this.exampleFilter={ids,byName,byBlock,suggestions:suggestions.slice(0,5),recent:new Map()};
     return this.exampleFilter;
   }
 
@@ -934,23 +967,30 @@ class ManualIndex {
     // Numeric jumps are absolute, so '#10' cannot narrow the result of '#1'.
     if (this.resultFilter?.ids!==ids) this.resultFilter={ids,recent:new Map()};
     const {recent}=this.resultFilter;
-    // Preserve C spelling for @API filters. Ordinary title/path queries
-    // remain case insensitive and never match text in a code block.
-    if (/^@[A-Za-z_]\w{1,118}$/.test(filter) && typeof ids[0]==='string') {
-      const entry=this.exampleCompanions(ids).byName.get(filter.slice(1));
-      if (!entry) return {indices:new Uint32Array()};
-      if (Array.isArray(entry.indices)) entry.indices=Uint32Array.from(entry.indices);
-      return entry;
-    }
-    const key=normalize(filter);
+    // Keep @symbols case sensitive. A prefix of a symbol does not yield
+    // a superset of its exact matches, so never refine from such a prefix.
+    const examples=filter.includes('@') && typeof ids[0]==='string';
+    const key=examples ? filter.trim().replace(/\s+/g,' ') : normalize(filter);
     return reuseReading(recent,key,()=>{
-      const terms=key.split(' ');
-      const order=terms.find(term=>/^#\d+$/.test(term));
-      const words=terms.filter(term=>term!==order);
+      const words=[],groups=[];
+      let order;
+      for (const term of key.split(' ')) {
+        if (examples && term.startsWith('@')) {
+          const entry=this.exampleCompanions(ids).byName.get(term.slice(1));
+          if (!entry) return {indices:new Uint32Array()};
+          if (Array.isArray(entry.indices)) entry.indices=Uint32Array.from(entry.indices);
+          groups.push(entry.indices);
+        } else if (!order && /^#\d+$/.test(term)) order=term;
+        else words.push(term.toLowerCase());
+      }
+      // Walk the smallest posting list and binary-search the others.
       let candidates;
       if (!order) {
-        for (const [prefix,entry] of recent) {
-          if (!prefix.includes('#') && key.startsWith(prefix) &&
+        groups.sort((a,b)=>a.length-b.length);
+        candidates=groups.shift();
+        if (candidates && !groups.length && !words.length) return {indices:candidates};
+        if (!candidates) for (const [prefix,entry] of recent) {
+          if (!prefix.includes('#') && !prefix.includes('@') && key.startsWith(prefix) &&
               (!candidates || entry.indices.length<candidates.length)) candidates=entry.indices;
         }
       }
@@ -959,6 +999,8 @@ class ManualIndex {
       const end=order ? Math.min(ids.length,start+1) : candidates?.length ?? ids.length;
       for (let i=start;i>=0 && i<end;i++) {
         const index=candidates ? candidates[i] : i;
+        if (groups.some(group=>retainedRank(group,index)===undefined)) continue;
+        if (!words.length) {indices.push(index);continue;}
         const hit=ids[index];
         // Examples use "section:block" and type hits carry their declaration ID.
         const row=this.rows[typeof hit==='string' ? parseInt(hit,10) : hit.id ?? hit];

@@ -908,13 +908,24 @@
   }
   function showCompanions(suggestions) {
     companions.replaceChildren();
+    companions.scrollTop=0;
     if (!suggestions?.length || subset || listScope.item || kind!=='example') return;
     companions.append(el('small','',t('同一示例中还包含','Also in these examples')));
-    for (const {name,count,retained} of suggestions) {
-      const pick=button('',()=>changeSubset('@'+name,retained));
+    for (const {name,count,retained,filter='@'+name} of suggestions) {
+      const pair=el('div','companion-choice');
+      const pick=button('',()=>changeSubset(filter,retained));
       pick.title=t('只看同时包含该名称的示例','Show only examples containing this name')+' · '+name;
       pick.append(el('code','',name),el('span','',String(count)));
-      companions.append(pick);
+      const add=button('+',()=>{
+        matchFilter.value=filter;
+        matchFilter.focus({preventScroll:true});
+        companions.replaceChildren();
+        requestMatches(0,true);
+      });
+      add.title=t('加入筛选，继续组合条件','Add to filter and keep refining')+' · '+name;
+      add.setAttribute('aria-label',add.title);
+      pair.append(pick,add);
+      companions.append(pair);
     }
   }
   function occurrenceChoice(item,row) {
@@ -942,7 +953,9 @@
     matchRows.replaceChildren();
     matchCount.textContent=filter ? total+' / '+listScope.total : String(total);
     if (!total) {
-      matchRows.append(el('small','empty',item ? t('没有匹配的行','No matching lines') : t('没有匹配的结果','No matching results')));
+      const empty=item ? t('没有匹配的行','No matching lines') : t('没有匹配的结果','No matching results');
+      matchRows.append(el('small','empty',companions.childElementCount
+        ? t('请选择上方名称或输入完整名称。','Choose a name above or type its full spelling.') : empty));
       return true;
     }
     if (!item && !subset && filter && total<listScope.total && !/(^|\s)#\d+(\s|$)/.test(filter)) {

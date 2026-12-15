@@ -391,6 +391,48 @@ test('example picker counts distinct co-occurring blocks, reuses their ranks and
   assert.equal(index.search(filtered).counts.example,0);
 });
 
+test('combine exact API names with file and title, keeping block ranks without rescanning example text',()=>{
+  const index=new ManualIndex();
+  index.add('api','bus.h','/** Lock */ void take_bus(void);\n/** Unlock */ void release_bus(void);');
+  for (const path of ['input.md','output.md']) {
+    index.add('doc',path,'# Example\n'+Array.from({length:96},(_,i)=>
+      '~~~c\ntake_bus(); '+(i%2 ? 'release_bus(); release_bus();' : '')+
+      (i%3 ? '' : ' CONFIG_WAIT')+'\n~~~\n').join(''));
+  }
+  const request={kind:'example',query:'take_bus'};
+  const page=(query,anchor)=>index.resultPage(request,0,query,anchor);
+  const pair='@release_bus @CONFIG_WAIT';
+  const first=page('@release_bus',99);
+  const wait=first.companions.find(item=>item.name==='CONFIG_WAIT');
+  assert.deepEqual(wait,{name:'CONFIG_WAIT',count:32,filter:pair,retained:16});
+  assert.equal(first.companions,page('@release_bus',99).companions);
+  assert.equal(page('@release_bus',98).companions[0].retained,undefined);
+  const {byBlock}=index.exampleFilter;
+  assert.equal(byBlock[99].filter(name=>name==='release_bus').length,1);
+  let reads=0;
+  const get=index.rowFor.bind(index);
+  index.rowFor=id=>{reads++;return get(id);};
+  const complete=page('INPUT @release_bus @CON',3);
+  assert.equal(complete.total,0);
+  assert.deepEqual(complete.companions,[{name:'CONFIG_WAIT',count:16,
+    filter:'INPUT @release_bus @CONFIG_WAIT',retained:0}]);
+  assert.equal(reads,0);
+  const both=page(pair,99);
+  assert.equal(reads,12,'only materialize picker rows');
+  assert.equal(both.total,32);
+  assert.equal(both.retained,16);
+  assert.equal(page('@CONFIG_WAIT @release_bus eXaMpLe input').total,16);
+  assert.equal(page('@CONFIG_WAIT @release_bus #100').rows[0].at,99);
+  assert.equal(page('@release_bus @CONFIG_WAIT #99').total,0);
+  assert.equal(page('@RELEASE_BUS @CONFIG_WAIT').total,0);
+  assert.equal(page('@CONFIG_WAIT @release_bus @release_bus').total,32);
+  assert.equal(page('@release_bus @config_wait').companions.length,0);
+  assert.equal(page('output @release_bus @').companions.some(row=>row.name==='release_bus'),false);
+  assert.ok(index.exampleFilter.recent.size<=8);
+  assert.deepEqual(index.search({...request,subset:pair,page:1}).originalRanks,Array.from({length:12},(_,i)=>123+i*6));
+  assert.equal(index.exampleFilter.byBlock,byBlock);
+});
+
 test('example pages reuse unchanged chapter ranges after row shifts and replace edited code',async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'zv-block-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
@@ -2086,6 +2128,20 @@ function exercise(markdown) {
       companions:[{name:'mutex_init',count:2,retained:1},{name:'CONFIG_'+'X'.repeat(110),count:1}]});
     const companions=picker.querySelector('.example-companions');
     check(companions.scrollWidth<=companions.clientWidth+1 && picker.scrollWidth<=picker.clientWidth+1,'long API name fits');
+    companions.querySelector('.companion-choice button:last-child').click();
+    check(picker.open && document.activeElement===lineSearch && lineSearch.value==='@mutex_init' &&
+      messages.at(-1).filter==='@mutex_init','append an API and keep filtering in place');
+    const combined='@mutex_init @CONFIG_TEST';
+    send({...messages.at(-1),start:0,total:2,rows:[{...shownExample,at:0},{...another,at:1}],
+      companions:[{name:'CONFIG_TEST',count:1,filter:combined,retained:0}]});
+    companions.querySelector('.companion-choice button:last-child').click();
+    check(messages.at(-1).filter===combined && lineSearch.value===combined,'compose a second token without losing the first');
+    send({...messages.at(-1),filter:'@mutex_init',start:0,total:2,rows:[]});
+    check(!companions.children.length && picker.open,'ignore stale combinations');
+    picker.dispatchEvent(new Event('cancel',{cancelable:true}));
+    resultToggle.click();
+    send({...messages.at(-1),start:0,total:3,rows:[{...shownExample,at:0},{...another,at:1},{...third,at:2}],
+      companions:[{name:'mutex_init',count:2,retained:1}]});
     companions.querySelector('button').click();
     check(!picker.open && messages.at(-1).subset==='@mutex_init' && messages.at(-1).kind==='example','filter by API');
     send({...examplePage,subset:'@mutex_init',items:[shownExample,another],counts:{example:2},originalCount:3,
