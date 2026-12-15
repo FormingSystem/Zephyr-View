@@ -196,6 +196,10 @@ function createManual(api,context,target) {
       if (worker !== active) return;
       if (data.rebuild) return refresh(true).catch(fail);
       if (data.error) return fail(new Error(data.error));
+      if (data.type==='matchPage') {
+        if (data.sequence===request.sequence && items.has(data.id)) post({...data,session});
+        return;
+      }
       if (data.type==='occurrence') {
         const {item,sequence}=data;
         if (sequence!==request.sequence || !items.has(item.id)) return;
@@ -295,13 +299,15 @@ function createManual(api,context,target) {
       worker?.postMessage(request);
       return;
     }
-    if (message.type==='occurrence') {
+    if (message.type==='occurrence' || message.type==='matchPage') {
       const {sequence,at,id}=message;
       const item=items.get(id);
       const canExpand=item?.expandable || (request.kind==='example' && typeof id==='string');
       if (!item || message.session!==session || sequence!==request.sequence || !Number.isSafeInteger(at) ||
           at<0 || at>=(item.point?.total ?? (canExpand ? 1 : 0))) return;
-      worker?.postMessage({type:'occurrence',id,at,sequence,inSection:Boolean(canExpand && message.inSection===true)});
+      if (message.type==='matchPage') {
+        if (item.point?.total>1) worker?.postMessage({type:'matchPage',id,at,sequence});
+      } else worker?.postMessage({type:'occurrence',id,at,sequence,inSection:Boolean(canExpand && message.inSection===true)});
       return;
     }
     if (message.type==='compareSettings') {

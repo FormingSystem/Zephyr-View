@@ -156,6 +156,8 @@
   }
 
   function clearPage() {
+    closeMatchList();
+    lastMatches=undefined;
     walk.hidden=true;
     displaySetting();
     comparison=selected=restore=pendingPoint=undefined;
@@ -453,6 +455,7 @@
     restore=previous;
   }
   window.addEventListener('keydown',event=>{
+    if (matchDialog.open) return;
     if (event.isComposing || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.metaKey) return;
     if (event.key==='Escape' && within && !event.altKey) {
       event.preventDefault();
@@ -730,6 +733,106 @@
     }
   }
 
+  const matchDialog=el('dialog','match-dialog');
+  const matchHeading=el('strong','');
+  const matchHeader=el('div','match-header');
+  const matchRows=el('div','match-rows');
+  const matchPages=el('div','match-pages');
+  const dismiss=button('×',closeMatchList);
+  dismiss.title=t('关闭 (Esc)','Close (Esc)');
+  dismiss.setAttribute('aria-label',dismiss.title);
+  matchHeading.id='match-heading';
+  matchHeader.append(matchHeading,dismiss);
+  matchDialog.setAttribute('aria-labelledby',matchHeading.id);
+  matchDialog.append(matchHeader,matchRows,matchPages);
+  main.append(matchDialog);
+  let pendingList,lastMatches;
+  matchDialog.addEventListener('cancel',event=>{
+    event.preventDefault();
+    closeMatchList();
+  });
+  matchDialog.addEventListener('click',event=>{
+    if (event.target!==matchDialog) return;
+    const area=matchDialog.getBoundingClientRect();
+    if (event.clientX<area.left || event.clientX>area.right || event.clientY<area.top || event.clientY>area.bottom)
+      closeMatchList();
+  });
+  matchRows.addEventListener('keydown',event=>{
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const row=event.target.closest('button');
+    if (!row) return;
+    if (event.key==='ArrowDown') row.nextElementSibling?.focus();
+    else if (event.key==='ArrowUp') row.previousElementSibling?.focus();
+    else if (event.key==='Home') matchRows.firstElementChild.focus();
+    else if (event.key==='End') matchRows.lastElementChild.focus();
+    else return;
+    event.preventDefault();
+  });
+  function closeMatchList() {
+    pendingList=undefined;
+    if (!matchDialog.open) return;
+    matchDialog.close();
+    matchRows.replaceChildren();
+    matchPages.replaceChildren();
+  }
+  function requestMatches(item,at) {
+    if (item!==selectedItem() || current.loading || pendingPoint) return;
+    pendingList={item,at};
+    matchHeading.textContent=item.title+' · '+item.point.total;
+    matchHeading.title=item.file;
+    matchRows.replaceChildren(el('small','',t('正在读取匹配行…','Reading matches…')));
+    matchPages.replaceChildren();
+    if (!matchDialog.open) matchDialog.showModal();
+    if (lastMatches && displayMatches(lastMatches)) return;
+    host.postMessage({type:'matchPage',session,sequence:current.sequence,id:item.id,at});
+  }
+  function displayMatches(data) {
+    if (!pendingList || !matchDialog.open || data.session!==session || data.sequence!==current?.sequence) return;
+    const {item,at}=pendingList;
+    const {start,rows}=data,end=start+rows.length,total=item.point.total;
+    if (item!==selectedItem() || data.id!==item.id || at<start || at>=end) return;
+    lastMatches=data;
+    pendingList=undefined;
+    matchRows.replaceChildren();
+    rows.forEach(({line,column,before,match,after},i)=>{
+      const index=start+i;
+      const choice=button('',()=>{
+        closeMatchList();
+        if (index===item.point.at) revealPoint();
+        else requestPoint(item,index);
+      });
+      const snippet=el('code','');
+      snippet.append(before,el('mark','',match),after);
+      choice.append(el('span','','L'+line+':'+(column+1)),snippet);
+      if (index===item.point.at) choice.setAttribute('aria-current','true');
+      matchRows.append(choice);
+    });
+    if (start || end<total) {
+      const prev=button(t('上一页','Previous'),()=>requestMatches(item,start-1));
+      const next=button(t('下一页','Next'),()=>requestMatches(item,end));
+      prev.disabled=!start;
+      next.disabled=end===total;
+      matchPages.append(prev,el('small','',(start+1)+'–'+end+' / '+total),next);
+    }
+    matchRows.children[at-start].focus();
+    return true;
+  }
+
+  function matchListToggle(item) {
+    const toggle=button('',()=>requestMatches(item,item.point.at));
+    const icon=document.createElementNS(clock.namespaceURI,'svg');
+    icon.setAttribute('viewBox','0 0 20 20');
+    icon.setAttribute('aria-hidden','true');
+    const lines=document.createElementNS(icon.namespaceURI,'path');
+    lines.setAttribute('d','M1 5h3m3 0h12M1 10h3m3 0h12M1 15h3m3 0h12');
+    icon.append(lines);
+    toggle.append(icon);
+    toggle.className='match-list-toggle';
+    toggle.title=t('本节匹配','Matches in this section')+' · '+item.point.total;
+    toggle.setAttribute('aria-label',toggle.title);
+    toggle.setAttribute('aria-haspopup','dialog');
+    return toggle;
+  }
   function matchTools(item) {
     const group=el('div','match-walk');
     const {at,total}=item.point;
@@ -771,6 +874,8 @@
     if (selected!==identity(item)) return;
     const position=pendingPoint?.position;
     pendingPoint=undefined;
+    closeMatchList();
+    const listFocused=document.activeElement.matches('.match-list-toggle');
     const toggleFocused=document.activeElement.matches('.example-context');
     const active=document.activeElement.closest('.match-walk');
     const focus=active && [...active.children].indexOf(document.activeElement);
@@ -782,6 +887,7 @@
     document.querySelector('.preview').replaceWith(box);
     row.querySelector('.where').textContent=(within ? '' : item.file+' · ')+'L'+item.line;
     if (toggleFocused) box.querySelector('.example-context')?.focus({preventScroll:true});
+    if (listFocused) box.querySelector('.match-list-toggle')?.focus({preventScroll:true});
     if (active) {
       const buttons=box.querySelector('.match-walk').children;
       (buttons[focus].disabled ? buttons[1] : buttons[focus]).focus({preventScroll:true});
@@ -974,7 +1080,7 @@
         : t('在本节全文和预览片段之间切换，保留匹配位置','Toggle between the full section and excerpt at the current match');
       tools.append(toggle);
     }
-    if (item.point?.total>1 && !current.loading) tools.append(matchTools(item));
+    if (item.point?.total>1 && !current.loading) tools.append(matchTools(item),matchListToggle(item));
     const point=item.linkRef || item.typeRef || item.point;
     const address=item.file+' · L'+item.line+(point ? ':'+(point.column+1) : '');
     const source=el('div','source');
@@ -1048,6 +1154,7 @@
   }
 
   function selectResult(row,scroll=false) {
+    closeMatchList();
     pendingPoint=undefined;
     updateWalk(row);
     if (scroll) {automatic=false;editing=false;}
@@ -1231,6 +1338,8 @@
       location.title=location.textContent;
       status.textContent=t('正在读取手册…','Reading manuals…');
     } else if (data.type==='updating' && data.session===session) {
+      closeMatchList();
+      lastMatches=undefined;
       walk.hidden=true;
       if (current) restore=bookmark();
       if (comparison) {
@@ -1241,11 +1350,13 @@
       openFirst=false;
       progress.hidden=false;
       status.textContent=t('正在更新文档…','Updating document…');
-    } else if (data.type==='occurrence') displayPoint(data);
+    } else if (data.type==='matchPage') displayMatches(data);
+    else if (data.type==='occurrence') displayPoint(data);
     else if (data.type==='exampleCopied') copied(data);
     else if (data.type==='sectionSettings') displayComparison(data);
     else if (data.type==='results') display(data);
     else if (data.type==='error') {
+      closeMatchList();
       openFirst=false;
       current=undefined;
       clearPage();

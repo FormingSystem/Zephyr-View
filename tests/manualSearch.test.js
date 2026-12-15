@@ -120,7 +120,13 @@ test('chapter occurrences span clipped excerpts and use exact UTF-16 source colu
   const first=page.items.find(item=>item.kind==='doc');
   assert.equal(page.items.find(item=>item.kind==='api').point,undefined);
   assert.deepEqual([first.point.total,first.line,first.point.column],[3,4,3]);
+  const matches=index.matchPage(first,1);
+  assert.deepEqual(matches.rows.map(r=>[r.line,r.column,r.match]),[
+    [4,3,'CONFIG_SERIAL'],[4,21,'CONFIG_SERIAL'],[6,19,'CONFIG_SERIAL']
+  ]);
+  const table=index.active;
   assert.equal(index.occurrence(first,1).point.column,21);
+  assert.equal(index.active,table,'use the picker line table when jumping');
   const last=index.occurrence(first,2);
   assert.equal(last.line,6);
   assert.equal(last.point.firstLine,4);
@@ -748,6 +754,26 @@ test('only the current manual section keeps line offsets, including blank lines 
   assert.equal(index.active,undefined);
 });
 
+test('match pages bound context per row and map code examples to original file coordinates',()=>{
+  const index=new ManualIndex();
+  index.add('guide','examples.md',['# Board','~~~c',...Array.from({length:27},(_,i)=>' '.repeat(i)+'k_LED();'),
+    'x'.repeat(900)+' k_led(); '+'y'.repeat(800),'~~~'].join('\n'));
+  const item=index.search({query:'k_led',kind:'example'}).items[0];
+  assert.equal(item.point.total,28);
+  assert.equal(index.matchPage(item,0).rows.length,12);
+  assert.equal(index.matchPage(item,23).start,12);
+  const last=index.matchPage(item,27);
+  assert.equal(last.start,24);
+  assert.equal(last.rows.length,4);
+  assert.ok(last.rows[3].before.length<=37 && last.rows[3].after.length<=57);
+  assert.deepEqual(last.rows.map(r=>r.match),['k_LED','k_LED','k_LED','k_led']);
+  last.rows.forEach(({line,column},i)=>{
+    const context=index.occurrence(item,i+24,true);
+    assert.deepEqual([line,column],[context.line,context.point.column]);
+  });
+  for (const at of [-1,28,1.5,'0']) assert.equal(index.matchPage(item,at),undefined);
+});
+
 test('a saved chapter reuses untouched rows, including when sections move and IDs shift',async t=>{
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'zv-manual-save-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
@@ -1146,6 +1172,19 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await listeners.receive({...resourceLink,type:'manualImage'});
   assert.deepEqual(resources,['https://example.org/one']);
   assert.match(warnings.pop(),/cannot open/i);
+  const requestMatches={...resourceLink,type:'matchPage'};
+  await listeners.receive({...requestMatches,sequence:links.sequence-1});
+  await listeners.receive({...requestMatches,session:links.session-1});
+  await listeners.receive({...requestMatches,at:99});
+  await listeners.receive({...requestMatches,at:1});
+  for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(queue.length,1);
+  const found=queue.shift();
+  assert.equal(found.type,'matchPage');
+  assert.equal(found.id,entry.id);
+  assert.equal(found.session,links.session);
+  assert.equal(found.rows[1].match.toLowerCase(),'zvdoclink');
+  assert.equal(found.item,undefined,'picker never ships rendered sections or links');
   await listeners.receive({...resourceLink,type:'occurrence',at:1});
   for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
   const secondLink=queue.shift().item;
@@ -1470,6 +1509,32 @@ function exercise(markdown) {
     const marked=()=>document.querySelector('.current-hit');
     check(nav().firstChild.disabled && marked().textContent==='k_mutex_lock','active match in RST role');
     check(marked().parentElement.textContent==='k_mutex_lock then k_mutex_lock','clean RST');
+    const picker=document.querySelector('.match-dialog');
+    const pickMatches=()=>document.querySelector('.match-list-toggle').click();
+    pickMatches();
+    check(picker.open && messages.at(-1).type==='matchPage','request match list on demand');
+    const matchPage={...messages.at(-1),start:0,rows:[
+      {line:7,column:9,before:'<img>',match:'k_mutex_lock',after:' then'},
+      {line:7,column:28,before:'then ',match:'k_mutex_lock',after:''}
+    ]};
+    send({...matchPage,sequence:24});
+    check(!picker.querySelector('mark'),'ignore outdated matches');
+    send(matchPage);
+    check(!picker.querySelector('img') && picker.querySelectorAll('mark').length===2,'render matches as text');
+    check(document.activeElement.textContent.includes('L7:10'),'first match focused');
+    key(document.activeElement,'ArrowDown');
+    check(document.activeElement.textContent.includes('L7:29'),'distinguish columns');
+    picker.dispatchEvent(new Event('cancel',{cancelable:true}));
+    const countBeforePicker=messages.length;
+    pickMatches();
+    check(messages.length===countBeforePicker,'reopening the same list avoids a worker request');
+    picker.querySelector('.match-rows button:last-child').click();
+    check(!picker.open && messages.at(-1).type==='occurrence' && messages.at(-1).at===1,'direct jump to chosen match');
+    send({type:'occurrence',sequence:25,session:4,item:{...repeated,point:{...repeated.point,at:1,column:28,offset:28}}});
+    pickMatches();
+    check(picker.querySelector('[aria-current=true]').textContent.includes('L7:29'),'current mark follows jump');
+    picker.querySelector('.match-rows button').click();
+    send({type:'occurrence',sequence:25,session:4,item:repeated});
     nav().lastChild.focus();
     nav().lastChild.click();
     check(messages.at(-1).type==='occurrence' && messages.at(-1).at===1,'request next excerpt');

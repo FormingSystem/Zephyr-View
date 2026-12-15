@@ -771,19 +771,46 @@ class ManualIndex {
     return result;
   }
 
-  // Keep just the active section's offsets in the worker.
+  // The picker and direct jumps share one line table. Neither needs to
+  // render each intervening excerpt or send an entire chapter to the UI.
+  positions(item,row) {
+    if (this.active?.item===item) return this.active;
+    const offsets=new Uint32Array(item.point.total);
+    const re=matchPattern(item.match,item.point.exact);
+    let i=0, match;
+    while ((match=re.exec(row.body))) offsets[i++]=match.index;
+    if (i!==offsets.length) return;
+    this.active={item,offsets,starts:lineStarts(row.body)};
+    return this.active;
+  }
+
+  matchPage(item,at) {
+    if (!item?.point || !Number.isSafeInteger(at) || at<0 || at>=item.point.total) return;
+    const row=this.rowFor(item.id);
+    const positions=row && this.positions(item,row);
+    if (!positions) return;
+    const {starts,offsets}=positions;
+    const size=12,start=at-at%size,rows=[];
+    for (let i=start;i<Math.min(start+size,offsets.length);i++) {
+      const offset=offsets[i],end=offset+item.match.length;
+      const {line,column}=sourcePoint(starts,offset);
+      const first=starts[line],last=(starts[line+1] ?? row.body.length+1)-1;
+      const prefix=row.body.slice(Math.max(first,offset-28),offset);
+      rows.push({
+        line:row.line+line,column,
+        before:(column>28 && !/^\s/.test(prefix)?'…':'')+prefix.trimStart(),
+        match:row.body.slice(offset,end),
+        after:row.body.slice(end,Math.min(last,end+56)).trimEnd()+(last>end+56?'…':'')
+      });
+    }
+    return {start,rows};
+  }
+
   occurrence(item,at,inSection=false) {
     if (!item || !Number.isInteger(at) || at<0 || at>=(item.point?.total ?? 1)) return;
     const row=this.rowFor(item.id);
     if (!row || (!item.point && !row.block && !item.expandable)) return;
-    if (item.point && this.active?.item!==item) {
-      const offsets=new Uint32Array(item.point.total);
-      const re=matchPattern(item.match,item.point.exact);
-      let i=0, match;
-      while ((match=re.exec(row.body))) offsets[i++]=match.index;
-      if (i!==offsets.length) return;
-      this.active={item,offsets,starts:lineStarts(row.body)};
-    }
+    if (item.point && !this.positions(item,row)) return;
     const point=item.point && {...item.point,at};
     const offset=point ? this.active.offsets[at] : 0;
     const position=point && sourcePoint(this.active.starts,offset);
@@ -944,9 +971,14 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
   }
   const failed = error => parentPort.postMessage({error:error.message});
   parentPort.on('message', ({changed,...next}) => {
-    if (next.type==='occurrence') {
+    if (next.type==='occurrence' || next.type==='matchPage') {
       if (scanning || updating || dirty.size || next.sequence!==request.sequence) return;
       const original=index.search(request).items.find(item=>item.id===next.id);
+      if (next.type==='matchPage') {
+        const page=index.matchPage(original,next.at);
+        if (page) parentPort.postMessage({type:'matchPage',sequence:request.sequence,id:next.id,...page});
+        return;
+      }
       const item=index.occurrence(original,next.at,next.inSection===true);
       if (item) parentPort.postMessage({type:'occurrence',sequence:request.sequence,item});
       return;
