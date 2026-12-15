@@ -355,6 +355,46 @@ test('LLVM target labels follow nested ARCH and Kconfig branches without guessin
   assert.equal(await label('arm',new Map()),'LLVM · Clang');
 });
 
+test('LLVM picker respects the actual C compiler target, including reversed ARCH comparisons',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const file=await put(sdk,'cmake/zephyr/llvm/target.cmake',[
+    '#[=[','if(ARCH STREQUAL arc)','set(CMAKE_C_COMPILER_TARGET unused)','endif()',']=]',
+    'if("arm" STREQUAL "${ARCH}")',
+    '  set(triple unused-arm-helper)',
+    '  if(CONFIG_ARMV8_M_MAINLINE)',
+    '    set(CMAKE_C_COMPILER_TARGET "armv8m.main-none-eabi")',
+    '  else()',
+    '    set(CMAKE_C_COMPILER_TARGET arm-none-eabi)',
+    '  endif()',
+    'elseif(arm64 STREQUAL ARCH)',
+    '  set(triple aarch64-none-elf)',
+    '  set(CMAKE_C_COMPILER_TARGET "${triple}")',
+    '  unset(triple)',
+    'elseif(ARCH STREQUAL riscv)',
+    '  set(CMAKE_CXX_COMPILER_TARGET riscv64-none-elf)',
+    '  set(CMAKE_C_COMPILER_TARGET ${vendor_target})',
+    'endif()'
+  ].join('\n'));
+  const label=async(arch,config)=>(await catalog.sdk_catalog(sdk,base,{arch,config})).options
+    .find(row=>row.family==='llvm')?.label;
+  assert.equal(await label('arm'),'LLVM · Clang','unknown config must not promote an unrelated helper');
+  assert.equal(await label('arm',new Map()),'LLVM · Clang · arm-none-eabi');
+  assert.equal(await label('arm',new Map([['CONFIG_ARMV8_M_MAINLINE','y']])),'LLVM · Clang · armv8m.main-none-eabi');
+  assert.equal(await label('arm64'),'LLVM · Clang · aarch64-none-elf');
+  assert.equal(await label('riscv'),'LLVM · Clang');
+  assert.equal(await label('arc'),undefined);
+  for (const assignment of [
+    'set(CMAKE_C_COMPILER_TARGET ${vendor_target})',
+    'set(CMAKE_C_COMPILER_TARGET one)\nset(CMAKE_C_COMPILER_TARGET two)',
+    'set(CMAKE_C_COMPILER_TARGET one)\nunset(CMAKE_C_COMPILER_TARGET)',
+    'unset(triple)\nset(CMAKE_C_COMPILER_TARGET ${triple})'
+  ]) {
+    await fs.writeFile(file,'if(ARCH STREQUAL arm)\nset(triple stale)\n'+assignment+'\nendif()');
+    assert.equal(await label('arm'),'LLVM · Clang',assignment);
+  }
+});
+
 test('conditional SDK triplets remain unknown until their Kconfig conditions are known',()=>{
   const script='if(CONFIG_ISA_ARCV3)\nset(CROSS_COMPILE_TARGET_arc arc64-zephyr-elf)\nelse()\nset(CROSS_COMPILE_TARGET_arc arc-zephyr-elf)\nendif()';
   assert.equal(catalog.sdk_triplet(script,{arch:'arc'}),undefined);

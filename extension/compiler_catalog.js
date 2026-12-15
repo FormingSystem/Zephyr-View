@@ -102,9 +102,20 @@ async function board_facts(s, env) {
 
 // Interpret only the literal tests used by the SDK. Unknown CMake conditions
 // stay unknown, so an unconfigured board cannot silently inherit a fallback.
-function condition(expression, facts) {
-  const target=/^(?:ARCH|"\$\{ARCH\}"|\$\{ARCH\})\s+STREQUAL\s+(?:"([\w-]+)"|([\w-]+))$/i.exec(expression);
-  if (target) return facts.arch===(target[1] || target[2]);
+function testedArchitecture(expression) {
+  const parts=expression.split(/\s+STREQUAL\s+/);
+  if (parts.length!==2) return;
+  const reference=/^(?:ARCH|"\$\{ARCH\}"|\$\{ARCH\})$/;
+  const [left,right]=parts;
+  if (reference.test(left)===reference.test(right)) return;
+  const literal=/^(?:"([\w-]+)"|([\w-]+))$/.exec(reference.test(left) ? right : left);
+  if (literal) return literal[1] || literal[2];
+}
+
+function condition(expression, facts, triple) {
+  const target=testedArchitecture(expression);
+  if (target) return facts.arch===target;
+  if (triple && /^DEFINED\s+triple$/.test(expression)) return true;
   const test=/^(NOT\s+)?(DEFINED\s+)?(CONFIG_\w+)$/.exec(expression);
   if (!test) return;
   const [,negative,defined,flag]=test;
@@ -122,26 +133,42 @@ function nextBranch(taken, matches) {
   return {taken:matches===true ? true : undefined,active:matches===false ? false : undefined};
 }
 
-function literalTarget(script, facts, variable) {
+function targetRules(script) {
+  const uncommented=script.replace(/#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*/g,'');
+  const statements=uncommented.matchAll(/\b(if|elseif|else|endif|set|unset)\s*\(\s*([^()]*)\)/gi);
+  return Array.from(statements,([,keyword,raw])=>({command:keyword.toLowerCase(),value:raw.trim()}));
+}
+
+function targetValue(word,facts,triple) {
+  const token=word.replace(/^"([^"]+)"$/,'$1')
+    .replace('${SOC_TOOLCHAIN_NAME}',facts.config?.get('CONFIG_SOC_TOOLCHAIN_NAME') || '?');
+  if (token==='${triple}') return triple;
+  if (/^[\w.-]+$/.test(token)) return token;
+}
+
+function literalTarget(rules, facts, variable) {
   if (!facts.arch) return;
   const branches=[], candidates=new Set();
-  const statements=script.replace(/#[^\n]*/g,'').matchAll(/\b(if|elseif|else|endif|set)\s*\(\s*([^()]*)\)/gi);
-  for (const [,keyword,raw] of statements) {
-    const command=keyword.toLowerCase(), value=raw.trim();
-    if (command==='if') branches.push(nextBranch(false,condition(value,facts)));
+  let triple;
+  for (const {command,value} of rules) {
+    if (command==='if') branches.push(nextBranch(false,condition(value,facts,triple)));
     else if (command==='endif') {
       if (!branches.pop()) return;
     } else if (command==='elseif' || command==='else') {
       const previous=branches.pop();
       if (!previous) return;
-      branches.push(nextBranch(previous.taken,command==='else' ? true : condition(value,facts)));
-    } else if (command==='set' && !branches.some(branch=>branch.active===false)) {
+      branches.push(nextBranch(previous.taken,command==='else' ? true : condition(value,facts,triple)));
+    } else if (!branches.some(branch=>branch.active===false)) {
       const [name,triplet,...extra]=value.split(/\s+/);
-      if (name!==variable) continue;
-      if (!triplet || extra.length || branches.some(branch=>branch.active===undefined)) return;
-      const resolved=triplet.replace(/^"([^"]+)"$/,'$1')
-        .replace('${SOC_TOOLCHAIN_NAME}',facts.config?.get('CONFIG_SOC_TOOLCHAIN_NAME') || '?');
-      if (!/^[\w.-]+$/.test(resolved)) return;
+      const helper=variable==='CMAKE_C_COMPILER_TARGET' && name==='triple';
+      if (!helper && name!==variable) continue;
+      const known=command==='set' && triplet && !extra.length && branches.every(branch=>branch.active);
+      const resolved=known ? targetValue(triplet,facts,triple) : undefined;
+      if (helper) {
+        triple=resolved;
+        continue;
+      }
+      if (!resolved) return;
       candidates.add(resolved);
     }
   }
@@ -149,7 +176,7 @@ function literalTarget(script, facts, variable) {
 }
 
 function sdk_triplet(script, facts) {
-  return literalTarget(script,facts,'CROSS_COMPILE_TARGET_'+facts.arch);
+  return literalTarget(targetRules(script),facts,'CROSS_COMPILE_TARGET_'+facts.arch);
 }
 
 function compare_versions(left,right) {
@@ -224,10 +251,14 @@ async function sdk_metadata(sdk, base) {
   const script = modern || await declaration(path.join(sdk_cmake,'target.cmake'));
   // Only a literal architecture test is evidence. Do not infer support
   // from unrelated CONFIG_* tests or commented-out targets.
-  const tests=llvm.replace(/#[^\n]*/g,'').matchAll(
-    /\b(?:if|elseif)\s*\(\s*(?:ARCH|"\$\{ARCH\}"|\$\{ARCH\})\s+STREQUAL\s+(?:"([\w-]+)"|([\w-]+))\s*\)/gi);
-  const architectures = new Set([...tests].map(([,quoted,bare])=>quoted || bare));
-  return {families, modern:Boolean(modern), script, split_arm:Boolean(arm64), architectures, llvm};
+  const llvmRules=targetRules(llvm);
+  const architectures=new Set(llvmRules.filter(rule=>['if','elseif'].includes(rule.command))
+    .map(rule=>testedArchitecture(rule.value)).filter(Boolean));
+  // Some SDKs only declare triple. Once the C target is written explicitly,
+  // an unrelated helper is never a fallback for an unresolved assignment.
+  const direct=llvmRules.some(rule=>['set','unset'].includes(rule.command) && /^CMAKE_C_COMPILER_TARGET\b/.test(rule.value));
+  return {families, modern:Boolean(modern), script, split_arm:Boolean(arm64), architectures,
+    llvmRules,llvmVariable:direct?'CMAKE_C_COMPILER_TARGET':'triple'};
 }
 
 function probe_path(file) {
@@ -257,7 +288,7 @@ async function sdk_catalog(sdk, base, facts) {
   if (gnu) options.push({id:'sdk:gnu',family:'gnu',label:'GNU · '+triplet,path:gcc,
     source:'sdk',compatibility:'sdk',variant:families?'zephyr/gnu':'zephyr'});
   if (llvm) {
-    const target=literalTarget(metadata.llvm,facts,'triple');
+    const target=literalTarget(metadata.llvmRules,facts,metadata.llvmVariable);
     const label=target ? 'LLVM · Clang · '+target : 'LLVM · Clang';
     options.push({id:'sdk:llvm',family:'llvm',label,path:clang,
       source:'sdk',compatibility:'sdk',variant:'zephyr/llvm'});
