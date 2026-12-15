@@ -598,6 +598,35 @@ test('target identity guards follow the selected image independently of the SDK 
   }
 });
 
+test('SDK identity lists use immutable local membership and per-build facts for LLVM and GNU',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const program=[
+    'set(common s1 s2)','set(series ${common} s3)','list(APPEND common s4)',
+    'set(boards "example/soc/cpu;dev@2/arm")',
+    'if(ARCH STREQUAL arm)',
+    '  if(CONFIG_SOC_SERIES IN_LIST series AND "${CONFIG_BOARD_TARGET}" IN_LIST boards)',
+    '    set(triple tuned)','  elseif(NOT CONFIG_SOC_SERIES IN_LIST common)',
+    '    set(triple other)','  else()','    set(triple fallback)','  endif()','endif()',
+    'list(APPEND series s4)'
+  ].join('\n');
+  await put(sdk,'cmake/zephyr/llvm/target.cmake',program);
+  const gnu=program.replaceAll('set(triple','set(CROSS_COMPILE_TARGET_arm');
+  for (const [series,board,expected] of [['s2','example/soc/cpu','tuned'],['s4','dev@2/arm','fallback'],
+    ['s3','dev@2/arm','tuned'],['s1','other','fallback'],['s5','other','other']]) {
+    const facts={arch:'arm',config:new Map([['CONFIG_SOC_SERIES',series],['CONFIG_BOARD_TARGET',board]])};
+    assert.equal(catalog.sdk_triplet(gnu,facts),expected);
+    const {options}=await catalog.sdk_catalog(sdk,base,facts);
+    assert.equal(options.find(row=>row.family==='llvm')?.label,'LLVM · Clang · '+expected);
+  }
+  const known={arch:'arm',config:new Map([['CONFIG_SOC_SERIES','s1'],['CONFIG_BOARD_TARGET','dev@2/arm']])};
+  assert.equal(catalog.sdk_triplet(gnu,{arch:'arm',config:new Map()}),undefined);
+  for (const invalid of ['${VENDOR}','prefix${common}','${common} ${UNKNOWN}','${common} PARENT_SCOPE']) {
+    assert.equal(catalog.sdk_triplet(gnu.replace('${common} s3',invalid),known),undefined);
+  }
+  assert.equal(catalog.sdk_triplet(gnu.replace('CONFIG_SOC_SERIES IN_LIST series','CONFIG_APP_TEXT IN_LIST series'),known),undefined);
+});
+
 test('conditional SDK triplets remain unknown until their Kconfig conditions are known',()=>{
   const script='if(CONFIG_ISA_ARCV3)\nset(CROSS_COMPILE_TARGET_arc arc64-zephyr-elf)\nelse()\nset(CROSS_COMPILE_TARGET_arc arc-zephyr-elf)\nendif()';
   assert.equal(catalog.sdk_triplet(script,{arch:'arc'}),undefined);
@@ -1238,6 +1267,8 @@ test('vendor IN_LIST gates follow literal declarations, compound tests and check
   const variants=()=>catalog.toolchain_variants(base,root);
   await put(root,file,rules);
   assert.deepEqual(await variants(),['vendor','vendor/armclang','vendor/dsp-v2','vendor/gnu','vendor/llvm','vendor/xt-clang']);
+  await put(root,file,'set(tools armclang iar)\n'+rules.replace('"gnu;llvm" armclang','"${tools}" bad/name'));
+  assert.deepEqual(await variants(),['vendor','vendor/armclang','vendor/dsp-v2','vendor/iar','vendor/llvm','vendor/xt-clang']);
   await put(root,file,rules.replace('"gnu;llvm" armclang','iar').replace('dsp-v2" llvm','dsp-v2"'));
   assert.deepEqual(await variants(),['vendor','vendor/dsp-v2','vendor/iar','vendor/xt-clang']);
   await put(base,'cmake/toolchain/zephyr/generic.cmake',rules);

@@ -144,10 +144,16 @@ function targetField(word) {
 
 // A family test can refine an architecture-specific target. It cannot
 // by itself declare architecture support.
-function fieldComparison([left,operator,right]) {
+function fieldComparison([left,operator,right],lists) {
   if (operator==='STREQUAL' && targetField(right)) [left,right]=[right,left];
   const field=targetField(left);
-  if (!field || typeof right!=='string' || !right.startsWith('"')) return;
+  if (!field || typeof right!=='string') return;
+  if (operator==='IN_LIST') {
+    const values=lists.get(right);
+    if (values) return {field,equals:[...values]};
+    return;
+  }
+  if (!right.startsWith('"')) return;
   const value=literal(right);
   if (operator==='STREQUAL' && /^[\w./@+-]+$/.test(value)) return {field,equals:[value]};
   if (operator!=='MATCHES') return;
@@ -188,7 +194,7 @@ function targetCondition(args,lists) {
       const expression=words.join(' ');
       const arch=testedArchitecture(expression);
       if (arch) test={names:[arch]};
-      else if (words.length===3) test=fieldComparison(words);
+      else if (words.length===3) test=fieldComparison(words,lists);
       test??={expression};
     } else return {};
     if (negative) test.negative=true;
@@ -443,12 +449,24 @@ function updateLiteralList(lists,command,args,nested) {
   if (list && !previous) return;
   lists.delete(name);
   if (nested || command==='unset' || (list && !['APPEND','PREPEND'].includes(args[0]))) return;
-  const values=args.slice(list ? 2 : 1).flatMap(word=>literal(word).split(';'));
-  if (!values.length || values.some(value=>!/^[\w.+-]+$/.test(value) ||
-      ['CACHE','PARENT_SCOPE'].includes(value))) return;
-  const entries=list ? previous : new Set();
-  for (const value of values) entries.add(value);
-  lists.set(name,entries);
+  // Membership ignores order and duplicates. Copy only previously settled
+  // local values, never expand a generator, environment or computed name.
+  const entries=list ? new Set(previous) : new Set();
+  let budget=4096;
+  for (const word of args.slice(list ? 2 : 1)) {
+    for (const token of literal(word).split(';')) {
+      const reference=/^\$\{(\w+)\}$/.exec(token)?.[1];
+      if (reference) {
+        const source=reference===name ? previous : lists.get(reference);
+        if (!source || (budget-=source.size)<0) return;
+        for (const value of source) entries.add(value);
+      } else {
+        if (--budget<0 || !/^[\w./@+-]+$/.test(token) || ['CACHE','PARENT_SCOPE'].includes(token)) return;
+        entries.add(token);
+      }
+    }
+  }
+  if (entries.size && entries.size<=4096) lists.set(name,entries);
 }
 
 function* commandsWithLists(script) {
@@ -480,7 +498,7 @@ function integrationRules(script) {
       if (operator==='IN_LIST' || operator==='MATCHES') {
         if (!selector.test(left)) continue;
         const names=operator==='IN_LIST' ? lists.get(right) : fixedMatches(right);
-        for (const family of names || []) families.add(family);
+        for (const family of names || []) if (/^[\w.+-]+$/.test(family)) families.add(family);
         continue;
       }
       if (selector.test(left)===selector.test(right)) continue;
