@@ -744,14 +744,28 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.bar=el('div','uml-focus-bar',this.path.root,picker,this.pager.root);
       this.bar.hidden=true;
       canvas.viewport.before(this.bar);
-      new ResizeObserver(()=>{
-        const {layout,viewport}=canvas;
-        if (!this.full || !viewport.clientWidth) return;
-        if (layout.stacked!==(viewport.clientWidth<layout.minWidth)) this.open(this.anchor,canvas.edge,undefined,undefined,this.rows);
-        else if (canvas.camera.x===this.frameX && canvas.camera.y===this.frameY) {
-          this.center();canvas.camera.apply();
-        }
-      }).observe(canvas.viewport);
+      canvas.camera.onResize=()=>this.resize();
+    }
+
+    resize() {
+      const {canvas}=this,{layout,camera,viewport}=canvas;
+      const {clientWidth:w,clientHeight:h}=viewport;
+      if (!layout || !w || !h) return false;
+      if (this.full) {
+        if (layout.stacked!==(w<layout.minWidth)) this.open(this.anchor,canvas.edge,undefined,undefined,this.rows);
+        else if (camera.x===this.frameX && camera.y===this.frameY) {
+          this.center();camera.apply();
+        } else return false;
+        return true;
+      }
+      // Preserve the actual reading point, including a manual pan. If a
+      // previously visible endpoint no longer fits, favor the chosen end.
+      const previous=this.size;
+      this.size={w,h,layout};
+      if (previous?.layout!==layout || previous.w===w && previous.h===h) return false;
+      const {x,y,scale}=camera;
+      restoreFrame(canvas,{w:previous.w,h:previous.h,dx:x-previous.w/2,dy:y-previous.h/2,scale,anchor:this.nav.anchor});
+      return true;
     }
 
     switchScope(scope) {
@@ -833,7 +847,12 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.toggle.textContent=full?t('返回全图','Back to full diagram'):t('仅看上下游','Focus connections');
       this.toggle.title=full?t('恢复全图的原位置与缩放','Restore the full diagram and zoom'):
         t('只显示当前参与者的直接上下游','Show only direct neighbors of the current participant');
-      if (!full) return;
+      if (!full) {
+        if (canvas.layout && this.size?.layout!==canvas.layout && canvas.viewport.clientWidth) {
+          this.size={w:canvas.viewport.clientWidth,h:canvas.viewport.clientHeight,layout:canvas.layout};
+        }
+        return;
+      }
       if (canvas.selected!==undefined && canvas.selected!==this.anchor) {
         // Selecting a visible card, including via the inspector, advances the focus.
         this.open(canvas.selected);
@@ -926,6 +945,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
     }
     clear() {
       this.full=this.home=this.anchor=undefined;
+      this.size=undefined;
       this.bar.hidden=true;
       this.scope=this.links=this.rows=undefined;
       this.path.current=undefined;this.path.render();

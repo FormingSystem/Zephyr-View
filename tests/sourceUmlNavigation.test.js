@@ -236,6 +236,33 @@ test('UML full message hops group noisy callers, drill into exact sites and retu
     check(dir.group.hidden && dir.selected===start && dir.query.value==='push_pixels L2' && canvas.layout===layout,'return to global search without layout');
   },fixture(['  update_panel(3); update_panel(4);',...Array.from({length:44},(_,i)=>'  update_panel('+(5+i)+');')])));
 
+test('UML full communication stays on the reading point when a split shrinks or grows',
+  browser_required,t=>exercise_uml(t,({model})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    const view=ZephyrSourceUmlView.mount({overview:{model,by_id:new Map(),reveal(){}},t:(_zh,en)=>en,
+      history:{visit(){}},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);view.communication.click();
+    const canvas=view.canvas(),{root,camera,layout,viewport,navigator:nav}=canvas,dir=nav.directory;
+    const split=width=>{
+      root.style.width=width+'px';
+      camera.onResize();
+    };
+    split(1040);
+    dir.trigger.click();
+    dir.query.value='main.c L6';dir.query.dispatchEvent(new Event('input'));
+    dir.results.querySelector('.uml-endpoint').click();
+    const selected=dir.selected,anchor=layout.positions.get(nav.anchor);
+    split(320);
+    const left=camera.x+anchor.x*camera.scale;
+    check(left>=0 && left+anchor.w*camera.scale<=viewport.clientWidth,'chosen sender stays in view');
+    camera.zoom(.87);
+    viewport.dispatchEvent(new WheelEvent('wheel',{deltaX:53,deltaY:-25}));
+    const x=camera.x-viewport.clientWidth/2,y=camera.y-viewport.clientHeight/2;
+    split(840);
+    check(camera.x-viewport.clientWidth/2===x && camera.y-viewport.clientHeight/2===y && camera.scale===.87,'manual reading point retained');
+    check(canvas.layout===layout && dir.selected===selected,'does not relayout or select a different site');
+  }));
+
 test('UML full message hops preview one direction, preserve duplicate sites and return to the exact reading position',
   browser_required,t=>exercise_uml(t,({model})=>{
     const check=(value,reason)=>{if (!value) throw Error(reason);};
