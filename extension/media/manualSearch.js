@@ -738,15 +738,54 @@
   const matchHeader=el('div','match-header');
   const matchRows=el('div','match-rows');
   const matchPages=el('div','match-pages');
+  const matchSearch=el('div','match-search');
+  const matchFilter=el('input','match-filter');
+  const matchCount=el('small','');
+  matchCount.setAttribute('role','status');
+  matchFilter.type='search';
+  matchFilter.maxLength=120;
+  matchFilter.placeholder=t('筛选行内文字或位置，如 L98:41','Line text or location, e.g. L98:41');
+  matchFilter.setAttribute('aria-label',matchFilter.placeholder);
+  matchSearch.append(matchFilter,matchCount);
   const dismiss=button('×',closeMatchList);
   dismiss.title=t('关闭 (Esc)','Close (Esc)');
   dismiss.setAttribute('aria-label',dismiss.title);
   matchHeading.id='match-heading';
   matchHeader.append(matchHeading,dismiss);
   matchDialog.setAttribute('aria-labelledby',matchHeading.id);
-  matchDialog.append(matchHeader,matchRows,matchPages);
+  matchDialog.append(matchHeader,matchSearch,matchRows,matchPages);
   main.append(matchDialog);
-  let pendingList,lastMatches;
+  let pendingList,lastMatches,matchTimer;
+  function filterMatches(event) {
+    if (!matchDialog.open) return;
+    clearTimeout(matchTimer);
+    matchTimer=undefined;
+    pendingList=undefined;
+    const item=selectedItem();
+    if (!item) return closeMatchList();
+    matchRows.replaceChildren();
+    matchPages.replaceChildren();
+    matchCount.textContent='…';
+    if (event.isComposing) return;
+    const at=matchFilter.value.trim() ? 0 : item.point.at;
+    matchTimer=setTimeout(()=>requestMatches(item,at,true),90);
+  }
+  matchFilter.addEventListener('input',filterMatches);
+  matchFilter.addEventListener('compositionend',filterMatches);
+  matchFilter.addEventListener('keydown',event=>{
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.key==='Escape') closeMatchList();
+    else if (event.key==='Enter' || event.key==='ArrowDown') {
+      const first=matchRows.querySelector('button');
+      if (first) event.key==='Enter' ? first.click() : first.focus();
+      else if (pendingList) pendingList.action=event.key;
+      else if (matchTimer) {
+        const item=selectedItem();
+        if (item) requestMatches(item,matchFilter.value.trim()?0:item.point.at,true,event.key);
+      }
+    } else return;
+    event.preventDefault();
+  });
   matchDialog.addEventListener('cancel',event=>{
     event.preventDefault();
     closeMatchList();
@@ -762,40 +801,51 @@
     const row=event.target.closest('button');
     if (!row) return;
     if (event.key==='ArrowDown') row.nextElementSibling?.focus();
-    else if (event.key==='ArrowUp') row.previousElementSibling?.focus();
+    else if (event.key==='ArrowUp') (row.previousElementSibling || matchFilter).focus();
     else if (event.key==='Home') matchRows.firstElementChild.focus();
     else if (event.key==='End') matchRows.lastElementChild.focus();
     else return;
     event.preventDefault();
   });
   function closeMatchList() {
+    clearTimeout(matchTimer);
+    matchTimer=undefined;
     pendingList=undefined;
     if (!matchDialog.open) return;
     matchDialog.close();
+    matchFilter.value='';
+    matchCount.textContent='';
     matchRows.replaceChildren();
     matchPages.replaceChildren();
   }
-  function requestMatches(item,at) {
+  function requestMatches(item,at,typing=false,action) {
+    clearTimeout(matchTimer);
+    matchTimer=undefined;
     if (item!==selectedItem() || current.loading || pendingPoint) return;
-    pendingList={item,at};
-    matchHeading.textContent=item.title+' · '+item.point.total;
+    const filter=matchFilter.value.trim();
+    pendingList={item,at,filter,typing,action};
+    matchHeading.textContent=item.title;
     matchHeading.title=item.file;
     matchRows.replaceChildren(el('small','',t('正在读取匹配行…','Reading matches…')));
     matchPages.replaceChildren();
     if (!matchDialog.open) matchDialog.showModal();
     if (lastMatches && displayMatches(lastMatches)) return;
-    host.postMessage({type:'matchPage',session,sequence:current.sequence,id:item.id,at});
+    host.postMessage({type:'matchPage',session,sequence:current.sequence,id:item.id,at,filter});
   }
   function displayMatches(data) {
     if (!pendingList || !matchDialog.open || data.session!==session || data.sequence!==current?.sequence) return;
-    const {item,at}=pendingList;
-    const {start,rows}=data,end=start+rows.length,total=item.point.total;
-    if (item!==selectedItem() || data.id!==item.id || at<start || at>=end) return;
+    const {item,at,filter,typing,action}=pendingList;
+    const {start,rows,total}=data,end=start+rows.length;
+    if (item!==selectedItem() || data.id!==item.id || filter!==data.filter || at<start || (total && at>=end)) return;
     lastMatches=data;
     pendingList=undefined;
     matchRows.replaceChildren();
-    rows.forEach(({line,column,before,match,after},i)=>{
-      const index=start+i;
+    matchCount.textContent=filter ? total+' / '+item.point.total : String(total);
+    if (!total) {
+      matchRows.append(el('small','empty',t('没有匹配的行','No matching lines')));
+      return true;
+    }
+    rows.forEach(({line,column,before,match,after,at:index})=>{
       const choice=button('',()=>{
         closeMatchList();
         if (index===item.point.at) revealPoint();
@@ -814,7 +864,10 @@
       next.disabled=end===total;
       matchPages.append(prev,el('small','',(start+1)+'–'+end+' / '+total),next);
     }
-    matchRows.children[at-start].focus();
+    if (action==='Enter') matchRows.firstElementChild.click();
+    else if (action==='ArrowDown') matchRows.firstElementChild.focus();
+    else if (!typing) matchRows.children[at-start].focus();
+    else matchRows.scrollTop=0;
     return true;
   }
 

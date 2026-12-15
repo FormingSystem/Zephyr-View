@@ -369,6 +369,36 @@ function sourcePoint(starts,offset) {
   return {line:low,column:offset-starts[low]};
 }
 
+// Filter original source lines, not clipped snippets. Store occurrence
+// numbers so a filtered row can jump to a precise column without rescanning.
+function matchingPositions(row,positions,filter) {
+  const {offsets,starts,filtered}=positions;
+  if (filtered?.filter===filter) return filtered.ids;
+  const words=[],locations=[];
+  for (const term of filter.toLowerCase().split(/\s+/)) {
+    const address=/^l(\d+)(?::(\d+))?$/.exec(term);
+    if (address) locations.push({line:Number(address[1])-row.line,column:address[2] && Number(address[2])-1});
+    else words.push(term);
+  }
+  const ids=[];
+  // Only build this extra column after the first filter. Reuse it across
+  // edits instead of doing a binary search for each hit on each keystroke.
+  positions.lines ??= offsets.map(offset=>sourcePoint(starts,offset).line);
+  let lastLine,include;
+  for (let i=0;i<offsets.length;i++) {
+    const line=positions.lines[i],column=offsets[i]-starts[line];
+    if (locations.some(pos=>pos.line!==line || (pos.column!==undefined && pos.column!==column))) continue;
+    if (line!==lastLine) {
+      lastLine=line;
+      const text=words.length ? row.body.slice(starts[line],starts[line+1]).toLowerCase() : '';
+      include=words.every(word=>text.includes(word));
+    }
+    if (include) ids.push(i);
+  }
+  positions.filtered={filter,ids:Uint32Array.from(ids)};
+  return positions.filtered.ids;
+}
+
 // Keep recent reading data separate from the rendered result pages. Paging a
 // filtered header only needs ordered row IDs, not another pass over its text.
 function reuseReading(cache,key,create) {
@@ -784,26 +814,31 @@ class ManualIndex {
     return this.active;
   }
 
-  matchPage(item,at) {
+  matchPage(item,at,filter='') {
     if (!item?.point || !Number.isSafeInteger(at) || at<0 || at>=item.point.total) return;
+    if (typeof filter!=='string' || filter.length>120) return;
     const row=this.rowFor(item.id);
     const positions=row && this.positions(item,row);
     if (!positions) return;
     const {starts,offsets}=positions;
+    const ids=filter ? matchingPositions(row,positions,filter) : undefined;
+    const total=ids?.length ?? offsets.length;
+    if (at && at>=total) return;
     const size=12,start=at-at%size,rows=[];
-    for (let i=start;i<Math.min(start+size,offsets.length);i++) {
-      const offset=offsets[i],end=offset+item.match.length;
+    for (let i=start;i<Math.min(start+size,total);i++) {
+      const index=ids ? ids[i] : i;
+      const offset=offsets[index],end=offset+item.match.length;
       const {line,column}=sourcePoint(starts,offset);
       const first=starts[line],last=(starts[line+1] ?? row.body.length+1)-1;
       const prefix=row.body.slice(Math.max(first,offset-28),offset);
       rows.push({
-        line:row.line+line,column,
+        at:index,line:row.line+line,column,
         before:(column>28 && !/^\s/.test(prefix)?'…':'')+prefix.trimStart(),
         match:row.body.slice(offset,end),
         after:row.body.slice(end,Math.min(last,end+56)).trimEnd()+(last>end+56?'…':'')
       });
     }
-    return {start,rows};
+    return {start,rows,total,filter};
   }
 
   occurrence(item,at,inSection=false) {
@@ -975,7 +1010,7 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
       if (scanning || updating || dirty.size || next.sequence!==request.sequence) return;
       const original=index.search(request).items.find(item=>item.id===next.id);
       if (next.type==='matchPage') {
-        const page=index.matchPage(original,next.at);
+        const page=index.matchPage(original,next.at,next.filter);
         if (page) parentPort.postMessage({type:'matchPage',sequence:request.sequence,id:next.id,...page});
         return;
       }

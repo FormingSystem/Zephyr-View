@@ -125,6 +125,12 @@ test('chapter occurrences span clipped excerpts and use exact UTF-16 source colu
     [4,3,'CONFIG_SERIAL'],[4,21,'CONFIG_SERIAL'],[6,19,'CONFIG_SERIAL']
   ]);
   const table=index.active;
+  const one=index.matchPage(first,0,'L4:22 serial');
+  assert.deepEqual(one.rows.map(r=>r.at),[1]);
+  assert.equal(index.matchPage(first,0,'l4:2').total,0,'column must be exact');
+  assert.deepEqual(index.matchPage(first,0,'l4 AND').rows.map(r=>r.at),[0,1]);
+  assert.equal(index.matchPage(first,0,'L4:0').total,0);
+  assert.equal(index.matchPage(first,0,'x'.repeat(121)),undefined);
   assert.equal(index.occurrence(first,1).point.column,21);
   assert.equal(index.active,table,'use the picker line table when jumping');
   const last=index.occurrence(first,2);
@@ -765,6 +771,18 @@ test('match pages bound context per row and map code examples to original file c
   const last=index.matchPage(item,27);
   assert.equal(last.start,24);
   assert.equal(last.rows.length,4);
+  const filtered=index.matchPage(item,0,'y'.repeat(60));
+  assert.equal(filtered.total,1,'search the entire line even outside the excerpt');
+  assert.equal(filtered.rows[0].at,27);
+  const firstPage=index.matchPage(item,0,'k_led();');
+  const subset=index.active.filtered;
+  const lines=index.active.lines;
+  assert.ok(lines instanceof Uint32Array);
+  assert.equal(firstPage.total,28);
+  assert.equal(index.matchPage(item,24,'k_led();').rows[0].at,24);
+  assert.equal(index.active.filtered,subset,'reuse the active filter on every page');
+  assert.equal(index.matchPage(item,1,'y'.repeat(60)),undefined);
+  assert.equal(index.active.lines,lines,'changing the filter reuses the line column');
   assert.ok(last.rows[3].before.length<=37 && last.rows[3].after.length<=57);
   assert.deepEqual(last.rows.map(r=>r.match),['k_LED','k_LED','k_LED','k_led']);
   last.rows.forEach(({line,column},i)=>{
@@ -1185,6 +1203,15 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(found.session,links.session);
   assert.equal(found.rows[1].match.toLowerCase(),'zvdoclink');
   assert.equal(found.item,undefined,'picker never ships rendered sections or links');
+  const address='L'+found.rows[1].line+':'+(found.rows[1].column+1);
+  await listeners.receive({...requestMatches,filter:1});
+  await listeners.receive({...requestMatches,filter:'x'.repeat(121)});
+  await listeners.receive({...requestMatches,filter:address});
+  for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(queue.length,1);
+  const matchResult=queue.shift();
+  assert.equal(matchResult.filter,address);
+  assert.deepEqual(matchResult.rows,[found.rows[1]]);
   await listeners.receive({...resourceLink,type:'occurrence',at:1});
   for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
   const secondLink=queue.shift().item;
@@ -1513,9 +1540,9 @@ function exercise(markdown) {
     const pickMatches=()=>document.querySelector('.match-list-toggle').click();
     pickMatches();
     check(picker.open && messages.at(-1).type==='matchPage','request match list on demand');
-    const matchPage={...messages.at(-1),start:0,rows:[
-      {line:7,column:9,before:'<img>',match:'k_mutex_lock',after:' then'},
-      {line:7,column:28,before:'then ',match:'k_mutex_lock',after:''}
+    const matchPage={...messages.at(-1),start:0,total:2,rows:[
+      {at:0,line:7,column:9,before:'<img>',match:'k_mutex_lock',after:' then'},
+      {at:1,line:7,column:28,before:'then ',match:'k_mutex_lock',after:''}
     ]};
     send({...matchPage,sequence:24});
     check(!picker.querySelector('mark'),'ignore outdated matches');
@@ -1528,10 +1555,20 @@ function exercise(markdown) {
     const countBeforePicker=messages.length;
     pickMatches();
     check(messages.length===countBeforePicker,'reopening the same list avoids a worker request');
-    picker.querySelector('.match-rows button:last-child').click();
+    const lineSearch=picker.querySelector('.match-filter');
+    lineSearch.focus();
+    lineSearch.value='L7:29';
+    lineSearch.dispatchEvent(new Event('input'));
+    key(lineSearch,'Enter');
+    check(messages.at(-1).filter==='L7:29','early Enter requests latest filter');
+    send(matchPage);
+    check(picker.open && !picker.querySelector('mark'),'old filter cannot take focus or jump');
+    send({...matchPage,rows:[matchPage.rows[1]],total:1,filter:'L7:29'});
     check(!picker.open && messages.at(-1).type==='occurrence' && messages.at(-1).at===1,'direct jump to chosen match');
     send({type:'occurrence',sequence:25,session:4,item:{...repeated,point:{...repeated.point,at:1,column:28,offset:28}}});
     pickMatches();
+    check(!lineSearch.value,'filter is local to one visit');
+    send(matchPage);
     check(picker.querySelector('[aria-current=true]').textContent.includes('L7:29'),'current mark follows jump');
     picker.querySelector('.match-rows button').click();
     send({type:'occurrence',sequence:25,session:4,item:repeated});

@@ -306,7 +306,9 @@ function createManual(api,context,target) {
       if (!item || message.session!==session || sequence!==request.sequence || !Number.isSafeInteger(at) ||
           at<0 || at>=(item.point?.total ?? (canExpand ? 1 : 0))) return;
       if (message.type==='matchPage') {
-        if (item.point?.total>1) worker?.postMessage({type:'matchPage',id,at,sequence});
+        const {filter=''}=message;
+        if (item.point?.total>1 && typeof filter==='string' && filter.length<=120)
+          worker?.postMessage({type:'matchPage',id,at,sequence,filter});
       } else worker?.postMessage({type:'occurrence',id,at,sequence,inSection:Boolean(canExpand && message.inSection===true)});
       return;
     }

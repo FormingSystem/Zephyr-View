@@ -138,7 +138,7 @@ details[open] .where {display:none;}
 .preview-tools > .match-list-toggle {order:0;margin-left:0;padding:.3em;}
 .match-list-toggle svg {display:block;width:1.25em;height:1.25em;fill:none;stroke:currentColor;stroke-width:1.8;}
 .match-dialog {
-  width:min(94vw,52em);max-height:82vh;padding:.45em;color:inherit;
+  width:min(94vw,52em);max-height:82vh;margin:9vh auto auto;padding:.45em;color:inherit;
   border:1px solid var(--vscode-widget-border,var(--rule));border-radius:6px;
   background:var(--vscode-editorWidget-background,Canvas);
   box-shadow:0 4px 18px var(--vscode-widget-shadow,rgba(0,0,0,.25));
@@ -149,6 +149,8 @@ details[open] .where {display:none;}
 .match-header {padding:0 .4em .25em;border-bottom:1px solid var(--rule);}
 .match-header strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .match-header button {font-size:1.25em;padding:.12em .45em;}
+.match-search {display:flex;align-items:center;gap:.6em;margin:.4em .25em;}
+.match-search small {white-space:nowrap;font-variant-numeric:tabular-nums;}
 .match-pages:not(:empty) {padding-top:.25em;border-top:1px solid var(--rule);}
 .match-rows {overflow:auto;overscroll-behavior:contain;padding:2px;}
 .match-rows button {
