@@ -1078,6 +1078,59 @@ test('editing a local requires a unique writable child in the exact paused threa
   assert.equal(h.calls('setVariable').length,1);
 });
 
+test('narrow variable rows keep the identifier, address and actions readable through filtering and editing',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',
+    exercise:()=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+      const frame={id:4,name:'transform',line:16};
+      const state={phase:'stopped',active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],
+        thread:{id:9},capabilities:{supportsSetVariable:true}};
+      const variables=[{name:'input',value:'35'},
+        {name:'local_target',value:'0x20000000 <observed>',variablesReference:8},
+        {name:'very_long_name_'.repeat(5),value:'0x'+'a'.repeat(96),variablesReference:17}];
+      bar.trust(true);bar.update(state);host.querySelector('[data-debug-panel=inspector]').click();
+      bar.update({...state,inspection:{frameId:4,viewId:13,variables,scopes:[],path:[{name:'Locals',ref:88}],
+        watchCandidates:['input','local_target'],watches:[]}});
+      const {panel,search}=bar.inspector;
+      const [short,term,long]=panel.querySelectorAll('dt');
+      const cell=term.nextElementSibling,expand=term.querySelector('button');
+      const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText);};
+      const singleLine=node=>{
+        const range=document.createRange();range.selectNodeContents(node);
+        const boxes=Array.from(range.getClientRects());
+        return boxes.length && boxes.every(box=>box.top===boxes[0].top);
+      };
+      for (const width of [290,430,820]) {
+        panel.style.width=width+'px';
+        expect(singleLine(expand) && singleLine(cell.querySelector('code')),'preserve identifier and pointer');
+        expect(short.nextElementSibling.getBoundingClientRect().top<short.getBoundingClientRect().bottom,
+          'keep short scalars on one row');
+        expect(panel.scrollWidth<=panel.clientWidth && long.clientHeight>term.clientHeight,'wrap oversized rows');
+      }
+      panel.style.width='290px';
+      const {tools}=bar.inspector,edit=cell.querySelector('.studio-edit-variable');
+      edit.click();
+      const rowHeight=term.parentElement.offsetHeight;
+      bar.inspector.editing.form.querySelector('[type=button]').click();
+      panel.style.maxHeight=(tools.offsetHeight+rowHeight+10)+'px';
+      edit.click();
+      expect(term.getBoundingClientRect().top>=tools.getBoundingClientRect().bottom-1 &&
+        cell.getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom+1,'reveal name and editor together');
+      bar.inspector.editing.form.querySelector('[type=button]').click();
+      search.value='local_target';search.dispatchEvent(new Event('input'));
+      expect(short.hidden && long.hidden && !term.hidden && !cell.hidden,'filter the pair together');
+      cell.querySelector('.studio-edit-variable').click();
+      const {form,value}=bar.inspector.editing;
+      expect(value.value===variables[1].value && value.clientWidth>75 && panel.scrollWidth<=panel.clientWidth,'full editor');
+      form.querySelector('[type=button]').click();
+      cell.querySelector('.studio-watch-variable').click();expand.click();
+      const [,watch,child]=actions;
+      expect(watch.op==='watchVariable' && watch.id.expression==='local_target' && watch.id.index===1,'watch this row');
+      expect(child.op==='expand' && child.id.index===1 && child.id.viewId===13,'expand this row');
+    }}));
+
 test('inline editing preserves values and supports cancel, retry and stale draft rejection',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',

@@ -200,7 +200,10 @@ globalThis.ZephyrStudioToolbar = (() => {
   function revealRow(panel,tools,cell) {
     const top=tools.getBoundingClientRect().bottom;
     const bottom=panel.getBoundingClientRect().bottom;
-    const rect=cell.getBoundingClientRect();
+    // In a split, the name may sit above the value or edit field. Keep it
+    // visible when the pair fits. Otherwise prioritize the active control.
+    const row=cell.closest('.studio-variable-row')?.getBoundingClientRect();
+    const rect=row?.height && row.height<=bottom-top ? row : cell.getBoundingClientRect();
     panel.scrollTop+=rect.top-top-Math.max(0,(bottom-top-rect.height)/2);
   }
 
@@ -1600,7 +1603,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         if (actions.childElementCount) cell.append(actions);
         const term=el('dt',style,name);
         this.indexRow(row,term,cell);
-        table.append(term,cell);
+        table.append(el('div','studio-variable-row',term,cell));
       }
       this.values.append(table);
       return changed;
