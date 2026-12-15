@@ -5,6 +5,57 @@ globalThis.ZephyrCallNavigation=(()=>{
   const position=site=>'L'+site.line+':'+(site.column+1);
   const {identity}=ZephyrCallPath;
 
+  // Leave enough space for a decision and two ordinary calls. A narrow editor
+  // temporarily constrains a custom width without forgetting it on return.
+  function callDivider(root,t,reframe) {
+    const grip=ThreadStudioUI.el('div','call-divider');
+    const panel=root.parentElement;
+    const minimum=280;
+    const maximum=()=>Math.max(minimum,Math.min(720,panel.clientWidth-520));
+    grip.tabIndex=0;
+    grip.title=t('拖动调整调用列表宽度，双击还原','Drag to resize the call list. Double-click to reset.');
+    grip.setAttribute('role','separator');
+    grip.setAttribute('aria-label',t('调用列表宽度','Call list width'));
+    grip.setAttribute('aria-orientation','vertical');
+    grip.setAttribute('aria-valuemin',String(minimum));
+    root.after(grip);
+    const measure=()=>{
+      if (!grip.offsetWidth) return;
+      const width=root.offsetWidth;
+      grip.setAttribute('aria-valuenow',String(width));
+      grip.setAttribute('aria-valuemax',String(maximum()));
+      grip.setAttribute('aria-valuetext',width+' px');
+    };
+    function resize(width,limit=maximum()) {
+      if (width===undefined) panel.style.removeProperty('--call-width');
+      else panel.style.setProperty('--call-width',Math.max(minimum,Math.min(limit,Math.round(width)))+'px');
+    }
+    let origin,limit;
+    grip.addEventListener('pointerdown',event=>{
+      if (!event.isPrimary || event.button!==0) return;
+      event.preventDefault();
+      origin=root.offsetWidth-event.clientX;
+      limit=maximum();
+      grip.focus({preventScroll:true});
+      grip.setPointerCapture(event.pointerId);
+    });
+    grip.addEventListener('pointermove',event=>{
+      if (grip.hasPointerCapture(event.pointerId)) resize(origin+event.clientX,limit);
+    });
+    grip.addEventListener('lostpointercapture',reframe);
+    grip.addEventListener('dblclick',()=>{resize();reframe();});
+    grip.addEventListener('keydown',event=>{
+      const width=root.offsetWidth;
+      const keys={ArrowLeft:width-16,ArrowRight:width+16,Home:minimum,End:maximum(),Enter:undefined};
+      if (!Object.hasOwn(keys,event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      resize(keys[event.key]);
+      reframe();
+    });
+    return measure;
+  }
+
   class navigation {
     constructor(view) {
       const {el}=ThreadStudioUI;
@@ -23,6 +74,10 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.root.hidden=true;
       this.root.setAttribute('aria-label',this.t('调用路径','Call path'));
       this.plot.viewport.before(this.root);
+      this.measureDivider=callDivider(this.root,this.t,()=>{
+        this.reframe();
+        this.highlight();
+      });
       this.root.addEventListener('keydown',event=>{
         if (event.key!=='Escape' || !this.drawer) return;
         event.stopPropagation();
@@ -283,6 +338,7 @@ globalThis.ZephyrCallNavigation=(()=>{
     reframe() {
       const {viewport,camera}=this.plot;
       if (!viewport.clientWidth) return false;
+      this.measureDivider();
       const reserved=this.root.classList.contains('call-browsing') && !this.root.hidden
         ? Math.max(0,viewport.offsetLeft-this.root.offsetLeft) : 0;
       const center=(innerWidth-reserved)/2;

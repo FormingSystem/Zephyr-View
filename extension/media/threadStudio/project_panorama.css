@@ -365,7 +365,7 @@
   .call-bar {flex-wrap:wrap;}
   .call-trail {order:-1;flex-basis:100%;}
 }
-.pan-call-path .call-layout {display:none;}
+.call-divider,.pan-call-path .call-layout {display:none;}
 /* Share one row with the flow. Opening a list must not push the selected
    statement below the fold. Checks and source details keep the full width. */
 @media (min-width:960px) and (min-height:440px) {
@@ -378,15 +378,25 @@
   }
   .call-above .call-layout::before {background-size:1px 100%;}
   .project-panorama:has(>.pan-call-path.call-browsing:not(.call-above,[hidden])) {
-    display:grid;grid-template-columns:clamp(340px,33%,430px) minmax(0,1fr);
-    grid-template-rows:auto auto clamp(240px,48vh,680px) auto;column-gap:.6rem;
+    display:grid;
+    grid-template-columns:min(var(--call-width,clamp(340px,33%,430px)),100% - 520px) 10px minmax(0,1fr);
+    grid-template-rows:auto auto clamp(240px,48vh,680px) auto;
   }
   .project-panorama.diagram-pane-expanded:has(>.pan-call-path.call-browsing:not(.call-above,[hidden])) {
     grid-template-rows:auto auto minmax(0,1fr) auto;
   }
   .project-panorama:has(>.call-browsing:not(.call-above,[hidden]))>.pan-tools {grid-area:1/1/2/-1;max-height:30vh;overflow:auto;}
   .project-panorama:has(>.call-browsing:not(.call-above,[hidden]))>.pan-checks {grid-area:2/1/3/-1;max-height:23vh;}
-  .project-panorama:has(>.call-browsing:not(.call-above,[hidden]))>.pan-viewport {grid-area:3/2;height:auto;}
+  .project-panorama:has(>.call-browsing:not(.call-above,[hidden]))>.pan-viewport {grid-area:3/3;height:auto;}
+  .pan-call-path.call-browsing:not(.call-above,[hidden]) + .call-divider {
+    grid-area:3/2;display:grid;place-items:center;cursor:col-resize;touch-action:none;user-select:none;
+  }
+  .call-divider::before {
+    content:"";width:3px;height:36px;border-radius:3px;background:var(--diagram-muted);opacity:.6;
+  }
+  .call-divider:is(:hover,:focus-visible,:active)::before {
+    height:100%;opacity:1;background:var(--vscode-sash-hoverBorder,var(--diagram-accent));
+  }
   .project-panorama:has(>.call-browsing:not(.call-above,[hidden]))>.pan-inspector {grid-area:4/1/5/-1;max-height:min(16vh,8em);}
   .project-panorama>.pan-call-path.call-browsing:not(.call-above,[hidden]) {
     grid-area:3/1;display:flex;flex-direction:column;min-height:0;max-height:none;overflow:auto;

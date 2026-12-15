@@ -856,21 +856,34 @@ test('switch between function groups and source order without moving the editor 
     const port=path.parentElement.querySelector('.pan-viewport');
     const scene=port.querySelector('.pan-scene');
     const layout=q('.call-layout');
+    const grip=path.parentElement.querySelector('.call-divider');
+    const split=key=>grip.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
     const beside=()=>path.getBoundingClientRect().right<=port.getBoundingClientRect().left;
     const camera=()=>{
       const {a,e,f}=new DOMMatrix(getComputedStyle(scene).transform);
-      return [a,e-port.clientWidth/2,f].join();
+      return [a,(e-port.clientWidth/2).toFixed(3),f].join();
     };
     check(beside()===(innerWidth>=960) && layout.checkVisibility()===beside(),'adaptive call list placement');
+    check(grip.checkVisibility()===beside(),'splitter only shown beside the chart');
     const before=messages.length;
     if (beside()) {
       port.dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-110,cancelable:true}));
       port.dispatchEvent(new WheelEvent('wheel',{deltaX:41,deltaY:29,cancelable:true}));
-      const point=camera();
+      const point=camera(),normal=path.offsetWidth;
+      split('ArrowRight');
+      check(path.offsetWidth===normal+16 && camera()===point,'give the list more space without changing zoom or center');
+      split('Home');
+      check(path.offsetWidth===280 && path.scrollWidth<=path.clientWidth && camera()===point,'narrow list does not overflow');
+      split('End');
+      const expanded=path.offsetWidth;
+      check(expanded>normal && port.clientWidth>500 && grip.getAttribute('aria-valuenow')===String(expanded),
+        'wide list leaves room for the chart');
       layout.click();
       check(!beside() && camera()===point && selected(0),'stack without losing pan, zoom or selection');
       layout.click();
-      check(beside() && camera()===point,'restore the same point in side layout');
+      check(beside() && camera()===point && path.offsetWidth===expanded,'restore width and reading point');
+      split('Enter');
+      check(path.offsetWidth===normal && camera()===point,'reset list width only');
       const expand=path.parentElement.querySelector('.diagram-pane-toggle');
       expand.click();
       check(beside() && path.clientHeight>innerHeight/2 && path.scrollWidth===path.clientWidth,'pane uses available height');
