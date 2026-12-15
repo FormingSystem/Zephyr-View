@@ -660,6 +660,47 @@ test('a pinned access compares only its own static registrations and keeps the e
     }});
 });
 
+test('switching registrations and occurrence columns reuses a long route until its handler changes',browser_required,async t=>{
+  const depth=48;
+  const model=view([file('src/chain.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); k_sem_give(&done); }',
+    ...Array.from({length:depth},(_,i)=>'void stage_'+i+'(void) { '+(i?'stage_'+(i-1):'post')+'(); }'),
+    'K_THREAD_DEFINE(first,1024,stage_47,0,0,0,5,0,0);',
+    'K_THREAD_DEFINE(second,1024,stage_47,0,0,0,6,0,0);',
+    'IRQ_CONNECT(9,1,stage_4,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:{model,depth},exercise:({model,depth})=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,send:(op,row)=>sent.push(row)});
+      document.body.append(panel.root);panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const entries=()=>all('.concurrency-site-origin'),calls=()=>all('.concurrency-route-call');
+      q('.concurrency-site').click();
+      const threads=entries().filter(node=>node.dataset.kind==='thread');
+      const route=panel.data.route;
+      let visits=0;
+      panel.data.route=(...args)=>{visits++;return route(...args);};
+      threads[0].click();
+      const first=q('.concurrency-route-entry'),end=q('.concurrency-route-end'),original=calls();
+      check(original.length===depth && visits===1,'one initial walk');
+      for (let i=1;i<=25;i++) threads[i%2].click();
+      check(visits===1 && original.every(node=>node.isConnected) && !sent.length,'25 switches do not walk or rebuild 48 calls');
+      first.click();check(!sent.length,'replaced registration is inert');
+      q('.concurrency-route-entry').click();
+      check(sent.at(-1).id===model.entries.find(row=>row.name==='second').id,'new entry links to its own registration');
+      q('.concurrency-next').click();
+      const count=sent.length;
+      end.click();
+      check(count===sent.length && visits===1 && original[0]===calls()[0],'only the endpoint changes');
+      q('.concurrency-route-end').click();
+      check(sent.at(-1).id===model.functions.find(fn=>fn.name==='post').calls[1].id,'new endpoint opens the second column');
+      entries().find(node=>node.dataset.kind==='irq').click();
+      check(visits===2 && calls().length===5 && !original[0].isConnected,'a different handler rebuilds its own path');
+    }});
+});
+
 test('compare exact accesses across lanes and swap their independent static paths without moving the original pin',browser_required,async t=>{
   const model=view([file('src/check.c',[
     'K_SEM_DEFINE(done,0,1);',

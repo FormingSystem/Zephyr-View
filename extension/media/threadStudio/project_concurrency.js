@@ -464,10 +464,32 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     show(origin,item,preview=false,picks) {
       if (!picks && this.origin===origin && this.item===item && this.preview===preview) return;
+      const previous=this.origin?.entry,entry=origin?.entry,before=this.item,choices=this.picks;
       if (picks) this.picks=picks;
       else if (this.origin!==origin || this.item?.fn!==item?.fn) this.picks=[];
       this.origin=origin;this.item=item;this.preview=preview;
+      // Registrations sharing a handler differ only at the first step. An
+      // occurrence in the same function changes just the final source link.
+      if (this.onrender && this.line && entry && previous.targets[0]===entry.targets[0] &&
+          (previous.api==='main')===(entry.api==='main') && before.fn===item.fn && choices===this.picks) {
+        if (previous!==entry && entry.api!=='main') this.line.firstElementChild.replaceWith(this.registration(entry));
+        const end=this.steps.at(-1);
+        if (item!==before && end?.row===before.row) {
+          const node=this.endpoint(item);
+          end.node.replaceWith(node);end.node=node;end.row=item.row;
+        }
+        this.onrender();
+        return;
+      }
       this.render();
+    }
+
+    registration(entry) {
+      return this.step(entry.name || irq_name(entry),entry,this.finder.panel.t('打开入口','Open entry'),'entry');
+    }
+
+    endpoint(item) {
+      return this.step(item.row.name,item.row,this.finder.panel.t('访问位置','Access site'),'end',()=>this.open(item));
     }
 
     step(name,row,title,style,select) {
@@ -484,6 +506,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     render() {
       this.steps=[];
+      this.line=undefined;
       this.draw();
       this.onrender?.();
     }
@@ -501,6 +524,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const {entry}=origin;
       let fn=trace.root;
       const line=el('div','concurrency-route-line');
+      this.line=line;
       const append=(node,row)=>{
         if (line.childElementCount) line.append(el('span','concurrency-arrow','›'));
         line.append(node);
@@ -508,7 +532,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       };
       const title=t('最短调用路径','Shortest call path');
       root.append(el('strong','',this.preview?t('首项预览','First match')+' · '+title:title),line);
-      if (entry.api!=='main') append(this.step(entry.name || irq_name(entry),entry,t('打开入口','Open entry'),'entry'));
+      if (entry.api!=='main') append(this.registration(entry));
       append(this.step(fn.name,fn,t('打开函数定义','Open function definition'),'handler'));
       let fork=0;
       while (fn!==item.fn) {
@@ -533,7 +557,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (change) line.append(change);
         fn=next;
       }
-      append(this.step(item.row.name,item.row,t('访问位置','Access site'),'end',()=>this.open(item)),item.row);
+      append(this.endpoint(item),item.row);
     }
 
     choices(fn,sites,index) {
