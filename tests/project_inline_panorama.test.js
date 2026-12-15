@@ -1041,6 +1041,60 @@ test('backtracking a draft restores paged entries, exact columns and focus witho
   });
 });
 
+test('find the applied entry and exact branch while preserving a filtered draft page',browser_required,t=>{
+  const files={'sink.c':['void sink(void) { publish(); }'],'stage.c':['void stage(void) { sink(); sink(); }']};
+  for (let i=0;i<32;i++) {
+    const name='worker_'+String(i).padStart(2,'0');
+    files[name+'.c']=['void '+name+'(void) {',...Array(i===31?48:1).fill('  stage(); stage();'),'}',
+      'K_THREAD_DEFINE(job_'+name+', 512, '+name+', 0, 0, 0, 3, 0, 0);'];
+  }
+  return runStudio(t,application(files),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const target=model.functions.find(row=>row.name==='sink'),worker=model.functions.find(row=>row.name==='worker_31');
+    receive({type:'openProjectStudio',application:'Workers',trusted:true});receive(model);
+    receive({type:'projectLocation',uri:target.uri,line:1,column:6});
+    const req=messages.findLast(m=>m.op==='controlFlow');
+    receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    const path=document.querySelector('.pan-path .pan-call-path'),before=messages.length;
+    const one=s=>path.querySelector(s),all=s=>[...path.querySelectorAll(s)];
+    const filter=value=>{
+      const input=one('.call-filter');
+      input.value=value;input.dispatchEvent(new Event('input'));
+    };
+    const show=()=>one('.call-show-picked').click();
+    const trace=()=>{one('.call-up').click();one('.call-origins').click();};
+    trace();
+    filter('worker_31');one('.call-origin').click();filter('L49');all('.call-branch')[1].click();one('.call-branch').click();
+    trace();
+    filter('worker_0');
+    const origins=one('.call-results');
+    show();
+    check(document.activeElement===one('.call-origin') && one('.call-origin').dataset.fn===String(worker.id) &&
+      all('.call-origin').length===1,'recover the selected entry beyond the first page even when excluded');
+    show();
+    check(one('.call-results')===origins && one('.call-filter').value==='worker_0','restore the same entry controls');
+    show();one('.call-compare').click();
+    filter('stage');one('.call-more-results').click();
+    const body=one('.call-results'),list=one('.call-list'),site=worker.calls.at(-1);
+    list.scrollTop=list.scrollHeight;
+    const scroll=list.scrollTop;
+    show();
+    const picked=one('.call-branch');
+    check(all('.call-branch').length===1 && picked.dataset.site===String(site.id) &&
+      document.activeElement===picked && picked.textContent.includes('L49:12'),'focus the exact last occurrence without mounting its predecessors');
+    show();
+    check(body===one('.call-results') && all('.call-branch').length===48 && list.scrollTop===scroll &&
+      one('.call-filter').value==='stage','restore the expanded page, scroll and query without rebuilding');
+    picked.click();filter('L3');show();one('.call-branch').click();one('.call-previous').click();
+    check(document.activeElement===one('.call-branch') && one('.call-branch').dataset.site===String(site.id),
+      'previous choice recovers the isolated call');
+    show();
+    check(one('.call-filter').value==='L3' && all('.call-branch').length===2 && messages.length===before,
+      'recover a separate draft filter without jumping to the editor');
+  });
+});
+
 test('switch between function groups and source order without moving the editor or losing the active call',browser_required,t=>
   runStudio(t,application({
     'main.c':['int main(int rc) {','  emit(1); log_state(2); emit(3);','  if (rc) log_state(4);','  else emit(5);',

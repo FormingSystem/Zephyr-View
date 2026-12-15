@@ -72,9 +72,10 @@ globalThis.ZephyrCallSources=(()=>{
     choose(choice,item) {
       const list=item.closest('.call-list');
       const body=list.querySelector('.call-results');
-      const shown=body.childElementCount-(body.querySelector('.call-more-results')?1:0);
+      const shown=body.dataset.batch ?? this.shown(body);
       choice.reading={
         query:this.query,
+        returnTop:body.dataset.returnTop,
         // A partially filled page must still scan past the final match.
         limit:Math.ceil(shown/pageSize)*pageSize,
         offset:item.getBoundingClientRect().top-list.getBoundingClientRect().top,
@@ -91,11 +92,15 @@ globalThis.ZephyrCallSources=(()=>{
       this.redraw(reading.query);
       this.restoreCount=undefined;
       const list=this.nav.root.querySelector('.call-list');
+      const prefix=list.querySelector('.call-prefix');
+      if (prefix) prefix.open=reading.expanded;
+      if (reading.returnTop!==undefined) {
+        list.scrollTop=Number(reading.returnTop);
+        list.querySelector('.call-show-picked')?.click();
+      }
       const item=[...list.getElementsByClassName(reading.kind)].find(button=>
         button.dataset.site===reading.site && button.dataset.fn===reading.fn);
       if (!item) return;
-      const prefix=list.querySelector('.call-prefix');
-      if (prefix) prefix.open=reading.expanded;
       // Clamp to the visible area when the split was resized inside a branch.
       const box=item.getBoundingClientRect(),area=list.getBoundingClientRect();
       const top=Math.max(list.querySelector('.call-summary').offsetHeight,
@@ -514,6 +519,7 @@ globalThis.ZephyrCallSources=(()=>{
       if (mapped) return ZephyrEntryMap.draw(this,list,key,pageSize);
       this.entryRows??=trace.roots.map(entry=>({
         key:key(entry),
+        picked:entry.fn.id===nav.path[0].fn.id,
         build:()=>{
           const {fn,distance,compileState}=entry;
           const item=this.action('',()=>this.continue([{fn}],item),'call-origin');
@@ -563,11 +569,12 @@ globalThis.ZephyrCallSources=(()=>{
       const {el}=ThreadStudioUI,{t,nav,trace}=this;
       const alternatives=groups.flatMap(group=>group.sites.map(site=>({group,site})));
       alternatives.sort(compare?(a,b)=>a.group.distance-b.group.distance || byLocation(a,b):byLocation);
+      const applied=new Set(nav.path.map(row=>row.via));
       return alternatives.map(({group,site})=>{
         const {expression,guards,key}=this.describe(site);
         const condition=guards.at(-1);
         return {
-          site,key:words(group.name,group.fn.path,site.path,key).replaceAll('\\','/'),
+          site,picked:applied.has(site),key:words(group.name,group.fn.path,site.path,key).replaceAll('\\','/'),
           build:()=>{
             const item=this.action('',()=>{
               const next=[...path,{fn:group.fn,via:site}];
@@ -575,7 +582,7 @@ globalThis.ZephyrCallSources=(()=>{
               else this.continue(next,item);
             },'call-branch');
             item.dataset.site=site.id;
-            item.setAttribute('aria-pressed',String(nav.path.some(row=>row.via===site)));
+            item.setAttribute('aria-pressed',String(applied.has(site)));
             item.title=[site.path+' · '+at(site)+' → '+nav.view.label(group.fn),expression,...guards].join('\n');
             const label=site.args && group.sites.length>1?expression:group.name;
             item.append(el('span','call-position',at(site)),el('strong','',label));
@@ -718,6 +725,42 @@ globalThis.ZephyrCallSources=(()=>{
       };
       const detailed=rows.some(row=>row.direct && row.sites.length>1) || list.querySelector('.call-order');
       this.results(list,body,detailed || rows.length>=6 || count>=10,render);
+      if (choice || rows===this.entryRows) this.showPicked(list,body,rows);
+    }
+
+    shown(body) {
+      return body.childElementCount-(body.querySelector('.call-more-results')?1:0);
+    }
+
+    // Look up the applied path independently of a draft search. Park its
+    // actual page and controls so a round trip needs no filtering or paging.
+    showPicked(list,body,rows) {
+      const search=list.querySelector('.call-filter');
+      if (!search) return;
+      const selected=rows.find(row=>row.picked);
+      if (!selected) return;
+      const {t}=this;
+      const label=selected.site?t('定位已选调用','Show selected call'):t('定位已选入口','Show selected entry');
+      const preview=ThreadStudioUI.el('div','call-results');
+      const show=this.action(label,()=>{
+        if (list.contains(preview)) {
+          preview.replaceWith(search,body);
+          show.textContent=label;
+          list.scrollTop=Number(preview.dataset.returnTop);
+          show.focus({preventScroll:true});
+          return;
+        }
+        preview.dataset.batch=this.shown(body);
+        preview.dataset.returnTop=list.scrollTop;
+        preview.replaceChildren(selected.build());
+        search.remove();
+        body.replaceWith(preview);
+        show.textContent=t('返回列表','Back to list');
+        const item=preview.querySelector('button');
+        list.scrollTop+=item.getBoundingClientRect().top-list.getBoundingClientRect().top-list.querySelector('.call-summary').offsetHeight;
+        item.focus({preventScroll:true});
+      },'call-show-picked');
+      list.querySelector('.call-summary').append(show);
     }
 
     results(list,body,searchable,render) {
