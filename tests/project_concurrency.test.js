@@ -1959,6 +1959,31 @@ test('shared handlers and calls identify the next distinct access without replac
       q('.concurrency-shared-calls .concurrency-origin-pages button:last-child').click();
       check(calls().length===4 && document.activeElement===calls()[0],'last page and focus');
       jump(calls()[0],fn('stage_3').calls[0]);
+      const search=()=>q('.concurrency-shared-calls input');
+      const find=value=>{search().value=value;search().dispatchEvent(new Event('input'));};
+      const key=key=>search().dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      const count=sent.length,target=fn('stage_7').calls[0];
+      search().focus();
+      find('L1');
+      check(!calls().length && q('.concurrency-shared-calls .concurrency-origin-pages').hidden,'line matches are exact');
+      find('L10');
+      check(calls().length===1 && calls()[0].textContent.includes('stage_6'),'L10 expands beyond L1');
+      find('SRC\\events.c Stage_6 L10:'+(target.column+2));
+      check(!calls().length,'reject an adjacent source column');
+      find('SRC\\events.c Stage_6 L10:'+(target.column+1));
+      check(calls().length===1 && calls()[0].textContent.includes('stage_6') && document.activeElement===search(),
+        'match a callee and exact column across pages without losing focus');
+      key('Enter');
+      check(document.activeElement===calls()[0] && sent.length===count,'Enter inspects without jumping to the editor');
+      jump(calls()[0],target);
+      const stale=search();
+      expand().click();expand().click();
+      check(search().value===stale.value && calls().length===1,'restore the same filtered segment after collapse');
+      stale.value='gone';stale.dispatchEvent(new Event('input'));
+      check(calls().length===1,'detached search cannot alter the new view');
+      search().focus();key('Escape');
+      check(!search().value && calls().length===4 && calls()[0].textContent.includes('stage_2') &&
+        document.activeElement===search() && sent.length===count+1,'clearing search returns to the exact original page');
       const old=fork()[1],page=calls()[0];
       jump(fork()[0],fn('signal').calls[0]);jump(old,fn('signal').calls[1]);
       q('.concurrency-comparison .concurrency-footer .concurrency-walk button:last-child').click();
@@ -2384,6 +2409,19 @@ test('fold long shared calls in both paths and keep each split and selected colu
         right[0].getAttribute('aria-expanded')==='false' && joins.querySelector('output').textContent==='2 / 2' &&
         joins.querySelector('.concurrency-join-source').textContent.includes('store_7') && sent.length===count,
         'expanding one segment aligns the other pane and shared summary without opening source');
+      const expandSummary=()=>q('.concurrency-shared-calls [aria-expanded]').click();
+      expandSummary();
+      const field=q('.concurrency-shared-calls input');
+      field.focus();field.value='store_3';field.dispatchEvent(new Event('input'));
+      for (const key of ['ArrowLeft','Home','End']) field.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      check(joins.querySelector('output').textContent==='2 / 2' && all('.concurrency-shared-call').length===1 &&
+        document.activeElement===field && sent.length===count,'editing a filter cannot navigate to another shared segment');
+      const [prevJoin,nextJoin]=joins.querySelectorAll('.concurrency-walk button');
+      prevJoin.click();expandSummary();
+      check(q('.concurrency-shared-calls input').value==='' && all('.concurrency-shared-call').length===6,'other segments filter independently');
+      nextJoin.click();expandSummary();
+      check(q('.concurrency-shared-calls input').value==='store_3' && all('.concurrency-shared-call').length===1 &&
+        visible(middle) && sent.length===count,'restore the visited filter without changing either route');
       middle.click();
       check(sent.at(-1).id===last.id && sent.at(-1).preserveFocus,'open the exact repeated call column after expansion');
       q('.concurrency-next').click();
@@ -2456,6 +2494,19 @@ test('reuse the current pair of shared call sites across a long path and ignore 
       for (let i=1;i<=25;i++) {threads[i%2].click();move[i%2].click();}
       check(!reads && definition===q('.concurrency-join-source') && pair.at===1,
         'same-handler registration and access changes do not scan either path or rebuild the links');
+      q('.concurrency-shared-calls [aria-expanded]').click();
+      const browse=pair.origins.joins.matches[0].browse;
+      const input=q('.concurrency-shared-calls input');
+      const find=word=>{input.value=word;input.dispatchEvent(new Event('input'));};
+      check(!browse.index && all('.concurrency-shared-call').length===6,'opening the summary materializes a page only');
+      find('stage');
+      const index=browse.index;
+      check(index.length===48 && browse.hits.length===47 && all('.concurrency-shared-call').length===6,
+        'index the segment only on first query and still render just one page');
+      find('stage_2');find('stage_20');find('dispatch');
+      check(browse.index===index && all('.concurrency-shared-call').length===1 &&
+        q('.concurrency-shared-call').textContent.includes('dispatch') && !reads,
+        'changing filters reuses the same index without walking either route');
       q('.concurrency-sync').click();
       check(!!q('.concurrency-common-step') && !q('.concurrency-join-source'),'aligned entries share a long prefix');
       let middleReads=0;

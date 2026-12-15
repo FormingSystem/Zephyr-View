@@ -380,7 +380,8 @@
 .concurrency-shared-calls,.concurrency-fork {
   display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;flex-basis:100%;min-width:0;
 }
-.concurrency-shared-calls:empty {display:none;}
+.concurrency-shared-calls:empty,.concurrency-shared-calls .concurrency-origin-pages[hidden] {display:none;}
+.concurrency-shared-results {display:contents;}
 .concurrency-joins strong {overflow-wrap:anywhere;}
 .concurrency-joins small {font-variant-numeric:tabular-nums;}
 .concurrency-joins .concurrency-shared-call {border-color:var(--diagram-io);}

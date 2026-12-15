@@ -1306,7 +1306,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           this.calls();this.chain.querySelector('[aria-expanded]').focus();
           return;
         }
-        if (this.matches.length<2) return;
+        if (event.target.tagName==='INPUT' || this.matches.length<2) return;
         const at={ArrowLeft:this.at-1,ArrowRight:this.at+1,Home:0,End:this.matches.length-1}[event.key];
         if (at===undefined) return;
         event.preventDefault();event.stopPropagation();
@@ -1455,19 +1455,74 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       move(a,b);
     }
 
-    calls(offset) {
+    // Only a visited, paged segment needs a search index. Keep the page and
+    // query on that segment, never on the access endpoint or a detached DOM.
+    browse(match) {
+      const {chain,pair}=this,{t}=pair.panel;
+      const state=match.browse??={value:'',start:0,unfiltered:0};
+      const input=el('input','concurrency-entry-search');
+      input.type='search';
+      input.value=state.value;
+      input.placeholder=t('被调函数、实参、文件或 L12:3','Callee, argument, file or L12:3');
+      input.setAttribute('aria-label',t('筛选共用调用段','Filter shared calls')+' · '+input.placeholder);
+      const count=el('output','concurrency-match-count');
+      const previous=button(t('上一页','Previous page'),()=>page(state.start-result_page,true));
+      const next=button(t('下一页','Next page'),()=>page(state.start+result_page,true));
+      const pages=el('div','concurrency-origin-pages',previous,next);
+      const results=el('div','concurrency-shared-results');
+      chain.append(el('div','concurrency-entry-filter',input,count,pages),results);
+      const page=(start,focus=false)=>{
+        if (!chain.contains(input)) return;
+        const size=state.hits?.length ?? match.size;
+        const end=Math.min(start+result_page,size);
+        state.start=start;
+        if (!state.hits) state.unfiltered=start;
+        pages.hidden=size<=result_page;
+        previous.disabled=!start;next.disabled=end===size;
+        count.textContent=(end?start+1+'–'+end:'0')+' / '+size;
+        results.replaceChildren();
+        if (!size) results.append(el('small','concurrency-note',t('没有匹配的调用点。','No matching call sites.')));
+        for (let i=start;i<end;i++) {
+          const row=state.hits?state.hits[i].row:this.left[match.start+i].row;
+          results.append(this.source('',row.name,row,'concurrency-shared-call'));
+        }
+        if (focus) results.firstElementChild.focus();
+      };
+      input.oninput=()=>{
+        if (!chain.contains(input)) return;
+        state.value=input.value;
+        const query=input.value.trim().toLowerCase().replaceAll('\\','/');
+        if (state.query===query) return;
+        if (query) {
+          const {terms,accepts,exact}=registration_terms(query);
+          state.index??=this.left.slice(match.start,match.start+match.size).map(({row})=>({
+            row,text:[call_label(row.name,row),row.path,position(row)].join(' ').toLowerCase().replaceAll('\\','/')
+          }));
+          const base=state.hits && !state.exact && query.startsWith(state.query)?state.hits:state.index;
+          state.hits=base.filter(({row,text})=>accepts(row) && terms.every(term=>text.includes(term)));
+          state.exact=exact;
+        } else state.hits=undefined;
+        state.query=query;
+        page(query?0:state.unfiltered);
+      };
+      input.onkeydown=event=>{
+        if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+        if (event.key==='Escape' && input.value) {input.value='';input.oninput();}
+        else if (event.key==='ArrowDown' || event.key==='Enter') results.querySelector('button')?.focus();
+        else return;
+        event.preventDefault();event.stopPropagation();
+      };
+      page(state.start);
+    }
+
+    calls(expanded=false) {
       const match=this.matches[this.at],{start,size}=match,{t}=this.pair.panel;
       this.chain.replaceChildren();
-      this.expanded=offset!==undefined;
+      this.expanded=expanded;
       if (!size) return;
       const call=i=>{
         const {row}=this.left[start+i];
         this.chain.append(this.source('',row.name,row,'concurrency-shared-call'));
-      };
-      const move=at=>{
-        if (!this.pair.live() || this.matches[this.at]!==match) return;
-        this.calls(at);
-        this.chain.querySelector(at===undefined?'[aria-expanded]':'.concurrency-shared-call').focus();
       };
       const label=t('共用调用段','Shared calls');
       this.chain.append(el('strong','',label+' · '+size));
@@ -1475,24 +1530,23 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         for (let i=0;i<size;i++) call(i);
         return;
       }
-      const toggle=button(this.expanded?t('收起','Collapse'):'… +'+(size-2),()=>move(this.expanded?undefined:0));
-      toggle.setAttribute('aria-expanded',String(this.expanded));
-      toggle.title=this.expanded?t('收起共用调用段','Collapse shared calls'):t('查看共用调用段','Browse shared calls');
+      const toggle=button(expanded?t('收起','Collapse'):'… +'+(size-2),()=>{
+        if (!this.pair.live() || !this.chain.contains(toggle)) return;
+        this.calls(!expanded);
+        const target=this.chain.querySelector(expanded?'[aria-expanded]':'.concurrency-shared-call');
+        (target || this.chain.querySelector('input')).focus();
+      });
+      toggle.setAttribute('aria-expanded',String(expanded));
+      toggle.title=expanded?t('收起共用调用段','Collapse shared calls'):t('查看共用调用段','Browse shared calls');
       toggle.setAttribute('aria-label',toggle.title);
-      if (!this.expanded) {
+      if (!expanded) {
         call(0);
         this.chain.append(toggle);
         call(size-1);
         return;
       }
-      const end=Math.min(offset+result_page,size);
-      for (let i=offset;i<end;i++) call(i);
-      if (size>result_page) {
-        const back=button(t('上一页','Previous page'),()=>move(offset-result_page));
-        const next=button(t('下一页','Next page'),()=>move(end));
-        back.disabled=!offset;next.disabled=end===size;
-        this.chain.append(el('div','concurrency-origin-pages',back,(offset+1)+'–'+end+' / '+size,next));
-      }
+      if (size>result_page) this.browse(match);
+      else for (let i=0;i<size;i++) call(i);
       this.chain.append(toggle);
     }
 
