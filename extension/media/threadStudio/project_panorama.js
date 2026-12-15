@@ -525,6 +525,9 @@ globalThis.ZephyrProjectPanorama=(()=>{
           inlineOrder:item.inlineOrder,inlineScopes:item.inlineScopes,unreachable:item.unreachable===true,bareReturn:item.bareReturn,
           compileState:item.compileState,conditionState:item.conditionState,buildEvidence:graph.buildEvidence,
           name:item.kind==='end'?this.t('出口','Exit'):item.header || item.name,row,file:group,detail:detail.join('\n')};
+        if (item.compileState && this.pathNav) {
+          for (const site of row.sites) this.pathNav.states.set(site,item.compileState);
+        }
         group.nodes.push(n);nodes.set(n.key,n);
       }
       for (const e of graph.edges) edges.push({...e,kind:'flow',row:nodes.get(e.from).row,detail:flowLabel(e,this.t,nodes.get(e.from),nodes.get(e.to))});

@@ -12,6 +12,8 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.plot=view.control;
       this.t=view.t;
       this.path=[];
+      this.states=new Map();
+      this.sources=ZephyrCallSources.mount(this);
       this.root=el('nav','pan-call-path');
       this.root.hidden=true;
       this.root.setAttribute('aria-label',this.t('调用路径','Call path'));
@@ -28,6 +30,8 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (this.model!==model) {
         if (this.path.length) this.resume=this.snapshot();
         this.model=model;
+        this.states.clear();
+        this.sources.cancel();
         this.index=this.pending=this.buttons=this.drawer=undefined;
         this.path=[];
         this.root.replaceChildren();
@@ -47,12 +51,14 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.root.hidden=!this.view.inline || !this.path.length || !this.plot.relationshipsVisible;
       if (this.root.hidden && this.drawer) {
         this.drawer=undefined;
+        this.sources.cancel();
         this.render();
       }
     }
 
     reset(path) {
       this.path=path;
+      this.sources.cancel();
       this.expanded=false;
       this.drawer=this.selectedSite=undefined;
       this.render();
@@ -170,6 +176,10 @@ globalThis.ZephyrCallNavigation=(()=>{
       const exact=cursor && sites.find(site=>site.line===cursor.line && site.column<=cursor.column &&
         cursor.column<site.column+site.name.length);
       this.selectedSite=exact || (sites.includes(this.selectedSite)?this.selectedSite:sites.length===1?sites[0]:undefined);
+      if (this.drawer==='down' && this.selectedSite && !this.sources.query && !this.buttons.has(this.selectedSite) &&
+        this.index.down(this.view.selected).some(group=>group.sites.includes(this.selectedSite))) {
+        this.render();
+      }
       this.highlight();
     }
 
@@ -187,6 +197,7 @@ globalThis.ZephyrCallNavigation=(()=>{
     }
 
     toggle(direction) {
+      this.sources.cancel();
       this.drawer=this.drawer===direction?undefined:direction;
       this.render();
       this.root.querySelector('.call-'+direction).focus({preventScroll:true});
@@ -206,7 +217,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       const picker=(label,direction,count)=>{
         const button=this.action(label+' '+count,()=>this.toggle(direction),'call-'+direction);
         button.setAttribute('aria-expanded',String(direction===this.drawer));
-        button.disabled=!count;
+        button.disabled=!count && direction==='down';
         return button;
       };
       const trail=this.trail();
@@ -215,13 +226,8 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.root.replaceChildren(bar);
       this.buttons=new Map();
       if (this.drawer) {
-        const callers=this.drawer==='up',states=new Map();
-        if (!callers) for (const node of this.plot.functionBody?.data.nodes.values() || []) {
-          for (const site of node.row.sites) if (node.compileState) states.set(site,node.compileState);
-        }
-        const list=el('div','call-list');
-        for (const group of callers?up:down) list.append(this.group(group,callers,states));
-        this.root.append(list);
+        const callers=this.drawer==='up';
+        this.root.append(this.sources.draw(callers?up:down,callers));
         this.highlight();
       }
       trail.scrollLeft=trail.scrollWidth;
@@ -243,6 +249,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         if (via) {
           const line=el('span','call-link','L'+via.line);
           line.title=via.path+' · '+position(via);
+          this.annotate(line,via);
           trail.append(line);
         }
         const level=this.action(fn.name,()=>this.backTo(i),'call-level');
@@ -256,7 +263,15 @@ globalThis.ZephyrCallNavigation=(()=>{
       return trail;
     }
 
-    group(group,callers,states) {
+    annotate(element,site) {
+      const state=this.states.get(site) || site.compileState || (site.conditional?'unknown':undefined);
+      if (!state) return;
+      element.dataset.compileState=state;
+      if (state==='inactive') element.title+=' · '+this.t('当前构建已裁剪','Excluded from this build');
+      if (state==='unknown') element.title+=' · '+this.t('编译条件待确认','Build condition unknown');
+    }
+
+    group(group,callers) {
       const {el}=ThreadStudioUI;
       const {fn,name,sites,reason}=group;
       const row=el('div','call-group');
@@ -287,7 +302,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       label.title=fn?this.view.label(fn):description;
       row.append(label,el('small','call-file',description));
       const choices=el('div','call-sites');
-      for (const site of sites) {
+      const append=site=>{
         const item=this.action(position(site),()=>{
           if (callers) return open(site);
           prompt.hidden=true;
@@ -296,13 +311,33 @@ globalThis.ZephyrCallNavigation=(()=>{
         this.buttons.set(site,item);
         item.dataset.site=site.id;
         item.title=site.path+' · '+position(site);
-        const state=states.get(site);
-        if (state) {
-          item.dataset.compileState=state;
-          if (state==='inactive') item.title+=' · '+this.t('当前构建已裁剪','Excluded from this build');
-          if (state==='unknown') item.title+=' · '+this.t('编译条件待确认','Build condition unknown');
-        }
+        this.annotate(item,site);
         choices.append(item);
+      };
+      // A single helper can have hundreds of callers within one dispatcher.
+      // Show the chosen occurrence even when it falls beyond the first batch.
+      let end=0;
+      const next=()=>{
+        const limit=Math.min(end+24,sites.length);
+        while (end<limit) {
+          const site=sites[end++];
+          this.buttons.get(site)?.remove();
+          append(site);
+        }
+        if (end<sites.length) {
+          const more=this.action(this.t('更多位置','More sites')+' · '+(sites.length-end),()=>{
+            more.remove();
+            next();
+            this.highlight();
+          },'call-more-sites');
+          choices.append(more);
+        }
+      };
+      next();
+      const current=chosen();
+      if (current && !this.buttons.has(current)) {
+        append(current);
+        choices.prepend(this.buttons.get(current));
       }
       row.append(choices);
       if (callers && !recursive) row.append(this.action(this.t('上溯','Go to caller'),()=>select(site=>this.go(this.callerPath(fn),site)),'call-ascend'));

@@ -212,7 +212,7 @@ function exercise({model,graphs}) {
 
 function runStudio(t,input,exercise) {
   return exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
     'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram','flowRouteColors'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
@@ -633,3 +633,149 @@ test('watch startup keeps the continuing path straight past two early returns in
     check(jump.op==='flowLocation' && jump.id===fn.id && jump.step===id(11),'early return opens its own source location');
   });
 });
+
+test('trace to a bound entry keeps the target fixed and chooses a precise shortest path one decision at a time',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) { pump(); return 0; }'],
+    'worker.c':['void worker(void) { draw(); }','K_THREAD_DEFINE(renderer, 1024, worker, 0, 0, 0, 5, 0, 0);'],
+    'pump.c':['void pump(void) {','  if (failed) report();','  else update();','}'],
+    'calls.c':['void report(void) { draw(); }','void update(void) {','  draw(); draw();','}'],
+    'screen.c':['void draw(void) {','  flush();','}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const request=messages.findLast(m=>m.op==='controlFlow');
+      receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    };
+    const fn=name=>model.functions.find(f=>f.name===name);
+    receive({type:'openProjectStudio',application:'Origins',trusted:true});receive(model);answer();
+    receive({type:'projectLocation',uri:fn('draw').uri,line:2,column:3});answer();
+    const path=document.querySelector('.pan-path .pan-call-path'),scene=path.parentNode.querySelector('.pan-scene');
+    const elements=selector=>[...path.querySelectorAll(selector)],click=selector=>path.querySelector(selector).click();
+    const trail=()=>elements('.call-level').map(el=>el.dataset.fn).join('/');
+    const rows=()=>elements('.call-branch').map(el=>el.dataset.site).join('/');
+    const ids=items=>items.map(item=>item.id).join('/');
+    const root=name=>click('.call-origin[data-fn="'+fn(name).id+'"]');
+    const start=()=>{click('.call-up');click('.call-origins');};
+    const view=scene.style.transform,events=messages.length;
+    check(trail()===String(fn('draw').id),'no arbitrary caller when opening the target from the editor');
+    click('.call-up');
+    check(elements('.call-group').length===3 && !elements('.call-origin').length,'direct callers until explicitly requested');
+    click('.call-origins');
+    const roots=elements('.call-origin');
+    check(roots.length===2 && roots[0].textContent.includes('renderer') && roots[0].textContent.includes('1 call') &&
+      roots[1].textContent.includes('3 calls'),'distinct bound entries sorted by minimum call count');
+    root('main');
+    check(rows()===ids(fn('pump').calls) && elements('.call-branch')[0].textContent.includes('if (failed)'),
+      'choose between guarded peers in source order, skipping the unique main edge');
+    elements('.call-branch')[1].click();
+    check(rows()===ids(fn('update').calls) && elements('.call-branch')[1].textContent.includes('L3:11'),
+      'repeat sites remain distinct at the next choice');
+    click('.call-previous');
+    check(rows()===ids(fn('pump').calls),'back restores the previous choice');
+    path.querySelector('.call-branch').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(trail()===String(fn('draw').id) && !path.querySelector('.call-list'),'cancel only discards the draft');
+    start();root('worker');
+    check(trail()===ids([fn('worker'),fn('draw')]) && !path.querySelector('.call-list'),'unique route is applied immediately');
+    start();root('main');elements('.call-branch')[1].click();elements('.call-branch')[1].click();
+    check(trail()===ids(['main','pump','update','draw'].map(fn)) && !path.querySelector('.call-list'),'commit chosen route');
+    check(messages.length===events && scene.style.transform===view,'no extra host requests, source jumps or camera movement');
+    dispatchEvent(new KeyboardEvent('keydown',{altKey:true,key:'ArrowLeft'}));
+    check(trail()===ids([fn('worker'),fn('draw')]),'back restores the other entry, skipping partial choices');
+    dispatchEvent(new KeyboardEvent('keydown',{altKey:true,key:'ArrowRight'}));
+    click('.call-parent');
+    check(messages.at(-1).op==='reveal' && messages.at(-1).id===fn('update').calls[1].id,
+      'up one level goes to the exact occurrence chosen in the branch picker');
+    answer();
+    check(path.parentNode.querySelector('.flow-step[aria-pressed=true]')?.textContent.includes('draw'),'caller flow follows');
+  }));
+
+test('entry routes reuse build evidence, mark uncertain conditions and never invent an entry',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {','#if FLAG','  paint();','#else','  run();','#endif','  return 0;','}'],
+    'run.c':['void run(void) {','#ifdef MAYBE','  paint();','#endif','}'],
+    'screen.c':['void paint(void) { tick(); }','void orphan(void) { tick(); }']
+  },{macros:new Map([['FLAG','0']])}),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const fn=name=>model.functions.find(f=>f.name===name);
+    receive({type:'openProjectStudio',application:'Conditional origins',trusted:true});receive(model);
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    const trace=name=>{
+      const f=fn(name);
+      receive({type:'projectLocation',uri:f.uri,line:f.line,column:f.column});answer();
+      path.querySelector('.call-up').click();
+      path.querySelector('.call-origins').click();
+    };
+    answer();trace('paint');
+    const root=path.querySelector('.call-origin');
+    check(root?.textContent.includes('2 calls') && root.querySelector('.call-warning'),
+      'exclude proven inactive direct call and label uncertain remaining path');
+    root.click();
+    check(path.querySelectorAll('.call-level').length===3,'take the only remaining route via run');
+    trace('orphan');
+    check(!path.querySelector('.call-origin') && path.querySelector('.call-empty').textContent.includes('No bound entry'),
+      'an unreferenced symbol alone is not an entry');
+  }));
+
+test('large caller and entry lists can be filtered beyond the initial page',browser_required,t=>{
+  const names=Array.from({length:40},(_,i)=>'worker_'+i);
+  const sources={'main.c':['int main(void) { target(); return 0; }'],'leaf.c':['void target(void) { tick(); }']};
+  for (const name of names) sources[name+'.c']=['void '+name+'(void) { target(); }',
+    'K_THREAD_DEFINE(thread_'+name+', 512, '+name+', 0, 0, 0, 3, 0, 0);'];
+  return runStudio(t,application(sources),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Workers',trusted:true});receive(model);
+    const target=model.functions.find(fn=>fn.name==='target');
+    receive({type:'projectLocation',uri:target.uri,line:target.line,column:target.column});
+    const request=messages.findLast(m=>m.op==='controlFlow');
+    receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const filter=value=>{
+      const field=path.querySelector('.call-filter');
+      field.value=value;field.dispatchEvent(new Event('input'));
+    };
+    path.querySelector('.call-up').click();
+    check(path.querySelectorAll('.call-group').length<41,'limit the first DOM batch');
+    filter('worker_39.c');
+    check(path.querySelectorAll('.call-group').length===1 && path.querySelector('.call-name').textContent==='worker_39',
+      'find a caller from a later page');
+    filter('no-such-file');check(path.querySelector('.call-empty'),'empty results are explicit');
+    filter('');path.querySelector('.call-more-results').click();
+    check(path.querySelectorAll('.call-group').length===41,'all callers still available');
+    path.querySelector('.call-origins').click();filter('thread_worker_39');
+    check(path.querySelectorAll('.call-origin').length===1,'filter by thread name');
+    path.querySelector('.call-origin').click();
+    check(path.querySelector('.call-entry').textContent==='thread_worker_39','apply a filtered entry');
+  });
+});
+
+test('a heavily repeated call pages its locations and follows the editor outside the first batch',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {',...Array.from({length:65},(_,i)=>'  emit('+i+');'),'  return 0;','}'],
+    'output.c':['void emit(int i) {}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Many sites',trusted:true});receive(model);
+    const request=messages.findLast(m=>m.op==='controlFlow');
+    receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    const main=model.functions.find(fn=>fn.id===request.id),last=main.calls.at(-1);
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const sites=()=>[...path.querySelectorAll('.call-site')];
+    path.querySelector('.call-down').click();
+    check(sites().length<65 && path.querySelector('.call-more-sites'),'limit a single large group');
+    receive({type:'projectLocation',uri:last.uri,line:last.line,column:last.column});
+    check(path.querySelector('.call-site[aria-pressed=true]')?.dataset.site===String(last.id),'selected site remains visible');
+    for (let i=0;i<3;i++) path.querySelector('.call-more-sites')?.click();
+    check(sites().map(item=>item.dataset.site).join()===main.calls.map(call=>call.id).join(),'paging produces no duplicates');
+    const filter=path.querySelector('.call-filter');
+    filter.value='L66:3';filter.dispatchEvent(new Event('input'));
+    check(sites().length===1 && sites()[0].dataset.site===String(last.id),'filter selects exact location');
+  }));

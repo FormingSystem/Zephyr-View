@@ -71,14 +71,34 @@
 .call-link::before {left:0;width:5px;height:5px;border-radius:50%;background:currentColor;}
 .call-link::after {right:0;border-block:4px solid transparent;border-left:6px solid currentColor;}
 .call-list {max-height:min(23vh,17rem);overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--diagram-border);}
+.call-summary,.call-question,.pan-call-path :is(.call-origin,.call-branch) {
+  display:flex;align-items:center;flex-wrap:wrap;gap:.3em .75em;min-width:0;
+}
+.call-summary {position:sticky;top:0;background:var(--diagram-paper);color:var(--diagram-muted);z-index:1;padding:.12em 0;}
+.call-summary>:last-child {margin-inline-start:auto;}
+.call-question,.call-empty {display:flex;padding:.45em .55em;overflow-wrap:anywhere;}
+.call-question {background:var(--vscode-editor-inactiveSelectionBackground);border-radius:3px;}
+.call-list .call-filter {
+  width:100%;box-sizing:border-box;padding:.32em .5em;border:1px solid var(--vscode-input-border,var(--diagram-border));
+  color:var(--vscode-input-foreground,var(--diagram-text));background:var(--vscode-input-background,var(--diagram-paper));
+}
+.pan-call-path :is(.call-origin,.call-branch) {
+  width:100%;padding:.45em .55em;white-space:normal;text-align:left;overflow-wrap:anywhere;
+}
+.call-results strong,.call-question strong,.call-position {font-family:var(--vscode-editor-font-family,monospace);}
+.call-position {color:var(--diagram-text);min-width:6ch;}
+.call-distance {margin-inline-start:auto;color:var(--diagram-muted);}
+.call-warning {color:var(--vscode-editorWarning-foreground,var(--diagram-irq));}
+.call-list>.call-warning {display:block;padding:.4em .55em;}
+.call-empty {color:var(--diagram-muted);}
 .call-group {flex-wrap:wrap;padding:.25em .1em;border-bottom:1px solid color-mix(in srgb,var(--diagram-border) 65%,transparent);}
 .call-name,.call-file {min-width:0;max-width:100%;overflow-wrap:anywhere;}
 .pan-call-path .call-name {white-space:normal;text-align:left;}
 .call-file {color:var(--diagram-muted);}
 .call-sites {flex-wrap:wrap;margin-inline-start:auto;}
 .pan-call-path .call-site {font-variant-numeric:tabular-nums;}
-.call-site[data-compile-state=inactive] {opacity:.5;text-decoration:line-through;}
-.call-site[data-compile-state=unknown] {text-decoration:underline dotted;}
+.pan-call-path [data-compile-state=inactive] {opacity:.5;text-decoration:line-through;}
+.pan-call-path [data-compile-state=unknown] {text-decoration:underline dotted;text-underline-offset:2px;}
 .call-prompt {color:var(--vscode-editorWarning-foreground,var(--diagram-irq));}
 @container (max-width: 820px) {
   .call-bar:has(.call-level:nth-of-type(3)) {flex-wrap:wrap;}
