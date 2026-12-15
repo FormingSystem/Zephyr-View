@@ -159,6 +159,14 @@ function createManual(api,context,target) {
       if (worker !== active) return;
       if (data.rebuild) return refresh(true).catch(fail);
       if (data.error) return fail(new Error(data.error));
+      if (data.type==='occurrence') {
+        const {item,sequence}=data;
+        if (sequence!==request.sequence || !items.has(item.id)) return;
+        if (section?.item.id===item.id) section=undefined;
+        items.set(item.id,item);
+        post({...data,session});
+        return;
+      }
       publishPage(active,data).catch(fail);
     });
     active.on('error', error => {if (worker === active) fail(error);});
@@ -226,10 +234,19 @@ function createManual(api,context,target) {
       worker?.postMessage(request);
       return;
     }
+    if (message.type==='occurrence') {
+      const {sequence,at,id}=message;
+      if (message.session!==session || sequence!==request.sequence || !Number.isSafeInteger(at) ||
+          at<0 || !(at<items.get(id)?.point?.total)) return;
+      worker?.postMessage({type:'occurrence',id,at,sequence});
+      return;
+    }
     if (message.type==='compareSettings') {
       if (message.session!==session || message.sequence!==request.sequence) return;
       if (message.id===null) {section=undefined;return;}
-      return compareSettings(items.get(message.id));
+      const item=items.get(message.id);
+      if ((item?.point?.at ?? 0)===(message.at ?? 0)) return compareSettings(item);
+      return;
     }
     if (message.type !== 'open' && message.type !== 'openSetting') return;
     // A workspace switch can still be resolving the new source tree.
@@ -255,7 +272,8 @@ function createManual(api,context,target) {
     if (!row || (row.kind !== 'guide' && (!root || !api.workspace.isTrusted))) return;
     const base = row.kind === 'guide' ? context.extensionUri : api.Uri.file(root);
     const uri = api.Uri.joinPath(base,...row.file.split('/'));
-    return reveal(uri,row.line,0,0);
+    if ((message.at ?? 0)!==(row.point?.at ?? 0)) return;
+    return reveal(uri,row.line,row.point?.column ?? 0,row.point ? row.match.length : 0);
   }
 
   async function reveal(uri,line,column,width) {

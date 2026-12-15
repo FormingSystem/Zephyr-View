@@ -75,6 +75,34 @@ test('build comparison uses unique complete symbols in the excerpt even after th
   assert.deepEqual(first.settings,names);
 });
 
+test('chapter occurrences span clipped excerpts and use exact UTF-16 source columns',()=>{
+  const index=new ManualIndex();
+  index.add('doc','doc/io.rst',[
+    'UART','====','CONFIG_SERIAL_X','🙂 CONFIG_SERIAL and CONFIG_SERIAL',
+    'x'.repeat(5000),'  :kconfig:option:\x60CONFIG_SERIAL\x60 CONFIG_SHELL'
+  ].join('\r\n'));
+  index.add('api','kernel.h','/** CONFIG_SERIAL CONFIG_SERIAL */\nint open_uart(void);');
+  const page=index.search({query:'CONFIG_SERIAL'});
+  const first=page.items.find(item=>item.kind==='doc');
+  assert.equal(page.items.find(item=>item.kind==='api').point,undefined);
+  assert.deepEqual([first.point.total,first.line,first.point.column],[3,4,3]);
+  assert.equal(index.occurrence(first,1).point.column,21);
+  const last=index.occurrence(first,2);
+  assert.equal(last.line,6);
+  assert.equal(last.point.firstLine,4);
+  assert.equal(last.point.column,19);
+  assert.equal(last.preview.slice(last.point.offset,last.point.offset+13),'CONFIG_SERIAL');
+  assert.deepEqual(last.settings,['CONFIG_SERIAL','CONFIG_SHELL']);
+  assert.ok(last.clipped);
+  assert.deepEqual(index.occurrence(first,0),first);
+  assert.equal(page.items[0].point.at,0);
+  for (const at of [3,-1,1.5,'2']) assert.equal(index.occurrence(first,at),undefined);
+  index.add('guide','commands.md','# Code\nUse [a.b] then [a.b] and [axb]');
+  const brackets=index.search({query:'[a.b]'}).items[0];
+  assert.equal(brackets.point.total,2);
+  assert.equal(index.occurrence(brackets,1).point.column,15);
+});
+
 test('API previews use the complete signature and flag excerpts cut inside a description',()=>{
   const index=new ManualIndex();
   index.add('api','include/zephyr/locks.h',[
@@ -275,7 +303,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   }
   await write('VERSION','VERSION_MAJOR = 4\r\nVERSION_MINOR = 5\r\nPATCHLEVEL = 0\r\nEXTRAVERSION = rc1\r\nVERSION_TWEAK = 3');
   await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
-  await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n');
+  await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n');
   await write('doc/releases/old.rst','k_mutex_lock');
   await write('include/zephyr/kernel.h','/** @brief Take the mutex */\nint k_mutex_lock(void);');
   const opened=[], queue=[], listeners={};
@@ -340,6 +368,25 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(saved.files,initial.files);
   await listeners.receive(open);
   assert.equal(opened.length,1);
+  const passage=saved.items.find(row=>row.kind==='doc');
+  const move={type:'occurrence',session:saved.session,sequence:saved.sequence,id:passage.id,at:1};
+  assert.equal(passage.point.total,2);
+  await listeners.receive({...move,at:-1});
+  await listeners.receive({...move,sequence:initial.sequence});
+  await listeners.receive(move);
+  for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  const nextHit=queue.shift();
+  assert.equal(nextHit.type,'occurrence');
+  assert.equal(nextHit.item.line,5);
+  assert.equal(nextHit.item.point.column,4);
+  await listeners.receive({...move,type:'open',at:0});
+  assert.equal(opened.length,1,'old excerpt cannot open the new location');
+  await listeners.receive({...move,type:'open',line:12,column:88,file:'foreign.rst'});
+  const picked=opened.pop();
+  assert.equal(picked.file,path.join(source,'doc/kernel/locks.rst'));
+  assert.equal(picked.options.selection.start.line,4);
+  assert.equal(picked.options.selection.start.character,4);
+  assert.equal(picked.options.selection.end.character,16);
   const other = path.join(root,'other');
   await fs.cp(source,other,{recursive:true});
   let finish;
@@ -641,6 +688,42 @@ function exercise() {
     check(setting.textContent.includes('值已隐藏') && !setting.textContent.includes('bad_tag'),'no previous value');
     send({type:'updating',session:4});
     check(setting.hidden && !setting.childElementCount,'drop settings on target refresh');
+    const raw=':c:func:\x60k_mutex_lock\x60 then k_mutex_lock';
+    const repeated={...doc,match:'k_mutex_lock',preview:raw,point:{firstLine:7,offset:9,at:0,total:2,column:9},line:7};
+    const chapter={...data,sequence:25,items:[repeated]};
+    send({type:'query',query:chapter.query,kind:chapter.kind,page:0});
+    send(chapter);
+    if (!wide) document.querySelector('summary').click();
+    const nav=()=>document.querySelector('.match-walk');
+    const marked=()=>document.querySelector('.current-hit');
+    check(nav().firstChild.disabled && marked().textContent==='k_mutex_lock','active match in RST role');
+    check(marked().parentElement.textContent==='k_mutex_lock then k_mutex_lock','clean RST');
+    nav().lastChild.focus();
+    nav().lastChild.click();
+    check(messages.at(-1).type==='occurrence' && messages.at(-1).at===1,'request next excerpt');
+    const moved={type:'occurrence',sequence:25,session:4,
+      item:{...repeated,point:{...repeated.point,at:1,column:28,offset:28}}};
+    send({...moved,sequence:24});
+    check(nav().children[1].textContent==='1 / 2','ignore stale position');
+    send(moved);
+    check(nav().lastChild.disabled && nav().children[1].textContent==='2 / 2' &&
+      marked().previousSibling.textContent.includes('then'),'next occurrence highlighted');
+    check(document.activeElement===nav().children[1],'boundary focus on locate');
+    document.querySelector('.preview-tools > button').click();
+    check(messages.at(-1).type==='open' && messages.at(-1).at===1,'reveal selected source column');
+    key(nav().children[1],'Home');
+    check(messages.at(-1).type==='occurrence' && messages.at(-1).at===0,'keyboard moves to first');
+    send({...moved,item:repeated});
+    check(nav().firstChild.disabled && document.documentElement.scrollWidth<=innerWidth,'back to first match');
+    key(nav().children[1],'End');
+    send(moved);
+    document.querySelectorAll('nav button')[2].click();
+    send({...data,sequence:26,kind:'api'});
+    key(window,'ArrowLeft',{altKey:true});
+    send({...chapter,sequence:27,items:[repeated]});
+    check(messages.at(-1).type==='occurrence' && messages.at(-1).at===1,'restore the same occurrence on back');
+    send({...moved,sequence:27});
+    check(nav().children[1].textContent==='2 / 2','returned to the chosen hit');
     send({type:'index',session:5,root:'/other'});
     check(!document.querySelector('.preview') && document.querySelector('.bar button').hidden,'switch clears stale preview');
     document.documentElement.dataset.result='pass';

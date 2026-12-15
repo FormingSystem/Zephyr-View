@@ -65,6 +65,7 @@
   matches.append(results,pages);
   workspace.append(matches,reader);
   main.append(header,location,setting,workspace);
+  new ResizeObserver(()=>main.style.setProperty('--header-height',header.offsetHeight+'px')).observe(header);
 
   function openSetting(data) {
     if (current===data && data.setting?.line) host.postMessage({type:'openSetting',session,sequence:data.sequence});
@@ -96,7 +97,7 @@
 
   function clearPage() {
     displaySetting();
-    comparison=selected=restore=undefined;
+    comparison=selected=restore=pendingPoint=undefined;
     automatic=true;
     results.replaceChildren();
     reader.replaceChildren();
@@ -119,7 +120,7 @@
     host.postMessage({type:'search',query:input.value,kind,page});
   }
   function open(item) {
-    if (current?.items.includes(item)) host.postMessage({type:'open', id:item.id,session,sequence:current.sequence});
+    if (current?.items.includes(item)) host.postMessage({type:'open', id:item.id,session,sequence:current.sequence,at:item.point?.at});
   }
   input.addEventListener('blur',()=>{openFirst=false;editing=false;});
   input.addEventListener('input',event=>{
@@ -165,7 +166,7 @@
     (next?.querySelector('summary') || input).focus();
   });
   // Keep the source position stable when a header edit shifts result IDs.
-  const identity = item => JSON.stringify([item.kind,item.file,item.title,item.line]);
+  const identity = item => JSON.stringify([item.kind,item.file,item.title,item.point?.firstLine ?? item.line]);
   const history = [], future = [];
   let selected, restore, automatic=true, editing=false;
   function navigationButtons() {
@@ -182,7 +183,7 @@
   }
   function bookmark() {
     if (restore?.query!==undefined) return restore;
-    return {query:current?.query ?? input.value,kind,page,selected,section:comparisonView(),
+    return {query:current?.query ?? input.value,kind,page,selected,section:comparisonView(),at:current?.items.find(item=>identity(item)===selected)?.point?.at,
       scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
   function remember() {
@@ -236,12 +237,51 @@
     node.append(text.slice(begin));
   }
 
-  function previewText(item) {
-    if (item.kind==='api') return item.preview;
-    return item.preview
+  function previewText(text) {
+    return text
       .replace(/^([=~^*#"+_-])\1{2,}\s*$/gm,'')
       .replace(/:[\w:]+:\x60([^\x60]+)\x60/g,'$1')
       .replace(/^\s*#{1,6}\s+(.+)$/gm,'$1');
+  }
+
+  function renderPassage(preview,item) {
+    const refs=new Set(item.references);
+    if (!item.point) {
+      const source=item.kind==='api' ? item.preview : previewText(item.preview);
+      return referenceText(preview,source,item,refs);
+    }
+    // Mark the position before stripping RST roles and Markdown headings.
+    // If the search itself matched markup, retain the original spelling.
+    const {offset}=item.point;
+    const raw=item.preview;
+    const token=raw.slice(offset,offset+item.match.length);
+    const tagged=previewText(raw.replaceAll('\0','\ufffd').slice(0,offset)+'\0'+raw.slice(offset));
+    let at=tagged.indexOf('\0'), source=tagged.replace('\0','');
+    if (at<0 || source.slice(at,at+token.length)!==token) {
+      source=raw;
+      at=offset;
+    }
+    const link=[...source.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)].find(hit=>
+      hit.index<=at && hit.index+hit[0].length>=at+token.length && refs.has(hit[0]) && hit[0]!==input.value.trim());
+    const left=link?.index ?? at, right=left+(link?.[0] || token).length;
+    referenceText(preview,source.slice(0,left),item,refs);
+    const mark=el('mark','current-hit');
+    if (link) {
+      const control=referenceButton(link[0]);
+      control.replaceChildren(source.slice(left,at),mark,source.slice(at+token.length,right));
+      preview.append(control);
+      refs.delete(link[0]);
+    } else preview.append(mark);
+    mark.textContent=token;
+    referenceText(preview,source.slice(right),item,refs);
+  }
+
+  function referenceButton(name) {
+    const link=button(name,()=>follow(name));
+    link.className='api-reference';
+    const label=/^CONFIG_\w+$/.test(name) ? t('查构建配置','Look up build setting') : t('查阅接口','Look up API');
+    link.title=label+' · '+name;
+    return link;
   }
 
   function referenceText(node,source,item,refs) {
@@ -250,11 +290,7 @@
       const name=match[0];
       if (!refs.delete(name) || name===input.value.trim()) continue;
       highlight(node,source.slice(start,match.index),item.match);
-      const link=button(name,()=>follow(name));
-      link.className='api-reference';
-      const label=/^CONFIG_\w+$/.test(name) ? t('查构建配置','Look up build setting') : t('查阅接口','Look up API');
-      link.title=label+' · '+name;
-      node.append(link);
+      node.append(referenceButton(name));
       start=match.index+name.length;
     }
     highlight(node,source.slice(start),item.match);
@@ -355,7 +391,7 @@
       comparison=open ? {item,body,restore:previous} : undefined;
       previous=undefined;
       body.textContent=open ? t('正在读取配置…','Reading settings…') : '';
-      if (!current.loading) host.postMessage({type:'compareSettings',session,sequence:current.sequence,id:open?item.id:null});
+      if (!current.loading) host.postMessage({type:'compareSettings',session,sequence:current.sequence,id:open?item.id:null,at:item.point?.at});
     }
     if (previous?.key===identity(item)) setOpen(true);
     return box;
@@ -410,28 +446,113 @@
     }
   }
 
+  let pendingPoint;
+  function requestPoint(item,at,position) {
+    if (!current || current.loading || !current.items.includes(item) || !item.point ||
+        at<0 || at>=item.point.total) return;
+    const {id}=item;
+    pendingPoint={id,at,position};
+    host.postMessage({type:'occurrence',session,sequence:current.sequence,id,at});
+  }
+
+  function revealPoint() {
+    const mark=document.querySelector('.preview .current-hit');
+    if (!mark) return;
+    const top=document.querySelector('.preview-tools').getBoundingClientRect().bottom;
+    const bottom=wide.matches ? reader.getBoundingClientRect().bottom : innerHeight;
+    const bounds=mark.getBoundingClientRect();
+    if (bounds.top<top || bounds.bottom>bottom) {
+      const area=wide.matches ? reader : window;
+      area.scrollBy(0,bounds.top-(top+bottom)/2);
+    }
+  }
+
+  function matchTools(item) {
+    const group=el('div','match-walk');
+    const {at,total}=item.point;
+    const step=delta=>requestPoint(item,(pendingPoint?.id===item.id ? pendingPoint.at : at)+delta);
+    const previous=button('↑',()=>step(-1)), next=button('↓',()=>step(1));
+    const counter=button((at+1)+' / '+total,revealPoint);
+    previous.disabled=!at;
+    next.disabled=at===total-1;
+    previous.title=t('上一处匹配','Previous match');
+    next.title=t('下一处匹配','Next match');
+    counter.title=t('定位本节当前匹配','Locate current match in this section')+' · L'+item.line+':'+(item.point.column+1);
+    counter.setAttribute('aria-live','polite');
+    for (const control of [previous,counter,next]) {
+      control.setAttribute('aria-label',control.title);
+      group.append(control);
+    }
+    group.addEventListener('keydown',event=>{
+      if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      switch (event.key) {
+        case 'ArrowUp': step(-1); break;
+        case 'ArrowDown': step(1); break;
+        case 'Home': requestPoint(item,0); break;
+        case 'End': requestPoint(item,total-1); break;
+        default: return;
+      }
+      event.preventDefault();
+    });
+    return group;
+  }
+
+  function displayPoint(data) {
+    if (!current || data.session!==session || data.sequence!==current.sequence) return;
+    const {item}=data;
+    const index=current.items.findIndex(row=>row.id===item.id);
+    if (index<0 || identity(current.items[index])!==identity(item)) return;
+    if (pendingPoint?.id===item.id && pendingPoint.at!==item.point.at) return;
+    current.items[index]=item;
+    if (selected!==identity(item)) return;
+    const position=pendingPoint?.position;
+    pendingPoint=undefined;
+    const active=document.activeElement.closest('.match-walk');
+    const focus=active && [...active.children].indexOf(document.activeElement);
+    const row=results.children[index];
+    const previous=position?.section
+      ? {...position.section,wide:position.wide,offset:position.offset} : comparisonView();
+    comparison=undefined;
+    const box=previewOf(item,previous);
+    document.querySelector('.preview').replaceWith(box);
+    row.querySelector('.where').textContent=item.file+' · L'+item.line;
+    if (active) {
+      const buttons=box.querySelector('.match-walk').children;
+      (buttons[focus].disabled ? buttons[1] : buttons[focus]).focus({preventScroll:true});
+    }
+    if (position?.wide===wide.matches) {
+      if (wide.matches) reader.scrollTop=position.offset;
+      else window.scrollTo(0,position.offset);
+    } else revealPoint();
+  }
+
   function previewOf(item,previous) {
     const box=el('div','preview');
     const tools=el('div','preview-tools');
     const jump=button(t('打开原文','Open file')+' ↗',()=>open(item));
     jump.setAttribute('aria-label',jump.textContent+' · '+item.file+' · L'+item.line);
     tools.append(el('strong','preview-title',item.title),jump);
-    box.append(tools,el('small','address',item.file+' · L'+item.line));
+    if (item.point?.total>1 && !current.loading) tools.append(matchTools(item));
+    const address=item.file+' · L'+item.line+(item.point ? ':'+(item.point.column+1) : '');
+    box.append(tools,el('small','address',address));
     if (item.clipped) box.append(el('small','address',t('仅显示匹配片段，打开原文查看完整内容。','Excerpt only. Open the file for the full text.')));
     if (item.settings?.length) box.append(sectionControl(item,previous));
     const formatted=item.kind==='api' && apiPreview(item);
     if (formatted) box.append(formatted);
     else {
       const preview=el('pre','');
-      referenceText(preview,previewText(item),item,new Set(item.references));
+      renderPassage(preview,item);
       box.append(preview);
     }
     return box;
   }
 
   function selectResult(row,scroll=false) {
+    pendingPoint=undefined;
     if (scroll) {automatic=false;editing=false;}
-    const previous=restore?.section ? {...restore.section,wide:restore.wide,offset:restore.offset} : comparisonView();
+    // Restore a comparison only after the worker supplies the right excerpt.
+    const previous=restore?.section && !restore.at
+      ? {...restore.section,wide:restore.wide,offset:restore.offset} : comparisonView();
     if (comparison && current && row?.dataset.key!==previous?.key)
       host.postMessage({type:'compareSettings',session,sequence:current.sequence,id:null});
     comparison=undefined;
@@ -445,7 +566,8 @@
     if (!row || !current) return;
     selected=row.dataset.key;
     row.open=true;
-    const box=previewOf(current.items[Number(row.dataset.index)],previous);
+    const item=current.items[Number(row.dataset.index)];
+    const box=previewOf(item,previous);
     if (wide.matches) {
       reader.append(box);
       reader.scrollTop=0;
@@ -496,6 +618,7 @@
     results.replaceChildren(...rows);
     selectResult(row);
     if (key && key===selected) {
+      if (previous?.at && !data.loading) requestPoint(data.items[Number(row.dataset.index)],previous.at,previous);
       if (previous?.wide===wide.matches) {
         matches.scrollTop=previous.scroll;
         if (!wide.matches) window.scrollTo(0,previous.offset);
@@ -573,8 +696,8 @@
       location.title=location.textContent;
       status.textContent=t('正在读取手册…','Reading manuals…');
     } else if (data.type==='updating' && data.session===session) {
+      if (current) restore=bookmark();
       if (comparison) {
-        restore=bookmark();
         comparison.body.textContent=t('正在读取配置…','Reading settings…');
       }
       displaySetting();
@@ -582,7 +705,8 @@
       openFirst=false;
       progress.hidden=false;
       status.textContent=t('正在更新文档…','Updating document…');
-    } else if (data.type==='sectionSettings') displayComparison(data);
+    } else if (data.type==='occurrence') displayPoint(data);
+    else if (data.type==='sectionSettings') displayComparison(data);
     else if (data.type==='results') display(data);
     else if (data.type==='error') {
       openFirst=false;

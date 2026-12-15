@@ -70,6 +70,11 @@ function settingPattern(term) {
   return /^config_\w+$/.test(term) ? new RegExp('\\b'+term+'\\b') : undefined;
 }
 
+function matchPattern(term,exact) {
+  const pattern=exact ? settingPattern(term).source : term.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&');
+  return new RegExp(pattern,'gi');
+}
+
 function excerpt(body, found) {
   const start = found > 90 ? found - 65 : 0;
   let text = body.slice(start,start+280);
@@ -156,6 +161,7 @@ class ManualIndex {
     this.bytes += bytes;
     this.cache.clear();
     this.pages.clear();
+    this.active=undefined;
     const emit = ({title, line, body}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
       if (kind === 'api') this.symbols.add(title);
@@ -186,6 +192,7 @@ class ManualIndex {
     if (update.partial || this.rows.length-source.count+update.rows.length > rowLimit) return false;
     this.cache.clear();
     this.pages.clear();
+    this.active=undefined;
     this.preparing=undefined;
     if (source.kind === 'api') {
       // A symbol may occur in more than one conditional declaration.
@@ -294,41 +301,74 @@ class ManualIndex {
     const translated = terms.map(word => aliases.get(word) || word);
     const setting=settingPattern(term);
     const items = ids.slice(start, start+20).map(id => {
-      const {kind, file, title, line, body} = this.rows[id];
+      const {kind,body} = this.rows[id];
       const words = kind === 'guide' ? terms : translated;
       const lower = body.toLowerCase();
       let match = words.join(' ');
       let found = setting ? lower.search(setting) : lower.indexOf(match);
+      const exact = !!setting && found>=0;
       if (found < 0) {
         match = words.find(word=>lower.includes(word)) || '';
         found = match ? lower.indexOf(match) : -1;
       }
-      const location = kind === 'api' || found < 0 ? line : line + body.slice(0, found).split('\n').length - 1;
-      const begin = Math.max(0,found-600);
-      const preview = body.slice(begin,begin+3400);
-      const references = new Set(), settings = new Set();
-      for (const token of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
-        const name=token[0], at=begin+token.index;
-        // An excerpt may start or end in the middle of a longer identifier.
-        if ((at && /\w/.test(body[at-1])) || /\w/.test(body[at+name.length] || '')) continue;
-        const config=/^CONFIG_\w+$/.test(name);
-        if (config) settings.add(name);
-        if (references.size<16 && name!==title && (config || this.symbols.has(name))) references.add(name);
-      }
-      const complete = !begin && body.length === preview.length;
-      const declaration = kind === 'api' && complete ? preview.indexOf('\n\n') : -1;
-      // A cut-off parameter or return-code list must not look authoritative.
-      const summary = declaration > 0 && found <= declaration
-        ? excerpt(body.slice(declaration+2),0).replace(/@(a|p|c)\s+(?=\w)/g,'') : '';
-      return {id, kind, file, title:title.slice(0,180), line:location, match,
-        snippet:summary || excerpt(body,found),preview,references:[...references],
-        ...(settings.size && {settings:[...settings]}),
-        ...(declaration>0 && {declaration}),...(!complete && {clipped:true})};
+      // API descriptions are normalized Doxygen text. Only the declaration
+      // has a reliable source location.
+      if (kind==='api' || !match || found<0) return this.preview(id,match,found);
+      const re=matchPattern(match,exact);
+      const first=re.exec(body);
+      if (!first) return this.preview(id,match,found);
+      let total=1;
+      while (re.test(body)) total++;
+      return this.preview(id,match,first.index,{at:0,total,exact});
     });
     const result = {counts, items, start, files:this.files, partial:this.partial};
     if (this.pages.size >= 24) this.pages.delete(this.pages.keys().next().value);
     this.pages.set(key,result);
     return result;
+  }
+
+  // Keep just the active section's offsets in the worker. Sending an entire
+  // chapter to the host or reranking the page on each click is unnecessary.
+  occurrence(item,at) {
+    if (!item?.point || !Number.isInteger(at) || at<0 || at>=item.point.total) return;
+    const row=this.rows[item.id];
+    if (!row) return;
+    if (this.active?.item!==item) {
+      const offsets=new Uint32Array(item.point.total);
+      const re=matchPattern(item.match,item.point.exact);
+      let i=0, match;
+      while ((match=re.exec(row.body))) offsets[i++]=match.index;
+      if (i!==offsets.length) return;
+      this.active={item,offsets};
+    }
+    return this.preview(item.id,item.match,this.active.offsets[at],{...item.point,at});
+  }
+
+  preview(id,match,found,point) {
+    const {kind,file,title,line,body}=this.rows[id];
+    const location = kind==='api' || found<0 ? line : line+body.slice(0,found).split('\n').length-1;
+    if (point) point.column=found-body.lastIndexOf('\n',found-1)-1;
+    const begin = Math.max(0,found-600);
+    const preview = body.slice(begin,begin+3400);
+    const references = new Set(), settings = new Set();
+    for (const token of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
+      const name=token[0], at=begin+token.index;
+      // An excerpt may start or end in the middle of a longer identifier.
+      if ((at && /\w/.test(body[at-1])) || /\w/.test(body[at+name.length] || '')) continue;
+      const config=/^CONFIG_\w+$/.test(name);
+      if (config) settings.add(name);
+      if (references.size<16 && name!==title && (config || this.symbols.has(name))) references.add(name);
+    }
+    const complete = !begin && body.length === preview.length;
+    const declaration = kind === 'api' && complete ? preview.indexOf('\n\n') : -1;
+    // A cut-off parameter or return-code list must not look authoritative.
+    const summary = declaration > 0 && found <= declaration
+      ? excerpt(body.slice(declaration+2),0).replace(/@(a|p|c)\s+(?=\w)/g,'') : '';
+    return {id, kind, file, title:title.slice(0,180), line:location, match,
+      ...(point && {point:{firstLine:location,...point,offset:found-begin}}),
+      snippet:summary || excerpt(body,found),preview,references:[...references],
+      ...(settings.size && {settings:[...settings]}),
+      ...(declaration>0 && {declaration}),...(!complete && {clipped:true})};
   }
 }
 
@@ -416,6 +456,13 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
   }
   const failed = error => parentPort.postMessage({error:error.message});
   parentPort.on('message', ({changed,...next}) => {
+    if (next.type==='occurrence') {
+      if (scanning || updating || dirty.size || next.sequence!==request.sequence) return;
+      const original=index.search(request).items.find(item=>item.id===next.id);
+      const item=index.occurrence(original,next.at);
+      if (item) parentPort.postMessage({type:'occurrence',sequence:request.sequence,item});
+      return;
+    }
     request = next;
     if (changed) {
       dirty.add(changed);
