@@ -680,6 +680,82 @@ function frameReturn({token,thread,inspection:{viewId,back}}) {
   return {op:'inspectBack',threadId:thread.id,token,id:{viewId,backViewId:back.viewId}};
 }
 
+test('ordinary frame selection reuses only root locals and compares the frames just selected',async t=>{
+  const h=inspecting(t);
+  h.results.stackTrace=()=>({stackFrames:[4,7,9].map(id=>({id,name:'visit',source:{path:'tree.c'}}))});
+  h.results.variables=({variablesReference:ref})=>({variables:[
+    {name:'index',type:'int',evaluateName:'index',value:String(ref)},
+    {name:'job',value:'{...}',variablesReference:81}]});
+  h.event('stopped',{threadId:4});await turn();await h.act('inspect');
+  const first=h.state().inspection;
+  await h.controls.handle({op:'watchVariable',token:h.state().token,threadId:4,
+    id:{frameId:4,ref:14,index:0,expression:'index'}});
+  await h.browse('expand',1);
+  await h.act('inspect',7);await h.act('inspect',9);
+  for (const [id,prior] of [[4,9],[7,4],[9,7]]) {
+    await h.act('inspect',id);
+    const view=h.state().inspection;
+    assert.equal(view.restoredViewId,undefined);
+    assert.notEqual(view.viewId,first.viewId);
+    assert.deepEqual(view.path,[{name:'Locals',ref:id+10}]);
+    assert.equal(view.variables[0].value,String(id+10));
+    assert.equal(view.variables[0].previous,String(prior+10));
+    assert.equal(view.watches[0].value,'index@'+id);
+  }
+  assert.equal(h.calls('scopes').length,3);
+  assert.equal(h.calls('variables').length,4);
+  assert.deepEqual(h.calls('evaluate').map(row=>row.frameId),[7,9,4,7,9]);
+});
+
+test('cached roots expire on writes, free-form evaluation, thread change and resume',async t=>{
+  const h=inspecting(t);
+  h.tracker.onDidSendMessage({type:'response',command:'initialize',success:true,body:{supportsSetVariable:true}});
+  h.results.threads=()=>({threads:[{id:4},{id:8}]});
+  let value='before';
+  h.results.variables=()=>({variables:[{name:'item',value}]});
+  const stop=async()=>{h.event('stopped',{threadId:4,allThreadsStopped:true});await turn();};
+  await stop();await h.act('inspect');await h.act('inspect',7);
+  h.results.setVariable=args=>{value=args.value;return {value};};
+  await h.controls.handle(editRequest(h.state(),0,'changed'));
+  await h.act('inspect',4);
+  assert.equal(h.state().inspection.variables[0].value,'changed');
+  await h.act('inspect',7);
+  value='after write';
+  h.tracker.onDidSendMessage({type:'response',command:'writeMemory',success:true});
+  await h.act('inspect',4);
+  assert.equal(h.state().inspection.variables[0].value,value);
+  await h.act('inspect',7);
+  value='after evaluation';
+  await h.act('watchAdd','probe()');await h.act('inspect',4);
+  assert.equal(h.state().inspection.variables[0].value,value);
+  await h.act('inspect',7);
+  value='other thread';
+  await h.act('thread',8);
+  assert.equal(h.state().thread.id,8);
+  assert.equal(h.state().inspection.variables[0].value,value);
+  await h.act('inspect',7);
+  value='next stop';
+  h.event('continued',{allThreadsContinued:true});await stop();
+  assert.equal(h.state().inspection.variables[0].value,value);
+});
+
+test('recent frame roots share a bounded budget and omit unconfirmed default scopes',async t=>{
+  const h=inspecting(t);
+  h.results.stackTrace=()=>({stackFrames:Array.from({length:13},(_,id)=>({id,name:'visit'}))});
+  h.results.scopes=({frameId})=>({scopes:[{name:frameId===12 ? 'Globals' : 'Locals',variablesReference:frameId+10}]});
+  h.results.variables=({variablesReference:ref})=>({variables:Array(ref>=20 ? 2100 : 1).fill({name:'n',value:'1'})});
+  h.event('stopped',{threadId:4});await turn();
+  for (let i=0;i<10;i++) await h.act('inspect',i);
+  await h.act('inspect',1);
+  assert.equal(h.calls('scopes').length,10,'eight inactive frames plus the current frame');
+  await h.act('inspect',0);
+  assert.equal(h.calls('scopes').length,11,'oldest no longer parked');
+  for (const id of [10,11,4,10,12,4,12]) await h.act('inspect',id);
+  const reads=id=>h.calls('scopes').filter(item=>item.frameId===id).length;
+  assert.equal(reads(10),2,'two large frames cannot both stay in the cache');
+  assert.equal(reads(12),2,'other scopes are not treated as locals');
+});
+
 test('returning swaps two bounded frame views and never replays a handle in a new context',async t=>{
   const h=inspecting(t);
   h.results.variables=({variablesReference:ref})=>({variables:[ref===14 ?
@@ -743,6 +819,7 @@ test('frame return refreshes watches and excludes failed or oversized reads',asy
   complete({result:'fresh'});await pending;
   assert.equal(h.state().inspection.watches[0].value,'fresh');
   await h.act('watchRemove','counter');
+  await h.act('inspectClose');
   h.results.variables=()=>({variables:Array(4097).fill({name:'row',value:'large'})});
   await h.act('inspect',4);
   h.results.variables=()=>{throw Error('not readable');};
@@ -1079,7 +1156,7 @@ test('write readback verifies the refreshed child before slow watches, with no e
   await h.act('watchRemove','counter');
   for (const replacement of [[],[current,current],[{...current,type:'long'}],
     [{...current,evaluateName:'peer.counter'}],[{...current,value:'<unavailable>'}]]) {
-    variables=[first];await h.act('inspect',7);await h.act('inspect',4);
+    variables=[first];await h.act('inspectClose');await h.act('inspect',4);
     variables=replacement;
     await h.controls.handle(editRequest(h.state(),0,'31'));
     assert.equal(h.state().inspection.writeResult.index,-1);

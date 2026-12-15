@@ -177,6 +177,23 @@ async function followRealMember(h,waitLine,targets) {
     }
     assert.equal(state.inspection.frameId,caller.id);
     assert.ok(state.inspection.watches[0].error);
+    // After the nested write, open transform's default locals once. Ordinary
+    // frame arrows should then only evaluate watches, even across a miss in main.
+    await act('inspect',written.frameId);
+    assert.equal((await ready()).path.length,1);
+    h.session.customRequest=(op,args)=>{
+      if (op==='scopes' || op==='variables') reads.push(op);
+      return request(op,args);
+    };
+    try {
+      await act('inspect',caller.id);
+      assert.equal((await ready()).variables.find(row=>row.name==='seed').value,'35');
+      assert.ok(state.inspection.watches[0].error);
+      await act('inspect',written.frameId);
+      assert.equal((await ready()).watches[0].value,'31');
+      assert.equal(state.inspection.restoredViewId,undefined);
+      assert.deepEqual(reads,[]);
+    } finally {h.session.customRequest=request;}
     await act('inspectClose');
     assert.equal(state.inspection,undefined);
   } finally {controls.dispose();}

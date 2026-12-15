@@ -58,6 +58,25 @@ function frameReady(model) {
   return Boolean(model && (!model.busy || model.watchProgress!==undefined));
 }
 
+function defaultScope(scopes) {
+  return scopes.find(s=>s.presentationHint==='locals') || scopes.find(s=>!s.expensive);
+}
+
+// Bound both deep branches in one frame and recent roots across frames.
+// A large array must not multiply the row budget by the number of frames.
+function retain(cache,key,value,rowsOf) {
+  cache.delete(key);
+  let rows=rowsOf(value);
+  if (rows>4096) return;
+  for (const item of cache.values()) rows+=rowsOf(item);
+  while (cache.size>=8 || rows>4096) {
+    const oldest=cache.keys().next().value;
+    rows-=rowsOf(cache.get(oldest));
+    cache.delete(oldest);
+  }
+  cache.set(key,value);
+}
+
 // The old current() predicate is bound to the same stopped thread and stack.
 // Keep only one set of readable root locals, never handles or expanded fields.
 function frameBaseline(inspector,record,frame) {
@@ -127,10 +146,12 @@ class StudioDebugInspector {
   constructor(reportWatches) {
     this.reportWatches=reportWatches;
     this.watches=new Set();
+    this.roots=new Map();
     this.nextViewId=0;
   }
 
   release(keepSample=false) {
+    this.roots.clear();
     this.frame=this.baseline=this.back=undefined;
     this.model=this.current=this.publish=this.cache=this.version=undefined;
     if (!keepSample) this.sample=undefined;
@@ -147,12 +168,33 @@ class StudioDebugInspector {
     return {frameId,viewId,scopes,path,cache};
   }
 
+  // Normal selection opens the default scope, even after browsing a child.
+  // Only explicit Back restores the branch and its filters. Key by the
+  // actual frame in this stack, never a function name or a recycled DAP id.
+  rememberRoot({scopes,cache}) {
+    const scope=defaultScope(scopes);
+    if (!(scope?.variablesReference>0)) return;
+    const variables=cache.get(scope.variablesReference);
+    if (!variables) return;
+    const path=[{name:scope.name,ref:scope.variablesReference}];
+    if (!localScope({scopes,path})) return;
+    retain(this.roots,this.frame,{scopes,path,variables},root=>root.variables.length+root.scopes.length);
+  }
+
   async open(record,frame,current,publish,context,returning=false) {
     const {session}=record;
     if (this.session!==session) this.watches.clear();
-    const saved=returning && this.current?.() && this.session===session && this.back?.frameId===frame.id &&
+    const sameStack=this.session===session && this.current?.();
+    if (!sameStack || this.rootsVersion!==record.valueVersion) {
+      this.roots.clear();
+      this.rootsVersion=record.valueVersion;
+    }
+    const saved=returning && sameStack && this.back?.frameId===frame.id &&
       this.back.cache.version===record.valueVersion ? this.back : undefined;
+    const root=!returning && this.roots.get(frame);
+    this.roots.delete(frame);
     this.back=this.rememberFrame(record);
+    if (this.back) this.rememberRoot(this.back);
     const previous=this.session===session && context?.from && this.sample?.token===context.from &&
       this.sample.key===context.key && this.sample.version===record.valueVersion ? this.sample : undefined;
     const interrupted=this.session===session && (this.sample?.followingPending || this.sample?.follow && !previous);
@@ -222,11 +264,15 @@ class StudioDebugInspector {
         variables:compare(model.variables,locals,before),
         watches:compare(model.watches,watches,previous.watches)});
     };
-    if (saved) {
-      model.scopes=saved.scopes;
-      model.path=saved.path;
+    if (root || saved) {
+      const view=saved || root;
+      model.scopes=view.scopes;
+      model.path=view.path;
+      if (root) {
+        this.cache.version=record.valueVersion;
+        this.cache.set(root.path[0].ref,root.variables);
+      } else model.restoredViewId=saved.viewId;
       model.variables=this.cache.get(model.path.at(-1).ref);
-      model.restoredViewId=saved.viewId;
       if (this.watches.size) return this.readWatches(model);
       model.busy=false;
       return this.publish();
@@ -235,7 +281,7 @@ class StudioDebugInspector {
       try {
         const {scopes=[]}=await session.customRequest('scopes',{frameId:frame.id});
         if (!valid()) return;
-        const scope=scopes.find(s=>s.presentationHint==='locals') || scopes.find(s=>!s.expensive);
+        const scope=defaultScope(scopes);
         model.scopes=scopes;
         if (scope) model.path=[{name:scope.name,ref:scope.variablesReference}];
       } catch(error) {
@@ -259,18 +305,7 @@ class StudioDebugInspector {
     const ref=path.at(-1).ref, cache=this.cache, version=this.version();
     if (cache.version!==version) {cache.clear();cache.version=version;}
     const {variables=[]}=await this.session.customRequest('variables',{variablesReference:ref});
-    // Share the previous 8 × 512 row budget across branches, including larger
-    // arrays. Keep each frame's budget separate, even if references overlap.
-    if (variables.length<=4096) {
-      let rows=variables.length;
-      for (const items of cache.values()) rows+=items.length;
-      while (cache.size>=8 || rows>4096) {
-        const oldest=cache.keys().next().value;
-        rows-=cache.get(oldest).length;
-        cache.delete(oldest);
-      }
-      cache.set(ref,variables);
-    }
+    retain(cache,ref,variables,items=>items.length);
     return variables;
   }
 
@@ -459,6 +494,7 @@ class StudioDebugInspector {
       }
       if (this.watches.has(expression)) return;
       this.cache.clear();
+      this.roots.clear();
       this.back=undefined;
       this.watches.add(expression);
       return this.read(async()=>({watches:[...model.watches,await this.watch(expression,model.frameId)]}));
@@ -478,6 +514,7 @@ class StudioDebugInspector {
         await session.customRequest('setVariable',{variablesReference:id.ref,name:row.name,value:id.value});
         if (!valid()) return;
         this.cache.clear();
+        this.roots.clear();
         this.stopFollowing(model.following ? 'write' : undefined);
         model.canFollow=false;
         this.sample=this.baseline=this.back=undefined;
