@@ -131,6 +131,71 @@ test('real concurrency-probe and a main-only app render source links, object lan
     model:view([probe,extra]),hello:view([file('src/main.c','int main(void) { printk("Hello World!"); return 0; }')])}});
 });
 
+test('IRQ bindings page exact vectors, handler sources and same-line registrations without redrawing the graph',browser_required,async t=>{
+  const model=view([file('src/timers.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void timer(void){ k_sem_give(&done); }',
+    'void spare(void){}',
+    ...Array.from({length:80},(_,i)=>'IRQ_CONNECT('+i+',1,timer,0,0);'),
+    'IRQ_CONNECT(0x07,2,spare,0,0); IRQ_CONNECT(7,3,timer,0,0);',
+    'IRQ_CONNECT(SERIAL_IRQ,1,unknown,0,0);'
+  ].join('\n'))]);
+  model.interrupts.shared=true;
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_panorama','project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const sent=[],panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?en:zh,send:(op,x)=>sent.push(x)});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const input=q('.concurrency-irq-search'),pick='.concurrency-irq-pick',list=panel.irqList;
+      const type=text=>{input.value=text;input.dispatchEvent(new Event('input'));};
+      const key=key=>input.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
+      const diagram=q('.concurrency-site'),irq=model.interrupts.bindings.at(-2);
+      check(all(pick).length===6 && !list.numbers && !list.lines,'mount only the first page before searching');
+      q('.concurrency-irq-tools .concurrency-origin-pages button:last-child').click();
+      check(all(pick)[0].textContent.includes('6'),'second page');
+      type('IRQ 7');
+      const numbers=list.numbers;
+      check(numbers && all(pick).length===3 && !list.lines,'decimal IRQ search includes hex, excludes IRQ 70');
+      type('70');
+      check(list.numbers===numbers && all(pick).length===1 && all(pick)[0].textContent.includes('70'),'reuse exact IRQ lookup');
+      type('L84');
+      check(list.lines && all(pick).length===2 && panel.source_nodes.get(q('.irq-binding .concurrency-location')).name==='spare','same line, separate targets');
+      type('IRQ 7 TIMER timers.c L84:32');
+      check(all(pick).length===1 && diagram===q('.concurrency-site'),'filter through to the second column without redrawing');
+      key('ArrowDown');check(document.activeElement===q(pick),'focus first result');
+      input.focus();key('Enter');
+      check(panel.data.interrupts.get(panel.selected)===irq && document.activeElement.matches('.concurrency-irq') &&
+        all('.diagram-edge[data-kind=overlap]').length===2 && sent.length===0,'focus exact registration with two peers');
+      Object.assign(panel.camera,{x:-200,y:-80,scale:1.5});panel.camera.apply();q(pick).click();
+      check(panel.camera.x===0 && panel.camera.y===0 && panel.camera.scale===1,'keep the IRQ, handler and object lanes aligned on return');
+      const restore=panel.bookmark(true);
+      key('Escape');q('.concurrency-irq-repeated').click();
+      check(all(pick).length===3 && /共享中断|sharing enabled/.test(q('.irq-overlap').textContent),'only shared registrations');
+      all('.concurrency-irq-source')[1].click();
+      const peer=model.interrupts.bindings.at(-3);
+      check(sent.at(-1).id===peer.id && sent.at(-1).preserveFocus,'open the registration itself');
+      panel.focus_file(peer.uri,peer.line,peer.column);
+      check(panel.data.interrupts.get(panel.selected)===irq,'source echo preserves inspected registration');
+      type('SERIAL_IRQ');
+      check(!q(pick) && !q('.concurrency-irq-locate').hidden,'reveal affordance when hidden by combined filters');
+      q('.concurrency-irq-locate').click();
+      check(input.value==='' && list.start===78 && document.activeElement===q(pick+'[aria-pressed=true]') &&
+        q('.irq-binding code').textContent==='unknown','reveal exact last-page row and retain unresolved handlers');
+      check(restore() && input.value==='IRQ 7 TIMER timers.c L84:32' && all(pick).length===1,'restore original search with graph history');
+      all('.concurrency-inspector button').find(b=>/返回中断绑定|Back to IRQ list/.test(b.textContent)).click();
+      check(document.activeElement===q(pick) && input.value,'return preserves matching filters');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'IRQ list fits a narrow editor');
+      const stale=q('.concurrency-irq-source');
+      q('.irq-binding .concurrency-location').click();
+      check(sent.at(-1).id===irq.targets[0],'handler definition is a separate action');
+      panel.update({...model,revision:8});stale.click();
+      check(sent.length===2,'discard stale registration buttons');
+    }});
+});
+
 test('thread groups filter by registration and follow exact calls without rebuilding the diagram',browser_required,async t=>{
   const model=view([file('src/tasks.c',[
     'K_SEM_DEFINE(done,0,1);',

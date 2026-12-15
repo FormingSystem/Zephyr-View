@@ -1966,6 +1966,165 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
   }
 
+  // A vector and a handler can each have several registrations, including
+  // two columns on the same source line. Keep the exact rows throughout.
+  class interrupt_list {
+    constructor(panel,bindings) {
+      const {t}=panel;
+      this.panel=panel;this.bindings=bindings;
+      this.byId=new Map(bindings.map(row=>[row.id,row]));
+      this.repeated=bindings.filter(row=>row.peers.length);
+      this.text=new WeakMap();
+      this.search=el('input','concurrency-search concurrency-irq-search');
+      this.search.type='search';
+      this.search.placeholder=t('筛选中断号、处理函数、文件或行列','Filter by IRQ, handler, file or location');
+      this.search.title=t('可组合搜索，如 IRQ 7 timer L42:3','Combine terms, e.g. IRQ 7 timer L42:3');
+      this.search.setAttribute('aria-label',this.search.placeholder);
+      this.search.hidden=bindings.length<=result_page;
+      this.search.oninput=()=>this.filter();
+      this.only=button(t('仅同号注册','Repeated IRQs only')+' · '+this.repeated.length,()=>{
+        this.repeatOnly=!this.repeatOnly;this.filter();
+      },'concurrency-irq-repeated');
+      this.only.hidden=!this.repeated.length;
+      this.count=el('output','concurrency-count');
+      this.count.setAttribute('aria-label',t('匹配的中断绑定','Matching IRQ bindings'));
+      this.prev=button(t('上一页','Previous page'),()=>this.page(this.start-result_page));
+      this.next=button(t('下一页','Next page'),()=>this.page(this.start+result_page));
+      this.locate=button(t('定位已选中断','Locate selected IRQ'),()=>this.reveal(),'concurrency-irq-locate');
+      this.list=el('div','concurrency-irq-list');
+      const tools=el('div','concurrency-entry-tools concurrency-irq-tools',el('h3','',t('中断绑定','Interrupt bindings')),
+        this.search,this.only,el('div','concurrency-origin-pages',this.prev,this.count,this.next),this.locate);
+      panel.interrupts.append(tools,this.list);
+      this.search.onkeydown=event=>{
+        if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        const first=this.list.querySelector('.concurrency-irq-pick');
+        if (event.key==='Escape' && (this.search.value || this.repeatOnly)) this.restore();
+        else if (event.key==='ArrowDown') first?.focus();
+        else if (event.key==='Enter') first?.click();
+        else return;
+        event.preventDefault();event.stopPropagation();
+      };
+    }
+
+    endpoint(row) {
+      return row.targets.length===1 && this.panel.data.functions.get(row.targets[0]);
+    }
+
+    // Index each exact lookup on demand. Include vectors resolved from
+    // devicetree macros or hexadecimal literals in decimal IRQ searches.
+    exact(key,value) {
+      if (!this[key]) {
+        const index=new Map();
+        for (const row of this.bindings) {
+          const id=String(key==='lines'?row.line:row.vector ?? row.number);
+          if (!index.has(id)) index.set(id,[]);
+          index.get(id).push(row);
+        }
+        this[key]=index;
+      }
+      return this[key].get(value) || [];
+    }
+
+    filter(start=0) {
+      if (this.panel.irqList!==this) return;
+      const query=this.search.value.trim().toLowerCase().replace(/^(\d+)(?=\s|$)/,'irq $1');
+      const {terms,at,irq,location}=registration_terms(query);
+      const words=terms.filter(word=>word!==at);
+      const base=irq?this.exact('numbers',irq[1]):at?this.exact('lines',at.slice(1).split(':')[0]):
+        this.repeatOnly?this.repeated:this.bindings;
+      this.matches=!query?base:base.filter(row=>{
+        if (this.repeatOnly && !row.peers.length || !location(row)) return false;
+        if (!words.length) return true;
+        if (!this.text.has(row)) this.text.set(row,[irq_name(row),row.number,row.irqAlias,row.handler,row.expression,
+          row.api,row.path,this.endpoint(row)?.path].join(' ').toLowerCase());
+        const text=this.text.get(row);
+        return words.every(word=>text.includes(word));
+      });
+      this.only.setAttribute('aria-pressed',String(!!this.repeatOnly));
+      this.page(start);
+    }
+
+    snapshot() {
+      return {query:this.search.value,repeated:!!this.repeatOnly,start:this.start};
+    }
+
+    restore({query='',repeated=false,start=0}={}) {
+      this.search.value=this.search.hidden?'':query;
+      this.repeatOnly=!this.only.hidden && repeated;
+      this.filter(start);
+    }
+
+    reveal() {
+      if (this.panel.irqList!==this) return;
+      const selected=this.panel.data.interrupts.get(this.panel.selected);
+      if (!selected) return;
+      const index=this.matches.indexOf(selected);
+      if (index<0) this.restore({start:this.bindings.indexOf(selected)});
+      else this.page(index);
+      const pick=this.list.querySelector('[aria-pressed=true]');
+      pick.focus({preventScroll:true});pick.scrollIntoView({block:'nearest'});
+    }
+
+    sync() {
+      const selected=this.panel.data.interrupts.get(this.panel.selected);
+      const at=selected && !this.visible.includes(selected)?this.matches.indexOf(selected):-1;
+      if (at>=0) this.page(at);
+      else this.mark(selected);
+    }
+
+    mark(selected) {
+      this.locate.hidden=!selected || this.visible.includes(selected);
+      for (const [i,node] of this.list.querySelectorAll('.concurrency-irq-pick').entries())
+        node.setAttribute('aria-pressed',String(this.visible[i]===selected));
+    }
+
+    page(index) {
+      const {panel,matches}=this,{t}=panel;
+      if (panel.irqList!==this) return;
+      this.start=index>=0 && index<matches.length?index-index%result_page:0;
+      const end=Math.min(matches.length,this.start+result_page);
+      this.prev.hidden=this.next.hidden=matches.length<=result_page;
+      this.prev.disabled=!this.start;this.next.disabled=end===matches.length;
+      this.count.textContent=this.next.hidden?matches.length+' / '+this.bindings.length:
+        (this.start+1)+'–'+end+' / '+matches.length;
+      const visible=matches.slice(this.start,end);
+      if (this.visible?.length!==visible.length || visible.some((row,i)=>row!==this.visible[i])) {
+        for (const source of this.list.querySelectorAll('.concurrency-location')) panel.source_nodes.delete(source);
+        this.visible=visible;
+        this.list.replaceChildren(...visible.map(row=>this.row(row)));
+        if (!visible.length) this.list.append(el('small','concurrency-note',t('没有匹配的中断绑定。','No matching IRQ bindings.')));
+      }
+      this.mark(panel.data.interrupts.get(panel.selected));
+    }
+
+    row(irq) {
+      const {panel}=this,{t}=panel,fn=this.endpoint(irq);
+      const pick=button(irq_name(irq),()=>{
+        if (panel.irqList!==this || !this.list.contains(pick)) return;
+        panel.bookmark();
+        // Keep the other lanes visible instead of centering the leftmost card.
+        if (panel.data.interrupts.get(panel.selected)!==irq) panel.choose(location_key(irq,'irq'),false);
+        else panel.reset_camera();
+        const card=panel.cards.get(location_key(irq,'concurrency-irq'));
+        panel.inspect(card.key,false);panel.bookmark();
+        card.node.focus({preventScroll:true});panel.viewport.scrollIntoView({block:'nearest'});
+      },'concurrency-irq-pick');
+      const where=irq.path+' · '+position(irq);
+      pick.title=t('在图中定位','Locate in graph')+' · '+irq_name(irq)+' · '+where;
+      pick.setAttribute('aria-label',pick.title);
+      const source=button(where,()=>{
+        if (panel.irqList===this && this.list.contains(source)) panel.finder.origin.reveal(irq,source);
+      },'concurrency-irq-source');
+      source.title=t('打开注册位置','Open registration')+' · '+where;
+      const detail=el('small','',irq.api+' · '+t('优先级 ','Priority ')+irq.priority);
+      if (irq.conditional) detail.append(' · '+t('条件编译','Conditional'));
+      if (irq.peers.length) detail.append(el('span','irq-overlap',panel.model.interrupts.shared?
+        t('同号注册 · 已启用共享中断','Repeated IRQ · sharing enabled'):t('同号注册 · 核对冲突','Repeated IRQ · check for a conflict')));
+      return el('div','irq-binding',pick,el('span','','→'),
+        fn?panel.source(fn,fn.name,'concurrency-location'):el('code','',irq.expression),detail,source);
+    }
+  }
+
   class project_concurrency {
     constructor({t,send,onReport,history,activate,onTrack}) {
       Object.assign(this,{t,send,history,activate,onTrack});
@@ -2045,7 +2204,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     update(model) {
       this.source_nodes.clear();this.model=model;
-      this.finder=undefined;
+      this.finder=this.irqList=undefined;
       this.picker=this.entryRows=this.entryList=this.expandedEntry=this.activeCall=this.siteIndex=undefined;
       this.entrySearch=this.entryFilter=this.entryCount=undefined;
       this.currentEntries=new Set();
@@ -2070,19 +2229,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     draw_interrupts() {
-      const {t}=this,{bindings=[],devices=[],shared}=this.model.interrupts || {};
+      const {t}=this,{bindings=[],devices=[]}=this.model.interrupts || {};
       if (!bindings.length && !devices.length) return;
-      const by_id=new Map(this.model.functions.map(fn=>[fn.id,fn]));
-      this.interrupts.append(el('h3','',t('中断绑定','Interrupt bindings')));
-      for (const irq of bindings) {
-        const endpoint=irq.targets.length===1?by_id.get(irq.targets[0]):undefined;
-        const row=el('div','irq-binding',button(irq_name(irq),()=>this.choose(location_key(irq,'irq')),'concurrency-location'),
-          el('span','','→'),endpoint?this.source(endpoint,endpoint.name,'concurrency-location'):el('code','',irq.expression),
-          el('small','',irq.api+' · '+t('优先级 ','Priority ')+irq.priority));
-        if (irq.conditional) row.append(el('small','',t('条件编译','Conditional')));
-        if (irq.peers.length) row.append(el('small','irq-overlap',shared?t('同号注册 · 已启用共享中断','Repeated IRQ · sharing enabled'):t('同号注册 · 核对冲突','Repeated IRQ · check for a conflict')));
-        this.interrupts.append(row);
-      }
+      if (bindings.length) {
+        this.irqList=new interrupt_list(this,bindings);
+        this.irqList.filter();
+      } else this.interrupts.append(el('h3','',t('中断绑定','Interrupt bindings')));
       if (devices.length) {
         const tree=el('details','irq-dt',el('summary','',t('设备树中已启用的中断','Enabled devicetree interrupts')+' · '+devices.length));
         if (devices.some(dev=>dev.peers?.length)) tree.open=true;
@@ -2213,11 +2365,15 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     has_item(key) {return !!(this.data?.objects.has(key) || this.data?.interrupts.has(key));}
 
+    reset_camera() {
+      Object.assign(this.camera,{x:0,y:0,scale:1,fitted:false});this.camera.apply();
+    }
+
     choose(key,remember=true) {
       if (!this.has_item(key)) return;
       if (remember && this.selected) this.bookmark();
       this.picker.value=this.selected=key;this.pinned=this.occurrence=undefined;
-      this.camera.x=this.camera.y=0;this.camera.scale=1;this.camera.fitted=false;this.camera.apply();
+      this.reset_camera();
       this.draw_diagram();this.highlight();if (remember) this.bookmark();
     }
 
@@ -2231,6 +2387,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const reading=this.finder.reading,site=this.finder.comparison.snapshot();
       const owner=this.expandedEntry && location_key(this.expandedEntry,'entry');
       const query=this.entrySearch?.value,related=this.relatedOnly,limit=this.entryLimit;
+      const interrupts=this.irqList?.snapshot();
       const selection=[site.current?.key,site.current?.via,site.peer,site.kind,site.other?.key,site.other?.via];
       const restore=()=>{
         if (!this.has_item(item)) return false;
@@ -2249,6 +2406,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         const valid=!pin || this.inspect(pin,false,occurrence,site);
         if (updateEntries && !redraw) this.list_entries();
         this.finder.restore(finder);
+        this.irqList?.restore(interrupts);
         this.finder.reading=reading;
         if (!valid) return false;
         Object.assign(this.camera,{x,y,scale,fitted});
@@ -2403,7 +2561,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     draw_irq(irq) {
       const {t}=this,fn=irq.targets.length===1 && this.data.functions.get(irq.targets[0]);
-      const irq_card=this.card(irq,irq_name(irq),irq.api+' · '+t('优先级 ','Priority ')+irq.priority,'concurrency-irq',[],'macro');
+      const irq_card=this.card(irq,irq_name(irq),irq.api+' · '+t('优先级 ','Priority ')+irq.priority,'concurrency-irq',
+        [[t('返回中断绑定','Back to IRQ list'),()=>this.irqList.reveal()]],'macro');
       const handler=this.card(fn || irq,fn?.name || irq.expression,fn?t('中断处理函数','Interrupt handler'):t('处理函数待解析','Unresolved handler'),'concurrency-handler',[],'function');
       this.connect(irq_card,handler,irq,fn?'irq':'ref',irq.api);
       const related=[];
@@ -2415,8 +2574,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         this.connect(read?endpoint:handler,read?handler:endpoint,site.call,'io',site.call.name);
       }
       const registrations=[irq_card];
-      for (const peer of this.data.interrupts.values()) {
-        if (!irq.peers.includes(peer.id)) continue;
+      for (const id of irq.peers) {
+        const peer=this.irqList.byId.get(id);
+        if (!peer) continue;
         const detail=this.model.interrupts.shared?t('同号注册 · 已启用共享中断','Repeated IRQ · sharing enabled'):t('同号注册 · 核对冲突','Repeated IRQ · check for a conflict');
         const key=location_key(peer,'irq');
         const card=this.card(peer,irq_name(peer)+' · '+(peer.handler || peer.expression),detail,'concurrency-irq',
@@ -2433,6 +2593,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.currentEntries.clear();this.siteIndex=new Map();
       const obj=this.data.objects.get(this.selected),irq=this.data.interrupts.get(this.selected);
       if (obj) this.draw_object(obj);else if (irq) this.draw_irq(irq);
+      this.irqList?.sync();
       this.finder.origin.update(obj);
       if (!obj) this.relatedOnly=false;
       this.draw_wires();
