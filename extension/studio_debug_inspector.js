@@ -99,14 +99,28 @@ class StudioDebugInspector {
   }
 
   release(keepSample=false) {
-    this.frame=this.baseline=undefined;
+    this.frame=this.baseline=this.back=undefined;
     this.model=this.current=this.publish=this.cache=this.version=undefined;
     if (!keepSample) this.sample=undefined;
   }
 
-  async open(record,frame,current,publish,context) {
+  // Retain one completed view in its own bounded reference cache. A new
+  // selection never inherits the old view's handles, watches or step chain.
+  rememberFrame(record) {
+    const {model,cache}=this;
+    if (!model || model.busy || model.error || !this.current() || this.session!==record.session ||
+        !model.path.length || model.path.length>32 || cache.version!==record.valueVersion ||
+        cache.get(model.path.at(-1).ref)!==model.variables) return;
+    const {frameId,viewId,scopes,path}=model;
+    return {frameId,viewId,scopes,path,cache};
+  }
+
+  async open(record,frame,current,publish,context,returning=false) {
     const {session}=record;
     if (this.session!==session) this.watches.clear();
+    const saved=returning && this.current?.() && this.session===session && this.back?.frameId===frame.id &&
+      this.back.cache.version===record.valueVersion ? this.back : undefined;
+    this.back=this.rememberFrame(record);
     const previous=this.session===session && context?.from && this.sample?.token===context.from &&
       this.sample.key===context.key && this.sample.version===record.valueVersion ? this.sample : undefined;
     const interrupted=this.session===session && (this.sample?.followingPending || this.sample?.follow && !previous);
@@ -123,9 +137,12 @@ class StudioDebugInspector {
     this.model=model;
     this.current=()=>this.model===model && current();
     this.version=()=>record.valueVersion;
-    this.cache=new Map();
+    this.cache=saved?.cache || new Map();
+    if (this.back) model.back={frameId:this.back.frameId,viewId:this.back.viewId};
     let candidateRows,shownPath,compared;
     this.publish=()=>{
+      if (this.back && this.back.cache.version!==record.valueVersion) this.back=undefined;
+      if (!this.back) delete model.back;
       if (context && context.version!==record.valueVersion && model.following) {
         this.stopFollowing('write');
         model.canFollow=false;
@@ -171,6 +188,15 @@ class StudioDebugInspector {
         variables:compare(model.variables,locals,before),
         watches:compare(model.watches,watches,previous.watches)});
     };
+    if (saved) {
+      model.scopes=saved.scopes;
+      model.path=saved.path;
+      model.variables=this.cache.get(model.path.at(-1).ref);
+      model.restoredViewId=saved.viewId;
+      if (this.watches.size) return this.readWatches(model,true);
+      model.busy=false;
+      return this.publish();
+    }
     await this.read(async valid=>{
       try {
         const {scopes=[]}=await session.customRequest('scopes',{frameId:frame.id});
@@ -200,7 +226,7 @@ class StudioDebugInspector {
     if (cache.version!==version) {cache.clear();cache.version=version;}
     const {variables=[]}=await this.session.customRequest('variables',{variablesReference:ref});
     // Share the previous 8 × 512 row budget across branches, including larger
-    // arrays. A write or a new inspection invalidates the whole cache.
+    // arrays. Keep each frame's budget separate, even if references overlap.
     if (variables.length<=4096) {
       let rows=variables.length;
       for (const items of cache.values()) rows+=items.length;
@@ -302,13 +328,18 @@ class StudioDebugInspector {
         model.followNotice='write';
       }
     }
-    if (!this.watches.size) return;
+    if (this.watches.size) return this.readWatches(model);
+  }
+
+  async readWatches(model,restoring=false) {
     // Make locals readable even if one watch takes a long time. A failed
     // locals request still permits independent watches on globals.
     const expressions=[...this.watches];
     model.watches=expressions.map(expression=>({expression,value:'…'}));
+    const read=async()=>({watches:await Promise.all(expressions.map(expression=>this.watch(expression,model.frameId)))});
+    if (restoring) return this.read(read);
     this.publish(model);
-    return {watches:await Promise.all(expressions.map(expression=>this.watch(expression,model.frameId)))};
+    return read();
   }
 
   async read(operation) {
@@ -368,6 +399,7 @@ class StudioDebugInspector {
       }
       if (this.watches.has(expression)) return;
       this.cache.clear();
+      this.back=undefined;
       this.watches.add(expression);
       return this.read(async()=>({watches:[...model.watches,await this.watch(expression,model.frameId)]}));
     }
@@ -379,7 +411,7 @@ class StudioDebugInspector {
         this.cache.clear();
         this.stopFollowing(model.following ? 'write' : undefined);
         model.canFollow=false;
-        this.sample=this.baseline=undefined;
+        this.sample=this.baseline=this.back=undefined;
         model.variables=[];
         model.watches=[];
         delete model.listing;

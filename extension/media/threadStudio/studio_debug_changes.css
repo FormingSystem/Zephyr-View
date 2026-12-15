@@ -15,14 +15,14 @@
 #commands .studio-inspected-frame :is(.studio-frame-previous,.studio-frame-next) {
   flex:none;width:1.75em;padding:.1em;font-weight:600;font-size:1.15em;
 }
-#commands .studio-inspected-frame .studio-frame-matches {
+#commands .studio-inspected-frame :is(.studio-frame-matches,.studio-frame-back) {
   flex:none;padding-inline:.35em;white-space:nowrap;font-variant-numeric:tabular-nums;
 }
 @container (max-width:30rem) {
-  .studio-inspected-frame:has(.studio-frame-matches:not([hidden])) {
+  .studio-inspected-frame:has(:is(.studio-frame-matches,.studio-frame-back):not([hidden])) {
     flex-wrap:wrap;
-    select {order:-1;flex:1 0 100%;width:100%;}
-    .studio-frame-source {margin-inline-start:auto;}
+    select {order:-2;flex:1 0 55%;width:55%;}
+    .studio-frame-source {order:-1;flex:0 0 40%;justify-content:end;}
   }
 }
 #commands .studio-inspected-frame .studio-frame-source {

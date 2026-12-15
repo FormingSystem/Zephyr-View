@@ -659,6 +659,12 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.byId=new Map();
       this.groups=new Map();
       const {t}=inspector;
+      this.back=button('',()=>{
+        const model=inspector.model;
+        if (this.enabled() && !this.back.hidden && model?.back)
+          inspector.send('inspectBack',{viewId:model.viewId,backViewId:model.back.viewId},thread);
+      },'studio-frame-back');
+      this.back.hidden=true;
       this.previous=button('‹',()=>this.inspect(this.depth(this.position-1)),'studio-frame-previous');
       this.next=button('›',()=>this.inspect(this.depth(this.position+1)),'studio-frame-next');
       this.matches=button('',()=>{
@@ -676,7 +682,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         if (this.enabled() && !this.source.disabled)
           inspector.send('frame',this.frames[this.index].id,thread);
       },'studio-frame-source');
-      inspector.frameSlot.replaceChildren(this.previous,this.next,this.matches,this.choice,this.source);
+      inspector.frameSlot.replaceChildren(this.back,this.previous,this.next,this.matches,this.choice,this.source);
     }
     enabled() {
       const {inspector}=this;
@@ -710,6 +716,21 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     showOptions() {
       this.choice.replaceChildren(...(this.filtered ? this.group.map(i=>this.options[i]) : this.options));
+    }
+    returnTarget(back) {
+      const at=this.byId.get(back?.frameId)?.index;
+      this.back.hidden=at===undefined;
+      if (this.back.hidden) {
+        this.saved=undefined;
+        return;
+      }
+      if (this.backId===back.viewId) return;
+      this.backId=back.viewId;
+      const {t}=this.inspector;
+      this.back.textContent='↩ #'+at;
+      this.back.title=t('返回 #','Back to #')+at+' '+this.frames[at].name+' · '+
+        t('恢复上次查看的变量路径','Restore the previous variable path');
+      this.back.setAttribute('aria-label',this.back.title);
     }
     navigate() {
       const {frames,group,rank,index,filtered}=this,{t}=this.inspector;
@@ -1143,6 +1164,14 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.pinBar.replaceChildren();
       }
       const changedFrame=state.token===this.token && this.frameId!==undefined && model && model.frameId!==this.frameId;
+      let returning;
+      if (changedFrame && this.framePicker) {
+        // Match the host's exact cached view, not a possibly reused frame ID.
+        const saved=this.framePicker.saved;
+        if (saved && model.restoredViewId===saved.viewId) returning=saved;
+        this.framePicker.saved=model.back && model.back.viewId===this.model.viewId ?
+          {viewId:model.back.viewId,...this.currentFilters(),locations:new Map(this.locations)} : undefined;
+      }
       // An async inspection first sends an empty, busy model. Carry the
       // differences filter only when that exact frame becomes the baseline.
       if (!this.framePicker) this.pendingBase=undefined;
@@ -1200,10 +1229,16 @@ globalThis.ZephyrStudioToolbar = (() => {
         }
         return;
       }
-      const restore=this.showPath(model);
+      let restore=this.showPath(model);
+      if (returning) {
+        this.locations=returning.locations;
+        this.restoreFilters(returning);
+        restore={top:returning.top,automatic:true};
+      }
       if (hasFrames) {
         this.framePicker??=new FramePicker(this,thread);
         this.framePicker.update(frames,model.frameId);
+        this.framePicker.returnTarget(model.back);
       }
       if (!reuse) {
         this.baseDepth=this.framePicker?.byId.get(model.comparedFrameId)?.index;

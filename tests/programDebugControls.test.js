@@ -483,6 +483,119 @@ function inspecting(t) {
   return {...h,...a,act,calls};
 }
 
+function frameReturn({token,thread,inspection:{viewId,back}}) {
+  return {op:'inspectBack',threadId:thread.id,token,id:{viewId,backViewId:back.viewId}};
+}
+
+test('returning swaps two bounded frame views and never replays a handle in a new context',async t=>{
+  const h=inspecting(t);
+  h.results.variables=({variablesReference:ref})=>({variables:[ref===14 ?
+    {name:'job',value:'{...}',variablesReference:93} : {name:'counter',value:String(ref)}]});
+  h.event('stopped',{threadId:4});await turn();
+  await h.act('inspect');await h.browse('expand',0);
+  const first=h.state().inspection;
+  await h.act('inspect',7);
+  const other=h.state().inspection,action=frameReturn(h.state()),start=h.states.length;
+  assert.deepEqual(other.back,{frameId:4,viewId:first.viewId});
+  await h.controls.handle({...action,threadId:8});
+  await h.controls.handle({...action,id:{...action.id,backViewId:-1}});
+  assert.equal(h.states.length,start);
+  await h.controls.handle(action);
+  const returned=h.state().inspection;
+  assert.equal(returned.restoredViewId,first.viewId);
+  assert.notEqual(returned.viewId,first.viewId);
+  assert.deepEqual(returned.variables,first.variables);
+  assert.deepEqual(returned.path,first.path);
+  await h.controls.handle(action);
+  assert.equal(h.states.length,start+1,'a duplicate return is stale, a cache hit sends only the completed view');
+  await h.browse('parent',0);
+  await h.controls.handle(frameReturn(h.state()));
+  assert.deepEqual(h.state().inspection.variables,other.variables);
+  assert.equal(h.state().inspection.restoredViewId,other.viewId);
+  assert.equal(h.calls('scopes').length,2);
+  assert.equal(h.calls('variables').length,3);
+  const stale=frameReturn(h.state());
+  h.tracker.onDidSendMessage({type:'response',command:'writeMemory',success:true});
+  await h.controls.handle(stale);
+  assert.equal(h.state().inspection.restoredViewId,undefined);
+  assert.equal(h.state().inspection.back,undefined);
+  assert.equal(h.calls('scopes').length,3,'a stale click loads the requested frame afresh');
+  await h.act('inspect',7);
+  const closed=frameReturn(h.state());
+  await h.act('inspectClose');await h.act('inspect',7);
+  assert.equal(h.state().inspection.back,undefined);
+  await h.controls.handle(closed);
+  assert.equal(h.state().inspection.frameId,7);
+  await h.act('inspect',4);
+  const resumed=frameReturn(h.state());
+  h.event('continued',{threadId:4});h.event('stopped',{threadId:4});await turn();
+  await h.controls.handle(resumed);
+  assert.equal(h.state().inspection.frameId,4);
+  assert.equal(h.state().inspection.back,undefined);
+});
+
+test('frame return refreshes watches and excludes failed or oversized reads',async t=>{
+  const h=inspecting(t);
+  h.event('stopped',{threadId:4});await turn();
+  await h.act('inspect');await h.act('watchAdd','counter');
+  await h.act('inspect',7);await h.act('inspect',4);
+  let complete;
+  h.results.evaluate=()=>new Promise(resolve=>{complete=resolve;});
+  const count=h.calls('variables').length;
+  const pending=h.controls.handle(frameReturn(h.state()));await turn();
+  assert.equal(h.state().inspection.variables[0].value,'7');
+  assert.equal(h.state().inspection.watches[0].value,'…');
+  assert.equal(h.calls('variables').length,count);
+  assert.equal(h.calls('evaluate').at(-1).frameId,7);
+  complete({result:'fresh'});await pending;
+  assert.equal(h.state().inspection.watches[0].value,'fresh');
+  await h.act('watchRemove','counter');
+  h.results.variables=()=>({variables:Array(4097).fill({name:'row',value:'large'})});
+  await h.act('inspect',4);
+  h.results.variables=()=>{throw Error('not readable');};
+  await h.act('inspect',7);
+  assert.equal(h.state().inspection.back,undefined);
+  await h.act('inspect',4);
+  assert.equal(h.state().inspection.back,undefined);
+});
+
+test('frame return restores the member, local search, group and parent filter from the confirmed view',
+  browser_required,async t=>{
+    const h=inspecting(t);
+    h.results.variables=({variablesReference:ref})=>({variables:ref===14 ?
+      [{name:'job',value:'{...}',variablesReference:93}] :
+      Array.from({length:60},(_,i)=>({name:'count'+i,value:String(ref+i)}))});
+    h.event('stopped',{threadId:4});await turn();
+    const initial=h.state(),steps=[];
+    await h.act('inspect');steps.push(h.state());
+    await h.browse('expand',0);steps.push(h.state());
+    await h.act('inspect',7);steps.push(h.state());
+    for (let i=0;i<3;i++) {await h.controls.handle(frameReturn(h.state()));steps.push(h.state());}
+    await h.browse('parent',0);steps.push(h.state());
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial,steps},exercise:({initial,steps})=>{
+        const root=document.getElementById('commands'),actions=[];
+        const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,a)=>{actions.push(a);bar.update(steps.shift());});
+        const q=s=>root.querySelector(s),check=(ok,why)=>{if(!ok)throw Error(why);};
+        bar.trust(true);bar.update(initial);q('[data-debug-panel=inspector]').click();
+        const panel=q('.studio-inspector'),back=q('.studio-frame-back'),input=q('.studio-value-tools input');
+        panel.style.width='min(100%,295px)';
+        const search=text=>{input.value=text;input.dispatchEvent(new Event('input'));};
+        check(back.hidden,'nothing to return to');
+        search('job');q('dt button').click();search('count');q('[data-values=variables]').click();
+        panel.scrollTop=84;
+        q('.studio-frame-next').click();
+        check(back.title.includes('Back to #0 main') && !input.value,'distinct caller');
+        search('count42');back.click();
+        check(actions.at(-1).op==='inspectBack' && actions.at(-1).threadId===4 && input.value==='count' &&
+          panel.scrollTop===84 && q('[data-values=variables]').getAttribute('aria-pressed')==='true','member view');
+        check(panel.scrollWidth<=panel.clientWidth && back.title.includes('Back to #1 caller'),'compact return target');
+        back.click();check(input.value==='count42','second view filter');
+        back.click();q('.studio-variable-path button').click();
+        check(input.value==='job' && document.activeElement===q('dt button'),'parent filter and original expanded row');
+      }});
+  });
+
 test('opening the inspector while threads load starts one read, including on the next stop',async t=>{
   const h=inspecting(t);
   h.event('stopped',{threadId:4});

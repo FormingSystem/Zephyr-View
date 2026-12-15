@@ -125,7 +125,7 @@ class ProgramDebugControls {
     } finally {lookup.loading=false;}
   }
 
-  inspect_frame(record,location,id) {
+  inspect_frame(record,location,id,returning=false) {
     const frame=location.data.frames?.find(f=>f.id===id);
     if (!frame) return;
     const shown=location.data.inspection;
@@ -137,7 +137,7 @@ class ProgramDebugControls {
       if (!current()) return;
       location.data.inspection=inspection;
       this.send({...this.state(),...location.data});
-    },stepContext(record,location.data,frame));
+    },stepContext(record,location.data,frame),returning);
   }
 
   async handle({op='start',token,id,threadId,sessionId,launchId}) {
@@ -180,6 +180,12 @@ class ProgramDebugControls {
     const thread = location.data.thread;
     if (!thread || !record.isStopped(thread.id)) return;
     if (op==='inspect') return this.inspect_frame(record,location,id ?? location.data.frame?.id);
+    if (op==='inspectBack') {
+      const shown=location.data.inspection;
+      if (!this.inspecting || threadId!==thread.id || !shown?.back || shown.busy ||
+          shown.viewId!==id?.viewId || shown.back.viewId!==id?.backViewId) return;
+      return this.inspect_frame(record,location,shown.back.frameId,true);
+    }
     if (this.inspecting && threadId===thread.id && ['scope','expand','parent','watchVariable','followPath'].includes(op))
       return this.inspector.act(op,id,record.capabilities);
     if (this.inspecting && ['watchAdd','watchRemove','setValue','memory','assembly'].includes(op))
