@@ -1881,6 +1881,70 @@ test('filter variables and watches locally, combine with changes and keep the qu
       }});
   });
 
+test('locate an added or existing watch without rebuilding siblings, re-evaluation or stealing focus',
+  browser_required,async t=>{
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',
+      exercise:()=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        const frame={id:5,name:'process',line:10,path:'/src/main.c'};
+        const state={phase:'stopped',active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],thread:{id:9}};
+        const show=(watches,busy=false,viewId=17)=>bar.update({...state,inspection:{frameId:5,busy,viewId,
+          variables:[],scopes:[],path:[],watches:watches.map(row=>({...row}))}});
+        bar.trust(true);bar.update(state);host.querySelector('[data-debug-panel=inspector]').click();
+        const rows=Array.from({length:320},(_,i)=>({expression:'entry'+i,value:String(i)}));
+        show(rows);
+        const {panel,watch,watchRows,watchForm,search,back}=bar.inspector;
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(0,150));};
+        const submit=text=>{watch.value=text;watch.focus();watchForm.requestSubmit();};
+        const original=[...watchRows.children];
+        const located=()=>watchRows.querySelector('.studio-located-watch');
+        search.value='entry1';search.dispatchEvent(new Event('input'));
+        submit(' entry319 ');
+        expect(located()===original[319] && located().innerText.includes('Outside filter') && panel.scrollTop>0,'outside filter');
+        expect(document.activeElement===back && back.textContent==='Back to input' && actions.length===1,'no second read');
+        back.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        expect(original[319].hidden && !located() && document.activeElement===watch && watch.selectionEnd===10 &&
+          watch.selectionStart===0 && !panel.scrollTop && search.value==='entry1','restore filter and expression');
+        submit(' status ');show(rows,true);
+        const added=[...rows,{expression:'status',value:'3'}];
+        show(added);
+        expect(located()===watchRows.lastElementChild && located().innerText.includes('status = 3') &&
+          actions.length===2 && actions.at(-1).id==='status' && original.every(row=>row.isConnected),'reveal reply');
+        back.click();
+        expect(!watch.value && document.activeElement===watch && !located(),'ready for another');
+        const pin=original[120].querySelector('.studio-pin-watch');
+        pin.focus();
+        const removed=added.filter((_,i)=>i!==50);
+        show(removed);
+        expect(!original[50].isConnected && document.activeElement===pin && watchRows.children[119]===original[120],
+          'keep unaffected controls and order');
+        original[50].querySelector('button').click();
+        expect(actions.length===2,'detached control');
+        submit('bad');show(removed,true);
+        const failed=[...removed,{expression:'bad',error:'unknown symbol'}];
+        show(failed);
+        expect(located().innerText.includes('unknown symbol'),'locate failed watch');
+        back.click();
+        expect(watch.value==='bad' && watch.selectionEnd===3,'correct failed expression');
+        submit('slow');show(failed,true);search.focus();
+        const resolved=[...failed,{expression:'slow',value:'ok'}];
+        show(resolved);
+        expect(document.activeElement===search && !located(),'do not interrupt search');
+        submit('extra');show(resolved,true);
+        panel.dispatchEvent(new WheelEvent('wheel',{deltaY:100}));
+        const refreshed=[...resolved,{expression:'extra',value:'5'}];
+        refreshed[119]={expression:'entry120',value:'121',previous:'120'};
+        show(refreshed);
+        expect(!located() && !pin.isConnected && watchRows.children[119].querySelector('strong')?.innerText==='121' &&
+          original[121].isConnected,'scroll cancels reveal and only changed values are replaced');
+        submit('other');show(refreshed,true);
+        show([...refreshed,{expression:'other',value:'new view'}],false,18);
+        expect(!located() && !original[121].isConnected,'do not reveal in another scope');
+      }});
+  });
+
 test('combine value terms and local or watch groups without losing scroll or leaking caller filters',
   browser_required,async t=>{
     await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],

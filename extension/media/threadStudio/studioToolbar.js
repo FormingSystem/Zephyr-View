@@ -926,7 +926,13 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.watch=el('input');this.watch.placeholder=t('监视表达式','Watch expression');this.watch.setAttribute('aria-label',this.watch.placeholder);
       this.watchForm=el('form','studio-inspector-input',this.watch,el('button','',t('添加监视','Add watch')));
       this.watchForm.addEventListener('submit',e=>{
-        e.preventDefault();if (this.watch.value.trim()) {send('watchAdd',this.watch.value);this.watch.value='';}
+        e.preventDefault();
+        const expression=this.watch.value.trim();
+        if (!expression || this.inputs.disabled || this.watchForm.hidden || this.panel.hidden) return;
+        if (this.watched.has(expression)) return this.revealWatch(expression,this.watch);
+        this.pendingWatch={expression,top:this.panel.scrollTop,focused:true};
+        this.watch.value='';
+        send('watchAdd',expression);
       });
       this.address=el('input');this.address.placeholder=t('地址（默认 PC）','Address (defaults to PC)');
       this.address.setAttribute('aria-label',this.address.placeholder);
@@ -945,6 +951,10 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.inputs=el('fieldset','studio-inspector-controls',this.frameSlot,this.values,this.watchForm,this.watchRows,this.addressRow,this.listing);
       this.history=new WatchHistory(this);
       this.panel=el('section','studio-inspector studio-stack-content',this.tools,this.inputs,this.message,this.history.root);
+      this.panel.addEventListener('focusin',event=>{
+        if (!this.watchForm.contains(event.target)) this.pendingWatch=undefined;
+      });
+      this.panel.addEventListener('wheel',()=>{this.pendingWatch=undefined;},{passive:true});
       this.jump.attach(this.panel,this.tools);
     }
     clearFilters() {
@@ -1011,7 +1021,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       item.remove();
       this.pins.delete(expression);
       if (focused) (sibling?.firstChild || this.search).focus({preventScroll:true});
-      const control=this.watched.get(expression)?.querySelector('.studio-pin-watch');
+      const control=this.watched.get(expression)?.item.querySelector('.studio-pin-watch');
       if (control) this.labelPin(control,expression);
     }
     // A pin names an existing watch in this session. Use only the current
@@ -1034,7 +1044,7 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     revealWatch(expression,quick,prior) {
       this.endWatchVisit(false);
-      const item=this.watched.get(expression);
+      const item=this.watched.get(expression)?.item;
       if (!item || !quick.isConnected) return;
       this.watchVisit={expression,item,quick,top:prior?.top ?? this.panel.scrollTop,hidden:item.hidden};
       if (item.hidden) item.prepend(this.outside);
@@ -1043,7 +1053,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       const pinned=quick.classList.contains('studio-pin-reveal');
       if (pinned) item.prepend(this.back);
       else item.append(this.back);
-      this.back.textContent=pinned ? this.t('返回固定栏','Back to pin') : this.t('返回变量','Back to variable');
+      this.back.textContent=quick===this.watch ? this.t('返回输入框','Back to input') :
+        pinned ? this.t('返回固定栏','Back to pin') : this.t('返回变量','Back to variable');
       this.back.title=this.back.textContent+' · Esc';
       this.back.setAttribute('aria-label',this.back.textContent+' '+expression);
       if (!prior || prior.focused) {
@@ -1061,6 +1072,20 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (!restore || !quick.isConnected) return;
       this.panel.scrollTop=top;
       quick.focus({preventScroll:true});
+      if (quick===this.watch) quick.select();
+    }
+    locateAddedWatch() {
+      const pending=this.pendingWatch;
+      if (!pending || this.model.busy) return;
+      this.pendingWatch=undefined;
+      // The busy fieldset blurs the input. Don't take focus back if the
+      // user has already moved on while the adapter evaluated the watch.
+      if (this.panel.hidden || this.inputs.disabled || this.watchForm.hidden || this.watch.value ||
+          (document.activeElement!==document.body && !this.watchForm.contains(document.activeElement))) return;
+      const entry=this.watched.get(pending.expression);
+      if (!entry) return;
+      if (entry.row.error) this.watch.value=pending.expression;
+      this.revealWatch(pending.expression,this.watch,pending);
     }
     visit(model,op,index) {
       const key=this.locationKey;
@@ -1252,8 +1277,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       for (const {index,row} of updates) {
         if (model.watches[index]?.expression!==row.expression) continue;
         model.watches[index]=row;
-        const item=this.watched.get(row.expression);
-        item.querySelector('code').textContent=row.expression+' = '+this.rowValue(row);
+        const entry=this.watched.get(row.expression);
+        entry.row=row;
+        entry.item.querySelector('code').textContent=row.expression+' = '+this.rowValue(row);
         this.rows[model.variables.length+index].text=this.rowText(row);
         if (this.pins.has(row.expression)) this.refreshPin(row.expression,row);
       }
@@ -1306,6 +1332,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const visit=reuse && this.watchVisit;
       if (visit) visit.focused=visit.item.contains(document.activeElement);
       if (!reuse) {
+        this.pendingWatch=undefined;
         this.jump.reset();
         this.endWatchVisit(false);
         this.localMatches=undefined;
@@ -1367,6 +1394,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.filterChanges(Boolean(this.onlyChanges),refocus);
       if (visit) this.revealWatch(visit.expression,visit.quick,visit);
       this.history.render();
+      this.locateAddedWatch();
       if (restore) {
         this.panel.scrollTop=restore.top;
         this.trail.scrollLeft=this.trail.scrollWidth;
@@ -1421,33 +1449,54 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.values.append(table);
       return changed;
     }
-    renderWatches(watches) {
+    watchEntry(row) {
       const {t,send}=this;
+      const {expression}=row,entry={row};
+      const pin=button('',()=>{
+        if (pin.isConnected) this.togglePin(entry.row,pin);
+      },'studio-pin-watch');
+      this.labelPin(pin,expression);
+      const actions=el('div','studio-variable-actions',
+        button(t('移除','Remove'),()=>{
+          if (!entry.item.isConnected || this.inputs.disabled) return;
+          if (this.watchVisit?.item===entry.item) this.endWatchVisit(true);
+          send('watchRemove',expression);
+        }),pin);
+      entry.item=el('div','studio-watch-row',this.display(row,expression+' = '),actions);
+      if (row.previous!==undefined) entry.item.classList.add('studio-value-change');
+      return entry;
+    }
+    renderWatches(watches) {
       const watched=new Map();
       let changed=0;
       for (const row of watches) {
-        const pin=button('',()=>this.togglePin(row,pin),'studio-pin-watch');
-        this.labelPin(pin,row.expression);
-        const actions=el('div','studio-variable-actions',
-          button(t('移除','Remove'),()=>{
-            if (this.watchVisit?.item===item) this.endWatchVisit(true);
-            send('watchRemove',row.expression);
-          }),pin);
-        const item=el('div','studio-watch-row',this.display(row,row.expression+' = '),actions);
+        const existing=this.watched.get(row.expression),old=existing?.row;
+        const unchanged=old && old.value===row.value && old.previous===row.previous &&
+          old.invalidated===row.invalidated && old.error===row.error;
+        const entry=unchanged ? existing : this.watchEntry(row);
         if (this.pins.has(row.expression)) this.refreshPin(row.expression,row);
-        if (!this.watched.has(row.expression)) this.labelWatch(row.expression,true);
-        watched.set(row.expression,item);
-        if (row.previous!==undefined) {item.classList.add('studio-value-change');changed++;}
-        this.indexRow(row,item);
+        if (!existing) this.labelWatch(row.expression,true);
+        watched.set(row.expression,entry);
+        if (row.previous!==undefined) changed++;
+        this.indexRow(row,entry.item);
       }
       for (const expression of this.pins.keys()) {
         if (watched.has(expression)) continue;
         if (this.model.busy) this.refreshPin(expression);
         else this.unpin(expression);
       }
-      for (const name of this.watched.keys()) if (!watched.has(name)) this.labelWatch(name,false);
+      // Remove stale rows first so deleting a watch never moves its
+      // unchanged siblings (including a focused pin or selected text).
+      for (const [name,entry] of this.watched) {
+        if (!watched.has(name)) this.labelWatch(name,false);
+        if (watched.get(name)!==entry) entry.item.remove();
+      }
+      let next=this.watchRows.firstElementChild;
+      for (const {item} of watched.values()) {
+        if (item===next) next=next.nextElementSibling;
+        else this.watchRows.insertBefore(item,next);
+      }
       this.watched=watched;
-      this.watchRows.replaceChildren(...watched.values());
       return changed;
     }
   }
