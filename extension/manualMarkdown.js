@@ -233,11 +233,14 @@ function renderTokens(source,references) {
     } else if (type==='image') {
       const index=images.push(token.attrGet('src'))-1;
       tokens.push({tag:'img',index,alt:md.renderer.renderInlineAsText(token.children,md.options,{})});
+      // The alt text can itself contain links or closing brackets.
+      const label=source.indexOf('!['+content+']',cursor);
+      if (label>=0 && label+content.length+2<end) cursor=label+content.length+2;
       skipDestination();
     } else if (nesting && containers.has(tag)) {
       const node={tag,nesting};
       if (type==='link_open') node.index=links.push(token.attrGet('href'))-1;
-      if (type==='link_close') skipDestination();
+      if (type==='link_close' && token.markup!=='autolink') skipDestination();
       if (type==='ordered_list_open' && token.attrGet('start')) node.start=Number(token.attrGet('start'));
       if (nesting>0 && (tag==='th' || tag==='td')) {
         const align=/^text-align:(left|center|right)$/.exec(token.attrGet('style'));
@@ -249,9 +252,32 @@ function renderTokens(source,references) {
 
   function skipDestination() {
     const bracket=source.indexOf(']',cursor);
-    if (bracket<0 || bracket>=end || source[bracket+1]!=='(') return;
-    const close=source.indexOf(')',bracket+2);
-    if (close>=0 && close<end) cursor=close+1;
+    if (bracket<0 || bracket>=end) return;
+    cursor=bracket+1;
+    // Hidden reference labels and titles can repeat the next visible
+    // identifier. Use the same parenthesis and escape rules as the parser.
+    if (source[cursor]==='[') {
+      const state=new md.inline.State(source,md,{references},[]);
+      state.posMax=end;
+      const close=md.helpers.parseLinkLabel(state,cursor);
+      if (close>=0) cursor=close+1;
+      return;
+    }
+    if (source[cursor]!=='(') return;
+    function spaces(at) {
+      while (at<end && /[ \t\n]/.test(source[at])) at++;
+      return at;
+    }
+    let at=spaces(cursor+1);
+    const destination=md.helpers.parseLinkDestination(source,at,end);
+    if (destination.ok) {
+      at=spaces(destination.pos);
+      if (at>destination.pos) {
+        const title=md.helpers.parseLinkTitle(source,at,end);
+        if (title.ok) at=spaces(title.pos);
+      }
+    }
+    if (at<end && source[at]===')') cursor=at+1;
   }
 
   const parsed=md.parse(source,{references});

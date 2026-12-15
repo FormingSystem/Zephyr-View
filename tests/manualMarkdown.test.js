@@ -165,6 +165,27 @@ test('long Markdown lists keep complete steps, nested content and displayed numb
   }
 });
 
+test('Markdown reference labels, nested destinations and titles never steal a visible match',()=>{
+  const index=new ManualIndex();
+  const doc=[
+    '# Calls','',
+    '[manual][CONFIG_STEP]\x60CONFIG_STEP\x60',
+    '![icon [v2]][CONFIG_STEP]**CONFIG_STEP**',
+    '[driver](api(v2)/CONFIG_STEP.md)\x60CONFIG_STEP\x60',
+    '[note](read.md "state (1) CONFIG_STEP") **CONFIG_STEP**',
+    '<https://example.org> [CONFIG_STEP](index.md)','',
+    '[CONFIG_STEP]: guide.md'
+  ].join('\n');
+  index.add('doc','doc/steps.md',doc);
+  const first=index.search({kind:'doc',query:'CONFIG_STEP'}).items[0];
+  const offsets=first.markdown.tokens.filter(t=>t.text==='CONFIG_STEP').map(t=>t.offset);
+  const positions=[...doc.matchAll(/CONFIG_STEP/g)].map(hit=>hit.index);
+  assert.deepEqual(offsets,[1,3,5,7,8].map(i=>positions[i]));
+  for (const i of [0,2,4,6]) assert.ok(!offsets.includes(index.occurrence(first,i).point.offset));
+  assert.deepEqual(first.markdown.images,['guide.md']);
+  assert.deepEqual(first.markdown.links,['guide.md','api(v2)/CONFIG_STEP.md','read.md','https://example.org','index.md']);
+});
+
 test('Markdown tables keep distinct matches and literal HTML never becomes a webview tag',()=>{
   const index=new ManualIndex();
   index.add('doc','doc/table.md',[
