@@ -6,6 +6,8 @@ Start with a supported board and build one working image. Then add a module, cha
 
 Select **Zephyr View** in the Activity Bar. The sidebar reads the current project and target while keeping your editor in place. Select **Open Build** to detect the build environment and choose the application, board, build method and toolchain. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. These pages share one editor tab. In an empty window, select **Open folder…** in the sidebar.
 
+When a page takes time to load, look below the toolbar for the current step, such as “Finding target compilers”. If loading fails, choose **Retry**. A hidden workbench waits until it is visible to refresh the environment. You can still start a build directly from the sidebar.
+
 ![Build form opened from the sidebar](guides/media/workbench-native-build-zh.png)
 
 ## Make a writable copy
@@ -76,6 +78,8 @@ To read the matching entries in order, click **Show only 5 results** below the l
 Use **‹** and **›** below the search field to step through results across pages. Click the count to locate the current item. With focus on these controls, use `←` or `→` to step and `Home` or `End` to jump to either end. Examples keep the same context mode as you browse. **Back** still returns directly to your previous search.
 
 You can also select **Examples** directly. Each result is one complete code block from the documentation or user guide. All search terms must occur in that block. A full indexed API name or `CONFIG_*` name matches whole identifiers only. Text matches can include comments. Use **All** to find blocks that exceed the preview limit, have no closing fence or use unsupported options.
+
+In the first `k_mutex_lock` example, choose **API · 2** above the code. Use the dropdown to compare the declarations of `k_mutex_lock` and `K_FOREVER`. The count covers distinct identifiers matching indexed API or macro names with the same case, including mentions in comments. For multiple declarations of a name, choose **1 / 2 ›** to cycle through them. Select the header and line number to read that declaration’s documentation, then choose **Back** to return to the example.
 
 Choose **Copy example** to copy a complete code block with its internal indentation. If the excerpt is cut short or the block format is unclear, open the original file. Even when VS Code associates `.config` with C or C++, looking up a configuration line uses only the setting name.
 
