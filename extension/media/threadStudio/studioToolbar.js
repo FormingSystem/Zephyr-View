@@ -219,8 +219,14 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.older.title=t('更早一组','Older pair')+' · ←';
       this.newer.title=t('更新一组','Newer pair')+' · →';
       for (const control of [this.older,this.newer]) control.setAttribute('aria-label',control.title);
+      this.jumps=el('div','studio-pair-jumps');
+      this.jumps.setAttribute('role','group');
+      this.jumps.setAttribute('aria-label',t('各步的变化项数，从早到晚','Changed watches per step, oldest to newest'));
+      this.track=el('div','studio-pair-track',el('small','',t('变化项','Changes')),this.jumps);
+      this.track.title=t('从早到晚。下划线表示当前监视有变化，虚线框表示记录不完整。',
+        'Oldest to newest. Underlined counts include this watch. Dashed borders indicate incomplete records.');
       this.stops=el('div','studio-pair-stops');
-      this.timeline=el('div','studio-pair-nav',this.older,this.stops,this.newer);
+      this.timeline=el('div','studio-pair-nav',this.track,this.older,this.stops,this.newer);
       this.timeline.hidden=true;
       this.title=el('div','studio-inspector-header',this.back,this.name,this.source,modes,this.timeline);
       this.root=el('section','studio-watch-history',this.title,this.list);
@@ -228,6 +234,11 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.root.hidden=true;
       this.root.addEventListener('keydown',event=>{
         if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+        if (this.jumps.contains(event.target) && ['Home','End'].includes(event.key)) {
+          event.stopPropagation();event.preventDefault();
+          this.movePair((event.key==='Home'?this.pin.samples.length-2:0)-this.pair);
+          return;
+        }
         if (!this.timeline.hidden && ['ArrowLeft','ArrowRight'].includes(event.key)) {
           event.stopPropagation();event.preventDefault();
           this.movePair(event.key==='ArrowLeft'?1:-1);
@@ -317,7 +328,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (!pin) return;
       if (inspector.inputs.disabled) {
         this.root.hidden=true;
-        this.stops.replaceChildren();
+        this.clearPairs();
         this.list.replaceChildren();
         return;
       }
@@ -364,8 +375,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.changes.setAttribute('aria-pressed',String(comparing));
       this.together.setAttribute('aria-pressed',String(together));
       this.timeline.hidden=!together;
-      this.stops.replaceChildren();
-      if (together) return this.movePair(0);
+      this.clearPairs();
+      if (together) return this.preparePairs();
       const {samples}=this.review?.peer || this.pin;
       this.list.replaceChildren();
       for (const [index,sample] of samples.entries()) {
@@ -389,25 +400,73 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (current) revealRow(this.inspector.panel,this.title,current);
       else this.inspector.panel.scrollTop=0;
     }
+    clearPairs() {
+      this.aligned=undefined;
+      this.jumps.replaceChildren();
+      this.stops.replaceChildren();
+    }
+    preparePairs() {
+      const {samples}=this.pin,{pins,t}=this.inspector;
+      // A late pin or a missing value can shorten one history. Align once by
+      // verified stop, not by source line or by a peer's own array indices.
+      const positions=new Map(samples.map((sample,i)=>[sample.stop,i]));
+      const counts=samples.slice(1).map(()=>({changed:0,recorded:0,preview:[]}));
+      this.aligned=new Map();
+      for (const peer of pins.values()) {
+        const rows=new Array(samples.length);
+        for (const sample of peer.samples) {
+          const i=positions.get(sample.stop);
+          if (i!==undefined) rows[i]=sample;
+        }
+        this.aligned.set(peer,rows);
+        for (const [i,count] of counts.entries()) {
+          if (!rows[i] || !rows[i+1]) continue;
+          count.recorded++;
+          if (!rows[i].changed) continue;
+          count.changed++;
+          if (count.preview.length<3) count.preview.push(peer.expression);
+        }
+      }
+      this.track.hidden=counts.length<2;
+      const stop=i=>(i?'−'+i:t('当前','Now'))+' L'+samples[i].line;
+      for (let i=counts.length-1;i>=0;i--) {
+        const {changed,recorded,preview}=counts[i],missing=pins.size-recorded;
+        const jump=button(!changed && missing?'–':String(changed),()=>{
+          if (jump.isConnected && i!==this.pair) this.movePair(i-this.pair);
+        });
+        jump.title=stop(i+1)+' → '+stop(i)+' · '+t('变化项 ','Changed ')+changed+'/'+recorded+
+          (missing?' · '+t('未记录 ','Not recorded ')+missing:'')+
+          (changed?'\n'+preview.join('\n')+(changed>preview.length?'\n…':''):'');
+        jump.setAttribute('aria-label',jump.title);
+        if (changed) jump.classList.add('studio-has-changes');
+        if (samples[i].changed) jump.classList.add('studio-anchor-change');
+        if (missing) jump.classList.add('studio-incomplete');
+        this.jumps.append(jump);
+      }
+      this.movePair(0);
+    }
     movePair(offset) {
-      if (!this.pin || this.root.hidden || this.timeline.hidden) return;
+      if (!this.pin || !this.aligned || this.root.hidden || this.timeline.hidden) return;
       const {pin,inspector}=this,{samples}=pin;
       const index=this.pair+offset;
       if (index<0 || index+1>=samples.length) return;
       this.pair=index;
       const focused=document.activeElement;
+      const active=this.jumps.children[samples.length-2-index];
+      for (const jump of this.jumps.children) {
+        jump.tabIndex=jump===active?0:-1;
+        jump.setAttribute('aria-pressed',String(jump===active));
+      }
+      if (this.jumps.contains(focused)) active.focus({preventScroll:true});
       this.older.disabled=index+2===samples.length;
       this.newer.disabled=!index;
       if (this.stops.contains(focused) || (this.timeline.contains(focused) && focused.disabled))
         this.together.focus({preventScroll:true});
       this.stops.replaceChildren(this.site(index+1,false,true),'→',this.site(index,false,true));
-      // Pins may start late or miss a read independently. Match the actual stop
-      // tokens, never line numbers or positions in a neighboring pin's history.
       const changed=[],rest=[];
       const value=row=>row?el('code','',row.value):el('small','',inspector.t('未记录','Not recorded'));
-      for (const peer of inspector.pins.values()) {
-        const before=peer.samples.find(row=>row.stop===samples[index+1].stop);
-        const after=peer.samples.find(row=>row.stop===samples[index].stop);
+      for (const [peer,rows] of this.aligned) {
+        const before=rows[index+1],after=rows[index];
         const delta=before && after?.changed;
         const values=el('span','studio-pair-values',value(before),'→',value(after));
         if (delta && before.value===after.value) {
@@ -460,7 +519,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.pin=this.latest=this.selected=this.review=undefined;
       this.comparing=false;
       this.timeline.hidden=true;
-      this.stops.replaceChildren();
+      this.clearPairs();
       this.root.hidden=true;
       this.name.textContent=this.name.title='';
       this.source.textContent=this.source.title='';

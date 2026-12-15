@@ -80,6 +80,25 @@
 #commands .studio-pair-nav button {padding:.2em;display:flex;justify-content:center;align-items:baseline;gap:.4em;flex-wrap:wrap;}
 #commands .studio-pair-nav button:enabled {color:var(--vscode-textLink-foreground,LinkText);}
 #commands .studio-pair-nav button[aria-current] {outline:1px solid var(--vscode-focusBorder,Highlight);outline-offset:-2px;}
+.studio-pair-track {
+  display:flex;align-items:center;gap:.45em;padding-inline:.35em;min-width:0;grid-column:1/-1;
+}
+.studio-pair-jumps {display:flex;flex:1;min-width:0;gap:2px;font-variant-numeric:tabular-nums;}
+#commands .studio-pair-jumps button:enabled {
+  flex:1 1 2.3em;min-width:0;max-width:2.5em;min-height:1.7em;padding:0;align-items:center;
+  color:var(--vscode-descriptionForeground,inherit);background:var(--vscode-toolbar-hoverBackground,#78888822);
+  border:1px solid var(--vscode-panel-border,#64767955);
+}
+#commands .studio-pair-jumps button.studio-has-changes:enabled {
+  font-weight:600;color:var(--vscode-textLink-foreground,LinkText);
+  background:color-mix(in srgb,var(--vscode-editorInfo-foreground,#3794ff) 12%,transparent);
+}
+#commands .studio-pair-jumps button.studio-incomplete:enabled {border-style:dashed;}
+.studio-pair-jumps .studio-anchor-change {text-decoration:underline 2px;text-underline-offset:2px;}
+#commands .studio-pair-jumps button:enabled:hover {border-color:var(--vscode-focusBorder,Highlight);}
+#commands .studio-pair-jumps button[aria-pressed=true]:enabled {
+  background:var(--vscode-button-background,#0078d4);color:var(--vscode-button-foreground,#fff);
+}
 #commands .studio-stop-list .studio-pair-watch {
   display:grid;align-items:baseline;width:100%;padding:.35em 0;text-align:start;
   border-radius:0;border-block-end-color:var(--vscode-panel-border,#64767955);
@@ -99,8 +118,13 @@
 .studio-pair-watch:not(.studio-value-change) .studio-pair-values {color:var(--vscode-descriptionForeground);}
 .studio-stop-list .studio-pair-watch.studio-value-change code:first-child {font-weight:normal;}
 @container (width > 33rem) {
-  .studio-pair-nav {padding-inline-start:36%;}
+  .studio-pair-nav {grid-template-columns:36% 2em minmax(0,1fr) 2em;}
+  .studio-pair-nav > button:first-of-type {grid-column:2;}
+  .studio-pair-track:not(:has(button:nth-child(6))) {grid-column:1;}
   .studio-pair-watch {grid-template-columns:36% minmax(0,1fr);}
+}
+@container (width > 58rem) {
+  .studio-pair-track {grid-column:1;}
 }
 #commands .studio-watch-history .studio-inspector-header > button,
 .studio-stop-list button > span:not(.studio-pair-values) {color:var(--vscode-textLink-foreground,LinkText);}

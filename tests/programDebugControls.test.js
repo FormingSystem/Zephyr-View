@@ -957,6 +957,9 @@ test('paired pins match exact stops across loop iterations, late pins and gaps w
         const group=()=>[...history.list.querySelectorAll('.studio-pair-watch')];
         const readings=()=>Object.fromEntries(group().map(row=>[row.firstChild.textContent,row.lastChild.textContent]));
         const sites=()=>[...history.stops.querySelectorAll('button')];
+        const key=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+        const jumps=()=>[...history.jumps.children];
+        const counts=()=>jumps().map(jump=>jump.textContent).join();
         panel.style.width='min(100%,300px)';
         for (const index of [0,1,3,4]) pin(index);
         bar.update(steps[0]);pin(2);
@@ -967,11 +970,24 @@ test('paired pins match exact stops across loop iterations, late pins and gaps w
           readings()['count * 2']==='8→8' && readings().moving==='22→23','latest pair and stable anchor');
         expect(group()[1].classList.contains('studio-value-change') && readings().missing==='Not recorded→23',
           'prioritize changes, never backfill an absent value');
+        const strip=jumps();
+        expect(counts()==='1,3,2' && strip[0].title==='−3 L20 → −2 L20 · Changed 1/3 · Not recorded 2\nmoving' &&
+          strip[2].getAttribute('aria-pressed')==='true','count only peers recorded at both ends in token order');
+        expect(strip[1].classList.contains('studio-anchor-change') && !strip[0].classList.contains('studio-anchor-change'),
+          'distinguish a change to the selected watch from changes to other pins');
+        strip[0].focus();strip[0].click();
+        expect(readings().moving==='20→21' && history.older.disabled,'jump straight to the earliest pair');
+        key('ArrowRight');
+        expect(document.activeElement===strip[1] && readings().moving==='21→22','follow the active transition');
+        key('Home');
+        expect(document.activeElement===strip[0],'jump to oldest retained pair');
+        key('End');
+        expect(document.activeElement===strip[2] && history.newer.disabled && actions.length===1,
+          'move locally to the latest pair without rebuilding the strip');
         history.older.click();history.older.click();
         expect(history.older.disabled && readings().late==='Not recorded→21' && readings().missing==='Not recorded→Not recorded',
           'sampling starts at pin time and resumes only after a readable stop');
         const row=name=>group().find(item=>item.firstChild.textContent===name);
-        const key=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
         row('late').click();
         expect(row('late').disabled && row('missing').disabled && history.name.textContent==='count * 2',
           'never open an unrelated pair when one or both records are absent');
@@ -1015,17 +1031,52 @@ test('paired pins match exact stops across loop iterations, late pins and gaps w
         row('moving').click();
         const stalePeer=highlighted()[0];
         bar.update(steps[3]);
-        stalePeer.click();
+        stalePeer.click();strip[1].click();
+        expect(counts()==='1,3,2,3','append the new pair and ignore detached controls');
         expect(readings().missing==='23→24' && history.newer.disabled && !history.review,'follow both watches on the next step');
         const anchored=group()[0],{inspection}=steps[3];
         bar.update(steps[3]);
         expect(group()[0]===anchored,'a duplicate publication preserves the comparison');
         row('moving').click();
         bar.update({...steps[3],inspection:{...inspection,watchStep:{...inspection.watchStep,unreadable:[3]}}});
+        expect(counts()==='–,2,1,2','an incomplete pair with no known changes is not a confirmed zero');
         expect(!history.review && readings().moving==='Not recorded→Not recorded','a failed peer cannot leave stale details');
         row('stable').click();
         bar.update(interrupted);stale.click();
+        expect(!jumps().length && !history.aligned,'release the comparison index');
         expect(history.root.hidden && !history.review && !group().length && !sites().length && actions.length===5,'clear on resume');
+      }});
+  });
+
+test('pinned watch overview retains complete-value changes within the stop limit at narrow widths',
+  browser_required,async t=>{
+    const h=await pausedCounter(t),prefix='X'.repeat(320);
+    h.results.evaluate=({expression})=>({result:expression==='stable'?'9':prefix+Math.floor(h.line/4)});
+    await h.act('watchAdd','stable');
+    const ready=h.state(),steps=[];
+    for (let i=0;i<14;i++) {await h.step();steps.push(h.state());}
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial:h.initial,ready,steps},
+      exercise:({initial,ready,steps})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        bar.update(ready);
+        const {panel,history}=bar.inspector;
+        panel.style.width='min(100%,300px)';
+        for (const index of [0,1]) panel.querySelectorAll('.studio-pin-watch')[index].click();
+        bar.update(steps[0]);
+        panel.querySelectorAll('.studio-history-button')[1].click();
+        history.together.click();
+        if (history.track.offsetWidth) throw Error('one pair needs no navigation strip');
+        for (const step of steps.slice(1)) bar.update(step);
+        const jumps=[...history.jumps.children],counts=jumps.map(jump=>jump.textContent).join();
+        if (counts!=='1,0,0,0,1,0,0,0,1,0,0') throw Error('retained transitions '+counts);
+        jumps[0].click();
+        if (!history.list.innerText.includes('change in omitted text') || actions.length!==1)
+          throw Error('use host changes for clipped text');
+        if (panel.scrollWidth>panel.clientWidth || jumps.some(jump=>jump.offsetWidth<14))
+          throw Error('fit all retained steps at 300px without horizontal overflow');
       }});
   });
 
