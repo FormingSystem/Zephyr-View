@@ -793,6 +793,97 @@ test('compare exact accesses across lanes and swap their independent static path
     }});
 });
 
+test('choose a comparison by access column and exact IRQ without replacing the current path',browser_required,async t=>{
+  const model=view([file('src/events.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void produce(void) { post(); }',
+    'void observe(void) { k_sem_take(&done,K_NO_WAIT); }',
+    'void collect(void) {',
+    ...Array.from({length:96},()=> '  k_sem_take(&done,K_NO_WAIT); k_sem_take(&done,K_NO_WAIT);'),
+    '}',
+    'void interrupt(void) { collect(); }',
+    'void dispatch(void) { collect(); }',
+    'K_THREAD_DEFINE(writer,1024,produce,0,0,0,5,0,0);',
+    'K_THREAD_DEFINE(reader,1024,dispatch,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,interrupt,0,0);',
+    'IRQ_CONNECT(70,1,interrupt,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const history=ZephyrProjectDiagram.history(window);
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,msg)=>sent.push(msg),history});
+      document.body.append(panel.root);if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const right=part=>q('.concurrency-compare-side:last-child .concurrency-'+part);
+      const button=()=>q('.concurrency-choose-peer');
+      const input=()=>q('.concurrency-peer-picker input');
+      const items=()=>all('.concurrency-peer-picker .concurrency-match');
+      const type=query=>{input().value=query;input().dispatchEvent(new Event('input'));};
+      const key=key=>input().dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      const coords=row=>'L'+row.line+':'+(row.column+1);
+      const last=model.functions.find(fn=>fn.name==='collect').calls.at(-1);
+      all('.concurrency-site').find(node=>node.textContent.includes('post')).click();
+      q('.concurrency-site-origin').click();q('.concurrency-compare').click();
+      const pair=panel.finder.comparison,pin=panel.pinned,current=q('.concurrency-route-call'),count=sent.length;
+      const initial=pair.peer;
+      check(!pair.picker && !initial.text,'no comparison search or text index before use');
+      button().click();
+      check(document.activeElement===input() && items().length===6 && !initial.text,'unfiltered page needs no search text');
+      q('.concurrency-peer-picker .concurrency-entry-filter button:last-child').click();
+      check(items().length===6 && !items().some(n=>n.getAttribute('aria-pressed')==='true'),'next six peer candidates only');
+      type('post');
+      check(!items().length && pair.peer===initial,'pin excluded from candidates');
+      type('collect IRQ 7 reader');
+      check(!items().length,'different registrations may never satisfy one query together');
+      let visits=0;
+      const entries=pair.other.filter,read=entries.text.bind(entries);
+      entries.text=entry=>{visits++;return read(entry);};
+      type('events.c reader');
+      check(items().length===6 && visits<=3,'scan the three owners once for 192 accesses');
+      type('events.c reader L10');
+      check(items().length===2,'exact line does not include 100 or 101');
+      type('events.c reader L101');
+      check(items().length===2 && items()[1].textContent.includes(coords(last)),'extending an exact line can reveal new matches');
+      const query='SRC\\events.c k_sem_take IRQ 7 '+coords(last);
+      for (let i=1;i<=query.length;i++) type(query.slice(0,i));
+      check(items().length===1 && items()[0].textContent.includes('IRQ 7') && !items()[0].textContent.includes('+1'),
+        'exact IRQ and access column match together');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'peer list fits narrow and wide panels');
+      key('ArrowDown');
+      check(document.activeElement===items()[0],'keyboard reaches the first match');
+      const stale=items()[0];stale.click();
+      check(!input() && document.activeElement===button() && pair.peer.row.id===last.id &&
+        right('site-origin[aria-pressed=true]').textContent.includes('IRQ 7') && right('route-end').textContent.includes(coords(last)),
+        'choosing the exact second column selects the unique matching registration on the peer');
+      check(panel.pinned===pin && q('.concurrency-route-call')===current && sent.length===count && !panel.finder.rows,
+        'no editor jump, pin change, primary path redraw or global search');
+      button().click();
+      type('reader L101');key('Enter');
+      check(right('site-origin[aria-pressed=true]').textContent.includes('reader'),'can switch to another matching entry');
+      button().click();type('interrupt L101');key('Enter');
+      check(!right('site-origin[aria-pressed=true]'),'two candidate IRQs cannot silently keep a nonmatching thread');
+      button().click();type(query);key('Enter');
+      button().click();
+      key('Escape');
+      check(!input().value && items().at(-1).getAttribute('aria-pressed')==='true','clear filter and locate the selected peer');
+      key('Escape');
+      check(!input() && right('route-end'),'Escape closes only the picker');
+      q('.concurrency-comparison button[data-kind=take]').click();
+      button().click();type('observe');
+      check(items().length===1,'unresolved accesses still available');
+      key('Enter');
+      check(pair.peer.access.fn.name==='observe' && !right('site-origin'),'Enter previews an unresolved peer honestly');
+      stale.click();
+      check(pair.peer.access.fn.name==='observe','detached choices cannot navigate');
+      history.go(-1);
+      check(pair.peer.row.id===last.id && pair.kind==='take' && right('site-origin[aria-pressed=true]') &&
+        panel.pinned===pin,'back restores the selected access, direction and exact entry');
+    }});
+});
+
 test('shared registrations align both access paths and expose the first different call site, not a schedule',browser_required,async t=>{
   const model=view([file('src/signals.c',[
     'K_SEM_DEFINE(done,0,1);',

@@ -230,9 +230,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     const irq=query.match(/(?:^|\s)irq\s+(\d+)(?=\s|$)/);
     const terms=(irq?query.replace(irq[0],' '):query).split(/\s+/).filter(Boolean);
     const at=terms.find(word=>/^l\d+(?::\d+)?$/.test(word));
-    return {exact:!!(at || irq),terms,accepts:entry=>
-      (!at || entry && (at==='l'+entry.line || at===position(entry).toLowerCase())) &&
-      (!irq || origin_kind(entry)==='irq' && [entry.number,entry.vector].some(value=>String(value)===irq[1]))};
+    const location=row=>!at || row && (at==='l'+row.line || at===position(row).toLowerCase());
+    const interrupt=entry=>!irq || origin_kind(entry)==='irq' && [entry.number,entry.vector].some(value=>String(value)===irq[1]);
+    return {exact:!!(at || irq),terms,at,irq,location,interrupt,accepts:entry=>location(entry) && interrupt(entry)};
   }
 
   class origin_filter {
@@ -1164,6 +1164,113 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
   }
 
+  // Searching for a peer must not change the pinned call, its path or the
+  // editor selection. Keep the candidate list local to the current object.
+  class comparison_picker {
+    constructor(pair) {
+      const {t}=pair.panel;
+      this.pair=pair;
+      this.input=el('input','concurrency-entry-search');
+      this.input.type='search';
+      this.input.placeholder=t('函数、接口、文件、L12:3、线程或 IRQ 7','Function, API, file, L12:3, thread or IRQ 7');
+      this.input.setAttribute('aria-label',pair.choose.textContent+' · '+this.input.placeholder);
+      this.input.oninput=()=>this.filter();
+      this.count=el('output','concurrency-match-count');
+      this.prev=button(t('上一页','Previous page'),()=>this.page(this.start-result_page));
+      this.next=button(t('下一页','Next page'),()=>this.page(this.start+result_page));
+      this.list=el('div','concurrency-matches');
+      this.root=el('section','concurrency-peer-picker',
+        el('div','concurrency-entry-filter',this.input,this.count,this.prev,this.next),this.list);
+      this.root.onkeydown=event=>{
+        if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        if (event.key==='Escape') {
+          if (this.input.value) {this.input.value='';this.filter();this.input.focus();}
+          else this.close();
+        } else if (event.target===this.input && event.key==='ArrowDown') this.list.querySelector('button')?.focus();
+        else if (event.target===this.input && event.key==='Enter') this.list.querySelector('button')?.click();
+        else return;
+        event.preventDefault();event.stopPropagation();
+      };
+    }
+
+    open() {
+      this.pair.origins.root.before(this.root);
+      this.pair.choose.setAttribute('aria-expanded','true');
+      this.filter();
+      this.input.focus();this.input.select();
+    }
+
+    close(focus=true) {
+      this.root.remove();
+      this.pair.choose.setAttribute('aria-expanded','false');
+      if (focus) this.pair.choose.focus();
+    }
+
+    filter() {
+      const {pair}=this;
+      if (!pair.live() || pair.picker!==this) return;
+      const query=this.input.value.trim().toLowerCase().replaceAll('\\','/');
+      const group=pair.groups.get(pair.kind);
+      const page=pair.at-pair.at%result_page;
+      if (group===this.group && query===this.query) return this.page(query?this.start:page);
+      const {at,irq,terms,location,interrupt,exact}=registration_terms(query);
+      const words=terms.filter(word=>word!==at);
+      const reuse=group===this.group && !exact && !this.exact && query.startsWith(this.query);
+      const sites=reuse && this.matches?this.matches:group;
+      this.group=group;this.query=query;this.exact=exact;
+      // A handler may contain hundreds of accesses with the same owners.
+      // Check each combination of remaining terms against those entries once.
+      const origins=new Map();
+      this.filtered=new Map();
+      this.matches=!query?undefined:sites.filter(item=>{
+        const {row,access,kind}=item;
+        if (item===pair.primary || !location(row)) return false;
+        item.text??=[access.fn.name,row.name,row.path,position(row),...accessLabels[kind]].join(' ').toLowerCase().replaceAll('\\','/');
+        const rest=words.filter(word=>!item.text.includes(word));
+        if (!rest.length && !irq) return true;
+        const entries=access.entries;
+        if (!origins.has(entries)) origins.set(entries,new Map());
+        const matches=origins.get(entries),key=rest.join(' ');
+        if (!matches.has(key)) matches.set(key,entries.filter(entry=>
+          interrupt(entry) && rest.every(word=>pair.other.filter.text(entry).includes(word))));
+        const found=matches.get(key);
+        if (!found.length) return false;
+        this.filtered.set(item,found);
+        return true;
+      });
+      this.length=this.matches?.length ?? group.length-Number(pair.skip()!==Infinity);
+      this.page(query?0:page);
+    }
+
+    page(start) {
+      const {pair,length}=this,{t}=pair.panel;
+      const end=Math.min(start+result_page,length);
+      this.start=start;
+      this.count.textContent=(end?start+1+'–'+end:'0')+' / '+length;
+      this.prev.hidden=this.next.hidden=length<=result_page;
+      this.prev.disabled=!start;this.next.disabled=end===length;
+      this.list.replaceChildren();
+      if (!length) this.list.append(el('small','concurrency-note',t('没有匹配的对照点。','No matching comparison sites.')));
+      for (let i=start;i<end;i++) {
+        const item=this.matches?this.matches[i]:pair.atRank(i);
+        const {row,kind,access}=item;
+        const origins=this.filtered.get(item) || access.entries;
+        const name=pair.panel.finder.origin.label({entry:origins[0]})+(origins.length>1?' +'+(origins.length-1):'');
+        const badge=el('span','concurrency-action',t(...accessLabels[kind]));
+        badge.dataset.kind=kind;
+        const pick=button(badge,()=>{
+          if (!pair.live() || !pair.root.contains(pick)) return;
+          this.close();
+          pair.move(pair.rank(item),origins);
+        },'concurrency-match');
+        pick.append(el('strong','',access.fn.name+' · '+row.name),el('span','',name),el('small','',row.path+' · '+position(row)));
+        pick.title=[...pick.children].map(node=>node.textContent).join(' · ');
+        pick.setAttribute('aria-pressed',String(pair.peer===item));
+        this.list.append(pick);
+      }
+    }
+  }
+
   // Compare occurrences, not inferred transfers. Each side keeps its own
   // registration and branch choices. Only an explicit jump changes the pin.
   class access_comparison {
@@ -1181,12 +1288,19 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.counter=el('output','concurrency-match-count');
       this.prev=button(t('上一处对照','Previous comparison'),()=>this.move(this.at-1));
       this.next=button(t('下一处对照','Next comparison'),()=>this.move(this.at+1));
+      this.choose=button(t('选择对照点','Choose comparison site'),()=>{
+        if (!this.live() || !this.peer || this.choose.hidden) return;
+        this.picker??=new comparison_picker(this);
+        if (this.picker.root.parentElement) this.picker.close();
+        else this.picker.open();
+      },'concurrency-choose-peer');
+      this.choose.setAttribute('aria-expanded','false');
       this.left=el('div','concurrency-compare-side');
       this.right=el('div','concurrency-compare-side');
       this.origins=new origin_comparison(this,finder);
       this.current.path.onrender=()=>this.origins.compare();
       this.root=el('section','concurrency-comparison',
-        el('div','concurrency-footer',this.tags,el('div','concurrency-walk',this.prev,this.counter,this.next)),
+        el('div','concurrency-footer',this.tags,this.choose,el('div','concurrency-walk',this.prev,this.counter,this.next)),
         this.origins.root,
         el('div','concurrency-pair',this.left,this.right));
       this.root.onkeydown=event=>{
@@ -1267,6 +1381,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     close() {
+      this.picker?.close(false);this.picker=undefined;
       if (!this.peer) {
         if (this.current.access) this.panel.info.append(this.current.root);
         return;
@@ -1284,6 +1399,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     build(peer,kind,saved) {
       const {panel,primary}=this,{t}=panel;
+      this.picker?.close(false);this.picker=undefined;
+      this.choose.hidden=this.groups.get('all').length<=result_page+1;
       this.other??=new site_origins(panel.finder,()=>this.jump());
       this.other.path.onrender=this.current.path.onrender;
       this.toggle.textContent=t('结束对照','End comparison');
@@ -1315,11 +1432,18 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return rank-Number(rank>this.skip());
     }
 
-    move(at) {
+    atRank(at) {
+      return this.groups.get(this.kind)[at+Number(at>=this.skip())];
+    }
+
+    move(at,entries) {
       if (!this.live() || !this.peer) return;
-      const target=this.groups.get(this.kind)[at+Number(at>=this.skip())];
+      const target=this.atRank(at);
       if (!target || target===this.primary) return;
       this.display(target);
+      if (entries?.length===1) this.other.locate_entry(entries[0]);
+      else if (entries && this.other.origin && !entries.includes(this.other.origin.entry)) this.other.select(undefined,undefined,false);
+      if (this.picker?.root.parentElement) this.picker.filter();
       this.panel.bookmark();
     }
 
