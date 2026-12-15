@@ -98,10 +98,15 @@ class compiler_selection {
     const disabled = !state.trusted || !state.folder || state.busy || !model.scope || model.reason==='selectBoard';
     this.disabled = disabled;
     const option = (id, label) => '<option value="'+esc(id)+'"'+(id===choice?' selected':'')+'>'+esc(label)+'</option>';
+    const seen = new Set(), duplicates = new Set();
+    for (const {label} of model.options) {
+      if (seen.has(label)) duplicates.add(label);
+      else seen.add(label);
+    }
     const choices = option('auto',tr('自动 · 采用工程或 Zephyr 的选择','Automatic · use project or Zephyr selection'))+
       (current === '' ? '<option value="" disabled'+(choice===''?' selected':'')+'>'+tr('已保存的选择当前不可用','Saved selection currently unavailable')+'</option>' : '')+
       model.options.map(item => {
-        const duplicate = model.options.some(other=>other.id!==item.id && other.label===item.label);
+        const duplicate = duplicates.has(item.label);
         const display = ZephyrPathDisplay.path(item.label)+(duplicate?' · '+ZephyrPathDisplay.path(item.path):'');
         const recommended = model.reason !== 'explicit' && item.id === model.recommendedId;
         return option(item.id, display+(recommended?tr(' · 推荐',' · recommended'):''));

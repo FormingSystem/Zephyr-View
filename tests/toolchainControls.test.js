@@ -50,6 +50,22 @@ test('choosing a target compiler is explicit and original CMake definitions rema
   assert.deepEqual(submitted.at(-1), ['target-a','auto']);
 });
 
+test('large compiler catalogs resolve duplicate labels in one pass and only disambiguate collisions',()=>{
+  const {compiler_selection}=controls();
+  let reads=0;
+  const options=Array.from({length:512},(_,i)=>({
+    id:String(i), path:'/sdk/'+i+'/bin/cc', get label(){reads++;return i<2?'Clang':'GCC '+i;}
+  }));
+  const render=()=>new compiler_selection().render({folder:'app',trusted:true,compilerChoices:{scope:'scope',options}});
+  const html=render();
+  assert.match(html,/Clang · \/sdk\/0\/bin\/cc/);
+  assert.match(html,/Clang · \/sdk\/1\/bin\/cc/);
+  assert.doesNotMatch(html,/GCC 2 · \/sdk/);
+  assert.ok(reads<=options.length*4,'avoid rescanning the full SDK catalog per option');
+  options.shift();
+  assert.doesNotMatch(render(),/Clang · \/sdk/,'discard old duplicate names on refresh');
+});
+
 test('CMake readback shares a path only when the host confirms the displayed candidate was used', () => {
   const {compiler_selection} = controls();
   const picker = new compiler_selection();
