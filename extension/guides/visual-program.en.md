@@ -50,6 +50,8 @@ Select the `host_props` relationship on `sd_card` to read the member declaration
 
 The type picker in the upper left sets the diagram focus. Each group shows up to four immediate neighbors and up to five links between any two types. Use **Previous relationships** and **Next relationships** to page through the links, or select a field declaration in the editor to open its group. Choose **Show remaining members** to expand a type. Drag the background to pan, use Ctrl + wheel to zoom, or use the center button to return to the current type.
 
+With five or more groups, drag the slider below the class diagram to preview group numbers and field names. Release to redraw the diagram. After filtering, the slider moves between individual matching fields. Use the step buttons for fewer than five results.
+
 In a **Project source** class diagram, choose **Browse members** on a type with more than 96 members. Each page shows up to 12 members. Use the arrows to change pages and click **▴** on the right to collapse the list. Selecting a member in the source, search results or a relationship opens its page directly.
 
 Click the underlined member range to open **Find member**. Search this type by name, ordinal such as `#123`, source line such as `L42`, or a combination. For more than two pages, drag **Jump to member page** to move through the list. Choose **Current member** or **Current page** to return to your place.
@@ -167,6 +169,7 @@ Suppose `main` and the work handler `save_work_fn` both reach `save_config` thro
 
 - Hover over an entry or focus it with the keyboard to highlight its path to the target. Select the entry name to use that path and keep the target and viewport in place.
 - Choose **Show 6 calls** to inspect the intermediate steps, then **Collapse 6 calls** to return to the overview. The number depends on the path. While the map stays open, it remembers expanded chains on the last four pages as you page or filter.
+- Enter `helpers.c phase4` in the entry list or map to find entries that pass through `phase4` in that file. The map expands and highlights the matching call. All terms must match one entry or call site. Add a line and column to narrow the results. Pending routes are searchable by entry details only.
 - Select a file, line and column to start a walkthrough. On a shared section, the walkthrough follows only the known path from that call to the target, leaving the entry unspecified. Choose **Back to entry map** to return to the target statement and call site with the same filter, page and expanded segments. Trace the entries again if the build information has changed.
 - For equally short paths or multiple call sites, select the entry under **Needs confirmation · Choose call site**, then choose by line and column. Use **Change entry** or **Previous choice** to try another route.
 
@@ -295,6 +298,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
 
    When a function has several call sites, use the arrows in `‹ 17/48 ›` to step through them in source order. Select the number to choose a line and column. With focus on these controls, press `←` or `→` to step, or `Home` or `End` to jump to the first or last site. At a new branch, choose the call site to continue.
 
+   To distinguish `post(TX)` from `post(RX)` on the same line, compare the arguments and nearest branch. Hover to see outer conditions. In long lists, combine an argument, condition and source location in the filter, such as `RX ready L12:3`.
+
    To see where the paths first diverge, choose **Shared entries** and select a thread or IRQ to trace its paths to both accesses. Each registration has its own entry even when several threads or IRQs share a handler. If there are several possible calls, select a line and column on each side to highlight the first difference. Selecting an entry under **Current only** or **Comparison only** updates just that side. If either entry is unresolved, Studio cannot tell whether the two sites share an entry.
 
    If the entry selected on one side can also reach the other access, choose **Use current entry for both** or **Use comparison entry for both**. The editor stays in place. Matching calls before the first difference appear once under **Shared path**. Select a step to open its source. Choose **Expand both paths** to see any omitted steps and use **Change** to select a different call site on either side. Choose **Merge shared path** to collapse them again.
@@ -415,6 +420,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
    In narrow panes, long variable names and pointer values can appear on separate lines. When you choose **Edit** or jump to a change, Studio scrolls the name and value below the filter bar together if space permits. The input or current value takes priority in a short pane.
 
    While paused, select **Memory** beside a variable to preview up to 16 bytes in place. Select it again or press `Esc` in that row to close the preview. Your manually entered address stays intact. The button appears only when the debug adapter supports memory reads and provides a memory reference for that variable.
+
+   Use **−16** and **+16** to inspect adjacent 16-byte pages. Choose **Base** to return to the variable address. The open preview keeps up to eight pages and labels reused data **Cached**. Select **Refresh** to clear those pages and read the current location again.
 
    Use **Previous frame** and **Next frame** to move through loaded frames in numerical order. Click the file and line to see the inspected frame in the editor with the inspector open. Choose **Reveal pause location** on the toolbar to see the source for frame `#0`.
 
