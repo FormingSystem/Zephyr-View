@@ -767,6 +767,7 @@
   const matchHeading=el('strong','');
   const matchHeader=el('div','match-header');
   const matchRows=el('div','match-rows');
+  const companions=el('div','example-companions');
   const applySubset=button('',()=>{
     if (!listScope || listScope.item || pendingList || !lastMatches?.filter) return;
     const filter=lastMatches.filter;
@@ -791,7 +792,7 @@
   matchHeading.id='match-heading';
   matchHeader.append(matchHeading,dismiss);
   matchDialog.setAttribute('aria-labelledby',matchHeading.id);
-  matchDialog.append(matchHeader,matchSearch,matchRows,matchPages,applySubset);
+  matchDialog.append(matchHeader,matchSearch,companions,matchRows,matchPages,applySubset);
   main.append(matchDialog);
   let listScope,pendingList,lastMatches,matchTimer;
   function openList(item) {
@@ -803,6 +804,7 @@
     matchHeading.textContent=item?.title ?? (findResult+' · '+kinds[kind]);
     matchHeading.title=item?.file ?? (group || within || input.value);
     matchFilter.placeholder=item ? t('筛选行内文字或位置，如 L98:41','Line text or location, e.g. L98:41')
+      : kind==='example' ? t('标题、文件、#序号或 @接口名','Title, file, #number or @API')
       : t('标题、文件名或 #序号','Title, file or #number');
     matchFilter.setAttribute('aria-label',matchFilter.placeholder);
     requestMatches(listScope.index ?? current.start,!item);
@@ -816,6 +818,7 @@
     clearTimeout(matchTimer);
     matchTimer=undefined;
     pendingList=undefined;
+    companions.replaceChildren();
     matchRows.replaceChildren();
     applySubset.hidden=true;
     matchPages.replaceChildren();
@@ -865,6 +868,7 @@
     matchDialog.close();
     matchFilter.value='';
     matchCount.textContent='';
+    companions.replaceChildren();
     matchRows.replaceChildren();
     applySubset.hidden=true;
     matchPages.replaceChildren();
@@ -893,6 +897,21 @@
     choice.append(el('span','','#'+(row.at+1)),detail);
     return choice;
   }
+  function showCompanions(suggestions) {
+    companions.replaceChildren();
+    if (!suggestions?.length || subset || listScope.item || kind!=='example') return;
+    companions.append(el('small','',t('同一示例中还包含','Also in these examples')));
+    for (const {name,count} of suggestions) {
+      const pick=button('',()=>{
+        closeMatchList();
+        rememberSearch();
+        showIndex(0,true,'@'+name);
+      });
+      pick.title=t('只看同时包含该名称的示例','Show only examples containing this name')+' · '+name;
+      pick.append(el('code','',name),el('span','',String(count)));
+      companions.append(pick);
+    }
+  }
   function occurrenceChoice(item,row) {
     const choice=button('',()=>{
       closeMatchList();
@@ -913,6 +932,7 @@
     if (filter!==data.filter || at<start || (total && at>=end)) return;
     lastMatches=data;
     pendingList=undefined;
+    showCompanions(data.companions);
     matchRows.replaceChildren();
     matchCount.textContent=filter ? total+' / '+listScope.total : String(total);
     if (!total) {

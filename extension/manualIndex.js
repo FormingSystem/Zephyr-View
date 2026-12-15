@@ -482,7 +482,7 @@ class ManualIndex {
     this.contexts.clear();
     this.annotationHits.delete(this.contents);
     this.exampleRankings.delete(this.contents);
-    this.active=this.resultFilter=undefined;
+    this.active=this.resultFilter=this.exampleFilter=undefined;
     this.declarations=undefined;
   }
 
@@ -856,7 +856,37 @@ class ManualIndex {
       const {title,file,line,kind}=this.rowFor(hit.id ?? hit);
       rows.push({at:index,title:title.slice(0,180),file,line,kind});
     }
-    return {start,rows,total,filter};
+    const result={start,rows,total,filter};
+    if (request.kind==='example' && !request.subset && !filter && total>1 && typeof ids[0]==='string') {
+      result.companions=this.exampleCompanions(ids).suggestions;
+    }
+    return result;
+  }
+
+  // Build this only when the reader asks to narrow a set of examples.
+  // Keep one ranked set, with block positions only. Duplicate mentions
+  // inside one block share one position, even across multiple lines.
+  exampleCompanions(ids) {
+    if (this.exampleFilter?.ids===ids) return this.exampleFilter;
+    const byName=new Map();
+    for (const [i,id] of ids.entries()) {
+      const {body}=this.rowFor(id);
+      // Leave one character for the @ in the 120-character result filter.
+      for (const [name] of body.matchAll(/\b[A-Za-z_]\w{1,118}\b/g)) {
+        if (!this.symbols.has(name) && !/^CONFIG_\w+$/.test(name)) continue;
+        let entry=byName.get(name);
+        if (!entry) byName.set(name,entry={indices:[]});
+        if (entry.indices.at(-1)!==i) entry.indices.push(i);
+      }
+    }
+    const suggestions=[];
+    for (const [name,{indices}] of byName) {
+      if (indices.length===ids.length) continue;
+      suggestions.push({name,count:indices.length});
+    }
+    suggestions.sort((a,b)=>b.count-a.count);
+    this.exampleFilter={ids,byName,suggestions:suggestions.slice(0,5)};
+    return this.exampleFilter;
   }
 
   resultIndices(ids,filter) {
@@ -864,6 +894,14 @@ class ManualIndex {
     // Numeric jumps are absolute, so '#10' cannot narrow the result of '#1'.
     if (this.resultFilter?.ids!==ids) this.resultFilter={ids,recent:new Map()};
     const {recent}=this.resultFilter;
+    // Preserve C spelling for @API filters. Ordinary title/path queries
+    // remain case insensitive and never match text in a code block.
+    if (/^@[A-Za-z_]\w{1,118}$/.test(filter) && typeof ids[0]==='string') {
+      const entry=this.exampleCompanions(ids).byName.get(filter.slice(1));
+      if (!entry) return {indices:new Uint32Array()};
+      if (Array.isArray(entry.indices)) entry.indices=Uint32Array.from(entry.indices);
+      return entry;
+    }
     const key=normalize(filter);
     return reuseReading(recent,key,()=>{
       const terms=key.split(' ');

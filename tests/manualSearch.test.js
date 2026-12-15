@@ -320,6 +320,38 @@ test('exact searches share code block counts with other tabs, page filters and r
   assert.equal(index.search(examples).items[0].file,'b.md');
 });
 
+test('example picker counts distinct co-occurring blocks, reuses their ranks and follows saves',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-pairs-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const index=new ManualIndex();
+  index.add('api','bus.h','/** Acquire */ void take_bus(int t);\n/** Release */ void release_bus(void);');
+  index.add('doc','bus.md','# Calls\nrelease_bus();\n'+Array.from({length:44},(_,i)=>
+    '~~~c\ntake_bus('+i+'); '+(i%2 ? 'release_bus(); release_bus();' : 'release_bus_later();')+
+    (i===2 ? ' CONFIG_WAIT' : '')+'\n~~~\n').join(''));
+  const request={kind:'example',query:'take_bus'};
+  index.search(request);
+  assert.equal(index.exampleFilter,undefined);
+  const first=index.resultPage(request,0);
+  assert.deepEqual(first.companions,[{name:'release_bus',count:22},{name:'CONFIG_WAIT',count:1}]);
+  const original=index.exampleFilter;
+  assert.equal(index.resultPage(request,0,'@RELEASE_BUS').total,0);
+  assert.equal(index.resultPage(request,0,'@release_bus_later').total,0,'undocumented symbol');
+  assert.equal(index.resultPage(request,0,'@CONFIG_WAIT').rows[0].at,2);
+  const filtered={...request,subset:'@release_bus'};
+  const last=index.search({...filtered,page:1});
+  assert.deepEqual(last.originalRanks,[41,43]);
+  assert.equal(last.originalCount,44);
+  assert.equal(index.resultPage(filtered,0).companions,undefined);
+  assert.equal(index.resultPage(request,13,filtered.subset).rows[1].at,27);
+  assert.equal(index.exampleFilter,original);
+  await fs.writeFile(path.join(root,'bus.md'),'# New\n~~~c\ntake_bus(0); release_bus();\n~~~');
+  assert.ok(await index.updateFile(root,'bus.md'));
+  assert.deepEqual(index.search(filtered).originalRanks,[0]);
+  await fs.writeFile(path.join(root,'bus.h'),'/** Acquire */ void take_bus(int t);');
+  assert.ok(await index.updateFile(root,'bus.h'));
+  assert.equal(index.search(filtered).counts.example,0);
+});
+
 test('example pages reuse unchanged chapter ranges after row shifts and replace edited code',async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'zv-block-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
@@ -1972,6 +2004,18 @@ function exercise(markdown) {
     check(messages.at(-1).inSection===false,'request code only');
     send({type:'occurrence',item:shownExample,session:4,sequence:34});
     check(!document.querySelector('.manual-prose'),'collapse section in place');
+    resultToggle.click();
+    send({...messages.at(-1),start:0,total:2,rows:[{...shownExample,at:0},{...another,at:1}],
+      companions:[{name:'mutex_init',count:1},{name:'CONFIG_'+'X'.repeat(110),count:1}]});
+    const companions=picker.querySelector('.example-companions');
+    check(companions.scrollWidth<=companions.clientWidth+1 && picker.scrollWidth<=picker.clientWidth+1,'long API name fits');
+    companions.querySelector('button').click();
+    check(!picker.open && messages.at(-1).subset==='@mutex_init' && messages.at(-1).kind==='example','filter by API');
+    send({...examplePage,subset:'@mutex_init',originalCount:2,originalRanks:[0],sequence:36});
+    check(document.querySelector('.clear-subset').textContent.includes('@mutex_init'),'show selected name');
+    back.click();
+    send({...examplePage,items:[shownExample,another],counts:{...examplePage.counts,example:2}});
+    check(!walk.hidden && document.querySelector('.clear-subset').hidden,'restore unfiltered examples');
     const beforeReopen=messages.length;
     document.querySelector('.example-name').click();
     check(messages.length===beforeReopen && document.querySelector('.example-prototype').textContent===declaration.signature,
