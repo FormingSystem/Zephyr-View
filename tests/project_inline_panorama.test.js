@@ -2326,13 +2326,18 @@ test('entry map joins precise shared calls only and walks the suffix without inv
       view===scene.style.transform,'adopt a route without moving the camera or source');
     open();
     check(one('.call-map-entry[aria-pressed=true]').dataset.fn===String(work.id),'chosen route is marked when reopening');
+    const mapCamera=scene.style.transform;
     click('.call-map-site[data-site="'+shared.calls[0].id+'"]');
     check(messages.at(-1).op==='reveal' && messages.at(-1).id===shared.calls[0].id,'jump to source of the shared call');
     answer();
     check(trail()==='shared_save' && one('.call-walk-count').textContent==='Call 1/2','walk retains just the certain suffix');
     click('.call-walk-return');
-    check(trail()==='save_work_fn/shared_save/commit_config/save_config' && scene.style.transform===view &&
-      page.querySelector('.flow-step[aria-pressed=true]').textContent.includes('++writes'),'return to the chosen path, statement and camera');
+    check(trail()==='save_work_fn/shared_save/commit_config/save_config' && scene.style.transform===mapCamera &&
+      page.querySelector('.flow-step[aria-pressed=true]').textContent.includes('++writes'),'return to the chosen path, statement and map camera');
+    check(one('.call-map-view') && document.activeElement.dataset.site===String(shared.calls[0].id),
+      'restore the entry map at the exact source link');
+    click('.call-up');
+    check(scene.style.transform===view,'closing the map restores the undocked camera');
     open();click('.call-map-choice');all('.call-branch')[1].click();click('.call-parent');
     check(messages.at(-1).id===irq.calls[1].id,'manual choice adopts exact second IRQ call');
   }));
@@ -2370,6 +2375,21 @@ test('entry map pages bound entries before drawing and unfolds long private runs
     click('.call-map-turn:enabled');
     check(all('.call-map-entry').length===3 && one('.call-map-count').textContent==='3 entries' &&
       one('.call-map-fold').textContent==='Show 6 calls','long private chain starts collapsed with last caller still visible');
+    const visit=()=>{
+      const trigger=one('.call-map-site[data-site="'+fn('phase4').calls[0].id+'"]');
+      trigger.scrollIntoView({block:'center'});
+      trigger.click();answer();
+      check(one('.call-walk-return').textContent.includes('Back to entry map'),'return destination is explicit');
+      click('.call-walk-return');answer();
+      const focused=document.activeElement;
+      check(!trigger.isConnected && focused!==trigger && focused.dataset.site===trigger.dataset.site &&
+        focused.matches('.call-map-site') && !one('.call-map-fold'),'fresh controls preserve the expanded link and focus');
+      const box=focused.getBoundingClientRect(),area=one('.call-map-view').getBoundingClientRect();
+      check(box.top>=area.top && box.bottom<=area.bottom+1,'the original link is visible');
+    };
+    click('.call-map-fold');visit();
+    check(one('.call-map-pages').textContent.includes('25–27 / 27'),'reopen the second page of the unfiltered map');
+    const returned=messages.length;
     search('no such reader');
     check(one('.call-empty') && !one('.call-map-turn'),'no stale fork or pages');
     search('thread_25');
@@ -2381,7 +2401,9 @@ test('entry map pages bound entries before drawing and unfolds long private runs
     check(all('.call-map-row').length===9 && all('.call-map-site').every((site,i)=>
       site.dataset.site===String(fn(i?'phase'+(i-1):'reader_25').calls[0].id)) &&
       document.activeElement===all('.call-map-site')[1],'all hidden calls revealed in order, focus on the first new call');
-    check(messages.length===start,'pagination, search and expand are local');
+    check(messages.length===returned && returned>start,'pagination, search and expand are local');
+    visit();
+    check(one('.call-filter').value==='thread_25' && all('.call-map-row').length===9,'restore query and only the filtered branch');
     const stale=one('.call-map-site');
     receive({type:'projectFlow',status:'loading'});receive({...model,revision:55});answer();
     const count=messages.length;

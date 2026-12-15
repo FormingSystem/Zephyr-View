@@ -64,7 +64,9 @@ globalThis.ZephyrCallWalk=(()=>{
         if (!this.routes()) return this.end(true);
         nav.work.crossing=this.crossing;
         if (!pin) {
+          if (this.map && ZephyrEntryMap.restore(nav,this.map)) return;
           if (this.crossing) nav.render();
+          if (this.map) pins.notice(this.t('请重新追溯入口以查看最新路径','Trace to entry again to see the latest paths'));
           (nav.root.querySelector('.call-route') || nav.root.querySelector('.call-up'))?.focus({preventScroll:true});
           return;
         }
@@ -109,7 +111,8 @@ globalThis.ZephyrCallWalk=(()=>{
         return action;
       };
       const origin=!this.pin?t('调用','Call'):side==='left'?t('原路径','Original'):t('固定路径','Pinned');
-      const back=this.pin?t('返回对照','Back to comparison'):t('返回原位','Back to position');
+      const back=this.pin?t('返回对照','Back to comparison'):
+        this.map?t('返回入口汇合图','Back to entry map'):t('返回原位','Back to position');
       const point=move(at(via)+' → '+fn.name,'point',side,index);
       point.setAttribute('aria-label',t('定位到此调用','Locate this call')+' · '+point.title);
       const restore=button('↩ '+back,()=>this.back(),'return');
@@ -139,12 +142,13 @@ globalThis.ZephyrCallWalk=(()=>{
 
   // Inspect a map link without adopting it. Its certain suffix can differ
   // from the user's chosen path, which must survive the return trip intact.
-  function inspect(nav,path) {
+  function inspect(nav,path,map) {
     const {pins}=nav;
     const original=!pins.walk?.pin && pins.capture();
     const route=nav.snapshot(path);
     if (!original || !nav.index.resolve(route,nav.states)) return nav.go([path[0]],path[1].via);
     pins.walk=new walk(pins,original);
+    pins.walk.map=map;
     pins.walk.route=route;
     pins.walk.move('left',1);
   }

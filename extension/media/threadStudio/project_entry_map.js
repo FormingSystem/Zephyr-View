@@ -51,7 +51,9 @@ globalThis.ZephyrEntryMap=(()=>{
       return item;
     }
     const jump=action(site.path.split(/[\\/]/).at(-1)+' '+at(site),()=>{
-      ZephyrCallWalk.inspect(nav,suffix(link));
+      const list=jump.closest('.call-map-view');
+      ZephyrCallWalk.inspect(nav,suffix(link),{page:link.page,site,
+        offset:jump.getBoundingClientRect().top-list.getBoundingClientRect().top});
     },'call-map-site');
     jump.dataset.site=site.id;
     jump.title=[t('从这里走读','Walk from here')+' · '+fn.name+' → '+link.next.node.fn.name,
@@ -65,29 +67,31 @@ globalThis.ZephyrEntryMap=(()=>{
 
   // Fold only uninterrupted chains. Entries and junctions stay visible even
   // when a page contains many long paths through different helper functions.
-  function branch(sources,node,next) {
-    const link={node,next};
+  function branch(sources,node,page,next) {
+    const link={node,next,page};
     const block=el('div','call-map-node');
     if (node.children.length>1) {
       const fork=el('div','call-map-fork');
-      for (const caller of node.children) fork.append(branch(sources,caller,link));
+      for (const caller of node.children) fork.append(branch(sources,caller,page,link));
       block.append(fork);
     } else if (node.children.length) {
       const chain=[];
       let child=node.children[0],tail=link;
       while (!child.entry && child.children.length===1) {
-        tail={node:child,next:tail};
+        tail={node:child,next:tail,page};
         chain.push(tail);
         child=child.children[0];
       }
-      block.append(branch(sources,child,tail));
+      block.append(branch(sources,child,page,tail));
       if (chain.length) {
         chain.reverse();
         const reveal=()=>chain.map(hop=>row(sources,hop));
-        if (chain.length<4) block.append(...reveal());
+        const head=chain[0].node.site;
+        if (chain.length<4 || page.open.has(head)) block.append(...reveal());
         else {
           const {t,action}=sources;
           const fold=action(t('展开 '+chain.length+' 层','Show '+chain.length+' calls'),()=>{
+            page.open.add(head);
             const rows=reveal();
             fold.replaceWith(...rows);
             rows[0].querySelector('button').focus({preventScroll:true});
@@ -104,18 +108,24 @@ globalThis.ZephyrEntryMap=(()=>{
     const {t,action,trace}=sources;
     list.classList.add('call-map-view');
     const body=el('div','call-results call-map-body');
-    const rows=trace.roots.map(entry=>({entry,key:key(entry)}));
+    const rows=sources.resumeMap?.rows || trace.roots.map(entry=>({entry,key:key(entry)}));
+    let query,matches;
     const render=filtered=>{
       body.replaceChildren();
       if (filtered) sources.mapPage=0;
-      const query=sources.query.trim().toLowerCase();
-      const matches=query?rows.filter(row=>row.key.includes(query)):rows;
+      const text=sources.query.trim().toLowerCase();
+      if (query!==text) {
+        query=text;
+        matches=sources.resumeMap?.matches || (query?rows.filter(row=>row.key.includes(query)):rows);
+      }
       if (!matches.length) {
         body.append(el('small','call-empty',t('没有匹配项','No matches')));
         return;
       }
       const page=sources.mapPage,start=page*size;
-      const {tree,choices}=trace.entryMap(matches.slice(start,start+size).map(row=>row.entry));
+      const result=sources.resumeMap || {trace,rows,matches,query:sources.query,index:page,open:new Set(),
+        ...trace.entryMap(matches.slice(start,start+size).map(row=>row.entry))};
+      const {tree,choices}=result;
       const legend=el('div','call-map-legend',el('small','',t('最短路径 ↓','Shortest paths ↓')));
       if (!tree?.count) legend.append(el('strong','',sources.nav.view.by_id.get(sources.nav.view.selected).name));
       if (matches.length>size) {
@@ -134,7 +144,7 @@ globalThis.ZephyrEntryMap=(()=>{
           turn(t('下一页','Next'),1,start+size>=matches.length)));
       }
       body.append(legend);
-      if (tree?.count) body.append(branch(sources,tree));
+      if (tree?.count) body.append(branch(sources,tree,result));
       if (choices.length) {
         const unresolved=el('div','call-map-choices',el('small','',
           t('待确认 · 选择调用位置','Needs confirmation · Choose call site')));
@@ -145,5 +155,26 @@ globalThis.ZephyrEntryMap=(()=>{
     sources.results(list,body,rows.length>=6,render);
   }
 
-  return {draw};
+  // Restore only the page the walk came from. A changed build can invalidate
+  // even an unchanged call site by adding a shorter path through another file.
+  function restore(nav,{page,site,offset}) {
+    const {sources}=nav;
+    if (sources.traces.get(nav.view.selected)!==page.trace) return false;
+    nav.drawer='up';
+    sources.trace=page.trace;
+    sources.mapPage=page.index;
+    sources.query=page.query;
+    sources.resumeMap=page;
+    try {nav.render();} finally {sources.resumeMap=undefined;}
+    const list=nav.root.querySelector('.call-map-view');
+    const item=[...list.querySelectorAll('.call-map-site')].find(node=>node.dataset.site===String(site.id));
+    if (!item) return false;
+    const box=item.getBoundingClientRect(),area=list.getBoundingClientRect();
+    const top=Math.max(list.querySelector('.call-summary').offsetHeight,Math.min(offset,list.clientHeight-box.height));
+    list.scrollTop+=box.top-area.top-top;
+    item.focus({preventScroll:true});
+    return true;
+  }
+
+  return {draw,restore};
 })();
