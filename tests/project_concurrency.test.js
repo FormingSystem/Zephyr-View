@@ -296,6 +296,17 @@ test('a tracked read-modify-write retains both lanes and the selected operation 
       panel.focus_file(use.uri,use.line,use.column);
       check(write.getAttribute('aria-pressed')==='true' && read.getAttribute('aria-pressed')==='false','the editor cannot silently switch to the read side');
       check(!panel.info.textContent.includes('Look up API'),'no manual action for a tracked variable');
+      panel.info.querySelector('.concurrency-compare').click();
+      const peer=()=>panel.info.querySelector('.concurrency-compare-side:last-child');
+      check(peer().textContent.includes('Read') && !peer().textContent.includes('Same read-modify-write'),
+        'prefer another expression to the same read-modify-write');
+      panel.info.querySelector('.concurrency-comparison button[data-kind=read]').click();
+      panel.info.querySelectorAll('.concurrency-comparison .concurrency-walk button')[1].click();
+      check(peer().textContent.includes('Same read-modify-write'),'label both halves of the same expression explicitly');
+      peer().querySelector('.concurrency-compare-title button').click();
+      panel.focus_file(use.uri,use.line,use.column);
+      check(read.getAttribute('aria-pressed')==='true' && sent.at(-1).use===message.use,'same-column comparison keeps the chosen lane on echo');
+      panel.info.querySelector('.concurrency-compare').click();
       panel.root.querySelector('.concurrency-overview').click();
       const readFilter=panel.root.querySelector('.concurrency-direction[data-kind=read]');
       check(readFilter && panel.root.querySelector('.concurrency-direction[data-kind=write]'),'separate read/write filters');
@@ -642,6 +653,96 @@ test('a pinned access compares only its own static registrations and keeps the e
       check(!entries().length && !path('entry') && q('.concurrency-site-origins strong'),'no guessed paths');
       old.click();step.click();pager[0].click();
       check(!entries().length && sent.length===count,'detached steps cannot target a different site');
+    }});
+});
+
+test('compare exact accesses across lanes and swap their independent static paths without moving the original pin',browser_required,async t=>{
+  const model=view([file('src/check.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'K_SEM_DEFINE(other,0,1);',
+    'void post(void) { k_sem_give(&done); k_sem_give(&done); }',
+    'void publish(void) { post(); post(); }',
+    'void notify(void) { post(); }',
+    'void wait(void) { k_sem_take(&done,K_FOREVER); k_sem_take(&done,K_NO_WAIT); k_sem_take(&other,K_NO_WAIT); }',
+    'void unknown(void) { k_sem_give(&done); }',
+    'K_THREAD_DEFINE(worker,1024,publish,0,0,0,5,0,0);',
+    'K_THREAD_DEFINE(consumer,1024,wait,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,notify,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],history=ZephyrProjectDiagram.history(window),check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,msg)=>sent.push(msg),history});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const sides=()=>all('.concurrency-compare-side');
+      const side=(index,part)=>sides()[index].querySelector('.concurrency-'+part);
+      const left=part=>side(0,part),right=part=>side(1,part);
+      const toggle=q.bind(null,'.concurrency-compare');
+      const filter=kind=>q('.concurrency-comparison button[data-kind='+kind+']');
+      const next=()=>all('.concurrency-comparison .concurrency-walk button')[1];
+      const calls=name=>model.functions.find(row=>row.name===name).calls;
+      const pos=row=>'L'+row.line+':'+(row.column+1);
+      const give=calls('post')[1],[take,also,other]=calls('wait');
+      const node=all('.concurrency-site').find(el=>el.textContent.includes('post'));
+      const peer=all('.concurrency-site').find(el=>el.textContent.includes('wait'));
+      node.click();q('.concurrency-next').click();
+      q('.concurrency-site-origin[data-kind=thread]').click();
+      all('.concurrency-route-choice')[1].click();
+      const registration=q('.concurrency-site-origin'),step=q('.concurrency-route-call');
+      const pin=panel.pinned,entry=sent.length;
+      check(!panel.finder.comparison.byRow && !q('.concurrency-comparison'),'no comparison cost before opening');
+      toggle().click();
+      check(left('site-origin')===registration && left('route-call')===step && left('route-end').textContent.includes(pos(give)),
+        'the original selected column and branch survive opening');
+      check(right('compare-title').textContent.includes(pos(take)) && filter('all').textContent.endsWith(' 4') &&
+        filter('take').textContent.endsWith(' 2'),'prefer opposite lane, excluding the original occurrence and other objects');
+      const lookup=panel.finder.comparison.byRow;
+      const [a,b]=sides().map(el=>el.getBoundingClientRect());
+      check(innerWidth<700?b.top>=a.bottom:b.left>=a.right,'stack only in narrow panes');
+      filter('take').click();
+      right('site-origin').click();
+      const peerRoot=right('site-origin');
+      next().click();
+      check(right('site-origin')===peerRoot && right('route-end').textContent.includes(pos(also)) &&
+        peer.querySelector('.concurrency-position').textContent===pos(also),'second column updates card and route together');
+      panel.draw_wires();
+      check(q('.diagram-edge.concurrency-compared').dataset.tip.includes(pos(also)) &&
+        node.getAttribute('aria-pressed')==='true' && left('route-call')===step && next().disabled &&
+        panel.pinned===pin && sent.length===entry,'stepping only previews the exact other wire');
+      check(lookup===panel.finder.comparison.byRow && !panel.finder.rows && !panel.finder.origin.origins,
+        'reuse object-local ranks without building the search or origin tables');
+      toggle().click();
+      check(peer.querySelector('.concurrency-position').textContent===pos(take) && !q('.concurrency-compared') &&
+        q('.concurrency-route-call')===step,'closing reverts temporary card labels without losing selected route');
+      history.go(-1);
+      right('route-end').click();
+      check(sent.at(-1).id===also.id && sent.at(-1).preserveFocus && left('route-end').textContent.includes(pos(also)) &&
+        right('route-call').textContent.includes(pos(calls('publish')[1])) && peer.getAttribute('aria-pressed')==='true',
+        'jump swaps exact columns and their selected paths');
+      panel.focus_file(also.uri,also.line,also.column);
+      history.go(-1);
+      check(filter('take').getAttribute('aria-pressed')==='true' && right('route-end').textContent.includes(pos(also)) &&
+        left('route-end').textContent.includes(pos(give)),'history restores both selected sites and the direction');
+      filter('give').click();
+      check(q('.concurrency-occurrence.concurrency-compared').textContent===pos(calls('post')[0]) &&
+        !q('.diagram-edge.concurrency-compared'),'a comparison in the same group marks the occurrence instead');
+      next().click();
+      check(!right('site-origin') && right('compare-title').textContent.includes('unknown'),'never invent an entry');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'two independent paths fit in the pane');
+      next().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(!q('.concurrency-comparison') && document.activeElement===toggle(),'Escape returns focus to compare');
+      const unknown=all('.concurrency-site').find(el=>el.textContent.includes('unknown'));
+      unknown.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+      const compare=innerWidth<700?'与当前访问对照':'Compare with current access';
+      [...document.querySelectorAll('[role=menuitem]')].find(el=>el.textContent===compare).click();
+      check(panel.pinned===pin && right('compare-title').textContent.includes('unknown'),'choose another peer directly from a card');
+      const old=right('compare-title').querySelector('button'),count=sent.length;
+      panel.focus_file(other.uri,other.line,other.column);
+      old.click();
+      check(!toggle() && !q('.concurrency-comparison') && sent.length===count,'different object closes comparison and single site offers no peer');
     }});
 });
 
