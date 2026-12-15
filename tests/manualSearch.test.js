@@ -137,6 +137,32 @@ test('chapter occurrences span clipped excerpts and use exact UTF-16 source colu
   assert.equal(index.occurrence(brackets,1).point.column,15);
 });
 
+test('long Markdown sections expand on request, including from the outline and at a later match',()=>{
+  const index=new ManualIndex();
+  const body='# Details\n\nMarker at the start.\n\n'+
+    'An ordinary paragraph.\n\n'.repeat(250)+'| Field | Value |\n|---|---|\n| **Marker** | 2 |\n\n~~~c\nready();\n~~~';
+  index.add('guide','read.md',body);
+  const first=index.search({query:'marker'}).items[0];
+  assert.ok(first.clipped && first.expandable && !first.inSection);
+  const second=index.occurrence(first,1);
+  const whole=index.occurrence(first,1,true);
+  assert.equal(whole.preview,body);
+  assert.ok(whole.inSection && !whole.clipped);
+  assert.equal(whole.line,second.line);
+  assert.equal(whole.point.column,second.point.column);
+  assert.equal(whole.point.offset,body.lastIndexOf('Marker'));
+  assert.ok(whole.markdown.tokens.some(t=>t.tag==='table'));
+  assert.equal(whole.examples[0].code,'ready();');
+  assert.deepEqual(index.occurrence(whole,1,false),second);
+  assert.equal(index.search({query:'marker'}).items[0],first,'the ranked page stays compact');
+  const outline=index.search({within:'read.md'}).items[0];
+  assert.ok(!outline.point);
+  assert.equal(index.occurrence(outline,0,true).preview,body);
+  index.add('doc','big.md',body+'\n\n'+'large paragraph\n\n'.repeat(5000));
+  const huge=index.search({within:'big.md',query:'Marker'}).items[0];
+  assert.ok(!huge.expandable && index.occurrence(huge,0,true).clipped);
+});
+
 test('example context preserves a full late code block with or without a search term',()=>{
   const index=new ManualIndex();
   const lead='A paragraph about Zephyr.\n\n'.repeat(160);
@@ -1132,6 +1158,17 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(warnings.length,0,'stale resource requests have no side effects');
   await listeners.receive({...resourceLink,at:1});
   assert.deepEqual(resources,['https://example.org/one','https://example.org/two']);
+  await listeners.receive({...resourceLink,type:'occurrence',at:1,inSection:true});
+  for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  const fullSection=queue.shift().item;
+  assert.ok(fullSection.inSection && !fullSection.clipped);
+  assert.equal(fullSection.line,secondLink.line);
+  assert.deepEqual(fullSection.markdown.images,[null,null]);
+  await listeners.receive({...resourceLink,at:1});
+  assert.equal(resources.length,2,'a stale excerpt link cannot open another resource');
+  await listeners.receive({...resourceLink,type:'occurrence',at:1,inSection:false});
+  for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  assert.deepEqual(queue.shift().item,secondLink);
   api.workspace.isTrusted=false;
   await listeners.receive({...resourceLink,at:1});
   assert.match(warnings.pop(),/trusted workspace/);
@@ -1604,6 +1641,18 @@ function exercise(markdown) {
     send({type:'occurrence',item:markdown.second,session:5,sequence:37});
     check(document.querySelector('.md-source-hit .current-hit')?.textContent==='CONFIG_LED','hidden path lookup');
     check(document.querySelectorAll('.preview .current-hit').length===1,'one active source match');
+    const excerpt={...markdown.second,clipped:true,expandable:true};
+    send({type:'occurrence',item:excerpt,session:5,sequence:37});
+    const expansion=()=>document.querySelector('.example-context');
+    check(expansion()?.textContent==='展开本节','offer Markdown expansion independently of examples');
+    expansion().click();
+    check(messages.at(-1).inSection && messages.at(-1).at===1,'expand at second match');
+    send({type:'occurrence',item:{...excerpt,inSection:true,clipped:false},session:5,sequence:37});
+    check(expansion().textContent==='收起本节' && document.querySelector('.md-source-hit .current-hit'),'expanded at source position');
+    document.querySelector('.md-link').click();
+    check(messages.at(-1).type==='manualLink' && messages.at(-1).inSection,'full section link scope');
+    expansion().click();
+    check(messages.at(-1).inSection===false && messages.at(-1).at===1,'collapse at same match');
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
 }

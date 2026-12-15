@@ -187,6 +187,9 @@ function matchPattern(term,exact) {
 // Promote only complete top-level examples. Options, incomplete fences and
 // fragments clipped mid-block stay visible as literal documentation.
 const previewLimit=3400;
+// An explicit request may load one long Markdown section, never a whole
+// result page of them. Larger sections remain available in the source editor.
+const sectionLimit=64*1024;
 function exampleRanges(text,rst,begin=0,atEnd=true) {
   const examples=[];
   if (rst ? !text.includes('.. code-block::') : begin || !/^ {0,3}(?:\x60{3}|~{3})/m.test(text)) return examples;
@@ -768,12 +771,11 @@ class ManualIndex {
     return result;
   }
 
-  // Keep just the active section's offsets in the worker. Sending an entire
-  // chapter to the host or reranking the page on each click is unnecessary.
+  // Keep just the active section's offsets in the worker.
   occurrence(item,at,inSection=false) {
     if (!item || !Number.isInteger(at) || at<0 || at>=(item.point?.total ?? 1)) return;
     const row=this.rowFor(item.id);
-    if (!row || (!item.point && !row.block)) return;
+    if (!row || (!item.point && !row.block && !item.expandable)) return;
     if (item.point && this.active?.item!==item) {
       const offsets=new Uint32Array(item.point.total);
       const re=matchPattern(item.match,item.point.exact);
@@ -785,7 +787,8 @@ class ManualIndex {
     const point=item.point && {...item.point,at};
     const offset=point ? this.active.offsets[at] : 0;
     const position=point && sourcePoint(this.active.starts,offset);
-    if (!row.block || !inSection) return this.preview(item.id,item.match,offset,point,position);
+    if (!row.block || !inSection)
+      return this.preview(item.id,item.match,offset,point,position,{whole:inSection && item.expandable});
 
     // The same API may appear in the explanation and in multiple examples.
     // Translate the selected offset directly without searching for its text.
@@ -795,12 +798,12 @@ class ManualIndex {
     const key=JSON.stringify([item.id,item.match,point?.exact,at]);
     return reuseReading(this.contexts,key,()=>{
       const location={line:block.first+(position?.line || 0),column:position?.column ?? 0};
-      const context=this.preview(section,item.match,block.from+offset,point,location,block);
+      const context=this.preview(section,item.match,block.from+offset,point,location,{focus:block});
       return {...context,id:item.id,inSection:true};
     });
   }
 
-  preview(id,match,found,point,position,focus) {
+  preview(id,match,found,point,position,{focus,whole=false}={}) {
     const row=this.rowFor(id);
     const {kind,file,title,line,body,depth,block,section,group,errors,types,isr,dependencies}=row;
     let location=line;
@@ -810,10 +813,12 @@ class ManualIndex {
     }
     if (point) point.column=position?.column ?? found-body.lastIndexOf('\n',found-1)-1;
     // Leave enough room on either side of the entire selected example.
-    const limit=focus ? Math.max(previewLimit,focus.end-focus.start+1200) : previewLimit;
+    const expandable=row.markdown && !block && !focus && body.length>previewLimit && body.length<=sectionLimit;
+    const expanded=whole && expandable;
+    const limit=expanded ? body.length : focus ? Math.max(previewLimit,focus.end-focus.start+1200) : previewLimit;
     const formatted = !block && row.markdown && require('./manualMarkdown').markdownWindow(row,found,limit);
     const anchor=focus ? focus.start : found;
-    const begin=formatted?.begin ?? (block || (focus && body.length<=limit) ? 0 : Math.max(0,anchor-600));
+    const begin=formatted?.begin ?? (block || expanded || (focus && body.length<=limit) ? 0 : Math.max(0,anchor-600));
     const preview=formatted?.preview ?? body.slice(begin,begin+limit);
     const references = new Set(), settings = new Set();
     for (const token of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
@@ -845,6 +850,8 @@ class ManualIndex {
       ...(source.count>1 && {outline:{index:(section ?? id)-source.start,total:source.count,depth}}),
       ...(point && {point:{firstLine:location,...point,offset:found-begin}}),
       snippet,preview,references:[...references],
+      ...(expandable && {expandable:true}),
+      ...(expanded && {inSection:true}),
       ...(settings.size && {settings:[...settings]}),
       ...(formatted && {markdown:formatted.markdown}),
       ...(examples.length && {examples}),

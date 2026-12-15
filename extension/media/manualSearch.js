@@ -620,7 +620,7 @@
   let pendingPoint;
   function requestPoint(item,at,position,inSection=item.inSection) {
     if (!current || current.loading || !current.items.includes(item) ||
-        at<0 || at>=(item.point?.total ?? (kind==='example' ? 1 : 0))) return;
+        at<0 || at>=(item.point?.total ?? (kind==='example' || item.expandable ? 1 : 0))) return;
     const {id}=item;
     pendingPoint={id,at,position,inSection};
     host.postMessage({type:'occurrence',session,sequence:current.sequence,id,at,inSection});
@@ -870,12 +870,16 @@
     const jump=button(t('打开原文','Open file')+' ↗',()=>open(item));
     jump.setAttribute('aria-label',jump.textContent+' · '+item.file+' · L'+item.line);
     tools.append(el('strong','preview-title',item.title),jump);
-    if (kind==='example' && !current.loading) {
-      const label=item.inSection ? t('只看示例','Example only') : t('查看正文','Show context');
+    const example=kind==='example';
+    if (!current.loading && (example || (item.expandable && (item.clipped || item.inSection)))) {
+      const label=example
+        ? (item.inSection ? t('只看示例','Example only') : t('查看正文','Show context'))
+        : (item.inSection ? t('收起本节','Collapse section') : t('展开本节','Expand section'));
       const toggle=button(label,()=>requestPoint(item,item.point?.at ?? 0,undefined,!item.inSection));
       toggle.className='example-context';
       toggle.setAttribute('aria-expanded',String(Boolean(item.inSection)));
-      toggle.title=t('在所属章节与当前示例之间切换，保留匹配位置','Toggle section context at the same example match');
+      toggle.title=example ? t('在所属章节与当前示例之间切换，保留匹配位置','Toggle section context at the same example match')
+        : t('在本节全文和预览片段之间切换，保留匹配位置','Toggle between the full section and excerpt at the current match');
       tools.append(toggle);
     }
     if (item.point?.total>1 && !current.loading) tools.append(matchTools(item));
@@ -942,7 +946,7 @@
       note.append(el('strong','',item.error.code),' ',item.snippet.slice(item.error.code.length).trim());
       box.append(note);
     }
-    if (item.clipped) box.append(el('small','address',t('仅显示匹配片段，打开原文查看完整内容。','Excerpt only. Open the file for the full text.')));
+    if (item.clipped && !item.expandable) box.append(el('small','address',t('仅显示匹配片段，打开原文查看完整内容。','Excerpt only. Open the file for the full text.')));
     if (item.settings?.length) box.append(sectionControl(item,previous));
     const formatted=item.kind==='api' && apiPreview(item);
     if (formatted) box.append(formatted);

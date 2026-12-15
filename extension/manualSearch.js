@@ -298,10 +298,10 @@ function createManual(api,context,target) {
     if (message.type==='occurrence') {
       const {sequence,at,id}=message;
       const item=items.get(id);
-      const example=request.kind==='example' && typeof id==='string';
+      const canExpand=item?.expandable || (request.kind==='example' && typeof id==='string');
       if (!item || message.session!==session || sequence!==request.sequence || !Number.isSafeInteger(at) ||
-          at<0 || at>=(item.point?.total ?? (example ? 1 : 0))) return;
-      worker?.postMessage({type:'occurrence',id,at,sequence,inSection:example && message.inSection===true});
+          at<0 || at>=(item.point?.total ?? (canExpand ? 1 : 0))) return;
+      worker?.postMessage({type:'occurrence',id,at,sequence,inSection:Boolean(canExpand && message.inSection===true)});
       return;
     }
     if (message.type==='compareSettings') {
