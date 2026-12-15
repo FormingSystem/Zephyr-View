@@ -132,6 +132,7 @@ function compiler_summary(model) {
     choices.push((model.overridden ? tr('已选', 'Selected') : tr('推荐', 'Recommended'))+' · '+name(candidate.path));
   }
   if (choices.length) return choices.join(' / ');
+  if (model.directoryKey) return model.variant;
   if (model.requested) return tr('工程参数', 'Project definitions');
   return model.reason === 'selectBoard' ? tr('待选择开发板', 'Choose a board') : tr('待配置确认', 'Pending configuration');
 }

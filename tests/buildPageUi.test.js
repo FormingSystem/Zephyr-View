@@ -158,6 +158,20 @@ function exerciseBuild() {
     check(section('config-files').open && document.activeElement.dataset.inputKind === 'kconfig', 'refresh lost input focus');
     exercisePickerRefresh(refresh,check,get);
     exerciseReadiness(check,get,target);
+    const name='ARMCLANG_TOOLCHAIN_PATH';
+    const row={name,planned:{value:'/src/vendor',source:'env'},configured:{value:'/src/old',source:name},matches:false};
+    target.compilerChoices={scope:'project',options:[],variant:'armclang',directoryKey:name};
+    target.buildVariables={status:'current',rows:[row]};
+    refresh();
+    section('compiler').open=true;
+    const pathButton=get('[data-act="setup:path:'+name+'"]');
+    check(pathButton.checkVisibility() && document.documentElement.scrollWidth<=innerWidth,'vendor controls fit');
+    pathButton.click();
+    check(commands.at(-1).action==='environment' && commands.at(-1).id.typed && commands.at(-1).id.name===name,'edit vendor path');
+    row.planned.source='-D';
+    refresh();
+    section('compiler').querySelector('[data-act="build-fix:arguments"]').click();
+    check(document.activeElement.id==='build-arguments','vendor definition jumps to arguments');
     parent.postMessage({width:innerWidth,ok:true},'*');
   } catch (error) {parent.postMessage({width:innerWidth,error:error.message},'*');}
 }
@@ -170,7 +184,7 @@ test('build actions stay visible and remedies reveal the affected control across
     const asset = name => pathToFileURL(path.resolve(__dirname,'../extension/media',name)).href;
     const styles = ['design/workbench.css','design/appearance.css','design/build-panel.css','workbench.css'];
     const scripts = ['design/fuzzy','design/pathDisplay','design/build-context','design/configuration-inputs','design/build-panel',
-      'design/toolchain-controls','flashPlan','flashPanel','buildControls','buildLaunch','build_page','workbench'];
+      'design/toolchain-controls','flashPlan','flashPanel','setupViews','buildControls','buildLaunch','build_page','workbench'];
     const head = styles.map(file => '<link rel="stylesheet" href="'+asset(file)+'">').join('');
     const body = scripts.map(file => '<script src="'+asset(file+'.js')+'"></script>').join('');
     const template=await fs.readFile(path.resolve(__dirname,'../extension/media/design/index.html'),'utf8');

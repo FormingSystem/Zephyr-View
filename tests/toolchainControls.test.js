@@ -158,3 +158,24 @@ test('an LLVM recommendation offers a scoped action without overriding explicit 
   click('sdk:llvm');
   assert.deepEqual(submitted,[['example','sdk:llvm']]);
 });
+
+test('the target toolchain card offers controls for the actual input source', () => {
+  const {compiler_selection} = controls();
+  const picker = new compiler_selection();
+  const name = 'IAR_TOOLCHAIN_PATH';
+  const row = {name,planned:{source:'env',value:'/vendor/iar'},configured:{value:'/old'},matches:false};
+  const state = {trusted:true,folder:'/app',overrides:[name],environmentRows:[{name,source:'override',value:'/private'}],
+    compilerChoices:{scope:'app',options:[],variant:'iar',directoryKey:name},buildVariables:{rows:[row]}};
+  const initial = picker.render(state);
+  assert.match(initial,/Workspace override.*\/vendor\/iar.*Last configured.*\/old.*Directory changed/);
+  assert.match(initial,/setup:edit:IAR_TOOLCHAIN_PATH.*setup:path:IAR_TOOLCHAIN_PATH.*setup:inherit:IAR_TOOLCHAIN_PATH/);
+  row.matches=true;
+  row.configured.value=row.planned.value;
+  assert.equal(picker.render(state).split('/vendor/iar').length,2);
+  row.planned={source:'-D',hidden:true};
+  delete row.matches;
+  const explicit = picker.render(state);
+  assert.match(explicit,/Value hidden.*build-fix:arguments/);
+  assert.doesNotMatch(explicit,/setup:|private/);
+  assert.doesNotMatch(picker.render({...state,trusted:false}),/IAR_TOOLCHAIN_PATH/);
+});

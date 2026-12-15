@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const vscode = require('vscode');
+const {toolchainDirectory}=require('./environmentValues');
 const {parseDefinition} = require('./buildVariables');
 const {hasCurrentBuild} = require('./target');
 const {boardCatalogBase} = require('./boardCatalog');
@@ -218,6 +219,7 @@ async function compiler_choices(context,s) {
   }
   if(!vscode.workspace.isTrusted)return {...result,reason:'trust'};
   if(!s.setup.board)return {...result,reason:'selectBoard'};
+  result.directoryKey=toolchainDirectory(variant);
   const base=await boardCatalogBase(s,env);
   const {roots,options,triplet,multiple,reason:sdkReason}=await installed_compilers(s,env,base,defs,cache,facts,saved);
   const prefix=saved?.prefix || env[prefix_key] || cache?.get(prefix_key);
@@ -228,7 +230,7 @@ async function compiler_choices(context,s) {
       (row.prefix?' · '+prefix_key+'='+cmake_prefix(row.prefix):'')}));
   const reason=requested && !saved?'explicit':!facts.arch?'architecture':
     result.mode==='sdk' && sdkReason && (sdkReason!=='versions' || (!saved && options.length))?sdkReason:
-    !choices.length?'unavailable':undefined;
+    !choices.length && !result.directoryKey?'unavailable':undefined;
   const recommend=multiple && result.mode==='sdk' ? options.find(row=>same_file(row.path,result.configured))?.id :
     recommendation(choices,variant,result.configured,prefix);
   return {...result,reason,architecture:facts.arch,architecture_source:facts.source,triplet,options:choices,

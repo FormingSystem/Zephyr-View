@@ -1,12 +1,13 @@
 'use strict';
 
 const path = require('node:path');
+const {toolchainDirectories} = require('./environmentValues');
 const {realpathSync} = require('node:fs');
 
 // These variables can reach configuration through the Zephyr or CMake environment.
 const environmentKeys = [
   'CMAKE_GENERATOR', 'ZEPHYR_BASE', 'ZEPHYR_TOOLCHAIN_VARIANT', 'ZEPHYR_SDK_INSTALL_DIR',
-  'CROSS_COMPILE', 'CMAKE_TOOLCHAIN_FILE', 'CMAKE_BUILD_TYPE', 'BOARD_ROOT', 'SHIELD',
+  ...toolchainDirectories, 'CROSS_COMPILE', 'CMAKE_TOOLCHAIN_FILE', 'CMAKE_BUILD_TYPE', 'BOARD_ROOT', 'SHIELD',
   'CONF_FILE', 'EXTRA_CONF_FILE', 'DTC_OVERLAY_FILE', 'EXTRA_DTC_OVERLAY_FILE',
   'BOARD', 'SOC_ROOT', 'ARCH_ROOT', 'DTS_ROOT', 'APPLICATION_CONFIG_DIR', 'FILE_SUFFIX',
   'ZEPHYR_BOARD_ALIASES', 'DTS_SOURCE', 'SNIPPET',
@@ -120,7 +121,12 @@ function buildVariables(snapshot, method, environment, westGenerator) {
     const configured = status === 'current' ? cachedInput(target, name) : undefined;
     if (!input && !configured && name !== 'BOARD' && name !== 'CMAKE_GENERATOR') continue;
     const planned = input && displayedValue(name, input.value, input.source, input.type);
-    rows.push({name, planned, configured});
+    const row = {name, planned, configured};
+    if (toolchainDirectories.includes(name) && planned?.value !== undefined && configured?.value !== undefined) {
+      const a = planned.value, b = configured.value;
+      row.matches = a === b || (path.isAbsolute(a) && path.isAbsolute(b) && !path.relative(a, b));
+    }
+    rows.push(row);
   }
   return {status, rows};
 }

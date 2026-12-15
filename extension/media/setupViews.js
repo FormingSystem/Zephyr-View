@@ -27,18 +27,6 @@ const setupViews=(()=>{
     return '<select id="variant-select" aria-label="ZEPHYR_TOOLCHAIN_VARIANT"' + (disabled ? ' disabled' : '') +
       '><option value="">' + tr('自动选择','Automatic selection') + '</option>' + options.join('') + '</select>';
   }
-  function directoryHint(field) {
-    if (field?.name === 'TOOLCHAIN_ROOT') return tr(
-      '包含 cmake/toolchain 的根目录。默认使用 Zephyr 源码目录。',
-      'Root containing cmake/toolchain. Defaults to the Zephyr checkout.');
-    if (field?.name === 'XTENSA_TOOLCHAIN_PATH') return tr(
-      '选择包含版本子目录的根目录，并在构建参数中指定 TOOLCHAIN_VER。',
-      'Select the root containing the version folders and specify TOOLCHAIN_VER in the build arguments.');
-    if (field?.oneApiRootSet) return tr(
-      '已设置 ONEAPI_ROOT，Zephyr 可能优先使用该目录。请核对构建缓存。',
-      'ONEAPI_ROOT is set and can take precedence. Check the build cache.');
-    return '';
-  }
   function entry(name){
     const v=value(name),override=data.overrides.includes(name);
     const field=variable(name),cacheOnly=field?.value===undefined&&field?.cached!==undefined;
@@ -55,7 +43,7 @@ const setupViews=(()=>{
     const status=cacheOnly?tr('构建缓存','Build cache'):v?tr('已识别','Detected'):variant?tr('自动','Automatic'):tr('未指定','Unset');
     const display = variant && !cacheOnly ? undefined : data.tools[name] ? ZephyrPathDisplay.path(v) : v;
     const note=variant?tr('在构建页核对当前目标可用的编译器。',
-      'Check available compilers for this target on the Build page.'):directoryHint(field);
+      'Check available compilers for this target on the Build page.'):toolchain_directory_hint(field);
     return environmentField(label,display||undefined,source,actions,badge(status,v?'':'neutral'),note);
   }
   function installActions(name,disabled){

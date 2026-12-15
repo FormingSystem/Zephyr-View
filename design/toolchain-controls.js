@@ -67,6 +67,42 @@ function project_compiler_readings(model) {
   return toolchain_reading(label, definitions.join('\n'));
 }
 
+function toolchain_directory_hint(field) {
+  if (field?.name === 'TOOLCHAIN_ROOT') return tr(
+    '包含 cmake/toolchain 的根目录。默认使用 Zephyr 源码目录。',
+    'Root containing cmake/toolchain. Defaults to the Zephyr checkout.');
+  if (field?.name === 'XTENSA_TOOLCHAIN_PATH') return tr(
+    '选择包含版本子目录的根目录，并在构建参数中指定 TOOLCHAIN_VER。',
+    'Select the root containing the version folders and specify TOOLCHAIN_VER in the build arguments.');
+  if (field?.oneApiRootSet) return tr(
+    '已设置 ONEAPI_ROOT，Zephyr 可能优先使用该目录。请核对构建缓存。',
+    'ONEAPI_ROOT is set and can take precedence. Check the build cache.');
+  return '';
+}
+
+function compiler_directory(state, model, disabled) {
+  const key = model.directoryKey;
+  if (!key || !state.trusted) return '';
+  const field = state.environmentRows?.find(item => item.name === key);
+  const {planned, configured, matches} = state.buildVariables?.rows.find(row => row.name === key) || {};
+  const explicit = planned?.source === '-D';
+  const source = explicit ? '-D' : environment_value_origin(field?.source || 'host');
+  const display = entry => entry.hidden ? tr('值已隐藏','Value hidden') : ZephyrPathDisplay.variable(key, entry.value);
+  const current = planned ? toolchain_reading(source, display(planned)) : '<small>'+tr('未指定目录','No directory specified')+'</small>';
+  const cached = configured && !matches ? toolchain_reading(tr('上次配置','Last configured'), display(configured)) : '';
+  const note = matches === false ? tr('目录与上次配置不同，请核对实际编译器。','Directory changed. Check the compiler selected by CMake.') :
+    matches ? tr('目录与上次配置一致','Directory matches the last configuration') : '';
+  const hint = toolchain_directory_hint(field || {name:key});
+  const action = (label, id) => b(label, id, 'plain', '', disabled);
+  const actions = explicit ? action(tr('编辑参数','Edit definitions'), 'build-fix:arguments') :
+    action(tr('配置工作区目录…','Configure workspace directory…'), 'setup:edit:'+key)+
+    action(tr('输入路径…','Enter path…'), 'setup:path:'+key)+
+    (state.overrides?.includes(key) ? action(tr('恢复继承','Inherit'), 'setup:inherit:'+key) : '');
+  return '<div class="compiler-directory"><strong>'+esc(model.variant)+' · '+esc(key)+'</strong>'+current+cached+
+    [note,hint].filter(Boolean).map(text => '<small>'+esc(text)+'</small>').join('')+
+    '<div class="actions">'+actions+'</div></div>';
+}
+
 class compiler_selection {
   constructor(apply, manual) {
     this.apply = apply;
@@ -119,7 +155,7 @@ class compiler_selection {
     return '<div class="target-compiler" data-compiler-form><div class="compiler-caption"><strong>'+tr('目标编译器','Target compiler')+
       '</strong>'+(architecture?'<small>'+esc(architecture)+'</small>':'')+'</div><div data-compiler-path aria-live="polite">'+this.path(choice)+
       '</div><div class="compiler-controls">'+select+button+'</div>'+
-      project_compiler_readings(model)+(reason ? '<small>'+esc(reason)+'</small>' : '')+this.external_tools(disabled)+'</div>';
+      project_compiler_readings(model)+compiler_directory(state, model, disabled)+(reason ? '<small>'+esc(reason)+'</small>' : '')+this.external_tools(disabled)+'</div>';
   }
 
   external_tools(disabled) {

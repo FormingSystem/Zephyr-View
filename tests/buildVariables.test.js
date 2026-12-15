@@ -289,3 +289,23 @@ test('a failed configure invalidates old build files until another successful co
   setup.applyLastConfigureResult(fresh, undefined);
   assert.equal(fresh.canBuild, true);
 });
+
+test('vendor directories compare the planned input with the current target only', async () => {
+  const key = 'ARMCLANG_TOOLCHAIN_PATH';
+  const options = {cache:cache+'\n'+key+':PATH='+app, environment:{[key]:build}};
+  for (const method of ['west','CMake']) {
+    const run = extra => inspect({...options,method,...extra}).then(result => result.rows[key]);
+    const changed = await run();
+    assert.equal(changed.planned.source,'env');
+    assert.equal(changed.matches,false);
+    const explicit = await run({args:key+':PATH='+app+path.sep});
+    assert.equal(explicit.planned.source,'-D');
+    assert.equal(explicit.matches,true);
+    const foreign = await run({board:'other'});
+    assert.equal(foreign.configured,undefined);
+    assert.equal(foreign.matches,undefined);
+    const hidden = await run({args:key+'=https://user@example.org/dir'});
+    assert.equal(hidden.planned.hidden,true);
+    assert.equal(hidden.matches,undefined);
+  }
+});

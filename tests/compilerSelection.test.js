@@ -923,3 +923,15 @@ test('a shared SDK parent offers independent target pins and honors explicit pro
   await fs.writeFile(clang,'absent');
   assert.equal(await selection.select_compiler(context,s,llvm.id,initial.scope),false);
 });
+
+test('the effective target variant selects its directory without replacing the SDK LLVM root', async t => {
+  const {s,context}=await fixture(t);
+  s.environment.ZEPHYR_TOOLCHAIN_VARIANT='iar';
+  assert.equal((await selection.compiler_choices(context,s)).directoryKey,'IAR_TOOLCHAIN_PATH');
+  for (const [variant,key] of [['armclang','ARMCLANG_TOOLCHAIN_PATH'],['host/llvm','LLVM_TOOLCHAIN_PATH'],['zephyr/llvm',undefined]]) {
+    s.setup.argsText='ZEPHYR_TOOLCHAIN_VARIANT='+variant;
+    const choices=await selection.compiler_choices(context,s);
+    assert.equal(choices.directoryKey,key);
+    assert.equal(choices.recommendedId,undefined);
+  }
+});

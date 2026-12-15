@@ -58,13 +58,17 @@ function comparable(name, value, platform) {
   return value.split(';').map(part => part && win32.normalize(part).toLowerCase()).join(';');
 }
 
+function toolchainDirectory(variant) {
+  return variantPaths.get(variant);
+}
+
 function environmentRows(state, taskEnvironment, platform = process.platform) {
   const cache = state.setup?.cacheStatus === 'current' ? state.target.cache : undefined;
   const configured = cache?.get('ZEPHYR_TOOLCHAIN_VARIANT');
   const family = cache?.get('TOOLCHAIN_VARIANT_COMPILER');
   const variant = taskEnvironment.ZEPHYR_TOOLCHAIN_VARIANT ||
     (configured === 'host' && family ? 'host/' + family : configured);
-  const active = variantPaths.get(variant);
+  const active = toolchainDirectory(variant);
   const fields = [];
   for (const name of names) {
     const value = taskEnvironment[name];
@@ -87,4 +91,4 @@ function environmentRows(state, taskEnvironment, platform = process.platform) {
   return fields;
 }
 
-module.exports = {hostEnvironment, environmentRows, toolchainDirectories};
+module.exports = {hostEnvironment, environmentRows, toolchainDirectories, toolchainDirectory};
