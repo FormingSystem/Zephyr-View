@@ -1278,6 +1278,30 @@ test('scoped matches keep ranks across pages, edits and filters that find only p
   assert.equal(index.matchPage(item,0,'@example end').exampleCount,40);
 });
 
+test('sparse and dense line tables agree with editor positions for cold and narrowed searches',()=>{
+  for (const gap of [0,1,32]) {
+    const index=new ManualIndex(),lines=['# Bus'],positions=[],names=[];
+    for (let i=0;i<151;i++) {
+      if (i%4) lines.push(...Array(gap).fill(''));
+      const name=i%2?'read':'reset';
+      const repeat=i%3+1;
+      for (let j=0;j<repeat;j++) {positions.push(lines.length);names.push(name);}
+      lines.push('fifo '.repeat(repeat)+name);
+    }
+    index.add('guide','bus.md',lines.join('\n'));
+    const item=index.search({query:'fifo'}).items[0];
+    for (const filter of ['r','re','rea','read','reset','absent']) {
+      const page=index.matchPage(item,0,filter);
+      assert.deepEqual([...index.active.lines],positions);
+      const expected=names.flatMap((name,i)=>name.includes(filter)?[i]:[]);
+      assert.equal(page.total,expected.length);
+      const {ids}=index.active.filtered;
+      assert.deepEqual([...ids],expected);
+      assert.equal(ids.buffer.byteLength,expected.length*4);
+    }
+  }
+});
+
 test('section filter history stays bounded for dense matches',()=>{
   const index=new ManualIndex();
   index.add('guide','dense.md','# Section\n'+'read '+'hit '.repeat(33000)+'\nwrite '+'hit '.repeat(33000));

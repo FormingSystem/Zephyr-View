@@ -474,6 +474,19 @@ function scopedPositions(row,positions,filter) {
   return ids;
 }
 
+// Both tables are sorted. Merge them once for dense hits, but skip
+// directly to sparse hits in a chapter with long stretches of unrelated text.
+function matchLines(offsets,starts) {
+  if (offsets.length*8<starts.length) return offsets.map(offset=>rankAtOrBefore(starts,offset));
+  const lines=new Uint32Array(offsets.length);
+  let line=0;
+  for (let i=0;i<offsets.length;i++) {
+    while (line+1<starts.length && starts[line+1]<=offsets[i]) line++;
+    lines[i]=line;
+  }
+  return lines;
+}
+
 function filterPositions(row,positions,filter) {
   const {offsets,starts}=positions;
   const words=[];
@@ -534,10 +547,10 @@ function filterPositions(row,positions,filter) {
     if (filter.startsWith(prefix) && !prefix.split(' ').some(term=>sectionAddress.test(term) || term==='@example' || term==='@outside') &&
         (!candidates || entry.ids.length<candidates.length)) candidates=entry.ids;
   }
-  const ids=[];
-  positions.lines ??= offsets.map(offset=>sourcePoint(starts,offset).line);
-  let last,include;
+  positions.lines ??= matchLines(offsets,starts);
   const count=candidates?.length ?? offsets.length;
+  const ids=new Uint32Array(count);
+  let last,include,used=0;
   for (let i=0;i<count;i++) {
     const index=candidates ? candidates[i] : i;
     const source=positions.lines[index];
@@ -545,9 +558,10 @@ function filterPositions(row,positions,filter) {
       last=source;
       include=accepts(source);
     }
-    if (include) ids.push(index);
+    if (include) ids[used++]=index;
   }
-  return Uint32Array.from(ids);
+  // Do not charge a small cached filter for the entire candidate buffer.
+  return used===count ? ids : ids.slice(0,used);
 }
 
 // Share the last eight filters between preview, paging and stepping. Limit
