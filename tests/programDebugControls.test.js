@@ -775,6 +775,107 @@ test('pinned watches stay visible across filters and steps, reveal the full row 
       }});
   });
 
+test('watch source jumps resolve only retained stop tokens in the current verified frame',async t=>{
+  const h=await pausedCounter(t);
+  const stops=[h.state().token];
+  for (let n=0;n<13;n++) {await h.step();stops.push(h.state().token);}
+  const {token,inspection:{frameId,viewId,watchStep}}=h.state();
+  assert.equal(watchStep.count,12);
+  assert.equal(watchStep.from,stops.at(-2));
+  const id={expression:'count * 2',stop:stops[2],frameId,viewId,line:900,path:'wrong.c'};
+  const jump=(changes={},threadId=4)=>h.controls.handle({op:'watchSource',threadId,token,id:{...id,...changes}});
+  let current;
+  h.controls.showFrame=(frame,folder,valid)=>{current=valid;h.opened.push(frame);};
+  const reads=h.calls('evaluate').length;
+  await jump({stop:stops[1]});
+  await jump({expression:'not registered'});
+  await jump({frameId:frameId+1});
+  await jump({viewId:viewId-1});
+  await jump({},7);
+  assert.deepEqual(h.opened,[]);
+  await jump();
+  assert.deepEqual(h.opened,[{...h.state().frame,line:22}]);
+  assert.equal(h.state().frame.line,33);
+  assert.equal(current(),true);
+  await jump({stop:stops.at(-1)});
+  assert.equal(h.opened[1].line,33);
+  assert.equal(h.calls('evaluate').length,reads);
+  h.tracker.onDidSendMessage({type:'response',command:'writeMemory',success:true});
+  assert.equal(current(),false);
+  await jump();
+  await h.step();
+  assert.equal(h.state().inspection.watchStep.count,1);
+  await jump();
+  assert.equal(h.opened.length,2);
+});
+
+test('pin history distinguishes loop stops, caps samples and clears on a failed read or interrupted step',
+  browser_required,async t=>{
+    const h=await pausedCounter(t);
+    const ready=h.state(),frames=h.frames;
+    h.frames=()=>{const rows=frames();rows[0].line=h.line===22 ? 21 : h.line;return rows;};
+    h.results.evaluate=()=>({result:h.line<23?'6':String(h.line*2)});
+    await h.step();const first=h.state();
+    await h.step();const second=h.state();
+    const after=h.states.length;
+    for (let i=0;i<12;i++) await h.step();
+    const steps=h.states.slice(after);
+    h.results.evaluate=()=>({result:'<unavailable>'});
+    await h.step();const failed=h.state();
+    h.results.evaluate=()=>({result:'long value '.repeat(50)});
+    await h.step();const recovered=h.state();
+    await h.step();const again=h.state();
+    assert.deepEqual(failed.inspection.watchStep.unreadable,[0]);
+    const id={expression:'count * 2',frameId:again.inspection.frameId,viewId:again.inspection.viewId,stop:failed.token};
+    assert.equal(h.controls.inspector.watchLine(id),undefined);
+    assert.equal(h.controls.inspector.watchLine({...id,stop:recovered.token}),recovered.frame.line);
+    await h.step({command:'continue'});const interrupted=h.state();
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial:h.initial,ready,first,second,steps,failed,recovered,again,interrupted},
+      exercise:({initial,ready,first,second,steps,failed,recovered,again,interrupted})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        bar.update(ready);
+        const {panel,search,history}=bar.inspector;
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(0,270));};
+        panel.style.width='min(100%,320px)';
+        panel.querySelector('.studio-pin-watch').click();
+        const button=panel.querySelector('.studio-history-button');
+        expect(button.hidden,'a single value has no trail');
+        bar.update(first);bar.update(second);bar.update(second);
+        search.value='pending';search.dispatchEvent(new Event('input'));
+        expect(button.textContent==='History 3','count distinct stops, not publications');
+        button.click();
+        const rows=()=>[...panel.querySelectorAll('.studio-stop-list button')];
+        expect(!history.root.hidden && history.back===document.activeElement,'open in place');
+        expect(rows().map(row=>row.querySelector('span').textContent).join()==='L21,L21,L20','same line stays separate');
+        expect(!rows()[0].classList.contains('studio-value-change') && rows()[1].classList.contains('studio-value-change'),
+          'do not imply a change on a repeated value');
+        rows()[2].click();
+        const action=actions.at(-1);
+        expect(action.op==='watchSource' && action.token===second.token && action.threadId===4 &&
+          action.id.stop===ready.token && action.id.viewId===second.inspection.viewId,'send old stop with current frame');
+        rows()[2].dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        expect(document.activeElement===button && !panel.hidden && search.value==='pending','restore pin and filter');
+        button.click();
+        for (const state of steps) {
+          bar.update(state);
+          if (!state.inspection || state.inspection.busy) expect(!rows().length,'hide old stops while pending');
+        }
+        expect(rows().length===12 && rows()[0].textContent.includes('L34') && rows().at(-1).textContent.includes('L23'),'bounded trail');
+        bar.update(failed);
+        expect(button.hidden && history.root.hidden && !rows().length,'unreadable breaks the chain');
+        bar.update(recovered);expect(button.hidden,'start a fresh chain');
+        bar.update(again);button.click();
+        expect(rows().length===2 && rows()[0].querySelector('code').textContent.length===257 &&
+          panel.scrollWidth<=panel.clientWidth,'long sample is clipped and wraps');
+        history.back.click();
+        bar.update(interrupted);
+        expect(button.hidden && actions.map(a=>a.op).join()==='inspect,watchSource','continue resets with no extra reads');
+      }});
+  });
+
 test('quick watch accepts named fields and registers but never guesses shadowed or missing expressions',async t=>{
   const h=inspecting(t);
   h.results.variables=()=>({variables:[

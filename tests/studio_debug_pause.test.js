@@ -50,9 +50,10 @@ test('only the stopped thread and matching application image supply a pause line
   h.event('terminated',{});assert.equal(h.messages.at(-1).location,null);
 });
 
-async function followRealMember(h,waitLine,target) {
-  let state;
+async function followRealMember(h,waitLine,targets) {
+  let state,opened;
   const controls=new ProgramDebugControls({runtime:h.runtime,folder:h.folder,
+    showFrame:(frame,folder,current)=>{if (current()) opened=frame;},
     send:message=>{state=message;},report:message=>assert.fail(message)});
   const act=(op,id)=>controls.handle({op,id,token:state.token,threadId:state.thread?.id});
   const ready=async()=>{
@@ -81,8 +82,9 @@ async function followRealMember(h,waitLine,target) {
     const expression='packet.fields[1].value';
     await act('watchAdd',expression);
     assert.deepEqual(state.inspection.watches,[{expression,value:'20'}]);
+    const from=state.token,lineBefore=state.frame.line;
     await act('next');
-    await waitLine(target);
+    await waitLine(targets[0]);
     const next=await ready();
     assert.equal(next.following,true,JSON.stringify(next));
     assert.notEqual(next.frameId,frameId);
@@ -90,6 +92,19 @@ async function followRealMember(h,waitLine,target) {
     const field=next.variables.find(row=>row.name==='value');
     assert.deepEqual([field.previous,field.value],['20','21']);
     assert.deepEqual(next.watches,[{expression,previous:'20',value:'21'}]);
+    assert.equal(next.watchStep.from,from);
+    await act('next');
+    await waitLine(targets[1]);
+    const unchanged=await ready();
+    assert.deepEqual(unchanged.watches,[{expression,value:'21'}]);
+    await act('next');
+    await waitLine(targets[2]);
+    const latest=await ready();
+    assert.deepEqual(latest.watches,[{expression,previous:'21',value:'22'}]);
+    assert.equal(latest.watchStep.count,4);
+    await act('watchSource',{expression,stop:from,viewId:latest.viewId,frameId:latest.frameId});
+    assert.equal(opened.line,lineBefore);
+    assert.equal(state.frame.line,targets[2]);
     const caller=state.frames.find(frame=>frame.name==='main');
     assert.ok(caller);
     await act('inspect',caller.id);
@@ -121,6 +136,8 @@ test('ARM GDB and QEMU expose the top line, follow a local array member across a
         '    struct sample { int value; };',
         '    volatile struct { struct sample fields[2]; } packet = {{{10}, {20}}};',
         '    packet.fields[1].value = 21;',
+        '    packet.fields[0].value = 11;',
+        '    packet.fields[1].value = 22;',
         '    observed = result;'
       ].join('\n'))
       .replace('    wait_for_gate();','    watch_target = &gate;\n    wait_for_gate();'));
@@ -175,7 +192,8 @@ test('ARM GDB and QEMU expose the top line, follow a local array member across a
       assert.equal(points.breakpoints[0].verified,true);
       await request('continue',{threadId:1});await waitLine(target);
       const first=await waitTarget('observed');
-      await followRealMember(h,waitLine,line('observed = result;'));
+      await followRealMember(h,waitLine,['packet.fields[0].value = 11;', 'packet.fields[1].value = 22;',
+        'observed = result;'].map(line));
       runtime.select({...globalSelection,owner:{row:{name:'transform'}},item:{owner:1,key:'local',name:'local_target',
         isPointer:true,scope:{startLine:line('volatile uint32_t *local_target = watch_target;'),endLine:line('return result;')}}});
       const local=await waitTarget('observed');assert.equal(local.key,'local');

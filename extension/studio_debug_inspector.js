@@ -50,6 +50,22 @@ function compare(rows,now,then) {
   });
 }
 
+// Keep source positions on the host. Only pins in the webview keep value
+// history, and only for the chain verified by stepContext. An unreadable
+// watch breaks its own history without interrupting other expressions.
+const maxWatchStops=12;
+function watchStep(context,previous,rows) {
+  if (!rows.length) return;
+  context.stops??=[{token:context.token,line:context.line},...(previous?.stops || []).slice(0,maxWatchStops-1)];
+  const unreadable=[];
+  for (const [index,{expression}] of rows.entries()) {
+    const value=context.watches.get(expression);
+    if (!value) unreadable.push(index);
+    else value.depth=Math.min(maxWatchStops,1+(previous?.watches?.get(expression)?.depth || 0));
+  }
+  return {line:context.line,from:context.stops[1]?.token,count:context.stops.length,unreadable};
+}
+
 // DAP supplies the expression. A display name alone cannot identify a field,
 // register or shadowed local, and the inspector never invents an expression.
 function watchCandidates(variables) {
@@ -108,6 +124,7 @@ class StudioDebugInspector {
         model.watchCandidates=watchCandidates(model.variables);
         this.candidateVersion=this.cache.version;
       }
+      delete model.watchStep;
       if (!context || this.sample!==context || context.version!==record.valueVersion ||
           (!previous && (model.busy || model.error))) return publish(model);
       const scope=localScope(model);
@@ -119,6 +136,7 @@ class StudioDebugInspector {
         steps:model.path.slice(1).map(({name,key})=>({name,key}))};
       if (!model.busy && !model.error) {
         context.watches=watches;
+        model.watchStep=watchStep(context,previous,model.watches);
         if (scope && root) Object.assign(context,{scope,locals});
       }
       if (!previous) return publish(model);
@@ -141,6 +159,15 @@ class StudioDebugInspector {
       }
       return this.refresh_values(model,valid,previous);
     });
+  }
+
+  watchLine(id) {
+    const {sample,model}=this;
+    const depth=sample?.watches?.get(id?.expression)?.depth;
+    if (!depth || !this.current?.() || !model?.watchStep || model.busy ||
+        id.viewId!==model.viewId || id.frameId!==model.frameId || sample.version!==this.version()) return;
+    const index=sample.stops.findIndex(stop=>stop.token===id.stop);
+    if (index>=0 && index<depth) return sample.stops[index].line;
   }
 
   async variables(path) {

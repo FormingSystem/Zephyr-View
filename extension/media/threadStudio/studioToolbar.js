@@ -195,6 +195,106 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
   }
 
+  // Keep short display samples only for expressions the reader has pinned.
+  // The host supplies the verified predecessor and bounds the chain length.
+  class WatchHistory {
+    constructor(inspector) {
+      this.inspector=inspector;
+      const {t}=inspector;
+      this.name=el('code');
+      this.source=el('small','studio-history-source');
+      this.summary=el('small');
+      this.back=button(t('‹ 返回检查','‹ Back to inspector'),()=>this.close(true));
+      this.back.title=this.back.textContent+' · Esc';
+      this.list=el('div','studio-stop-list');
+      const title=el('div','studio-inspector-header',this.back,this.name,this.source,this.summary);
+      this.root=el('section','studio-watch-history',title,this.list);
+      this.root.hidden=true;
+      this.root.addEventListener('keydown',event=>{
+        if (event.key!=='Escape' || event.isComposing) return;
+        event.stopPropagation();event.preventDefault();this.close(true);
+      });
+    }
+    observe(pin,row) {
+      const {model,token,t,inputs,inspectingCaller,unreadable}=this.inspector;
+      const {samples,history}=pin;
+      const step=model?.watchStep;
+      history.hidden=true;
+      if (inputs.disabled) return;
+      if (!step || inspectingCaller || typeof row?.value!=='string' || row.error || unreadable?.has(row.expression)) {
+        samples.length=0;
+        return;
+      }
+      // Changing scopes and refreshing a watch both republish the same stop.
+      // A loop can stop on the same line twice, even with an unchanged value.
+      if (samples[0]?.stop!==token) {
+        if (samples[0]?.stop!==step.from) samples.length=0;
+        // Copy the prefix so a slice cannot retain a large debugger response.
+        const value=row.value.length>256 ? [...row.value.slice(0,256)].join('')+'…' : row.value;
+        samples.unshift({stop:token,line:step.line,value,changed:row.previous!==undefined});
+        if (samples.length>step.count) samples.length=step.count;
+      }
+      if (samples.length<2) return;
+      history.hidden=false;
+      history.textContent=t('历史 ','History ')+samples.length;
+      history.title=t('查看连续单步的暂停位置和值','Show stops and values from consecutive steps')+' · '+row.expression;
+      history.setAttribute('aria-label',history.title+' · '+samples.length);
+    }
+    open(pin) {
+      if (pin.history.hidden || !pin.history.isConnected) return;
+      this.inspector.endWatchVisit(true);
+      this.pin=pin;
+      this.scroll=this.inspector.panel.scrollTop;
+      this.render();
+      this.back.focus({preventScroll:true});
+    }
+    render() {
+      const {pin,inspector}=this;
+      if (!pin) return;
+      if (inspector.inputs.disabled) {
+        this.root.hidden=true;
+        this.list.replaceChildren();
+        return;
+      }
+      if (pin.history.hidden) return this.close(false);
+      if (!this.root.hidden && this.latest===pin.samples[0]) return;
+      this.latest=pin.samples[0];
+      this.root.hidden=false;
+      const {t}=inspector;
+      this.name.textContent=this.name.title=pin.expression;
+      this.source.title=inspector.sourcePath;
+      this.source.textContent=inspector.sourcePath.split(/[\\/]/).pop();
+      this.summary.textContent=t('最近 ','Last ')+pin.samples.length+t(' 个停点 · 点选定位源码',' stops · Select to reveal source');
+      this.list.replaceChildren();
+      for (const [index,sample] of pin.samples.entries()) {
+        const site=button(el('small','',index?'−'+index:t('当前','Now')),()=>{
+          if (!site.isConnected || this.pin!==pin || inspector.inputs.disabled) return;
+          this.list.querySelector('[aria-current]')?.removeAttribute('aria-current');
+          site.setAttribute('aria-current','true');
+          const {frameId,viewId}=inspector.model;
+          inspector.send('watchSource',{frameId,viewId,expression:pin.expression,stop:sample.stop},inspector.thread);
+        });
+        site.append(el('span','','L'+sample.line),el('code','',sample.value));
+        site.title=t('仅定位源码，保持当前暂停位置','Reveal source without moving execution')+' · L'+sample.line;
+        if (sample.changed && index+1<pin.samples.length) site.classList.add('studio-value-change');
+        this.list.append(site);
+      }
+      inspector.panel.scrollTop=0;
+    }
+    close(restore) {
+      if (!this.pin) return;
+      const {history}=this.pin;
+      this.pin=this.latest=undefined;
+      this.root.hidden=true;
+      this.name.textContent=this.name.title='';
+      this.source.textContent=this.source.title='';
+      this.list.replaceChildren();
+      if (!restore) return;
+      this.inspector.panel.scrollTop=this.scroll;
+      history.focus({preventScroll:true});
+    }
+  }
+
   class DebugInspector {
     constructor(t,send) {
       this.t=t;this.send=send;
@@ -278,7 +378,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.addressRow=el('div','studio-inspector-input',this.address,this.memory,this.assembly);
       this.listing=el('pre');this.message=el('small');this.message.setAttribute('role','status');
       this.inputs=el('fieldset','studio-inspector-controls',this.frameSlot,this.values,this.watchForm,this.watchRows,this.addressRow,this.listing);
-      this.panel=el('section','studio-inspector studio-stack-content',this.tools,this.inputs,this.message);
+      this.history=new WatchHistory(this);
+      this.panel=el('section','studio-inspector studio-stack-content',this.tools,this.inputs,this.message,this.history.root);
       this.jump.attach(this.panel,this.tools);
     }
     clearFilters() {
@@ -326,15 +427,19 @@ globalThis.ZephyrStudioToolbar = (() => {
       const remove=button('×',()=>this.unpin(expression),'studio-unpin');
       remove.title=this.t('取消固定 ','Unpin ')+expression;
       remove.setAttribute('aria-label',remove.title);
-      const item=el('div','studio-watch-chip',reveal,remove);
-      this.pins.set(expression,{item,reveal});
+      const history=button('',()=>this.history.open(pin),'studio-history-button');
+      const item=el('div','studio-watch-chip',reveal,history,remove);
+      const pin={expression,item,reveal,history,samples:[]};
+      this.pins.set(expression,pin);
       this.pinBar.append(item);
       this.refreshPin(expression,row);
       this.pinBar.scrollLeft=this.pinBar.scrollWidth;
       this.labelPin(control,expression);
     }
     unpin(expression) {
-      const {item,reveal}=this.pins.get(expression);
+      const pin=this.pins.get(expression);
+      if (this.history.pin===pin) this.history.close(false);
+      const {item,reveal}=pin;
       if (this.watchVisit?.quick===reveal) this.endWatchVisit(true);
       const focused=item.contains(document.activeElement);
       const sibling=item.nextElementSibling || item.previousElementSibling;
@@ -347,7 +452,9 @@ globalThis.ZephyrStudioToolbar = (() => {
     // A pin names an existing watch in this session. Use only the current
     // adapter sample and its verified delta; never carry values across stops.
     refreshPin(expression,row) {
-      const {item,reveal}=this.pins.get(expression);
+      const pin=this.pins.get(expression);
+      this.history.observe(pin,row);
+      const {item,reveal}=pin;
       const before=row?.previous;
       const value=row?.error ?? row?.value ?? '…';
       const delta=before===undefined ? value : before+' → '+value;
@@ -560,6 +667,12 @@ globalThis.ZephyrStudioToolbar = (() => {
       const leavingCaller=state.token!==this.token && this.inspectingCaller;
       const reset=!trusted || !state.active || state.sessionId!==this.session || (state.paused && this.panel.hidden) || leavingCaller ||
         changedFrame || (thread!==undefined && thread!==this.thread);
+      if (reset) {
+        this.history.close(false);
+        for (const pin of this.pins.values()) pin.samples.length=0;
+      }
+      this.unreadable=model?.watchStep?.unreadable.length ?
+        new Set(model.watchStep.unreadable.map(index=>model.watches[index].expression)) : undefined;
       // The host changes viewId whenever the variable rows or path change.
       // Watches can arrive later or be edited without replacing that table.
       const reuse=!reset && state.token===this.token && model?.viewId!==undefined &&
@@ -582,6 +695,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (reset || !model || state.token!==this.token) this.resetPath(reset);
       if (reset) this.restoreFilters();
       this.inspectingCaller=Boolean(model && state.frame && model.frameId!==state.frame.id);
+      this.sourcePath=state.frame?.path || '';
       this.token=state.token;this.frameId=model?.frameId;
       this.session=state.sessionId;
       if (thread!==undefined) this.thread=thread;
@@ -595,6 +709,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         model?.unreadableBytes ? t('无法读取的字节数','Unreadable bytes')+' · '+model.unreadableBytes : '');
       if (!model) {
         for (const expression of this.pins.keys()) this.refreshPin(expression);
+        this.history.render();
         this.frameSlot.replaceChildren();
         this.trail.replaceChildren();
         if (!this.panel.hidden && state.frame && this.waiting!==state.token) {
@@ -615,6 +730,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.filters.hidden=!trusted || (!this.rows.length && model.busy);
       this.filterChanges(Boolean(this.onlyChanges),refocus);
       if (visit) this.revealWatch(visit.expression,visit.quick,visit);
+      this.history.render();
       if (restore) {
         this.panel.scrollTop=restore.top;
         this.trail.scrollLeft=this.trail.scrollWidth;

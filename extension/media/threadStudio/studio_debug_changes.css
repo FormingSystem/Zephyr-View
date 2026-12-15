@@ -66,7 +66,28 @@
 .studio-watch-chip .studio-pin-reveal code {overflow:hidden;text-overflow:ellipsis;max-inline-size:22em;}
 .studio-pin-reveal code:last-child {font-weight:600;color:var(--vscode-debugTokenExpression-value,inherit);}
 .studio-watch-error .studio-pin-reveal code:last-child {color:var(--vscode-errorForeground);}
-.studio-watch-chip .studio-unpin {flex:none;}
+.studio-watch-chip :is(.studio-unpin,.studio-history-button) {flex:none;}
+#commands .studio-watch-chip .studio-history-button {border-inline-start-color:var(--vscode-panel-border,#64767955);border-radius:0;}
+.studio-inspector:has(> .studio-watch-history:not([hidden])) > :not(.studio-watch-history) {display:none;}
+.studio-watch-history .studio-inspector-header > code {
+  flex:1 1 13rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;
+}
+.studio-watch-history small {color:var(--vscode-descriptionForeground);}
+.studio-history-source {max-width:35%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#commands .studio-watch-history .studio-inspector-header button,
+.studio-stop-list span {color:var(--vscode-textLink-foreground,LinkText);}
+#commands .studio-stop-list button {
+  display:grid;grid-template-columns:3.5em minmax(4em,max-content) minmax(0,1fr);
+  gap:.6em;align-items:baseline;text-align:start;width:100%;font-variant-numeric:tabular-nums;
+  border-radius:0;border-block-end-color:var(--vscode-panel-border,#64767955);
+}
+#commands .studio-stop-list button.studio-value-change {
+  border-inline-start:3px solid var(--vscode-editorInfo-foreground,#3794ff);
+  background:color-mix(in srgb,var(--vscode-editorInfo-foreground,#3794ff) 10%,transparent);
+}
+.studio-stop-list .studio-value-change code {font-weight:bold;}
+#commands .studio-stop-list button:is([aria-current],:hover) {background:var(--vscode-list-hoverBackground,#3794ff26);}
+#commands .studio-stop-list button:is([aria-current],:focus-visible) {outline:1px solid var(--vscode-focusBorder,Highlight);outline-offset:-2px;}
 .studio-located-watch {
   border-inline-start:3px solid var(--vscode-focusBorder,Highlight);
   padding:.25rem .5rem;background:color-mix(in srgb,var(--vscode-focusBorder,#3794ff) 15%,transparent);
