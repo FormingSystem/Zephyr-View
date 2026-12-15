@@ -719,6 +719,119 @@ test('object origins distinguish IRQs, shared handlers and unproven entries acro
     }});
 });
 
+test('object switches skip long runs and restore a registration-specific occurrence and call branch',browser_required,async t=>{
+  const model=view([file('src/display.c',[
+    'K_SEM_DEFINE(frame_ready,0,1);',
+    'K_SEM_DEFINE(panel_ready,0,1);',
+    'K_MUTEX_DEFINE(display_lock);',
+    'void publish(void) {',
+    ...Array(14).fill('  k_sem_give(&frame_ready);'),
+    '  k_sem_give(&frame_ready); k_sem_give(&frame_ready);',
+    '}',
+    'void notify(void) { k_sem_give(&panel_ready); k_sem_give(&panel_ready); }',
+    'void lock_display(void) { k_mutex_lock(&display_lock,K_NO_WAIT); }',
+    'void dispatch(void) { publish(); publish(); notify(); notify(); lock_display(); }',
+    'K_THREAD_DEFINE(writer,1024,dispatch,0,0,0,5,0,0);',
+    'K_THREAD_DEFINE(reader,1024,dispatch,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,dispatch,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],history=ZephyrProjectDiagram.history(window),check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?en:zh,send:(op,msg)=>sent.push(msg),history});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const calls=name=>model.functions.find(fn=>fn.name===name).calls;
+      const current=()=>panel.cards.get(panel.pinned)?.row;
+      const filter=text=>{const input=q('.concurrency-find');input.value=text;input.dispatchEvent(new Event('input'));};
+      const choose=i=>{picker.value=String(i);picker.dispatchEvent(new Event('change'));};
+      const choices=()=>all('.concurrency-results .concurrency-route-choice');
+      const route=()=>q('.concurrency-results .concurrency-route-call');
+      const picker=q('.concurrency-switch select'),next=q('.concurrency-object-next'),prev=q('.concurrency-object-prev');
+      const branch=call=>route()?.textContent.includes('L'+call.line+':'+(call.column+1));
+      const page=()=>all('.concurrency-pages button')[1].click();
+      check(q('.concurrency-switch').hidden,'no unrelated object switcher before tracking');
+      q('.concurrency-trace-thread').click();
+      const group=panel.finder.switcher.groups,first=picker.options[0];
+      check(!q('.concurrency-switch').hidden && prev.disabled && picker.options.length===3 &&
+        first.textContent.includes('frame_ready') && first.textContent.includes('16') && first.textContent.includes('src/display.c · L1'),
+        'group registered accesses once and identify the declaration');
+      page();page();all('.concurrency-match')[3].click();choices()[1].click();
+      const initial=calls('publish').at(-1),other=calls('notify').at(-1),dispatch=calls('dispatch');
+      check(current()===initial && branch(dispatch[1]),'begin on the second source column on a late page');
+      const before=sent.length;
+      next.click();
+      check(current()===calls('notify')[0] && picker.value==='1' && sent.length===before+1 && sent.at(-1).preserveFocus,
+        'jump to the first matching site of a distinct object');
+      q('.concurrency-match-next').click();choices()[0].click();
+      check(current()===other && branch(dispatch[2]),'remember an independent branch on object two');
+      prev.click();
+      check(current()===initial && branch(dispatch[1]) && picker.options[0]===first && panel.finder.switcher.groups===group &&
+        q('.concurrency-match-count').textContent==='16 / 19','restore first occurrence and branch without replacing run index or options');
+      picker.focus();picker.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'ArrowDown'}));
+      check(current()===initial,'leave native picker arrow keys alone');
+      choose(2);
+      check(current()===calls('lock_display')[0] && next.disabled,'jump over an entire object');
+      choose(1);
+      check(current()===other && branch(dispatch[2]) && panel.finder.origin.selected.entry.name==='writer','restore second occurrence and path');
+      history.go(-1);
+      check(picker.value==='2' && current()===calls('lock_display')[0],'history follows object selection');
+      history.go(1);
+      check(picker.value==='1' && current()===other && branch(dispatch[2]),'forward preserves the exact call path');
+      q('.concurrency-direction[data-kind=give]').click();
+      check(picker.options.length===2 && next.disabled,'direction excludes the lock');
+      filter('frame_ready');
+      check(q('.concurrency-switch').hidden,'hide a single-object result');
+      filter('ready');
+      check(picker.options.length===2 && picker.value==='1','combine search and direction');
+      q('.concurrency-origins').click();
+      all('.concurrency-origin').find(n=>n.textContent.includes('reader')).click();
+      prev.click();
+      check(current()===calls('publish')[0] && !route() && choices().length===2,'never reuse a sibling registration choice');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'object picker fits the narrow layout');
+      const count=sent.length;
+      panel.update({...model,revision:8});next.click();choose(1);
+      check(sent.length===count && !panel.finder.rows,'discard stale object controls');
+    }});
+});
+
+test('large object sets defer picker options, reuse them on visits and bound saved positions',browser_required,async t=>{
+  const model=view([file('src/sensors.c',[
+    ...Array.from({length:70},(_,i)=>'K_SEM_DEFINE(event_'+i+',0,1);'),
+    'void collect(void) {',
+    ...Array.from({length:70},(_,i)=>'  k_sem_give(&event_'+i+');'),
+    '}',
+    'IRQ_CONNECT(7,1,collect,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>en,send:()=>{}});
+      document.body.append(panel.root);panel.update(model);
+      const q=s=>panel.root.querySelector(s);
+      q('.concurrency-origins').click();q('.concurrency-origin').click();q('.concurrency-entry-scope').click();
+      const {switcher}=panel.finder,{pick}=switcher;
+      check(pick.options.length===1 && switcher.groups.size===70,'build just the current option before focus');
+      q('.concurrency-object-next').click();
+      check(pick.options.length===1 && pick.selectedOptions[0].textContent.includes('event_1 '),'move across objects without expanding the picker');
+      pick.focus();
+      const first=pick.options[0];
+      check(pick.options.length===70 && pick.value==='1','expand on native focus at the current object');
+      for (let i=2;i<70;i++) {
+        pick.value=String(i);pick.dispatchEvent(new Event('change'));
+      }
+      check(pick.options[0]===first && switcher.visits.size===64 && q('.concurrency-object strong').textContent==='event_69',
+        'reuse options while evicting older object visits');
+      const input=q('.concurrency-find');
+      input.value='event_2';input.dispatchEvent(new Event('input'));
+      check(pick.value==='-1' && pick.selectedOptions[0].disabled,'keep other objects unselected if filters exclude the current one');
+      q('.concurrency-object-next').click();
+      check(pick.value==='0' && q('.concurrency-object strong').textContent==='event_2','first remaining object after filtering');
+    }});
+});
+
 test('one registration follows its own reachable accesses across objects, filters, pages and history',browser_required,async t=>{
   const model=view([file('src/events.c',[
     'K_SEM_DEFINE(frame_ready,0,1);',

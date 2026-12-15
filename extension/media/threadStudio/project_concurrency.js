@@ -1706,6 +1706,104 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     };
   }
 
+  // Switch between runs of visits without paging through a busy object.
+  // Registration identity matters even when two threads share a handler.
+  class object_switcher {
+    constructor(finder) {
+      this.finder=finder;
+      this.visits=new Map();
+      const {t}=finder.panel;
+      const label=t('切换对象','Switch object');
+      this.pick=select(label,[],'',value=>this.jump(Number(value)));
+      this.placeholder=el('option','',t('选择对象','Choose an object'));
+      this.placeholder.disabled=true;this.placeholder.value='-1';
+      this.pick.onfocus=this.pick.onpointerdown=()=>this.populate();
+      this.previous=button('‹',()=>this.jump(this.index-1),'concurrency-object-prev');
+      this.next=button('›',()=>this.jump(this.index+1),'concurrency-object-next');
+      this.previous.title=t('上一个对象','Previous object');
+      this.next.title=t('下一个对象','Next object');
+      for (const control of [this.previous,this.next]) control.setAttribute('aria-label',control.title);
+      this.count=el('output','concurrency-object-count');
+      this.count.setAttribute('aria-label',t('当前对象位置','Current object position'));
+      this.root=el('div','concurrency-switch',el('label','',el('span','',label),this.pick),
+        el('div','concurrency-object-steps',this.previous,this.count,this.next));
+      this.root.hidden=true;
+    }
+
+    update(groups) {
+      this.groups=groups;
+      this.root.hidden=!groups || groups.size<2;
+      this.runs=this.root.hidden?[]:[...groups.values()];
+      this.populated=false;
+      this.index=undefined;
+      if (this.root.hidden) this.pick.replaceChildren();
+    }
+
+    option(run) {
+      const {panel,items}=this.finder,{t}=panel;
+      if (!run) return this.placeholder;
+      const obj=panel.data.objects.get(run.key);
+      const source=obj.decl || items[run.start].row;
+      const count=t(run.size+' 处',run.size===1?'1 site':run.size+' sites');
+      const where=Number.isInteger(source.column)?position(source):'L'+source.line;
+      const kind=obj.decl?'':t('访问 ','Access ');
+      const node=el('option','',obj.name+' · '+count+' · '+kind+source.path+' · '+where);
+      node.value=String(run.index);
+      return node;
+    }
+
+    // Keep large result sets cheap while typing or stepping. Expand the
+    // native selector on first use, then reuse it across graph changes.
+    populate() {
+      if (this.populated || this.root.hidden) return;
+      const options=document.createDocumentFragment();
+      if (this.index===-1) options.append(this.placeholder);
+      for (const run of this.runs) options.append(this.option(run));
+      this.pick.replaceChildren(options);
+      this.populated=true;
+      this.pick.value=String(this.index);
+    }
+
+    sync() {
+      if (this.root.hidden) return;
+      const run=this.groups.get(this.finder.panel.selected);
+      const index=run?.index ?? -1;
+      if (index===this.index) return;
+      this.index=index;
+      this.previous.disabled=index<=0;
+      this.next.disabled=index===this.runs.length-1;
+      this.count.textContent=(run?index+1:'—')+' / '+this.runs.length;
+      if (this.runs.length<=entry_page || document.activeElement===this.pick) this.populate();
+      if (this.populated) {
+        if (run) this.placeholder.remove();
+        else if (!this.placeholder.parentNode) this.pick.prepend(this.placeholder);
+        this.pick.value=String(index);
+      } else this.pick.replaceChildren(this.option(run));
+      this.pick.title=this.pick.selectedOptions[0]?.textContent || this.pick.getAttribute('aria-label');
+    }
+
+    record() {
+      const {origin,path}=this.finder;
+      if (!origin.allObjects || !path.item || path.preview || path.origin!==origin.selected) return;
+      const {key,row}=path.item,id=JSON.stringify([origin.selected.key,key]);
+      this.visits.delete(id);
+      this.visits.set(id,{row,via:path.picks});
+      if (this.visits.size>64) this.visits.delete(this.visits.keys().next().value);
+    }
+
+    jump(index) {
+      const {finder}=this,run=this.runs[index];
+      if (!run || finder.panel.finder!==finder || finder.body.hidden || this.root.hidden) return;
+      this.record();
+      const saved=this.visits.get(JSON.stringify([finder.origin.selected.key,run.key]));
+      const at=saved && finder.indices.get(saved.row);
+      const focus=document.activeElement;
+      if (at===undefined) finder.open(finder.items[run.start]);
+      else finder.open(finder.items[at],saved.via);
+      if (focus.disabled) this.pick.focus({preventScroll:true});
+    }
+  }
+
   class access_finder {
     // The same direct call can occur in both shortest-path trees. Reuse its
     // source key and searchable text only within this model.
@@ -1743,6 +1841,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.summary=el('small','concurrency-note');
       this.summary.setAttribute('role','status');
       this.summary.hidden=true;
+      this.switcher=new object_switcher(this);
       this.tags=el('div','concurrency-directions');
       this.list=el('div','concurrency-matches');
       this.pages=el('div','concurrency-pages');
@@ -1755,13 +1854,14 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.count=el('output','concurrency-match-count');
       this.count.setAttribute('aria-label',t('当前匹配位置','Current match'));
       this.walk=el('div','concurrency-walk',this.previous,this.count,this.next);
-      this.body=el('section','concurrency-results',this.tags,this.summary,this.list,el('div','concurrency-footer',this.walk,this.pages),this.path.root);
+      this.body=el('section','concurrency-results',this.tags,this.summary,this.switcher.root,this.list,
+        el('div','concurrency-footer',this.walk,this.pages),this.path.root);
       this.root=el('div','concurrency-finder',el('div','concurrency-query',this.back,this.input,this.origin.toggle,this.toggle),
         this.origin.body,this.body);
       this.show(false);
       this.input.oninput=()=>this.show(true);
       this.root.onkeydown=event=>{
-        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.target===this.switcher.pick || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         if (event.key==='Escape' && !this.origin.body.hidden) {
           event.preventDefault();event.stopPropagation();this.origin.show(false);this.origin.toggle.focus();
         } else if (event.key==='Escape' && !this.body.hidden) {
@@ -1914,19 +2014,23 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (items!==this.items) {
         this.items=items;
         if (!this.positions.has(this.kind)) {
-          const indices=new Map();
+          const indices=new Map(),runs=this.origin.allObjects?new Map():undefined;
           // Each object occupies one consecutive run, including after filtering.
-          let count=0;
           items.forEach(({key,row},i)=>{
-            if (!i || key!==items[i-1].key) count++;
+            if (runs) {
+              if (!runs.has(key)) runs.set(key,{key,index:runs.size,start:i,size:0});
+              runs.get(key).size++;
+            }
             indices.set(row,i);
           });
-          this.positions.set(this.kind,{indices,count});
+          this.positions.set(this.kind,{indices,runs});
         }
-        const {indices,count}=this.positions.get(this.kind);
+        const {indices,runs}=this.positions.get(this.kind);
         this.indices=indices;
+        this.switcher.update(runs);
         this.summary.hidden=!this.origin.allObjects;
         if (!this.summary.hidden) {
+          const count=runs.size;
           this.summary.textContent=this.panel.t(count+' 个对象 · 按对象列出静态访问点，不表示执行顺序。',
             (count===1?'1 object':count+' objects')+' · Static access sites grouped by object. Execution order is unknown.');
         }
@@ -1974,6 +2078,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (this.body.hidden) return;
       const {panel}=this;
       if (!this.rows || this.source!==this.origin.selected || this.local && !this.source && this.scopeKey!==panel.selected) return this.filter();
+      this.switcher.sync();
       const index=this.current();
       if (follow && index!==undefined && (index<this.offset || index>=this.offset+result_page))
         return this.page(index-index%result_page);
@@ -2002,7 +2107,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         this.list.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
     }
 
-    open({key,row,kind}) {
+    open({key,row,kind},via) {
       const {panel}=this;
       if (panel.finder!==this) return;
       panel.bookmark();
@@ -2012,11 +2117,15 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       } else {
         // The new diagram is drawn before the pin is installed. Previewing
         // its first match here would erase a branch chosen for this helper.
-        this.opening=row;
+        this.opening=row;this.pendingPath=via;
         try {panel.locate_access(panel.data.objects.get(key),row,false);}
-        finally {this.opening=undefined;}
+        finally {this.opening=this.pendingPath=undefined;}
         const thread=this.returnSite?.thread;
-        if (thread && this.origin.selected?.entry===thread) this.comparison.current.locate_entry(thread);
+        if (thread && this.origin.selected?.entry===thread) {
+          const {current}=this.comparison;
+          current.locate_entry(thread);
+          if (via) current.path.show(current.origin,current.item,false,via);
+        }
       }
       this.remember();
       panel.reveal(row,true);
@@ -2025,6 +2134,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     // A deliberate visit to the same call via another origin or path is a
     // reading position. Typing or paging alone must not add visits.
     remember() {
+      this.switcher.record();
       this.reading=[this.query,this.kind,!!this.local,this.origin.selected?.key,this.origin.snapshot(),this.path.picks];
       this.panel.bookmark();
     }
