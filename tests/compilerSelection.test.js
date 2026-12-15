@@ -319,3 +319,39 @@ test('a warm compiler scan observes a replaced or removed binary and a different
   s.environment.PATH=path.dirname(custom);
   assert.ok((await paths()).includes(custom));
 });
+
+test('overlapping compiler scans bound directory probes and share I/O without sharing target decisions', async t => {
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'zephyr-compiler-probes-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const modules=64;
+  await Promise.all(Array.from({length:modules},(_,i)=>fs.mkdir(path.join(root,'mod'+i))));
+  const gcc=await put(root,'tools/bin/arm-cross-gcc'+exe,host_image);
+  const bin=path.dirname(gcc);
+  const s={folder:{uri:uri(root)},manifest:{root:uri(root+path.sep)}};
+  const env={PATH:[bin,bin+path.sep,bin+path.sep+'.'].join(path.delimiter),HOMEBREW_PREFIX:root};
+  const scan=arch=>catalog.cross_catalog(s,env,undefined,undefined,undefined,{arch});
+  const stat=fs.stat,open=fs.open;
+  let active=0,peak=0,dirs=0,images=0;
+  t.mock.method(fs,'stat',async (file,options)=>{
+    if (!options?.bigint) return stat(file,options);
+    dirs++;
+    peak=Math.max(peak,++active);
+    try {return await stat(file,options);}
+    finally {active--;}
+  });
+  t.mock.method(fs,'open',(...args)=>{
+    images++;
+    return open(...args);
+  });
+  const views=await Promise.all(['arm','riscv','arm'].map(scan));
+  assert.deepEqual(views.map(rows=>rows.map(row=>row.compatibility)),[['architecture'],['unverified'],['architecture']]);
+  assert.equal(dirs,modules+3,'one probe per workspace root, root/bin and child bin path');
+  assert.equal(images,1,'only one compiler header read during overlapping refreshes');
+  assert.ok(peak>1 && peak<=8,'avoid both serial discovery and an unbounded burst');
+
+  await fs.writeFile(gcc,'invalid');
+  const installed=await put(root,'mod31/bin/riscv-cross-gcc'+exe,host_image);
+  assert.deepEqual((await scan('riscv')).map(row=>row.path),[installed],
+    'recheck a changed image and a previously missing bin directory immediately');
+  assert.equal(images,3);
+});

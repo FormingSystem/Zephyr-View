@@ -6,9 +6,16 @@ const singleBoards = new ProbeCache(16, 5000);
 const registeredSdks = new ProbeCache(4, 5000);
 const westModuleDiscovery = new ProbeCache(16, 5000);
 const compilerDirectories = new ProbeCache(128, 5000);
+const compilerProbes = new ProbeCache(128, 0);
 
-function clearToolchainDiscovery() {
-  for (const cache of [singleBoards, registeredSdks, compilerDirectories, westModuleDiscovery]) cache.clear();
+// Share only unfinished I/O. A subsequent refresh must see a newly created
+// bin directory or a replaced compiler even if the cached names are unchanged.
+function probeCompilerPath(kind, file, load) {
+  return compilerProbes.read(kind + ':' + file, load, () => false);
 }
 
-module.exports = {singleBoards, registeredSdks, compilerDirectories, westModuleDiscovery, clearToolchainDiscovery};
+function clearToolchainDiscovery() {
+  for (const cache of [singleBoards, registeredSdks, compilerDirectories, compilerProbes, westModuleDiscovery]) cache.clear();
+}
+
+module.exports = {singleBoards, registeredSdks, compilerDirectories, probeCompilerPath, westModuleDiscovery, clearToolchainDiscovery};

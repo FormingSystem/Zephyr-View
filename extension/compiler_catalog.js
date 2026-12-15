@@ -6,7 +6,7 @@ const {hostBinDirectories} = require('./hostExecutables');
 const {readBoards} = require('./boardCatalog');
 const {platformTarget, readPlatformArchitectures} = require('./platformArchitecture');
 const {hasCurrentBuild} = require('./target');
-const {compilerDirectories} = require('./toolchainDiscoveryCache');
+const {compilerDirectories,probeCompilerPath} = require('./toolchainDiscoveryCache');
 
 async function text(file) {
   try {return await fs.readFile(file, 'utf8');}
@@ -151,7 +151,11 @@ function cross_prefix(file) {
 }
 
 // Keep just relevant names. Recheck directory changes and the executable itself before offering it.
-async function candidateNames(dir, workspaceRoot = false) {
+function candidateNames(dir, workspaceRoot = false) {
+  return probeCompilerPath(workspaceRoot?'root':'bin',dir,()=>readCandidateNames(dir,workspaceRoot));
+}
+
+async function readCandidateNames(dir, workspaceRoot) {
   let info;
   try { info = await fs.stat(dir,{bigint:true}); }
   catch (error) {
@@ -168,27 +172,38 @@ async function candidateNames(dir, workspaceRoot = false) {
 }
 
 async function cross_catalog(s, env, prefix, sdk, triplet, facts) {
-  const dirs = new Set(hostBinDirectories(env));
-  if (prefix && path.isAbsolute(prefix)) dirs.add(path.dirname(prefix));
-  const roots = new Set([s.folder.uri.fsPath,s.manifest?.root?.fsPath].filter(Boolean));
+  // Match the paths produced by join(dir, name), ignoring trailing separators
+  // and dot segments without folding case or resolving symlinks on disk.
+  const directory = dir=>path.join(dir,'.');
+  const dirs = new Set(hostBinDirectories(env).map(directory));
+  if (prefix && path.isAbsolute(prefix)) dirs.add(directory(path.dirname(prefix)));
+  const roots = new Set([s.folder.uri.fsPath,s.manifest?.root?.fsPath].filter(Boolean).map(directory));
   for (const root of roots) {
     dirs.add(path.join(root,'bin'));
     for (const name of await candidateNames(root,true)) dirs.add(path.join(root,name,'bin'));
   }
-  const rows = await Promise.all([...dirs].map(async dir=>{
+  async function scan(dir) {
     const in_sdk=sdk && under(sdk,dir);
     if (in_sdk && (!prefix || path.relative(path.dirname(prefix),dir))) return [];
     const items = [];
     for (const name of await candidateNames(dir)) {
       const file = path.join(dir,name), value = cross_prefix(file);
-      if ((in_sdk && path.relative(value,prefix)) || !await executable(file)) continue;
+      if (in_sdk && path.relative(value,prefix)) continue;
+      if (!await probeCompilerPath('image',file,()=>executable(file))) continue;
       const machine = name.split('-')[0];
       const matches = machine === (triplet?.split('-')[0] || facts.arch);
       items.push({id:'cross:'+path.normalize(file),family:'gnu',source:prefix && path.normalize(value)===path.normalize(prefix)?'prefix':'path',
         compatibility:matches?'architecture':'unverified',label:name,path:file,prefix:value,variant:'cross-compile'});
     }
     return items;
-  }));
+  }
+  // A large workspace can contribute hundreds of mostly absent bin paths.
+  // Keep a limited number of reads in flight and preserve the search order.
+  const pending = [...dirs].entries(), rows = [];
+  async function worker() {
+    for (const [index,dir] of pending) rows[index] = await scan(dir);
+  }
+  await Promise.all(Array.from({length:Math.min(8,dirs.size)},worker));
   return [...new Map(rows.flat().map(row=>[path.normalize(row.path),row])).values()]
     .sort((a,b)=>a.label.localeCompare(b.label)||a.path.localeCompare(b.path));
 }
