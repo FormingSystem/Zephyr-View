@@ -4,6 +4,15 @@
 }
 .studio-value-tools .studio-inspector-input {min-width:0;flex:1 1 21rem;}
 .studio-value-tools [role=status] {color:var(--vscode-descriptionForeground);font-variant-numeric:tabular-nums;}
+.studio-variable-path {
+  flex:1 1 100%;min-width:0;display:flex;align-items:center;gap:.25em;
+  color:var(--vscode-descriptionForeground);overflow-x:auto;scrollbar-width:thin;
+}
+.studio-variable-path :is(button,strong) {
+  min-width:3.5em;max-width:16em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.studio-variable-path strong {color:var(--vscode-editor-foreground);padding:.25em .45em;}
+#commands .studio-variable-path :focus-visible {outline-offset:-2px;}
 .studio-variable-actions {display:flex;align-items:baseline;flex-wrap:wrap;margin-inline-start:auto;}
 #commands :is(.studio-watch-variable:enabled,.studio-value-tools button) {color:var(--vscode-textLink-foreground,LinkText);}
 .studio-inspector :is(.studio-inspector-scopes,.studio-watch-row) {flex-wrap:wrap;}

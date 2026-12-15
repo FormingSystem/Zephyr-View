@@ -178,9 +178,9 @@ class ProgramDebugControls {
     const thread = location.data.thread;
     if (!thread || !record.isStopped(thread.id)) return;
     if (op==='inspect') return this.inspect_frame(record,location,id ?? location.data.frame?.id);
-    if (op==='watchVariable' && this.inspecting && threadId===thread.id)
+    if (this.inspecting && threadId===thread.id && ['scope','expand','parent','watchVariable'].includes(op))
       return this.inspector.act(op,id,record.capabilities);
-    if (this.inspecting && ['scope','expand','parent','watchAdd','watchRemove','setValue','memory','assembly'].includes(op))
+    if (this.inspecting && ['watchAdd','watchRemove','setValue','memory','assembly'].includes(op))
       return this.inspector.act(op,id,record.capabilities);
     if (op==='moreFrames' && threadId===thread.id && location.data.hasMore)
       return this.read_stack(record,location).catch(error=>this.failed(location,error));

@@ -45,7 +45,11 @@ function fixture() {
     launch:target => calls.push(['launch',target]),showFrame:(f,scope)=>opened.push([f,scope]),report:e=>errors.push(e)});
   const state=() => states.at(-1);
   const command=(op,token=state()?.token,id)=>controls.handle({op,token,id});
-  return {folder,controls,connect,calls,state,command,opened,states,errors,runtime,pauseFailures};
+  const browse=(op,index)=>{
+    const {inspection:{frameId,viewId},token,thread}=state();
+    return controls.handle({op,token,threadId:thread.id,id:{frameId,viewId,index}});
+  };
+  return {folder,controls,connect,calls,state,command,browse,opened,states,errors,runtime,pauseFailures};
 }
 
 test('studio controls use the selected workspace session and stopped thread, including return to source',async()=>{
@@ -178,8 +182,8 @@ test('the studio inspector addresses the requested frame and scope, updates watc
   a.event('stopped',{threadId:4});await turn();
   const act=(op,id)=>h.controls.handle({op,id,token:h.state().token});
   await act('inspect',12);assert.equal(h.state().inspection.variables[0].name,'counter');
-  await act('scope',60);assert.equal(h.state().inspection.variables[0].name,'r0');
-  await act('scope',50);await act('watchAdd','counter');await act('setValue',{name:'counter',value:'7'});
+  await h.browse('scope',1);assert.equal(h.state().inspection.variables[0].name,'r0');
+  await h.browse('scope',0);await act('watchAdd','counter');await act('setValue',{name:'counter',value:'7'});
   assert.equal(h.state().inspection.watches[0].value,'7');
   assert.equal(h.state().inspection.variables[0].value,'7');
   await act('assembly','');assert.deepEqual(h.state().inspection.listing,['0x2000  mov r0, r1']);
@@ -437,19 +441,19 @@ test('a scope and its children share only the current frame reads, with invalida
     ? {name:'job',value:'{...}',variablesReference:77} : {name:'count',value}]});
   h.tracker.onDidSendMessage({type:'response',command:'initialize',success:true,body:{supportsSetVariable:true}});
   h.event('stopped',{threadId:4});await turn();await h.act('inspect');
-  await h.act('expand',77);await h.act('parent');await h.act('expand',77);
+  await h.browse('expand',0);await h.browse('parent',0);await h.browse('expand',0);
   assert.equal(h.calls('variables').length,2);
   h.results.setVariable=()=>{value='2';return {value};};
-  await h.act('setValue',{name:'count',value:'2'});await h.act('parent');await h.act('expand',77);
+  await h.act('setValue',{name:'count',value:'2'});await h.browse('parent',0);await h.browse('expand',0);
   assert.equal(h.state().inspection.variables[0].value,'2');
   assert.equal(h.calls('variables').length,4);
   value='3';
   h.tracker.onDidSendMessage({type:'response',command:'setExpression',success:true});
-  await h.act('parent');await h.act('expand',77);
+  await h.browse('parent',0);await h.browse('expand',0);
   assert.equal(h.state().inspection.variables[0].value,'3');
   assert.equal(h.calls('variables').length,6);
   h.event('continued',{threadId:4});h.event('stopped',{threadId:4});await turn();
-  await h.act('expand',77);
+  await h.browse('expand',0);
   assert.equal(h.calls('variables').length,8);
 });
 
@@ -555,5 +559,108 @@ test('filter variables and watches locally, combine with changes and keep the qu
         expect(!search.value && actions.length===2,'new thread');
         query('xyz');bar.update({...steps.at(-1),thread:{id:6},sessionId:'other'});
         expect(!search.value && actions.length===2,'new session');
+      }});
+  });
+
+async function packetTree(t,size=40) {
+  const h=inspecting(t);
+  const child=(name,ref)=>({name,value:'{…}',variablesReference:ref});
+  h.results.variables=({variablesReference:ref})=>{
+    const rows={
+      14:[{name:'status',value:'0'},child('packet',30)],
+      30:[{name:'count',value:String(size)},child('samples',40)],
+      50:[{name:'temperature',value:'24',type:'int'}, {name:'humidity',value:'62',type:'int'}]
+    };
+    return {variables:ref===40 ? Array.from({length:size},(_,n)=>child('['+n+']',n===24 ? 50 : 100+n)) : rows[ref]};
+  };
+  h.event('stopped',{threadId:4});await turn();
+  const initial=h.state();
+  await h.act('inspect');const root=h.state();
+  await h.browse('expand',1);const packet=h.state();
+  await h.browse('expand',1);const samples=h.state();
+  await h.browse('expand',24);const item=h.state();
+  return {...h,initial,root,packet,samples,item};
+}
+
+test('a deep inspection jumps straight to an ancestor and reuses a large array without transient reads',async t=>{
+  const h=await packetTree(t,900);
+  assert.deepEqual(h.state().inspection.path.map(p=>p.name),['Locals','packet','samples','[24]']);
+  const stale={op:'parent',token:h.state().token,threadId:4,id:{frameId:4,viewId:h.item.inspection.viewId,index:0}};
+  const count=h.states.length;
+  for (const id of [{...stale.id,index:-1},{...stale.id,index:3},{...stale.id,frameId:7}])
+    await h.controls.handle({...stale,id});
+  await h.controls.handle({...stale,threadId:7});
+  assert.equal(h.states.length,count);
+  await h.browse('parent',1);
+  assert.equal(h.state().inspection.path.at(-1).name,'packet');
+  await h.controls.handle(stale);
+  await h.browse('expand',1);await h.browse('expand',24);
+  assert.equal(h.states.length,count+3);
+  assert.ok(h.states.slice(count).every(s=>!s.inspection.busy));
+  assert.equal(h.state().inspection.variables[0].name,'temperature');
+  assert.equal(h.calls('variables').length,4);
+  await h.act('inspect',7);await h.controls.handle(stale);
+  assert.equal(h.state().inspection.frameId,7);
+  h.event('continued',{threadId:4});h.event('stopped',{threadId:4});await turn();
+  const fresh=h.state();
+  await h.controls.handle(stale);
+  assert.equal(h.state(),fresh);
+});
+
+test('late array replies are discarded when inspection moves to another frame',async t=>{
+  const h=inspecting(t);
+  let resolve;
+  h.results.variables=({variablesReference:ref})=>ref===77 ? new Promise(done=>{resolve=done;}) :
+    {variables:[{name:'data',value:'{…}',variablesReference:77}]};
+  h.event('stopped',{threadId:4});await turn();await h.act('inspect');
+  const pending=h.browse('expand',0);
+  await h.act('inspect',7);
+  const current=h.state();
+  resolve({variables:[{name:'stale'}]});await pending;
+  assert.equal(h.state(),current);
+  assert.equal(current.inspection.frameId,7);
+  assert.equal(current.inspection.path.length,1);
+});
+
+test('inspector breadcrumbs restore each level’s filter, scroll and keyboard focus without filtering children',
+  browser_required,async t=>{
+    const h=await packetTree(t);
+    const {initial,root,packet,samples,item}=h;
+    await h.browse('parent',2);const returned=h.state();
+    await h.browse('expand',24);const revisited=h.state();
+    await h.browse('parent',0);const home=h.state();
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial,root,packet,samples,item,returned,revisited,home},
+      exercise:({initial,root,packet,samples,item,returned,revisited,home})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        const {panel,search,trail}=bar.inspector;
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText);};
+        const query=text=>{search.value=text;search.dispatchEvent(new Event('input'));};
+        const expand=index=>panel.querySelectorAll('dt')[index].querySelector('button');
+        const withChanges=state=>({...state,inspection:{...state.inspection,previousLine:4,
+          variables:state.inspection.variables.map(row=>row.name==='packet'?{...row,previous:'0'}:row)}});
+        bar.update(withChanges(root));query('packet');bar.inspector.filter.click();expand(1).click();
+        expect(actions.at(-1).id.viewId===root.inspection.viewId && actions.at(-1).id.index===1,'bound to row');
+        bar.update(packet);
+        expect(!search.value && !bar.inspector.onlyChanges && panel.innerText.includes('samples'),'clear parent filters');
+        expand(1).click();bar.update(samples);query('[');
+        expand(24).scrollIntoView({block:'center'});const top=panel.scrollTop;
+        expect(top>0,'scroll fixture');
+        expand(24).click();bar.update(item);
+        expect(!search.value && panel.scrollTop===0 && panel.innerText.includes('humidity'),'clear in child');
+        expect(trail.querySelector('[aria-current=location]').textContent==='[24]','current');
+        query('temp');trail.querySelectorAll('button')[2].click();bar.update(returned);
+        expect(search.value==='[' && Math.abs(panel.scrollTop-top)<2 && document.activeElement===expand(24),'restore array');
+        expand(24).click();bar.update(revisited);
+        expect(search.value==='temp' && !panel.innerText.includes('humidity'),'restore member');
+        expect(panel.scrollWidth<=panel.clientWidth,'narrow layout');
+        trail.querySelector('button').click();
+        expect(actions.at(-1).op==='parent' && actions.at(-1).id.index===0,'direct ancestor');
+        bar.update(withChanges(home));
+        expect(search.value==='packet' && bar.inspector.onlyChanges && trail.hidden && document.activeElement===expand(1),'root');
+        bar.update(packet);query('child only');bar.update({...root,token:'next'});
+        expect(!search.value.includes('child'),'drop nested query on a new stop');
       }});
   });

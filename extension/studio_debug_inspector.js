@@ -44,6 +44,7 @@ function watchCandidates(variables) {
 class StudioDebugInspector {
   constructor() {
     this.watches=new Set();
+    this.nextViewId=0;
   }
 
   release(keepSample=false) {
@@ -64,8 +65,12 @@ class StudioDebugInspector {
     this.current=()=>this.model===model && current();
     this.version=()=>record.valueVersion;
     this.cache=new Map();
-    let candidateRows;
+    let candidateRows,shownPath;
     this.publish=()=>{
+      if (shownPath!==model.path || candidateRows!==model.variables) {
+        shownPath=model.path;
+        model.viewId=++this.nextViewId;
+      }
       if (candidateRows!==model.variables) {
         candidateRows=model.variables;
         model.watchCandidates=watchCandidates(model.variables);
@@ -100,17 +105,48 @@ class StudioDebugInspector {
   }
 
   async variables(path) {
-    // Scope/parent navigation is common on large structures. Bound the cache to
-    // this open frame and drop every entry on a debugger write.
     const ref=path.at(-1).ref, cache=this.cache, version=this.version();
     if (cache.version!==version) {cache.clear();cache.version=version;}
-    if (cache.has(ref)) return cache.get(ref);
     const {variables=[]}=await this.session.customRequest('variables',{variablesReference:ref});
-    if (variables.length<=512) {
-      if (cache.size>=8) cache.delete(cache.keys().next().value);
+    // Share the previous 8 × 512 row budget across branches, including larger
+    // arrays. A write or a new inspection invalidates the whole cache.
+    if (variables.length<=4096) {
+      let rows=variables.length;
+      for (const items of cache.values()) rows+=items.length;
+      while (cache.size>=8 || rows>4096) {
+        const oldest=cache.keys().next().value;
+        rows-=cache.get(oldest).length;
+        cache.delete(oldest);
+      }
       cache.set(ref,variables);
     }
     return variables;
+  }
+
+  navigate(op,id) {
+    const {model,cache}=this;
+    if (!id || id.frameId!==model.frameId || id.viewId!==model.viewId ||
+        !Number.isSafeInteger(id.index) || id.index<0) return;
+    let path;
+    if (op==='parent') {
+      if (id.index>=model.path.length-1) return;
+      path=model.path.slice(0,id.index+1);
+    } else {
+      const scope=op==='scope';
+      const row=(scope ? model.scopes : model.variables)[id.index];
+      if (!(row?.variablesReference>0) || (!scope && this.candidateVersion!==this.version())) return;
+      const item={name:row.name,ref:row.variablesReference};
+      path=scope ? [item] : [...model.path,{...item,index:id.index}];
+    }
+    const ref=path.at(-1).ref;
+    if (cache.version!==this.version() || !cache.has(ref))
+      return this.read(async()=>({path,variables:await this.variables(path)}));
+    // A cache hit needs neither a busy state nor another copy of the old rows.
+    const variables=cache.get(ref);
+    cache.delete(ref);cache.set(ref,variables);
+    delete model.error;
+    Object.assign(model,{path,variables});
+    this.publish(model);
   }
 
   async watch(expression,frameId) {
@@ -167,15 +203,7 @@ class StudioDebugInspector {
       this.publish(model);
       return;
     }
-    if (op==='scope' || op==='expand' || op==='parent') {
-      const rows=op==='scope' ? model.scopes : model.variables;
-      const row=rows.find(r=>r.variablesReference===id && id>0);
-      let path=op==='scope' ? [] : model.path.slice();
-      if (op==='parent' && path.length>1) path.pop();
-      else if (row) path.push({ref:id,name:row.name});
-      else return;
-      return this.read(async()=>({path,variables:await this.variables(path)}));
-    }
+    if (op==='scope' || op==='expand' || op==='parent') return this.navigate(op,id);
     if (op==='watchAdd' || op==='watchRemove') {
       if (typeof id!=='string' || !id.trim()) return;
       const expression=id.trim();

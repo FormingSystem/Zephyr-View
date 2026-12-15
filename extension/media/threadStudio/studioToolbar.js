@@ -59,7 +59,10 @@ globalThis.ZephyrStudioToolbar = (() => {
         }
       });
       const searchBar=el('div','studio-inspector-input',this.search,this.matches,this.clear);
-      this.tools=el('div','studio-value-tools',searchBar,this.changes);
+      this.locations=new Map();
+      this.trail=el('nav','studio-variable-path');
+      this.trail.setAttribute('aria-label',t('变量路径','Variable path'));
+      this.tools=el('div','studio-value-tools',searchBar,this.changes,this.trail);
       this.watch=el('input');this.watch.placeholder=t('监视表达式','Watch expression');this.watch.setAttribute('aria-label',this.watch.placeholder);
       this.watchForm=el('form','studio-inspector-input',this.watch,el('button','',t('添加监视','Add watch')));
       this.watchForm.addEventListener('submit',e=>{
@@ -84,6 +87,56 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     clearFilters() {
       this.search.value='';this.filterChanges(false);this.search.focus();
+    }
+    visit(model,op,index) {
+      const key=this.locationKey;
+      if (model.busy) return;
+      if (key) {
+        this.locations.delete(key);
+        this.locations.set(key,{query:this.search.value,changes:this.onlyChanges,top:this.panel.scrollTop,
+          expanded:op==='expand' ? index : undefined});
+        if (this.locations.size>32) this.locations.delete(this.locations.keys().next().value);
+      }
+      this.send(op,{frameId:model.frameId,viewId:model.viewId,index},this.thread);
+    }
+    showPath(model) {
+      this.trail.replaceChildren();
+      this.trail.hidden=model.path.length<2;
+      if (!this.trail.hidden) {
+        for (const [index,item] of model.path.entries()) {
+          const current=index===model.path.length-1;
+          const part=current ? el('strong','',item.name) : button(item.name,()=>this.visit(model,'parent',index));
+          part.title=item.name;
+          if (current) {part.setAttribute('aria-current','location');part.tabIndex=-1;}
+          else {
+            part.setAttribute('aria-label',this.t('返回 ','Back to ')+item.name);
+            part.disabled=model.busy;
+          }
+          if (index) this.trail.append(el('span','','›'));
+          this.trail.append(part);
+        }
+      }
+      if (!model.path.length) return;
+      const key=JSON.stringify(model.path);
+      if (key===this.locationKey) return;
+      const initial=!this.locationKey;
+      this.locationKey=key;
+      this.scopeKey=JSON.stringify([model.path[0]]);
+      if (initial) return;
+      const saved=this.locations.get(key);
+      this.search.value=saved?.query || '';
+      this.onlyChanges=Boolean(saved?.changes);
+      return saved || {top:0};
+    }
+    resetPath() {
+      // A step opens the scope again. Do not leak an array's query into it.
+      if (this.locationKey!==this.scopeKey) {
+        const root=this.locations.get(this.scopeKey);
+        this.search.value=root?.query || '';
+        this.onlyChanges=Boolean(root?.changes);
+      }
+      this.locations.clear();
+      this.locationKey=this.scopeKey=undefined;
     }
     indexRow(row,...nodes) {
       const text=[row.name,row.evaluateName,row.type,row.expression,row.value,row.previous,row.error].filter(Boolean).join('\n');
@@ -117,10 +170,12 @@ globalThis.ZephyrStudioToolbar = (() => {
     update(state,trusted) {
       const {t,send}=this, model=state.inspection, caps=state.capabilities || {};
       const thread=state.thread?.id;
-      if (!trusted || !state.active || state.sessionId!==this.session || (state.paused && this.panel.hidden) ||
-          (thread!==undefined && thread!==this.thread)) {
-        this.search.value='';this.onlyChanges=false;
-      }
+      const changedFrame=state.token===this.token && this.frameId!==undefined && model && model.frameId!==this.frameId;
+      const reset=!trusted || !state.active || state.sessionId!==this.session || (state.paused && this.panel.hidden) ||
+        changedFrame || (thread!==undefined && thread!==this.thread);
+      if (reset || !model || state.token!==this.token) this.resetPath();
+      if (reset) {this.search.value='';this.onlyChanges=false;}
+      this.token=state.token;this.frameId=model?.frameId;
       this.session=state.sessionId;
       if (thread!==undefined) this.thread=thread;
       this.rows=[];
@@ -134,25 +189,27 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.message.textContent=model?.error || (model?.busy ? t('正在读取…','Reading…') :
         model?.unreadableBytes ? t('无法读取的字节数','Unreadable bytes')+' · '+model.unreadableBytes : '');
       if (!model) {
+        this.trail.replaceChildren();
         if (!this.panel.hidden && state.frame && this.waiting!==state.token) {
           this.waiting=state.token;send('inspect');
         }
         return;
       }
       const frames=(state.frames || []).map((frame,index)=>[frame.id,'#'+index+' '+frame.name]);
+      const restore=this.showPath(model);
       this.frameSlot.append(select(t('检查栈帧','Inspect frame'),frames,model.frameId,id=>send('inspect',Number(id))));
       const scopes=el('div','studio-inspector-scopes');
-      for (const item of model.scopes) {
-        const control=button(item.name,()=>send('scope',item.variablesReference));
+      scopes.hidden=model.path.length>1 && model.scopes.length===1;
+      for (const [index,item] of model.scopes.entries()) {
+        const control=button(item.name,()=>this.visit(model,'scope',index));
         control.setAttribute('aria-pressed',String(model.path[0]?.ref===item.variablesReference));scopes.append(control);
       }
       this.values.append(scopes);
-      if (model.path.length>1) this.values.append(button('← '+model.path.map(p=>p.name).join(' / '),()=>send('parent')));
       const table=el('dl','studio-debug-values');
       let changed=0;
       const watched=new Set(model.watches.map(row=>row.expression));
       for (const [index,row] of model.variables.entries()) {
-        const name=row.variablesReference>0 ? button('▸ '+row.name,()=>send('expand',row.variablesReference)) : row.name;
+        const name=row.variablesReference>0 ? button('▸ '+row.name,()=>this.visit(model,'expand',index)) : row.name;
         const style=row.previous===undefined ? '' : 'studio-value-change';
         if (style) changed++;
         const cell=el('dd',style,this.display(row));
@@ -195,6 +252,13 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.summary.textContent=comparable ? t('上一步 L','Previous step L')+model.previousLine+' · '+changed+t(' 项变化',' changed') : '';
       this.tools.hidden=!trusted || (!this.rows.length && model.busy);
       this.filterChanges(Boolean(this.onlyChanges));
+      if (restore) {
+        this.panel.scrollTop=restore.top;
+        this.trail.scrollLeft=this.trail.scrollWidth;
+        const expanded=this.rows[restore.expanded]?.nodes[0].querySelector('button');
+        const focus=expanded || this.trail.querySelector('[aria-current]') || scopes.querySelector('[aria-pressed=true]');
+        focus?.focus({preventScroll:true});
+      }
     }
   }
 
