@@ -63,6 +63,34 @@ test('cached pages share one ranking and adding a new document invalidates it', 
   assert.ok(index.cache.size<=24);
 });
 
+test('a saved chapter reuses untouched rows, including when sections move and IDs shift',async t=>{
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'zv-manual-save-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
+  const index=new ManualIndex();
+  index.add('guide','guide.md','# Notes');
+  index.add('doc','first.rst','Lock\n====\nold_term');
+  index.add('api','kernel.h','/** Initial comment */\nint k_mutex_lock(void);');
+  const before=index.rows.at(-1);
+  assert.equal(index.search({query:'old_term'}).counts.doc,1);
+  await fs.writeFile(path.join(root,'first.rst'),'New\n===\nnew_term\n\nExtra\n=====\nanother');
+  assert.equal(await index.updateFile(root,'first.rst'),true);
+  assert.equal(index.search({query:'old_term'}).counts.doc,0);
+  assert.equal(index.search({query:'new_term'}).counts.doc,1);
+  assert.equal(index.rows.at(-1),before);
+  assert.equal(index.search({query:'k_mutex_lock'}).items[0].id,3);
+  assert.deepEqual(index.search().counts,{all:4,doc:2,api:1,guide:1});
+  await fs.writeFile(path.join(root,'kernel.h'),'/** Updated */\nint k_mutex_unlock(void);');
+  assert.equal(await index.updateFile(root,'kernel.h'),true);
+  assert.equal(index.search({query:'k_mutex_lock'}).counts.api,0);
+  assert.equal(index.search({query:'k_mutex_unlock'}).items[0].id,3);
+  await fs.writeFile(path.join(root,'first.rst'),'');
+  assert.equal(await index.updateFile(root,'first.rst'),true);
+  assert.equal(index.search({query:'k_mutex_unlock'}).items[0].id,1);
+  assert.equal(index.files,3);
+  assert.equal(await index.updateFile(root,'new.rst'),false);
+  assert.equal(await index.updateFile(root,'guide.md'),false);
+});
+
 test('context search only uses the active C/C++ selection or clicked identifier',()=>{
   const editor = {document:{uri:'file:///main.cpp',languageId:'cpp',getText:()=> '  k_sem_take ',
     getWordRangeAtPosition:()=>({})},selection:{isEmpty:true}};
@@ -133,6 +161,9 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   listeners.save({uri:{scheme:'file',fsPath:opened[0].file}});
   const saved=await results();
   assert.equal(saved.counts.api,0);
+  assert.equal(saved.session,initial.session,'a header save keeps the existing worker and checkout');
+  assert.ok(saved.sequence>initial.sequence);
+  assert.equal(saved.files,initial.files);
   await listeners.receive(open);
   assert.equal(opened.length,1);
   const other = path.join(root,'other');

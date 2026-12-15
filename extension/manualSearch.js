@@ -72,6 +72,7 @@ function createManual(api,context,target) {
     });
     active.on('message', data => {
       if (worker !== active) return;
+      if (data.rebuild) return refresh(true).catch(fail);
       if (data.error) return fail(new Error(data.error));
       if (data.sequence !== request.sequence) return;
       items = new Map(data.items.map(item=>[item.id,item]));
@@ -137,10 +138,14 @@ function createManual(api,context,target) {
       target.onDidChangeTreeData(update),
       api.workspace.onDidChangeWorkspaceFolders(update),
       api.workspace.onDidSaveTextDocument(document=>{
-        if (root && document.uri.scheme === 'file' &&
-            /^(doc|include\/zephyr)\/.*\.(rst|md|h)$/.test(path.relative(root,document.uri.fsPath).split(path.sep).join('/'))) {
-          void refresh(true).catch(fail);
-        }
+        if (!root || !api.workspace.isTrusted || document.uri.scheme !== 'file') return;
+        const file = path.relative(root,document.uri.fsPath).split(path.sep).join('/');
+        if (!/^(doc\/.*\.(rst|md)|include\/zephyr\/.*\.h)$/.test(file) ||
+            file.split('/').slice(0,-1).some(dir=>/^[._]|^(build|releases|images)$/.test(dir))) return;
+        request = {...request,sequence:request.sequence+1};
+        items.clear();
+        post({type:'updating',session});
+        worker.postMessage({...request,changed:file});
       })
     ];
     if (api.workspace.onDidGrantWorkspaceTrust) listeners.push(api.workspace.onDidGrantWorkspaceTrust(update));

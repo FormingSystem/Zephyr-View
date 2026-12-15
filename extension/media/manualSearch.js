@@ -172,6 +172,11 @@
       results.replaceChildren();pages.replaceChildren();
       location.textContent=data.root || t('未关联本地 Zephyr 源码树，当前只查插件手册。','No local Zephyr checkout. Searching the bundled guide only.');
       status.textContent=t('正在读取手册…','Reading manuals…');
+    } else if (data.type==='updating' && data.session===session) {
+      current=undefined;
+      openFirst=false;
+      progress.hidden=false;
+      status.textContent=t('正在更新文档…','Updating document…');
     } else if (data.type==='results') display(data);
     else if (data.type==='error') {
       openFirst=false;

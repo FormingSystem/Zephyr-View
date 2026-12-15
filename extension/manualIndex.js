@@ -72,20 +72,29 @@ function excerpt(body, found) {
     .replace(/\s+/g,' ').trim().slice(0,200);
 }
 
+const fileLimit = 1024*1024;
+const byteLimit = 48*1024*1024;
+const rowLimit = 50000;
+
 class ManualIndex {
   constructor() {
     this.rows = [];
     this.cache = new Map();
     this.contents = {all:[], api:[], doc:[], guide:[]};
+    this.sources = new Map();
+    this.bytes = 0;
     this.files = 0;
     this.partial = false;
   }
 
   add(kind, file, text) {
+    const start = this.rows.length;
+    const bytes = kind === 'guide' ? 0 : Buffer.byteLength(text);
     this.files++;
+    this.bytes += bytes;
     this.cache.clear();
     const emit = ({title, line, body}) => {
-      if (this.rows.length >= 50000) { this.partial = true; return; }
+      if (this.rows.length >= rowLimit) { this.partial = true; return; }
       const name = normalize(title);
       const chapter = kind === 'doc' && path.basename(file,path.extname(file)).replace(/[_-]/g,' ') === name;
       this.contents.all.push(this.rows.length);
@@ -94,6 +103,44 @@ class ManualIndex {
     };
     if (kind === 'api') parseHeader(text, emit);
     else parseGuide(file, text, emit);
+    this.sources.set(file,{kind,start,count:this.rows.length-start,bytes});
+  }
+
+  // Preserve the original file order and reuse the other parsed rows. A
+  // change in the number of sections shifts page IDs, so rebuild their lists
+  // in memory and retire every cached ranking before publishing the page.
+  async updateFile(root,file) {
+    const source = this.sources.get(file);
+    if (!source || source.kind === 'guide' || this.partial) return false;
+    const pathName = path.join(root,file);
+    const resolved = await fs.realpath(pathName);
+    if (path.relative(await fs.realpath(root),resolved) !== file.split('/').join(path.sep)) return false;
+    const info = await fs.stat(resolved);
+    if (!info.isFile() || info.size > fileLimit || this.bytes - source.bytes + info.size > byteLimit) return false;
+    const update = new ManualIndex();
+    update.add(source.kind,file,await fs.readFile(resolved,'utf8'));
+    if (update.partial || this.rows.length-source.count+update.rows.length > rowLimit) return false;
+    this.cache.clear();
+    this.bytes += update.bytes - source.bytes;
+    source.bytes = update.bytes;
+    if (source.count === update.rows.length) {
+      update.rows.forEach((row,i)=>{this.rows[source.start+i]=row;});
+      return true;
+    }
+    const tail = this.rows.slice(source.start + source.count);
+    this.rows = this.rows.slice(0,source.start).concat(update.rows,tail);
+    source.count = update.rows.length;
+    let start = 0;
+    for (const entry of this.sources.values()) {
+      entry.start = start;
+      start += entry.count;
+    }
+    for (const list of Object.values(this.contents)) list.length = 0;
+    for (let i=0;i<this.rows.length;i++) {
+      this.contents.all.push(i);
+      this.contents[this.rows[i].kind].push(i);
+    }
+    return true;
   }
 
   rank(query) {
@@ -168,7 +215,7 @@ async function collect(index, {root, extension, chinese}, progress) {
     const full = path.join(root,file);
     try {
       const info = await fs.stat(full);
-      if (info.size > 1024*1024 || bytes + info.size > 48*1024*1024) {index.partial = true;return;}
+      if (info.size > fileLimit || bytes + info.size > byteLimit) {index.partial = true;return;}
       bytes += info.size;
       return await fs.readFile(full,'utf8');
     } catch { index.partial = true; }
@@ -199,7 +246,7 @@ async function collect(index, {root, extension, chinese}, progress) {
       if (!entry.isFile() || !(file.startsWith('doc/') ? /\.(rst|md)$/.test(file) : file.endsWith('.h'))) continue;
       pending.push(file);
       if (pending.length === 12) await flush();
-      if (index.files >= 5000 || bytes >= 48*1024*1024 || index.rows.length >= 50000) {
+      if (index.files >= 5000 || bytes >= byteLimit || index.rows.length >= rowLimit) {
         index.partial = true;
         return;
       }
@@ -213,10 +260,34 @@ async function collect(index, {root, extension, chinese}, progress) {
 if (parentPort && workerData?.task === 'zephyr-view:manual') {
   const index = new ManualIndex();
   let request = workerData.request;
-  let loading = true;
-  const reply = () => parentPort.postMessage({...index.search(request),loading,sequence:request.sequence});
-  parentPort.on('message', next => {request = next;reply();});
-  collect(index,workerData,reply).then(()=>{loading=false;reply();},error=>parentPort.postMessage({error:error.message}));
+  let scanning = true, updating = false;
+  const dirty = new Set();
+  const reply = () => {
+    if (!updating && !dirty.size) parentPort.postMessage({...index.search(request),loading:scanning,sequence:request.sequence});
+  };
+  async function flushChanges() {
+    if (scanning || updating) return;
+    updating = true;
+    // Saves during the first scan or another update are coalesced. Never
+    // attach a newer request sequence to results from the old file.
+    while (dirty.size) {
+      const [file] = dirty;
+      dirty.delete(file);
+      const updated = await index.updateFile(workerData.root,file).catch(()=>false);
+      if (!updated) return parentPort.postMessage({rebuild:true});
+    }
+    updating = false;
+    reply();
+  }
+  const failed = error => parentPort.postMessage({error:error.message});
+  parentPort.on('message', ({changed,...next}) => {
+    request = next;
+    if (changed) {
+      dirty.add(changed);
+      flushChanges().catch(failed);
+    } else reply();
+  });
+  collect(index,workerData,reply).then(()=>{scanning=false;return flushChanges();}).catch(failed);
 }
 
 module.exports = {ManualIndex, collect};
