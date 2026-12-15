@@ -10,6 +10,8 @@ globalThis.ZephyrCallNavigation=(()=>{
       const {el}=ThreadStudioUI;
       this.view=view;
       this.plot=view.control;
+      this.frameCenter=innerWidth/2;
+      this.plot.camera.onResize=()=>this.reframe();
       this.t=view.t;
       this.path=[];
       this.states=new Map();
@@ -181,7 +183,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (this.drawer) this.render();
     }
 
-    // A single walk has no second route to frame. Use only the other
+    // For one walk or a selected call in the list, use only the other
     // explicit arm of this same if, never a later join or a nearby call.
     oppositeArm(node) {
       const {data,layout}=this.plot,arm=node.inlineArm;
@@ -216,7 +218,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         const walk=this.pins.walk;
         let peer;
         if (walk?.split?.via===site) peer=find(walk.split.peer);
-        else if (walk && !walk.pin) peer=this.oppositeArm(node);
+        else if (walk ? !walk.pin : this.drawer==='down') peer=this.oppositeArm(node);
         plot.select(node.key,!peer,false);
         if (peer) {
           const {positions}=plot.layout;
@@ -276,6 +278,39 @@ globalThis.ZephyrCallNavigation=(()=>{
       button.focus({preventScroll:true});
     }
 
+    // Keep the same horizontal reading point when docking or undocking.
+    // Use the editor width so resizing a split also keeps the point in view.
+    // Scrollbars and pane padding do not affect the saved position.
+    reframe() {
+      const {viewport,camera}=this.plot;
+      if (!viewport.clientWidth) return false;
+      const reserved=this.root.classList.contains('call-browsing') && !this.root.hidden
+        ? Math.max(0,viewport.offsetLeft-this.root.offsetLeft) : 0;
+      const center=(innerWidth-reserved)/2;
+      if (center===this.frameCenter) return false;
+      camera.x+=center-this.frameCenter;
+      this.frameCenter=center;
+      camera.apply();
+      return true;
+    }
+
+    layoutButton() {
+      const toggle=this.action('',()=>{
+        this.root.classList.toggle('call-above');
+        label();
+        this.reframe();
+        this.highlight();
+      },'call-layout');
+      const label=()=>{
+        const above=this.root.classList.contains('call-above');
+        toggle.title=above ? this.t('左右排列调用列表和流程图','Show calls beside flow')
+          : this.t('上下排列调用列表和流程图','Show calls above flow');
+        toggle.setAttribute('aria-label',toggle.title);
+      };
+      label();
+      return toggle;
+    }
+
     render() {
       const {el}=ThreadStudioUI;
       const current=this.path.at(-1);
@@ -309,6 +344,9 @@ globalThis.ZephyrCallNavigation=(()=>{
       bar.append(trail,
         picker(this.t('下一层','Next level'),'down',down.length+jobs.length),
         picker(this.t('已固定','Pinned'),'saved',this.pins.entries.size));
+      const browsing=this.drawer==='up' || this.drawer==='down';
+      if (browsing) bar.append(this.layoutButton());
+      this.root.classList.toggle('call-browsing',browsing);
       this.root.replaceChildren(bar);
       this.pins.preview=undefined;
       if (this.pins.walk && !this.drawer) this.root.append(this.pins.walk.bar());
@@ -328,6 +366,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         this.root.append(this.drawer==='saved'?this.pins.draw():this.sources.draw(callers?up:down,callers,callers?[]:jobs));
         this.highlight();
       }
+      this.reframe();
       trail.scrollLeft=trail.scrollWidth;
     }
 

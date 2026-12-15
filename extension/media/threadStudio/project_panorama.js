@@ -368,7 +368,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     captureReading() {
       return {
         calls:this.inlineCalls?.snapshot?.(),blocks:[...this.collapsedBlocks],relationships:this.relationshipsVisible,
-        x:this.camera.x,y:this.camera.y,scale:this.camera.scale
+        ...this.captureCamera()
       };
     }
     restoreReading(reading) {
@@ -378,8 +378,12 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.collapsedBlocks=new Set(reading.blocks);
       if (!this.inlineCalls?.restore?.(reading.calls)) this.arrange();
     }
+    captureCamera() {
+      const {x,y,scale}=this.camera;
+      return {x:x-(this.pathNav?.frameCenter || 0),y,scale};
+    }
     restoreCamera({x,y,scale}) {
-      Object.assign(this.camera,{x,y,scale,fitted:false});
+      Object.assign(this.camera,{x:x+(this.pathNav?.frameCenter || 0),y,scale,fitted:false});
       this.camera.apply();
     }
     bookmark() {

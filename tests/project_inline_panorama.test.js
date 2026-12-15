@@ -275,7 +275,10 @@ test('call path groups repeated calls and follows the exact occurrence, even on 
     const page=document.querySelector('.pan-path'),flow=page.querySelector('.pan-viewport'),path=page.querySelector('.pan-call-path');
     const down=()=>path.querySelector('.call-down');
     const sites=()=>[...path.querySelectorAll('.call-site[data-site]')].filter(n=>n.checkVisibility());
-    const transform=()=>flow.querySelector('.pan-scene').style.transform;
+    const transform=()=>{
+      const {a,e,f}=new DOMMatrix(getComputedStyle(flow.querySelector('.pan-scene')).transform);
+      return [a,e-flow.clientWidth/2,f].join();
+    };
     check(path.parentElement===flow.parentElement && path.getBoundingClientRect().bottom<=flow.getBoundingClientRect().top,
       'the path sits above the single flow canvas at both editor widths');
     check(down().getAttribute('aria-expanded')==='false' && !sites().length,'the path starts compact');
@@ -307,6 +310,15 @@ test('call path groups repeated calls and follows the exact occurrence, even on 
       check(edge && label.dataset.flowRoute===edge.dataset.flowRoute &&
         getComputedStyle(label).borderInlineStartColor===getComputedStyle(edge.querySelector('.diagram-ink')).stroke,
         'call site shares the actual '+arm+' route color');
+    }
+    if (innerWidth>=960) {
+      flow.parentElement.querySelector('.diagram-locate').click();
+      sites()[2].click();
+      const arms=[...flow.querySelectorAll('.flow-step')].filter(el=>/printf\("(yes|no)"/.test(el.textContent));
+      const [left,right]=arms.map(el=>el.getBoundingClientRect()).sort((a,b)=>a.x-b.x);
+      const bounds=flow.getBoundingClientRect();
+      check(left && right && Math.abs((left.left-bounds.left)-(bounds.right-right.right))<2,
+        'a selected conditional call keeps both direct arms balanced when space permits');
     }
     sites()[1].click();
     const selected=flow.querySelector('.flow-step[aria-pressed=true]');
@@ -841,7 +853,29 @@ test('switch between function groups and source order without moving the editor 
     q('.call-down').click();
     check(q('.call-order-function[aria-pressed=true]') && all('.call-group').length===3,'one group for each target');
     q('.call-site[data-site="'+calls[0].id+'"]').click();
+    const port=path.parentElement.querySelector('.pan-viewport');
+    const scene=port.querySelector('.pan-scene');
+    const layout=q('.call-layout');
+    const beside=()=>path.getBoundingClientRect().right<=port.getBoundingClientRect().left;
+    const camera=()=>{
+      const {a,e,f}=new DOMMatrix(getComputedStyle(scene).transform);
+      return [a,e-port.clientWidth/2,f].join();
+    };
+    check(beside()===(innerWidth>=960) && layout.checkVisibility()===beside(),'adaptive call list placement');
     const before=messages.length;
+    if (beside()) {
+      port.dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-110,cancelable:true}));
+      port.dispatchEvent(new WheelEvent('wheel',{deltaX:41,deltaY:29,cancelable:true}));
+      const point=camera();
+      layout.click();
+      check(!beside() && camera()===point && selected(0),'stack without losing pan, zoom or selection');
+      layout.click();
+      check(beside() && camera()===point,'restore the same point in side layout');
+      const expand=path.parentElement.querySelector('.diagram-pane-toggle');
+      expand.click();
+      check(beside() && path.clientHeight>innerHeight/2 && path.scrollWidth===path.clientWidth,'pane uses available height');
+      expand.click();
+    }
     q('.call-order-source').click();
     check(messages.length===before && selected(0) && all('.call-site').length===24,'switch in place with bounded rows');
     const order=()=>all('.call-site').map(button=>button.dataset.site).join();
@@ -1890,6 +1924,7 @@ test('entry map joins precise shared calls only and walks the suffix without inv
     const selected=scene.querySelector('.flow-step[aria-pressed=true]'),height=port.clientHeight;
     const view=scene.style.transform,before=messages.length;
     click('.call-up');click('.call-origins');
+    const docked=scene.style.transform;
     check(!one('.call-map-view') && all('.call-origin').length===3,'map is opt-in for multiple bound entries');
     click('.call-origin-map');
     // A short split with a tall drawer would previously evict the entire
@@ -1921,7 +1956,7 @@ test('entry map joins precise shared calls only and walks the suffix without inv
     click('.call-map-choice');
     check(all('.call-branch').length===2 && all('.call-branch')[1].textContent.includes('L7:18'),'same-line IRQ positions stay distinct');
     click('.call-previous');stale.click();
-    check(one('.call-map-view') && messages.length===before && view===scene.style.transform,'back preserves preview and ignores stale clicks');
+    check(one('.call-map-view') && messages.length===before && docked===scene.style.transform,'back preserves preview and ignores stale clicks');
     click('.call-origin-map');
     check(all('.call-origin').length===3 && one('.call-compare'),'list and comparisons still available');
     click('.call-origin-map');click('.call-map-entry[data-fn="'+work.id+'"]');

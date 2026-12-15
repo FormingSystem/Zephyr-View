@@ -27,7 +27,7 @@ globalThis.ZephyrWorkLinks=(()=>{
       const path=nav.path;
       const target=path.at(-1).fn;
       const site=nav.selectedSite;
-      const {x,y,scale}=plot.camera;
+      const camera=plot.captureCamera();
       view.bookmark();
       const back=view.navigation.returnPoint?.();
       const restore=()=>{
@@ -37,8 +37,7 @@ globalThis.ZephyrWorkLinks=(()=>{
         if (site) view.reveal(site);
         else if (step) view.reveal_step(step,true);
         else view.reveal(target);
-        Object.assign(plot.camera,{x,y,scale,fitted:false});
-        plot.camera.apply();
+        plot.restoreCamera(camera);
         nav.render();
       };
       if (source) nav.go(nav.index.path(source.owner.id),source.site);

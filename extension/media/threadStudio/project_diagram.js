@@ -236,7 +236,7 @@ globalThis.ZephyrProjectDiagram=(()=>{
       button('+',()=>zoom(cam.scale*1.2)),locate);
     controls.firstChild.setAttribute('aria-label',t('缩小','Zoom out'));controls.children[2].setAttribute('aria-label',t('放大','Zoom in'));
     port.title='';output.textContent='100%';
-    new ResizeObserver(()=>{if (cam.fitted) fit();else changed();}).observe(port);
+    new ResizeObserver(()=>{if (cam.fitted) fit();else if (!cam.onResize?.()) changed();}).observe(port);
     return Object.assign(cam,{controls,apply,center,centerPair,fit,reset,zoom});
   }
   function branch_label(branch,t) {

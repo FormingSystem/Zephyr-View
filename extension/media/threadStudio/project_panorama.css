@@ -365,6 +365,41 @@
   .call-bar {flex-wrap:wrap;}
   .call-trail {order:-1;flex-basis:100%;}
 }
+.pan-call-path .call-layout {display:none;}
+/* Share one row with the flow. Opening a list must not push the selected
+   statement below the fold. Checks and source details keep the full width. */
+@media (min-width:960px) and (min-height:440px) {
+  /* Avoid shifting the chart by half a scrollbar when stacking adds a page scroll. */
+  html:has(.pan-path:not([hidden]) .pan-call-path:not([hidden])):not(:has(.diagram-pane-expanded)) {scrollbar-gutter:stable;}
+  .pan-call-path .call-layout {display:inline-grid;place-items:center;padding:.35em .45em;}
+  .call-layout::before {
+    content:"";width:1.12em;height:.88em;border:1px solid currentColor;border-radius:2px;
+    background:linear-gradient(to bottom,currentColor,currentColor) center / 100% 1px no-repeat;
+  }
+  .call-above .call-layout::before {background-size:1px 100%;}
+  .project-panorama:has(>.pan-call-path.call-browsing:not(.call-above,[hidden])) {
+    display:grid;grid-template-columns:clamp(340px,33%,430px) minmax(0,1fr);
+    grid-template-rows:auto auto clamp(240px,48vh,680px) auto;column-gap:.6rem;
+  }
+  .project-panorama.diagram-pane-expanded:has(>.pan-call-path.call-browsing:not(.call-above,[hidden])) {
+    grid-template-rows:auto auto minmax(0,1fr) auto;
+  }
+  .project-panorama:has(>.call-browsing:not(.call-above,[hidden]))>.pan-tools {grid-area:1/1/2/-1;max-height:30vh;overflow:auto;}
+  .project-panorama:has(>.call-browsing:not(.call-above,[hidden]))>.pan-checks {grid-area:2/1/3/-1;max-height:23vh;}
+  .project-panorama:has(>.call-browsing:not(.call-above,[hidden]))>.pan-viewport {grid-area:3/2;height:auto;}
+  .project-panorama:has(>.call-browsing:not(.call-above,[hidden]))>.pan-inspector {grid-area:4/1/5/-1;max-height:min(16vh,8em);}
+  .project-panorama>.pan-call-path.call-browsing:not(.call-above,[hidden]) {
+    grid-area:3/1;display:flex;flex-direction:column;min-height:0;max-height:none;overflow:auto;
+    border:1px solid var(--diagram-border);border-radius:5px;margin:0;
+  }
+  .call-browsing:not(.call-above)>.call-bar {flex:none;position:relative;padding:.28em;row-gap:.25em;}
+  .call-browsing:not(.call-above) .call-trail {margin-right:2.5em;}
+  .call-browsing:not(.call-above) .call-layout {position:absolute;top:.35em;right:.3em;}
+  .call-browsing:not(.call-above)>.call-bar button:not(.call-level,.call-link) {padding-inline:.31em;}
+  .pan-call-path.call-browsing:not(.call-above)>.call-list {flex:1;min-height:4em;max-height:none;}
+  .call-browsing:not(.call-above) .call-summary {padding:.24em .4em;background:var(--diagram-paper);border-bottom:1px solid var(--diagram-border);}
+  .call-browsing:not(.call-above) .call-group {padding:.35em .45em;}
+}
 .pan-scene {position:absolute;top:0;left:0;}
 .pan-scene .pan-node {position:absolute;display:flex;align-items:center;gap:8px;text-align:start;overflow:hidden;cursor:pointer;padding:0 9px;}
 .pan-tag {flex:none;color:var(--diagram-muted);font:600 .87em var(--vscode-editor-font-family,monospace);}
