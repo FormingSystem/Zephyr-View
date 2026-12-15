@@ -54,7 +54,7 @@ class ProgramDebugControls {
   constructor({runtime,folder,launch,profiles,target,showFrame,report,send,isVisible=() => true}) {
     Object.assign(this,{runtime,folder,launch,profiles,target,showFrame,report,send,isVisible});
     this.subscription = runtime.onDidChange(() => this.refresh());
-    this.inspector=new StudioDebugInspector();
+    this.inspector=new StudioDebugInspector((updates,done)=>this.watchProgress(updates,done));
     this.launchSubscription=target?.launchChanged?.event(()=>this.refresh());
   }
 
@@ -165,6 +165,17 @@ class ProgramDebugControls {
       location.data.inspection=inspection;
       this.send({...this.state(),...location.data});
     },stepContext(record,location.data,frame),returning);
+  }
+
+  // The inspector already verified this read against the active stop. Keep
+  // the snapshot fresh for a reopened webview but send only changed watches.
+  watchProgress(updates,done) {
+    const {token,data}=this.location;
+    const {inspection,thread}=data;
+    for (const {index,row} of updates) inspection.watches[index]=row;
+    inspection.watchProgress=done;
+    this.send({type:'debugState',token,sessionId:this.inspector.session.id,threadId:thread.id,
+      watchBatch:{frameId:inspection.frameId,viewId:inspection.viewId,updates,done}});
   }
 
   async handle({op='start',token,id,threadId,sessionId,launchId}) {

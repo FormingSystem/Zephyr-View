@@ -920,7 +920,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       },'studio-follow-path');
       this.pathBar=el('div','studio-path-bar',this.trail,this.follow);
       this.followNotice=el('small');this.followNotice.setAttribute('role','status');
-      this.filters=el('div','studio-value-tools',searchBar,this.groups,this.changes,this.pathBar,this.followNotice,this.pinBar);
+      this.watchStatus=el('small','studio-watch-status');this.watchStatus.setAttribute('role','status');
+      this.filters=el('div','studio-value-tools',searchBar,this.groups,this.watchStatus,this.changes,this.pathBar,this.followNotice,this.pinBar);
       this.tools=el('div','studio-inspector-header',this.filters);
       this.watch=el('input');this.watch.placeholder=t('监视表达式','Watch expression');this.watch.setAttribute('aria-label',this.watch.placeholder);
       this.watchForm=el('form','studio-inspector-input',this.watch,el('button','',t('添加监视','Add watch')));
@@ -1020,7 +1021,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.history.observe(pin,row);
       const {item,reveal}=pin;
       const before=row?.previous;
-      const value=row?.error ?? row?.value ?? '…';
+      const value=this.rowValue(row);
       const delta=before===undefined ? value : before+' → '+value;
       reveal.disabled=!row || this.inputs.disabled;
       reveal.title=this.t('定位监视 ','Reveal watch ')+expression+' = '+delta;
@@ -1029,7 +1030,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (before!==undefined) reveal.append(el('code','studio-value-before',before),' → ');
       reveal.append(el('code','',value));
       item.classList.toggle('studio-value-change',before!==undefined);
-      item.classList.toggle('studio-watch-error',Boolean(row?.error));
+      item.classList.toggle('studio-watch-error',Boolean(row?.error || row?.invalidated));
     }
     revealWatch(expression,quick,prior) {
       this.endWatchVisit(false);
@@ -1145,9 +1146,11 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.locations.clear();
       this.locationKey=this.scopeKey=undefined;
     }
+    rowText(row) {
+      return [row.name,row.evaluateName,row.type,row.expression,row.value,row.previous,row.error].filter(Boolean).join('\n').toLowerCase();
+    }
     indexRow(row,...nodes) {
-      const text=[row.name,row.evaluateName,row.type,row.expression,row.value,row.previous,row.error].filter(Boolean).join('\n');
-      const item={nodes,changed:row.previous!==undefined,text:text.toLowerCase()};
+      const item={nodes,changed:row.previous!==undefined,text:this.rowText(row)};
       if (item.changed) this.jump.index(item,row);
       this.rows.push(item);
     }
@@ -1177,10 +1180,12 @@ globalThis.ZephyrStudioToolbar = (() => {
       }
       const {count,total,changes}=groups[this.group];
       const line=this.model.previousLine,frames=this.baseDepth!==undefined;
-      this.changes.hidden=frames ? this.group==='watches' : line===undefined || !(groups.all.changes || this.onlyChanges);
+      const pending=this.group!=='variables' && !this.watchStatus.hidden;
+      const available=this.group==='watches' && pending ? false : groups.all.changes;
+      this.changes.hidden=frames ? this.group==='watches' : line===undefined || !(available || this.onlyChanges);
       this.summary.textContent=this.changes.hidden ? '' : frames ?
         this.t('对照 #','vs #')+this.baseDepth+' · '+changes+this.t(' 项差异',changes===1?' difference':' differences') :
-        this.t('上一步 L','Previous step L')+line+' · '+changes+this.t(' 项变化',' changed');
+        this.t('上一步 L','Previous step L')+line+(pending ? '' : ' · '+changes+this.t(' 项变化',' changed'));
       this.values.hidden=this.group==='watches';
       this.watchForm.hidden=this.group==='variables';
       this.clear.hidden=!this.onlyChanges && !this.search.value && this.group==='all';
@@ -1210,8 +1215,11 @@ globalThis.ZephyrStudioToolbar = (() => {
         watches.changed.find(row=>row.key===current.key) : current;
       this.jump.select(selected,refocus);
     }
+    rowValue(row) {
+      return row?.invalidated ? this.t('值已失效','Value invalidated') : row?.error ?? row?.value ?? '…';
+    }
     display(row,prefix='') {
-      const value=row.error ?? row.value;
+      const value=this.rowValue(row);
       if (row.previous===undefined) return el('code','',prefix+value);
       if (this.baseDepth!==undefined && !prefix) {
         const pair=el('code','studio-value-pair studio-frame-pair',
@@ -1228,6 +1236,30 @@ globalThis.ZephyrStudioToolbar = (() => {
       pair.setAttribute('aria-label',(prefix || row.name+' ')+this.t('上一步 ','Previous step ')+row.previous+
         this.t('，当前值 ', ', current value ')+value);
       return pair;
+    }
+    showWatchProgress() {
+      const model=this.model;
+      this.watchStatus.hidden=!model?.busy || model.watchProgress===undefined;
+      this.watchStatus.textContent=this.watchStatus.hidden ? '' :
+        this.t('读取监视 ','Reading watches ')+model.watchProgress+'/'+model.watches.length;
+    }
+    updateWatches({token,sessionId,threadId,watchBatch}) {
+      const {model}=this,{frameId,viewId,done,updates}=watchBatch;
+      if (this.token!==token || this.session!==sessionId || this.thread!==threadId || !model?.busy ||
+          model.frameId!==frameId || model.viewId!==viewId || !(done>model.watchProgress)) return;
+      // Keep the value table, focus and pins in place while the slower
+      // watches are pending. Only the completed stop updates history.
+      for (const {index,row} of updates) {
+        if (model.watches[index]?.expression!==row.expression) continue;
+        model.watches[index]=row;
+        const item=this.watched.get(row.expression);
+        item.querySelector('code').textContent=row.expression+' = '+this.rowValue(row);
+        this.rows[model.variables.length+index].text=this.rowText(row);
+        if (this.pins.has(row.expression)) this.refreshPin(row.expression,row);
+      }
+      model.watchProgress=done;
+      this.showWatchProgress();
+      this.filterChanges(this.onlyChanges);
     }
     update(state,trusted,preview=false) {
       const {t,send}=this, model=state.inspection, caps=state.capabilities || {};
@@ -1283,6 +1315,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.watchButtons.clear();this.watched.clear();
       } else this.rows.length=model.variables.length;
       this.model=model;
+      this.showWatchProgress();
       this.editable=caps.supportsSetVariable;
       const refocus=this.jump.current?.cell===document.activeElement;
       if (reset || !model || state.token!==this.token) this.resetPath(reset);
@@ -1549,6 +1582,10 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     trust(value){if(this.trusted!==value){this.trusted=value;this.update(this.state);}}
     update(state){
+      if (state.watchBatch) {
+        if (this.trusted && this.state.paused && !this.state.stopping) this.inspector.updateWatches(state);
+        return;
+      }
       if (this.preview && (!state.paused || state.stopping || !this.trusted || state.token!==this.state.token ||
           state.sessionId!==this.state.sessionId || state.thread?.id!==this.state.thread?.id ||
           state.inspection?.frameId!==this.preview.frameId ||

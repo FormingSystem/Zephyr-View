@@ -823,6 +823,85 @@ test('watch edits only evaluate new expressions and delayed replies cannot repla
   assert.deepEqual(h.state().inspection.watches,[{expression:'total',value:'fresh'}]);
 });
 
+test('a slow watch does not hide ready watches, pins, or filtered results while a frame is still loading',
+  browser_required,async t=>{
+    const h=inspecting(t);
+    h.event('stopped',{threadId:4});await turn();
+    const initial=h.state();
+    await h.act('inspect');
+    for (const name of ['slow','count','missing']) await h.act('watchAdd',name);
+    const before=h.state();
+    let release,notify;
+    const reported=new Promise(resolve=>{notify=resolve;});
+    const send=h.controls.send;
+    h.controls.send=state=>{send(state);if(state.watchBatch)notify();};
+    h.results.evaluate=({expression})=>{
+      if (expression==='slow') return new Promise(resolve=>{release=resolve;});
+      if (expression==='missing') throw Error('No symbol');
+      return {result:'42'};
+    };
+    const reading=h.act('inspect',7);await turn();
+    const pending=h.state();
+    assert.equal(pending.inspection.watchProgress,0);
+    await reported;
+    const batch=h.state();
+    assert.equal(batch.watchBatch.done,2);
+    assert.equal(batch.inspection,undefined,'no duplicate locals');
+    assert.equal(batch.frames,undefined,'no duplicate stack');
+    h.controls.refresh();
+    assert.deepEqual(h.state().inspection.watches.map(row=>row.value || row.error),['…','42','No symbol']);
+    release({result:'ready'});await reading;
+    const ready=h.state();
+    assert.equal(ready.inspection.watchProgress,undefined);
+    assert.deepEqual(ready.inspection.watches.map(row=>row.value || row.error),['ready','42','No symbol']);
+    assert.equal(h.states.filter(state=>state.watchBatch).length,1);
+    assert.equal(h.calls('evaluate').length,6);
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial,before,pending,batch,ready},
+      exercise:({initial,before,pending,batch,ready})=>{
+        const host=document.getElementById('commands'),actions=[];
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action.op));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        bar.update(before);
+        const {panel,search,watchStatus,pinBar}=bar.inspector;
+        const check=(ok,why)=>{if(!ok)throw Error(why+' '+panel.innerText.slice(0,260));};
+        panel.querySelectorAll('.studio-pin-watch')[1].click();bar.update(pending);
+        panel.style.width='min(100%,310px)';
+        const table=panel.querySelector('dl'),rows=panel.querySelectorAll('.studio-watch-row');
+        search.value='42';search.dispatchEvent(new Event('input'));search.focus();
+        bar.update({...batch,threadId:8});bar.update({...batch,token:'old'});
+        bar.update({...batch,watchBatch:{...batch.watchBatch,viewId:-1}});
+        check(rows[1].hidden && !pinBar.textContent.includes('42'),'reject old progress');
+        bar.update(batch);
+        check(watchStatus.textContent==='Reading watches 2/3' && pinBar.textContent.includes('count = 42') &&
+          !rows[1].hidden && rows[2].textContent.includes('No symbol'),'ready values and errors visible');
+        check(table===panel.querySelector('dl') && rows[1].isConnected && document.activeElement===search &&
+          panel.scrollWidth<=panel.clientWidth,'incremental update keeps table, focus and narrow width');
+        check(!bar.inspector.pins.get('count').samples.length,'pending reads never enter history');
+        bar.update(ready);bar.update(batch);
+        check(watchStatus.hidden && panel.textContent.includes('slow = ready') && actions.join()==='inspect','finish only once');
+      }});
+  });
+
+test('fast watches have no progress traffic and obsolete batches cannot overwrite a new stop or a write',async t=>{
+  const h=inspecting(t);
+  h.event('stopped',{threadId:4});await turn();
+  await h.act('inspect');await h.act('watchAdd','x');await h.act('watchAdd','y');
+  await h.act('inspect',7);
+  let release;
+  h.results.evaluate=({expression})=>expression==='x' ? new Promise(resolve=>{release=resolve;}) : {result:'old'};
+  const first=h.act('inspect',4);await turn();
+  h.tracker.onDidSendMessage({type:'response',success:true,command:'writeMemory'});
+  release({result:'late'});await first;
+  assert.ok(h.state().inspection.watches.every(row=>row.invalidated && !row.value));
+  const second=h.act('inspect',7);await turn();
+  h.event('continued',{threadId:4});
+  await new Promise(resolve=>setTimeout(resolve,120));
+  release({result:'late'});await second;
+  assert.equal(h.states.some(state=>state.watchBatch),false);
+  assert.equal(h.state().inspection,undefined);
+});
+
 test('a successful write followed by a failed local refresh clears old values and refreshes watches',async t=>{
   const h=inspecting(t);
   h.tracker.onDidSendMessage({type:'response',command:'initialize',success:true,body:{

@@ -93,7 +93,8 @@ function watchCandidates(variables) {
 
 /** Own the Studio inspector's frame handles for one suspension, and watches for one session. */
 class StudioDebugInspector {
-  constructor() {
+  constructor(reportWatches) {
+    this.reportWatches=reportWatches;
     this.watches=new Set();
     this.nextViewId=0;
   }
@@ -193,7 +194,7 @@ class StudioDebugInspector {
       model.path=saved.path;
       model.variables=this.cache.get(model.path.at(-1).ref);
       model.restoredViewId=saved.viewId;
-      if (this.watches.size) return this.readWatches(model,true);
+      if (this.watches.size) return this.readWatches(model);
       model.busy=false;
       return this.publish();
     }
@@ -328,18 +329,42 @@ class StudioDebugInspector {
         model.followNotice='write';
       }
     }
-    if (this.watches.size) return this.readWatches(model);
+    if (this.watches.size) return this.readWatches(model,valid);
   }
 
-  async readWatches(model,restoring=false) {
-    // Make locals readable even if one watch takes a long time. A failed
-    // locals request still permits independent watches on globals.
+  async readWatches(model,valid) {
     const expressions=[...this.watches];
     model.watches=expressions.map(expression=>({expression,value:'…'}));
-    const read=async()=>({watches:await Promise.all(expressions.map(expression=>this.watch(expression,model.frameId)))});
-    if (restoring) return this.read(read);
+    if (expressions.length>1) model.watchProgress=0;
+    // A slow evaluation must not hide faster replies. Batch only unfinished
+    // reads and let the final, ordered snapshot own comparisons and history.
+    const read=async active=>{
+      const version=this.version();
+      let timer,done=0,updates=[];
+      const flush=()=>{
+        timer=undefined;
+        if (!active() || version!==this.version()) return;
+        this.reportWatches?.(updates,done);
+        updates=[];
+      };
+      try {
+        const watches=await Promise.all(expressions.map(async(expression,index)=>{
+          const row=await this.watch(expression,model.frameId);
+          updates.push({index,row});
+          if (++done<expressions.length && !timer) timer=setTimeout(flush,80);
+          return row;
+        }));
+        if (!active()) return;
+        if (version!==this.version()) return {watches:expressions.map(expression=>({expression,invalidated:true}))};
+        return {watches};
+      } finally {
+        clearTimeout(timer);
+        delete model.watchProgress;
+      }
+    };
+    if (!valid) return this.read(read);
     this.publish(model);
-    return read();
+    return read(valid);
   }
 
   async read(operation) {
