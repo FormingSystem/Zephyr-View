@@ -437,31 +437,38 @@ function occurrencesBefore(offsets,position) {
   return low;
 }
 
-const sectionAddress=/^l(\d+)(?::(\d+)|-l?(\d+))?$/;
+// L7, L7-12, L7:5, L7:5-18 and L7:5-L12:18 all use one-based
+// editor coordinates. The end column includes a hit starting there.
+const sectionAddress=/^l(\d+)(?::(\d+)(?:-(?:l?(\d+):)?(\d+))?|-l?(\d+))?$/;
 
 function filterPositions(row,positions,filter) {
   const {offsets,starts}=positions;
   const words=[];
-  let firstLine=0,lastLine=starts.length-1,column,scoped=false;
+  const size=row.body.length;
+  let start=0,end=size,scoped=false;
+  function boundary(line,column) {
+    const index=line-row.line;
+    if (index<0) return 0;
+    if (index>=starts.length) return size;
+    // An oversized column stays at the line break. It cannot select
+    // anything on the following line, even on a blank line.
+    const limit=starts[index+1] ?? size;
+    return column===undefined ? limit : Math.min(starts[index]+column,limit);
+  }
   for (const term of filter.split(' ')) {
     const address=sectionAddress.exec(term);
     if (!address) {
       words.push(term);
       continue;
     }
-    // Intersect inclusive file line ranges with this section. An exact
-    // column also constrains the range to its own line.
-    const from=Number(address[1]),to=Number(address[3] ?? address[1]);
-    if (from<1 || !Number.isSafeInteger(to)) return new Uint32Array();
+    if (address.slice(1).some(value=>value!==undefined &&
+        (!Number.isSafeInteger(+value) || +value<1))) return new Uint32Array();
+    const [,line,column,lastLine,lastColumn,through]=address;
+    const stop=lastColumn ?? column;
     scoped=true;
-    firstLine=Math.max(firstLine,from-row.line);
-    lastLine=Math.min(lastLine,to-row.line);
-    if (firstLine>lastLine) return new Uint32Array();
-    if (address[2]) {
-      const at=Number(address[2])-1;
-      if (at<0 || (column!==undefined && column!==at)) return new Uint32Array();
-      column=at;
-    }
+    start=Math.max(start,boundary(+line,column ? +column-1 : 0));
+    end=Math.min(end,boundary(+(through ?? lastLine ?? line),stop ? +stop : undefined));
+    if (start>=end) return new Uint32Array();
   }
   const accepts=i=>{
     if (!words.length) return true;
@@ -469,11 +476,8 @@ function filterPositions(row,positions,filter) {
     return words.every(word=>text.includes(word));
   };
   if (scoped) {
-    const start=starts[firstLine]+(column ?? 0);
-    const end=starts[lastLine+1] ?? row.body.length;
-    if (start>=end) return new Uint32Array();
     const from=occurrencesBefore(offsets,start);
-    const to=occurrencesBefore(offsets,column===undefined ? end : start+1);
+    const to=occurrencesBefore(offsets,end);
     if (!words.length) {
       const matches=new Uint32Array(to-from);
       for (let i=from;i<to;i++) matches[i-from]=i;

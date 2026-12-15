@@ -1212,6 +1212,28 @@ test('line ranges intersect chapter boundaries, words and exact source columns b
   assert.equal(page('L9-10x').total,2,'a literal term can extend a range prefix');
 });
 
+test('column spans intersect by UTF-16 match start without wrapping into the next line',()=>{
+  const index=new ManualIndex();
+  index.add('doc','doc/bus.md','# Intro\nbody\n# Sample\n🚌 pin pin pin\n\nrx pin pin\nout pin');
+  const item=index.search({query:'pin'}).items[0];
+  const page=filter=>index.matchPage(item,0,filter);
+  const hits=filter=>page(filter).rows.map(r=>[r.line,r.column+1]);
+  assert.deepEqual(hits('L4:5-12'),[[4,8],[4,12]]);
+  assert.deepEqual(hits('L4:8-8'),[[4,8]]);
+  assert.deepEqual(hits('L4:9-L6:6'),[[4,12],[6,4]]);
+  assert.deepEqual(hits('L4:9-6:8 rx'),[[6,4],[6,8]]);
+  assert.deepEqual(hits('L1:20-L4:9 L4:5-L8:4'),[[4,8]]);
+  assert.deepEqual(hits('L4:20-L7:1 L6'),[[6,4],[6,8]]);
+  assert.deepEqual(hits('L6:3-999'),[[6,4],[6,8]]);
+  for (const filter of ['L4:10-8','L4:0-20','L5:1-99','L6:1-L4:22','L4:1-L6:0','L7:9007199254740992-9'])
+    assert.equal(page(filter).total,0,filter);
+  const step=index.occurrence(item,1,false,'L4:9-L6:6');
+  assert.equal(step.line,6);
+  assert.equal(step.point.column,3);
+  assert.equal(step.point.at,3);
+  assert.equal(index.active.lines,undefined);
+});
+
 test('section filter history stays bounded for dense matches',()=>{
   const index=new ManualIndex();
   index.add('guide','dense.md','# Section\n'+'read '+'hit '.repeat(33000)+'\nwrite '+'hit '.repeat(33000));
@@ -2092,6 +2114,14 @@ function exercise(markdown) {
     check(messages.length===countBeforePicker,'reopening the same list avoids a worker request');
     const lineSearch=picker.querySelector('.match-filter');
     lineSearch.focus();
+    const lineButton=picker.querySelector('.match-current-line');
+    check(lineButton.textContent==='L7' && lineSearch.title.includes('L7:5-18'),'active source line and range syntax');
+    lineSearch.value='then';
+    lineSearch.dispatchEvent(new Event('input'));
+    lineButton.click();
+    check(messages.at(-1).filter==='L7 then' && lineButton.getAttribute('aria-pressed')==='true','scope to reading line');
+    lineButton.click();
+    check(messages.at(-1).filter==='then' && lineButton.getAttribute('aria-pressed')==='false','retain other terms');
     lineSearch.value='L7-8 then';
     lineSearch.dispatchEvent(new Event('input'));
     key(lineSearch,'ArrowDown');

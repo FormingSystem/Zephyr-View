@@ -826,7 +826,27 @@
   matchFilter.type='search';
   matchFilter.maxLength=120;
 
-  matchSearch.append(matchFilter,matchCount);
+  const currentLine=button('',()=>{
+    if (!listScope?.item) return;
+    previewFilter(currentLine.value);
+  });
+  currentLine.className='match-current-line';
+  function syncLineFilter() {
+    const item=listScope?.item;
+    currentLine.hidden=!item;
+    if (!item) return;
+    const line='L'+item.line;
+    const words=matchFilter.value.trim().split(/\s+/).filter(Boolean);
+    const kept=words.filter(word=>word.toUpperCase()!==line);
+    const pressed=kept.length!==words.length;
+    currentLine.value=(pressed ? kept : [line,...words]).join(' ');
+    currentLine.disabled=currentLine.value.length>matchFilter.maxLength;
+    currentLine.textContent=line;
+    currentLine.title=t('仅看当前命中行','Filter to current hit line')+' · '+line;
+    currentLine.setAttribute('aria-label',currentLine.title);
+    currentLine.setAttribute('aria-pressed',String(pressed));
+  }
+  matchSearch.append(matchFilter,currentLine,matchCount);
   const dismiss=button('×',closeMatchList);
   dismiss.title=t('关闭 (Esc)','Close (Esc)');
   dismiss.setAttribute('aria-label',dismiss.title);
@@ -856,6 +876,8 @@
       : kind==='example' ? t('标题、文件、#序号或 @接口名','Title, file, #number or @API')
       : t('标题、文件名或 #序号','Title, file or #number');
     matchFilter.setAttribute('aria-label',matchFilter.placeholder);
+    matchFilter.title=item ? t('按命中起点筛选，可组合行内文字、L7:5-18 或 L7:5-L9:12',
+      'Filter by match start. Combine line text with L7:5-18 or L7:5-L9:12.') : matchFilter.placeholder;
     // A new term can reduce the list below the current rank. Send just
     // the first filtered request, anchored to the original selection.
     if (item?.narrow) matchFilter.value=item.narrow.filter;
@@ -869,6 +891,7 @@
   }
   function filterMatches(event) {
     if (!matchDialog.open) return;
+    syncLineFilter();
     clearTimeout(matchTimer);
     matchTimer=undefined;
     pendingList=undefined;
@@ -950,6 +973,7 @@
     if (!listScope || !current || current.loading || pendingPoint) return;
     const {item,type}=listScope;
     const filter=matchFilter.value.trim();
+    syncLineFilter();
     pendingList={at,filter,typing,action};
     showTerms(filter);
     companions.replaceChildren();

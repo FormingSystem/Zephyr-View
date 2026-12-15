@@ -172,6 +172,8 @@ details[open] .where {display:none;}
 .match-header button {font-size:1.25em;padding:.12em .45em;}
 .match-search {display:flex;align-items:center;gap:.6em;margin:.4em .25em;}
 .match-search small {white-space:nowrap;font-variant-numeric:tabular-nums;}
+.match-search input {min-width:0;}
+.match-current-line {flex:none;padding-inline:.45em;border-color:var(--rule);font-variant-numeric:tabular-nums;}
 .filter-terms:not(:empty) {
   display:flex;flex-wrap:wrap;gap:.25em;max-height:12vh;overflow:auto;padding:.1em .25em .3em;flex:none;
 }
