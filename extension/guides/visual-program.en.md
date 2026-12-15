@@ -62,12 +62,20 @@ To see inactive code in the editor, select the application, board and build dire
 
 If neither service is enabled, keep Studio open. Once the selected build is indexed, press F12 on a direct function call in a C or C++ source file. Studio returns a single verified implementation. Wait for pending index updates to finish and use a language service for overloads, indirect calls or unresolved build conditions.
 
-In **Project panorama → Control flow and relationships**, the flowchart opens at the current function or the application entry. A single clickable call path sits above it. Long paths automatically collapse the middle levels. Select an earlier function to return to the statement that calls the next function on the path. **Up one level** takes you back to the immediate caller.
+In **Project panorama → Control flow and relationships**, the flowchart opens at the current function or the application entry. A single clickable call path sits above it. Long paths automatically collapse the middle levels. This static path can start at a function other than the application entry.
 
 - **Next level** lists calls in the current function. Calls to the same implementation share a row. Select a line and column to locate a particular call. When Studio identifies a unique implementation, select the function name to open it. You can also select that call in the flowchart and choose **Enter callee** in the details to append it to the path.
 - **Callers** lists the direct callers. Select a caller’s name to change the path while keeping the current target in view. Select **Go to caller** on that row to open the caller. If the path is unknown and several call sites are possible, choose one first. Even with just one caller, use column numbers to distinguish the two calls in `sample(1) + sample(2)`.
 
-Opening either list closes the other. Select the same button again to close the list. In long lists of callers, callees or entry points, filter by function name, file path or line and column.
+Opening a list closes the previous one. Select the same button again or press `Esc` to close it. In long lists of callers, callees or entry points, filter by function name, file path or line and column.
+
+**Walk the current path.** Suppose you followed `main → commit_config → save_config` to `++writes;` and want to inspect the two calls on that path. You can leave your position unpinned.
+
+1. Choose **Call path 3**. The number counts the three functions. The vertical list shows them in order, with the file, line, column and any known conditions for each selected call site.
+2. Select `storage.c:8:9` to see where `commit_config` calls `save_config`. Choose **Previous call** to see where `main` calls `commit_config` at `main.c:18:9`. Open **Call path 3** again. Even in `main`, you can see the full path and jump to any call site. For now, press `Esc` to close the list.
+3. Choose **Next call** to return to `storage.c:8:9`. Choose **Back to position** to resume reading at `++writes;`. Studio restores the editor position, zoom and pan. The comparison pane stays closed.
+
+With a valid path selected, choose **Up one level** to start at the immediate caller. You can also start at a specific call by selecting an earlier function or a line number on the path bar. Selecting the last function name still opens its entry. **Previous call** and **Next call** follow the call sites on the static path. To follow the arrows between statements within a function, use **Previous step** and **Next step**.
 
 To find which entry points can call the current function synchronously, open **Callers** and choose **Trace to entry**. Only then does Studio search for known bindings such as `main`, thread entry functions, interrupt handlers and work handlers. The distance beside each entry is the fewest calls needed to reach the target.
 
@@ -90,7 +98,7 @@ Tracing uses the current index and build information from functions already anal
 - Choose **Back to list** or press `Esc` in the comparison pane to leave the chart, editor position and navigation history unchanged. Press `Esc` again to close the **Pinned** list.
 - Choose **Restore position** to resume reading at the pin.
 
-**Walk through call sites.** Select a line and column in the comparison to open the caller at that call site. Columns distinguish calls on the same line. The walkthrough bar shows the path and the call number. **Previous call** and **Next call** follow the call sites on that static path. To follow the arrows between statements within a function, use **Previous step** and **Next step**.
+**Walk between two paths.** Select a line and column in the comparison to open the caller at that call site. Columns distinguish calls on the same line. The walkthrough bar shows the path and the call number. Choose **Call path** to see the entire path on the current side of the comparison.
 
 1. For example, select `storage.c:8:9` under **Current** to see where `commit_config` calls `save_config`. The bar shows “Original 2/2”. After reading nearby code, choose `L8:9 → save_config` on the bar to find the call again.
 2. Choose **Previous call** to go to `main.c:18:9`, where `main` calls `commit_config`. Choose **Switch branch** to visit the direct call at `main.c:20:9`. The bar shows “Pinned 1/1”. **Switch branch** appears only when the two paths use different call sites in the same caller.

@@ -8,12 +8,21 @@ In **Project panorama → Control flow and relationships**, the current function
 
 | Question | Action | Expected result |
 | --- | --- | --- |
+| How do I see the whole path and resume reading? | Open **Call path**, select a call site and choose **Back to position**. | The whole path remains available during the walkthrough. Returning restores the statement and canvas. |
 | Where did this path enter the current function? | Choose **Up one level** or select an earlier function on the path. | The flowchart selects the statement that calls the next function on the path. **Previous step** retraces the selected branch within a function. |
 | Who calls it directly? | Open **Callers**. Select a caller’s name or **Go to caller** on its row. | The name changes the path and keeps the target in view. **Go to caller** opens the caller. When there are multiple possible origins and no established path, the reader chooses one. |
 | What does it call? | Open **Next level** and select a source location or function name. | A line and column locate the call site. The name opens the implementation when Studio can identify a unique one. Calls to the same implementation share one row, with a separate location for each call. |
 | How do I follow a statement into another function? | Select a call with a unique implementation in the flowchart and choose **Enter callee**. | Studio appends the callee to the path and shows its implementation in the flowchart. |
 
-**Callers**, **Next level** and **Pinned** share the same list area. Opening a list closes the previous one. Select the same button again to close the list. **Relationships** shows connections across modules. **Call graph** lets you compare individual call sites. A static path shows possible calls in the code. To see which functions led to a particular stop, open the debugger’s **Call stack**.
+**Call path**, **Callers**, **Next level** and **Pinned** share the same list area. Opening a list closes the previous one. Select the same button again to close the list. **Relationships** shows connections across modules. **Call graph** lets you compare individual call sites. A static path shows possible calls in the code. It can start at a function other than the application entry. To see which functions led to a particular stop, open the debugger’s **Call stack**.
+
+### Walking the call path from a statement
+
+Select `++writes;` in `save_config`. On the path `main → commit_config → save_config`, choose **Call path 3**. The vertical list should show three functions in order and two calls, with each call’s file, line, column and any known conditions. Pressing `Esc` after previewing the list should leave the reading position unchanged.
+
+Select `storage.c:8:9` to start the walkthrough, then choose **Previous call** to go to `main.c:18:9`. **Call path 3** still lists the full path and lets you select any call site. Close the list and choose **Next call** to return to `storage.c:8:9`. Choose **Back to position** to restore the original canvas and editor position at `++writes;`. This works without a pin and leaves the comparison pane closed.
+
+With a valid path selected, **Up one level**, an earlier function or a call’s line number on the path bar also starts a walkthrough at the corresponding call site. Selecting the last function name still opens its entry.
 
 ### Tracing synchronous entry points
 
@@ -59,7 +68,7 @@ Previewing the comparison and choosing **Back to list** leaves the chart, editor
 
 Select line 81 in the comparison. The walkthrough bar shows the third call on the original path. **Previous call** should lead to the statement where `sync_now` calls `commit_config`. **Next call** should return to line 81. The walkthrough follows the selected static call path. **Previous step** and **Next step** still follow control flow within the function.
 
-**Switch branch** appears only when the paths use different call sites in the same caller. Switch from line 81 to line 83. The bar now shows the pinned path. **Previous call** should lead to the statement where `retry_save` calls `commit_config`. The two paths now have different callers, so matching call numbers alone cannot enable a branch switch.
+**Switch branch** appears only when the paths use different call sites in the same caller. Switch from line 81 to line 83. The bar now shows the pinned path. **Call path** should show the full path through `retry_save`. Close the list and choose **Previous call** to see where `retry_save` calls `commit_config`. The two paths now have different callers, so matching call numbers alone cannot enable a branch switch.
 
 **Back to comparison** restores the starting path, chart and editor position, reopens the comparison with the same pin and marks the last call visited. You can return to an unpinned starting position even after looking at other code. Choose **×** (**End walkthrough**) on the bar to stay at the current position. The walkthrough stays in memory. It ends when you refresh the index, switch applications or unpin the position being compared.
 
@@ -95,6 +104,7 @@ The work item, registration site and handler must each resolve uniquely within t
 11. Pin the path through `retry_save` to line 83, then take the path through `sync_now` to line 81. Choose **Compare** on the saved row. Check both splits, the shared functions and the call conditions. Choose **Back to list** and check that navigation history has no new entry. Compare again, select line 83 and check the source position and caller path. Use two statements on the same path to check comparison and **Restore position**.
 12. Compare from an unpinned position. Switch between lines 81 and 83 and verify the previous caller on each path. Look at other code, then choose **Back to comparison** and check the original chart selection, zoom, pan and editor position as well as the marked call site in the comparison. Enter again and choose **End walkthrough**. Check that the editor remains at the last site visited.
 13. Refresh the index during a walkthrough. Check that the bar closes and that valid and invalid pins are distinguishable. Move one call and verify that its old pin cannot be compared or used to jump to the other call. Unpin that position and check that the others remain. Switch applications or close and reopen Studio and verify that the list is empty.
+14. Leave `++writes;` unpinned. On the three-function path, start separate walkthroughs from the list, **Up one level**, an earlier function and a line number. In `main`, check that the list still shows all three functions, select any call site and choose **Back to position**. Check the statement, editor position, zoom and pan. Verify that no comparison opens and no pin is added. Select the last function name and verify that it opens at its entry.
 
 ## First-screen acceptance for hello_world
 
