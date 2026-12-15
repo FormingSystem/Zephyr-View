@@ -180,6 +180,18 @@ globalThis.ZephyrClassDiagram = (() => {
     return rows;
   }
 
+  // Member results keep declaration order. Locate a field without building
+  // another lookup table for each search stored in the reading history.
+  function firstMember(rows,member) {
+    let lo=0,hi=rows.length;
+    while (lo<hi) {
+      const mid=(lo+hi)>>>1;
+      if (rows[mid].member<member) lo=mid+1;
+      else hi=mid;
+    }
+    return lo;
+  }
+
   // The search list already pairs a declaration with its wire and page. Keep
   // references to those rows, including both ends of multiline declarations.
   function sourceIndex(view) {
@@ -949,7 +961,24 @@ globalThis.ZephyrClassDiagram = (() => {
       const match=this.memberMatch;
       if (!match || this.stale) return;
       const at=(match.at+delta+match.rows.length)%match.rows.length;
-      this.locateMember(match.rows[at],{...match,at},delta);
+      this.locateMember(match.rows[at],{...match,at},{direction:delta});
+    }
+
+    followMemberMatch(key,origin) {
+      const match=this.memberMatch;
+      if (!match || match.rows.length<2 || !this.openCards.has(match.id)) return false;
+      const {rows,id}=match;
+      const member=this.memberIndex(this.index.nodes.get(id),key);
+      if (member===undefined) return false;
+      let at=firstMember(rows,member);
+      if (rows[at]?.member!==member) return false;
+      if (key.startsWith('edge:')) {
+        while (rows[at]?.member===member && rows[at].key!==key) at++;
+        if (rows[at]?.key!==key) return false;
+      } else if (rows[match.at].member===member) at=match.at;
+      else if (rows[at+1]?.member===member) return false; // A shared field cannot identify a wire.
+      this.locateMember(rows[at],{...match,at},{origin});
+      return true;
     }
 
     syncMemberMatch() {
@@ -963,12 +992,7 @@ globalThis.ZephyrClassDiagram = (() => {
       // Rows are in declaration order. Find the first visible match once,
       // then mark only the small window of fields on the current card.
       const start=this.openCards.get(id);
-      let lo=0,hi=rows.length;
-      while (lo<hi) {
-        const mid=(lo+hi)>>>1;
-        if (rows[mid].member<start) lo=mid+1;
-        else hi=mid;
-      }
+      let lo=firstMember(rows,start);
       for (const field of pages.parentElement.querySelectorAll('[data-member-index]')) {
         const index=Number(field.dataset.memberIndex);
         while (rows[lo]?.member<index) lo++;
@@ -987,18 +1011,23 @@ globalThis.ZephyrClassDiagram = (() => {
         });
         close.title=this.t('结束匹配导航','End match navigation');
         close.setAttribute('aria-label',close.title);
-        walk=el('div','uml-member-walk',prev,count,next,close);
+        const reopen=button(count,()=>this.findMember(this.index.nodes.get(id)),'uml-match-find');
+        reopen.setAttribute('aria-haspopup','dialog');
+        walk=el('div','uml-member-walk',prev,reopen,next,close);
         pages.after(walk);
         this.drawWires();
       }
       const count=walk.querySelector('output');
       const label=linked?this.t('关系','Links'):this.t('匹配','Matches');
       count.textContent=label+' '+(at+1)+' / '+rows.length;
-      count.title=[label,query,rows[at].name].filter(Boolean).join(' · ');
+      const reopen=walk.querySelector('.uml-match-find');
+      reopen.title=[this.t('查找成员','Find member'),query,rows[at].name].filter(Boolean).join(' · ');
+      reopen.setAttribute('aria-label',count.textContent+' · '+reopen.title);
     }
 
-    locateMember(row,match,direction) {
-      if (!direction && !(match?.rows.length>1) && row.edgeIndex!==undefined && this.pathBar?.select(row.edgeIndex)) {
+    locateMember(row,match,{direction,origin}={}) {
+      const continuing=direction || origin;
+      if (!continuing && !(match?.rows.length>1) && row.edgeIndex!==undefined && this.pathBar?.select(row.edgeIndex)) {
         this.memberMatch=match;
         this.pathStep(this.path.step,row.edgeIndex);
         return;
@@ -1011,7 +1040,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const moved=this.openCards.get(node.id)!==start;
       // One history entry per search, regardless of the number of matches
       // visited. Reusing rows also preserves same-line parallel relations.
-      if (!direction && (moved || this.selected!==row.key || this.memberMatch?.query!==match?.query ||
+      if (!continuing && (moved || this.selected!==row.key || this.memberMatch?.query!==match?.query ||
           this.memberMatch?.linked!==match?.linked)) {
         this.remember(this.back);this.forward=[];
       }
@@ -1025,13 +1054,13 @@ globalThis.ZephyrClassDiagram = (() => {
           this.openCards.set(node.id,start);
           this.members(card,node);this.drawWires();
         }
-        if (!direction) this.controls();
+        if (!continuing) this.controls();
         this.highlight();
       }
       const field=card.querySelector('[data-member-index="'+row.member+'"]');
-      const step=card.querySelector('[data-match-step="'+direction+'"]');
+      const step=direction && card.querySelector('[data-match-step="'+direction+'"]');
       const label=this.grid.querySelector('button[data-uml-edge].picked');
-      (step || field).focus({preventScroll:true});
+      if (origin!=='source') (step || (origin==='wire'?label:field)).focus({preventScroll:true});
       this.revealInCanvas(step || label || field,field);
     }
 
@@ -1150,6 +1179,10 @@ globalThis.ZephyrClassDiagram = (() => {
     pick(key,line,file) {
       if (this.stale) return;
       if (this.ambiguous) this.showCandidates();
+      if (this.followMemberMatch(key,key.startsWith('edge:')?'wire':'field')) {
+        this.onLine(line,file);
+        return;
+      }
       const match=this.memberMatch?.rows[this.memberMatch.at];
       if (match && key===match.focus+':member:'+match.member) key=match.key;
       if (this.adjacentWalk) {
@@ -1220,6 +1253,7 @@ globalThis.ZephyrClassDiagram = (() => {
         return false;
       }
       if (this.ambiguous) this.showCandidates();
+      if (row.key!==this.selected && this.followMemberMatch(row.key,'source')) return true;
       const visible=key=>this.grid.querySelector('button[data-pick="'+CSS.escape(key)+'"]');
       const member=row.member===undefined?undefined:row.focus+':member:'+row.member;
       if (!visible(row.key) || (member && !visible(member))) this.reveal(row);
@@ -1251,10 +1285,10 @@ globalThis.ZephyrClassDiagram = (() => {
       canvas.scrollBy(delta('left','right',canvas.clientWidth),delta('top','bottom',canvas.clientHeight));
     }
 
-    memberIndex(node) {
+    memberIndex(node,key=this.selected) {
       const prefix=node.id+':member:';
-      const edge=this.selected?.startsWith('edge:')?this.diagram.edges[Number(this.selected.slice(5))]:undefined;
-      return this.selected?.startsWith(prefix)?Number(this.selected.slice(prefix.length)):
+      const edge=key?.startsWith('edge:')?this.diagram.edges[Number(key.slice(5))]:undefined;
+      return key?.startsWith(prefix)?Number(key.slice(prefix.length)):
         edge?.from===node.id?edge.member:undefined;
     }
 
