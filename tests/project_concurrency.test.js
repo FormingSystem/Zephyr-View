@@ -303,6 +303,10 @@ test('a tracked read-modify-write retains both lanes and the selected operation 
       panel.info.querySelector('.concurrency-comparison button[data-kind=read]').click();
       panel.info.querySelectorAll('.concurrency-comparison .concurrency-walk button')[1].click();
       check(peer().textContent.includes('Same read-modify-write'),'label both halves of the same expression explicitly');
+      panel.info.querySelector('[data-group=shared]').click();
+      panel.info.querySelector('.concurrency-entry-option').click();
+      check(!panel.info.querySelector('.concurrency-split') && panel.info.textContent.includes('Same selected static path'),
+        'two halves of a single use are not different call sites');
       peer().querySelector('.concurrency-compare-title button').click();
       panel.focus_file(use.uri,use.line,use.column);
       check(read.getAttribute('aria-pressed')==='true' && sent.at(-1).use===message.use,'same-column comparison keeps the chosen lane on echo');
@@ -731,6 +735,8 @@ test('compare exact accesses across lanes and swap their independent static path
         !q('.diagram-edge.concurrency-compared'),'a comparison in the same group marks the occurrence instead');
       next().click();
       check(!right('site-origin') && right('compare-title').textContent.includes('unknown'),'never invent an entry');
+      check(!q('[data-group=current]') && q('.concurrency-entry-comparison').textContent.includes(
+        innerWidth<700?'无法判断':'unknown'),'an unresolved side cannot prove exclusive reachability');
       check(panel.root.scrollWidth<=panel.root.clientWidth+1,'two independent paths fit in the pane');
       next().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
       check(!q('.concurrency-comparison') && document.activeElement===toggle(),'Escape returns focus to compare');
@@ -743,6 +749,73 @@ test('compare exact accesses across lanes and swap their independent static path
       panel.focus_file(other.uri,other.line,other.column);
       old.click();
       check(!toggle() && !q('.concurrency-comparison') && sent.length===count,'different object closes comparison and single site offers no peer');
+    }});
+});
+
+test('shared registrations align both access paths and expose the first different call site, not a schedule',browser_required,async t=>{
+  const model=view([file('src/signals.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void wait(void) { k_sem_take(&done,K_NO_WAIT); }',
+    'void route(void) { post(); wait(); }',
+    'void process(void) { route(); route(); }',
+    ...Array.from({length:7},(_,i)=>'K_THREAD_DEFINE(worker_'+i+',1024,process,0,0,0,5,0,0);'),
+    'IRQ_CONNECT(7,1,process,0,0);',
+    'IRQ_CONNECT(8,1,post,0,0);',
+    'K_THREAD_DEFINE(reader,1024,wait,0,0,0,5,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const history=ZephyrProjectDiagram.history(window),check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const sent=[],panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,history,send:(op,row)=>sent.push(row)});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const all=s=>[...panel.root.querySelectorAll(s)],q=s=>panel.root.querySelector(s);
+      const group=kind=>q('.concurrency-entry-comparison [data-group='+kind+']');
+      const options=()=>all('.concurrency-entry-option');
+      const selected=()=>all('.concurrency-site-origin[aria-pressed=true]').map(el=>el.textContent).join(' ');
+      const picks=()=>all('.concurrency-route-choice');
+      const split=()=>all('.concurrency-split');
+      const note=()=>q('.concurrency-entry-comparison output').textContent;
+      all('.concurrency-site').find(el=>el.textContent.includes('post')).click();
+      const pin=panel.pinned;
+      q('.concurrency-compare').click();
+      const messages=sent.length;
+      check(group('shared').textContent.endsWith(' 8') && group('current').textContent.endsWith(' 1') &&
+        group('peer').textContent.endsWith(' 1') && note().includes('Execution order is unknown'),
+        'threads and IRQs sharing a handler remain distinct registrations');
+      group('shared').click();
+      check(options().length===6 && !picks().length,'page the entries without building paths in advance');
+      const stale=options()[0];
+      all('.concurrency-entry-options .concurrency-origin-pages button')[1].click();
+      const irq=options().find(node=>node.dataset.origin==='irq');
+      check(options().length===2 && irq.textContent.includes('IRQ 7'),'the shared IRQ appears only once');
+      irq.click();stale.click();
+      check(!options().length && selected().split('IRQ 7').length===3 && panel.pinned===pin &&
+        picks().length===4 && sent.length===messages,'one selection shows both exact pages and never jumps to source');
+      picks()[0].click();
+      check(!split().length && note().includes('Choose call sites'),'do not guess an unresolved branch');
+      picks()[1].click();
+      check(split().length===2 && split().every(el=>el.textContent.includes('routeL5:')) &&
+        split()[0].textContent!==split()[1].textContent && note().includes('process'),'same callee but distinct columns');
+      q('.concurrency-route-change').click();picks()[1].click();
+      check(split().length===2 && note().includes('route') && split().every(el=>el.textContent.includes('L4:')),
+        'changing a branch moves the first divergence');
+      group('shared').click();options()[0].click();
+      check(!picks().length && selected().includes('worker_0') && split().length===2,
+        'a new registration of the same handler retains both choices');
+      group('current').click();options()[0].click();
+      check(!split().length && selected().includes('IRQ 8') && selected().includes('worker_0'),
+        'a unique entry updates one side and clears obsolete divergence markers');
+      history.go(-1);
+      check(split().length===2 && !selected().includes('IRQ 8'),'one visit restores both paths and their divergence');
+      group('peer').click();options()[0].click();
+      check(selected().includes('reader') && selected().includes('worker_0'),'the other unique entry preserves the pin');
+      group('shared').click();
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'the entry picker fits at narrow and desktop widths');
+      options()[0].dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(!options().length && document.activeElement===group('shared') && panel.pinned===pin,'Escape closes only the picker');
     }});
 });
 
