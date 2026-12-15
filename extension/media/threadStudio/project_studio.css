@@ -84,3 +84,54 @@
 .project-outline .outline-line {margin-inline-start:auto;white-space:nowrap;}
 .project-outline .outline-pages {display:flex;align-items:center;justify-content:center;gap:.75em;margin-top:.5em;}
 .project-outline .outline-pages button {width:auto;color:var(--vscode-textLink-foreground);}
+
+/* Source UML indexes live outside the transformed diagram, including in pane mode. */
+.source-uml .uml-index[hidden] {display:none;}
+.source-uml .uml-index {
+  display:flex;flex-direction:column;min-width:0;max-height:27vh;margin-bottom:.38rem;
+  color:var(--diagram-text);border-block:1px solid var(--diagram-border);container-type:inline-size;
+}
+.source-uml .diagram-pane-expanded>.uml-index {max-height:32%;flex:none;}
+.source-uml .pan-tools button[aria-expanded=true],.source-uml .uml-index [aria-pressed=true] {
+  background:var(--vscode-list-inactiveSelectionBackground,color-mix(in srgb,var(--diagram-accent) 12%,transparent));
+  box-shadow:inset 3px 0 var(--diagram-accent);color:var(--diagram-text);
+}
+.source-uml .uml-index-bar {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto) auto auto;align-items:center;gap:.38em;padding:.35em 0;
+}
+.source-uml .uml-index :is(input,select) {
+  box-sizing:border-box;min-width:0;max-width:100%;padding:.34em .45em;border-radius:3px;
+  color:var(--vscode-input-foreground,CanvasText);background:var(--vscode-input-background,Canvas);
+  border:1px solid var(--vscode-input-border,var(--diagram-border));
+}
+.source-uml .uml-index-results {min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;}
+.source-uml .uml-index button {
+  min-width:0;max-width:100%;padding:.32em .55em;border:0;background:transparent;border-radius:3px;
+  color:var(--vscode-textLink-foreground,LinkText);cursor:pointer;text-align:start;
+}
+.source-uml .uml-index button:hover {background:var(--vscode-list-hoverBackground);}
+.source-uml .uml-index .uml-index-node {
+  display:grid;width:100%;grid-template-columns:8em minmax(0,1fr) minmax(0,32%);gap:.55em;align-items:baseline;color:inherit;
+}
+.source-uml .uml-index :is(.uml-index-node>*,.uml-index-origin strong,.uml-index-relation button) {
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.source-uml .uml-item-type {font-size:.9em;color:var(--vscode-symbolIcon-classForeground,var(--diagram-accent));}
+.source-uml .uml-index-node small {text-align:end;color:var(--diagram-muted);}
+.source-uml .uml-index :is(strong,.uml-index-peer) {font-family:var(--vscode-editor-font-family,monospace);}
+.source-uml .uml-index-relation {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,40%);align-items:center;
+  border-inline-start:2px solid var(--diagram-border);
+}
+.source-uml .uml-index-relation.uml-in {border-color:var(--diagram-accent);}
+.source-uml .uml-index-relation.uml-out {border-color:var(--diagram-io);}
+.source-uml .uml-index-relation:hover {background:var(--vscode-list-hoverBackground);}
+.source-uml .uml-index .uml-index-link {text-align:end;}
+.source-uml :is(.uml-index-origin,.uml-index-empty) {display:block;padding:.45em .52em;}
+.source-uml .uml-index-origin {display:flex;align-items:baseline;gap:.65em;}
+.source-uml .uml-index-origin small {flex:none;color:var(--diagram-muted);}
+@container (max-width:440px) {
+  .source-uml .uml-index .uml-index-node {grid-template-columns:auto minmax(0,1fr);row-gap:0;}
+  .source-uml .uml-index-node small {grid-column:2;text-align:start;}
+  .source-uml .uml-index-bar {grid-template-columns:minmax(0,1fr) minmax(0,35%) auto auto;}
+}

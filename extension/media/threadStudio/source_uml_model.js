@@ -71,6 +71,32 @@ globalThis.ZephyrSourceUml=(()=>{
   const location=row=>'L'+row.line+(Number.isInteger(row.column)?':'+(row.column+1):'');
   const source_comment=row=>"' "+literal(row.path)+' · '+location(row);
 
+  // Index the layout, not the mounted cards. Offscreen cards are virtualized
+  // and the activity renderer can replace the synthetic exit with local ends.
+  function outline(data,layout,describe) {
+    const rows=[],types=new Map(),relations=new Map();
+    for (const key of layout.positions.keys()) {
+      const node=data.nodes.get(key);
+      if (!node) continue;
+      const type=describe(node),file=node.row.path || '',at=location(node.row);
+      const search=[node.name,file,at,type].join(' ').toLowerCase();
+      types.set(type,(types.get(type) || 0)+1);
+      rows.push({node,type,file,at,search});
+      relations.set(key,[]);
+    }
+    if (data.type==='activity') rows.sort((a,b)=>a.node.row.line-b.node.row.line || a.node.row.column-b.node.row.column);
+    for (const pair of layout.pairs.values()) {
+      const from=relations.get(pair.from),to=relations.get(pair.to);
+      if (!from || !to) continue;
+      const shared=pair.from===pair.to || pair.kind==='overlap' || pair.kind==='readwrite';
+      from.push({pair,peer:data.nodes.get(pair.to),direction:shared?'both':'out'});
+      if (to!==from) to.push({pair,peer:data.nodes.get(pair.from),direction:shared?'both':'in'});
+    }
+    const order={in:0,both:1,out:2};
+    for (const links of relations.values()) links.sort((a,b)=>order[a.direction]-order[b.direction]);
+    return {rows,types,relations};
+  }
+
   // Entry, final and choice pseudo-states share the UML activity glyphs. Named states
   // let arbitrary CFG edges (including goto) be emitted even for disconnected regions.
   function activity_text(model,aliases) {
@@ -123,7 +149,7 @@ globalThis.ZephyrSourceUml=(()=>{
     return ['@startuml','title '+literal(model.title),...body,'@enduml',''].join('\n');
   }
 
-  return {activity,communication,plantuml};
+  return {activity,communication,plantuml,outline,location};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=globalThis.ZephyrSourceUml;
 

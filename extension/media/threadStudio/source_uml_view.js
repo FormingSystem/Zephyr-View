@@ -3,6 +3,159 @@
 /** Both diagrams use the Studio camera, source inspector, selection and navigation history. */
 globalThis.ZephyrSourceUmlView=(()=>{
   const {el,button}=ThreadStudioUI;
+  const pageSize=20;
+  const {location}=ZephyrSourceUml;
+
+  class diagram_index {
+    constructor(canvas,t) {
+      this.canvas=canvas;this.t=t;
+      this.nodes=button(canvas.flow?t('活动节点','Activity nodes'):t('参与者','Participants'),()=>this.toggle('nodes'));
+      this.links=button(t('相邻关系','Connections'),()=>this.toggle('links'));
+      canvas.caption.after(this.nodes,this.links);
+      this.query=el('input');this.query.type='search';
+      this.query.placeholder=t('搜索名称、路径或行号','Find name, path or line');
+      this.query.setAttribute('aria-label',this.query.placeholder);
+      this.filter=el('select');
+      this.filter.setAttribute('aria-label',t('筛选图中项目','Filter diagram items'));
+      this.query.oninput=this.filter.onchange=()=>this.list();
+      this.status=el('small');this.status.setAttribute('role','status');
+      const close=button('×',()=>this.close(),'uml-index-close');
+      close.title=t('关闭列表','Close list');close.setAttribute('aria-label',close.title);
+      this.results=el('div','uml-index-results');
+      this.panel=el('section','uml-index',el('div','uml-index-bar',this.query,this.filter,this.status,close),this.results);
+      this.panel.setAttribute('aria-label',t('图中定位','Diagram navigation'));
+      this.panel.addEventListener('keydown',event=>{
+        if (event.key==='Escape') {event.stopPropagation();this.close();}
+      });
+      canvas.viewport.before(this.panel);
+      this.sync();
+    }
+
+    toggle(mode) {
+      if (this.mode===mode) return this.close();
+      this.mode=mode;
+      this.reset();
+      this.sync();
+    }
+    close() {
+      const trigger=this.mode==='links'?this.links:this.nodes;
+      this.mode=undefined;
+      this.results.replaceChildren();
+      this.items=undefined;
+      this.sync();
+      trigger.focus({preventScroll:true});
+    }
+    sync() {
+      const {canvas}=this,layout=canvas.layout;
+      if (layout!==this.layout) {
+        this.layout=layout;
+        this.index=this.anchor=this.items=undefined;
+        this.results.replaceChildren();
+      }
+      const pair=layout?.pairs.get(canvas.edge);
+      const anchor=pair && (pair.from===this.anchor || pair.to===this.anchor)?this.anchor:canvas.selected ?? pair?.from;
+      const moved=anchor!==this.anchor;
+      this.anchor=anchor;
+      this.nodes.disabled=!layout?.positions.size;
+      this.links.disabled=anchor===undefined;
+      this.panel.hidden=!this.mode || this.nodes.disabled || this.mode==='links' && this.links.disabled;
+      this.nodes.setAttribute('aria-expanded',String(this.mode==='nodes'));
+      this.links.setAttribute('aria-expanded',String(this.mode==='links'));
+      if (this.panel.hidden) return;
+      if (!this.index || !this.items || (moved && this.mode==='links')) this.reset();
+      else this.mark();
+    }
+
+    reset() {
+      const {t,canvas,layout}=this;
+      this.index??=ZephyrSourceUml.outline(canvas.data,layout,node=>canvas.kind(node));
+      const neighbors=this.mode==='links';
+      const option=(key,label)=>{const o=el('option','',label);o.value=key;return o;};
+      const filters=neighbors?
+        [option('',t('全部方向','All directions')),option('in',t('传入','Incoming')),option('out',t('发出','Outgoing'))]:
+        [option('',t('全部类型','All types')),...[...this.index.types].map(([type,n])=>option(type,type+' · '+n))];
+      this.filter.replaceChildren(...filters);
+      this.query.value='';
+      this.list();
+    }
+    list() {
+      const filter=this.filter.value,q=this.query.value.trim().toLowerCase();
+      const neighbors=this.mode==='links';
+      const links=this.index.relations.get(this.anchor) || [];
+      let rows=neighbors?links:this.index.rows;
+      if (q || filter) rows=rows.filter(item=>{
+        if (!neighbors) return (!filter || filter===item.type) && item.search.includes(q);
+        if (filter && item.direction!==filter && item.direction!=='both') return false;
+        return [item.peer.name,item.peer.row.path,location(item.peer.row)].join(' ').toLowerCase().includes(q);
+      });
+      this.status.textContent=String(rows.length);
+      this.results.replaceChildren();
+      this.results.scrollTop=0;
+      this.items=new Map();
+      if (neighbors && this.anchor!==undefined) {
+        const target=this.canvas.data.nodes.get(this.anchor);
+        const incoming=links.filter(link=>link.direction!=='out').length;
+        const outgoing=links.filter(link=>link.direction!=='in').length;
+        const counts=this.t('传入 '+incoming+' · 发出 '+outgoing,'Incoming '+incoming+' · Outgoing '+outgoing);
+        this.results.append(el('div','uml-index-origin',el('strong','',target.name),el('small','',counts)));
+      }
+      if (!rows.length) this.results.append(el('small','uml-index-empty',q || filter?
+        this.t('没有匹配项','No matches'):this.t('没有相邻关系','No connections')));
+      const append=start=>{
+        const end=Math.min(rows.length,start+pageSize);
+        for (let i=start;i<end;i++) this.results.append(neighbors?this.connection(rows[i]):this.row(rows[i]));
+        if (end<rows.length) {
+          const more=button(this.t('显示更多','Show more')+' · '+(rows.length-end),()=>{more.remove();append(end);},'uml-index-more');
+          this.results.append(more);
+        }
+        this.mark();
+      };
+      append(0);
+    }
+    mark() {
+      const key=this.mode==='links'?this.canvas.edge:this.canvas.selected;
+      for (const [id,item] of this.items) item.setAttribute('aria-pressed',String(id===key));
+    }
+    focus(node) {
+      const {canvas}=this;
+      if (canvas.flow) return canvas.select(node.key,true);
+      const {positions}=canvas.layout,box=positions.get(node.key);
+      // Keep nearby callers and callees visible when they fit at reading size.
+      let x=box.x,y=box.y,right=x+box.w,bottom=y+box.h;
+      for (const {peer} of this.index.relations.get(node.key)) {
+        const b=positions.get(peer.key);
+        x=Math.min(x,b.x);y=Math.min(y,b.y);
+        right=Math.max(right,b.x+b.w);bottom=Math.max(bottom,b.y+b.h);
+      }
+      canvas.camera.centerPair(box,{x,y,w:right-x,h:bottom-y});
+      canvas.select(node.key);
+    }
+    row({node,type,file,at}) {
+      const label=button(el('span','uml-item-type',type),()=>this.focus(node),'uml-index-node');
+      label.append(el('strong','',node.name),el('small','',file.split(/[\\/]/).at(-1)+' · '+at));
+      label.title=[node.name,file,at].join(' · ');
+      this.items.set(node.key,label);
+      return label;
+    }
+    connection({pair,peer,direction}) {
+      const {canvas,t}=this;
+      const arrow=direction==='out'?'→':direction==='in'?'←':pair.kind==='overlap'?'—':'↔';
+      const jump=button(arrow+' '+peer.name,()=>this.focus(peer),'uml-index-peer');
+      jump.title=[peer.name,peer.row.path,location(peer.row)].join(' · ');
+      const message=pair.links.length>1?t('消息','Messages')+' × '+pair.links.length:
+        pair.links[0].detail || t('查看关系','Inspect link');
+      const inspect=button(message,()=>{
+        const {positions}=canvas.layout;
+        canvas.camera.centerPair(positions.get(this.anchor),positions.get(peer.key));
+        canvas.selectEdge(pair);
+        canvas.info.scrollIntoView({block:'nearest'});
+      },'uml-index-link');
+      inspect.title=canvas.edgeName(pair)+' · '+message;
+      this.items.set(pair.key,inspect);
+      return el('div','uml-index-relation uml-'+direction,jump,inspect);
+    }
+  }
+
   class source_uml_view {
     constructor({t,overview,history,activate,save,onKind,locate}) {
       Object.assign(this,{t,overview,history,activate,save,onKind,locate});
@@ -63,12 +216,20 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const history={visit:(key,restore)=>this.bookmark(kind,key,restore)};
       const canvas=ZephyrProjectPanorama.mount({t:this.t,flow:kind==='activity',projection:true,history,
         activate:()=>this.activate(kind),reveal:(row,preserveFocus)=>this.reveal(row,preserveFocus),locateInProject:item=>this.locate(kind,item),
-        edgeCaption:kind==='communication'?(pair,action,count)=>count || (pair.kind==='io'?pair.links[0].row.name:action):undefined,
+        edgeCaption:kind==='communication'?(pair,action,count)=>{
+          if (count) return count;
+          if (pair.kind==='call') return false;
+          return pair.kind==='io'?pair.links[0].row.name:action;
+        }:undefined,
         details:kind==='communication'?(fn,mode)=>{
           if (mode==='flow') {this.overview.choose(fn.id);this.activate('activity');}
           else {this.overview.activate?.();this.overview.open_function(fn.id,mode);}
         }:undefined});
       if (canvas.locateSymbol) canvas.locateSymbol.hidden=true;
+      const navigator=new diagram_index(canvas,this.t);
+      canvas.selectionInspector=()=>{navigator.sync();};
+      canvas.navigator=navigator;
+      if (!canvas.flow) canvas.camera.controls.append(ZephyrProjectDiagram.paneToggle(canvas.root,canvas.camera,this.t));
       if (kind==='activity') canvas.checks=globalThis.ZephyrFlowChecks?.attach(canvas,(id,step)=>this.overview.check_location(id,step));
       canvas.viewport.setAttribute('aria-label',kind==='activity'?this.t('函数 UML 活动图','Function UML activity diagram'):
         this.t('应用 UML 通信图','Application UML communication diagram'));
@@ -128,6 +289,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
           else reason=t('此函数尚无法生成可靠的活动图。','A reliable activity diagram is unavailable for this function.');
         }
         canvas.clear(reason);
+        canvas.navigator.sync();
         if (fn && graph?.diagnostic) canvas.info.append(button(t('定位到条件标签','Go to conditional label'),
           ()=>overview.send('flowLocation',{revision:model.revision,id:fn.id,step:'diagnostic'})));
         else if (fn && graph) canvas.info.append(button(t('打开函数源码','Open function source'),()=>overview.reveal(fn)));
