@@ -372,24 +372,58 @@ function incompatible_sdk(host_tools,version_script,installed) {
 function* compilerTests(args) {
   for (const {words} of conditionTerms(args)) {
     if (words.length===1 && Array.isArray(words[0])) yield* compilerTests(words[0]);
-    else if (words.length===3 && words[1]==='STREQUAL' && !words.some(Array.isArray)) yield words;
+    else if (words.length===3 && !words.some(Array.isArray) &&
+             (words[1]==='STREQUAL' || words[1]==='IN_LIST')) yield words;
   }
 }
 
-// The selector can be on either side of STREQUAL. Only positive
-// comparisons with an explicit family name are picker candidates.
+// Resolve only literal local lists. Never run vendor CMake during discovery.
+// A conditional edit or unknown transformation invalidates the entire list;
+// a subsequent unconditional set() can establish it again.
+function updateFamilies(lists,command,args,nested) {
+  const list=command==='list';
+  const name=literal(args[list ? 1 : 0]);
+  if (!name) return;
+  const previous=lists.get(name);
+  if (list && ['LENGTH','GET','JOIN','SUBLIST','FIND'].includes(args[0])) {
+    lists.delete(literal(args.at(-1)));
+    return;
+  }
+  if (list && !previous) return;
+  lists.delete(name);
+  if (nested || command==='unset' || (list && !['APPEND','PREPEND'].includes(args[0]))) return;
+  const values=args.slice(list ? 2 : 1).flatMap(word=>literal(word).split(';'));
+  if (!values.length || values.some(value=>!/^[\w.+-]+$/.test(value) ||
+      ['CACHE','PARENT_SCOPE'].includes(value))) return;
+  const families=list ? previous : new Set();
+  for (const value of values) families.add(value);
+  lists.set(name,families);
+}
+
+// Only positive comparisons with an explicit family name or list count.
 function integrationRules(script) {
   const families=new Set();
-  let llvm=false,byFamily=false;
+  const lists=script.includes('IN_LIST') ? new Map() : undefined;
+  let llvm=false,byFamily=false,depth=0;
   const selector=/^(?:TOOLCHAIN_VARIANT_COMPILER|\$\{TOOLCHAIN_VARIANT_COMPILER\}|"\$\{TOOLCHAIN_VARIANT_COMPILER\}")$/;
   for (const {command,args} of cmakeCommands(script)) {
+    if (lists) {
+      if (['if','function','macro','foreach','while','block'].includes(command)) depth++;
+      if (['endif','endfunction','endmacro','endforeach','endwhile','endblock'].includes(command)) depth--;
+      if (command==='set' || command==='unset' || command==='list')
+        updateFamilies(lists,command,args,depth!==0);
+    }
     if (command==='include') {
       const file=literal(args[0]);
       if (file.endsWith('/llvm/generic.cmake')) llvm=true;
       if (file.endsWith('/${TOOLCHAIN_VARIANT_COMPILER}/generic.cmake')) byFamily=true;
     }
     if (command!=='if' && command!=='elseif') continue;
-    for (const [left,,right] of compilerTests(args)) {
+    for (const [left,operator,right] of compilerTests(args)) {
+      if (operator==='IN_LIST') {
+        if (selector.test(left)) for (const family of lists.get(right) || []) families.add(family);
+        continue;
+      }
       if (selector.test(left)===selector.test(right)) continue;
       const family=selector.test(left) ? right : left;
       const literal=/^(?:"([\w.+-]+)"|([\w.+-]+))$/.exec(family);

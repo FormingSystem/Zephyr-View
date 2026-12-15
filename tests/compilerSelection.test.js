@@ -1098,6 +1098,43 @@ test('vendor family discovery follows balanced condition groups and skips negate
   assert.deepEqual(await variants(),['vendor'],'do not infer a family from a partial command during a save');
 });
 
+test('vendor IN_LIST gates follow literal declarations, compound tests and checkout edits',async t=>{
+  const {base,root,sdk}=await fixture(t);
+  const file='cmake/toolchain/vendor/generic.cmake';
+  const rules=[
+    'set(drivers "gnu;llvm" armclang)',
+    'list(APPEND drivers "dsp-v2" llvm)',
+    'list(PREPEND drivers xt-clang)',
+    'if(DEFINED SDK AND ("${TOOLCHAIN_VARIANT_COMPILER}" IN_LIST drivers))',
+    '  include(${SDK}/${TOOLCHAIN_VARIANT_COMPILER}/generic.cmake)',
+    'endif()'
+  ].join('\n');
+  const variants=()=>catalog.toolchain_variants(base,root);
+  await put(root,file,rules);
+  assert.deepEqual(await variants(),['vendor','vendor/armclang','vendor/dsp-v2','vendor/gnu','vendor/llvm','vendor/xt-clang']);
+  await put(root,file,rules.replace('"gnu;llvm" armclang','iar').replace('dsp-v2" llvm','dsp-v2"'));
+  assert.deepEqual(await variants(),['vendor','vendor/dsp-v2','vendor/iar','vendor/xt-clang']);
+  await put(base,'cmake/toolchain/zephyr/generic.cmake',rules);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const choices=await catalog.sdk_catalog(sdk,base,{arch:'arm',config:new Map()});
+  assert.deepEqual(choices.options.map(option=>option.variant),['zephyr/gnu','zephyr/llvm']);
+});
+
+test('do not offer dynamic, invalidated, negated or reversed compiler lists',async t=>{
+  const {base,root}=await fixture(t);
+  const lines=[];
+  for (const mutation of ['unset(names)','list(REMOVE_ITEM names hidden)','set(names CACHE STRING label)',
+    'if(OPTION)\nlist(APPEND names maybe)\nendif()', 'set(names "${DYNAMIC}")',
+    'list(APPEND names ${OTHER})', 'list(FIND names hidden names)']) {
+    lines.push('set(names hidden)',mutation,'if(TOOLCHAIN_VARIANT_COMPILER IN_LIST names)','endif()');
+  }
+  lines.push('set(names hidden)','if(NOT TOOLCHAIN_VARIANT_COMPILER IN_LIST names)',
+    'elseif(names IN_LIST TOOLCHAIN_VARIANT_COMPILER)','endif()',
+    'set(names visible)','if(TOOLCHAIN_VARIANT_COMPILER IN_LIST names)','endif()');
+  await put(root,'cmake/toolchain/vendor/generic.cmake',lines.join('\n'));
+  assert.deepEqual(await catalog.toolchain_variants(base,root),['vendor','vendor/visible']);
+});
+
 test('vendor families accept reversed and compound checks without offering commented SDKs',async t=>{
   const {base,root,sdk}=await fixture(t);
   await put(root,'cmake/toolchain/vendor/generic.cmake',[
