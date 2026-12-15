@@ -130,9 +130,11 @@ globalThis.ZephyrCallPath=(()=>{
     const targetState=state(target);
     if (targetState==='inactive') return {nodes,truncated:false};
     nodes.set(target.id,{fn:target,distance:0,compileState:targetState,groups:[]});
-    let truncated=false;
+    let truncated=false,completeDepth=0;
     // Map iteration visits newly appended nodes in breadth-first order.
     search: for (const child of nodes.values()) {
+      // A cutoff may leave equal-length alternatives undiscovered one level up.
+      completeDepth=child.distance;
       const distance=child.distance+1;
       for (const caller of up(child.fn.id)) {
         const {fn}=caller;
@@ -154,7 +156,7 @@ globalThis.ZephyrCallPath=(()=>{
         if (blocked) parent.next=!known && group.sites.length===1?{fn:child.fn,next:child.next}:undefined;
       }
     }
-    return {nodes,truncated};
+    return {nodes,truncated,completeDepth};
   }
 
   // Keep only the local chain alive if a view saves this choice for later.
@@ -229,13 +231,48 @@ globalThis.ZephyrCallPath=(()=>{
     return {...result,path};
   }
 
+  // The reverse search starts at the target. Attach callers on the way back
+  // from it so an ambiguous step never leaves a partial branch in the tree.
+  function entryTree({nodes,completeDepth},entries,page) {
+    const target=nodes.values().next().value;
+    const branch=(fn,site)=>({fn,site,entry:undefined,children:[],count:0});
+    const tree=target && branch(target.fn),choices=[];
+    function attach(node) {
+      let row=tree;
+      if (node!==target) {
+        const {fn,groups}=node;
+        if (groups.length!==1 || groups[0].sites.length!==1) return;
+        const {fn:callee,sites:[site]}=groups[0];
+        const parent=attach(nodes.get(callee.id));
+        if (!parent) return;
+        row=parent.children.find(child=>child.fn===fn && child.site===site);
+        if (!row) {
+          row=branch(fn,site);
+          parent.children.push(row);
+        }
+      }
+      row.count++;
+      return row;
+    }
+    for (const entry of new Set(Array.isArray(page)?page:empty)) {
+      if (!entry || entries.get(entry.fn?.id)!==entry) continue;
+      const node=nodes.get(entry.fn.id);
+      if (node.fn!==entry.fn) continue;
+      const row=node.distance<=completeDepth?attach(node):undefined;
+      if (row) row.entry=entry;
+      else choices.push(entry);
+    }
+    return {tree,choices};
+  }
+
   // An origin can share a suffix with other origins. Expand only the selected
   // origin's shortest routes, once, without enumerating paths through diamonds.
-  function routePicker(nodes,roots) {
-    const ids=new Set(roots.map(root=>root.fn.id));
+  function routePicker(search,roots) {
+    const {nodes}=search;
+    const entries=new Map(roots.map(root=>[root.fn.id,root]));
     let selected,members;
     function contains(rootId,callerId) {
-      if (!ids.has(rootId) || !nodes.has(callerId)) return false;
+      if (!entries.has(rootId) || !nodes.has(callerId)) return false;
       if (rootId===callerId) return true;
       if (nodes.get(callerId).distance>=nodes.get(rootId).distance) return false;
       if (selected!==rootId) {
@@ -246,7 +283,7 @@ globalThis.ZephyrCallPath=(()=>{
       return members.has(callerId);
     }
     const options=(rootId,callerId)=>contains(rootId,callerId)?nodes.get(callerId).groups:empty;
-    return {contains,options};
+    return {contains,options,entryMap:page=>entryTree(search,entries,page)};
   }
 
   function index({applicationUri,functions=[],files=[],entries=[],interrupts={},workItems=[],objects=[]}) {
@@ -389,7 +426,8 @@ globalThis.ZephyrCallPath=(()=>{
 
     function origins(id,states) {
       const state=row=>status(row,states);
-      const {nodes,truncated}=shortestRoutes(byId.get(id),up,state);
+      const search=shortestRoutes(byId.get(id),up,state);
+      const {nodes,truncated}=search;
       const found=[];
       for (const {fn,distance,compileState,groups} of nodes.values()) {
         // Reverse discovery order need not match source order in the caller.
@@ -405,7 +443,7 @@ globalThis.ZephyrCallPath=(()=>{
         }
         if (labels.size) found.push({fn,label:[...labels].join(' · '),distance,compileState:confirmed?compileState:'unknown'});
       }
-      const picker=routePicker(nodes,found);
+      const picker=routePicker(search,found);
       const compare=prefix=>compareRoutes(prefix,{target:byId.get(id),nodes,truncated,up,down,state,contains:picker.contains});
       return {roots:found,truncated,state,compare,...picker};
     }

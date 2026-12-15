@@ -435,6 +435,100 @@ test('origins keep each bound entry once and offer only its shortest branches in
   assert.deepEqual(self.options(main.id,main.id),[]);
 });
 
+test('entry maps share exact suffixes and count only requested origins, including the target',()=>{
+  const call=id=>({direction:'call',name:'run',line:9,column:4,targets:[id]});
+  const functions=[[],[0],[1],[1],[0],[4]].map((targets,id)=>({id,name:'run',calls:targets.map(call)}));
+  const entries=functions.map(fn=>({name:'worker'+fn.id,targets:[fn.id]}));
+  const index=ZephyrCallPath.index({functions,entries});
+  let reads=0;
+  const trace=index.origins(0,{get(){reads++;}});
+  const before=reads;
+  const root=id=>trace.roots.find(row=>row.fn===functions[id]);
+  const page=Object.freeze([root(3),root(2),root(1),root(0),root(5)]);
+  const {tree,choices}=trace.entryMap(page);
+  assert.deepEqual(choices,[]);
+  assert.equal(tree.fn,functions[0]);
+  assert.equal(tree.site,undefined);
+  assert.equal(tree.entry,root(0));
+  assert.equal(tree.count,5);
+  assert.deepEqual(tree.children.map(row=>[row.fn.id,row.count]),[[1,3],[4,1]]);
+  const [shared,other]=tree.children;
+  assert.equal(shared.site,functions[1].calls[0]);
+  assert.equal(shared.entry,root(1));
+  assert.equal(other.entry,undefined);
+  assert.equal(other.children[0].entry,root(5));
+  assert.deepEqual(shared.children.map(row=>row.fn.id),[3,2]);
+  for (const row of shared.children) {
+    assert.equal(row.entry,root(row.fn.id));
+    assert.equal(row.site,row.fn.calls[0]);
+    assert.equal(row.count,1);
+  }
+  const next=trace.entryMap([root(2)]).tree;
+  assert.equal(next.count,1);
+  assert.equal(next.children[0].entry,undefined);
+  assert.equal(tree.count,5);
+  assert.equal(reads,before,'paging must reuse the settled shortest paths');
+});
+
+test('entry maps leave equal branches and repeated calls unresolved even below a unique prefix',()=>{
+  const model=build_project_flow([file('choices.c',[
+    'int main(void) { choose(); return 0; }',
+    'void choose(void) { a(); b(); }',
+    'void a(void) { sink(); }',
+    'void b(void) { sink(); }',
+    'void worker(void) { repeat(); }',
+    'void repeat(void) { sink(); sink(); }',
+    'void direct(void) { a(); sink(); }',
+    'void sink(void) {}',
+    'K_THREAD_DEFINE(io, 1024, worker, 0, 0, 0, 5, 0, 0);',
+    'K_THREAD_DEFINE(ui, 1024, direct, 0, 0, 0, 5, 0, 0);'
+  ])]);
+  const [main,,,,worker,repeat,direct,sink]=model.functions;
+  const index=ZephyrCallPath.index(model),trace=index.origins(sink.id);
+  const page=[worker,main,direct].map(fn=>trace.roots.find(row=>row.fn===fn));
+  const {tree,choices}=trace.entryMap(page);
+  assert.equal(tree.count,1);
+  assert.deepEqual(names(tree.children),['direct']);
+  assert.equal(tree.children[0].site,direct.calls[1]);
+  assert.equal(choices.length,2);
+  assert.equal(choices[0],page[0]);
+  assert.equal(choices[1],page[1]);
+  const active=index.origins(sink.id,new Map([[repeat.calls[0],'inactive']]));
+  const resolved=active.entryMap(active.roots);
+  assert.deepEqual(names(resolved.choices),['main']);
+  assert.equal(resolved.tree.children.find(row=>row.fn===repeat).site,repeat.calls[1]);
+});
+
+test('entry maps reject copied, stale and foreign roots and count each original record once',()=>{
+  const model=readingModel(),index=ZephyrCallPath.index(model);
+  const [main,step]=model.functions,trace=index.origins(step.id);
+  const [root]=trace.roots;
+  const invalid=[null,undefined,{},main,root.fn,{...root},index.origins(step.id).roots[0],index.origins(main.id).roots[0]];
+  const {tree,choices}=trace.entryMap([...invalid,root,root]);
+  assert.equal(tree.count,0);
+  assert.deepEqual(tree.children,[]);
+  assert.deepEqual(choices,[root]);
+  const self=index.origins(main.id),entry=self.roots[0];
+  assert.equal(self.entryMap([entry,entry]).tree.count,1);
+  assert.equal(self.entryMap(invalid).tree.count,0);
+  assert.deepEqual(index.origins(-1).entryMap([entry]),{tree:undefined,choices:[]});
+});
+
+test('entry maps defer incomplete search layers without losing settled routes',()=>{
+  const call=id=>({direction:'call',name:'f'+id,targets:[id]});
+  const functions=[[],[0],[0],[1,2]].map((targets,id)=>({id,name:'f'+id,calls:targets.map(call)}));
+  functions.push({id:4,name:'overflow',calls:Array(32768).fill(call(1))});
+  const entries=[{name:'settled',targets:[1]},{name:'partial',targets:[3]}];
+  const trace=ZephyrCallPath.index({functions,entries}).origins(0);
+  assert.equal(trace.truncated,true);
+  assert.equal(trace.options(3,3).length,1,'the second equal route was beyond the cutoff');
+  const {tree,choices}=trace.entryMap(trace.roots);
+  assert.deepEqual(names(choices),['f3']);
+  assert.equal(tree.count,1);
+  assert.deepEqual(names(tree.children),['f1']);
+  assert.equal(tree.children[0].entry,trace.roots[0]);
+});
+
 test('comparison auto-follows a unique prefix, keeping longer alternatives and distinct source sites',()=>{
   const model=build_project_flow([file('compare.c',[
     'int main(void) { run(); return 0; }',
