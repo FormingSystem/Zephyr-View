@@ -215,7 +215,8 @@ function createTargetPicker(adapter){
     const matches=matchingTargets(choices,term.value);
     status.textContent=matches.length?tr('匹配 ','Matches · ')+matches.length:tr('没有匹配项','No matches');
     const displayed=matches.slice(0,open.limit);
-    const select=value=>{close(true);adapter.select(kind,value);};
+    const choose=open.local?.select ?? (value=>adapter.select(kind,value));
+    const select=value=>{close(true);choose(value);};
     list.replaceChildren(...displayed.map(choice=>targetChoiceButton(choice,select)));
     open.more.hidden=matches.length<=displayed.length;
     if(!open.more.hidden)status.textContent+=' · '+tr('已显示 ','Showing ')+displayed.length;
@@ -237,16 +238,18 @@ function createTargetPicker(adapter){
     if(open?.button===button){close(true);return;}
     close();
     const request=++serial,box=document.createElement('section');box.className='target-picker';
-    const title={board:tr('搜索开发板、SoC、CPU，或输入完整 BOARD','Search boards, SoCs and CPUs, or enter a full BOARD target'),app:tr('应用名称或路径','Application name or path'),build:tr('构建目录','Build directory')}[kind];
+    const local=kind==='compiler' ? adapter.compiler(button) : undefined;
+    const title=local?.title ?? {board:tr('搜索开发板、SoC、CPU，或输入完整 BOARD','Search boards, SoCs and CPUs, or enter a full BOARD target'),app:tr('应用名称或路径','Application name or path'),build:tr('构建目录','Build directory')}[kind];
     box.innerHTML='<div class="picker-bar"><input class="input" type="search" placeholder="'+esc(title)+'" aria-label="'+esc(title)+'"><button type="button" class="picker-close" aria-label="'+tr('关闭','Close')+'">×</button></div><small role="status"></small><div class="picker-results"></div>';
-    const anchor=button.closest('.target-field,.studio-target,.row')||button;
+    const anchor=button.closest('.compiler-controls,.target-field,.studio-target,.row')||button;
     anchor.after(box);button.setAttribute('aria-expanded','true');
-    open={request,box,button,kind,root:kind!=='board' && adapter.directoryRoot?.(),term:box.querySelector('input'),status:box.querySelector('[role=status]'),list:box.querySelector('.picker-results')};
+    open={request,box,button,kind,local,choices:local?.choices,root:kind!=='board' && adapter.directoryRoot?.(),term:box.querySelector('input'),status:box.querySelector('[role=status]'),list:box.querySelector('.picker-results')};
     open.selected=adapter.current?.(kind) ?? anchor.querySelector('code[title]')?.title;
-    open.limit=100;open.more=document.createElement('button');open.more.type='button';open.more.hidden=true;
+    const batch=local ? 12 : 100;
+    open.limit=batch;open.more=document.createElement('button');open.more.type='button';open.more.hidden=true;
     open.more.textContent=tr('显示更多','Show more');
     open.more.onclick=()=>{
-      const next=open.list.childElementCount;open.limit+=100;update();open.list.children[next]?.focus();
+      const next=open.list.childElementCount;open.limit+=batch;update();open.list.children[next]?.focus();
     };
     box.append(open.more);
     if(kind==='board' && adapter.boardChoice){
@@ -273,7 +276,8 @@ function createTargetPicker(adapter){
     }
     const browse=document.createElement('button');browse.textContent=kind==='board'?tr('指定 Zephyr 源码目录…','Locate Zephyr source…'):tr('浏览本地目录…','Browse folders…');
     browse.onclick=()=>{adapter.browse(kind);};
-    if(adapter.browse)box.append(browse);box.querySelector('.picker-close').onclick=()=>close(true);open.term.oninput=()=>{open.restored=undefined;open.limit=100;update();};
+    if(adapter.browse && !local)box.append(browse);
+    box.querySelector('.picker-close').onclick=()=>close(true);open.term.oninput=()=>{open.restored=undefined;open.limit=batch;update();};
     box.onkeydown=e=>{
       if(e.key==='Escape'){e.preventDefault();close(true);return;}
       const nodes=[open.term,...open.list.children];
@@ -292,14 +296,14 @@ function createTargetPicker(adapter){
       open.limit=saved.limit;
       open.restored=saved;
     }
-    update();
     if(!saved || saved.focus || saved.control>=0)open.term.focus({preventScroll:Boolean(saved)});
+    update();
     if(saved?.control===0)open.term.setSelectionRange(saved.start,saved.end);
     if(saved?.control>0)fixedControls()[saved.control]?.focus({preventScroll:true});
-    adapter.load(kind,request);
+    if(!local)adapter.load(kind,request);
   }
   function results(data){
-    if(!open||data?.picker!==open.request)return;
+    if(!open||open.local||data?.picker!==open.request)return;
     open.choices=data.items?.map(value=>targetChoice(value,open.kind,open.root,open.selected));
     open.error=data.error;update();
     open.box.querySelector('.discovery-diagnostics')?.remove();

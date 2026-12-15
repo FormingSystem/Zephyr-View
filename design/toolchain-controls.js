@@ -108,6 +108,14 @@ class compiler_selection {
     this.apply = apply;
     this.manual = manual;
     this.drafts = new Map();
+    const populate=event=>{
+      const field=event.target;
+      if (!field.matches('[data-compiler-options][data-deferred]')) return;
+      field.innerHTML=this.options(field.value,true);
+      field.removeAttribute('data-deferred');
+    };
+    document.addEventListener('focusin',populate);
+    document.addEventListener('pointerdown',populate);
     document.addEventListener('change', event => {
       if (event.target.matches('[data-compiler-options]')) this.change(event.target.closest('[data-compiler-form]'));
     });
@@ -126,6 +134,7 @@ class compiler_selection {
     const model = state.compilerChoices || (state.folder && state.trusted === false ? {reason:'trust',options:[]} : undefined);
     if (!model) return '';
     this.model = model;
+    this.searchRows = undefined;
     const current = compiler_recorded_choice(model);
     const saved = this.drafts.get(model.scope);
     const available = id => id === 'auto' || model.options.some(option => option.id === id);
@@ -133,29 +142,66 @@ class compiler_selection {
     if (choice === current || !available(saved)) this.drafts.delete(model.scope);
     const disabled = !state.trusted || !state.folder || state.busy || !model.scope || model.reason==='selectBoard';
     this.disabled = disabled;
-    const option = (id, label) => '<option value="'+esc(id)+'"'+(id===choice?' selected':'')+'>'+esc(label)+'</option>';
-    const seen = new Set(), duplicates = new Set();
-    for (const {label} of model.options) {
-      if (seen.has(label)) duplicates.add(label);
-      else seen.add(label);
-    }
-    const choices = option('auto',tr('自动 · 采用工程或 Zephyr 的选择','Automatic · use project or Zephyr selection'))+
-      (current === '' ? '<option value="" disabled'+(choice===''?' selected':'')+'>'+tr('已保存的选择当前不可用','Saved selection currently unavailable')+'</option>' : '')+
-      model.options.map(item => {
-        const duplicate = duplicates.has(item.label);
-        const display = ZephyrPathDisplay.path(item.label)+(duplicate?' · '+ZephyrPathDisplay.path(item.path):'');
-        const recommended = model.reason !== 'explicit' && item.id === model.recommendedId;
-        return option(item.id, display+(recommended?tr(' · 推荐',' · recommended'):''));
-      }).join('');
-    const select = '<select data-compiler-options aria-label="'+tr('当前目标的编译器','Compiler for this target')+'"'+(disabled?' disabled':'')+'>'+choices+'</select>';
+    const deferred=model.options.length>64;
+    const choices=this.options(choice,!deferred);
+    const select = '<select data-compiler-options'+(deferred?' data-deferred':'')+' aria-label="'+tr('当前目标的编译器','Compiler for this target')+'"'+(disabled?' disabled':'')+'>'+choices+'</select>';
     const button = '<button type="button" data-apply-compiler'+(disabled || choice===current?' disabled':'')+'>'+tr('应用','Apply')+'</button>';
+    const search = model.options.length>6 ? '<button type="button" data-act="target:search:compiler" aria-expanded="false"'+
+      (disabled?' disabled':'')+'>'+tr('查找编译器','Find compiler')+'</button>' : '';
     const source = model.architecture_source === '.config' ? '.config' : model.architecture_source ? tr('开发板元数据','Board metadata') : '';
     const architecture = [state.page==='workspace'?state.board:'',model.architecture, source].filter(Boolean).join(' · ');
     const reason = compiler_reason(model);
     return '<div class="target-compiler" data-compiler-form><div class="compiler-caption"><strong>'+tr('目标编译器','Target compiler')+
       '</strong>'+(architecture?'<small>'+esc(architecture)+'</small>':'')+'</div><div data-compiler-path aria-live="polite">'+this.path(choice)+
-      '</div><div class="compiler-controls">'+select+button+'</div>'+
+      '</div><div class="compiler-controls">'+select+'<div class="compiler-actions">'+search+button+'</div></div>'+
       project_compiler_readings(model)+compiler_directory(state, model, disabled)+(reason ? '<small>'+esc(reason)+'</small>' : '')+this.external_tools(disabled)+'</div>';
+  }
+
+  // Long catalogs stay out of folded panels. Opening the native selector
+  // still exposes every candidate and disambiguates duplicate labels.
+  options(choice,all) {
+    const model=this.model;
+    const current=compiler_recorded_choice(model);
+    const option = (id, label) => '<option value="'+esc(id)+'"'+(id===choice?' selected':'')+'>'+esc(label)+'</option>';
+    const rows = all ? model.options : model.options.filter(item=>item.id===choice);
+    const seen = new Set(), duplicates = new Set();
+    for (const {label} of rows) {
+      if (seen.has(label)) duplicates.add(label);
+      else seen.add(label);
+    }
+    return option('auto',tr('自动 · 采用工程或 Zephyr 的选择','Automatic · use project or Zephyr selection'))+
+      (current === '' ? '<option value="" disabled'+(choice===''?' selected':'')+'>'+tr('已保存的选择当前不可用','Saved selection currently unavailable')+'</option>' : '')+
+      rows.map(item => {
+        const duplicate = duplicates.has(item.label);
+        const display = ZephyrPathDisplay.path(item.label)+(duplicate?' · '+ZephyrPathDisplay.path(item.path):'');
+        const recommended = model.reason !== 'explicit' && item.id === model.recommendedId;
+        return option(item.id, display+(recommended?tr(' · 推荐',' · recommended'):''));
+      }).join('');
+  }
+
+  // Search the catalog already checked for this board. Keep the draft local
+  // until Apply, just as when choosing from the native dropdown.
+  search(button) {
+    const form=button.closest('[data-compiler-form]');
+    const select=form.querySelector('[data-compiler-options]');
+    this.searchRows ??= this.model.options.map(item=>{
+      const path=ZephyrPathDisplay.path(item.path);
+      const label=ZephyrPathDisplay.path(item.label);
+      return {value:item.id,path,label,detail:path,name:label.toLowerCase(),
+        searchable:[path,item.variant,item.family].join(' ').toLowerCase().replaceAll('\\','/')};
+    });
+    const current=select.value;
+    for (const row of this.searchRows) row.current=row.value===current;
+    return {
+      title:tr('搜索编译器名称、版本或路径','Search compiler name, version or path'),
+      choices:this.searchRows,
+      select:id=>{
+        if (!form.isConnected || select.disabled) return;
+        if (select.hasAttribute('data-deferred')) select.innerHTML=this.options(id,false);
+        select.value=id;
+        this.change(form);
+      }
+    };
   }
 
   external_tools(disabled) {

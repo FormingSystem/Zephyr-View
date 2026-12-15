@@ -77,6 +77,7 @@ addEventListener('message',event=>{
 });
 function show(title,body){$('#dialog-title').textContent=title;$('#dialog-body').innerHTML=body;if(!$('#dialog').open)$('#dialog').showModal()}
 const designPicker=createTargetPicker({
+  compiler:button=>demo_compiler.search(button),
   load(kind,request){
     const choices={board:[model.board,'mps2/an386','qemu_cortex_m3','nrf5340dk/nrf5340/cpuapp','nrf5340dk/nrf5340/cpunet',...(model.knownBoards||[])],app:[model.app,'hello_world','synchronization'],build:[dir(),'build/'+model.board.replaceAll('/','_'),'build']};
     designPicker.results({picker:request,items:[...new Set(choices[kind])]});
@@ -98,6 +99,7 @@ function pick(kind,button){
 }
 function go(k){debugSide.source=false;clearTimeout(timer);$('#notice').textContent='';k=route(k);page=k;if(location.hash!=='#'+k)location.hash=k;render();window.scrollTo(0,0)}
 function handle(action,button){const [a,v,x]=action.split(':');
+ if(action==='target:search:compiler')return pick('compiler',button);
  if(a==='showFlash'){
    const panel=$('#build-flash');panel.focus({preventScroll:true});return panel.scrollIntoView({block:'start'});
  }

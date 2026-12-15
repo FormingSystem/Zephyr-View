@@ -10,9 +10,7 @@ const {pathToFileURL} = require('node:url');
 const {promisify} = require('node:util');
 
 function exercisePickerRefresh(refresh,check,get) {
-  let request;
-  targetPicker = createTargetPicker({load:(_kind,id)=>{request=id;}});
-  const results = () => targetPicker.results({picker:request,items:['kit/cpu','kit/companion']});
+  const results = () => targetPicker.results({picker:commands.at(-1).id.request,items:['kit/cpu','kit/companion']});
   targetPicker.show('board',get('[data-act="target:search:board"]'));
   results();
   const search = get('.picker-bar input');
@@ -37,6 +35,53 @@ function exercisePickerRefresh(refresh,check,get) {
   refresh();
   results();
   check(document.activeElement===get('header button'), 'refresh stole focus from navigation');
+  targetPicker.close();
+}
+
+function exerciseCompilers(refresh,check,get,target) {
+  const search='[data-act="target:search:compiler"]';
+  const dropdown='[data-compiler-options]';
+  const field='.picker-bar input';
+  const results='.picker-results button';
+  const apply='[data-apply-compiler]';
+  const before=commands.length;
+  check(!get(search),'small catalog needs no search control');
+  target.compilerChoices.options=Array.from({length:512},(_,index)=>({
+    id:'sdk:'+index,label:'LLVM · Clang',variant:'zephyr/llvm',path:'D:\\SDKs\\release-'+index+'\\bin\\clang.exe'
+  }));
+  refresh();
+  check(get(dropdown).length===1,'no bulk option construction in a folded panel');
+  get('[data-build-section="compiler"] summary').click();
+  get(search).click();
+  check(document.querySelectorAll(results).length===12 && document.activeElement===get(field),'show only first compiler choices');
+  check(document.documentElement.scrollWidth<=innerWidth,'compiler search overflow');
+  const filter=value=>{
+    get(field).value=value;
+    get(field).dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  filter('absent');
+  check(!get(results) && get(apply).disabled,'no automatic change with no matches');
+  filter('LLVM release-472\\bin');
+  check(document.querySelectorAll(results).length===1 && get(results).title.endsWith('472/bin/clang.exe'),'match path and family');
+  get(results).focus();
+  refresh();
+  check(document.activeElement===get(results) && get(field).value.includes('472'),'keep the focused result through refresh');
+  get(results).click();
+  check(!get(field) && get(dropdown).value==='sdk:472' && !get(apply).disabled,'stage choice only');
+  check(get(dropdown).length===2 && get('[data-compiler-path]').textContent.includes('release-472'),'stage with exact path');
+  get(search).click();
+  check(get(results).getAttribute('aria-current')==='true' && get(results).title.includes('472'),'current draft first');
+  get(field).dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  check(!get(field) && get(dropdown).value==='sdk:472' && document.activeElement===get(search),'cancel preserves draft');
+  get(dropdown).focus();
+  check(get(dropdown).length===513 && get(dropdown).value==='sdk:472','native list expands with selected option');
+  check(commands.length===before,'no implicit compiler writes or discovery on search');
+  get(apply).click();
+  check(commands.length===before+1 && commands.at(-1).action==='compiler' && commands.at(-1).id==='sdk:472' &&
+    commands.at(-1).scope==='project','apply exact target and compiler');
+  target.compilerChoices.options=[];
+  refresh();
+  check(!get(search) && get(dropdown).value==='auto','discard a vanished candidate');
 }
 
 function exerciseReadiness(check,get,base) {
@@ -174,6 +219,7 @@ function exerciseBuild() {
     refresh();
     check(section('config-files').open && document.activeElement.dataset.inputKind === 'kconfig', 'refresh lost input focus');
     exercisePickerRefresh(refresh,check,get);
+    exerciseCompilers(refresh,check,get,target);
     exerciseReadiness(check,get,target);
     const name='ARMCLANG_TOOLCHAIN_PATH';
     const row={name,planned:{value:'/src/vendor',source:'env'},configured:{value:'/src/old',source:name},matches:false};
@@ -239,15 +285,15 @@ test('build actions stay visible and remedies reveal the affected control across
     const asset = name => pathToFileURL(path.resolve(__dirname,'../extension/media',name)).href;
     const styles = ['design/workbench.css','design/appearance.css','design/build-panel.css','workbench.css'];
     const scripts = ['design/fuzzy','design/pathDisplay','design/build-context','design/configuration-inputs','design/build-panel',
-      'design/toolchain-controls','flashPlan','flashPanel','setupViews','buildControls','buildLaunch','build_page','workbench'];
+      'design/toolchain-controls','targetPicker','flashPlan','flashPanel','setupViews','buildControls','buildLaunch','build_page','workbench'];
     const head = styles.map(file => '<link rel="stylesheet" href="'+asset(file)+'">').join('');
     const body = scripts.map(file => '<script src="'+asset(file+'.js')+'"></script>').join('');
     const template=await fs.readFile(path.resolve(__dirname,'../extension/media/design/index.html'),'utf8');
     const header=template.match(/<header>[\s\S]*?<\/header>/)[0].replace(/<button id="sidebar-toggle"[\s\S]*?<\/button>/,'');
     await fs.writeFile(path.join(dir,'view.html'),'<!doctype html><html lang="en"><meta charset="utf-8">'+head+
       header+'<main id="main" class="native-grid"></main>'+
-      '<script>const commands=[],host={postMessage:m=>commands.push(m)},send=(action,id)=>commands.push({action,id});</script>'+body+
-      '<script>const studioArgumentDrafts=new Map(),displayModuleState=()=>{},model={env:{}},stored=()=>({}),studioView={leave(){}},$=s=>document.querySelector(s);let targetPicker;'+exercisePickerRefresh.toString()+exerciseReadiness.toString()+';('+exerciseBuild.toString()+')();</script></html>');
+      '<script>const live={version:1},discovery_diagnostics=()=>"",commands=[],host={postMessage:m=>commands.push(m)},send=(action,id)=>commands.push({action,id});</script>'+body+
+      '<script>const studioArgumentDrafts=new Map(),displayModuleState=()=>{},model={env:{}},stored=()=>({}),studioView={leave(){}},$=s=>document.querySelector(s);'+exerciseCompilers.toString()+exercisePickerRefresh.toString()+exerciseReadiness.toString()+';('+exerciseBuild.toString()+')();</script></html>');
     const runner = path.join(dir,'index.html');
     const widths = [360,612,1440];
     await fs.writeFile(runner,'<!doctype html><pre id="reports"></pre><script>const results=[];'+

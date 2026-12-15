@@ -1,5 +1,6 @@
 'use strict';
 const targetPicker=createTargetPicker({
+  compiler:button=>target_compiler.search(button),
   directoryRoot:()=>live?.folder,
   current:kind=>live?.[kind],
   load:(kind,request)=>send('targetList',{kind,request}),
