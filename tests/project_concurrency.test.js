@@ -1410,6 +1410,78 @@ test('choose a comparison by access column and exact IRQ without replacing the c
     }});
 });
 
+test('walk filtered comparison sites across pages and keep the exact IRQ, column and anchor',browser_required,async t=>{
+  const reads=Array(3).fill('  k_sem_take(&done,K_NO_WAIT); k_sem_take(&done,K_NO_WAIT);');
+  const model=view([file('src/events.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void produce(void) { post(); }',
+    'void capture_first(void) {',...reads,'}',
+    'void other(void) { k_sem_take(&done,K_NO_WAIT); }',
+    'void capture_last(void) {',...reads,'}',
+    'void interrupt(void) { capture_first(); capture_last(); }',
+    'void dispatch(void) { capture_first(); other(); capture_last(); }',
+    'K_THREAD_DEFINE(writer,1024,produce,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,interrupt,0,0);',
+    'IRQ_CONNECT(70,1,dispatch,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const history=ZephyrProjectDiagram.history(window);
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,msg)=>sent.push(msg),history});
+      document.body.append(panel.root);if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const choose=()=>q('.concurrency-choose-peer').click(),clear=()=>q('.concurrency-clear-peer');
+      const items=()=>all('.concurrency-peer-picker .concurrency-match');
+      const type=value=>{
+        const field=q('.concurrency-peer-picker input');
+        field.value=value;field.dispatchEvent(new Event('input'));
+      };
+      const fn=name=>model.functions.find(f=>f.name===name);
+      const first=fn('capture_first'),last=fn('capture_last');
+      all('.concurrency-site').find(node=>node.textContent.includes('post')).click();
+      q('.concurrency-site-origin').click();q('.concurrency-compare').click();
+      const pair=panel.finder.comparison,pin=panel.pinned,route=q('.concurrency-route-call'),count=sent.length;
+      const selected=()=>pair.other.list.querySelector('[aria-pressed=true] code')?.textContent;
+      choose();type('IRQ 7');
+      check(items().length===6 && clear().hidden,'do not commit a draft search');
+      items()[5].click();
+      check(!clear().hidden && clear().textContent.includes('IRQ 7') && pair.counter.textContent==='6 / 12' &&
+        pair.peer.row===first.calls[5] && selected()==='IRQ 7','activate just the twelve IRQ 7 accesses');
+      let scans=0;
+      const filter=pair.other.filter,text=filter.text.bind(filter);
+      filter.text=entry=>{scans++;return text(entry);};
+      pair.next.click();
+      check(pair.counter.textContent==='7 / 12' && pair.peer.row===last.calls[0] && selected()==='IRQ 7',
+        'skip IRQ 70 between pages and follow the matching registration into another handler');
+      choose();
+      check(items()[0].getAttribute('aria-pressed')==='true' && !scans,'reopen at the active match without searching again');
+      type('IRQ 70');choose();
+      scans=0;
+      pair.next.click();
+      check(pair.peer.row===last.calls[1] && selected()==='IRQ 7','a cancelled search does not change the active scope');
+      choose();
+      check(items()[1].getAttribute('aria-pressed')==='true' && q('.concurrency-peer-picker input').value==='IRQ 7',
+        'reopen the committed query and exact second column');
+      choose();
+      for (let i=0;i<5;i++) pair.next.click();
+      check(!scans && pair.peer.row===last.calls[5] && pair.counter.textContent==='12 / 12','stop at the last match without rescanning');
+      pair.prev.click();
+      check(pair.peer.row===last.calls[4] && sent.length===count && panel.pinned===pin &&
+        route===q('.concurrency-route-call'),'reverse without editor jumps or redrawing the current path');
+      clear().click();
+      check(clear().hidden && pair.peer.row===last.calls[4] && pair.counter.textContent==='12 / 13' &&
+        selected()==='IRQ 7','return to the unfiltered rank without moving the peer');
+      history.go(-1);
+      check(!clear().hidden && pair.counter.textContent==='11 / 12' && selected()==='IRQ 7','back restores the scoped walk');
+      q('.concurrency-comparison button[data-kind=take]').click();
+      check(clear().hidden && pair.counter.textContent==='12 / 13','a direction change releases the peer filter');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'comparison and controls fit in narrow panels');
+    }});
+});
+
 test('shared registrations align both access paths and expose the first different call site, not a schedule',browser_required,async t=>{
   const model=view([file('src/signals.c',[
     'K_SEM_DEFINE(done,0,1);',

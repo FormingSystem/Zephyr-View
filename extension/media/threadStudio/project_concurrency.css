@@ -303,6 +303,11 @@
 .concurrency-fixed-entry>.concurrency-site-origins>.concurrency-steps>:is(strong,.concurrency-origin-pages) {display:none;}
 .concurrency-choose-peer::before {content:"▸";margin-inline-end:.32em;}
 .concurrency-choose-peer[aria-expanded=true]::before {content:"▾";}
+.concurrency-comparison .concurrency-footer .concurrency-clear-peer {
+  max-width:min(36ch,100%);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  border-color:var(--diagram-accent);background:color-mix(in srgb,var(--diagram-accent) 9%,var(--diagram-paper));
+}
+.concurrency-comparison .concurrency-clear-peer::before {content:"×";margin-inline-end:.35em;}
 .concurrency-peer-picker {
   display:grid;gap:.35rem;min-width:0;padding:.45rem .55rem;
   border-inline-start:3px solid var(--diagram-irq);

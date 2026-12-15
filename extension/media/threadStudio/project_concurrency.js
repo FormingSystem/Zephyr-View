@@ -1540,6 +1540,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     open() {
       this.pair.origins.root.before(this.root);
       this.pair.choose.setAttribute('aria-expanded','true');
+      if (this.pair.scope) this.input.value=this.pair.scope.value;
       this.filter();
       this.input.focus();this.input.select();
     }
@@ -1553,10 +1554,24 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     filter() {
       const {pair}=this;
       if (!pair.live() || pair.picker!==this) return;
+      this.search();
+      // The picker may be previewing a different query from the one in
+      // the walk. Only the committed results share the walk's cursor.
+      const index=!this.matches?pair.rank(pair.peer):this.matches===pair.scope?.matches?pair.at:this.start;
+      this.page(index-index%result_page);
+    }
+
+    search() {
+      const {pair}=this;
       const query=this.input.value.trim().toLowerCase().replaceAll('\\','/');
       const group=pair.groups.get(pair.kind);
-      const page=pair.at-pair.at%result_page;
-      if (group===this.group && query===this.query) return this.page(query?this.start:page);
+      if (group===this.group && query===this.query) return;
+      this.start=0;
+      if (pair.scope?.query===query) {
+        const {matches,filtered,exact}=pair.scope;
+        Object.assign(this,{group,query,matches,filtered,exact,length:matches.length});
+        return;
+      }
       const {at,irq,terms,location,interrupt,exact}=registration_terms(query);
       const words=terms.filter(word=>word!==at);
       const reuse=group===this.group && !exact && !this.exact && query.startsWith(this.query);
@@ -1583,7 +1598,22 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         return true;
       });
       this.length=this.matches?.length ?? group.length-Number(pair.skip()!==Infinity);
-      this.page(query?0:page);
+    }
+
+    // Share immutable results and the matching registrations with the
+    // walk. Edits in the picker replace these collections, never mutate them.
+    selection() {
+      const {query,exact,matches,filtered}=this;
+      if (matches) return {value:this.input.value.trim(),query,exact,matches,filtered};
+    }
+
+    restore(value,peer) {
+      this.input.value=value;
+      this.search();
+      const index=this.matches?.indexOf(peer) ?? -1;
+      if (index<0) return;
+      this.pair.scope=this.selection();
+      return index;
     }
 
     page(start) {
@@ -1605,7 +1635,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         const pick=button(badge,()=>{
           if (!pair.live() || !pair.root.contains(pick)) return;
           this.close();
-          pair.move(pair.rank(item),origins);
+          pair.scope=this.selection();
+          pair.move(i,origins);
         },'concurrency-match');
         pick.append(el('strong','',access.fn.name+' · '+row.name),el('span','',name),el('small','',row.path+' · '+position(row)));
         pick.title=[...pick.children].map(node=>node.textContent).join(' · ');
@@ -1755,12 +1786,20 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         else this.picker.open();
       },'concurrency-choose-peer');
       this.choose.setAttribute('aria-expanded','false');
+      this.clear=button('',()=>{
+        if (!this.live() || !this.scope) return;
+        this.reset_picker();
+        this.position();
+        this.choose.focus();
+        panel.bookmark();
+      },'concurrency-clear-peer');
+      this.clear.hidden=true;
       this.left=el('div','concurrency-compare-side');
       this.right=el('div','concurrency-compare-side');
       this.origins=new origin_comparison(this,finder);
       this.current.path.onrender=()=>this.entries.active?this.entries.compare():this.origins.compare();
       this.root=el('section','concurrency-comparison',
-        el('div','concurrency-footer',this.tags,this.choose,el('div','concurrency-walk',this.prev,this.counter,this.next)),
+        el('div','concurrency-footer',this.tags,this.choose,this.clear,el('div','concurrency-walk',this.prev,this.counter,this.next)),
         this.origins.root,
         el('div','concurrency-pair',this.left,this.right));
       this.root.onkeydown=event=>{
@@ -1819,7 +1858,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (this.entries.active) return {current,kind:'entries',other:this.entries.other.snapshot()};
       if (!this.peer) return {current};
       const {row,access}=this.peer;
-      return {current,peer:location_key(row,access.direction),kind:this.kind,other:this.other.snapshot()};
+      return {current,peer:location_key(row,access.direction),kind:this.kind,other:this.other.snapshot(),query:this.scope?.value};
     }
 
     show(access,saved) {
@@ -1848,11 +1887,17 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.index();
       const peer=saved?(saved.peer && this.groups.get('all').find(item=>location_key(item.row,item.access.direction)===saved.peer)):before;
       if (!peer || peer===this.primary) return this.close();
-      this.build(peer,saved?.kind || this.kind,other);
+      this.build(peer,saved?.kind || this.kind,other,saved?.query);
+    }
+
+    reset_picker() {
+      this.picker?.close(false);this.picker=undefined;
+      this.scope=undefined;
+      this.clear.hidden=true;
     }
 
     close() {
-      this.picker?.close(false);this.picker=undefined;
+      this.reset_picker();
       if (!this.peer) {
         if (this.current.access) this.panel.info.append(this.current.root);
         return;
@@ -1868,9 +1913,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (this.current.access) this.panel.info.append(this.current.root);
     }
 
-    build(peer,kind,saved) {
+    build(peer,kind,saved,query) {
       const {panel,primary}=this,{t}=panel;
-      this.picker?.close(false);this.picker=undefined;
+      this.reset_picker();
       this.choose.hidden=this.groups.get('all').length<=result_page+1;
       this.other??=new site_origins(panel.finder,()=>this.jump());
       this.other.path.onrender=this.current.path.onrender;
@@ -1883,6 +1928,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         const label=key==='all'?t('全部','All'):t(...accessLabels[key]);
         const tag=button(label+' '+n,()=>{
           if (!this.tags.contains(tag) || !this.live()) return;
+          this.reset_picker();
           this.kind=key;
           this.move(key==='all' || key===this.peer.kind?this.rank(this.peer):0);
         });
@@ -1890,7 +1936,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
       this.kind=kind===peer.kind?kind:'all';
       this.left.replaceChildren(this.title(primary),this.current.root);
-      this.display(peer,saved);
+      let index;
+      if (query && !this.choose.hidden) {
+        this.picker=new comparison_picker(this);
+        index=this.picker.restore(query,peer);
+      }
+      this.display(peer,saved,index);
       panel.info.append(this.root);
     }
 
@@ -1909,9 +1960,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     move(at,entries) {
       if (!this.live() || !this.peer) return;
-      const target=this.atRank(at);
+      const target=this.scope?this.scope.matches[at]:this.atRank(at);
       if (!target || target===this.primary) return;
-      this.display(target);
+      if (this.scope) entries=this.scope.filtered.get(target) || target.access.entries;
+      this.display(target,undefined,at);
       if (entries?.length===1) this.other.locate_entry(entries[0]);
       else if (entries && this.other.origin && !entries.includes(this.other.origin.entry)) this.other.select(undefined,undefined,false);
       if (this.picker?.root.parentElement) this.picker.filter();
@@ -1932,13 +1984,22 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.panel.info.querySelector('.concurrency-occurrence.concurrency-compared')?.classList.remove('concurrency-compared');
     }
 
-    display(peer,saved) {
-      this.unmark();
-      this.peer=peer;
-      this.at=this.rank(peer);
-      const length=this.groups.get(this.kind).length-Number(this.skip()!==Infinity);
+    position(index) {
+      this.at=this.scope?index:this.rank(this.peer);
+      const length=this.scope?.matches.length ?? this.groups.get(this.kind).length-Number(this.skip()!==Infinity);
+      this.clear.hidden=!this.scope;
+      if (this.scope) {
+        this.clear.textContent=this.panel.t('清除筛选','Clear filter')+' · '+this.scope.value;
+        this.clear.title=this.clear.textContent;
+      }
       this.counter.textContent=(this.at+1)+' / '+length;
       this.prev.disabled=!this.at;this.next.disabled=this.at===length-1;
+    }
+
+    display(peer,saved,index) {
+      this.unmark();
+      this.peer=peer;
+      this.position(index);
       for (const tag of this.tags.children) tag.setAttribute('aria-pressed',String(tag.dataset.kind===this.kind));
       this.other.show(peer.access,saved,peer.row);
       this.right.replaceChildren(this.title(peer),this.other.root);
@@ -2921,7 +2982,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const owner=this.expandedEntry && location_key(this.expandedEntry,'entry');
       const query=this.entrySearch?.value,related=this.relatedOnly,limit=this.entryLimit;
       const interrupts=this.irqList?.snapshot();
-      const selection=[site.current?.key,site.current?.via,site.peer,site.kind,site.other?.key,site.other?.via];
+      const selection=[site.current?.key,site.current?.via,site.peer,site.kind,site.other?.key,site.other?.via,site.query];
       const restore=()=>{
         if (!this.has_item(item)) return false;
         this.activate?.();
