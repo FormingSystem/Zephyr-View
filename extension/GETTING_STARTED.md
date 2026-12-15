@@ -37,6 +37,8 @@ API 预览会把声明与 Doxygen 注释中的参数、返回值分开显示。�
 
 遇到 `-EBUSY`，可以在 API 预览的返回值里点这个错误码，或直接搜 `-EBUSY mutex`，再选**错误码**。结果只列出在 `@retval` 中明确写出该返回值的已收录接口。先看声明上方的原因，再点**打开原文**核对头文件中标注错误码的那一行。例如，`k_mutex_lock` 的注释把未等待就返回的 `-EBUSY` 和等待超时的 `-EAGAIN` 分开说明。要查正文或示例中提到的错误码，选**全部**。
 
+想知道哪些接口用到 `struct k_mutex`，可在 API 预览的**按类型查接口**下点 `k_mutex`。要进一步查找与等待有关的接口，搜 `k_mutex wait`，选**类型引用**。点**打开原文**会在头文件声明中选中类型名。检索在已收录的签名里按完整名称匹配 `struct`、`enum`、`union` 的标签和以 `_t` 结尾的名称。`k_mutex_info` 不会混入 `k_mutex` 的结果，类型别名也不会自动展开。
+
 在 `prj.conf`、`.config` 或 `*_defconfig` 中，右键点 `CONFIG_SERIAL=y` 或 `# CONFIG_SERIAL is not set` 所在行，选**查 Zephyr 手册**。手册只搜索选项名。在 Kconfig 中，右键点 `config` 或 `menuconfig` 声明，或点 `depends on SERIAL` 中的 `SERIAL`，手册会自动补上 `CONFIG_` 前缀。
 
 单独搜索 `CONFIG_SERIAL`，或点文档预览中带链接的 `CONFIG_*`。**当前构建**显示与所选目标匹配的 `zephyr/.config` 上次生成的值，点行号可打开对应行。sysbuild 读取主镜像。手册只查生成文件，不读取草稿或命令行 `-D` 参数。
