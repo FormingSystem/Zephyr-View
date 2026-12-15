@@ -167,18 +167,26 @@ globalThis.ZephyrCallNavigation=(()=>{
 
     locate(site) {
       const plot=this.plot;
-      const find=()=>{
+      const find=call=>{
         for (const n of plot.data?.nodes.values() || [])
-          if (!n.inlineFold && !n.row.inlinePath?.length && n.row.sites?.includes(site)) return n;
+          if (!n.inlineFold && !n.row.inlinePath?.length && n.row.sites?.includes(call)) return n;
       };
-      let node=find();
+      let node=find(site);
       if (!node && plot.collapsedBlocks.size) {
         plot.collapsedBlocks.clear();
         plot.inlineChanged();
-        node=find();
+        node=find(site);
       }
       this.selectedSite=site;
-      if (node) plot.select(node.key,true,false);
+      if (node) {
+        const split=this.pins.walk?.split;
+        const peer=split?.via===site?find(split.peer):undefined;
+        plot.select(node.key,!peer,false);
+        if (peer) {
+          const {positions}=plot.layout;
+          plot.camera.centerPair(positions.get(node.key),positions.get(peer.key));
+        }
+      }
       this.highlight();
     }
 

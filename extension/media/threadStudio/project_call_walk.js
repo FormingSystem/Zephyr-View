@@ -75,6 +75,7 @@ globalThis.ZephyrCallWalk=(()=>{
         return el('small','call-warning',t('路径已失效','Path unavailable'));
       }
       const path=routes[side],{fn,via}=path[index];
+      this.split=steps.alternate===undefined?undefined:{via,peer:routes[other(side)][steps.alternate].via};
       const title=(key,n)=>{
         const hop=routes[key][n];
         return routes[key][n-1].fn.name+' → '+hop.fn.name+' · '+hop.via.path+' · '+at(hop.via);

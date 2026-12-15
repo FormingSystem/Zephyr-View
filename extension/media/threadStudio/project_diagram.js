@@ -182,20 +182,25 @@ globalThis.ZephyrProjectDiagram=(()=>{
       cam.x=port.clientWidth/2-(box.x+box.w/2)*cam.scale;
       cam.y=port.clientHeight/2-(box.y+box.h/2)*cam.scale;cam.fitted=false;apply();
     }
+    // A pair shares a stable frame when both ends fit at the current scale.
+    // Otherwise the selected end takes priority, without zooming out.
+    function centerPair(first,second) {
+      let box=first;
+      if (first && second) {
+        const x=Math.min(first.x,second.x),y=Math.min(first.y,second.y);
+        const w=Math.max(first.x+first.w,second.x+second.w)-x,h=Math.max(first.y+first.h,second.y+second.h)-y;
+        if (w*cam.scale<=port.clientWidth-12 && h*cam.scale<=port.clientHeight-12) box={x,y,w,h};
+      }
+      if (box && port.clientWidth) center(box,true);else apply();
+    }
     function reset() {
       const [first,second]=focusTargets().filter(Boolean).map(target=>{
         if (!target.getBoundingClientRect) return target;
         const rect=target.getBoundingClientRect(),parent=scene.getBoundingClientRect();
         return {x:(rect.left-parent.left)/cam.scale,y:(rect.top-parent.top)/cam.scale,w:rect.width/cam.scale,h:rect.height/cam.scale};
       });
-      let box=first;
-      if (first && second) {
-        const x=Math.min(first.x,second.x),y=Math.min(first.y,second.y);
-        const w=Math.max(first.x+first.w,second.x+second.w)-x,h=Math.max(first.y+first.h,second.y+second.h)-y;
-        if (w<=port.clientWidth-12 && h<=port.clientHeight-12) box={x,y,w,h};
-      }
       Object.assign(cam,{x:0,y:0,scale:1,fitted:false});
-      if (box && port.clientWidth) center(box,true);else apply();
+      centerPair(first,second);
     }
     let drag;
     port.addEventListener('pointerdown',e=>{
@@ -232,7 +237,7 @@ globalThis.ZephyrProjectDiagram=(()=>{
     controls.firstChild.setAttribute('aria-label',t('缩小','Zoom out'));controls.children[2].setAttribute('aria-label',t('放大','Zoom in'));
     port.title='';output.textContent='100%';
     new ResizeObserver(()=>{if (cam.fitted) fit();else changed();}).observe(port);
-    return Object.assign(cam,{controls,apply,center,fit,reset,zoom});
+    return Object.assign(cam,{controls,apply,center,centerPair,fit,reset,zoom});
   }
   function branch_label(branch,t) {
     switch (branch) {

@@ -1472,12 +1472,28 @@ test('walk calls along a comparison, switch at the same caller, and return to an
     const stale=one('.call-walk-return');
     check(one('.call-walk-count').textContent==='Original 2/2' && one('.call-walk-next').disabled &&
       !one('.call-walk-switch'),'the second call is the last and has no alternate caller here');
+    port.style.width='680px';
     click('.call-walk-prev');
     check(reveal(main.calls[0]) && one('.call-walk-prev').disabled,'go up to the exact first call');
+    const split=scene.style.transform;
+    const visible=card=>{
+      const area=port.getBoundingClientRect(),rect=card.getBoundingClientRect();
+      return rect.left>=area.left && rect.right<=area.right && rect.top>=area.top && rect.bottom<=area.bottom;
+    };
+    const calls=[...scene.querySelectorAll('.flow-step')].filter(n=>n.textContent.includes('_config('));
+    check(calls.length===2 && calls.every(visible),'both calls fit in the 680px pane');
     click('.call-walk-switch');
+    check(scene.style.transform===split && calls.every(visible),'switching highlights the alternate without shifting the diagram');
     check(reveal(main.calls[1]) && one('.call-walk-count').textContent==='Pinned 1/1' &&
       one('.call-walk-next').disabled && one('.call-walk-prev').disabled,'short route has only one call');
-    click('.call-walk-switch');click('.call-walk-next');
+    port.style.width='355px';
+    port.dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-150,cancelable:true}));
+    const zoom=new DOMMatrix(getComputedStyle(scene).transform).a;
+    click('.call-walk-switch');
+    check(visible(scene.querySelector('.flow-step[aria-pressed=true]')) && new DOMMatrix(getComputedStyle(scene).transform).a===zoom,
+      'when both calls cannot fit, keep the selected call visible at the chosen zoom');
+    port.style.width='';
+    click('.call-walk-next');
     check(reveal(second) && one('.call-link').title.includes('main.c'),'switch back retains the exact original second invocation');
     click('.call-walk-point');check(reveal(second),'recenter and reveal the current call');
     const count=messages.length;stale.click();check(messages.length===count,'detached walkthrough controls are inert');
