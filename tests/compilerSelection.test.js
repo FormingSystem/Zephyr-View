@@ -780,6 +780,30 @@ test('an LLVM-only SDK can be applied explicitly, with no GNU or architecture su
   assert.equal(plan().conflict,false);
 });
 
+test('vendor family discovery follows balanced condition groups and skips negated tests and quoted examples',async t=>{
+  const {base,root}=await fixture(t);
+  const file='cmake/toolchain/vendor/generic.cmake';
+  await put(root,file,[
+    'message(STATUS "Example:',
+    'if(TOOLCHAIN_VARIANT_COMPILER STREQUAL sample)',
+    '")',
+    'IF((TOOLCHAIN_VARIANT_COMPILER STREQUAL "gnu") OR',
+    '   (DEFINED SDK AND ( "llvm" STREQUAL "${TOOLCHAIN_VARIANT_COMPILER}" )))',
+    'elseif(NOT ((TOOLCHAIN_VARIANT_COMPILER STREQUAL reserved) OR',
+    '            ("hidden" STREQUAL TOOLCHAIN_VARIANT_COMPILER))',
+    '       AND (DEFINED SDK OR NOTE STREQUAL "text ) # (") # )',
+    '       AND (TOOLCHAIN_VARIANT_COMPILER STREQUAL armclang))',
+    'elseif((NOT TOOLCHAIN_VARIANT_COMPILER STREQUAL disabled) AND',
+    '       ("dsp-v2" STREQUAL ${TOOLCHAIN_VARIANT_COMPILER}))',
+    'elseif((TOOLCHAIN_VARIANT_COMPILER STREQUAL "${DYNAMIC}"))',
+    'endif()'
+  ].join('\n'));
+  const variants=()=>catalog.toolchain_variants(base,root);
+  assert.deepEqual(await variants(),['vendor','vendor/armclang','vendor/dsp-v2','vendor/gnu','vendor/llvm']);
+  await put(root,file,'if((TOOLCHAIN_VARIANT_COMPILER STREQUAL incomplete)');
+  assert.deepEqual(await variants(),['vendor'],'do not infer a family from a partial command during a save');
+});
+
 test('vendor families accept reversed and compound checks without offering commented SDKs',async t=>{
   const {base,root,sdk}=await fixture(t);
   await put(root,'cmake/toolchain/vendor/generic.cmake',[

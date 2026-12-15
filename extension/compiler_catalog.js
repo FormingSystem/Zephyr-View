@@ -245,21 +245,42 @@ function incompatible_sdk(host_tools,version_script,installed) {
     (maximum!==undefined && (exclusive==='<'?upper>=0:upper>0));
 }
 
+// Read a complete if/elseif before publishing any candidates. Quoted text
+// stays one argument, even when it contains parentheses or example commands.
+function* compilerTests(script) {
+  const tokens=cmakeCode(script).matchAll(/"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"\\])+/g);
+  let previous,tests,depth=0,negatedAt=0,term=[];
+  for (const [word] of tokens) {
+    if (word==='(') {
+      depth++;
+      if (depth===1) tests=/^(?:if|elseif)$/i.test(previous) ? [] : undefined;
+      else if (!negatedAt && previous==='NOT') negatedAt=depth;
+      term=[];
+    } else if (depth && (word===')' || word==='AND' || word==='OR')) {
+      // A direct NOT adds a fourth word. A negated group suppresses all
+      // nested comparisons up to its own closing parenthesis.
+      if (term.length===3 && term[1]==='STREQUAL') tests.push(term);
+      term=[];
+      if (word===')') {
+        if (negatedAt===depth) negatedAt=0;
+        depth--;
+        if (!depth && tests) yield* tests;
+      }
+    } else if (depth && tests && !negatedAt) term.push(word);
+    previous=word;
+  }
+}
+
 // The selector can be on either side of STREQUAL. Only positive
 // comparisons with an explicit family name are picker candidates.
 function* compilerFamilies(script) {
+  if (!script.includes('TOOLCHAIN_VARIANT_COMPILER')) return;
   const selector=/^(?:TOOLCHAIN_VARIANT_COMPILER|\$\{TOOLCHAIN_VARIANT_COMPILER\}|"\$\{TOOLCHAIN_VARIANT_COMPILER\}")$/;
-  const branches=cmakeCode(script).matchAll(/^[ \t]*(?:if|elseif)\s*\(\s*([^()]+)(?=[()])/gim);
-  for (const [,expression] of branches) {
-    const terms=expression.match(/"(?:\\.|[^"\\])*"|\S+/g) || [];
-    for (let i=0;i+2<terms.length;i++) {
-      if (i && !['OR','AND'].includes(terms[i-1])) continue;
-      const [left,op,right]=terms.slice(i,i+3);
-      if (op!=='STREQUAL' || selector.test(left)===selector.test(right)) continue;
-      const family=selector.test(left) ? right : left;
-      const literal=/^(?:"([\w.+-]+)"|([\w.+-]+))$/.exec(family);
-      if (literal) yield literal[1] || literal[2];
-    }
+  for (const [left,,right] of compilerTests(script)) {
+    if (selector.test(left)===selector.test(right)) continue;
+    const family=selector.test(left) ? right : left;
+    const literal=/^(?:"([\w.+-]+)"|([\w.+-]+))$/.exec(family);
+    if (literal) yield literal[1] || literal[2];
   }
 }
 
