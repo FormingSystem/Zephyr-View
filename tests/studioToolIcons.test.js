@@ -72,8 +72,17 @@ test('studio exposes cancel during launch, stop during a step, and frame-bound i
       check(actions.at(-1).op==='setValue' && actions.at(-1).id.value==='6','edit variable');
       click(byLabel('Disassemble'));check(actions.at(-1).op==='assembly','instruction navigation');
       const stack=root.querySelector('[data-debug-panel=stack]');
+      const beforePreview=actions.length;
       click(stack);check(inspector.hidden && root.querySelector('.studio-stack').checkVisibility() &&
-        actions.at(-1).op==='inspectClose','switch from inspector to stack');
+        actions.length===beforePreview,'preview stack without closing inspection');
+      click(root.querySelector('[data-frame="19"]'));
+      check(stack.getAttribute('aria-expanded')==='true' && actions.at(-1).op==='frame' &&
+        actions.at(-1).id===19,'preview source without losing the way back to inspection');
+      click(root.querySelector('.studio-back-inspector'));
+      check(!inspector.hidden && actions.length===beforePreview+1,'return to the inspected variables without a reload');
+      click(root.querySelector('[data-debug-panel=inspector]'));
+      check(actions.at(-1).op==='inspectClose','closing the inspector releases the inspection');
+      click(stack);
       click(root.querySelector('[data-frame="19"]'));check(stack.getAttribute('aria-expanded')==='false' &&
         actions.at(-1).op==='frame' && actions.at(-1).id===19,'jump to selected stack frame and collapse panel');
       bar.update({phase:'running',active:true,sessionId:'A',token:'A:4'});
