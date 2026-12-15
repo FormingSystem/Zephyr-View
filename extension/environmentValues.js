@@ -62,18 +62,29 @@ function toolchainDirectory(variant) {
   return variantPaths.get(variant);
 }
 
+// FindHostTools splits e.g. zephyr/llvm into two cache entries. A cache-only
+// environment suggestion must round-trip the family, never just "zephyr".
+function qualifiedVariant(cache) {
+  const variant = cache?.get('ZEPHYR_TOOLCHAIN_VARIANT');
+  const family = cache?.get('TOOLCHAIN_VARIANT_COMPILER');
+  const literal = value => value && /^[\w.+-]+$/.test(value) && !/(?:^|-)NOTFOUND$/.test(value);
+  if (!literal(variant) || !literal(family) || family === 'default') return;
+  return {value: variant + '/' + family, source: 'ZEPHYR_TOOLCHAIN_VARIANT + TOOLCHAIN_VARIANT_COMPILER'};
+}
+
 function environmentRows(state, taskEnvironment, platform = process.platform) {
   const cache = state.setup?.cacheStatus === 'current' ? state.target.cache : undefined;
   const configured = cache?.get('ZEPHYR_TOOLCHAIN_VARIANT');
-  const family = cache?.get('TOOLCHAIN_VARIANT_COMPILER');
+  const qualified = qualifiedVariant(cache);
   const variant = taskEnvironment.ZEPHYR_TOOLCHAIN_VARIANT ||
-    (configured === 'host' && family ? 'host/' + family : configured);
+    (configured === 'host' && qualified ? qualified.value : configured);
   const active = toolchainDirectory(variant);
   const fields = [];
   for (const name of names) {
     const value = taskEnvironment[name];
-    const cacheKey = name === 'BOARD' && cache?.has('CACHED_BOARD') ? 'CACHED_BOARD' : name;
-    const cached = cache?.get(cacheKey);
+    const split = name === 'ZEPHYR_TOOLCHAIN_VARIANT' && qualified;
+    const cacheKey = split ? split.source : name === 'BOARD' && cache?.has('CACHED_BOARD') ? 'CACHED_BOARD' : name;
+    const cached = split ? split.value : cache?.get(cacheKey);
     const source = state.locations?.origins[name] || state.environmentOrigins?.[name] || 'host';
     const matches = cached !== undefined && value !== undefined &&
       comparable(name, value, platform) === comparable(name, cached, platform);
@@ -91,4 +102,4 @@ function environmentRows(state, taskEnvironment, platform = process.platform) {
   return fields;
 }
 
-module.exports = {hostEnvironment, environmentRows, toolchainDirectories, toolchainDirectory};
+module.exports = {hostEnvironment, environmentRows, toolchainDirectories, toolchainDirectory, qualifiedVariant};

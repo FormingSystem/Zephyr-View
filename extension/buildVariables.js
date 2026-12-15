@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const {toolchainDirectories} = require('./environmentValues');
+const {toolchainDirectories, qualifiedVariant} = require('./environmentValues');
 const {realpathSync} = require('node:fs');
 
 // These variables can reach configuration through the Zephyr or CMake environment.
@@ -105,14 +105,20 @@ function commandInputs(snapshot, method, environment, westGenerator) {
   return inputs;
 }
 
+function cacheReading(target, key, prefix = '') {
+  const qualified = key === 'ZEPHYR_TOOLCHAIN_VARIANT' && qualifiedVariant(target.cache);
+  if (qualified) return displayedValue(key, qualified.value, prefix + qualified.source);
+  return displayedValue(key, target.cache.get(key), prefix + key, target.cacheTypes.get(key));
+}
+
 function cachedInput(target, name) {
   if(target.system && (name==='CMAKE_CACHEFILE_DIR' || name==='APP_DIR' || target.system.commandDefinitions.includes(name))) {
     const value=target.system.cache.get(name);
-    if(value!==undefined)return displayedValue(name,value,'sysbuild · '+name,target.system.cacheTypes.get(name));
+    if(value!==undefined)return cacheReading(target.system,name,'sysbuild · ');
   }
   const aliases = {BOARD: ['CACHED_BOARD', 'BOARD'], APPLICATION_SOURCE_DIR: ['APPLICATION_SOURCE_DIR', 'CMAKE_HOME_DIRECTORY']};
   const key = (Object.hasOwn(aliases, name) ? aliases[name] : [name]).find(k => target.cache.has(k));
-  if (key) return displayedValue(name, target.cache.get(key), key, target.cacheTypes.get(key));
+  if (key) return cacheReading(target,key);
 }
 
 function buildVariables(snapshot, method, environment, westGenerator) {

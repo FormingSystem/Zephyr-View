@@ -67,6 +67,30 @@ const cache = [
   'ZEPHYR_BASE:PATH=' + app, 'UNRELATED:INTERNAL=private'
 ].join('\r\n');
 
+test('the build comparison qualifies a compiler family only from the same CMake cache as its variant',async()=>{
+  const name='ZEPHYR_TOOLCHAIN_VARIANT',family='TOOLCHAIN_VARIANT_COMPILER';
+  for (const method of ['west','CMake']) {
+    const args=name+'=zephyr/llvm';
+    const input=[cache,name+':STRING=zephyr',family+':STRING=gnu'].join('\r\n');
+    const {rows}=await inspect({cache:input,method,args});
+    assert.equal(rows[name].planned.value,'zephyr/llvm');
+    assert.equal(rows[name].configured.value,'zephyr/gnu');
+    assert.equal(rows[name].configured.source,name+' + '+family);
+  }
+  const image={cache:new Map([[name,'zephyr'],[family,'llvm']]),cacheTypes:new Map(),commandDefinitions:[]};
+  const system={cache:new Map([[name,'host']]),cacheTypes:new Map(),commandDefinitions:[name]};
+  const snapshot={setup:{cacheStatus:'current',plan:{configure:[]}},target:{...image,system},build:uri(build)};
+  const read=()=>buildVariables(snapshot,'CMake',{}).rows.find(row=>row.name===name)?.configured;
+  assert.equal(read().value,'host');
+  system.cache.set(family,'gnu');
+  assert.equal(read().value,'host/gnu');
+  assert.equal(read().source,'sysbuild · '+name+' + '+family);
+  system.commandDefinitions=[];
+  assert.equal(read().value,'zephyr/llvm');
+  snapshot.setup.cacheStatus='conflict';
+  assert.equal(read(),undefined);
+});
+
 test('a different Zephyr checkout blocks configure and build without adopting the old board or variables', async () => {
   const other = path.resolve('fixture','其他 source');
   for (const method of ['CMake','west']) {

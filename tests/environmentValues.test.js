@@ -3,6 +3,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {environmentRows, hostEnvironment} = require('../extension/environmentValues');
+const {candidates} = require('../extension/environmentRegistration');
 
 function rows(cacheStatus, cache, environment, origins = {}) {
   const state = {setup: {cacheStatus}, target: {cache: new Map(cache)}, locations: {origins}};
@@ -57,4 +58,29 @@ test('only the selected vendor path and previous workspace choices get directory
   const one = rows('absent',[],{ZEPHYR_TOOLCHAIN_VARIANT:'oneApi',ONEAPI_ROOT:'local'});
   assert.equal(one.get('ONEAPI_TOOLCHAIN_PATH').oneApiRootSet,true);
   assert.equal(one.has('ONEAPI_ROOT'),false);
+});
+
+test('split Zephyr compiler families match the full request and retain cache-only registration values', () => {
+  const name='ZEPHYR_TOOLCHAIN_VARIANT', compiler='TOOLCHAIN_VARIANT_COMPILER';
+  for (const [base,family] of [['zephyr','gnu'],['zephyr','llvm'],['host','llvm'],['vendor','dsp-v2']]) {
+    const cache=[[name,base],[compiler,family]], variant=base+'/'+family;
+    const selected=rows('current',cache,{[name]:variant}).get(name);
+    assert.equal(selected.matches,true);
+    assert.equal(selected.cached,variant);
+    assert.equal(selected.cacheKey,name+' + '+compiler);
+    const other=rows('current',cache,{[name]:'zephyr/other'}).get(name);
+    assert.equal(other.matches,false);
+    assert.deepEqual(candidates([other]),[{name,value:'zephyr/other',cached:false}]);
+    const automatic=rows('current',cache,{});
+    assert.equal(automatic.get(name).value,undefined);
+    assert.deepEqual(candidates([...automatic.values()]),[{name,value:variant,cached:true}]);
+    assert.equal(automatic.get('LLVM_TOOLCHAIN_PATH')?.toolchainDirectory,base==='host'?'active':undefined);
+    assert.equal(rows('conflict',cache,{}).get(name).cached,undefined);
+  }
+  for (const family of [undefined,'','default','compiler-NOTFOUND','invalid/value','line\nbreak']) {
+    const cache=[[name,'zephyr'],[compiler,family]];
+    assert.equal(rows('current',cache,{}).get(name).cached,'zephyr');
+  }
+  const direct=[[name,'zephyr/llvm'],[compiler,'gnu']];
+  assert.equal(rows('current',direct,{}).get(name).cached,'zephyr/llvm');
 });
