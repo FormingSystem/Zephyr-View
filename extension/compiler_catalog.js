@@ -75,8 +75,11 @@ async function platform_architecture(record, board) {
   return architecture(board);
 }
 
-// Only the three target fields and flag states are needed for SDK
-// selection. Keep unrelated application values out of the shared cache.
+// Keep only target identity strings and flag states. Never retain arbitrary
+// application strings just because a toolchain script names a Kconfig key.
+const targetFields=new Set(['CONFIG_ARCH','CONFIG_BOARD_TARGET','CONFIG_SOC_TOOLCHAIN_NAME',
+  'CONFIG_SOC','CONFIG_SOC_SERIES','CONFIG_SOC_FAMILY']);
+
 async function buildFacts(file) {
   const version=await metadataVersion(file);
   if (!version?.size) return;
@@ -86,7 +89,7 @@ async function buildFacts(file) {
     const selected=new Map();
     for (const [,name,raw] of output.matchAll(/^(CONFIG_\w+)=(.*)$/gm)) {
       const value=raw.trim();
-      if (['CONFIG_ARCH','CONFIG_BOARD_TARGET','CONFIG_SOC_TOOLCHAIN_NAME'].includes(name))
+      if (targetFields.has(name))
         selected.set(name,value.replace(/^"(.*)"$/,'$1'));
       else selected.set(name,value==='y' ? 'y' : '');
     }
@@ -134,6 +137,26 @@ function fixedMatches(word) {
   if (names.every(name=>/^[\w-]+$/.test(name))) return names;
 }
 
+function targetField(word) {
+  const name=/^"\$\{(CONFIG_\w+)\}"$/.exec(word)?.[1] ?? word;
+  if (targetFields.has(name)) return name;
+}
+
+// A family test can refine an architecture-specific target. It cannot
+// by itself declare architecture support.
+function fieldComparison([left,operator,right]) {
+  if (operator==='STREQUAL' && targetField(right)) [left,right]=[right,left];
+  const field=targetField(left);
+  if (!field || typeof right!=='string' || !right.startsWith('"')) return;
+  const value=literal(right);
+  if (operator==='STREQUAL' && /^[\w./@+-]+$/.test(value)) return {field,equals:[value]};
+  if (operator!=='MATCHES') return;
+  const equals=fixedMatches(right);
+  if (equals) return {field,equals};
+  // XC32 checks for literal family substrings such as "microchip".
+  if (/^[\w-]+$/.test(value)) return {field,contains:value};
+}
+
 function* conditionTerms(args) {
   let start=0;
   for (let i=0;i<=args.length;i++) {
@@ -164,7 +187,9 @@ function targetCondition(args,lists) {
     } else if (!words.some(Array.isArray)) {
       const expression=words.join(' ');
       const arch=testedArchitecture(expression);
-      test=arch ? {names:[arch]} : {expression};
+      if (arch) test={names:[arch]};
+      else if (words.length===3) test=fieldComparison(words);
+      test??={expression};
     } else return {};
     if (negative) test.negative=true;
     terms.push(test);
@@ -179,10 +204,13 @@ function targetCondition(args,lists) {
   return alternatives && names.length ? {names} : {terms};
 }
 
-function condition({names,terms,expression,negative},facts,triple) {
+function condition({names,terms,expression,negative,field,equals,contains},facts,triple) {
   let value;
   if (names) value=names.includes(facts.arch);
-  else if (expression) value=flagValue(expression,facts,triple);
+  else if (field) {
+    const text=facts.config?.get(field);
+    if (text!==undefined) value=equals ? equals.includes(text) : text.includes(contains);
+  } else if (expression) value=flagValue(expression,facts,triple);
   else if (terms?.length) {
     value=condition(terms[0],facts,triple);
     for (let i=1;i<terms.length;i+=2) {
@@ -200,7 +228,12 @@ function flagValue(expression,facts,triple) {
   const test=/^(DEFINED\s+)?(CONFIG_\w+)$/.exec(expression);
   if (!test) return;
   const [,defined,flag]=test;
-  if (facts.config) return defined ? facts.config.has(flag) : facts.config.get(flag)==='y';
+  if (facts.config) {
+    if (defined) return facts.config.has(flag);
+    const value=facts.config.get(flag);
+    if (targetFields.has(flag)) return Boolean(value) && !/^(?:0|off|no|false|n|ignore|notfound|.*-notfound)$/i.test(value);
+    return value==='y';
+  }
   if (!defined && facts.split_arm && flag==='CONFIG_ARM64') return facts.arch==='arm64';
 }
 

@@ -557,6 +557,47 @@ test('SDK rules reuse parsed programs, never board decisions, and follow edits a
   assert.equal(parsed,5,'oversized scripts in bytes bypass the shared parser cache');
 });
 
+test('target identity guards follow the selected image independently of the SDK program cache',async t=>{
+  const {s,root,sdk,base}=await fixture(t);
+  s.setup.cacheStatus='current';
+  s.target.generated=true;
+  s.target.buildDir=uri(path.join(root,'image'));
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const rules=[
+    'if(ARCH STREQUAL arm)',
+    '  if((CONFIG_SOC_FAMILY MATCHES "microchip" OR CONFIG_SOC_FAMILY MATCHES "atmel") AND CONFIG_SOC)',
+    '    if("sam1" STREQUAL "${CONFIG_SOC}" AND CONFIG_SOC_SERIES MATCHES "^(s1|s2)$")',
+    '      set(CMAKE_C_COMPILER_TARGET arm-special)',
+    '    else()','      set(CMAKE_C_COMPILER_TARGET arm-mcu)','    endif()',
+    '  elseif(CONFIG_BOARD_TARGET STREQUAL "example/soc/cpu")',
+    '    set(CMAKE_C_COMPILER_TARGET arm-board)',
+    '  else()','    set(CMAKE_C_COMPILER_TARGET arm-other)','  endif()','endif()'
+  ].join('\n');
+  await put(sdk,'cmake/zephyr/llvm/target.cmake',rules);
+  const gnu=rules.replaceAll('CMAKE_C_COMPILER_TARGET','CROSS_COMPILE_TARGET_arm');
+  const check=async(family,soc,expected)=>{
+    await put(s.target.buildDir.fsPath,'zephyr/.config',[
+      'CONFIG_ARCH="arm"','CONFIG_BOARD_TARGET="example/soc/cpu"','CONFIG_SOC_SERIES="s1"',
+      'CONFIG_SOC="'+soc+'"','CONFIG_SOC_FAMILY="'+family+'"','CONFIG_APP_TEXT="private"'
+    ].join('\n'));
+    const facts=await catalog.board_facts(s,s.environment);
+    assert.equal(facts.config.get('CONFIG_APP_TEXT'),'');
+    assert.equal(catalog.sdk_triplet(gnu,facts),expected);
+    const row=(await catalog.sdk_catalog(sdk,base,facts)).options.find(row=>row.family==='llvm');
+    assert.equal(row.label,'LLVM · Clang · '+expected);
+  };
+  await check('microchip_sam','sam1','arm-special');
+  await check('atmel','sam2','arm-mcu');
+  await check('other','sam2','arm-board');
+  assert.equal(catalog.sdk_triplet(gnu,{arch:'arm'}),undefined);
+  for (const condition of ['CONFIG_APP_TEXT STREQUAL "private"','CONFIG_SOC STREQUAL "${dynamic}"',
+    'CONFIG_SOC MATCHES "a.*"','CONFIG_SOC STREQUAL value','CONFIG_SOC_SERIES STREQUAL "s1"']) {
+    const script=['if('+condition+')','set(CROSS_COMPILE_TARGET_arm one)','else()',
+      'set(CROSS_COMPILE_TARGET_arm two)','endif()'].join('\n');
+    assert.equal(catalog.sdk_triplet(script,{arch:'arm',config:new Map([['CONFIG_SOC','sam1']])}),undefined,condition);
+  }
+});
+
 test('conditional SDK triplets remain unknown until their Kconfig conditions are known',()=>{
   const script='if(CONFIG_ISA_ARCV3)\nset(CROSS_COMPILE_TARGET_arc arc64-zephyr-elf)\nelse()\nset(CROSS_COMPILE_TARGET_arc arc-zephyr-elf)\nendif()';
   assert.equal(catalog.sdk_triplet(script,{arch:'arc'}),undefined);
