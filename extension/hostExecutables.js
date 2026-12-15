@@ -57,6 +57,10 @@ async function usableProgram(file, name, env = process.env, platform = process.p
   }
 }
 
+// Overlapping panel refreshes can hit the same tool on PATH. Only share the
+// pending check, so a later refresh always sees a new install or removal.
+const pendingChecks = new Map();
+
 async function findProgram(name, {directories = [], env = process.env, platform = process.platform,
   arch = process.arch, includeHostPath = true} = {}) {
   const paths = platform === 'win32' ? path.win32 : path.posix;
@@ -65,10 +69,21 @@ async function findProgram(name, {directories = [], env = process.env, platform 
   if (includeHostPath && platform === 'darwin' && name === 'cmake') search.push('/Applications/CMake.app/Contents/bin');
   if (includeHostPath && platform === 'win32' && name === 'winget' && env.LOCALAPPDATA)
     search.push(paths.join(env.LOCALAPPDATA, 'Microsoft', 'WindowsApps'));
-  for (const dir of new Set([...directories, ...search])) {
+  // LOCALAPPDATA determines how usableProgram handles Windows Store aliases.
+  const scope = JSON.stringify([platform, name, platform === 'win32' ? env.LOCALAPPDATA : undefined]);
+  const seen = new Set();
+  for (const dir of [...directories, ...search]) {
     if (!paths.isAbsolute(dir)) continue;
     const file = paths.join(dir, filename);
-    if (await usableProgram(file, name, env, platform)) return file;
+    // join already folds separators and dot segments. On Windows only fold
+    // the drive letter, since directories can be case sensitive.
+    const candidate = platform === 'win32' ? file.replace(/^[a-z]:/, drive => drive.toUpperCase()) : file;
+    if (seen.has(candidate)) continue;
+    seen.add(candidate);
+    const key = scope + candidate;
+    if (!pendingChecks.has(key))
+      pendingChecks.set(key, usableProgram(file, name, env, platform).finally(() => pendingChecks.delete(key)));
+    if (await pendingChecks.get(key)) return file;
   }
 }
 
