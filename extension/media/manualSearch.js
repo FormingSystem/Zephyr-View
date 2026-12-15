@@ -244,18 +244,18 @@
       .replace(/^\s*#{1,6}\s+(.+)$/gm,'$1');
   }
 
-  function renderPassage(preview,item) {
-    const refs=new Set(item.references);
-    if (!item.point) {
-      const source=item.kind==='api' ? item.preview : previewText(item.preview);
-      return referenceText(preview,source,item,refs);
-    }
+  function renderPassage(preview,item,raw,offset,refs,literal) {
+    const format=text=>{
+      if (literal) return text;
+      const source=previewText(text);
+      if (!item.examples || !item.file.endsWith('.rst')) return source;
+      return source.replace(/([a-zA-Z0-9,])\n(?=[a-zA-Z])/g,'$1 ');
+    };
+    if (!(offset>=0 && offset<raw.length)) return referenceText(preview,format(raw),item,refs);
     // Mark the position before stripping RST roles and Markdown headings.
     // If the search itself matched markup, retain the original spelling.
-    const {offset}=item.point;
-    const raw=item.preview;
     const token=raw.slice(offset,offset+item.match.length);
-    const tagged=previewText(raw.replaceAll('\0','\ufffd').slice(0,offset)+'\0'+raw.slice(offset));
+    const tagged=format(raw.slice(0,offset).replaceAll('\0','\ufffd')+'\0'+raw.slice(offset));
     let at=tagged.indexOf('\0'), source=tagged.replace('\0','');
     if (at<0 || source.slice(at,at+token.length)!==token) {
       source=raw;
@@ -526,6 +526,53 @@
     } else revealPoint();
   }
 
+  function renderExamples(box,item) {
+    const refs=new Set(item.references);
+    let start=0;
+    // The result heading is already visible above the excerpt.
+    if (item.examples && item.file.endsWith('.rst') && item.preview.startsWith(item.title+'\n')) {
+      const heading=item.preview.match(/^[^\n]+\n([=~^*#"+_-])\1{2,}[ \t]*\n\s*/);
+      if (heading && !(item.point?.offset<heading[0].length)) start=heading[0].length;
+    }
+    const paragraph=end=>{
+      const raw=item.preview.slice(start,end);
+      if (!raw.trim()) return;
+      const block=el('pre',item.examples ? 'manual-prose' : '');
+      renderPassage(block,item,raw,item.point?.offset-start,refs,item.kind==='api');
+      box.append(block);
+    };
+    for (const [index,example] of (item.examples || []).entries()) {
+      paragraph(example.start);
+      const group=el('div','manual-example');
+      const head=el('div','example-tools');
+      const copy=button(t('复制示例','Copy example'),()=>{
+        if (!current?.items.includes(item)) return;
+        host.postMessage({type:'copyExample',id:item.id,index,at:item.point?.at ?? 0,
+          session,sequence:current.sequence});
+      });
+      copy.disabled=current.loading;
+      copy.setAttribute('aria-live','polite');
+      head.append(el('small','',example.language || t('示例','Example')),copy);
+      const code=el('pre','');
+      renderPassage(code,item,example.code,example.active,refs,true);
+      group.append(head,code);
+      box.append(group);
+      start=example.end;
+    }
+    paragraph(item.preview.length);
+  }
+
+  function copied(data) {
+    if (!current || data.session!==session || data.sequence!==current.sequence) return;
+    const item=current.items.find(row=>row.id===data.id);
+    if (!item || identity(item)!==selected || data.at!==(item.point?.at ?? 0)) return;
+    const copy=document.querySelectorAll('.example-tools button')[data.index];
+    if (!copy) return;
+    copy.textContent=data.ok ? t('已复制','Copied') : t('复制失败，重试','Copy failed, retry');
+    clearTimeout(copy.resetTimer);
+    copy.resetTimer=setTimeout(()=>{copy.textContent=t('复制示例','Copy example');},2000);
+  }
+
   function previewOf(item,previous) {
     const box=el('div','preview');
     const tools=el('div','preview-tools');
@@ -539,11 +586,7 @@
     if (item.settings?.length) box.append(sectionControl(item,previous));
     const formatted=item.kind==='api' && apiPreview(item);
     if (formatted) box.append(formatted);
-    else {
-      const preview=el('pre','');
-      renderPassage(preview,item);
-      box.append(preview);
-    }
+    else renderExamples(box,item);
     return box;
   }
 
@@ -706,6 +749,7 @@
       progress.hidden=false;
       status.textContent=t('正在更新文档…','Updating document…');
     } else if (data.type==='occurrence') displayPoint(data);
+    else if (data.type==='exampleCopied') copied(data);
     else if (data.type==='sectionSettings') displayComparison(data);
     else if (data.type==='results') display(data);
     else if (data.type==='error') {

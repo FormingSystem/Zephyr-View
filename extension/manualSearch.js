@@ -248,6 +248,25 @@ function createManual(api,context,target) {
       if ((item?.point?.at ?? 0)===(message.at ?? 0)) return compareSettings(item);
       return;
     }
+    if (message.type==='copyExample') {
+      const {sequence,id,index,at}=message;
+      const item=items.get(id);
+      if (message.session!==session || sequence!==request.sequence || !item ||
+          (item.kind!=='guide' && !api.workspace.isTrusted) || !Number.isSafeInteger(index) ||
+          at!==(item.point?.at ?? 0)) return;
+      const example=item.examples?.[index];
+      if (!example) return;
+      const pending=pendingRefresh;
+      await pending;
+      if (pending!==pendingRefresh || items.get(id)!==item || sequence!==request.sequence ||
+          (item.kind!=='guide' && !api.workspace.isTrusted)) return;
+      const reply={type:'exampleCopied',session,sequence,id,index,at};
+      try {
+        await api.env.clipboard.writeText(example.code);
+        post({...reply,ok:true});
+      } catch { post({...reply,ok:false}); }
+      return;
+    }
     if (message.type !== 'open' && message.type !== 'openSetting') return;
     // A workspace switch can still be resolving the new source tree.
     const pending = pendingRefresh;

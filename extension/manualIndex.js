@@ -75,6 +75,52 @@ function matchPattern(term,exact) {
   return new RegExp(pattern,'gi');
 }
 
+// Promote only complete top-level examples. Options, incomplete fences and
+// fragments clipped mid-block stay visible as literal documentation.
+function codeExamples(text,rst,begin,atEnd,offset) {
+  const examples=[];
+  if (rst ? !text.includes('.. code-block::') : begin || !/^(?:\x60{3}|~{3})/m.test(text)) return examples;
+  const lines=[...text.matchAll(/^.*$/gm)];
+  for (let i=0;i<lines.length;i++) {
+    const heading=lines[i][0];
+    const directive=rst ? /^\.\. code-block::[ \t]+([\w.+-]+)\s*$/.exec(heading) :
+      /^ {0,3}(\x60{3,}|~{3,})[ \t]*(.*?)\s*$/.exec(heading);
+    if (!directive || (i===0 && begin)) continue;
+    const start=lines[i].index;
+    let first=i+1,last=first,indent=0;
+    if (rst) {
+      if (lines[first]?.[0].trim()!=='') continue;
+      while (first<lines.length && !lines[first][0].trim()) first++;
+      indent=lines[first]?.[0].match(/^ +/)?.[0].length;
+      if (!indent) continue;
+      last=first;
+      while (last<lines.length && (!lines[last][0].trim() || lines[last][0].startsWith(' '.repeat(indent)))) last++;
+      if ((last===lines.length && !atEnd) || /^\s/.test(lines[last]?.[0] || '')) continue;
+      i=last-1;
+    } else {
+      const fence=directive[1];
+      const closing=new RegExp('^ {0,3}'+fence[0]+'{'+fence.length+',}\\s*$');
+      while (last<lines.length && !closing.test(lines[last][0])) last++;
+      if (last===lines.length || (last===lines.length-1 && !atEnd)) break;
+      i=last;
+      if (!/^[\w.+-]*$/.test(directive[2])) continue;
+    }
+    const end=lines[i+1]?.index ?? text.length;
+    while (last>first && !lines[last-1][0].trim()) last--;
+    if (last===first) continue;
+    const parts=lines.slice(first,last).map(m=>m[0].slice(indent));
+    const code=parts.join('\n');
+    let active;
+    if (offset>=start && offset<end) {
+      const line=lines.slice(first,last).findIndex(m=>offset>=m.index+indent && offset<m.index+m[0].length);
+      if (line<0) continue; // The match is on the directive itself.
+      active=parts.slice(0,line).reduce((n,s)=>n+s.length+1,0)+offset-lines[first+line].index-indent;
+    }
+    examples.push({start,end,language:directive.at(-1),code,active});
+  }
+  return examples;
+}
+
 function excerpt(body, found) {
   const start = found > 90 ? found - 65 : 0;
   let text = body.slice(start,start+280);
@@ -396,6 +442,8 @@ class ManualIndex {
       if (references.size<16 && name!==title && (config || this.symbols.has(name))) references.add(name);
     }
     const complete = !begin && body.length === preview.length;
+    const examples=kind==='api' ? [] : codeExamples(preview,file.endsWith('.rst'),begin,
+      begin+preview.length===body.length,found-begin);
     const declaration = kind === 'api' && complete ? preview.indexOf('\n\n') : -1;
     // A cut-off parameter or return-code list must not look authoritative.
     const summary = declaration > 0 && found <= declaration
@@ -404,6 +452,7 @@ class ManualIndex {
       ...(point && {point:{firstLine:location,...point,offset:found-begin}}),
       snippet:summary || excerpt(body,found),preview,references:[...references],
       ...(settings.size && {settings:[...settings]}),
+      ...(examples.length && {examples}),
       ...(declaration>0 && {declaration}),...(!complete && {clipped:true})};
   }
 }

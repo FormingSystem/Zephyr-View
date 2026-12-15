@@ -125,6 +125,18 @@ summary {scroll-margin-block-start:12em;}
 }
 pre {margin:.2em .3em 1em;padding:.8em;line-height:1.6;font-size:var(--vscode-editor-font-size,1em);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--vscode-textCodeBlock-background,rgba(128,128,128,.1));}
 mark {color:inherit;background:var(--vscode-editor-findMatchHighlightBackground,rgba(232,169,52,.35));}
+pre.manual-prose {
+  font:inherit;line-height:1.62;white-space:pre-line;
+  background:transparent;padding:0 .2em;margin:.2em .3em .6em;
+}
+.manual-example {
+  margin:0 .35em 1em;border:1px solid var(--rule);border-radius:4px;
+  background:var(--vscode-textCodeBlock-background,rgba(128,128,128,.1));
+}
+.example-tools {display:flex;align-items:center;gap:.6em;padding:.15em .6em;border-bottom:1px solid var(--rule);}
+.example-tools small {font-weight:600;text-transform:uppercase;min-width:0;}
+.example-tools button {padding:.2em .3em;flex-shrink:0;margin-inline-start:auto;}
+.manual-example pre {margin:0;background:transparent;tab-size:4;}
 footer {justify-content:center;margin-block:1em;}
 @media (max-width:480px) {
   body {padding-inline:.6em;}

@@ -103,6 +103,26 @@ test('chapter occurrences span clipped excerpts and use exact UTF-16 source colu
   assert.equal(index.occurrence(brackets,1).point.column,15);
 });
 
+test('only complete manual examples offer copying and preserve code indentation and match offsets',()=>{
+  const index=new ManualIndex();
+  index.add('doc','doc/locks.rst',[
+    'Mutex','=====','Use k_mutex_lock.','','.. code-block:: c','','    if (a) {','        k_mutex_lock(a);','    }',
+    '', 'Another example.', '', '.. code-block:: c', '    :linenos:', '', '    ignored();'
+  ].join('\r\n'));
+  const first=index.search({query:'k_mutex_lock'}).items[0];
+  assert.equal(first.examples.length,1);
+  assert.equal(first.examples[0].code,'if (a) {\n    k_mutex_lock(a);\n}');
+  const selected=index.occurrence(first,1).examples[0];
+  assert.equal(selected.code.slice(selected.active,selected.active+12),'k_mutex_lock');
+  assert.equal(index.search({query:'code-block'}).items[0].examples,undefined);
+  index.add('guide','sample.md','# Demo\n~~~text\n# not a title\n~~~\n~~~c extra\nskipped\n~~~\n~~~c\nmissing end');
+  const md=index.search({query:'demo'}).items[0];
+  assert.equal(md.examples.length,1);
+  assert.equal(md.examples[0].code,'# not a title');
+  index.add('doc','doc/clip.rst','Testing\n=======\n.. code-block:: c\n\n    '+'call();\n    '.repeat(450));
+  assert.equal(index.search({query:'testing'}).items[0].examples,undefined,'clipped code is not a complete example');
+});
+
 test('API previews use the complete signature and flag excerpts cut inside a description',()=>{
   const index=new ManualIndex();
   index.add('api','include/zephyr/locks.h',[
@@ -336,10 +356,10 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   }
   await write('VERSION','VERSION_MAJOR = 4\r\nVERSION_MINOR = 5\r\nPATCHLEVEL = 0\r\nEXTRAVERSION = rc1\r\nVERSION_TWEAK = 3');
   await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
-  await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n');
+  await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n\n.. code-block:: c\n\n    lock(a);\n');
   await write('doc/releases/old.rst','k_mutex_lock');
   await write('include/zephyr/kernel.h','/** @brief Take the mutex */\nint k_mutex_lock(void);');
-  const opened=[], queue=[], listeners={};
+  const opened=[], queue=[], listeners={}, copied=[];
   const event=key=>cb=>{listeners[key]=cb;return {dispose(){delete listeners[key];}};};
   const panel={
     webview:{asWebviewUri:String,cspSource:'file:',onDidReceiveMessage:event('receive'),postMessage:data=>queue.push(data)},
@@ -347,7 +367,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   };
   const api={
     workspace:{isTrusted:true,onDidChangeWorkspaceFolders:event('workspace'),onDidSaveTextDocument:event('save')},
-    Uri:{file:String,joinPath:(base,...parts)=>path.join(base.fsPath || base,...parts)},ViewColumn:{Beside:2,Active:1},env:{language:'en'},
+    Uri:{file:String,joinPath:(base,...parts)=>path.join(base.fsPath || base,...parts)},ViewColumn:{Beside:2,Active:1},env:{language:'en',clipboard:{writeText:value=>copied.push(value)}},
     window:{createWebviewPanel:(type,title,column)=>{panel.viewColumn=column;return panel;},showTextDocument:(file,options)=>opened.push({file,options})},
     Range:class {constructor(start,end){this.start=start;this.end=end;}},
     Position:class {constructor(line,character){this.line=line;this.character=character;}}
@@ -420,6 +440,17 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(picked.options.selection.start.line,4);
   assert.equal(picked.options.selection.start.character,4);
   assert.equal(picked.options.selection.end.character,16);
+  const copy={...move,type:'copyExample',index:0,text:'not a trusted example'};
+  await listeners.receive({...copy,at:0});
+  await listeners.receive({...copy,index:1});
+  await listeners.receive({...copy,sequence:initial.sequence});
+  await listeners.receive(copy);
+  assert.deepEqual(copied,['lock(a);'],'only copy a complete example from the selected excerpt');
+  assert.equal(queue.at(-1).ok,true);
+  api.env.clipboard.writeText=async()=>{throw Error('unavailable');};
+  await listeners.receive(copy);
+  assert.equal(queue.at(-1).ok,false);
+  queue.length=0;
   const other = path.join(root,'other');
   await fs.cp(source,other,{recursive:true});
   let finish;
@@ -721,6 +752,22 @@ function exercise() {
     check(setting.textContent.includes('值已隐藏') && !setting.textContent.includes('bad_tag'),'no previous value');
     send({type:'updating',session:4});
     check(setting.hidden && !setting.childElementCount,'drop settings on target refresh');
+    const sample={...doc,match:'k_mutex_lock',preview:'Read\n::\n    <b>k_mutex_lock();',examples:[
+      {code:'<b>k_mutex_lock();',language:'c',active:3,start:5,end:30}],point:{offset:16,total:1,at:0,column:3}};
+    send({type:'query',query:data.query,kind:'all',page:0});
+    send({...data,sequence:24,items:[sample]});
+    if (!wide) document.querySelector('summary').click();
+    const copy=document.querySelector('.example-tools button');
+    check(copy && document.querySelector('.manual-example .current-hit')?.textContent==='k_mutex_lock' &&
+      !document.querySelector('.manual-example b'),'inert code with exact occurrence');
+    copy.click();
+    check(messages.at(-1).type==='copyExample' && messages.at(-1).index===0 && !messages.at(-1).text,'copy by index only');
+    const copied={...messages.at(-1),type:'exampleCopied'};
+    send({...copied,ok:false});
+    check(copy.textContent.includes('重试'),'feedback in place');
+    copy.click();
+    send({...copied,ok:true});
+    check(copy.textContent==='已复制','copy after retry');
     const raw=':c:func:\x60k_mutex_lock\x60 then k_mutex_lock';
     const repeated={...doc,match:'k_mutex_lock',preview:raw,point:{firstLine:7,offset:9,at:0,total:2,column:9},line:7};
     const chapter={...data,sequence:25,items:[repeated]};
