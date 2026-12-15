@@ -2,7 +2,9 @@
 
 // Loaded only by the handbook worker. HTML from a checkout is always text.
 const MarkdownIt = require('markdown-it');
-const md = new MarkdownIt({html:false, linkify:false, maxNesting:32});
+// Keep entity and escape tokens separate. Joining them with ordinary text
+// discards the source spelling needed for accurate search highlights.
+const md = new MarkdownIt({html:false, linkify:false, maxNesting:32}).disable('text_join');
 const groupLimit=8192;
 const tokenLimit=4096;
 const containers = new Set([
@@ -244,6 +246,19 @@ function windowFor(row, found, limit) {
   return {begin,end:Math.min(end,body.length),number};
 }
 
+// Image labels have their own inline tree. Keep decoded punctuation and
+// code labels as plain text, including when an image contains another one.
+function imageLabel(children) {
+  return children.map(token=>{
+    switch (token.type) {
+      case 'text': case 'text_special': case 'code_inline': return token.content;
+      case 'image': return imageLabel(token.children);
+      case 'hardbreak': case 'softbreak': return '\n';
+      default: return '';
+    }
+  }).join('');
+}
+
 function renderTokens(source,references) {
   const tokens=[], links=[], images=[];
   const starts=lineOffsets(source);
@@ -251,11 +266,14 @@ function renderTokens(source,references) {
 
   // Inline tokens have no source map. Match their literal spelling in order
   // within the enclosing block, never consuming a later row or a link URL.
-  function literal(text,tag) {
-    const offset=text ? source.indexOf(text,cursor) : -1;
-    const matched=offset>=0 && offset+text.length<=end;
-    if (matched) cursor=offset+text.length;
-    tokens.push({text,...(tag && {tag}),...(matched && {offset})});
+  function literal(text,tag,raw=text) {
+    const start=raw ? source.indexOf(raw,cursor) : -1;
+    const matched=start>=0 && start+raw.length<=end;
+    if (matched) cursor=start+raw.length;
+    // Escaped punctuation maps to the character after the backslash.
+    // Decoded entities consume their source without claiming a literal hit.
+    const visible=matched && raw.endsWith(text);
+    tokens.push({text,...(tag && {tag}),...(visible && {offset:cursor-text.length})});
   }
 
   function visit(token) {
@@ -268,6 +286,7 @@ function renderTokens(source,references) {
     if (type==='inline') {
       for (const child of token.children) visit(child);
     } else if (type==='text' && content) literal(content);
+    else if (type==='text_special') literal(content,undefined,token.markup);
     else if (type==='code_inline') literal(content,'code');
     else if (type==='softbreak') tokens.push({text:' '});
     else if (type==='hardbreak' || type==='hr') tokens.push({tag});
@@ -277,7 +296,7 @@ function renderTokens(source,references) {
       cursor=end;
     } else if (type==='image') {
       const index=images.push(token.attrGet('src'))-1;
-      tokens.push({tag:'img',index,alt:md.renderer.renderInlineAsText(token.children,md.options,{})});
+      tokens.push({tag:'img',index,alt:imageLabel(token.children)});
       // The alt text can itself contain links or closing brackets.
       const label=source.indexOf('!['+content+']',cursor);
       if (label>=0 && label+content.length+2<end) cursor=label+content.length+2;
@@ -328,7 +347,11 @@ function renderTokens(source,references) {
   const parsed=md.parse(source,{references});
   // A wide, sparse pipe table can expand into thousands of empty cells.
   if (parsed.length>tokenLimit) return;
-  for (const token of parsed) visit(token);
+  for (const token of parsed) {
+    // Escapes can produce thousands of children inside one paragraph.
+    if (tokens.length+(token.children?.length ?? 1)>tokenLimit) return;
+    visit(token);
+  }
   return {tokens,links,images};
 }
 

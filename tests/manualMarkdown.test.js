@@ -185,6 +185,43 @@ test('an oversized Markdown step keeps numbering, links, fences and real columns
   assert.ok(full.preview.includes('1. Start'));
 });
 
+test('Markdown entities and escapes keep visible matches on their exact source columns',()=>{
+  const index=new ManualIndex();
+  const doc=[
+    '# 线程 &amp; 中断','',
+    'A &amp; CONFIG_STEP \\*closed\\* CONFIG_STEP',
+    '[\\] &#x1F600; CONFIG_STEP](api/CONFIG_STEP.md) CONFIG_STEP',
+    '\x60&amp; CONFIG_STEP\x60 &lt;b&gt; CONFIG_STEP'
+  ].join('\n');
+  index.add('doc','doc/escaped.md',doc);
+  const first=index.search({kind:'doc',query:'CONFIG_STEP'}).items[0];
+  const {tokens,links}=first.markdown;
+  assert.equal(first.title,'线程 & 中断');
+  assert.deepEqual(links,['api/CONFIG_STEP.md']);
+  assert.equal(tokens.map(t=>t.text).join(''),
+    '线程 & 中断A & CONFIG_STEP *closed* CONFIG_STEP ] 😀 CONFIG_STEP CONFIG_STEP &amp; CONFIG_STEP <b> CONFIG_STEP');
+  const positions=[...doc.matchAll(/CONFIG_STEP/g)].map(hit=>hit.index);
+  const mapped=[];
+  for (const token of tokens) {
+    if (token.offset===undefined) continue;
+    assert.equal(doc.slice(token.offset,token.offset+token.text.length),token.text);
+    for (const hit of token.text.matchAll(/CONFIG_STEP/g)) mapped.push(token.offset+hit.index);
+  }
+  assert.deepEqual(mapped,positions.filter((_,i)=>i!==3),'exclude the URL, keep both sides of the link');
+  for (const [i,offset] of positions.entries()) assert.equal(index.occurrence(first,i).point.offset,offset);
+});
+
+test('Markdown image labels retain punctuation and dense escapes use a plain excerpt',()=>{
+  const {indexMarkdown,markdownWindow}=require('../extension/manualMarkdown');
+  const rows=[];
+  indexMarkdown('![**A** &amp; \\[B\\] \x60CONFIG_PIN\x60](pins.png)','guide',row=>rows.push(row));
+  const photo=markdownWindow(rows[0],0,4096).markdown.tokens.find(t=>t.tag==='img');
+  assert.equal(photo.alt,'A & [B] CONFIG_PIN');
+  const dense='\\*'.repeat(4200);
+  indexMarkdown(dense,'guide',row=>rows.push(row));
+  assert.equal(markdownWindow(rows[1],0,dense.length),undefined);
+});
+
 test('Markdown reference labels, nested destinations and titles never steal a visible match',()=>{
   const index=new ManualIndex();
   const doc=[
