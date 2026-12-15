@@ -563,6 +563,88 @@ test('object origins distinguish IRQs, shared handlers and unproven entries acro
     }});
 });
 
+test('a pinned access compares only its own static registrations and keeps the exact path across origin changes',browser_required,async t=>{
+  const model=view([file('src/candidates.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); k_sem_give(&done); }',
+    'void publish(void) { post(); post(); }',
+    'void notify(void) { post(); }',
+    'void wait(void) { k_sem_take(&done, K_FOREVER); }',
+    'void unknown(void) { k_sem_give(&done); }',
+    ...Array.from({length:7},(_,i)=>'K_THREAD_DEFINE(thread_'+i+',1024,publish,0,0,0,5,0,0);'),
+    'K_THREAD_DEFINE(consumer,1024,wait,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,notify,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],history=ZephyrProjectDiagram.history(window),check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,msg)=>sent.push(msg),history});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const entries=()=>all('.concurrency-site-origin');
+      const path=kind=>q('.concurrency-site-origins .concurrency-route-'+kind);
+      const fn=name=>model.functions.find(fn=>fn.name===name);
+      const card=all('.concurrency-site').find(n=>n.textContent.includes('post'));
+      card.click();
+      const pager=all('.concurrency-site-origins .concurrency-origin-pages button');
+      check(entries().length===6 && pager[0].disabled && !path('entry') &&
+        q('.concurrency-site-origins strong').textContent.endsWith('1–6 / 8'),'bounded page for the selected function only');
+      check(!panel.finder.rows && !panel.finder.origin.origins && !sent.length,'no search index, origin matrix or source jump');
+      const first=entries()[0];
+      first.click();
+      const choices=all('.concurrency-route-choice');
+      check(choices.length===2 && !sent.length,'show both repeated call columns on demand');
+      choices[1].click();
+      check(sent.at(-1).id===fn('publish').calls[1].id,'open second caller');
+      entries()[1].click();
+      check(path('entry').textContent.includes('thread_1') && path('end') && sent.length===1,
+        'two registrations of the same handler can compare the same branch');
+      q('.concurrency-next').click();
+      check(sent.at(-1).id===fn('post').calls[1].id && first===entries()[0],'step to the next access without rebuilding registrations');
+      const wire=all('.diagram-edge').find(node=>node.dataset.tip.includes('post'));
+      wire.querySelector('.diagram-hit').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+      check(first===entries()[0] && path('end') && wire.getAttribute('aria-pressed')==='true','wire and card share the preview');
+      path('end').click();
+      check(sent.at(-1).id===fn('post').calls[1].id && sent.at(-1).preserveFocus,'end of route opens precise selected column');
+      pager[1].click();
+      check(entries().length===2 && !pager[2].hidden && !entries().some(n=>n.textContent.includes('consumer')),
+        'paging keeps the current entry reachable and excludes the unrelated consumer');
+      pager[2].click();
+      check(document.activeElement===entries()[1],'recover selected entry without changing its route');
+      pager[1].click();
+      entries().find(n=>n.dataset.kind==='irq').click();
+      check(path('handler').textContent.includes('notify') && sent.length===3,'new root resets choices without navigating');
+      const irq=model.interrupts.bindings[0];
+      path('entry').click();panel.focus_file(irq.uri,irq.line,irq.column);
+      check(sent.at(-1).id===irq.id && wire.getAttribute('aria-pressed')==='true','IRQ editor echo retains the selected wire');
+      history.go(-1);
+      path('call').click();
+      check(sent.at(-1).id===fn('publish').calls[1].id && entries()[1].getAttribute('aria-pressed')==='true',
+        'history restores registration, branch and access at the same line');
+      history.go(1);
+      check(entries().length===2 && path('entry').textContent.includes('IRQ 7'),'forward restores the other page');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1 && !panel.finder.rows,'narrow panel and lazy search');
+      path('entry').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(!path('end') && document.activeElement===entries()[1],'Escape folds just the preview and restores focus');
+      q('.concurrency-origins').click();
+      const filter=q('.concurrency-origin-search');
+      filter.value='consumer';filter.dispatchEvent(new Event('input'));
+      q('.concurrency-origin').click();
+      entries()[0].click();
+      check(filter.value==='consumer' && q('.concurrency-origin[aria-pressed=true]').textContent.includes('consumer') &&
+        q('.concurrency-match').textContent.includes('wait') && path('entry').textContent.includes('thread_6'),
+        'site path comparisons leave object-wide filters intact');
+      entries()[1].click();
+      const old=entries()[0],step=path('end'),count=sent.length;
+      all('.concurrency-site').find(n=>n.textContent.includes('unknown')).click();
+      check(!entries().length && !path('entry') && q('.concurrency-site-origins strong'),'no guessed paths');
+      old.click();step.click();pager[0].click();
+      check(!entries().length && sent.length===count,'detached steps cannot target a different site');
+    }});
+});
+
 test('shortest access paths preserve equal branches and stop at indirect and deferred work',browser_required,async t=>{
   const model=view([file('src/pipeline.c',[
     'K_SEM_DEFINE(done,0,1);',

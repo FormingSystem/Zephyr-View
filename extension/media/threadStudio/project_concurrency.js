@@ -5,6 +5,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
   const D=ZephyrProjectDiagram;
   const declaration_key=(uri,line,name)=>JSON.stringify([uri,line,name]);
   const location_key=(row,kind)=>JSON.stringify([kind,row.uri,row.line,row.column,row.name || row.handler]);
+  const origin_key=entry=>location_key(entry,[entry.api,entry.target,entry.handler,entry.vector,entry.number]);
+  const origin_kind=entry=>!entry?'unresolved':entry.api==='main'?'main':entry.target?'thread':'irq';
   const irq_name=irq=>'IRQ '+(irq.vector ?? irq.number);
   const location_label=row=>row.path+' · L'+row.line;
   const position=row=>'L'+row.line+':'+(row.column+1);
@@ -207,7 +209,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         counts.set(kind,(counts.get(kind) || 0)+1);
       }
       for (const entry of entries.length?entries:[undefined]) {
-        const key=entry?location_key(entry,[entry.api,entry.target,entry.handler,entry.vector,entry.number]):'?';
+        const key=entry?origin_key(entry):'?';
         if (!origins.has(key)) origins.set(key,{key,entry,groups:[],functions:new Set(),counts:new Map()});
         const origin=origins.get(key);
         origin.groups.push(group);
@@ -300,7 +302,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const counts={all:this.rows.length};
       for (const origin of this.rows) {
         const {entry}=origin;
-        origin.kind=!entry?'unresolved':entry.api==='main'?'main':entry.target?'thread':'irq';
+        origin.kind=origin_kind(entry);
         counts[origin.kind]=(counts[origin.kind] || 0)+1;
         origin.text??=[this.label(origin),entry?.api,entry?.path,entry && position(entry),
           ...[...origin.functions].map(fn=>fn.name+' '+fn.path)].join(' ').toLowerCase();
@@ -441,23 +443,23 @@ globalThis.ZephyrProjectConcurrency=(()=>{
   }
 
   class access_path {
-    constructor(finder) {
-      this.finder=finder;
+    constructor(finder,open,remember) {
+      Object.assign(this,{finder,open,remember});
       this.root=el('section','concurrency-route');
       this.picks=[];
     }
 
-    show(item,preview) {
-      const origin=this.finder.origin.selected;
-      if (this.origin===origin && this.item===item && this.preview===preview) return;
-      if (this.origin!==origin || this.item?.fn!==item?.fn) this.picks=[];
+    show(origin,item,preview=false,picks) {
+      if (!picks && this.origin===origin && this.item===item && this.preview===preview) return;
+      if (picks) this.picks=picks;
+      else if (this.origin!==origin || this.item?.fn!==item?.fn) this.picks=[];
       this.origin=origin;this.item=item;this.preview=preview;
       this.render();
     }
 
     step(name,row,title,style,select) {
       const node=button(el('code','',name),()=>{
-        if (this.finder.panel.finder!==this.finder || !this.root.contains(node) || this.finder.body.hidden) return;
+        if (this.finder.panel.finder!==this.finder || !this.root.contains(node) || !this.root.isConnected || this.root.closest('[hidden]')) return;
         if (select) select(node);
         else this.finder.origin.reveal(row,node);
       },'concurrency-route-'+style);
@@ -511,7 +513,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (change) line.append(change);
         fn=next;
       }
-      append(this.step(item.row.name,item.row,t('访问位置','Access site'),'end',()=>finder.open(item)));
+      append(this.step(item.row.name,item.row,t('访问位置','Access site'),'end',()=>this.open(item)));
     }
 
     choices(fn,sites,index) {
@@ -527,7 +529,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
             this.picks=[...this.picks.slice(0,index),location_key(site,'via')];
             this.render();
             this.finder.origin.reveal(site,this.root.querySelectorAll('.concurrency-route-call')[depth]);
-            if (!this.preview) this.finder.remember();
+            if (!this.preview) this.remember();
           }));
         }
         if (end<sites.length) {
@@ -536,6 +538,103 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         }
       };
       page(0);
+    }
+  }
+
+  // Inverse of the object-wide filter. Keep one precise access fixed while
+  // comparing its possible registrations, without building the search index.
+  class site_origins {
+    constructor(finder) {
+      const {panel}=finder,{t}=panel;
+      this.panel=panel;
+      this.path=new access_path(finder,item=>panel.reveal(item.row,true),()=>panel.bookmark());
+      this.list=el('div','concurrency-site-entries');
+      this.count=el('strong','');
+      this.prev=button(t('上一页','Previous page'),()=>this.page(this.start-result_page));
+      this.next=button(t('下一页','Next page'),()=>this.page(this.start+result_page));
+      this.locate=button(t('定位已选入口','Locate selected entry'),()=>{
+        if (!this.origin || !this.access) return;
+        const index=this.access.entries.indexOf(this.origin.entry);
+        this.page(index-index%result_page);
+        this.list.querySelector('[aria-pressed=true]')?.focus();
+      });
+      this.pager=el('div','concurrency-origin-pages',this.prev,this.next,this.locate);
+      this.root=el('section','concurrency-site-origins',
+        el('div','concurrency-steps',this.count,this.pager),this.list,this.path.root);
+      this.root.onkeydown=event=>{
+        if (event.key!=='Escape' || !this.origin || event.isComposing) return;
+        event.preventDefault();event.stopPropagation();
+        const current=this.list.querySelector('[aria-pressed=true]');
+        this.select();
+        (current || this.list.firstElementChild)?.focus();
+      };
+    }
+
+    snapshot() {
+      if (!this.access) return;
+      return {key:this.origin && origin_key(this.origin.entry),start:this.start,via:this.path.picks};
+    }
+
+    show(access,saved) {
+      const {panel}=this;
+      if (!access) {
+        this.access=this.origin=this.item=undefined;
+        this.path.show(undefined);
+        this.list.replaceChildren();
+        return;
+      }
+      const {entries,fn,card}=access;
+      if (this.access!==access || saved) {
+        this.access=access;
+        const entry=saved?.key && entries.find(row=>origin_key(row)===saved.key);
+        this.origin=entry?{entry}:undefined;
+        this.page(saved?.start || 0);
+      }
+      if (entries.length) {
+        if (this.item?.row!==card.row) this.item={fn,row:card.row};
+        this.path.show(this.origin,this.item,false,saved?.via);
+      } else this.path.show(undefined);
+      panel.info.append(this.root);
+    }
+
+    select(entry,pick) {
+      const active=this.origin?.entry;
+      this.origin=entry?{entry}:undefined;
+      const sameRoot=entry && active?.targets[0]===entry.targets[0];
+      this.locate.hidden=true;
+      for (const node of this.list.children) node.setAttribute('aria-pressed',String(node===pick));
+      this.path.show(this.origin,this.item,false,sameRoot?this.path.picks:undefined);
+      if (entry) this.root.scrollIntoView({block:'nearest'});
+      this.panel.bookmark();
+    }
+
+    page(start) {
+      if (!this.access) return;
+      const {panel,access}=this,{t}=panel,{entries}=access;
+      const size=entries.length;
+      this.start=start>=0 && start<size?start:0;
+      const end=Math.min(this.start+result_page,size);
+      const range=size>result_page?(this.start+1)+'–'+end+' / '+size:size;
+      this.count.textContent=size?t('此处入口','Entries at this site')+' · '+range:t('入口待确认','Unresolved entry');
+      this.pager.hidden=size<=result_page;
+      this.prev.disabled=this.start===0;this.next.disabled=end===size;
+      this.list.replaceChildren();
+      const visible=entries.slice(this.start,end);
+      this.locate.hidden=!this.origin || visible.includes(this.origin.entry);
+      for (const entry of visible) {
+        const kind=origin_kind(entry),name=entry.name || irq_name(entry);
+        const label=kind==='thread'?t('线程','Thread')+' '+name:name;
+        const pick=button(el('code','',label),()=>{
+          if (!this.list.contains(pick) || !panel.info.contains(this.root)) return;
+          if (this.origin?.entry===entry) this.select();
+          else this.select(entry,pick);
+        },'concurrency-site-origin');
+        pick.dataset.kind=kind;
+        pick.append(el('small','',position(entry)));
+        pick.title=t('查看最短静态调用路径','Show shortest static call path')+' · '+label+' · '+entry.path+' · '+position(entry);
+        pick.setAttribute('aria-pressed',String(this.origin?.entry===entry));
+        this.list.append(pick);
+      }
     }
   }
 
@@ -578,7 +677,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.input.setAttribute('aria-label',this.input.placeholder);
       this.toggle=button(t('访问总览','Access overview'),()=>this.show(this.body.hidden),'concurrency-overview');
       this.origin=new origin_filter(this);
-      this.path=new access_path(this);
+      this.path=new access_path(this,item=>this.open(item),()=>this.remember());
+      this.siteOrigins=new site_origins(this);
       this.scope=button(t('仅当前对象','Current only'),()=>{
         this.local=!this.local;this.filter();
       },'concurrency-scope');
@@ -744,7 +844,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.after=here?index+1:this.offset;
       this.previous.disabled=!this.items[this.before];
       this.next.disabled=!this.items[this.after];
-      this.path.show(this.items[here?index:this.offset],!here);
+      this.path.show(this.origin.selected,this.items[here?index:this.offset],!here);
     }
 
     step(delta) {
@@ -1039,10 +1139,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       // Keep only primitive search state, never a model, DOM row or result
       // index. Back/forward may load a newer revision of the same object.
       const finder=this.finder.snapshot(),entry=this.expandedEntry?.id;
-      const reading=this.finder.reading;
+      const reading=this.finder.reading,site=this.finder.siteOrigins.snapshot();
       const owner=this.expandedEntry && location_key(this.expandedEntry,'entry');
       const query=this.entrySearch?.value,related=this.relatedOnly,limit=this.entryLimit;
-      this.history.visit(JSON.stringify(['concurrency',item,pin,occurrence,reading]),()=>{
+      this.history.visit(JSON.stringify(['concurrency',item,pin,occurrence,reading,site?.key,site?.via]),()=>{
         if (!this.has_item(item)) return false;
         this.activate?.();
         const redraw=!pin || item!==this.selected;
@@ -1056,7 +1156,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         }
         this.finder.show(false);
         if (redraw) this.choose(item,false);
-        const valid=!pin || this.inspect(pin,false,occurrence);
+        const valid=!pin || this.inspect(pin,false,occurrence,site);
         if (updateEntries && !redraw) this.list_entries();
         this.finder.restore(finder);
         this.finder.reading=reading;
@@ -1101,11 +1201,23 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.cards.set(key,item);this.source_nodes.set(node,row);return item;
     }
 
-    actions(item) {
+    actions(item,menu=true) {
       const {row}=item;
       const actions=[[this.t('打开源码','Open source'),()=>this.reveal(row)]];
       if (row.object && Number.isInteger(row.id) && !row.trackKey)
         actions.push([this.t('查手册','Look up API'),()=>this.send('manual',{revision:this.model.revision,id:row.id})]);
+      // Create shortcuts for the context menu only on demand, never a
+      // hidden button and closure per registration on every site change.
+      if (menu && item.access?.entries.length>result_page) {
+        actions.push([this.t('查看此处入口','Show entries at this site')+' · '+item.access.entries.length,()=>{
+          this.inspect(item.key);
+          this.info.querySelector('.concurrency-site-origin')?.focus();
+        }]);
+      } else if (item.access && (menu || item.access.entries.length===1)) {
+        for (const entry of item.access.entries) {
+          actions.push([this.t('打开入口','Open entry')+' · '+(entry.name || irq_name(entry)),()=>this.reveal(entry)]);
+        }
+      }
       return [...actions,...item.actions].map(([label,act])=>[label,()=>{
         if (this.model===item.model && item.row===row) act();
       }]);
@@ -1157,7 +1269,6 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const roots=starts.filter(root=>root.name!==fn.name);
       const actions=[[t('打开函数定义','Open function definition'),()=>this.reveal(fn)]];
       const names=roots.map(row=>row.name || irq_name(row));
-      roots.forEach((row,i)=>actions.push([t('打开入口','Open entry')+' · '+names[i],()=>this.reveal(row)]));
       const item=this.card(call,fn.name,call.name,'concurrency-site',actions,'function');
       if (calls.length>1) {
         item.node.prepend(el('span','concurrency-repeat','×'+calls.length));
@@ -1169,7 +1280,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (names.length) item.node.dataset.tip+='\n'+t('入口','Entry')+' · '+names.join(', ');
       item.node.setAttribute('aria-label',item.node.dataset.tip);
       calls.forEach((row,index)=>this.siteIndex.set(row,{card:item,index}));
-      return item;
+      return {card:item,entries:starts};
     }
 
     lane(title,items) {
@@ -1186,10 +1297,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const right=obj.general?t('读取','Reads'):mutex?t('获取锁','Acquire'):sem?t('获取信号量','Take'):t('读取或等待','Read or wait');
       const senders=[],receivers=[];
       for (const group of site_groups(obj)) {
-        const card=this.operation(group),inbound=group.direction==='in';
+        const {card,entries}=this.operation(group),inbound=group.direction==='in';
         (inbound?receivers:senders).push(card);
         const link=this.connect(inbound?center:card,inbound?card:center,card.row,'io',card.detail);
-        card.access=link.access={card,link,calls:group.calls,index:0};
+        card.access=link.access={card,link,fn:group.fn,entries,calls:group.calls,index:0};
       }
       if (obj.sites.length) this.diagram.append(el('div','concurrency-lanes',this.lane(left,senders),center.node,this.lane(right,receivers)));
       else this.diagram.append(center.node,el('p','concurrency-note',t('已找到对象声明，当前索引中没有匹配的访问点。','Declaration found. No matching access site was indexed.')));
@@ -1230,7 +1341,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (obj) this.draw_object(obj);else if (irq) this.draw_irq(irq);
       if (!obj) this.relatedOnly=false;
       this.draw_wires();
-      if (!this.inspect(this.pinned,false,this.occurrence)) this.pinned=this.occurrence=undefined;
+      if (!this.inspect(this.pinned,false,this.occurrence)) {
+        this.pinned=this.occurrence=undefined;
+        this.finder.siteOrigins.show();
+      }
       this.finder.highlight();
       if (this.entryList) this.list_entries();
     }
@@ -1349,7 +1463,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return list;
     }
 
-    inspect(key,remember=true,place) {
+    inspect(key,remember=true,place,site) {
       const item=this.cards.get(key) || this.links.get(key);
       if (!item) return false;
       if (remember && !this.pinned) this.bookmark();
@@ -1365,13 +1479,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         link.node?.classList.toggle('related',link.from===item || link.to===item);
       }
       this.wires?.root.classList.add('has-selection');
-      const controls=this.actions(item).map(([caption,action])=>button(caption,action));
-      if (controls.length>5) {
-        const rest=controls.splice(5);
-        controls.push(el('details','concurrency-more-actions',el('summary','',this.t('更多入口','More entries')+' · '+rest.length),...rest));
-      }
+      const controls=this.actions(item,false).map(([caption,action])=>button(caption,action));
       this.info.replaceChildren(el('strong','',item.label),el('span','',item.detail),el('small','',item.row.path+' · '+position(item.row)),...controls);
       if (item.access?.calls.length>1) this.info.append(this.access_list(item));
+      this.finder.siteOrigins.show(item.access,site);
       this.finder.highlight();
       this.mark_accesses();
       if (remember) this.bookmark();
