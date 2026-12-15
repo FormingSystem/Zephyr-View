@@ -143,20 +143,23 @@ globalThis.ZephyrClassDiagram = (() => {
     return files;
   }
 
-  function finder(view) {
-    const {t}=view,entries=findRows(view);
-    const title=t('在类图中查找','Find in class diagram');
+  function finder(view,route) {
+    const {t,index}=view;
+    const entries=route?Array.from(route.choices.keys(),id=>index.byEdge[id]):findRows(view);
+    const title=route?t('在类型路径中查找','Find in type path'):t('在类图中查找','Find in class diagram');
     const close=button(t('关闭','Close'),()=>dialog.close());
     const search=el('input','');
-    search.type='search';search.placeholder=t('名称、文件或 L42','Name, file or L42');
+    search.type='search';
+    search.placeholder=route?t('类型、字段、文件、#3 或 L42','Type, field, file, #3 or L42'):t('名称、文件或 L42','Name, file or L42');
     search.setAttribute('aria-label',search.placeholder);
     const kinds=el('div','uml-find-kinds'),results=el('div','uml-find-results');
     const count=el('output','');
     const prev=view.action('chevron-left',t('上一页','Previous page'),()=>show(page-1));
     const next=view.action('chevron-right',t('下一页','Next page'),()=>show(page+1));
-    const dialog=el('dialog','uml-finder',el('div','uml-find-bar',el('strong','',title),close),
-      search,kinds,results,el('div','uml-find-bar',prev,count,next));
+    const header=el('div','uml-find-bar',el('strong','',title),close);
+    const dialog=el('dialog','uml-finder',header,search,kinds,results,el('div','uml-find-bar',prev,count,next));
     dialog.setAttribute('aria-label',title);
+    if (route) dialog.classList.add('uml-path-dialog');
     view.root.append(dialog);
     let kind='all',page=0,matches=entries,scope,previous;
     function typeRow(row,choice) {
@@ -178,11 +181,13 @@ globalThis.ZephyrClassDiagram = (() => {
       prev.disabled=!page;next.disabled=end===matches.length;
       count.textContent=matches.length?(start+1)+'–'+end+' / '+matches.length:'0';
       const buttons=matches.slice(start,end).map(row=>{
-        const choice=button(el('span','',row.name),()=>{
+        const choice=button(el('span','',route?route.segment(row.edgeIndex):row.name),()=>{
           if (!dialog.open) return;
-          dialog.close();view.locate(row,kind);
+          dialog.close();
+          if (route) view.pathStep(route.choices.get(row.edgeIndex),row.edgeIndex);
+          else view.locate(row,kind);
         });
-        choice.append(el('small','',row.detail));
+        choice.append(el('small','',route?route.field(row.edgeIndex,fileName(row.file)):row.detail));
         choice.title=row.file+' · L'+row.line;
         choice.dataset.result=row.key;
         if (row.key===view.selected) choice.setAttribute('aria-current','location');
@@ -192,21 +197,48 @@ globalThis.ZephyrClassDiagram = (() => {
       if (!buttons.length) results.append(el('small','',t('没有匹配项','No matches')));
       results.scrollTop=0;
     }
-    function filter(number=0) {
-      const words=search.value.toLowerCase().match(/\S+/g)?.map(word=>/^l\d+$/.test(word)?Number(word.slice(1)):word) || [];
+    function filter(number=0,follow=false) {
+      const words=(search.value.toLowerCase().match(/\S+/g) || []).map(word=>{
+        if (route && /^#\d+$/.test(word)) {
+          const step=Number(word.slice(1))-1;
+          return row=>route.choices.get(row.edgeIndex)===step;
+        }
+        if (/^l\d+$/.test(word)) {
+          const line=Number(word.slice(1));
+          return row=>line===row.start || line===row.line;
+        }
+        return row=>row.text.includes(word);
+      });
       matches=(scope?.rows || entries).filter(row=>(kind==='all' || row.kind===kind || (kind==='members' && row.member!==undefined)) &&
-        words.every(word=>typeof word==='number'?word===row.start || word===row.line:row.text.includes(word)));
+        words.every(test=>test(row)));
+      if (route) view.path.query=search.value;
+      if (follow) {
+        const current=matches.findIndex(row=>row.key===view.selected);
+        if (current<0 && search.value) {search.value='';return filter(0,true);}
+        number=Math.floor(Math.max(0,current)/resultPage);
+      }
       show(number);
+    }
+    function revealCurrent() {
+      results.querySelector('[aria-current]')?.scrollIntoView({block:route?'center':'nearest'});
     }
     function selectKind(id,number) {
       kind=id;
       for (const item of kinds.children) item.setAttribute('aria-pressed',String(item.dataset.kind===id));
       filter(number);
     }
-    for (const [id,label] of [['all',t('全部','All')],['types',t('类型','Types')],
-      ['members',t('成员','Members')],['relations',t('关系','Relationships')]]) {
-      const tab=button(label,()=>selectKind(id));
-      tab.dataset.kind=id;tab.setAttribute('aria-pressed',String(id===kind));kinds.append(tab);
+    if (route) {
+      const current=button(t('当前段','Current link'),()=>{
+        search.value='';filter(0,true);revealCurrent();
+      },'uml-path-current');
+      kinds.remove();
+      close.before(current);
+    } else {
+      for (const [id,label] of [['all',t('全部','All')],['types',t('类型','Types')],
+        ['members',t('成员','Members')],['relations',t('关系','Relationships')]]) {
+        const tab=button(label,()=>selectKind(id));
+        tab.dataset.kind=id;tab.setAttribute('aria-pressed',String(id===kind));kinds.append(tab);
+      }
     }
     search.oninput=()=>{scope=undefined;previous=undefined;filter();};
     search.onkeydown=event=>{
@@ -217,7 +249,10 @@ globalThis.ZephyrClassDiagram = (() => {
     };
     return {
       open(ambiguous){
-        if (ambiguous) {
+        if (route) {
+          search.value=view.path.query || '';
+          filter(0,true);
+        } else if (ambiguous) {
           previous??={value:search.value,kind,page};
           scope=ambiguous;
           search.value='L'+scope.line;
@@ -227,7 +262,7 @@ globalThis.ZephyrClassDiagram = (() => {
           selectKind(previous.kind,previous.page);previous=undefined;
         } else show(page);
         dialog.showModal();search.focus();search.select();
-        results.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
+        revealCurrent();
       },
       dispose(){dialog.close();dialog.remove();}
     };
@@ -235,36 +270,61 @@ globalThis.ZephyrClassDiagram = (() => {
 
   function pathBar(view,steps) {
     const {index,t}=view;
-    const picker=el('select','');
+    const choices=new Map();
+    steps.forEach(({links},step)=>{
+      for (const {index:id} of links) choices.set(id,step);
+    });
+    function segment(id) {
+      const edge=view.diagram.edges[id],step=choices.get(id),{from,to}=steps[step];
+      const direction=edge.from===from?' → ':' ← ';
+      const pair=index.labels.get(from)+direction+index.labels.get(to);
+      return (step+1)+' / '+steps.length+' · '+pair;
+    }
+    function field(id,file) {
+      const edge=view.diagram.edges[id];
+      return [edge.label,(!edge.label || file) && view.terms[edge.kind],file,'L'+edge.line,
+        edge.conditional && t('条件','Conditional')].filter(Boolean).join(' · ');
+    }
+    const describe=id=>segment(id)+' · '+field(id);
+    // Mount only one page on demand for long paths and pairs with many fields.
+    let picker,list;
     const title=t('类型路径','Type path')+' · '+index.labels.get(steps[0].from)+' ↔ '+index.labels.get(steps.at(-1).to);
-    picker.setAttribute('aria-label',title);
+    if (choices.size>resultPage) {
+      picker=button('',()=>{
+        list??=finder(view,{choices,segment,field});
+        list.open();
+      },'uml-path-open');
+      picker.setAttribute('aria-haspopup','dialog');
+    } else {
+      picker=el('select','');
+      picker.setAttribute('aria-label',title);
+      for (const id of choices.keys()) {
+        const option=el('option','',describe(id));
+        option.value=String(id);picker.append(option);
+      }
+      picker.onchange=()=>view.pathStep(choices.get(Number(picker.value)),Number(picker.value));
+    }
     const caption=el('span','');
     caption.setAttribute('aria-hidden','true');
-    const field=el('label','uml-path-choice',caption,ThreadStudioUI.toolIcon('chevron-down'),picker);
-    const choices=new Map();
-    steps.forEach(({from,to,links},step)=>{
-      for (const {edge,index:id} of links) {
-        const direction=edge.from===from?' → ':' ← ';
-        const pair=index.labels.get(from)+direction+index.labels.get(to);
-        const label=(step+1)+' / '+steps.length+' · '+pair+' · '+(edge.label || view.terms[edge.kind])+' · L'+edge.line;
-        const option=el('option','',label+(edge.conditional?t(' · 条件',' · Conditional'):''));
-        option.value=String(id);picker.append(option);choices.set(id,step);
-      }
-    });
-    picker.onchange=()=>view.pathStep(choices.get(Number(picker.value)),Number(picker.value));
+    const control=el('label','uml-path-choice',caption,ThreadStudioUI.toolIcon('chevron-down'),picker);
     const prev=view.action('chevron-left',t('上一段关系','Previous link'),()=>view.pathStep(view.path.step-1));
     const next=view.action('chevron-right',t('下一段关系','Next link'),()=>view.pathStep(view.path.step+1));
     const back=button(t('返回起点','Back to start'),()=>view.revisit(view.back));
     back.title=title;
-    const root=el('div','uml-path',prev,field,next,back);
+    const root=el('div','uml-path',prev,control,next,back);
     return {
       root,picker,
+      dispose(){list?.dispose();root.remove();},
       select(id) {
         const step=choices.get(id);
         if (step===undefined) return false;
         view.path.step=step;view.path.chosen[step]=id;
-        picker.value=String(id);picker.title=picker.selectedOptions[0].textContent;
-        caption.textContent=picker.title;
+        picker.value=String(id);
+        caption.textContent=describe(id);
+        if (picker.tagName==='BUTTON') {
+          picker.title=t('在类型路径中查找','Find in type path')+' · '+caption.textContent;
+          picker.setAttribute('aria-label',picker.title);
+        } else picker.title=caption.textContent;
         prev.disabled=!step;next.disabled=step===steps.length-1;
         return true;
       }
@@ -286,7 +346,7 @@ globalThis.ZephyrClassDiagram = (() => {
       this.bindCanvas();
     }
 
-    dispose() { this.finder?.dispose();this.resize.disconnect(); }
+    dispose() { this.endPath();this.finder?.dispose();this.resize.disconnect(); }
 
     bindCanvas() {
       const view=this.canvas;
@@ -356,7 +416,7 @@ globalThis.ZephyrClassDiagram = (() => {
     }
 
     endPath() {
-      this.pathBar?.root.remove();
+      this.pathBar?.dispose();
       this.pathBar=undefined;this.path=undefined;
     }
 
@@ -422,28 +482,19 @@ globalThis.ZephyrClassDiagram = (() => {
       const item=button(ThreadStudioUI.toolIcon(iconName),click);item.title=title;item.setAttribute('aria-label',title);return item;
     }
 
-    controls(groups) {
-      const t=this.t;
-      const picker=this.picker;
-      picker.value=this.focus;
+    mountToolbar() {
+      const {t,picker}=this;
       picker.dataset.umlFocus='';
-      const step=(name,icon,title,from)=>{
-        const id=from.at(-1)?.focus;
-        const next=this.index.labels.get(id);
-        if (id===this.focus) title=from===this.back?t('返回上一位置','Back to previous location'):t('前进到下一位置','Forward to next location');
-        const item=this.action(icon,next?title+' · '+next:title,()=>this.revisit(from));
-        item.className=name;item.disabled=!next;
-        return item;
-      };
       const find=button('',()=>{
         this.finder??=finder(this);
         this.finder.open(this.ambiguous);
       },'uml-find');
-      this.find=find;this.showCandidates();
-      find.setAttribute('aria-haspopup','dialog');find.disabled=this.stale;
-      const history=el('div','uml-type-nav',
-        step('uml-back','chevron-left',t('返回上一个类型','Back to previous type'),this.back),
-        step('uml-forward','chevron-right',t('前进到下一个类型','Forward to next type'),this.forward),picker,find);
+      this.find=find;
+      find.setAttribute('aria-haspopup','dialog');
+      this.previousType=this.action('chevron-left','',()=>this.revisit(this.back));
+      this.nextType=this.action('chevron-right','',()=>this.revisit(this.forward));
+      this.previousType.className='uml-back';this.nextType.className='uml-forward';
+      const history=el('div','uml-type-nav',this.previousType,this.nextType,picker,find);
       const fit=this.action('target',t('定位当前类型','Center current type'),()=>{
         this.zoom(1);
         this.canvas.scrollTo(0,0);
@@ -455,9 +506,28 @@ globalThis.ZephyrClassDiagram = (() => {
       const children=[history,tools];
       if (this.export) {
         const item=button(t('导出 PlantUML…','Export PlantUML…'),()=>{if (!this.stale) this.export();});
-        item.dataset.command='export-class-diagram';item.disabled=this.stale;children.push(item);
+        item.dataset.command='export-class-diagram';this.exportButton=item;children.push(item);
       }
       this.toolbar.replaceChildren(...children);
+    }
+
+    controls(groups) {
+      const {t,picker}=this;
+      // Moving the select between detached toolbars makes Chromium lay out
+      // every type option again at each hop, even on an unrelated path.
+      if (!this.toolbar.contains(picker)) this.mountToolbar();
+      picker.value=this.focus;
+      const step=(item,from,title)=>{
+        const id=from.at(-1)?.focus,next=this.index.labels.get(id);
+        if (id===this.focus) title=from===this.back?t('返回上一位置','Back to previous location'):t('前进到下一位置','Forward to next location');
+        item.title=next?title+' · '+next:title;
+        item.setAttribute('aria-label',item.title);item.disabled=!next;
+      };
+      step(this.previousType,this.back,t('返回上一个类型','Back to previous type'));
+      step(this.nextType,this.forward,t('前进到下一个类型','Forward to next type'));
+      this.showCandidates();this.find.disabled=this.stale;
+      this.percent.textContent=Math.round(this.scale*100)+'%';
+      if (this.exportButton) this.exportButton.disabled=this.stale;
       if (this.path && !this.pathBar) {
         this.pathBar=pathBar(this,this.path.steps);
         this.toolbar.after(this.pathBar.root);

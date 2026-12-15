@@ -43,9 +43,11 @@
   padding:.32em; gap:.35em; border:1px solid var(--uml-border); border-radius:4px;
   background:var(--vscode-dropdown-background,var(--vscode-editor-background)); color:var(--vscode-dropdown-foreground,var(--uml-ink));
 }
-/* Wrap the current field on narrow splits while keeping a native menu. */
+/* Wrap the field on narrow splits. The whole caption opens the picker. */
 .uml-path-choice span:first-child {overflow-wrap:anywhere; max-height:5.6em; overflow:auto; line-height:1.4;}
-.uml-path-choice select {position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; font:inherit;}
+.uml-path-choice :is(select,.uml-path-open) {position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; font:inherit;}
+.uml-path-current {margin-inline-start:auto; color:var(--uml-action);}
+.uml-path-dialog .uml-find-bar {flex-wrap:wrap;}
 .uml-path-choice:focus-within {outline:1px solid var(--vscode-focusBorder,currentColor); outline-offset:-1px;}
 .uml-path button {flex:none; padding:.35em .45em; color:var(--uml-action);}
 .uml-path button:disabled {opacity:.45;}

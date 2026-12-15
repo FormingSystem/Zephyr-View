@@ -317,6 +317,44 @@ function check_type_path(check,t) {
   check(search.value==='end' && q('[data-kind=types]').getAttribute('aria-pressed')==='true','keep the type query');
   view.update(graph,false,source,2);
   check(!q('.uml-path') && !view.index.paths && q('.uml-forward').disabled,'invalidate old paths with the diagram');
+
+  nodes.length=edges.length=0;
+  for (let i=0;i<=26;i++) nodes.push({id:'n'+i,name:'Layer'+i,kind:'struct',line:i+1,members:[]});
+  for (let i=0;i<26;i++) {
+    link(i,i+1,'next');
+    if (i===20) link(i+1,i,'backup');
+  }
+  view.update(graph,false,source,3);view.visit('n0');
+  const controls=q('.uml-type-nav');
+  const query=(input,value)=>{input.value=value;input.dispatchEvent(new Event('input'));};
+  q('.uml-find').click();q('[data-kind=types]').click();
+  query(q('.uml-finder input'),'Layer26');path('n26').click();
+  const open=()=>q('.uml-path-open').click();
+  check(!q('.uml-path-dialog') && !q('.uml-path option'),'long paths omit the native menu and defer the page');
+  open();
+  const list=q('.uml-path-dialog'),input=list.querySelector('input');
+  const rows=()=>list.querySelectorAll('.uml-find-results button');
+  check(rows().length===10 && rows()[0].hasAttribute('aria-current'),'one page starting with the current link');
+  list.lastElementChild.lastElementChild.click();
+  check(rows().length===10 && rows()[0].textContent.includes('11 / 26'),'browse links without changing selection');
+  query(input,'#21 Layer20 nodes.h');check(rows().length===2,'same step in both directions');
+  query(input,'#2 backup');check(!rows().length,'segment number is exact');
+  query(input,'#21 backup L31');
+  check(rows().length===1 && rows()[0].textContent.includes('Layer20 ← Layer21'),'match exact reverse relation and source');
+  rows()[0].click();
+  check(!list.open && q('.uml-hit.picked').dataset.umlEdge==='21' && document.activeElement===q('.uml-path-open'),
+    'focus the chosen field and restore keyboard navigation');
+  q('.uml-path > button:last-child').click();q('.uml-forward').click();open();
+  check(q('.uml-path-dialog input').value==='#21 backup L31','preserve the path query across history');
+  q('.uml-path-current').click();
+  check(q('.uml-path-dialog [aria-current]').dataset.result==='edge:21' && q('.uml-path-dialog output').textContent==='21–27 / 27',
+    'restore the exact current page including parallel links');
+  q('.uml-path-dialog .uml-find-bar button:last-child').click();q('.uml-find').click();
+  check(controls===q('.uml-type-nav') && q('.uml-finder input').value==='Layer26' && jumps.length===1,
+    'keep the type menu mounted and the two queries separate without opening source');
+  q('.uml-find-bar button').click();open();
+  view.update(graph,true,source,3);
+  check(!q('dialog') && !q('.uml-path'),'dismiss stale path results on diagram invalidation');
   view.dispose();view.root.remove();
 }
 
