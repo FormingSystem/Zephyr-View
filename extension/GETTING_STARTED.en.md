@@ -47,13 +47,17 @@ When the same term appears several times in a section, use `↑` and `↓` in th
 
 To explore related sections after finding `k_mutex_lock`, choose **Contents** in a document preview or **Header APIs** in an API preview. These buttons appear for files with multiple indexed entries. Sections or declarations appear in source order. Type to search just that file, press `Esc` to clear the filter, or choose **Back to results** to restore the original category, page and match. With focus on a result heading, use `↑` and `↓` to move across pages.
 
+Choose **Find examples** beside an API declaration. For `k_mutex_lock`, compare the examples that use `K_FOREVER` and `K_MSEC(100)`. **Open file** takes you to the selected match. Choose **← Back** to return to the declaration.
+
+You can also select **Examples** directly. Each result is one complete code block from the documentation or user guide. All search terms must occur in that block. A full indexed API name or `CONFIG_*` name matches whole identifiers only. Text matches can include comments. Use **All** to find blocks that exceed the preview limit, have no closing fence or use unsupported options.
+
 Choose **Copy example** to copy a complete code block with its internal indentation. If the excerpt is cut short or the block format is unclear, open the original file. Even when VS Code associates `.config` with C or C++, looking up a configuration line uses only the setting name.
 
 Choose **← Back** or **→ Forward**, or press `Alt+←` or `Alt+→`, to restore a query, category and reading position. The manual keeps up to 24 steps, including lookups from the editor, concurrency diagram and preview links. Typing a query counts as one step.
 
 When you open the manual, Zephyr View indexes the selected local Zephyr checkout. It covers `.rst` and `.md` files in `doc/` and selected API declarations with documentation comments in `include/zephyr/`. It skips directories such as `releases`, `images` and `build`. Without a valid local checkout or in an untrusted workspace, search covers only the bundled user guide.
 
-As you type or revisit recent pages, the manual reuses matching results for shorter query prefixes and cached pages when possible. While the manual is open, saving an indexed Zephyr document or header in VS Code normally rereads just that file. If you open the same checkout through a directory junction or symlink, the manual also recognizes document saves through the other path. Switching checkouts, saving a new eligible file or exceeding an indexing limit triggers a rebuild. Choose **Reindex** after external edits. Closing the manual tab releases the cached index.
+As you type or revisit recent pages, the manual reuses matching results for shorter query prefixes and cached pages when possible. While the manual is open, saving an indexed Zephyr document or header in VS Code normally rereads just that file. If you open the same checkout through a directory junction or symlink, the manual also recognizes document saves through the other path. Saving the active image’s `.config` through an alias also refreshes the displayed settings. Switching checkouts, saving a new eligible file or exceeding an indexing limit triggers a rebuild. Choose **Reindex** after external edits. Closing the manual tab releases the cached index.
 
 ## Build your first image
 
