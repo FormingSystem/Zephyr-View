@@ -436,6 +436,34 @@ test('origins keep each bound entry once and offer only its shortest branches in
   assert.deepEqual(self.options(main.id,main.id),[]);
 });
 
+test('call filters share recent results and only narrow true prefixes on the same list',()=>{
+  const source=ZephyrCallSources.mount({action(){}});
+  const sites=Array.from({length:120},(_,i)=>({line:i+1,column:i,name:'write',args:i%10?'item':'status'}));
+  const targets=new Map(sites.map((site,i)=>[site,{key:i%2?'odd.c':'even.c'}]));
+  const find=(query,row={sites,targets})=>source.matchingSites(row,query.split(' '));
+  let reads=0;
+  const describe=source.describe.bind(source);
+  source.describe=site=>{reads++;return describe(site);};
+  const initial=find('stat');
+  assert.equal(initial.length,12);
+  reads=0;
+  assert.deepEqual(find('status'),initial);
+  assert.equal(reads,12);
+  assert.equal(find('stat'),initial);
+  assert.equal(reads,12);
+  assert.equal(find('status even.c').length,12);
+  assert.equal(find('status odd.c').length,0);
+  assert.deepEqual(find('l4'),[sites[3]]);
+  assert.deepEqual(find('l42'),[sites[41]]);
+  assert.deepEqual(find('l42:4'),[]);
+  assert.deepEqual(find('l42:42'),[sites[41]]);
+  assert.deepEqual(find('l042:42'),[sites[41]]);
+  assert.notEqual(find('stat'),initial);
+  assert.equal(find('up.c',{sites,key:'up.c'}).length,120);
+  assert.equal(find('up.c',{sites,key:'down.c'}).length,0);
+  assert.equal(find('status',{sites:sites.map(s=>({...s,args:'new'})),key:'down.c'}).length,0);
+});
+
 test('reopening entry traces reuses four searches but never stale build evidence or draft choices',()=>{
   const site={direction:'call',name:'sink',line:8,column:3,targets:[0],conditional:true};
   const functions=Array.from({length:5},(_,id)=>({id,name:id?'task'+id:'sink',calls:id===1?[site]:[]}));

@@ -17,6 +17,7 @@ globalThis.ZephyrCallSources=(()=>{
       this.descriptions=new WeakMap();
       this.positions=new WeakMap();
       this.sequences=new WeakMap();
+      this.filters=new WeakMap();
       this.sourceOrder=false;
       this.traces=new Map();
       this.cancel();
@@ -113,7 +114,7 @@ globalThis.ZephyrCallSources=(()=>{
           : ZephyrProjectDiagram.branch_label(guard.branch,this.t);
         return [guard.label,branch].filter(Boolean).join(' · ');
       });
-      const info={expression,guards,key:words(expression,...guards)};
+      const info={expression,guards,key:words(expression,...guards,at(site))};
       this.descriptions.set(site,info);
       return info;
     }
@@ -212,6 +213,23 @@ globalThis.ZephyrCallSources=(()=>{
     }
 
     matchingSites(row,tokens) {
+      // Both directions can share a site's array but have different caller
+      // and callee labels. Reuse only the same ordered context.
+      let sites=row.sites,recent=this.filters.get(sites);
+      const query=tokens.join(' ');
+      if (sites.length>pageSize) {
+        if (!recent || recent.key!==row.key) {
+          recent={key:row.key,hits:new Map()};
+          this.filters.set(sites,recent);
+        }
+        const hit=recent.hits.get(query);
+        if (hit) return hit.sites;
+        for (const prior of recent.hits.values()) {
+          // L4 and L42 are independent exact coordinates, not nested searches.
+          if (prior.sites.length<sites.length && prior.tokens.every((word,i)=>
+            word===tokens[i] || (!/^l[\d:]*$/.test(word) && tokens[i]?.startsWith(word)))) sites=prior.sites;
+        }
+      }
       // Each position, argument and condition must belong to one call.
       const tests=[];
       for (const token of tokens) {
@@ -219,11 +237,16 @@ globalThis.ZephyrCallSources=(()=>{
         if (location) {
           const line=Number(location[1]),column=Number(location[2])-1;
           tests.push(site=>site.line===line && (location[2]===undefined || site.column===column));
-        } else if (!row.key.includes(token)) {
-          tests.push(site=>this.describe(site).key.includes(token) || at(site).toLowerCase().includes(token));
+        } else if (!row.key?.includes(token)) {
+          tests.push(site=>row.targets?.get(site).key.includes(token) || this.describe(site).key.includes(token));
         }
       }
-      return tests.length ? row.sites.filter(site=>tests.every(test=>test(site))) : row.sites;
+      const result=tests.length ? sites.filter(site=>tests.every(test=>test(site))) : sites;
+      if (recent) {
+        if (recent.hits.size===6) recent.hits.delete(recent.hits.keys().next().value);
+        recent.hits.set(query,{tokens,sites:result});
+      }
+      return result;
     }
 
     // Only sort synchronous source locations. The separate work links are
@@ -233,7 +256,10 @@ globalThis.ZephyrCallSources=(()=>{
       let bySite=this.sequences.get(groups);
       if (!bySite) {
         const targets=new Map();
-        for (const group of groups) for (const site of group.sites) targets.set(site,group);
+        for (const [i,{fn,reason,sites}] of groups.entries()) {
+          const target={fn,reason,key:rows[i].key};
+          for (const site of sites) targets.set(site,target);
+        }
         const sites=[...targets.keys()].sort((a,b)=>a.line-b.line || a.column-b.column);
         bySite={targets,sites};
         this.sequences.set(groups,bySite);
@@ -251,12 +277,7 @@ globalThis.ZephyrCallSources=(()=>{
         return row;
       };
       return {
-        sites:bySite.sites, direct:true,
-        match:tokens=>{
-          const matches=new Set();
-          for (const row of rows) for (const site of this.matchingSites(row,tokens)) matches.add(site);
-          return bySite.sites.filter(site=>matches.has(site));
-        },
+        ...bySite,direct:true,
         build:sites=>{
           const choices=el('div','call-sites call-occurrences');
           nav.groups.add(this.occurrences({sites,name:t('按源码','Source order'),choices,header,
@@ -524,7 +545,7 @@ globalThis.ZephyrCallSources=(()=>{
           while (cursor<rows.length && remaining) {
             const row=rows[cursor++];
             let sites=row.sites;
-            if (query && row.direct) sites=row.match ? row.match(tokens) : this.matchingSites(row,tokens);
+            if (query && row.direct) sites=this.matchingSites(row,tokens);
             else if (query && !row.key.includes(query)) {
               sites=sites?.filter(site=>at(site).toLowerCase().includes(query));
               if (!sites) continue;
