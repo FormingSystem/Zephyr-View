@@ -762,9 +762,9 @@ test('find a result by absolute number, title or path without constructing other
   assert.equal(subset.total,53);
   assert.equal(subset.rows.length,12);
   assert.equal(subset.rows[0].at,77);
-  const ids=index.resultFilter.indices;
+  const ids=index.resultFilter.recent.get('topic locks').indices;
   assert.equal(index.resultPage(request,52,'TOPIC LOCKS').rows.at(-1).at,105);
-  assert.equal(index.resultFilter.indices,ids);
+  assert.equal(index.resultFilter.recent.get('topic locks').indices,ids);
   assert.equal(index.resultPage(request,0,'guard').total,0,'exclude body-only matches in the title filter');
   for (const at of [106,-1,1.5,'1']) assert.equal(index.resultPage(request,at),undefined);
   assert.equal(index.resultPage(request,0,'a'.repeat(121)),undefined);
@@ -776,13 +776,55 @@ test('find a result by absolute number, title or path without constructing other
   assert.equal(index.resultPage(request,0,'#1').rows[0].file,'more.rst');
 });
 
+test('read a filtered ranking across pages and return to original positions without rescanning',()=>{
+  const index=new ManualIndex();
+  for (const name of ['alpha','beta']) {
+    index.add('doc',name+'.rst',Array.from({length:48},(_,i)=>'Section '+i+'\n==============\n\nCPU idle\n').join('\n'));
+  }
+  const request={query:'idle',kind:'doc'};
+  index.search(request);
+  const ranked=index.rank('idle').doc;
+  let reads=0;
+  index.rank('idle').doc=new Proxy(ranked,{get(target,key){
+    if (typeof key==='string' && /^\d+$/.test(key)) reads++;
+    return target[key];
+  }});
+  index.pages.clear();
+  index.resultPage(request,0,'bet');
+  const before=reads;
+  index.resultPage(request,0,'BETA');
+  assert.equal(reads-before,48+12,'refine against the prefix plus twelve visible titles');
+  const filtered={...request,subset:'beta'};
+  const first=index.search(filtered);
+  assert.equal(first.originalCount,96);
+  assert.equal(first.counts.doc,48);
+  assert.equal(first.items.length,20);
+  assert.equal(first.originalRanks[0],48);
+  const after=reads;
+  const last=index.search({...filtered,page:2});
+  assert.equal(last.items.length,8);
+  assert.equal(last.originalRanks.at(-1),95);
+  assert.equal(index.resultPage(filtered,0,'#48').rows[0].title,last.items.at(-1).title);
+  assert.equal(reads,after);
+  assert.equal(index.search({...request,page:4}).items.at(-1).id,last.items.at(-1).id);
+  assert.equal(index.search({...request,subset:'missing'}).items.length,0);
+  index.resultPage(request,0,'#1');
+  assert.equal(index.resultPage(request,0,'#10').rows[0].at,9);
+  for (let i=0;i<15;i++) index.resultPage(request,0,'beta '+i);
+  assert.ok(index.resultFilter.recent.size<=8);
+  index.add('doc','beta2.rst','New\n===\nCPU idle');
+  assert.equal(index.search(filtered).counts.doc,49);
+});
+
 test('result numbers refer to the selected example block or typed declaration',()=>{
   const index=new ManualIndex();
   index.add('guide','guide.md','# Title\n\n\x60\x60\x60c\nk_lock();\n\x60\x60\x60\n\n\x60\x60\x60c\nk_lock();\n\x60\x60\x60');
   index.add('api','api.h','/** Acquire. */\nvoid k_lock(struct k_mutex *mutex);\n');
   const query={query:'k_lock',kind:'example'};
   assert.equal(index.resultPage(query,0,'#2').rows[0].line,index.search(query).items[1].line);
+  assert.deepEqual(index.search({...query,subset:'guide.md'}).originalRanks,[0,1]);
   const type={query:'k_mutex',kind:'type'};
+  assert.equal(index.search({...type,subset:'lock'}).items[0].typeRef.name,'k_mutex');
   assert.equal(index.resultPage(type,0,'api.h lock').rows[0].title,'k_lock');
 });
 
@@ -1222,7 +1264,12 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(copied.length,copiedBefore,'old copy button cannot identify a different code block');
   await listeners.receive({...code,type:'copyExample',index:expanded.currentExample,inSection:true});
   assert.equal(copied.length,copiedBefore+1);
-  await listeners.receive({type:'search',query:'zvdoclink',kind:'doc',page:0});
+  const linkSearch={type:'search',query:'zvdoclink',kind:'doc',page:0};
+  await listeners.receive({...linkSearch,subset:' nonexistentfile '});
+  const none=await results();
+  assert.equal(none.subset,'nonexistentfile');
+  assert.ok(none.originalCount>0 && none.counts.doc===0);
+  await listeners.receive({...linkSearch,subset:'x'.repeat(121)});
   const links=await results(), entry=links.items[0];
   const resourceLink={type:'manualLink',session:links.session,sequence:links.sequence,id:entry.id,index:0,at:0,
     href:'https://example.org/forged'};
@@ -1696,6 +1743,32 @@ function exercise(markdown) {
     check(!picker.open && messages.at(-1).within===within && messages.at(-1).page===0,'keep the outline scope');
     send(initialPage);
     check(current()==='Topic 0' && document.activeElement===resultToggle,'restore focus at selected result');
+    resultToggle.click();
+    lineSearch.value='section';
+    lineSearch.dispatchEvent(new Event('input'));
+    key(lineSearch,'ArrowDown');
+    send({...messages.at(-1),total:2,start:0,rows:[{...entry,at:0},{...entry,at:20}]});
+    const applySubset=picker.querySelector('.apply-subset');
+    check(!applySubset.hidden && applySubset.textContent.includes('2'),'offer to browse matches together');
+    applySubset.click();
+    check(messages.at(-1).subset==='section' && messages.at(-1).within===within,'keep outline while narrowing');
+    send(initialPage);
+    check(!document.querySelector('details'),'ignore an old page before narrowing');
+    send({...initialPage,subset:'section',originalCount:21,originalRanks:[0,20],counts:{doc:2},
+      items:[initialPage.items[0],local.items[0]]});
+    if (!wide && innerHeight>450) {
+      const header=document.querySelector('header');
+      const visible=document.querySelector('details[open] summary');
+      check(visible.getBoundingClientRect().top>=header.getBoundingClientRect().bottom-1,'sticky header covers the selected title');
+    }
+    nextItem.click();
+    check(current()==='Last section' && nextItem.disabled,'skip intervening items');
+    document.querySelector('.clear-subset').click();
+    check(!messages.at(-1).subset && messages.at(-1).page===1,'restore original page');
+    send(local);
+    check(current()==='Last section' && document.activeElement.matches('summary'),'keep focused item after clearing');
+    key(locateItem,'Home');
+    send(initialPage);
     key(locateItem,'End');
     send({...local,sequence:31});
     prevItem.click();

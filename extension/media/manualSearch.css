@@ -71,6 +71,13 @@ small,.context,.empty {font-size:.95em;color:var(--vscode-descriptionForeground,
 .examples button,.source button,.outline button {border-color:var(--rule);padding:.16em .48em;}
 .outline,.source {display:flex;align-items:center;gap:.35em .7em;}
 .status-line {display:flex;align-items:center;flex-wrap:wrap;gap:.25em .6em;}
+.clear-subset {
+  display:flex;align-items:center;gap:.5em;max-width:100%;min-width:0;border:1px solid var(--rule);
+  background:var(--vscode-badge-background,ButtonFace);color:var(--vscode-badge-foreground,ButtonText);
+}
+.clear-subset span:first-child {max-width:24ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.clear-subset span:last-child {flex:none;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.apply-subset {flex:none;margin:.28em .2em 0;border:1px solid var(--rule);}
 .outline {flex:1 1 20em;min-width:0;}
 .result-walk {
   display:flex;align-items:stretch;margin-inline-start:auto;border:1px solid var(--rule);
@@ -204,7 +211,7 @@ mark.current-hit {
   .api-fields dd {border:0;padding-top:0;}
 }
 .api-reference:hover {color:var(--vscode-textLink-activeForeground,LinkText);}
-summary {scroll-margin-block-start:12em;}
+summary {scroll-margin-block-start:calc(var(--header-height,12em) + .4em);}
 @media (min-width:820px) and (min-height:450px) {
   main {max-width:112em;height:100vh;display:flex;flex-direction:column;}
   header {position:static;flex-shrink:0;}
@@ -245,7 +252,11 @@ footer {justify-content:center;margin-block:1em;}
   input {min-width:0;}
   nav button,.bar button {padding-inline:.35em;}
 }
-@media (max-height:450px) {header {position:static;}}
+@media (max-height:450px) {
+  header {position:static;}
+  summary {scroll-margin-block-start:0;}
+  .preview-tools {top:0;}
+}
 
 /* Markdown shares the manual's navigation and code cards, and follows the
    reader column width even when the webview itself is wide. */

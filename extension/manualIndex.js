@@ -690,7 +690,7 @@ class ManualIndex {
     return {...row,section,block,line:row.line+block.first,body:row.body.slice(block.from,block.to)};
   }
 
-  search({query = '', kind = 'all', page = 0, within, group} = {}) {
+  search({query = '', kind = 'all', page = 0, within, group, subset} = {}) {
     const term = normalize(query.slice(0, 120));
     const terms = term.split(' ').filter(Boolean).slice(0,12);
     const translated = terms.map(word => aliases.get(word) || word);
@@ -706,7 +706,7 @@ class ManualIndex {
     const pageNumber = Math.max(0,Math.trunc(page) || 0);
     // A cached page can outlive its ranking. Check before computing either
     // the file subset or a fresh global ranking.
-    const key = JSON.stringify([term,scope,pageNumber,within,group,symbol]);
+    const key = JSON.stringify([term,scope,pageNumber,within,group,symbol,subset]);
     const cached = this.pages.get(key);
     if (cached) {
       this.pages.delete(key);
@@ -741,8 +741,13 @@ class ManualIndex {
     if (symbol && !tags.backlinks.has(symbol))
       tags.backlinks.set(symbol,hits.api.filter(id=>this.rows[id].links?.has(symbol)));
     const linked=tags?.backlinks.get(symbol) || [];
-    const ids = references ? linked : interrupts || dependency ? tags[scope] : byType ? typed : errors ? returned :
+    const ranked = references ? linked : interrupts || dependency ? tags[scope] : byType ? typed : errors ? returned :
       examples ? this.exampleHits(hits,terms,translated,exactExample) : hits[scope];
+    // Keep the original positions in the worker. Only the current page needs
+    // them to reveal the same item when the reader clears the filter.
+    const restricted = subset && this.resultIndices(ranked,subset);
+    if (restricted && !restricted.hits) restricted.hits=Array.from(restricted.indices,i=>ranked[i]);
+    const ids = restricted?.hits ?? ranked;
     const start = Math.max(0, Math.min(Math.ceil(ids.length / 20) - 1, pageNumber)) * 20;
     const counts = Object.fromEntries(Object.entries(hits).map(([key,list]) => [key,list.length]));
     if (examples) counts.example=ids.length;
@@ -751,6 +756,7 @@ class ManualIndex {
     if (dependency || (option && tags?.dependency.length)) counts.dependency=tags.dependency.length;
     if (references || linked.length) counts.backlink=linked.length;
     if (errors || returned.length) counts.error=returned.length;
+    if (restricted) counts[scope]=ids.length;
     const items = ids.slice(start, start+20).map(hit => {
       if (byType) {
         const {id,type}=hit;
@@ -797,6 +803,10 @@ class ManualIndex {
     });
     const groupTitle=group && this.sources.get(within)?.groups?.get(group)?.title;
     const result = {counts, items, start, files:this.files, partial:this.partial,...(groupTitle && {groupTitle})};
+    if (restricted) {
+      result.originalCount=ranked.length;
+      result.originalRanks=Array.from(restricted.indices.subarray(start,start+items.length));
+    }
     if (this.pages.size >= 24) this.pages.delete(this.pages.keys().next().value);
     this.pageRankings.set(items,ids);
     this.pages.set(key,result);
@@ -809,7 +819,7 @@ class ManualIndex {
     if (!Number.isSafeInteger(at) || at<0 || typeof filter!=='string' || filter.length>120) return;
     const ids=this.pageRankings.get(this.search(request).items);
     if (!ids || at>=ids.length) return;
-    const indices=filter ? this.resultIndices(ids,filter) : undefined;
+    const indices=filter ? this.resultIndices(ids,filter).indices : undefined;
     const total=indices?.length ?? ids.length;
     if (at && at>=total) return;
     const start=at-at%12,rows=[];
@@ -823,22 +833,35 @@ class ManualIndex {
   }
 
   resultIndices(ids,filter) {
-    if (this.resultFilter?.ids===ids && this.resultFilter.filter===filter) return this.resultFilter.indices;
-    const terms=normalize(filter).split(' ');
-    const order=terms.find(term=>/^#\d+$/.test(term));
-    const words=terms.filter(term=>term!==order);
-    const indices=[];
-    const start=order ? Number(order.slice(1))-1 : 0;
-    const end=order ? Math.min(ids.length,start+1) : ids.length;
-    for (let i=start;i>=0 && i<end;i++) {
-      const hit=ids[i];
-      // Examples use "section:block" and type hits carry their declaration ID.
-      const row=this.rows[typeof hit==='string' ? parseInt(hit,10) : hit.id ?? hit];
-      const path=this.sources.get(row.file).pathKey;
-      if (words.every(word=>row.name.includes(word) || path.includes(word))) indices.push(i);
-    }
-    this.resultFilter={ids,filter,indices:Uint32Array.from(indices)};
-    return this.resultFilter.indices;
+    // A short history of typed prefixes makes backspacing and paging cheap.
+    // Numeric jumps are absolute, so '#10' cannot narrow the result of '#1'.
+    if (this.resultFilter?.ids!==ids) this.resultFilter={ids,recent:new Map()};
+    const {recent}=this.resultFilter;
+    const key=normalize(filter);
+    return reuseReading(recent,key,()=>{
+      const terms=key.split(' ');
+      const order=terms.find(term=>/^#\d+$/.test(term));
+      const words=terms.filter(term=>term!==order);
+      let candidates;
+      if (!order) {
+        for (const [prefix,entry] of recent) {
+          if (!prefix.includes('#') && key.startsWith(prefix) &&
+              (!candidates || entry.indices.length<candidates.length)) candidates=entry.indices;
+        }
+      }
+      const indices=[];
+      const start=order ? Number(order.slice(1))-1 : 0;
+      const end=order ? Math.min(ids.length,start+1) : candidates?.length ?? ids.length;
+      for (let i=start;i>=0 && i<end;i++) {
+        const index=candidates ? candidates[i] : i;
+        const hit=ids[index];
+        // Examples use "section:block" and type hits carry their declaration ID.
+        const row=this.rows[typeof hit==='string' ? parseInt(hit,10) : hit.id ?? hit];
+        const path=this.sources.get(row.file).pathKey;
+        if (words.every(word=>row.name.includes(word) || path.includes(word))) indices.push(index);
+      }
+      return {indices:Uint32Array.from(indices)};
+    });
   }
 
   // The picker and direct jumps share one line table. Neither needs to

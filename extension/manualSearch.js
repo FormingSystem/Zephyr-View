@@ -188,6 +188,7 @@ function createManual(api,context,target) {
     // A new checkout must never inherit a file scope from the last checkout.
     delete request.within;
     delete request.group;
+    delete request.subset;
     post({type:'index',root,version,session});
     const active = worker = new Worker(path.join(__dirname,'manualIndex.js'),{
       workerData:{task:'zephyr-view:manual',root,extension:context.extensionUri.fsPath,chinese,request},execArgv:[]
@@ -285,7 +286,7 @@ function createManual(api,context,target) {
   async function receive(message) {
     if (message?.type === 'ready') {
       ready = true;
-      post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group});
+      post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group,subset:request.subset});
       return refresh(true);
     }
     if (!ready || !message) return;
@@ -294,6 +295,7 @@ function createManual(api,context,target) {
     if (message.type === 'search' && typeof message.query === 'string' &&
         ['all','api','doc','guide','example','error','type','isr','dependency','backlink'].includes(message.kind)) {
       request = {query:message.query.slice(0,120), kind:message.kind, page:Number.isSafeInteger(message.page) ? message.page : 0,
+        subset:typeof message.subset==='string' && message.subset.length<=120 ? message.subset.trim() || undefined : undefined,
         group:message.kind==='api' && typeof message.within==='string' && typeof message.group==='string'
           && /^[\w.-]+$/.test(message.group) ? message.group : undefined,
         within:!['example','error','type','isr','dependency','backlink'].includes(message.kind) && typeof message.within==='string' ? message.within : undefined,
@@ -412,7 +414,7 @@ function createManual(api,context,target) {
       const coversDiagram = fromStudio && resource.diagramColumn && panel.viewColumn === resource.diagramColumn;
       panel.reveal(coversDiagram ? beside : panel.viewColumn);
       if (ready) {
-        post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group});
+        post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group,subset:request.subset});
         if (query) worker?.postMessage(request);
         return refresh().catch(fail);
       }

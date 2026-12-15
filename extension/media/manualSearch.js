@@ -36,7 +36,7 @@
   const exitOutline = button(t('返回结果','Back to results'),()=>navigate(history,future));
   outline.append(fileName,fileCount,exitOutline);
   const pageSize=20;
-  let within, group, fileIndex;
+  let within, group, fileIndex, subset;
   const location = el('div','context');
   const setting = el('div','manual-setting');
   setting.hidden=true;
@@ -49,8 +49,9 @@
     const tab = button(label,()=>{
       if (key===kind && !page) return;
       remember();
+      const restriction=key===kind ? subset : undefined;
       kind=key;
-      search();
+      search(0,restriction);
     });
     if (key==='example') tab.title=t('只查文档和手册中的完整代码块','Search complete code blocks in docs and guides');
     if (key==='backlink') tab.title=t('列出用 @ref、@see 或 @sa 引用此标识符的接口','APIs referencing this identifier via @ref, @see or @sa');
@@ -121,13 +122,34 @@
   });
   bar.append(back,forward,historyToggle,input,reload);
   barContainer.append(bar,historyPanel);
-  statusLine.append(status,outline,walk);
+  const clearSubset=button('',()=>{
+    if (!current || current.loading || !subset) return;
+    const item=selectedItem();
+    const original=current.originalRanks[item ? current.items.indexOf(item) : 0] ?? 0;
+    const previous=item && bookmark();
+    rememberSearch();
+    showIndex(original,true);
+    if (previous) Object.assign(restore,{selected:previous.selected,at:previous.at,inSection:previous.inSection});
+  });
+  clearSubset.className='clear-subset';
+  clearSubset.hidden=true;
+  statusLine.append(status,outline,clearSubset,walk);
   header.append(barContainer,tabs,examples,statusLine,progress);
   selectTab();
   matches.append(results,pages);
   workspace.append(matches,reader);
   main.append(header,location,setting,workspace);
-  new ResizeObserver(()=>main.style.setProperty('--header-height',header.offsetHeight+'px')).observe(header);
+  function measureHeader() {
+    main.style.setProperty('--header-height',header.offsetHeight+'px');
+  }
+  new ResizeObserver(measureHeader).observe(header);
+
+  function revealTitle(row) {
+    // A new filter or wrapped tab counts can resize the sticky header in
+    // the same render, before the resize observer gets its first callback.
+    if (!wide.matches) measureHeader();
+    row.querySelector('summary').scrollIntoView({block:wide.matches?'nearest':'start'});
+  }
 
   function openSetting(data) {
     if (current===data && data.setting?.line) host.postMessage({type:'openSetting',session,sequence:data.sequence});
@@ -158,6 +180,7 @@
   }
 
   function clearPage() {
+    clearSubset.hidden=true;
     closeMatchList();
     lastMatches=undefined;
     walk.hidden=true;
@@ -191,14 +214,15 @@
       : kind==='example' ? t('在示例中查找','Find in examples') : globalPrompt;
     input.setAttribute('aria-label',input.placeholder);
   }
-  function search(next=0) {
+  function search(next=0,restriction) {
+    subset=restriction;
     clearTimeout(timer);
     openFirst = false;
     page = next;
     current = undefined;
     selectTab();
     clearPage();
-    host.postMessage({type:'search',query:input.value,kind,page,within,group});
+    host.postMessage({type:'search',query:input.value,kind,page,within,group,subset});
   }
   function open(item) {
     if (current?.items.includes(item)) host.postMessage({type:'open', id:item.id,session,sequence:current.sequence,at:item.point?.at});
@@ -209,6 +233,7 @@
     if (!editing) rememberSearch();
     walk.hidden=true;
     editing=true;
+    clearSubset.hidden=true;
     openFirst = false;
     current = undefined;
     displaySetting();
@@ -256,7 +281,7 @@
     const index=current.start+(down ? current.items.length : -1);
     if (!current.loading && index>=0 && index<current.counts[kind]) {
       rememberSearch();
-      showIndex(index,true);
+      showIndex(index,true,subset);
     } else if (!down) input.focus();
   });
   // Keep the source position stable when a header edit shifts result IDs.
@@ -284,7 +309,7 @@
     if (restore?.query!==undefined) return restore;
     const item=selectedItem();
     const line=item ? 'L'+item.line+(item.point ? ':'+(item.point.column+1) : '') : undefined;
-    return {query:current?.query ?? input.value,kind,page,within,group,fileIndex,selected,section:comparisonView(),
+    return {query:current?.query ?? input.value,kind,page,within,group,subset,fileIndex,selected,section:comparisonView(),
       title:item?.title,file:item?.file ?? within,line,at:item?.point?.at,inSection:item?.inSection,
       scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
@@ -312,8 +337,8 @@
         const visit=from.at(-distance);
         const name=visit.query || t('目录','Contents');
         const title=visit.title && visit.title!==name ? name+' · '+visit.title : name;
-        const detail=[kinds[visit.kind],visit.line,visit.file?.split(/[\\/]/).pop()].filter(Boolean).join(' · ');
-        const label=[direction+' '+title,kinds[visit.kind],visit.file,visit.line].filter(Boolean).join(' · ');
+        const detail=[kinds[visit.kind],visit.subset,visit.line,visit.file?.split(/[\\/]/).pop()].filter(Boolean).join(' · ');
+        const label=[direction+' '+title,kinds[visit.kind],visit.subset,visit.file,visit.line].filter(Boolean).join(' · ');
         const haystack=label.toLowerCase();
         if (!words.every(word=>haystack.includes(word))) continue;
         const choice=button('',()=>{
@@ -362,8 +387,8 @@
     future.length=0;
     navigationButtons();
   }
-  function showIndex(index,focus=false) {
-    search(Math.floor(index/pageSize));
+  function showIndex(index,focus=false,restriction) {
+    search(Math.floor(index/pageSize),restriction);
     restore={index,focus};
   }
   // Result navigation stays within the current query. In particular, paging
@@ -394,12 +419,12 @@
     const control=target!==undefined && !delta ? resultToggle : delta<0 ? prior : delta>0 ? following : position;
     const row=results.children[index-current.start];
     if (!row) {
-      showIndex(index);
+      showIndex(index,false,subset);
       restore.walk={control,inSection};
       return;
     }
     if (!row.open) selectResult(row,true);
-    else row.querySelector('summary').scrollIntoView({block:wide.matches?'nearest':'start'});
+    else revealTitle(row);
     finishWalk(control,inSection);
   }
   function finishWalk(control,inSection) {
@@ -453,7 +478,7 @@
     within=previous.within;
     group=previous.group;
     fileIndex=previous.fileIndex;
-    search(previous.page);
+    search(previous.page,previous.subset);
     restore=previous;
   }
   window.addEventListener('keydown',event=>{
@@ -739,6 +764,15 @@
   const matchHeading=el('strong','');
   const matchHeader=el('div','match-header');
   const matchRows=el('div','match-rows');
+  const applySubset=button('',()=>{
+    if (!listScope || listScope.item || pendingList || !lastMatches?.filter) return;
+    const filter=lastMatches.filter;
+    closeMatchList();
+    rememberSearch();
+    showIndex(0,true,filter);
+  });
+  applySubset.hidden=true;
+  applySubset.className='apply-subset';
   const matchPages=el('div','match-pages');
   const matchSearch=el('div','match-search');
   const matchFilter=el('input','match-filter');
@@ -754,7 +788,7 @@
   matchHeading.id='match-heading';
   matchHeader.append(matchHeading,dismiss);
   matchDialog.setAttribute('aria-labelledby',matchHeading.id);
-  matchDialog.append(matchHeader,matchSearch,matchRows,matchPages);
+  matchDialog.append(matchHeader,matchSearch,matchRows,matchPages,applySubset);
   main.append(matchDialog);
   let listScope,pendingList,lastMatches,matchTimer;
   function openList(item) {
@@ -780,6 +814,7 @@
     matchTimer=undefined;
     pendingList=undefined;
     matchRows.replaceChildren();
+    applySubset.hidden=true;
     matchPages.replaceChildren();
     matchCount.textContent='…';
     if (event.isComposing) return;
@@ -828,6 +863,7 @@
     matchFilter.value='';
     matchCount.textContent='';
     matchRows.replaceChildren();
+    applySubset.hidden=true;
     matchPages.replaceChildren();
   }
   function requestMatches(at,typing=false,action) {
@@ -838,6 +874,7 @@
     const filter=matchFilter.value.trim();
     pendingList={at,filter,typing,action};
     matchRows.replaceChildren(el('small','',t('正在读取匹配行…','Reading matches…')));
+    applySubset.hidden=true;
     matchPages.replaceChildren();
     if (!matchDialog.open) matchDialog.showModal();
     if (lastMatches && displayMatches(lastMatches)) return;
@@ -878,6 +915,10 @@
     if (!total) {
       matchRows.append(el('small','empty',item ? t('没有匹配的行','No matching lines') : t('没有匹配的结果','No matching results')));
       return true;
+    }
+    if (!item && !subset && filter && total<listScope.total && !/(^|\s)#\d+(\s|$)/.test(filter)) {
+      applySubset.textContent=t('只看这 '+total+' 项','Show only '+total+(total===1?' result':' results'));
+      applySubset.hidden=false;
     }
     rows.forEach(row=>{
       const choice=item ? occurrenceChoice(item,row) : resultChoice(row);
@@ -1268,7 +1309,7 @@
     if (scroll) {
       // Keep the setting and the first paragraph together on a narrow split.
       if (!wide.matches && !setting.hidden && row===results.firstElementChild) window.scrollTo(0,0);
-      else row.querySelector('summary').scrollIntoView({block:wide.matches?'nearest':'start'});
+      else revealTitle(row);
     }
   }
   wide.addEventListener('change',()=>{
@@ -1343,7 +1384,7 @@
   }
 
   function display(data) {
-    if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within || data.group!==group) return;
+    if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within || data.group!==group || data.subset!==subset) return;
     current = data;
     displaySetting(data);
     if (openFirst && !data.loading) {
@@ -1353,6 +1394,13 @@
     }
     progress.hidden = !data.loading;
     const total = data.counts[kind];
+    clearSubset.hidden=!subset || data.loading;
+    if (subset && !data.loading) {
+      const label=t('清除结果筛选','Clear result filter')+' · '+subset;
+      clearSubset.title=label;
+      clearSubset.setAttribute('aria-label',label);
+      clearSubset.replaceChildren(el('span','',subset),el('span','',total+' / '+data.originalCount+' ×'));
+    }
     for (const key of ['error','type','isr','dependency','backlink']) filters.get(key).hidden=kind!==key && !data.counts[key];
     if (group) fileName.textContent=data.groupTitle || group;
     if (within) fileCount.textContent=input.value ? t(total+' 项匹配',total+' matches') : t(total+' 项',total+' entries');
@@ -1362,7 +1410,9 @@
     status.textContent = (data.loading?t('建立索引中','Indexing'):t('已索引','Indexed'))+' · '+
       t(data.files+' 个文件',data.files+' files')+(data.partial?t(' · 部分文件未收录',' · Some files omitted'):'');
     showPage(data);
-    if (!total && !data.loading) results.append(el('p','empty',group
+    if (!total && !data.loading) results.append(el('p','empty',subset
+      ? t('没有符合筛选的结果，请清除结果筛选。','No results match this filter. Clear the result filter.')
+      : group
       ? t('组内没有匹配的接口。可清空搜索框或返回原来的结果。','No matching APIs in this group. Clear the search or go back.')
       : within
       ? t('本文件内没有匹配项。清空搜索框查看目录，或返回原来的结果。','No matches in this file. Clear the search to browse it, or go back to the results.')
@@ -1384,8 +1434,8 @@
     pages.replaceChildren();
     if (total>pageSize) {
       const currentPage = data.start/pageSize;
-      const prev = button(t('上一页','Previous'),()=>{rememberSearch();search(currentPage-1);});
-      const next = button(t('下一页','Next'),()=>{rememberSearch();search(currentPage+1);});
+      const prev = button(t('上一页','Previous'),()=>{rememberSearch();search(currentPage-1,subset);});
+      const next = button(t('下一页','Next'),()=>{rememberSearch();search(currentPage+1,subset);});
       prev.disabled = !data.start;
       next.disabled = data.start+data.items.length>=total;
       pages.append(prev,el('span','',(data.start+1)+'–'+(data.start+data.items.length)+' / '+total),next);
@@ -1395,7 +1445,7 @@
     if (data.type==='query') {
       clearTimeout(timer);
       openFirst=false;
-      if (input.value!==data.query || kind!==data.kind || page!==data.page || within!==data.within || group!==data.group) {
+      if (input.value!==data.query || kind!==data.kind || page!==data.page || within!==data.within || group!==data.group || subset!==data.subset) {
         remember();
         current=undefined;
         clearPage();
@@ -1403,13 +1453,13 @@
       input.value=data.query;
       input.focus();
       input.select();
-      kind=data.kind;page=data.page;within=data.within;group=data.group;
+      kind=data.kind;page=data.page;within=data.within;group=data.group;subset=data.subset;
       selectTab();
     } else if (data.type==='index') {
       if (session!==undefined) openFirst=false;
       session=data.session;
       page=0;
-      within=group=fileIndex=undefined;
+      within=group=fileIndex=subset=undefined;
       selectTab();
       current=undefined;
       progress.hidden=false;
@@ -1425,6 +1475,7 @@
       closeMatchList();
       lastMatches=undefined;
       walk.hidden=true;
+      clearSubset.hidden=true;
       if (current) restore=bookmark();
       if (comparison) {
         comparison.body.textContent=t('正在读取配置…','Reading settings…');
