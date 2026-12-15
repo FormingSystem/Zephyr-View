@@ -476,15 +476,17 @@ globalThis.ZephyrCallNavigation=(()=>{
       const {el}=ThreadStudioUI;
       const trail=el('div',this.expanded?'call-trail expanded':'call-trail');
       const last=this.path.length-1;
-      for (const [i,{fn,via}] of this.path.entries()) {
-        if (last>3 && !this.expanded && i>0 && i<last-1) {
-          if (i===1) trail.append(this.action('… '+(last-2)+this.t(' 层',' levels'),()=>{
-            this.expanded=true;
-            this.render({trailOnly:true});
-            this.root.querySelector('.call-trail').scrollLeft=0;
-          },'call-more'));
-          continue;
-        }
+      // Folding affects only the trail. Keep the caller list, flow and
+      // layout controls mounted, even with many occurrences in the drawer.
+      const fold=()=>{
+        this.expanded=!this.expanded;
+        const next=this.trail();
+        trail.replaceWith(next);
+        next.querySelector('.call-more,.call-less').focus({preventScroll:true});
+      };
+      const compact=last>3 && !this.expanded;
+      for (let i=0;i<=last;i=compact && i===0?last-1:i+1) {
+        const {fn,via}=this.path[i];
         if (via) {
           const line=this.action(linkLabel(this.path[i-1].fn.calls,via),()=>this.backTo(i-1),'call-link');
           line.title=via.path+' · '+position(via);
@@ -499,6 +501,17 @@ globalThis.ZephyrCallNavigation=(()=>{
         if (entry && entry!==fn.name) level.prepend(el('small','call-entry',entry));
         if (i===last) level.setAttribute('aria-current','step');
         trail.append(level);
+        if (!i && last>3) {
+          const label=this.expanded?this.t('收起层级','Collapse levels'):'… '+(last-2)+this.t(' 层',' levels');
+          const toggle=this.action(label,fold,this.expanded?'call-less':'call-more');
+          toggle.setAttribute('aria-expanded',String(this.expanded));
+          toggle.title=this.expanded?label+' (Esc)':this.t('展开中间调用层级','Expand intermediate calls');
+          trail.append(toggle);
+          if (this.expanded) trail.onkeydown=event=>{
+            if (event.key!=='Escape' || event.isComposing) return;
+            event.preventDefault();event.stopPropagation();toggle.click();
+          };
+        }
       }
       return trail;
     }

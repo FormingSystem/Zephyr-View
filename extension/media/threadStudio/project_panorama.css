@@ -383,6 +383,22 @@
   .call-bar {flex-wrap:wrap;}
   .call-trail {order:-1;flex-basis:100%;}
 }
+/* In a split editor, keep each source position next to its destination
+   instead of squeezing every caller into the width left by the arrows. */
+@container (max-width: 560px) {
+  .call-trail:has(.call-link) {
+    display:grid;grid-template-columns:auto minmax(0,1fr) auto;row-gap:.13em;
+    max-height:11.5em;overflow:auto;overscroll-behavior:contain;
+  }
+  .pan-call-path .call-trail:has(.call-link) .call-level {
+    grid-column:2/-1;min-width:0;max-width:none;text-align:start;padding-block:.15em;line-height:1.3;
+  }
+  .call-trail:has(.call-link) .call-level:first-child {grid-column:1/-1;}
+  .call-trail:has(.call-more,.call-less) .call-level:first-child {grid-column:1/3;}
+  .call-trail :is(.call-more,.call-less) {grid-column:3;padding-block:.15em;margin-inline-start:.4em;}
+  .call-trail .call-link {grid-column:1;}
+  .call-level .call-entry {display:inline-block;max-width:40%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;}
+}
 .call-divider,.pan-call-path .call-layout {display:none;}
 /* Share one row with the flow. Opening a list must not push the selected
    statement below the fold. Checks and source details keep the full width. */

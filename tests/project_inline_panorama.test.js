@@ -921,8 +921,21 @@ test('selecting a later direct caller keeps both expanded lists and updates only
     const link=()=>all('.call-link').at(-1)?.textContent;
     check(link()==='L47:11','show the second column in the updated path');
     reads=0;
+    const callers=one('.call-up');
     one('.call-more').click();
-    check(all('.call-level').length===5 && one('.call-results')===body,'expanding the trail does not collapse the callers');
+    check(all('.call-level').length===5 && one('.call-results')===body && callers===one('.call-up') &&
+      document.activeElement===one('.call-less'),'expanding only replaces the trail');
+    const levels=all('.call-level'),links=all('.call-link');
+    if (path.clientWidth<=560) {
+      check(levels.every(node=>node.clientWidth>=node.scrollWidth) &&
+        links.every((node,i)=>Math.abs(node.getBoundingClientRect().top-levels[i+1].getBoundingClientRect().top)<5) &&
+        one('.call-trail').clientWidth>=one('.call-trail').scrollWidth,
+        'a narrow trail pairs every call with its readable function without horizontal scrolling');
+    }
+    one('.call-less').dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Escape'}));
+    check(all('.call-level').length===3 && document.activeElement===one('.call-more') && one('.call-results')===body &&
+      one('.call-filter')===input && !reads && messages.length===before,'Esc collapses the trail, not the filtered drawer');
+    one('.call-more').click();
     sites[28].click();
     check(!reads && all('.call-level').length===5 && link()==='L47:3' && one('.call-site[aria-pressed=true]')===sites[28],
       'another column in the same caller retains the trail and reuses the line index');
