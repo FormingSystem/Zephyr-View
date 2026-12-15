@@ -885,6 +885,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.toggle.setAttribute('aria-expanded','false');
       if (restore) this.toggle.focus({preventScroll:true});
       this.cell=this.box=this.toggle=this.output=this.navigation=this.origin=undefined;
+      this.editor=this.seek=this.target=this.location=this.previous=this.next=undefined;
     }
     open(toggle,index) {
       const {t,inputs}=this.inspector;
@@ -903,20 +904,87 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.navigation.append(item);
         return item;
       };
-      action('−16',t('前 16 字节','Previous 16 bytes'),()=>this.read(this.offset-16));
+      this.previous=action('−16',t('前 16 字节','Previous 16 bytes'),()=>this.read(this.offset-16));
       this.origin=action(t('原址','Base'),t('回到变量原址','Return to variable address'),()=>{
         if (this.offset) this.read(0);
+        else if (this.target!==undefined) this.locate(undefined);
       });
-      action('+16',t('后 16 字节','Next 16 bytes'),()=>this.read(this.offset+16));
+      this.next=action('+16',t('后 16 字节','Next 16 bytes'),()=>this.read(this.offset+16));
       action(t('刷新','Refresh'),t('清空预览缓存并对比当前页','Clear preview cache and compare this page'),()=>this.read(this.offset,true));
+      this.seek=action(t('偏移','Offset'),t('按相对原址的字节偏移定位','Go to byte offset from base'),()=>this.editOffset());
+      this.seek.setAttribute('aria-expanded','false');
       this.box=el('div','studio-memory-preview',this.navigation,this.output);
       this.cell.append(this.box);
       toggle.setAttribute('aria-expanded','true');
       this.read();
     }
-    read(offset,refresh=false) {
+    cancelOffset(restore=false) {
+      if (!this.editor) return;
+      this.editor.remove();
+      this.editor=undefined;
+      this.seek.setAttribute('aria-expanded','false');
+      if (restore) this.seek.focus({preventScroll:true});
+    }
+    editOffset() {
+      if (this.editor) return this.cancelOffset(true);
+      const {t}=this.inspector;
+      const value=el('input');
+      value.value=String(this.target ?? this.offset);
+      value.setAttribute('aria-label',this.seek.title);
+      const go=el('button','',t('定位','Go'));
+      const cancel=button(t('取消','Cancel'),()=>this.cancelOffset(true));
+      cancel.setAttribute('aria-keyshortcuts','Escape');
+      const hint=el('small','',t('相对原址的字节数','Bytes from base')+' · -12, +0x103');
+      const error=el('small');error.setAttribute('role','alert');
+      const form=el('form','studio-memory-offset',hint,value,go,cancel,error);
+      value.oninput=()=>{error.textContent='';value.removeAttribute('aria-invalid');};
+      form.onkeydown=event=>{
+        if (event.key!=='Escape' || event.isComposing) return;
+        event.preventDefault();event.stopPropagation();this.cancelOffset(true);
+      };
+      form.onsubmit=event=>{
+        event.preventDefault();
+        if (!form.isConnected || this.inspector.inputs.disabled || this.busy) return;
+        const parts=/^([+-]?)(0x[\da-f]+|\d+)$/i.exec(value.value.trim());
+        const target=parts ? Number(parts[2])*(parts[1]==='-'?-1:1) : NaN;
+        // Floor, not truncation: -1 is the last byte of the -16 page.
+        const page=Math.floor(target/16)*16;
+        if (!Number.isSafeInteger(target) || !Number.isSafeInteger(page)) {
+          error.textContent=t('请输入有效的十进制或十六进制整数','Enter a valid decimal or hexadecimal integer');
+          value.setAttribute('aria-invalid','true');
+          value.focus();this.reveal(value);
+          return;
+        }
+        this.cancelOffset(true);
+        if (page===this.offset && this.location) this.locate(target);
+        else this.read(page,false,target);
+      };
+      this.editor=form;
+      this.output.before(form);
+      this.seek.setAttribute('aria-expanded','true');
+      value.focus({preventScroll:true});value.select();this.reveal(value);
+    }
+    locate(target) {
+      const {t}=this.inspector;
+      this.target=target;
+      this.origin.setAttribute('aria-disabled',String(!this.offset && target===undefined));
+      if (!this.location) return;
+      this.output.querySelector('.studio-memory-target')?.classList.remove('studio-memory-target');
+      this.location.textContent='';
+      if (target===undefined) return;
+      const byte=this.output.querySelectorAll('.studio-memory-byte')[target-this.offset];
+      byte?.classList.add('studio-memory-target');
+      this.location.textContent=(target>=0?'+':'')+target+' · '+(byte?.textContent ?? t('不可读','Unavailable'));
+    }
+    read(offset,refresh=false,target=refresh?this.target:undefined) {
       const {t,send,thread,model,panel}=this.inspector;
+      this.cancelOffset();
+      this.target=target;
+      this.location=undefined;
       this.offset=offset ?? 0;
+      this.previous.disabled=!Number.isSafeInteger(this.offset-16);
+      this.next.disabled=!Number.isSafeInteger(this.offset+16);
+      this.origin.setAttribute('aria-disabled',String(!this.offset && target===undefined));
       this.busy=true;
       this.navigation.setAttribute('aria-busy','true');
       this.output.textContent=t('读取内存…','Reading memory…');
@@ -940,16 +1008,19 @@ globalThis.ZephyrStudioToolbar = (() => {
           this.output.append(line);
         } else line.append(' ');
         if (!before?.[i] || before[i]===byte) {
-          line.append(byte);
+          line.append(el('span','studio-memory-byte',byte));
           continue;
         }
         const offset=this.offset+i;
         const change=(offset>=0?'+':'')+offset+' · '+before[i]+' → '+byte;
-        const mark=el('mark','',byte);
+        const mark=el('mark','studio-memory-byte',byte);
         mark.title=change;
         line.append(mark);
         changes.push(el('code','',change));
       }
+      this.location=el('small','studio-memory-location');
+      this.output.append(this.location);
+      this.locate(this.target);
       if (!before) return;
       const n=before.length;
       if (!changes.length) {
@@ -981,7 +1052,6 @@ globalThis.ZephyrStudioToolbar = (() => {
           frameId!==model?.frameId || viewId!==model.viewId || index!==this.index || request!==this.request) return;
       this.busy=false;
       this.navigation.setAttribute('aria-busy','false');
-      this.origin.setAttribute('aria-disabled',String(!this.offset));
       if (stale) {
         this.navigation.remove();
         this.output.textContent=t('变量已失效，请重新检查','Variable expired. Inspect again.');

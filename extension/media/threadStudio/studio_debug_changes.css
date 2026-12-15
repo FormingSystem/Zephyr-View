@@ -78,8 +78,15 @@
   border-inline-start:2px solid var(--vscode-focusBorder,Highlight);
 }
 .studio-memory-preview small {color:var(--vscode-descriptionForeground);}
-.studio-memory-nav {display:flex;flex-wrap:wrap;align-items:center;gap:.2em;}
-#commands .studio-memory-nav button {padding:.2em .4em;color:var(--vscode-textLink-foreground,LinkText);}
+.studio-memory-nav,.studio-memory-offset {display:flex;flex-wrap:wrap;align-items:center;gap:.2em;}
+#commands :is(.studio-memory-nav,.studio-memory-offset) button {padding:.2em .4em;color:var(--vscode-textLink-foreground,LinkText);}
+.studio-memory-offset {margin:.2em 0 .4em;}
+#commands .studio-memory-offset input {min-width:0;flex:1 1 8em;max-width:100%;box-sizing:border-box;}
+.studio-memory-offset small {flex:0 0 100%;}
+.studio-memory-offset [role=alert]:empty,.studio-memory-location:empty {display:none;}
+.studio-memory-offset [role=alert] {color:var(--vscode-errorForeground,#bc3333);}
+.studio-memory-target {outline:2px solid var(--vscode-focusBorder,Highlight);}
+.studio-memory-location {display:block;font-variant-numeric:tabular-nums;}
 #commands .studio-memory-nav button[aria-disabled=true],#commands .studio-memory-nav[aria-busy=true] button {
   opacity:.55;cursor:default;
 }

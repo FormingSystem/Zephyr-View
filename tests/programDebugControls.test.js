@@ -1258,6 +1258,69 @@ test('memory stays inline with its filtered variable, rejects late replies and c
       expect(!box() && toggle.getAttribute('aria-expanded')==='false' && actions.length===10,'filter closes without reading');
     }}));
 
+test('memory offset seeks the exact signed byte and reuses the displayed page without losing changes',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',
+    exercise:()=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+      const frame={id:4,name:'transform',line:16};
+      const state={phase:'stopped',active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],
+        thread:{id:9},capabilities:{supportsReadMemoryRequest:true},inspection:{frameId:4,viewId:13,
+          variables:[{name:'ptr',value:'0x20000000',memoryReference:'ptr:1'}],
+          scopes:[],path:[{name:'Locals',ref:88}],watches:[]}};
+      bar.trust(true);bar.update(state);host.querySelector('[data-debug-panel=inspector]').click();
+      bar.update(state);
+      const {panel}=bar.inspector;
+      panel.style.width='290px';
+      panel.querySelector('.studio-peek-memory').click();
+      const box=panel.querySelector('.studio-memory-preview');
+      const [previous,base,next,refresh,seek]=box.querySelectorAll('button');
+      const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText);};
+      const reply=(hex,previousHex)=>bar.update({token:state.token,sessionId:'A',threadId:9,
+        memoryPreview:{...actions.at(-1).id,address:'0x20000000',hex,previousHex}});
+      const target=()=>box.querySelector('.studio-memory-target');
+      const submit=text=>{
+        if (!box.querySelector('form')) seek.click();
+        const input=box.querySelector('input');
+        input.value=text;input.dispatchEvent(new Event('input'));
+        input.form.requestSubmit();
+        return input;
+      };
+      reply('aabb');
+      const count=actions.length;
+      for (const invalid of ['','+','1.2','1e3','--1','0xg','9007199254740992']) {
+        const input=submit(invalid);
+        expect(input.getAttribute('aria-invalid')==='true' && input.value===invalid && actions.length===count,
+          'preserve invalid draft without sending');
+      }
+      expect(box.scrollWidth<=box.clientWidth,'narrow error wraps');
+      box.querySelector('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      expect(!box.querySelector('form') && document.activeElement===seek,'escape returns to offset');
+      submit(' +0x103 ');
+      expect(actions.at(-1).id.offset===256 && actions.length===count+1,'one aligned read');
+      reply('deadbeef');
+      expect(target().textContent==='ef' && box.innerText.includes('+259 · ef'),'exact byte');
+      refresh.click();
+      reply('deadbeff','deadbeef');
+      expect(target().matches('mark') && target().textContent==='ff','refresh retains target and delta');
+      submit('257');
+      expect(actions.length===count+2 && target().textContent==='ad' && box.querySelector('mark').textContent==='ff',
+        'same page is local and retains changes');
+      submit('260');
+      expect(!target() && box.innerText.includes('+260 · Unavailable'),'missing byte is never guessed');
+      submit('-0x1');
+      expect(actions.at(-1).id.offset===-16,'negative offset rounds down');
+      reply('ab'.repeat(15)+'cc');
+      expect(target().textContent==='cc' && actions.length===count+3,'last byte before base');
+      next.click();reply('aabb');
+      expect(!target() && actions.at(-1).id.offset===0,'paging clears target');
+      submit('1');base.click();
+      expect(!target() && actions.length===count+4,'base clears page-zero target locally');
+      submit('9007199254740991');reply('aa');
+      expect(next.disabled && !previous.disabled,'page limits prevent an unsafe request');
+    }}));
+
 test('narrow variable rows keep the identifier, address and actions readable through filtering and editing',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',
