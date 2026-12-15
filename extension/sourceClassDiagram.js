@@ -231,43 +231,45 @@ class class_reader extends DeclarationReader {
       const body=this.value(stop)==='{';
       const right=body ? this.pairs.get(stop) : stop;
       const header=body && this.aggregate_head(i,stop);
+      // A declarator can start below its type, or share a declaration with other fields.
+      const member=node.members.length<this.limits.members?node.members.length:undefined;
       let last=stop;
       if (header) {
         last=this.boundary(right+1,end,[';']);
         this.definition(i,stop,right,last,header,scope,depth+1);
         if (header.tag && this.value(i)!=='typedef') {
-          this.declarators(right+1,last,node,scope,tag_key(header.tag));
+          this.declarators(right+1,last,node,scope,tag_key(header.tag),member);
         }
       }
       const token=this.tokens[i];
-      if (node.members.length<this.limits.members) node.members.push(this.item(token,{name:this.text(i,last)}));
+      if (member!==undefined) node.members.push(this.item(token,{name:this.text(i,last)}));
       else this.model.omitted.members++;
       if (!body && !is_enum) {
         this.alias_or_forward(i,stop,scope);
-        this.field_relations(i,stop,node,scope);
+        this.field_relations(i,stop,node,scope,member);
       }
       i=header ? last+1 : right+1;
     }
   }
 
-  field_relations(start,end,node,scope) {
+  field_relations(start,end,node,scope,member) {
     let at=this.decorated(start);
     while (cv.has(this.value(at)) || this.value(at)==='mutable') at++;
     const type=this.type_name(at,end);
-    if (type) this.declarators(type.next,end,node,scope,type.key,type.expected);
+    if (type) this.declarators(type.next,end,node,scope,type.key,member,type.expected);
   }
 
-  declarators(start,end,node,scope,type,expected) {
+  declarators(start,end,node,scope,type,member,expected) {
     for (let i=start;i<end;) {
       const comma=this.boundary(i,end,[',']);
       const decl=this.declarator(i,comma);
-      if (decl) this.add_relation(node,scope,type,decl.indirect?'association':'composition',decl.token.value,decl.token,expected);
+      if (decl) this.add_relation(node,scope,type,decl.indirect?'association':'composition',decl.token.value,decl.token,member,expected);
       i=comma+1;
     }
   }
 
-  add_relation(node,scope,type,kind,label,token,expected) {
-    this.pending.push({from:node.id,scope,type,kind,label,line:token.line,branch:token.branch,
+  add_relation(node,scope,type,kind,label,token,member,expected) {
+    this.pending.push({from:node.id,scope,type,kind,label,member,line:token.line,branch:token.branch,
       conditional:node.conditional || token.conditional,expected});
   }
 
@@ -281,6 +283,7 @@ class class_reader extends DeclarationReader {
       if (!target?.node) {unresolved.push(use);continue;}
       if (this.model.edges.length>=this.limits.edges) {this.model.omitted.edges++;continue;}
       const edge={from,to:target.node.id,kind:target.indirect && kind==='composition'?'association':kind,label,line};
+      if (use.member!==undefined) edge.member=use.member;
       if (conditional || target.conditional || target.node.conditional) edge.conditional=true;
       this.model.edges.push(edge);
     }

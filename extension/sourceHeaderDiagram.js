@@ -87,6 +87,7 @@ function link_header_diagram(root,headers) {
     }
     const kind=use.kind==='composition' && target.indirect ? 'association' : use.kind;
     const edge={from:use.from,to:id,kind,line:use.line,label:use.label};
+    if (use.member!==undefined) edge.member=use.member;
     if (use.conditional || target.conditional) edge.conditional=true;
     edges.push(edge);
   }

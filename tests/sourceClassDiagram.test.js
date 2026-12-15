@@ -35,6 +35,20 @@ test('C composition and association preserve array, pointer alias and nested def
   ]);
   assert.ok(model.nodes.some(n=>n.kind==='typedef' && n.name==='handler'));
   assert.ok(model.nodes.find(n=>n.name==='channel').members.some(m=>m.name.includes('struct external')));
+  assert.deepEqual(model.edges.map(edge=>edge.member),[0,1,2,3,4,0,5]);
+});
+
+test('UML associations retain the exact declaration index for split lines and grouped declarators',()=>{
+  const {model}=read([
+    'struct Frame { int id; };','struct Display {',
+    '  int status; struct Frame *','    active, next;',
+    '  struct Frame *backup; struct Frame other;', '};'
+  ]);
+  assert.deepEqual(model.edges.map(({label,line,member})=>[label,line,member]),[
+    ['active',4,1],['next',4,1],['backup',5,2],['other',5,3]
+  ]);
+  const item=model.nodes.find(n=>n.name==='Display');
+  assert.equal(item.members[model.edges[0].member].line,3);
 });
 
 test('C tag lookup distinguishes a by-value struct from a pointer typedef of the same spelling',()=>{

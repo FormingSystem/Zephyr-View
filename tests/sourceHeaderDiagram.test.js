@@ -26,6 +26,7 @@ test('links referenced header types and pointer aliases to their original member
   assert.equal(external[0].members[0].line,3);
   assert.deepEqual(linked.edges.map(edge=>[edge.label,edge.kind,edge.line]),[
     ['local','composition',6],['owned','composition',4],['handle','association',5]]);
+  assert.deepEqual(linked.edges.map(edge=>edge.member),[2,0,1]);
   assert.ok(linked.edges.filter(e=>e.label!=='local').every(e=>e.to===external[0].id && !e.file));
   assert.deepEqual(root.nodes.map(n=>n.name),['Local','Device']);
   assert.equal(root.edges.length,1);
