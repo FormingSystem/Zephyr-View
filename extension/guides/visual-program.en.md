@@ -87,9 +87,16 @@ Tracing uses the current index and build information from functions already anal
 
 **Compare two paths.** Follow `main → commit_config → save_config`, open **Pinned** and choose **Compare** beside the position you saved. You can leave the current path unpinned. The paths split at `main` and meet again at `save_config`. Each shared function appears once. The **Current** and **Pinned** columns show the call sites and any known conditions along each path. When the paths match, you can compare the selected statements or edges.
 
-- Select a line and column to open the caller at that call site. Column numbers distinguish calls on the same line.
 - Choose **Back to list** or press `Esc` in the comparison pane to leave the chart, editor position and navigation history unchanged. Press `Esc` again to close the **Pinned** list.
 - Choose **Restore position** to resume reading at the pin.
+
+**Walk through call sites.** Select a line and column in the comparison to open the caller at that call site. Columns distinguish calls on the same line. The walkthrough bar shows the path and the call number. **Previous call** and **Next call** follow the call sites on that static path. To follow the arrows between statements within a function, use **Previous step** and **Next step**.
+
+1. For example, select `storage.c:8:9` under **Current** to see where `commit_config` calls `save_config`. The bar shows “Original 2/2”. After reading nearby code, choose `L8:9 → save_config` on the bar to find the call again.
+2. Choose **Previous call** to go to `main.c:18:9`, where `main` calls `commit_config`. Choose **Switch branch** to visit the direct call at `main.c:20:9`. The bar shows “Pinned 1/1”. **Switch branch** appears only when the two paths use different call sites in the same caller.
+3. Switch back to the original path and choose **Next call** to reach `storage.c:8:9` again. Choose **Back to comparison** to restore the original chart, editor position and both paths. The comparison marks the last call you visited. To stay at the current site, choose **×** (**End walkthrough**) on the bar.
+
+Studio keeps the walkthrough in memory. It ends when you refresh the index, switch applications or unpin the position being compared.
 
 After the index refreshes, Studio checks source files, function signatures and call sites by line and column. If the current browsing path no longer matches uniquely, Studio infers it again. Pins marked “Path unavailable” cannot be compared or opened. You can still open pins marked “New index. Locate by source.” If Studio cannot verify the original statement or edge, it takes you to the verified target function’s entry. Expand callees again as needed.
 

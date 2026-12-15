@@ -55,6 +55,14 @@ Long shared sections collapse the calls in the middle. Expand a section to inspe
 
 Previewing the comparison and choosing **Back to list** leaves the chart, editor position and navigation history unchanged. Press `Esc` in the comparison pane to return to the list, then press `Esc` again to close **Pinned**.
 
+### Walking through the calls on each path
+
+Select line 81 in the comparison. The walkthrough bar shows the third call on the original path. **Previous call** should lead to the statement where `sync_now` calls `commit_config`. **Next call** should return to line 81. The walkthrough follows the selected static call path. **Previous step** and **Next step** still follow control flow within the function.
+
+**Switch branch** appears only when the paths use different call sites in the same caller. Switch from line 81 to line 83. The bar now shows the pinned path. **Previous call** should lead to the statement where `retry_save` calls `commit_config`. The two paths now have different callers, so matching call numbers alone cannot enable a branch switch.
+
+**Back to comparison** restores the starting path, chart and editor position, reopens the comparison with the same pin and marks the last call visited. You can return to an unpinned starting position even after looking at other code. Choose **×** (**End walkthrough**) on the bar to stay at the current position. The walkthrough stays in memory. It ends when you refresh the index, switch applications or unpin the position being compared.
+
 ### Following asynchronous work submissions
 
 Suppose `K_WORK_DEFINE(save_work, save_work_fn)` registers a handler and `key_isr` submits the work with `k_work_submit(&save_work)`. If the queue dispatches it, the handler follows `save_work_fn → commit_config → save_config`. The submission does not make `key_isr` a synchronous entry point for that path. The static index identifies bindings and submission sites. It cannot confirm whether a particular submission ran or which worker thread handled it.
@@ -85,7 +93,8 @@ The work item, registration site and handler must each resolve uniquely within t
 9. Keep one path to the target and add a recursive call to an earlier function on the path. Check that comparison avoids revisiting the same function and that the preview replaces the original path only after you choose **Use path**.
 10. Enter `save_config` from lines 81 and 83 in turn and pin the same statement in the chart. Restore each pin and choose **Up one level** to verify the exact call site. Pin an edge in another target and update the canvas. Check the count and the restored selection, expanded calls, collapsed blocks, zoom and pan.
 11. Pin the path through `retry_save` to line 83, then take the path through `sync_now` to line 81. Choose **Compare** on the saved row. Check both splits, the shared functions and the call conditions. Choose **Back to list** and check that navigation history has no new entry. Compare again, select line 83 and check the source position and caller path. Use two statements on the same path to check comparison and **Restore position**.
-12. Refresh the index and check that valid and invalid pins are distinguishable. Move one call and verify that its old pin cannot be compared or used to jump to the other call. Unpin that position and check that the others remain. Switch applications or close and reopen Studio and verify that the list is empty.
+12. Compare from an unpinned position. Switch between lines 81 and 83 and verify the previous caller on each path. Look at other code, then choose **Back to comparison** and check the original chart selection, zoom, pan and editor position as well as the marked call site in the comparison. Enter again and choose **End walkthrough**. Check that the editor remains at the last site visited.
+13. Refresh the index during a walkthrough. Check that the bar closes and that valid and invalid pins are distinguishable. Move one call and verify that its old pin cannot be compared or used to jump to the other call. Unpin that position and check that the others remain. Switch applications or close and reopen Studio and verify that the list is empty.
 
 ## First-screen acceptance for hello_world
 
