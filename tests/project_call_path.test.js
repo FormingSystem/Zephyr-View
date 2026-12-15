@@ -13,6 +13,100 @@ function file(path,source,inBuild=true) {
 }
 const names=rows=>rows.map(row=>row.fn.name);
 
+function readingModel(reordered=false) {
+  const source=file('main.c',[
+    'int main(void) { step(); step(); return 0; }',
+    'static void step(void) { value(); value(); }',
+    'static void value(void) { notify(); notify(); }'
+  ]);
+  const other=file('other.c',['','static void step(void) { value(); value(); }']);
+  const files=reordered?[other,source]:[source,other];
+  return {...build_project_flow(files),applicationUri:'file:///app'};
+}
+
+function saveReadingPath(model) {
+  const {identity}=ZephyrCallPath;
+  const [main,step,value]=model.functions;
+  return {app:model.applicationUri,steps:[
+    [identity(main),undefined],[identity(step),identity(main.calls[1])],[identity(value),identity(step.calls[0])]
+  ],selected:identity(value.calls[1])};
+}
+
+test('saved paths rebind original functions and exact site columns after all handles change',()=>{
+  const original=readingModel(),snapshot=saveReadingPath(original);
+  assert.equal(snapshot.steps[0][0],'["file:///app/main.c",1,4,"main","main(void)"]');
+  assert.equal(snapshot.steps[1][1],'["file:///app/main.c",1,25,"step",null]');
+  assert.equal(ZephyrCallPath.identity(undefined),undefined);
+  const refreshed=readingModel(true),[,main,step,value]=refreshed.functions;
+  const index=ZephyrCallPath.index(refreshed);
+  assert.notEqual(original.functions[0].id,main.id);
+  const saved=JSON.parse(JSON.stringify(snapshot));
+  const result=index.resolve(saved);
+  assert.equal(result.path[0].fn,main);
+  assert.equal(result.path[0].via,undefined);
+  assert.equal(result.path[1].fn,step);
+  assert.equal(result.path[1].via,main.calls[1]);
+  assert.equal(result.path[2].fn,value);
+  assert.equal(result.path[2].via,step.calls[0]);
+  assert.equal(result.selectedSite,value.calls[1]);
+  const noSelection=index.resolve({...snapshot,selected:undefined});
+  assert.deepEqual(noSelection,{path:result.path,selectedSite:undefined});
+  assert.notEqual(noSelection.path,result.path);
+  assert.deepEqual(index.resolve({app:saved.app,steps:[saved.steps[0]]}),
+    {path:[{fn:main,via:undefined}],selectedSite:undefined});
+});
+
+test('saved paths reject stale locations, duplicate identities, invalid edges and foreign applications',()=>{
+  const model=readingModel(),snapshot=saveReadingPath(model);
+  const index=ZephyrCallPath.index(model);
+  for (const data of [undefined,{}, {...snapshot,app:'file:///other'}, {...snapshot,steps:[]},
+    {...snapshot,steps:[null]}, {...snapshot,steps:snapshot.steps.slice(1)},
+    {...snapshot,selected:snapshot.steps[1][1]}]) assert.equal(index.resolve(data),undefined);
+  assert.equal(ZephyrCallPath.index({...model,applicationUri:undefined}).resolve({...snapshot,app:undefined}),undefined);
+  for (const change of [
+    ({step})=>step.signature='step(int)',
+    ({value})=>value.line++,
+    ({main})=>main.uri='file:///app/renamed.c',
+    ({via})=>via.column++,
+    ({via})=>via.direction='indirect',
+    ({via})=>via.lookup=false,
+    ({via})=>via.shadowed=true,
+    ({via,other})=>via.targets=[other.id],
+    ({via,other})=>via.targets.push(other.id),
+    ({main,via,other})=>main.calls.push({...via,id:99,targets:[other.id]}),
+    ({step,functions})=>functions.push({...step,id:99}),
+    ({selected})=>selected.name='renamed',
+    ({value})=>value.calls.pop(),
+    ({value,selected})=>value.calls.push({...selected,id:99}),
+    ({files})=>files[0].inBuild=false
+  ]) {
+    const next=readingModel(),{functions,files}=next,[main,step,value,other]=functions;
+    change({functions,files,main,step,value,other,via:main.calls[1],selected:value.calls[1]});
+    assert.equal(ZephyrCallPath.index(next).resolve(snapshot),undefined,String(change));
+  }
+});
+
+test('source lookup is lazy and shared but compile-state validation repeats for every saved path',()=>{
+  const model=readingModel(),snapshot=saveReadingPath(model);
+  const [main,step,value,other]=model.functions;
+  let unrelated=0,selectedReads=0;
+  Object.defineProperty(other,'signature',{get(){unrelated++;return 'step(void)';}});
+  Object.defineProperty(value.calls[1],'signature',{get(){selectedReads++;}});
+  const index=ZephyrCallPath.index(model);
+  assert.equal(unrelated,0);
+  assert.equal(selectedReads,0);
+  assert.ok(index.resolve(snapshot));
+  const states=new Map();
+  for (const row of [main,step,value,main.calls[1],step.calls[0],value.calls[1]]) {
+    states.set(row,'inactive');
+    assert.equal(index.resolve(snapshot,states),undefined);
+    states.set(row,'unknown');
+    assert.equal(index.resolve(snapshot,states).selectedSite,value.calls[1]);
+  }
+  assert.equal(unrelated,1);
+  assert.equal(selectedReads,1);
+});
+
 test('source-order groups preserve repeated sites, their guards and the exact selected route',()=>{
   const model=build_project_flow([
     file('main.c',['int main(void) { run(); return 0; }']),

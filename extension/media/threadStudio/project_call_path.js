@@ -4,6 +4,18 @@
 globalThis.ZephyrCallPath=(()=>{
   const maxDepth=64,maxFunctions=4096,maxSites=32768;
   const empty=Object.freeze([]);
+  const identity=site=>site && JSON.stringify([site.uri,site.line,site.column,site.name,site.signature]);
+
+  // Numeric handles are revision-local. Never let a duplicate source identity
+  // replace the first match, even when one definition happens to be inactive.
+  function uniqueSources(rows) {
+    const sources=new Map();
+    for (const row of rows) {
+      const key=identity(row);
+      sources.set(key,sources.has(key)?undefined:row);
+    }
+    return sources;
+  }
 
   function unresolved(site) {
     if (site.direction==='unexpanded') return 'macro';
@@ -156,7 +168,7 @@ globalThis.ZephyrCallPath=(()=>{
     return {contains,options};
   }
 
-  function index({functions=[],files=[],entries=[],interrupts={},workItems=[],objects=[]}) {
+  function index({applicationUri,functions=[],files=[],entries=[],interrupts={},workItems=[],objects=[]}) {
     const byId=new Map(functions.map(fn=>[fn.id,fn]));
     const excluded=new Set(files.filter(file=>file.inBuild===false).map(file=>file.uri));
     const roots=new Map(),bindings=new Map(),incoming=new Map(),outgoing=new Map();
@@ -177,6 +189,8 @@ globalThis.ZephyrCallPath=(()=>{
       // Opening a non-build file for inspection cannot give the current image a new caller.
       if (fn && excluded.has(row.uri)===excluded.has(fn.uri)) return fn;
     }
+
+    const callTarget=site=>site.direction==='call' && !site.shadowed && site.lookup!==false?target(site):undefined;
 
     function register(row,label,fn=target(row),work) {
       if (!fn || !label || excluded.has(fn.uri)) return;
@@ -199,7 +213,7 @@ globalThis.ZephyrCallPath=(()=>{
         if (workSites.has(site.id)) workSites.set(site.id,{site,owner:caller});
         // An object access or a registered callback is not a call into its endpoint.
         if (site.direction!=='call' && site.direction!=='indirect' && site.direction!=='unexpanded') continue;
-        const fn=site.direction==='call' && !site.shadowed && site.lookup!==false?target(site):undefined;
+        const fn=callTarget(site);
         const reason=fn?undefined:unresolved(site);
         const key=fn?fn.id:JSON.stringify([reason,site.name,site.linkedArchive,site.targets]);
         if (!groups.has(key)) {
@@ -256,6 +270,42 @@ globalThis.ZephyrCallPath=(()=>{
     const down=id=>outgoing.get(id) || empty;
     const entry=id=>roots.has(id)?[...roots.get(id)].join(' · '):undefined;
 
+    // Index source locations only when a saved path is opened. Calls only
+    // need to be looked up inside the function that originally owned them.
+    let definitions;
+    const calls=new WeakMap();
+    function siteAt(owner,key) {
+      if (!calls.has(owner)) calls.set(owner,uniqueSources(owner.calls || empty));
+      return calls.get(owner).get(key);
+    }
+
+    function resolve(snapshot,states) {
+      if (!applicationUri || snapshot?.app!==applicationUri ||
+          !Array.isArray(snapshot.steps) || !snapshot.steps.length) return;
+      definitions??=uniqueSources(functions);
+      const path=[];
+      let owner;
+      for (const step of snapshot.steps) {
+        if (!Array.isArray(step) || step.length!==2) return;
+        const fn=definitions.get(step[0]);
+        if (!fn || status(fn,states)==='inactive') return;
+        let via;
+        if (owner) {
+          via=siteAt(owner,step[1]);
+          if (!via || callTarget(via)!==fn || status(via,states)==='inactive') return;
+        } else if (step[1]!=null) return;
+        path.push({fn,via});
+        owner=fn;
+      }
+      // Selection marks a location in the final function, not another edge.
+      let selectedSite;
+      if (snapshot.selected!=null) {
+        selectedSite=siteAt(owner,snapshot.selected);
+        if (!selectedSite || status(selectedSite,states)==='inactive') return;
+      }
+      return {path,selectedSite};
+    }
+
     function origins(id,states) {
       const state=row=>status(row,states);
       const {nodes,truncated}=shortestRoutes(byId.get(id),up,state);
@@ -298,8 +348,8 @@ globalThis.ZephyrCallPath=(()=>{
       return rows.reverse();
     }
 
-    return {up,down,entry,path,origins,workFor,submittedFrom,workState};
+    return {up,down,entry,path,resolve,origins,workFor,submittedFrom,workState};
   }
 
-  return {index};
+  return {index,identity};
 })();
