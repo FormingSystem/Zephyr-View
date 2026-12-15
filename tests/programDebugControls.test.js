@@ -970,9 +970,15 @@ test('paired pins match exact stops across loop iterations, late pins and gaps w
         history.older.click();history.older.click();
         expect(history.older.disabled && readings().late==='Not recorded→21' && readings().missing==='Not recorded→Not recorded',
           'sampling starts at pin time and resumes only after a readable stop');
+        const row=name=>group().find(item=>item.firstChild.textContent===name);
+        const key=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+        row('late').click();
+        expect(row('late').disabled && row('missing').disabled && history.name.textContent==='count * 2',
+          'never open an unrelated pair when one or both records are absent');
         expect(readings().moving==='20→21' && panel.scrollWidth<=panel.clientWidth,'oldest pair and compact layout');
-        history.together.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
-        expect(readings().moving==='21→22' && actions.length===1,'switching pairs stays local');
+        row('moving').focus();key('ArrowRight');
+        expect(document.activeElement===row('moving') && readings().moving==='21→22' && actions.length===1,
+          'switching pairs follows the same expression without reading');
         sites()[0].click();sites()[1].click();
         expect(actions.slice(1).every(a=>a.op==='watchSource' && a.token===steps[2].token) &&
           actions[1].id.stop===steps[0].token && actions[2].id.stop===steps[1].token,'same line, different stop tokens');
@@ -980,16 +986,46 @@ test('paired pins match exact stops across loop iterations, late pins and gaps w
         history.list.querySelector('.studio-stop-pair button').click();
         history.together.click();
         expect(readings()['count * 2']==='4→8','keep both ends when entering through the older half');
+        panel.scrollTop=panel.scrollHeight;
+        const top=panel.scrollTop;
+        const late=row('late');
+        late.click();
+        const highlighted=()=>[...history.list.querySelectorAll('.studio-pair-stop')];
+        const values=()=>highlighted().map(item=>item.querySelector('code').textContent).join();
+        expect(history.together.hidden && history.name.textContent==='late' && values()==='22,21' &&
+          document.activeElement===highlighted()[0] && actions.length===4,'drill into the exact pair of a shorter history locally');
+        const old=highlighted()[1];
+        bar.update(steps[2]);
+        expect(old===highlighted()[1] && panel.scrollWidth<=panel.clientWidth,'duplicate publish preserves peer details');
+        history.changes.click();
+        expect(values()==='21,22','select exactly one transition even across repeated lines and consecutive changes');
+        highlighted()[1].focus();highlighted()[1].click();
+        expect(actions.length===5 && actions[4].id.expression==='late' && actions[4].id.stop===steps[1].token,
+          'only an explicit source click sends the peer token');
+        key('Escape');
+        expect(document.activeElement===row('late') && panel.scrollTop===top && history.name.textContent==='count * 2' &&
+          sites()[0].hasAttribute('aria-current') && readings().moving==='21→22','return to the original focused comparison');
+        old.click();late.click();
+        expect(actions.length===5 && !history.review,'detached controls cannot resurrect a visit');
+        row('stable').click();
+        expect(history.changes.disabled && values()==='9,9','stable peer records are still available');
+        history.back.click();
+        expect(document.activeElement===row('stable'),'mouse return restores row focus');
         const stale=sites()[0];
+        row('moving').click();
+        const stalePeer=highlighted()[0];
         bar.update(steps[3]);
-        expect(readings().missing==='23→24' && history.newer.disabled,'follow both watches on the next step');
+        stalePeer.click();
+        expect(readings().missing==='23→24' && history.newer.disabled && !history.review,'follow both watches on the next step');
         const anchored=group()[0],{inspection}=steps[3];
         bar.update(steps[3]);
         expect(group()[0]===anchored,'a duplicate publication preserves the comparison');
+        row('moving').click();
         bar.update({...steps[3],inspection:{...inspection,watchStep:{...inspection.watchStep,unreadable:[3]}}});
-        expect(readings().moving==='Not recorded→Not recorded','a failed peer cannot leave a stale row at the same stop');
+        expect(!history.review && readings().moving==='Not recorded→Not recorded','a failed peer cannot leave stale details');
+        row('stable').click();
         bar.update(interrupted);stale.click();
-        expect(history.root.hidden && !group().length && !sites().length && actions.length===4,'clear on resume');
+        expect(history.root.hidden && !history.review && !group().length && !sites().length && actions.length===5,'clear on resume');
       }});
   });
 

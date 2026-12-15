@@ -95,6 +95,7 @@ async function followRealMember(h,waitLine,targets) {
     assert.deepEqual([field.previous,field.value],['20','21']);
     assert.deepEqual(next.watches,[{expression,previous:'20',value:'21'},{expression:peer,value:'10'}]);
     assert.equal(next.watchStep.from,from);
+    const beforePeerChange=state.token;
     await act('next');
     await waitLine(targets[1]);
     const unchanged=await ready();
@@ -104,6 +105,11 @@ async function followRealMember(h,waitLine,targets) {
     const latest=await ready();
     assert.deepEqual(latest.watches,[{expression,previous:'21',value:'22'},{expression:peer,value:'11'}]);
     assert.equal(latest.watchStep.count,4);
+    await act('watchSource',{expression:peer,stop:beforePeerChange,viewId:latest.viewId,frameId:latest.frameId});
+    assert.equal(opened.line,targets[0]);
+    await act('watchSource',{expression:peer,stop:latest.watchStep.from,viewId:latest.viewId,frameId:latest.frameId});
+    assert.equal(opened.line,targets[1]);
+    assert.equal(state.frame.line,targets[2]);
     await act('watchSource',{expression,stop:from,viewId:latest.viewId,frameId:latest.frameId});
     assert.equal(opened.line,lineBefore);
     assert.equal(state.frame.line,targets[2]);

@@ -212,8 +212,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const modes=el('div','studio-value-groups',this.all,this.changes,this.together);
       modes.setAttribute('role','group');
       modes.setAttribute('aria-label',t('监视历史','Watch history'));
-      this.back=button(t('‹ 返回检查','‹ Back to inspector'),()=>this.close(true));
-      this.back.title=this.back.textContent+' · Esc';
+      this.back=button('',()=>this.leave());
       this.list=el('div','studio-stop-list');
       this.older=button('‹',()=>this.movePair(1));
       this.newer=button('›',()=>this.movePair(-1));
@@ -235,7 +234,7 @@ globalThis.ZephyrStudioToolbar = (() => {
           return;
         }
         if (event.key!=='Escape') return;
-        event.stopPropagation();event.preventDefault();this.close(true);
+        event.stopPropagation();event.preventDefault();this.leave();
       });
     }
     observe(pin,row) {
@@ -273,9 +272,32 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.render();
       this.back.focus({preventScroll:true});
     }
+    // Keep the comparison anchored to its original pin. A peer may have
+    // fewer stops, and revealing its source must not change the return pair.
+    reviewPair(peer,before,after,row) {
+      const {inspector}=this;
+      if (!row.isConnected || row.disabled || inspector.inputs.disabled || this.timeline.hidden) return;
+      this.review={peer,before,after,top:inspector.panel.scrollTop};
+      this.refreshMode(false,false);
+      this.list.querySelector('.studio-pair-stop').focus({preventScroll:true});
+    }
+    leave() {
+      if (!this.review) return this.close(true);
+      const {peer,top}=this.review;
+      this.review=undefined;
+      this.refreshMode(false,true);
+      this.inspector.panel.scrollTop=top;
+      this.focusPeer(peer.expression);
+    }
+    focusPeer(expression) {
+      const row=[...this.list.children].find(item=>item.firstChild.textContent===expression);
+      const target=row && !row.disabled?row:this.together;
+      target.focus({preventScroll:true});
+      return target;
+    }
     navigate(event) {
       if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.isComposing) return;
-      const sites=[...this.list.querySelectorAll('button')];
+      const sites=[...this.list.querySelectorAll('button:enabled')];
       const index=sites.indexOf(event.target);
       if (index<0) return;
       const width=this.comparing ? 2 : 1, column=index%width;
@@ -304,14 +326,25 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (!this.root.hidden && !this.dirty && this.pinCount===inspector.pins.size) return;
       this.dirty=false;
       this.pinCount=inspector.pins.size;
-      this.together.hidden=this.pinCount<2;
       if (this.latest!==pin.samples[0]) {
         this.latest=pin.samples[0];
         this.selected=undefined;
         this.pair=0;
       }
+      if (this.review && (this.review.peer.history.hidden || !this.review.peer.history.isConnected ||
+          this.review.after.stop!==pin.samples[this.pair].stop || this.review.before.stop!==pin.samples[this.pair+1].stop)) {
+        this.review=undefined;
+        this.timeline.hidden=false;
+      }
       this.root.hidden=false;
+      this.refreshMode(this.comparing,!this.timeline.hidden);
+    }
+    refreshMode(comparing,together) {
+      const {inspector}=this,pin=this.review?.peer || this.pin;
       const {t}=inspector;
+      this.back.textContent=this.review?t('‹ 返回对照','‹ Back to comparison'):t('‹ 返回检查','‹ Back to inspector');
+      this.back.title=this.back.textContent+' · Esc';
+      this.together.hidden=!!this.review || this.pinCount<2;
       this.name.textContent=this.name.title=pin.expression;
       this.source.title=inspector.sourcePath;
       this.source.textContent=inspector.sourcePath.split(/[\\/]/).pop();
@@ -322,7 +355,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.all.textContent=t('全部 ','All ')+pin.samples.length;
       this.changes.textContent=t('仅看变化 ','Changes only ')+count;
       this.changes.disabled=!count;
-      this.show(this.comparing && count>0,!this.timeline.hidden && !this.together.hidden);
+      this.show(comparing && count>0,together && !this.together.hidden);
     }
     show(comparing=false,together=false) {
       if (!this.pin || this.root.hidden) return;
@@ -333,7 +366,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.timeline.hidden=!together;
       this.stops.replaceChildren();
       if (together) return this.movePair(0);
-      const {samples}=this.pin;
+      const {samples}=this.review?.peer || this.pin;
       this.list.replaceChildren();
       for (const [index,sample] of samples.entries()) {
         const changed=sample.changed && index+1<samples.length;
@@ -342,13 +375,17 @@ globalThis.ZephyrStudioToolbar = (() => {
           const arrow=el('b','','→');
           arrow.setAttribute('aria-hidden','true');
           const before=this.site(index+1,false),after=this.site(index,true);
+          if (this.review?.after===sample) {
+            before.classList.add('studio-pair-stop');
+            after.classList.add('studio-pair-stop');
+          }
           if (sample.value===samples[index+1].value) {
             after.querySelector('code').append(el('small','',this.inspector.t('（变化在省略部分）',' (change in omitted text)')));
           }
           this.list.append(el('div','studio-stop-pair',before,arrow,after));
         }
       }
-      const current=this.list.querySelector('[aria-current]');
+      const current=this.list.querySelector('[aria-current]') || this.list.querySelector('.studio-pair-stop');
       if (current) revealRow(this.inspector.panel,this.title,current);
       else this.inspector.panel.scrollTop=0;
     }
@@ -372,26 +409,38 @@ globalThis.ZephyrStudioToolbar = (() => {
         const before=peer.samples.find(row=>row.stop===samples[index+1].stop);
         const after=peer.samples.find(row=>row.stop===samples[index].stop);
         const delta=before && after?.changed;
-        const values=el('div','studio-pair-values',value(before),'→',value(after));
+        const values=el('span','studio-pair-values',value(before),'→',value(after));
         if (delta && before.value===after.value) {
           values.lastChild.append(el('small','',inspector.t('（变化在省略部分）',' (change in omitted text)')));
         }
-        const row=el('div','studio-pair-watch',el('code','',peer.expression),values);
+        const row=button(el('code','',peer.expression),()=>this.reviewPair(peer,before,after,row),'studio-pair-watch');
+        row.append(values);
+        row.disabled=!before || !after;
+        row.title=row.disabled ? inspector.t('这两个停点的记录不完整','Both stops must be recorded') :
+          inspector.t('在历史中查看这两个停点','Show this pair in watch history')+' · '+peer.expression;
         if (delta) row.classList.add('studio-value-change');
         if (peer===pin) changed.unshift(row);
         else (delta?changed:rest).push(row);
       }
       this.list.replaceChildren(...changed,...rest);
       inspector.panel.scrollTop=0;
+      if (focused?.classList.contains('studio-pair-watch')) {
+        const target=this.focusPeer(focused.firstChild.textContent);
+        if (target!==this.together) revealRow(inspector.panel,this.title,target);
+      }
     }
     site(index,changed,compact=false) {
-      const {pin,inspector}=this,{t}=inspector;
+      const {inspector,review}=this,{t}=inspector;
+      const pin=review?.peer || this.pin;
       const sample=pin.samples[index];
       const site=button(el('small','',index?'−'+index:t('当前','Now')),()=>{
-        if (!site.isConnected || this.pin!==pin || inspector.inputs.disabled) return;
+        if (!site.isConnected || (this.review?.peer || this.pin)!==pin || inspector.inputs.disabled) return;
         this.root.querySelector('[aria-current]')?.removeAttribute('aria-current');
-        this.selected=sample.stop;
-        if (!compact) this.pair=Math.min(pin.samples.length-2,this.comparing && !changed?index-1:index);
+        if (review) review.selected=sample.stop;
+        else {
+          this.selected=sample.stop;
+          if (!compact) this.pair=Math.min(pin.samples.length-2,this.comparing && !changed?index-1:index);
+        }
         site.setAttribute('aria-current','true');
         const {frameId,viewId}=inspector.model;
         inspector.send('watchSource',{frameId,viewId,expression:pin.expression,stop:sample.stop},inspector.thread);
@@ -400,13 +449,15 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (!compact) site.append(el('code','',sample.value));
       site.title=t('仅定位源码，保持当前暂停位置','Reveal source without moving execution')+' · L'+sample.line;
       if (changed) site.classList.add('studio-value-change');
-      if (this.selected===sample.stop && (compact || !this.list.querySelector('[aria-current]'))) site.setAttribute('aria-current','true');
+      if (!this.comparing && review && (review.before===sample || review.after===sample)) site.classList.add('studio-pair-stop');
+      if ((review?review.selected:this.selected)===sample.stop && (compact || !this.list.querySelector('[aria-current]')))
+        site.setAttribute('aria-current','true');
       return site;
     }
     close(restore) {
       if (!this.pin) return;
       const {history}=this.pin;
-      this.pin=this.latest=this.selected=undefined;
+      this.pin=this.latest=this.selected=this.review=undefined;
       this.comparing=false;
       this.timeline.hidden=true;
       this.stops.replaceChildren();
