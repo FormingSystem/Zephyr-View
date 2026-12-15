@@ -568,6 +568,7 @@ test('object origins distinguish IRQs, shared handlers and unproven entries acro
       check(hits().length===1 && hits()[0].textContent.includes('receive'),'receive at the original object only');
       click(q('.concurrency-direction[data-kind=all]'));click(origin(unknown));
       check(hits().length===1 && hits()[0].textContent.includes('unknown'),'do not guess ambiguous roots');
+      check(!q('.concurrency-entry-scope'),'unproven origins cannot link unrelated accesses across objects');
       check(q('.concurrency-route .concurrency-note') && !q('.concurrency-route button'),'no path asserted for unconfirmed sources');
       click(q('.concurrency-origin-clear'));
       check(!q('.origin-access') && hits().some(n=>n.textContent.includes('other')),'clearing the origin returns to the previous scope');
@@ -575,6 +576,84 @@ test('object origins distinguish IRQs, shared handlers and unproven entries acro
       const stale=source('worker_a'),pick=origin('worker_a'),before=sent.length;
       panel.update({...model,revision:8});stale.click();pick.click();oldStep.click();
       check(!panel.finder.rows && sent.length===before,'discard stale origin controls');
+    }});
+});
+
+test('one registration follows its own reachable accesses across objects, filters, pages and history',browser_required,async t=>{
+  const model=view([file('src/events.c',[
+    'K_SEM_DEFINE(frame_ready,0,1);',
+    'K_SEM_DEFINE(panel_ready,0,1);',
+    'K_MUTEX_DEFINE(display_lock);',
+    'void publish(void) {',
+    ...Array(6).fill('  k_sem_give(&frame_ready);'),
+    '  k_sem_give(&panel_ready); k_sem_give(&panel_ready);',
+    '}',
+    'void lock_display(void) { k_mutex_lock(&display_lock,K_NO_WAIT); }',
+    'void dispatch(void) { lock_display(); publish(); publish(); }',
+    'void unrelated(void) { k_sem_give(&panel_ready); }',
+    'K_THREAD_DEFINE(worker,1024,dispatch,0,0,0,5,0,0);',
+    'K_THREAD_DEFINE(reader,1024,unrelated,0,0,0,5,0,0);',
+    ...Array.from({length:14},(_,i)=>'IRQ_CONNECT('+i+',1,dispatch,0,0);')
+  ].join('\n')),file('src/other.c','K_SEM_DEFINE(panel_ready,0,1);\nvoid other(void) { k_sem_give(&panel_ready); }')]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],history=ZephyrProjectDiagram.history(window),check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?en:zh,send:(op,x)=>sent.push(x),history});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const query=(name,value)=>{const input=q(name);input.value=value;input.dispatchEvent(new Event('input'));};
+      const selected=()=>q('.concurrency-match[aria-pressed=true]');
+      const scope=()=>q('.concurrency-entry-scope'),direction=kind=>q('.concurrency-direction[data-kind='+kind+']');
+      const origin=()=>q('.concurrency-origin-clear').textContent,active=()=>scope()?.getAttribute('aria-pressed')==='true';
+      const calls=model.functions.find(fn=>fn.name==='publish').calls;
+      const dispatch=model.functions.find(fn=>fn.name==='dispatch');
+      q('.concurrency-origins').click();query('.concurrency-origin-search','IRQ 12');q('.concurrency-origin').click();
+      check(!active() && panel.finder.items.length===6 && !sent.length,'origin starts at the current object only');
+      const first=panel.finder.items[0],hidden=[...panel.data.objects.values()].find(obj=>obj.decl?.path==='src/other.c');
+      const sites=hidden.sites;
+      Object.defineProperty(hidden,'sites',{get(){throw Error('eager indexing of an unrelated object');},configurable:true});
+      scope().click();
+      check(active() && document.activeElement===scope() && q('.concurrency-origin-panel').hidden &&
+        !sent.length && panel.finder.items.length===9 && panel.finder.items.includes(first) && panel.finder.summary.textContent.startsWith('3 '),
+        'only reachable sites, shared search records, no source jump or duplicated paths');
+      query('.concurrency-find','ready publish');direction('give').click();
+      check(panel.finder.items.length===8 && panel.finder.summary.textContent.startsWith('2 '),'query and direction span objects');
+      const index=panel.finder.indices;
+      all('.concurrency-match')[5].click();all('.concurrency-route-choice')[1].click();
+      q('.concurrency-match-next').click();
+      check(sent.at(-1).id===calls[6].id && sent.at(-1).preserveFocus && panel.finder.indices===index &&
+        q('.concurrency-match-count').textContent==='7 / 8' && selected().textContent.includes('panel_ready') &&
+        q('.concurrency-object').textContent.includes('panel_ready') && all('.origin-access').length===1 &&
+        origin().includes('IRQ 12') && q('.concurrency-results .concurrency-route-call'),'same path and registration across page and object');
+      q('.concurrency-results .concurrency-route-call').click();
+      check(sent.at(-1).id===dispatch.calls[2].id,'the chosen call into the common helper stays selected');
+      q('.concurrency-origins').click();
+      check(q('.concurrency-origin-search').value==='IRQ 12' && q('.concurrency-origin[aria-pressed=true]'),'origin filters survive');
+      query('.concurrency-origin-search','worker');q('.concurrency-origin').click();
+      check(active() && origin().includes('worker') && panel.finder.indices===index,'reuse the handler index for another registration');
+      q('.concurrency-results .concurrency-route-entry').click();
+      check(sent.at(-1).id===model.entries.find(row=>row.name==='worker').id,'registration link follows the new entry');
+      scope().click();selected().click();
+      check(!active() && panel.finder.items.length===2 && panel.finder.summary.hidden,'limit to the newly selected object');
+      history.go(-1);
+      check(active() && origin().includes('IRQ 12') && q('.concurrency-match-count').textContent==='7 / 8' &&
+        q('.concurrency-find').value==='ready publish','back restores the prior exact entry and scope');
+      history.go(1);check(!active() && origin().includes('worker'),'forward restores the local visit');
+      scope().click();query('.concurrency-find','');direction('all').click();
+      all('.concurrency-results .concurrency-route-choice')[1].click();
+      q('.concurrency-match-prev').click();
+      check(q('.concurrency-results .concurrency-route-call') && selected().textContent.includes('frame_ready'),
+        'crossing objects must not preview an unrelated first match and reset a chosen branch');
+      direction('lock').click();q('.concurrency-match').click();
+      check(q('.concurrency-object').textContent.includes('display_lock') && selected() && origin().includes('worker') &&
+        q('.concurrency-results .concurrency-route-call').textContent.includes('lock_display'),'different function has its own path');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'entry controls fit a narrow pane');
+      Object.defineProperty(hidden,'sites',{value:sites});
+      const stale=scope(),count=sent.length;
+      panel.update({...model,revision:8});stale.click();
+      check(!panel.finder.rows && !scope() && count===sent.length,'detached buttons cannot reopen a previous model');
     }});
 });
 
