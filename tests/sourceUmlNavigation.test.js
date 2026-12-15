@@ -300,6 +300,84 @@ test('activity call lookup includes nested calls and exact columns, including ob
   assert.equal(call_message(data,index,main.id,{...sites[0],uri:'another.c'}),undefined);
 });
 
+test('UML peer history restores an incoming call, camera, and late results without relayout',
+  browser_required,t=>exercise_uml(t,({model})=>{
+    const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+    const overview={model,by_id:new Map(),reveal(){throw Error('peer jumps should not open source');}};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);view.communication.click();
+    const canvas=view.canvas(),nav=canvas.navigator,root=canvas.root;
+    root.style.width='320px';
+    const get=selector=>root.querySelector(selector);
+    const peer=name=>[...nav.results.querySelectorAll('.uml-index-peer')].find(b=>b.textContent.endsWith(' '+name));
+    const filter=q=>{
+      nav.filter.value='in';nav.filter.dispatchEvent(new Event('change'));
+      nav.query.value=q;nav.query.dispatchEvent(new Event('input'));
+    };
+    const state=()=>[nav.anchor,nav.filter.value,nav.query.value,nav.items.size,nav.results.scrollTop,
+      canvas.edge,nav.messages.index,canvas.camera.x,canvas.camera.y,canvas.camera.scale].join('|');
+    const update=[...canvas.data.nodes.values()].find(n=>n.name==='update_panel');
+    canvas.select(update.key,true);nav.links.click();
+    const index=nav.index,layout=canvas.layout;
+    filter('main');
+    peer('main').parentElement.querySelector('.uml-index-link').click();
+    get('.uml-message-next').click();
+    canvas.camera.zoom(.85);
+    const initial=state();
+    check(nav.anchor===update.key && nav.messages.index===1 && canvas.edge!==undefined,'incoming second call');
+    peer('main').click();
+    const middle=state();
+    peer('boot_display').click();
+    const back=get('.uml-connection-back'),next=get('.uml-connection-forward');
+    check(!back.disabled && next.disabled && back.title.includes('main'),'preview destination');
+    back.click();
+    check(state()===middle && !next.disabled,'previous peer');
+    back.click();
+    check(back.disabled && state()===initial,'restore origin, exact grouped message, filter and pan');
+    next.click();
+    check(state()===middle && !next.disabled,'forward');
+    peer('update_panel').click();
+    check(next.disabled,'new detour discards the old forward trail');
+    filter('on_event');
+    get('.uml-index-more').click();
+    nav.results.scrollTop=290;
+    const page=state();
+    check(nav.items.size===32 && nav.results.scrollTop>0,'expanded and scrolled');
+    peer('on_event_30').click();back.click();
+    check(state()===page,'expanded results restored');
+    nav.close();nav.links.click();
+    check(state()===page && nav.index===index && canvas.layout===layout,'reopen without relayout');
+    get('.uml-focus-toggle').click();
+    check(nav.trail.header.hidden,'local connections use their own reading path');
+    get('.uml-focus-toggle').click();
+    check(!nav.trail.header.hidden && state()===page,'restore the full diagram list after local reading');
+    check(nav.panel.scrollWidth<=nav.panel.clientWidth+1,'narrow connections header');
+    overview.model={...model,revision:2};view.sync();
+    check(nav.index!==index && !nav.trail.past.length && !nav.trail.future.length,'discard stale trail');
+  }));
+
+test('UML peer detours leave activity stepping on the chosen branch at a join',
+  browser_required,t=>exercise_uml(t,({model,main,graph})=>{
+    const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+    const overview={model,selected:main.id,by_id:new Map([[main.id,main]]),charts:new Map([[main.id,graph]]),
+      request_control(){},key:fn=>fn.name,reveal(){}};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);view.sync();
+    const canvas=view.canvas(),nav=canvas.navigator,steps=canvas.flowSteps;
+    const step=line=>graph.nodes.find(n=>n.line===line).id;
+    canvas.select(step(3),true);nav.links.click();
+    steps.next.click();
+    [...steps.choices.querySelectorAll('button')].find(b=>b.textContent.includes('L4:')).click();
+    steps.next.click();
+    check(canvas.selected===step(6) && !nav.trail.past.length,'step to join without recording a detour');
+    nav.results.querySelector('.uml-out .uml-index-peer').click();
+    check(canvas.selected!==step(6),'browse the outgoing relationship');
+    nav.trail.back.click();
+    check(canvas.selected===step(6),'return to the join');
+    steps.previous.click();
+    check(canvas.selected===step(4) && steps.choices.hidden,'return on the original branch without asking again');
+  }));
+
 test('UML node pages follow the selected source and restore an independent filtered page and scroll',
   browser_required,t=>exercise_uml(t,({model,main,graph})=>{
     const check=(ok,msg)=>{if (!ok) throw Error(msg);};

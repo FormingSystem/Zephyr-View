@@ -238,8 +238,14 @@
 .source-uml .uml-index-relation.uml-out {border-color:var(--diagram-io);}
 .source-uml .uml-index-relation:hover {background:var(--vscode-list-hoverBackground);}
 .source-uml .uml-index .uml-index-link {text-align:end;}
-.source-uml :is(.uml-index-origin,.uml-index-empty) {display:block;padding:.45em .52em;}
-.source-uml .uml-index-origin {display:flex;align-items:baseline;gap:.65em;}
+.source-uml .uml-index-empty {display:block;padding:.45em .52em;}
+.source-uml .uml-index-origin:not([hidden]) {
+  display:flex;align-items:center;gap:.25em;padding:.15em .52em .3em;
+  border-bottom:1px solid var(--diagram-border);
+}
+.source-uml .uml-index-origin strong {flex:1;}
+.source-uml .uml-index-origin button {flex:none;min-width:24px;min-height:24px;text-align:center;padding:.15em;}
+.source-uml .uml-index-origin button:disabled {color:var(--diagram-muted);opacity:.6;cursor:default;}
 .source-uml .uml-index-origin small {flex:none;color:var(--diagram-muted);}
 .source-uml .pan-inspector:has(.uml-message-bar) {
   display:flex;flex-direction:column;min-width:0;overflow:hidden;overflow-wrap:anywhere;
