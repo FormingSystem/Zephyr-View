@@ -861,6 +861,51 @@ test('CMake spelling of the same SDK directory does not create an extra version'
   assert.deepEqual(await catalog.sdk_directories(root,recorded),[sdk,other]);
 });
 
+test('SDK discovery resolves local directory aliases once and rechecks junction targets',async t=>{
+  const {root,sdk}=await fixture(t);
+  const parent=path.join(root,'store');
+  const version=path.join(parent,'zephyr-sdk-1.0');
+  const vendor=path.join(parent,'vendor','llvm-sdk');
+  for (const dir of [version,vendor]) {
+    await put(dir,'sdk_version','1.0');
+    await put(dir,'cmake/Zephyr-sdkConfig.cmake','# package');
+  }
+  const realpath=fs.realpath,read=fs.readFile;
+  let resolved=0;
+  t.mock.method(fs,'realpath',async(...args)=>{resolved++;return realpath(...args);});
+  assert.deepEqual(await catalog.sdk_directories(parent),[version]);
+  assert.equal(resolved,0,'ordinary installations need no extra probes');
+  const links=[];
+  const link=async(name,target)=>{
+    const alias=path.join(parent,'zephyr-sdk-'+name);
+    await fs.symlink(target,alias,process.platform==='win32'?'junction':'dir');
+    links.push(alias);
+    return alias;
+  };
+  try {
+    const first=await link('latest',version);
+    await link('also-latest',version);
+    const outside=await link('outside',sdk);
+    const broken=await link('missing',path.join(parent,'missing'));
+    t.mock.method(fs,'readFile',(file,...rest)=>{
+      for (const rejected of [outside,broken]) assert.ok(!file.startsWith(rejected+path.sep));
+      return read(file,...rest);
+    });
+    assert.deepEqual(await catalog.sdk_directories(parent),[version]);
+    assert.equal(await catalog.sdk_directory(parent),version);
+    assert.deepEqual(await catalog.sdk_directories(parent,path.join(first,'cmake')),[first]);
+    assert.deepEqual(await catalog.sdk_directories(parent,path.join(outside,'cmake')),[version]);
+    await fs.unlink(first);
+    await fs.symlink(vendor,first,process.platform==='win32'?'junction':'dir');
+    assert.equal(await catalog.sdk_directory(parent),undefined,'a second physical installation is ambiguous');
+    assert.deepEqual(await catalog.sdk_directories(parent),[version,first]);
+    assert.equal(await catalog.sdk_directory(parent,path.join(first,'cmake')),first);
+    assert.equal(await catalog.sdk_directory(first),first,'explicit links still work as standalone roots');
+  } finally {
+    for (const alias of links) await fs.unlink(alias);
+  }
+});
+
 test('a new SDK snapshot sees an incomplete installation, a late match and a second valid SDK immediately', async t => {
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'zephyr-sdk-install-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));

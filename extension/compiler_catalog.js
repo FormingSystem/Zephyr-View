@@ -483,7 +483,7 @@ const candidates = {
   bin:item=>cross_prefix(item.name),
   root:item=>item.isDirectory() && !item.name.startsWith('.'),
   variants:item=>item.isDirectory() && /^[\w][\w.+-]*$/.test(item.name),
-  packages:item=>item.isDirectory() && item.name.startsWith('zephyr-sdk-')
+  packages:item=>(item.isDirectory() || item.isSymbolicLink()) && item.name.startsWith('zephyr-sdk-')
 };
 
 function candidateNames(dir, kind='bin') {
@@ -497,7 +497,9 @@ async function readCandidateNames(dir, kind) {
     const key=kind+':'+fileVersion(dir,info);
     return await compilerDirectories.read(key,async()=>{
       const files=await fs.readdir(dir,{withFileTypes:true});
-      return files.filter(candidates[kind]).map(item=>item.name);
+      const entries=files.filter(candidates[kind]);
+      if (kind==='packages') return entries.map(item=>({name:item.name,link:item.isSymbolicLink()}));
+      return entries.map(item=>item.name);
     });
   } catch (error) {
     if (unavailable(error)) return [];
@@ -562,30 +564,74 @@ async function sdk_directories(hint,package_dir,all=true) {
   return probeCompilerPath('sdk',JSON.stringify([hint,preferred,all]),()=>select_sdk(hint,preferred,all));
 }
 
+// Check junctions and symbolic links again on every refresh. An existing
+// link can move independently of a cached parent directory listing.
+async function physicalDirectory(dir) {
+  return probeCompilerPath('package-realpath',dir,async()=>{
+    try {return await fs.realpath(dir);}
+    catch (error) {
+      if (unavailable(error) || error.code==='ELOOP') return;
+      throw error;
+    }
+  });
+}
+
 async function select_sdk(hint,preferred,all) {
   const valid=async dir=>dir && Boolean(await declaration(path.join(dir,'sdk_version'))) &&
     Boolean(await declaration(path.join(dir,'cmake','Zephyr-sdkConfig.cmake')));
+  if (!hint) return await valid(preferred) ? [preferred] : [];
   if (await valid(hint)) return [hint];
-  const matches=await valid(preferred)?[preferred]:[];
-  if (!hint || (!all && matches.length)) return matches;
-  // CMake often records forward slashes or a different drive letter case.
-  // Use the picker spelling for stable selection IDs after configuration.
-  const dirs=[];
-  for (const name of await candidateNames(hint,'packages')) {
+
+  // Keep the configured spelling for CMake and stable selection IDs. Use
+  // physical paths only to confine automatic discovery and deduplicate.
+  const matches=[],seen=new Set();
+  let root;
+  async function identify(dir) {
+    root ??= physicalDirectory(hint);
+    const [base,real]=await Promise.all([root,physicalDirectory(dir)]);
+    if (base && real && under(base,real)) return path.relative(base,real);
+  }
+  const key=name=>process.platform==='win32' ? name.toLowerCase() : name;
+  if (preferred) {
+    const relative=await identify(preferred);
+    if (relative && await valid(preferred)) {
+      if (!all) return [preferred];
+      matches.push(preferred);
+      seen.add(key(relative));
+    }
+  }
+  const entries=await candidateNames(hint,'packages');
+  const dirs=[],links=[];
+  for (const {name,link} of entries) {
     const dir=path.join(hint,name);
     if (matches.length && !path.relative(dir,preferred)) matches[0]=dir;
-    else dirs.push(dir);
+    else if (link) links.push(dir);
+    else if (!seen.has(key(name))) {
+      dirs.push(dir);
+      seen.add(key(name));
+    }
   }
-  // Only a unique installation may be inferred. Stop scheduling metadata
-  // reads once a second valid package makes automatic selection ambiguous.
+  // Check ordinary packages first. Delay resolving aliases until they are
+  // needed so two distinct SDKs still end an automatic scan immediately.
   const batchSize=4;
-  for (let start=0;start<dirs.length;start+=batchSize) {
-    const batch=dirs.slice(start,start+batchSize);
-    const results=await Promise.all(batch.map(valid));
-    for (const [index,found] of results.entries()) {
-      if (!found) continue;
-      if (!all && matches.length) return [];
-      matches.push(batch[index]);
+  for (const paths of [dirs,links]) {
+    for (let start=0;start<paths.length;start+=batchSize) {
+      let batch=paths.slice(start,start+batchSize);
+      if (paths===links) {
+        const targets=await Promise.all(batch.map(identify));
+        batch=batch.filter((dir,i)=>{
+          const relative=targets[i];
+          if (!relative || seen.has(key(relative))) return false;
+          seen.add(key(relative));
+          return true;
+        });
+      }
+      const results=await Promise.all(batch.map(valid));
+      for (const [index,found] of results.entries()) {
+        if (!found) continue;
+        if (!all && matches.length) return [];
+        matches.push(batch[index]);
+      }
     }
   }
   return matches;
