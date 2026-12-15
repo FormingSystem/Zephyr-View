@@ -237,18 +237,24 @@
 }
 .concurrency-entry-option code {min-width:0;font-family:var(--vscode-editor-font-family,monospace);}
 .concurrency-entry-comparison .concurrency-entry-option[data-origin=irq] {border-inline-start-color:var(--diagram-irq);}
-.concurrency-common {
+.concurrency-common,.concurrency-joins {
   display:flex;align-items:center;flex-wrap:wrap;gap:.4rem .65rem;min-width:0;flex-basis:100%;padding:.4rem .55rem;box-sizing:border-box;
   border-inline-start:3px solid var(--diagram-io);
   background:color-mix(in srgb,var(--diagram-io) 5%,var(--diagram-paper));
 }
-.concurrency-common:empty,.concurrency-common .concurrency-route-line[hidden] {display:none;}
-.concurrency-common .concurrency-route-line {flex:1 1 16rem;}
-.concurrency-common strong {font-size:.92em;}
-.concurrency-common-step {display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:.35em;}
-.concurrency-common-step code {font-family:var(--vscode-editor-font-family,monospace);min-width:0;}
+.concurrency-common:empty,.concurrency-common .concurrency-route-line[hidden],.concurrency-joins[hidden] {display:none;}
+.concurrency-common .concurrency-route-line,.concurrency-joins .concurrency-route-line {flex:1 1 16rem;}
+.concurrency-common strong,.concurrency-joins strong {font-size:.92em;}
+.concurrency-common-step,.concurrency-join-source {display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:.35em;}
+.concurrency-common-step code,.concurrency-join-source code {font-family:var(--vscode-editor-font-family,monospace);min-width:0;}
 .concurrency-common .concurrency-common-toggle {margin-inline-start:auto;}
-.concurrency-entry-comparison .concurrency-sync,.concurrency-common .concurrency-current {border-color:var(--diagram-accent);}
+.concurrency-entry-comparison .concurrency-sync,.concurrency-entry-comparison .concurrency-current {border-color:var(--diagram-accent);}
+.concurrency-joins {
+  border-color:var(--diagram-accent);
+  background:color-mix(in srgb,var(--diagram-accent) 5%,var(--diagram-paper));
+}
+.concurrency-joins button:disabled {cursor:default;}
+.concurrency-route button.concurrency-join:not(:focus-visible) {outline:1px dashed var(--diagram-accent);outline-offset:1px;}
 /* Hide the duplicated prefix in each primary route, keeping the split, the
    remaining path and any unresolved choice on its own line accessible. */
 .concurrency-folded .concurrency-pair .concurrency-route-line:first-of-type > :not(.concurrency-split,.concurrency-split ~ *) {

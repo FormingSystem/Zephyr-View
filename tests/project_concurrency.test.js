@@ -919,6 +919,123 @@ test('sync either selected shared entry and collapse only confirmed common calls
     }});
 });
 
+test('trace distinct calls into shared definitions from a thread and IRQ or after a fork',browser_required,async t=>{
+  const model=view([file('src/route.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void wait(void) { k_sem_take(&done,K_NO_WAIT); k_sem_take(&done,K_NO_WAIT); }',
+    'void dispatch(void) { post(); wait(); }',
+    'void update(void) { dispatch(); }',
+    'void route(void) { update(); update(); }',
+    'void process(void) { route(); }',
+    'void interrupt(void) { route(); }',
+    'K_THREAD_DEFINE(writer,1024,process,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,interrupt,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,row)=>sent.push(row)});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const fn=name=>model.functions.find(row=>row.name===name);
+      const links=()=>all('.concurrency-join-source'),marked=()=>all('.concurrency-join');
+      const key=(node,key)=>node.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      const right=s=>q('.concurrency-compare-side:last-child .concurrency-'+s);
+      all('.concurrency-site').find(node=>node.textContent.includes('post')).click();
+      const pin=panel.pinned;
+      q('.concurrency-site-origin[data-kind=thread]').click();
+      q('.concurrency-route-choice').click();
+      q('.concurrency-compare').click();
+      right('site-origin[data-kind=irq]').click();
+      const joins=q('.concurrency-joins');
+      check(joins.hidden && !links().length,'never guess a pending call choice');
+      all('.concurrency-route-choice').at(-1).click();
+      const messages=sent.length;
+      check(!joins.hidden && joins.querySelector('output').textContent==='1 / 2' && marked().length===2 &&
+        marked().every(node=>node.textContent.includes('route')),'only distinct incoming sites count, not calls shared below update');
+      const jump=(index,row)=>{
+        links()[index].click();
+        check(sent.at(-1).id===row.id && sent.at(-1).preserveFocus,'exact source link '+row.id);
+        panel.focus_file(row.uri,row.line,row.column);
+        check(links()[index].classList.contains('concurrency-current') && panel.pinned===pin,'editor echo preserves comparison');
+      };
+      jump(0,fn('route'));jump(1,fn('process').calls[0]);jump(2,fn('interrupt').calls[0]);
+      const stale=links()[2];
+      stale.focus();key(stale,'ArrowRight');stale.click();
+      check(links()[2]===document.activeElement && links()[0].textContent.includes('update') && sent.length===messages+3,
+        'keep the same source column without jumping or reopening a detached link');
+      jump(0,fn('update'));jump(1,fn('route').calls[0]);jump(2,fn('route').calls[1]);
+      key(links()[2],'Home');check(links()[0].textContent.includes('route'),'first shared definition');
+      key(links()[2],'End');check(links()[0].textContent.includes('update'),'last shared definition');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'controls wrap in a split view');
+      q('.concurrency-sync').click();
+      check(joins.hidden && !marked().length,'a handler change clears the old marks');
+      all('.concurrency-route-choice').at(-1).click();
+      check(links()[0].textContent.includes('update') && joins.querySelector('.concurrency-walk').hidden &&
+        marked().every(node=>node.classList.contains('concurrency-split')),'the same definition can also be the first fork');
+      q('.concurrency-common-toggle').click();
+      right('route-change').click();right('route-choice').click();
+      check(joins.hidden && !marked().length && all('.concurrency-split').length===2,'identical incoming calls belong only in the prefix');
+    }});
+});
+
+test('reuse the current pair of shared call sites across a long path and ignore homonymous definitions',browser_required,async t=>{
+  const model=view([file('src/long.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void wait(void) { k_sem_take(&done,K_NO_WAIT); k_sem_take(&done,K_NO_WAIT); }',
+    'void dispatch(void) { post(); wait(); }',
+    ...Array.from({length:48},(_,i)=>'void stage_'+i+'(void) { '+(i?'stage_'+(i-1):'dispatch')+'(); }'),
+    'void left(void) { stage_47(); }',
+    'void right(void) { stage_47(); }',
+    'void worker(void) { left(); }',
+    'void other(void) { right(); }',
+    'K_THREAD_DEFINE(first,1024,worker,0,0,0,5,0,0);',
+    'K_THREAD_DEFINE(second,1024,worker,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,other,0,0);'
+  ].join('\n'))]);
+  // Preserve resolved target identities but give the two local helpers the same display name.
+  model.functions.find(fn=>fn.name==='right').name='left';
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,send:()=>{}});
+      document.body.append(panel.root);panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      all('.concurrency-site').find(node=>node.textContent.includes('post')).click();
+      q('.concurrency-site-origin[data-kind=thread]').click();
+      q('.concurrency-compare').click();
+      q('.concurrency-compare-side:last-child .concurrency-site-origin[data-kind=irq]').click();
+      const definition=q('.concurrency-join-source');
+      check(definition.textContent.includes('stage_47') && q('.concurrency-joins output').textContent==='1 / 1',
+        'look up shared functions by definition, not by name');
+      const pair=panel.finder.comparison;
+      let reads=0;
+      for (const side of [pair.current,pair.other]) for (const step of side.path.steps) {
+        const caller=step.caller;
+        Object.defineProperty(step,'caller',{get(){reads++;return caller;}});
+      }
+      const move=all('.concurrency-comparison .concurrency-footer .concurrency-walk button');
+      const threads=all('.concurrency-compare-side:first-child .concurrency-site-origin[data-kind=thread]');
+      for (let i=1;i<=25;i++) {threads[i%2].click();move[i%2].click();}
+      check(!reads && definition===q('.concurrency-join-source') && pair.at===1,
+        'same-handler registration and access changes do not scan either path or rebuild the links');
+      q('.concurrency-sync').click();
+      check(!!q('.concurrency-common-step') && !q('.concurrency-join-source'),'aligned entries share a long prefix');
+      let middleReads=0;
+      // The summary links still need the first call and the one entering dispatch.
+      for (const side of [pair.current,pair.other]) for (const step of side.path.steps.slice(1,-3)) {
+        const row=step.row;
+        Object.defineProperty(step,'row',{get(){middleReads++;return row;}});
+      }
+      for (let i=0;i<25;i++) move[i%2].click();
+      check(!middleReads && pair.at===0 && all('.concurrency-split').length===2,'skip cached prefix and compare the new endpoint');
+    }});
+});
+
 test('large site and comparison entry lists filter by registration while keeping both static paths',browser_required,async t=>{
   const model=view([file('src/signals.c',[
     'K_SEM_DEFINE(done,0,1);',
