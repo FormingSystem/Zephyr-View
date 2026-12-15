@@ -1300,6 +1300,15 @@ test('compare exact accesses across lanes and swap their independent static path
       filter('give').click();
       check(q('.concurrency-occurrence.concurrency-compared').textContent===pos(calls('post')[0]) &&
         !q('.diagram-edge.concurrency-compared'),'a comparison in the same group marks the occurrence instead');
+      const exchange=()=>q('.concurrency-swap-accesses').click(),sentBefore=sent.length;
+      exchange();
+      check(left('compare-title').textContent.includes(pos(calls('post')[0])) &&
+        right('route-call').textContent.includes(pos(calls('publish')[1])) &&
+        q('.concurrency-occurrence.concurrency-compared').textContent===pos(give),
+        'exchange two occurrences on one card and keep the original branch on its new side');
+      exchange();
+      check(panel.pinned===pin && sent.length===sentBefore && left('route-end').textContent.includes(pos(give)) &&
+        left('route-call').textContent.includes(pos(calls('publish')[1])),'swap back without opening a source file');
       next().click();
       check(!right('site-origin') && right('compare-title').textContent.includes('unknown'),'never invent an entry');
       check(!q('[data-group=current]') && q('.concurrency-entry-comparison').textContent.includes(
@@ -1471,6 +1480,18 @@ test('walk filtered comparison sites across pages and keep the exact IRQ, column
       pair.prev.click();
       check(pair.peer.row===last.calls[4] && sent.length===count && panel.pinned===pin &&
         route===q('.concurrency-route-call'),'reverse without editor jumps or redrawing the current path');
+      const swap=q('.concurrency-swap-accesses'),matches=pair.scope.matches;
+      swap.click();
+      check(clear().hidden && pair.primary.row===last.calls[4] && pair.current.origin.entry.vector===7 &&
+        pair.peer.access.fn.name==='post' && document.activeElement===swap,
+        'do not apply the peer query to the opposite direction');
+      swap.click();
+      check(pair.scope.matches===matches && !scans && pair.counter.textContent==='11 / 12' &&
+        panel.pinned===pin && selected()==='IRQ 7' && sent.length===count,
+        'restore the exact pair, hit rank and entry without repeating the search or moving the editor');
+      choose();
+      check(items()[4].getAttribute('aria-pressed')==='true' && !scans,'reopen the same page from the exchanged result set');
+      choose();
       clear().click();
       check(clear().hidden && pair.peer.row===last.calls[4] && pair.counter.textContent==='12 / 13' &&
         selected()==='IRQ 7','return to the unfiltered rank without moving the peer');
