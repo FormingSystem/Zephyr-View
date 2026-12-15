@@ -178,6 +178,8 @@ class ProgramDebugControls {
     const thread = location.data.thread;
     if (!thread || !record.isStopped(thread.id)) return;
     if (op==='inspect') return this.inspect_frame(record,location,id ?? location.data.frame?.id);
+    if (op==='watchVariable' && this.inspecting && threadId===thread.id)
+      return this.inspector.act(op,id,record.capabilities);
     if (this.inspecting && ['scope','expand','parent','watchAdd','watchRemove','setValue','memory','assembly'].includes(op))
       return this.inspector.act(op,id,record.capabilities);
     if (op==='moreFrames' && threadId===thread.id && location.data.hasMore)

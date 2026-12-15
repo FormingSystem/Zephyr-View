@@ -47,6 +47,19 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.summary=el('span');this.summary.setAttribute('role','status');
       this.filter=button(t('仅看变化','Changes only'),()=>this.filterChanges(!this.onlyChanges));
       this.changes=el('div','studio-step-changes',this.summary,this.filter);
+      this.search=el('input');this.search.type='search';
+      this.search.placeholder=t('筛选变量和监视：名称、类型或值','Filter variables and watches by name, type or value');
+      this.search.setAttribute('aria-label',this.search.placeholder);
+      this.matches=el('span');this.matches.setAttribute('role','status');
+      this.clear=button(t('清除筛选','Clear filters'),()=>this.clearFilters());
+      this.search.addEventListener('input',()=>this.filterChanges(this.onlyChanges));
+      this.search.addEventListener('keydown',event=>{
+        if (event.key==='Escape' && !event.isComposing && (this.search.value || this.onlyChanges)) {
+          event.preventDefault();event.stopPropagation();this.clearFilters();
+        }
+      });
+      const searchBar=el('div','studio-inspector-input',this.search,this.matches,this.clear);
+      this.tools=el('div','studio-value-tools',searchBar,this.changes);
       this.watch=el('input');this.watch.placeholder=t('监视表达式','Watch expression');this.watch.setAttribute('aria-label',this.watch.placeholder);
       this.watchForm=el('form','studio-inspector-input',this.watch,el('button','',t('添加监视','Add watch')));
       this.watchForm.addEventListener('submit',e=>{
@@ -66,14 +79,28 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.assembly=button(t('反汇编','Disassemble'),()=>at('assembly'));
       this.addressRow=el('div','studio-inspector-input',this.address,this.memory,this.assembly);
       this.listing=el('pre');this.message=el('small');this.message.setAttribute('role','status');
-      this.inputs=el('fieldset','studio-inspector-controls',this.frameSlot,this.changes,this.values,this.watchForm,this.watchRows,this.addressRow,this.listing);
-      this.panel=el('section','studio-inspector studio-stack-content',this.inputs,this.message);
+      this.inputs=el('fieldset','studio-inspector-controls',this.frameSlot,this.values,this.watchForm,this.watchRows,this.addressRow,this.listing);
+      this.panel=el('section','studio-inspector studio-stack-content',this.tools,this.inputs,this.message);
+    }
+    clearFilters() {
+      this.search.value='';this.filterChanges(false);this.search.focus();
+    }
+    indexRow(row,...nodes) {
+      const text=[row.name,row.evaluateName,row.type,row.expression,row.value,row.previous,row.error].filter(Boolean).join('\n');
+      this.rows.push({nodes,changed:row.previous!==undefined,text:text.toLowerCase()});
     }
     filterChanges(enabled) {
       this.onlyChanges=enabled;
       this.filter.setAttribute('aria-pressed',String(enabled));
-      for (const item of this.panel.querySelectorAll('.studio-debug-values > *, .studio-watch-row'))
-        item.hidden=enabled && !item.classList.contains('studio-value-change');
+      const query=this.search.value.trim().toLowerCase();
+      let count=0;
+      for (const {nodes,changed,text} of this.rows) {
+        const hidden=(enabled && !changed) || !text.includes(query);
+        if (!hidden) count++;
+        for (const node of nodes) if (node.hidden!==hidden) node.hidden=hidden;
+      }
+      this.clear.hidden=!enabled && !this.search.value;
+      this.matches.textContent=!count && (query || enabled) ? this.t('无匹配项','No matches') : count+' / '+this.rows.length;
     }
     display(row,prefix='') {
       const value=row.error ?? row.value;
@@ -89,6 +116,15 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     update(state,trusted) {
       const {t,send}=this, model=state.inspection, caps=state.capabilities || {};
+      const thread=state.thread?.id;
+      if (!trusted || !state.active || state.sessionId!==this.session || (state.paused && this.panel.hidden) ||
+          (thread!==undefined && thread!==this.thread)) {
+        this.search.value='';this.onlyChanges=false;
+      }
+      this.session=state.sessionId;
+      if (thread!==undefined) this.thread=thread;
+      this.rows=[];
+      this.tools.hidden=!model || !trusted;
       this.inputs.disabled=!trusted || !model || model.busy || state.stopping;
       this.frameSlot.replaceChildren();this.values.replaceChildren();this.watchRows.replaceChildren();
       this.changes.hidden=true;
@@ -98,7 +134,6 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.message.textContent=model?.error || (model?.busy ? t('正在读取…','Reading…') :
         model?.unreadableBytes ? t('无法读取的字节数','Unreadable bytes')+' · '+model.unreadableBytes : '');
       if (!model) {
-        this.onlyChanges=false;
         if (!this.panel.hidden && state.frame && this.waiting!==state.token) {
           this.waiting=state.token;send('inspect');
         }
@@ -115,11 +150,23 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (model.path.length>1) this.values.append(button('← '+model.path.map(p=>p.name).join(' / '),()=>send('parent')));
       const table=el('dl','studio-debug-values');
       let changed=0;
-      for (const row of model.variables) {
+      const watched=new Set(model.watches.map(row=>row.expression));
+      for (const [index,row] of model.variables.entries()) {
         const name=row.variablesReference>0 ? button('▸ '+row.name,()=>send('expand',row.variablesReference)) : row.name;
         const style=row.previous===undefined ? '' : 'studio-value-change';
         if (style) changed++;
         const cell=el('dd',style,this.display(row));
+        const actions=el('div','studio-variable-actions');
+        const expression=model.watchCandidates?.[index];
+        if (expression) {
+          const added=watched.has(expression);
+          const quick=button(added ? t('已监视','Watching') : t('监视','Watch'),()=>{
+            send('watchVariable',{frameId:model.frameId,ref:model.path.at(-1).ref,index,expression},thread);
+          },'studio-watch-variable');
+          quick.disabled=added;
+          quick.title=quick.textContent+' '+expression;quick.setAttribute('aria-label',quick.title);
+          actions.append(quick);
+        }
         if (caps.supportsSetVariable) {
           const edit=button(t('编辑','Edit'),()=>{
             const value=el('input');value.value=row.value;value.setAttribute('aria-label',row.name);
@@ -127,20 +174,27 @@ globalThis.ZephyrStudioToolbar = (() => {
             form.onsubmit=e=>{e.preventDefault();send('setValue',{name:row.name,value:value.value});};
             cell.replaceChildren(form);value.focus();value.select();
           });
-          cell.append(edit);
+          actions.append(edit);
         }
-        table.append(el('dt',style,name),cell);
+        if (actions.childElementCount) cell.append(actions);
+        const term=el('dt',style,name);
+        this.indexRow(row,term,cell);
+        table.append(term,cell);
       }
       this.values.append(table);
       for (const row of model.watches) {
         const item=el('div','studio-watch-row',this.display(row,row.expression+' = '),
           button(t('移除','Remove'),()=>send('watchRemove',row.expression)));
         if (row.previous!==undefined) {item.classList.add('studio-value-change');changed++;}
+        this.indexRow(row,item);
         this.watchRows.append(item);
       }
-      this.changes.hidden=!changed;
-      this.summary.textContent=changed ? t('上一步 L','Previous step L')+model.previousLine+' · '+changed+t(' 项变化',' changed') : '';
-      this.filterChanges(Boolean(changed && this.onlyChanges));
+      if (model.previousLine===undefined) this.onlyChanges=false;
+      const comparable=model.previousLine!==undefined && (changed || this.onlyChanges);
+      this.changes.hidden=!comparable;
+      this.summary.textContent=comparable ? t('上一步 L','Previous step L')+model.previousLine+' · '+changed+t(' 项变化',' changed') : '';
+      this.tools.hidden=!trusted || (!this.rows.length && model.busy);
+      this.filterChanges(Boolean(this.onlyChanges));
     }
   }
 

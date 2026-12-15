@@ -29,6 +29,17 @@ function compare(rows,now,then) {
   });
 }
 
+// DAP supplies the expression. A display name alone cannot identify a field,
+// register or shadowed local, and the inspector never invents an expression.
+function watchCandidates(variables) {
+  const counts=new Map();
+  for (const {evaluateName} of variables) counts.set(evaluateName,(counts.get(evaluateName)||0)+1);
+  return variables.map(({evaluateName:name,value,type,presentationHint})=>
+    typeof name==='string' && counts.get(name)===1 && !presentationHint?.lazy &&
+    /^(?:\$?[a-zA-Z_]\w*)(?:(?:\.|->|::)[a-zA-Z_]\w*|\[\d+\])*$/.test(name) &&
+    typeof value==='string' && value!==type && !/^(?:|…|\.\.\.|<.*>)$/.test(value) ? name : null);
+}
+
 /** Own the Studio inspector's frame handles for one suspension, and watches for one session. */
 class StudioDebugInspector {
   constructor() {
@@ -53,7 +64,13 @@ class StudioDebugInspector {
     this.current=()=>this.model===model && current();
     this.version=()=>record.valueVersion;
     this.cache=new Map();
+    let candidateRows;
     this.publish=()=>{
+      if (candidateRows!==model.variables) {
+        candidateRows=model.variables;
+        model.watchCandidates=watchCandidates(model.variables);
+        this.candidateVersion=this.cache.version;
+      }
       if (!context || this.sample!==context || context.version!==record.valueVersion ||
           (!previous && (model.busy || model.error))) return publish(model);
       const scope=localScope(model);
@@ -140,6 +157,16 @@ class StudioDebugInspector {
   async act(op,id,capabilities) {
     if (!this.current?.() || this.model.busy) return;
     const {model,session}=this;
+    if (op==='watchVariable') {
+      if (!id || id.frameId!==model.frameId || id.ref!==model.path.at(-1)?.ref ||
+          !Number.isSafeInteger(id.index) || !id.expression || id.expression!==model.watchCandidates[id.index] ||
+          this.candidateVersion!==this.version() || this.watches.has(id.expression)) return;
+      const {expression,index}=id;
+      this.watches.add(expression);
+      model.watches=[...model.watches,{expression,value:model.variables[index].value}];
+      this.publish(model);
+      return;
+    }
     if (op==='scope' || op==='expand' || op==='parent') {
       const rows=op==='scope' ? model.scopes : model.variables;
       const row=rows.find(r=>r.variablesReference===id && id>0);

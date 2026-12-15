@@ -335,7 +335,8 @@ test('the open inspector shows locals before watches without requesting another 
 async function pausedCounter(t) {
   const h=inspecting(t);
   h.line=20;
-  h.locals=()=>[{name:'pending',value:'false'}, {name:'count',type:'int',value:String(h.line-18)}];
+  h.locals=()=>[{name:'pending',evaluateName:'pending',value:'false'},
+    {name:'count',evaluateName:'count',type:'int',value:String(h.line-18)}];
   h.frames=()=>[
     {id:h.line,name:'worker',line:h.line,source:{path:'src/jobs.c'},instructionPointerReference:'0x'+h.line},
     {id:h.line+1,name:'main',line:65,source:{path:'src/main.c'},instructionPointerReference:'0x1244'}
@@ -476,5 +477,83 @@ test('the inspector can isolate changed rows locally and expose old and new valu
         expect(panel.scrollWidth<=panel.clientWidth,'horizontal overflow');
         panel.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
         expect(panel.hidden && actions.at(-1).op==='inspectClose','escape');
+      }});
+  });
+
+test('quick watch reuses a verified displayed value once, rejects stale rows and evaluates on the next stop',async t=>{
+  const h=await pausedCounter(t);
+  const id={frameId:20,ref:30,index:1,expression:'count'};
+  const action={op:'watchVariable',token:h.state().token,threadId:4,id};
+  for (const args of [{threadId:2},{id:{...id,frameId:21}},{id:{...id,ref:40}},{id:{...id,expression:'pending'}}])
+    await h.controls.handle({...action,...args});
+  assert.equal(h.state().inspection.watches.length,1);
+  await h.controls.handle(action);await h.controls.handle(action);
+  assert.deepEqual(h.state().inspection.watches.at(-1),{expression:'count',value:'2'});
+  assert.equal(h.state().inspection.watches.length,2);
+  assert.equal(h.calls('variables').length,1);
+  assert.equal(h.calls('evaluate').length,1);
+  h.results.evaluate=({expression})=>({result:expression==='count'?'3':'6'});
+  const next=await h.step();
+  assert.deepEqual(next.watches.at(-1),{expression:'count',value:'3',previous:'2'});
+  assert.equal(h.calls('evaluate').length,3);
+  await h.act('watchRemove','count');await h.controls.handle(action);
+  assert.equal(h.state().inspection.watches.length,1);
+  h.tracker.onDidSendMessage({type:'response',command:'writeMemory',success:true});
+  await h.controls.handle({...action,token:h.state().token,id:{...id,frameId:21,ref:31}});
+  assert.equal(h.state().inspection.watches.length,1);
+});
+
+test('quick watch accepts named fields and registers but never guesses shadowed or missing expressions',async t=>{
+  const h=inspecting(t);
+  h.results.variables=()=>({variables:[
+    {name:'x',evaluateName:'x',value:'1'},{name:'x',evaluateName:'x',value:'2'},
+    {name:'field',value:'11'},{name:'first',evaluateName:'items[0].id',value:'5'},
+    {name:'r0',evaluateName:'$r0',value:'0x114'},{name:'lazy',evaluateName:'lazy',value:'<optimized out>'},
+    {name:'call',evaluateName:'foo()',value:'0'},{name:'sub',evaluateName:'p->field',value:'9'}]});
+  h.event('stopped',{threadId:4});await turn();await h.act('inspect');
+  assert.deepEqual(h.state().inspection.watchCandidates,[null,null,null,'items[0].id','$r0',null,null,'p->field']);
+});
+
+test('filter variables and watches locally, combine with changes and keep the query only on the same thread',
+  browser_required,async t=>{
+    const h=await pausedCounter(t);
+    await h.step();const ready=h.state();
+    await h.controls.handle({op:'watchVariable',threadId:4,token:ready.token,id:{frameId:21,ref:31,index:1,expression:'count'}});
+    const watched=h.state();
+    const start=h.states.length;
+    h.results.evaluate=({expression})=>({result:expression==='count'?'4':'8'});
+    await h.step();
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial:h.initial,ready,watched,steps:h.states.slice(start)},
+      exercise:({initial,ready,watched,steps})=>{
+        const actions=[],root=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);root.querySelector('[data-debug-panel=inspector]').click();bar.update(ready);
+        const panel=root.querySelector('.studio-inspector'),search=panel.querySelector('input[type=search]');
+        const filter=panel.querySelector('.studio-step-changes button');
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText);};
+        const query=text=>{search.value=text;search.dispatchEvent(new Event('input'));};
+        const watch=()=>[...panel.querySelectorAll('.studio-watch-variable')].find(item=>item.checkVisibility());
+        query('FALSE');expect(panel.innerText.includes('pending') && panel.innerText.includes('1 / 3'),'value');
+        filter.click();expect(panel.innerText.includes('No matches'),'intersection');
+        search.focus();search.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        expect(!panel.hidden && !search.value && document.activeElement===search && panel.innerText.includes('pending'),'clear');
+        query('int');expect(panel.innerText.includes('1 / 3') && watch().title==='Watch count','type');
+        query('COUNT');expect(panel.innerText.includes('2 / 3') && actions.length===1,'no requests');
+        watch().click();
+        const action=actions.at(-1);
+        expect(action.op==='watchVariable' && action.id.expression==='count' && action.threadId===4,'frame bound watch');
+        bar.update(watched);expect(watch().disabled && panel.innerText.includes('count = 3'),'watch state');
+        filter.click();
+        for (const step of steps) bar.update(step);
+        expect(search.value==='COUNT' && filter.getAttribute('aria-pressed')==='true','retain during step');
+        expect(panel.innerText.includes('count = 3 → 4') && !panel.innerText.includes('pending'),'updated values');
+        expect(panel.scrollWidth<=panel.clientWidth,'narrow layout');
+        panel.querySelector('.studio-value-tools .studio-inspector-input button').click();
+        expect(search.value==='' && panel.innerText.includes('pending'),'clear both');
+        query('xyz');bar.update({...steps.at(-1),thread:{id:6}});
+        expect(!search.value && actions.length===2,'new thread');
+        query('xyz');bar.update({...steps.at(-1),thread:{id:6},sessionId:'other'});
+        expect(!search.value && actions.length===2,'new session');
       }});
   });
