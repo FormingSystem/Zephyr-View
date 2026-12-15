@@ -12,6 +12,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
   const direct=call=>available(call) && call.direction==='call' && call.lookup!==false && !call.shadowed && call.targets?.length===1;
   const entry_page=24;
   const site_page=12;
+  const result_page=6;
 
   // Group only inside one object, keeping opposite lanes and conditional
   // evidence separate. The diagram reuses this ordering on history restores.
@@ -136,6 +137,164 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     return {objects,diagnostics,owners,lines,interrupts,functions,access,record_line};
   }
 
+  const accessLabels={
+    lock:['加锁','Lock'],unlock:['解锁','Unlock'],send:['发送','Send'],receive:['接收','Receive'],
+    give:['给出','Give'],take:['获取','Take'],read:['读取','Read'],write:['写入','Write'],
+    access:['访问','Access'],decl:['声明','Declaration'],irq:['中断','Interrupt']
+  };
+  function access_kind({call,direction}) {
+    if (call.name==='k_mutex_lock') return 'lock';
+    if (call.name==='k_mutex_unlock') return 'unlock';
+    if (call.name==='k_sem_give') return 'give';
+    if (call.name==='k_sem_take') return 'take';
+    if (call.trackKey && call.role!=='api' && direction!=='access') return direction==='in'?'read':'write';
+    return direction==='in'?'receive':direction==='out'?'send':'access';
+  }
+
+  // Keep the original occurrence as the key. Same-named declarations and two
+  // operations on one line must never be resolved from their visible labels.
+  function search_rows(data) {
+    const rows=[];
+    function add(key,row,kind,label,detail,extra) {
+      const text=[label,detail,extra,row.path,position(row),...accessLabels[kind]].join(' ').toLowerCase();
+      rows.push({key,row,kind,label,detail,text});
+    }
+    for (const obj of data.objects.values()) {
+      for (const site of obj.sites) {
+        const {call,fn,direction}=site;
+        const label=direction==='in'?obj.name+' → '+fn.name:fn.name+(direction==='out'?' → ':' — ')+obj.name;
+        add(obj.key,call,access_kind(site),label,call.name,obj.decl?.path);
+      }
+      if (obj.decl) add(obj.key,obj.decl,'decl',obj.name,obj.kind);
+    }
+    for (const [key,irq] of data.interrupts)
+      add(key,irq,'irq',irq_name(irq)+' → '+(irq.handler || irq.expression),irq.api);
+    return rows;
+  }
+
+  class access_finder {
+    constructor(panel) {
+      const {t}=panel;
+      this.panel=panel;
+      this.input=el('input','concurrency-find');
+      this.input.type='search';
+      this.input.placeholder=t('搜索对象、接口、函数或文件','Find object, API, function or file');
+      this.input.setAttribute('aria-label',this.input.placeholder);
+      this.toggle=button(t('访问总览','Access overview'),()=>this.show(this.body.hidden),'concurrency-overview');
+      this.scope=button(t('仅当前对象','Current only'),()=>{
+        this.local=!this.local;this.filter();
+      },'concurrency-scope');
+      this.tags=el('div','concurrency-directions');
+      this.list=el('div','concurrency-matches');
+      this.pages=el('div','concurrency-pages');
+      this.body=el('section','concurrency-results',this.tags,this.list,this.pages);
+      this.root=el('div','concurrency-finder',el('div','concurrency-query',this.input,this.toggle),this.body);
+      this.show(false);
+      this.input.oninput=()=>this.show(true);
+      this.root.onkeydown=event=>{
+        if (event.isComposing) return;
+        if (event.key==='Escape' && !this.body.hidden) {
+          event.preventDefault();event.stopPropagation();this.show(false);this.input.focus();
+        } else if (event.key==='Enter' && event.target===this.input) {
+          if (this.body.hidden) this.show(true);
+          else this.list.querySelector('button')?.click();
+        }
+      };
+    }
+
+    show(open) {
+      this.body.hidden=!open;
+      this.toggle.setAttribute('aria-expanded',String(open));
+      if (open) this.filter();
+    }
+
+    filter() {
+      const {panel}=this,{t}=panel;
+      const scope=this.local?panel.selected:undefined;
+      const query=this.input.value.toLowerCase().trim();
+      const terms=query.split(/\s+/);
+      const at=terms.find(word=>/^l\d+(?::\d+)?$/.test(word));
+      // Reuse the smaller candidate set as the reader refines the query.
+      this.rows??=search_rows(panel.data);
+      const base=this.scopeKey===scope && !this.at && this.matched && query.startsWith(this.query)?this.matched:this.rows;
+      this.matched=base.filter(({key,row,text})=>(!scope || key===scope) &&
+        (!at || at==='l'+row.line || at===position(row).toLowerCase()) && terms.every(word=>text.includes(word)));
+      this.query=query;this.scopeKey=scope;this.at=at;
+      this.groups=new Map([['all',this.matched]]);
+      for (const item of this.matched) {
+        if (!this.groups.has(item.kind)) this.groups.set(item.kind,[]);
+        this.groups.get(item.kind).push(item);
+      }
+      this.scope.setAttribute('aria-pressed',String(!!this.local));
+      this.tags.replaceChildren(this.scope);
+      for (const [kind,items] of this.groups) {
+        const label=kind==='all'?t('全部','All'):t(...accessLabels[kind]);
+        const tag=button(label+' '+items.length,()=>this.select(kind),'concurrency-direction');
+        tag.dataset.kind=kind;
+        this.tags.append(tag);
+      }
+      this.select(this.groups.has(this.kind)?this.kind:'all');
+    }
+
+    select(kind) {
+      this.kind=kind;
+      for (const tag of this.tags.querySelectorAll('[data-kind]'))
+        tag.setAttribute('aria-pressed',String(tag.dataset.kind===kind));
+      this.items=this.groups.get(kind);
+      this.indices=new Map(this.items.map(({row},i)=>[row,i]));
+      this.page(0);
+    }
+
+    page(offset) {
+      const {items,panel}=this,{t}=panel;
+      this.offset=offset;
+      this.list.replaceChildren();this.pages.replaceChildren();
+      const end=Math.min(offset+result_page,items.length);
+      if (!items.length) this.list.append(el('small','concurrency-note',t('没有匹配的位置。','No matching sites.')));
+      for (let i=offset;i<end;i++) {
+        const item=items[i],{kind,label,detail,row}=item;
+        const hit=button(el('span','concurrency-action',t(...accessLabels[kind])),()=>{
+          if (this.list.contains(hit) && !this.body.hidden) this.open(item);
+        },'concurrency-match');
+        hit.dataset.kind=kind;
+        hit.append(el('strong','',label),el('span','',detail),el('small','',row.path+' · '+position(row)));
+        hit.title=[label,detail,row.path,position(row)].join(' · ');
+        this.list.append(hit);
+      }
+      if (items.length>result_page) {
+        const prev=button(t('上一页','Previous page'),()=>this.page(offset-result_page));
+        const next=button(t('下一页','Next page'),()=>this.page(end));
+        prev.disabled=!offset;next.disabled=end===items.length;
+        this.pages.append(prev,el('small','',(offset+1)+'–'+end+' / '+items.length),next);
+      }
+      this.highlight(false);
+    }
+
+    highlight(follow=true) {
+      if (this.body.hidden) return;
+      const {panel}=this;
+      if (!this.rows || this.local && this.scopeKey!==panel.selected) return this.filter();
+      const selected=panel.cards?.get(panel.pinned) || panel.links?.get(panel.pinned);
+      const index=this.indices.get(selected?.row);
+      if (follow && index!==undefined && (index<this.offset || index>=this.offset+result_page))
+        return this.page(index-index%result_page);
+      for (const [i,hit] of this.list.querySelectorAll('button').entries())
+        hit.setAttribute('aria-pressed',String(this.offset+i===index));
+    }
+
+    open({key,row,kind}) {
+      const {panel}=this;
+      if (panel.finder!==this) return;
+      if (kind==='decl' || kind==='irq') {
+        panel.bookmark();
+        if (key!==panel.selected) panel.choose(key,false);
+        panel.focus_card(panel.cards.get(location_key(row,kind==='decl'?'concurrency-object':'concurrency-irq')),false);
+        panel.bookmark();
+      } else panel.locate_access(panel.data.objects.get(key),row);
+      panel.reveal(row);
+    }
+  }
+
   class project_concurrency {
     constructor({t,send,onReport,history,activate,onTrack}) {
       Object.assign(this,{t,send,history,activate,onTrack});
@@ -193,6 +352,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         }
       });
       object.tracked=true;this.data.objects.set(key,object);
+      if (this.finder) this.finder.rows=this.finder.matched=undefined;
       return key;
     }
 
@@ -211,6 +371,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     update(model) {
       this.source_nodes.clear();this.model=model;
+      this.finder=undefined;
       this.picker=this.entryRows=this.entryList=this.expandedEntry=this.activeCall=this.siteIndex=undefined;
       this.entrySearch=this.entryFilter=this.entryCount=undefined;
       this.currentEntries=new Set();
@@ -415,7 +576,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const label=this.data.interrupts.size?t('对象或中断','Object or interrupt'):t('并发对象','Concurrency object');
       this.picker=select(label,options,this.selected,key=>this.choose(key));
       const toolbar=el('div','concurrency-select',el('label','',el('strong','',label),this.picker),this.camera.controls);
-      this.objects.append(toolbar,this.viewport,this.info);
+      this.finder??=new access_finder(this);
+      this.objects.append(toolbar,this.finder.root,this.viewport,this.info);
       if (draw) this.draw_diagram();
     }
 
@@ -453,9 +615,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return link;
     }
 
-    focus_card(card) {
+    focus_card(card,remember=true) {
       const b=this.bounds(card.node);
-      this.camera.center({x:b.left,y:b.top,w:b.width,h:b.height});this.inspect(card.key);
+      this.camera.center({x:b.left,y:b.top,w:b.width,h:b.height});this.inspect(card.key,remember);
     }
 
     locate_access(obj,call,remember=true) {
@@ -562,6 +724,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (!obj) this.relatedOnly=false;
       this.draw_wires();
       if (!this.inspect(this.pinned,false,this.occurrence)) this.pinned=this.occurrence=undefined;
+      this.finder.highlight();
       if (this.entryList) this.list_entries();
     }
 
@@ -702,6 +865,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
       this.info.replaceChildren(el('strong','',item.label),el('span','',item.detail),el('small','',item.row.path+' · '+position(item.row)),...controls);
       if (item.access?.calls.length>1) this.info.append(this.access_list(item));
+      this.finder.highlight();
       this.mark_accesses();
       if (remember) this.bookmark();
       return true;

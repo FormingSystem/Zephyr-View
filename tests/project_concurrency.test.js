@@ -268,6 +268,78 @@ test('a tracked read-modify-write retains both lanes and the selected operation 
       panel.focus_file(use.uri,use.line,use.column);
       check(write.getAttribute('aria-pressed')==='true' && read.getAttribute('aria-pressed')==='false','the editor cannot silently switch to the read side');
       check(!panel.info.textContent.includes('Look up API'),'no manual action for a tracked variable');
+      panel.root.querySelector('.concurrency-overview').click();
+      const readFilter=panel.root.querySelector('.concurrency-direction[data-kind=read]');
+      check(readFilter && panel.root.querySelector('.concurrency-direction[data-kind=write]'),'separate read/write filters');
+      readFilter.click();
+      panel.root.querySelector('.concurrency-match').click();
+      check(read.getAttribute('aria-pressed')==='true' && sent.at(-1).op==='objectLocation','search lands on the exact read lane');
+    }});
+});
+
+test('access overview searches exact objects, callers and directions without redrawing the graph',browser_required,async t=>{
+  const repeated=file('src/repeated.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void finish(void) {',
+    ...Array(7).fill('  k_sem_give(&done); k_sem_give(&done);'),
+    '  k_sem_take(&done,K_NO_WAIT);',
+    '}'
+  ].join('\n'));
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:view([probe,extra,repeated]),exercise:model=>{
+      const sent=[],history=ZephyrProjectDiagram.history(window),check=(ok,msg)=>{if(!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,x)=>sent.push({op,...x}),history});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const input=q('.concurrency-find'),original=q('.concurrency-object');
+      const search=value=>{input.value=value;input.dispatchEvent(new Event('input'));};
+      const hit=()=>q('.concurrency-match');
+      const filter=kind=>q('.concurrency-direction[data-kind="'+kind+'"]');
+      check(!panel.finder.rows,'defer the lookup index');
+      search('missing');
+      check(!hit() && q('.concurrency-matches').textContent,'honest empty result');
+      search('samples');
+      check(filter('send') && filter('receive'),'queue directions');
+      search('samples extra.c IRQ k_msgq_get');
+      check(all('.concurrency-match').length===1 && hit().textContent.includes('samples'),'narrow across fields');
+      check(!sent.length && q('.concurrency-object')===original,'typing does not send or redraw');
+      hit().click();
+      const irq=model.functions.find(fn=>fn.name==='irq');
+      check(sent.at(-1).id===irq.calls[0].id && panel.picker.selectedOptions[0].text.includes('extra.c'),'same-named queue resolves by declaration');
+      search('unused');
+      hit().click();
+      check(sent.at(-1).id===model.objects.find(obj=>obj.name==='unused').id && q('.concurrency-object[aria-pressed=true]'),'a declaration without sites stays searchable');
+      history.go(-1);
+      check(panel.picker.selectedOptions[0].text.includes('extra.c') && q('.concurrency-site[aria-pressed=true]'),'back skips intermediate picker changes');
+      search('LOCK');
+      check(filter('lock') && filter('unlock'),'lock directions');
+      search('finish done');
+      filter('give').click();
+      check(all('.concurrency-match').length===6 && filter('give').textContent.includes('14'),'bound rendered sites');
+      const calls=model.functions.find(fn=>fn.name==='finish').calls;
+      all('.concurrency-match')[5].click();
+      const current=()=>q('.concurrency-match[aria-pressed=true]');
+      check(sent.at(-1).id===calls[5].id && current(),'picked exact column');
+      const card=q('.concurrency-site[aria-pressed=true]');
+      q('.concurrency-next').click();
+      check(current()===hit() && sent.at(-1).id===calls[6].id && q('.concurrency-site[aria-pressed=true]')===card,'stepping follows a page boundary');
+      history.go(-1);
+      check(current()===all('.concurrency-match')[5] && input.value==='finish done','history keeps the query');
+      panel.focus_file(calls[13].uri,calls[13].line,calls[13].column);
+      check(current()===all('.concurrency-match')[1] && all('.concurrency-match').length===2,'follow the cursor into the final page');
+      filter('all').click();search('');q('.concurrency-scope').click();
+      check(filter('give') && filter('take') && !filter('send'),'limit to current object');
+      search('done L3:'+(calls[1].column+1));
+      check(all('.concurrency-match').length===1,'the line and column form an exact location');
+      input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+      check(sent.at(-1).id===calls[1].id,'find one column and open with Enter');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'search at narrow width');
+      const stale=hit(),before=sent.length;
+      input.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(q('.concurrency-results').hidden && card===q('.concurrency-site[aria-pressed=true]'),'closing keeps selection');
+      panel.update({...model,revision:8});stale.click();check(sent.length===before,'old search results cannot navigate');
     }});
 });
 
