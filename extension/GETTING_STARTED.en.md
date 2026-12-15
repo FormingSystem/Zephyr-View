@@ -35,6 +35,8 @@ When space allows, the manual shows results on the left and a preview on the rig
 
 An API preview shows the declaration separately from the parameters and return values in its Doxygen comment. Unsupported or truncated comments appear as plain text. Follow a linked API name in the preview to look it up.
 
+To find APIs tagged for interrupt handlers, search for `k_sem` and choose **ISR tag**. Results include only indexed APIs with an explicit `@isr_ok` or `\isr_ok` tag in their documentation. The preview highlights notes and warnings that mention interrupts. Select the line number beside the tag to open the header and check conditions such as timeout requirements. If no tags match, switch to **API** to read the declarations and comments.
+
 If you encounter `-EBUSY`, select that code under the return values in an API preview, or search for `-EBUSY mutex` and choose **Error codes**. The results list only indexed APIs that explicitly document the code with `@retval`. Read the reason above the declaration, then choose **Open file** to select the code on its comment line in the header. For example, the comment for `k_mutex_lock` distinguishes returning immediately without waiting (`-EBUSY`) from a timeout (`-EAGAIN`). Choose **All** to find mentions in prose or examples.
 
 To find APIs that use `struct k_mutex`, select `k_mutex` under **APIs by type** in an API preview. To find calls that involve waiting, search for `k_mutex wait` and choose **Type uses**. Choose **Open file** to select the type name in the header declaration. The index matches complete names in signatures, including `struct`, `enum` and `union` tags and names ending in `_t`. Searching for `k_mutex` skips `k_mutex_info`. Type aliases are not expanded.
