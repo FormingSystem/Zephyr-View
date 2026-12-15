@@ -27,6 +27,14 @@ Press `F1` in VS Code and run **Zephyr View: Copy Tutorial Examples…**. Choose
 | Add a local library and decide whether its sources compile | Modules → Select directory, then edit Kconfig under Project configuration | When enabled, `greeting.c` appears in the compile commands and the output changes in the emulator. [Local module and build options exercise](guides/cmake-integration.en.md) |
 | Discover your own board and SoC in the target picker | Add the hardware package in Modules, then choose the target on Build | The list contains `view_lab/view_m3`. The generated DTS describes that board. [Board and SoC porting example and animation](guides/hardware-port.en.md) |
 
+## Search the Zephyr manual
+
+Choose **Search Zephyr manual** in the sidebar or search for **Search Zephyr Manual** in the Command Palette. In a C/C++ editor, you can also select `k_mutex_lock`, right-click and choose **Search Zephyr Manual**. Try searching for `mutex`, `互斥锁` or `UML`. Filter by **Zephyr docs**, **API** or **User guide**. Expand a result to read the surrounding text, then choose **Open file** to see the matching line beside the manual. Press `Enter` in the search box to open the first result on this page.
+
+When you open the manual, Zephyr View indexes the selected local Zephyr checkout. It covers `.rst` and `.md` files in `doc/` and selected API declarations with documentation comments in `include/zephyr/`. It skips directories such as `releases`, `images` and `build`. Without a valid local checkout or in an untrusted workspace, search covers only the bundled user guide.
+
+The index updates when you switch checkouts or save a matching document or header in VS Code. Choose **Reindex** after external edits. Closing the manual tab releases the cached index.
+
 ## Build your first image
 
 1. Open **Zephyr View → Workspace setup**. Check the detected Zephyr sources, SDK and Python. You can point to existing local tools or install missing components under **Environment setup**. Check that the tools and build settings belong to your project.
