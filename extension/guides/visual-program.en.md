@@ -36,6 +36,8 @@ To follow a relationship, choose **Focus this type** in the related card’s upp
 
 Choose **Find** in the class diagram toolbar. Browse **Types**, **Members** or **Relationships**, or combine a field, file and line number as in `screen controller.h L13`. Select a result to reveal and highlight the member or link without moving the editor cursor. Click the member or link in the diagram to open the source. Large collapsed types show just the members near the match.
 
+To navigate from code, open **UML class diagram** under **Project source** and click the first line of a member declaration in the editor. The diagram opens the matching page, reveals the member and highlights its link. If several members share a line, choose **Find · 2** (the count varies) and pick the member. Clear the search field to search the whole diagram.
+
 Select the `host_props` relationship on `sd_card` to read the member declaration in `sd.h`. Select its target, `sdhc_host_props`, to see the host controller properties in `sdhc.h`. Use the source pane’s back button to return to `sd.h`. If a header is open with unsaved edits, the diagram reads the editor buffer.
 
 ![Following the SD card member to the host controller type](media/uml-header-navigation.png)
@@ -256,6 +258,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
 
    When both entries use the same handler, **Shared handler** shows each registration separately. Follow **Shared calls** to **Paths diverge** to see where each path goes next. Click a source position to open it and keep both selections. For more than three shared calls, select **… +N** to see the intervening calls, six per page. Press `Esc` in the expanded list to collapse it.
 
+   When paths merge and share more than 6 consecutive call sites, both columns show the first and last calls of that run. Choose **Expand shared calls** on either side to show the intermediate calls in both columns and locate the corresponding segment below. `+7` means 7 hidden calls. Press `Esc` inside the expanded segment or choose **Collapse shared calls** to return to the compact view.
+
    Under **Access origins**, select a resolved thread, interrupt or `main`. If the index contains multiple objects, select **All objects at this entry** to see direct and indirect access sites grouped by object. Filter by keyword and operation. Moving between objects keeps the original registration. Click again to show only the current object. Use a debug trace to check execution order.
 
    With more than six IRQ bindings, combine filters across pages, for example `IRQ 7 timer L42:3`. Select an IRQ to locate it in the diagram, the line and column to see the registration, or a resolved handler to view its definition. Choose **Back to IRQ list** to return. Use **Repeated IRQs only** to find repeated numbers. Check interrupt sharing and conditional compilation before concluding that registrations conflict.
@@ -340,6 +344,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
 
 1. In the native source editor, click the gutter beside an executable line to set a breakpoint. In a trusted workspace, use **Start debugging** in the toolbar. A single project debug configuration starts immediately. If the project has several, select one from **Debug configuration** in the same toolbar first. Without a launch configuration, supported targets use the ELF, GDB and board settings from the current build.
 2. Once stopped at a breakpoint, open **Call stack** in the toolbar. If several sessions are active, pick the **Debug session** first. Use **Stopped thread** to switch between paused threads when more than one is available. Frame `#0` is where the selected thread stopped, followed by its callers. These frames come from the debug adapter for this stop through the Debug Adapter Protocol (DAP).
+
+   Switch back to the previous thread with **Stopped thread** to restore loaded stack pages, the filter and scroll position. This requires all threads to remain paused, at most 256 loaded frames per thread and valid, distinct frame IDs. Resuming execution, writing a variable or invalidating the stack triggers a fresh read. Variable inspection reads values from the current frame.
 3. Filter loaded frames by function, file, depth or line, for example `read_fifo #12 L31`. A `+` beside the count indicates more frames are available. Select a function name for its source or **Inspect** for its variables. Choose **Back to stack** or press `Esc` to restore the filter and position. The studio requests up to 32 frames at a time. Choose **More frames** to inspect a deeper stack. Optimization and debug symbols affect the frames and source locations available. Choose **Step into**, **Step over** or **Step out**, then compare the new stop.
 4. Open **Inspect state**, select a frame under **Inspect frame**, enter an expression and choose **Add watch**. After stepping or changing frames, locals appear first. A watch showing `…` is still being evaluated. Adding a watch evaluates only the new expression. Choosing **Remove** leaves the other watches unchanged.
 
