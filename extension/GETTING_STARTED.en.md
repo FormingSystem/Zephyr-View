@@ -35,6 +35,8 @@ When space allows, the manual shows results on the left and a preview on the rig
 
 An API preview shows the declaration separately from the parameters and return values in its Doxygen comment. Unsupported or truncated comments appear as plain text. Follow a linked API name in the preview to look it up.
 
+If you encounter `-EBUSY`, select that code under the return values in an API preview, or search for `-EBUSY mutex` and choose **Error codes**. The results list only indexed APIs that explicitly document the code with `@retval`. Read the reason above the declaration, then choose **Open file** to select the code on its comment line in the header. For example, the comment for `k_mutex_lock` distinguishes returning immediately without waiting (`-EBUSY`) from a timeout (`-EAGAIN`). Choose **All** to find mentions in prose or examples.
+
 In `prj.conf`, `.config` or `*_defconfig`, right-click a line such as `CONFIG_SERIAL=y` or `# CONFIG_SERIAL is not set` and choose **Search Zephyr Manual**. The lookup uses only the setting name. In Kconfig, right-click a `config` or `menuconfig` declaration, or a symbol such as `SERIAL` in `depends on SERIAL`. The manual adds the `CONFIG_` prefix.
 
 Search for `CONFIG_SERIAL` on its own or select a linked `CONFIG_*` name in a document preview. **Current build** shows the last generated value in the selected target’s matching `zephyr/.config`. Select the line number to open that line. Sysbuild uses the main image. The manual reads only the generated file. It skips draft edits and command-line `-D` flags.
