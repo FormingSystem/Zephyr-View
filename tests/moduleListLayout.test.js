@@ -114,6 +114,12 @@ function exerciseModules() {
     check(window.selectionRequests.at(-1).action==='environment' && window.selectionRequests.at(-1).id==='git','initialization Git remedy');
     mount({folder:'/src',trusted:true,tools:{git:'git',west:'west'}});
     check(!document.querySelector('[data-act="setup:westInit"]').disabled,'west init did not recover after installing tools');
+    let enumerations=0;
+    const variants={*[Symbol.iterator](){enumerations++;yield 'armclang';yield 'host/llvm';}};
+    mount({folder:'/src',trusted:true,variants});
+    check(enumerations===0,'host tools should not enumerate compiler variants');
+    click(document.querySelector('[data-act="setup:group:2"]'));
+    check(enumerations===1 && document.querySelector('#variant-select').options.length===3,'build the variant selector once');
     parent.postMessage({height:innerHeight, result:'passed'}, '*');
   } catch (error) { parent.postMessage({height:innerHeight, result:error.message}, '*'); }
 }
@@ -128,7 +134,7 @@ test('module selection keeps the available list above the selection and preserve
     const template = await fs.readFile(path.join(media, 'design/index.html'), 'utf8');
     const scripts = ['design/fuzzy', 'design/pathDisplay', 'design/appearance', 'design/build-context',
       'design/module-identification', 'design/module-pagination', 'design/module-lists', 'design/module-sources',
-      'discoveryDiagnostics', 'nativeModules','setupViews'];
+      'design/toolchain-controls', 'discoveryDiagnostics', 'nativeModules','setupViews'];
     const host = 'window.selectionRequests=[];window.acquireVsCodeApi=()=>({getState:()=>({}),postMessage:m=>window.selectionRequests.push(m)});';
     const view = template.replace(/href="([^"]+)\.css"/g, (_, name) => 'href="' + asset('design/' + name + '.css') + '"')
       .replace(/<script src=[\s\S]*<\/body>/, '<link rel="stylesheet" href="' + asset('workbench.css') + '"><script>' + host + '</script>' +

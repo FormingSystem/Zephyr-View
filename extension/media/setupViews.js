@@ -20,21 +20,25 @@ const setupViews=(()=>{
     if(data.overrides.includes(name))return environment_value_origin('override');
     return data.tools[name]?tr('本机发现','Discovered'):'';
   }
+  function variantSelect(field, disabled) {
+    const variants = new Set(data.variants);
+    if (field?.value) variants.add(field.value);
+    const options = [...variants].map(v => '<option' + (v === field?.value ? ' selected' : '') + '>' + esc(v) + '</option>');
+    return '<select id="variant-select" aria-label="ZEPHYR_TOOLCHAIN_VARIANT"' + (disabled ? ' disabled' : '') +
+      '><option value="">' + tr('自动选择','Automatic selection') + '</option>' + options.join('') + '</select>';
+  }
   function entry(name){
     const v=value(name),override=data.overrides.includes(name);
     const field=variable(name),cacheOnly=field?.value===undefined&&field?.cached!==undefined;
     const label=name;
     const source=origin(name);
     const variant=name==='ZEPHYR_TOOLCHAIN_VARIANT';
-    const variants = new Set(data.variants);
-    if(field?.value)variants.add(field.value);
-    const pick='<select id="variant-select" aria-label="ZEPHYR_TOOLCHAIN_VARIANT" '+(!data.folder||!data.trusted||data.busy?'disabled':'')+'><option value="">'+tr('自动选择','Automatic selection')+'</option>'+[...variants].map(v=>'<option '+(v===field?.value?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select>';
     const disabled=!data.folder||!data.trusted||data.busy;
     const directory=['ZEPHYR_BASE','ZEPHYR_SDK_INSTALL_DIR'].includes(name);
     const manual=directory?b(tr('输入路径…','Enter path…'),'setup:path:'+name,'plain','',disabled):'';
     const installable=data.hostPrograms.includes(name)||name==='ZEPHYR_SDK_INSTALL_DIR';
     const sourceAction=name==='ZEPHYR_BASE'?b(tr('获取源码…','Get source…'),'setup:acquireSource','plain','',disabled):'';
-    const actions=(variant?pick:b(tr('配置','Configure'),'setup:edit:'+name,'plain','',disabled))+manual+sourceAction+
+    const actions=(variant?variantSelect(field,disabled):b(tr('配置','Configure'),'setup:edit:'+name,'plain','',disabled))+manual+sourceAction+
       (installable?installActions(name,disabled):'')+(override?b(tr('恢复继承','Inherit'),'setup:inherit:'+name,'plain','',disabled):'');
     const status=cacheOnly?tr('构建缓存','Build cache'):v?tr('已识别','Detected'):variant?tr('自动','Automatic'):tr('未指定','Unset');
     const display = data.tools[name] ? ZephyrPathDisplay.path(v) : v;
