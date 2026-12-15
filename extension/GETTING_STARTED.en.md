@@ -75,6 +75,8 @@ Use words from the same source line to filter across all pages. Enter `L98` to r
 
 Choose **Find in results** beside the result count to filter the current category by title and file path. For example, search for `k_` under API, then enter `kernel.h k_mutex`. Enter `#401` to find item 401 in the original results. Select a result to jump across pages without changing the query or category. Press `Esc` to cancel.
 
+For lists of more than 12 results or section matches, drag the slider to preview the range. Release it to jump straight to that page. Choose **↩** to return to the item you are reading. The button disappears if the filter excludes that item. With a row focused, use `Page Up` and `Page Down` to turn pages or `↑` and `↓` to move one row at a time across pages.
+
 To read the matching entries in order, click **Show only 5 results** below the list. The number varies with the filter. Previous, next and paging now stay within this set. Click **×** beside the filter to return to the same entry in the original list.
 
 Use **‹** and **›** below the search field to step through results across pages. Click the count to locate the current item. With focus on these controls, use `←` or `→` to step and `Home` or `End` to jump to either end. Examples keep the same context mode as you browse. **Back** still returns directly to your previous search.
