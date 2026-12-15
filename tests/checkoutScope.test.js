@@ -96,6 +96,26 @@ test('a built standalone application retains its SDK checkout when opening Studi
   assert.equal((await open(app)).environment.ZEPHYR_BASE,a.source);
 });
 
+test('manual queries resolve the local west manifest before opening Build, respecting selection and trust',async t=>{
+  const {root,a,b}=await fixture(t);
+  const {sourceRoot}=require('../extension/manualSearch');
+  const folder={uri:uri(root)};
+  const snapshot={};
+  const target={buildDir:async()=>uri(path.join(root,'build')),targetSnapshot:async()=>snapshot};
+  assert.equal(await sourceRoot(target,folder,true),undefined,'no guessing between sibling checkouts');
+  await write(root,'.west/config','[manifest]\npath = alpha\n');
+  assert.equal(await sourceRoot(target,folder,true),a.source);
+  await write(root,'.west/config','[manifest]\npath = downstream\nfile = manifest.yml\n');
+  await write(root,'downstream/manifest.yml','manifest:\n  projects:\n    - name: zephyr\n      path: beta\n');
+  assert.equal(await sourceRoot(target,folder,true),b.source,'read the declared project path');
+  snapshot.target={zephyrBase:a.source};
+  assert.equal(await sourceRoot(target,folder,true),a.source,'a selected build wins over the manifest');
+  snapshot.target={zephyrBase:path.join(root,'missing')};
+  assert.equal(await sourceRoot(target,folder,true),undefined,'do not switch to an unrelated manifest');
+  assert.equal(await sourceRoot({},folder,false),undefined);
+  assert.equal(await sourceRoot({},{uri:{scheme:'untitled'}},true),undefined);
+});
+
 test('west uses its manifest checkout, while a sibling source keeps its own tools and manifest',async t=>{
   const {root,a,b,open} = await fixture(t);
   await write(root,'.west/config','[manifest]\npath = alpha\n');

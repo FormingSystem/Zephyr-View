@@ -27,6 +27,12 @@ async function sourceRoot(target, folder, trusted) {
     const root = path.resolve(folder.uri.fsPath,base);
     if (await isZephyrSource(root)) return root;
   }
+  // A west topdir can be opened before the Build page has resolved its SDK.
+  // Reuse the on-disk manifest reader without probing tools or guessing among
+  // sibling checkouts. Never silently switch away from a configured SDK.
+  if (sources.some(Boolean)) return;
+  const manifest = snapshot.manifest || await require('./workspace').workspaceManifest(folder);
+  if (!manifest.invalid && manifest.checkout && await isZephyrSource(manifest.checkout)) return manifest.checkout;
 }
 
 function markup(api,media,webview,chinese) {
@@ -145,7 +151,12 @@ function createManual(api,context,target) {
       target.onDidChangeTreeData(update),
       api.workspace.onDidChangeWorkspaceFolders(update),
       api.workspace.onDidSaveTextDocument(document=>{
-        if (!root || !api.workspace.isTrusted || document.uri.scheme !== 'file') return;
+        if (!api.workspace.isTrusted || document.uri.scheme !== 'file') return;
+        if (/(?:^|[\\/])(?:\.west[\\/]config|west\.yml)$/.test(document.uri.fsPath)) {
+          update();
+          return;
+        }
+        if (!root) return;
         const file = path.relative(root,document.uri.fsPath).split(path.sep).join('/');
         if (!/^(doc\/.*\.(rst|md)|include\/zephyr\/.*\.h)$/.test(file) ||
             file.split('/').slice(0,-1).some(dir=>/^[._]|^(build|releases|images)$/.test(dir))) return;
