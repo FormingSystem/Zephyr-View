@@ -70,6 +70,65 @@ test('example search and copying follow Markdown list indentation, not a second 
   assert.deepEqual(index.occurrence(first,1).examples[0].code,sample.code);
 });
 
+test('quoted list examples preserve code prompts and source positions without matching quote markers',()=>{
+  const index=new ManualIndex();
+  const lines=['# Intro','','## Try','','> > - ~~~sh','> >   > west build','>>     x > out',
+    '> >','> >   >> prompt','> >   ~~~~','','1. > ```c','   >     lock();','   >','   >     lock();',
+    '   > ```','','## End'];
+  index.add('doc','nested.md',lines.join('\r\n'));
+  const hits=index.search({kind:'example',query:'>'});
+  assert.equal(hits.counts.example,1);
+  assert.equal(index.search({kind:'example',query:'> lock'}).counts.example,0);
+  const first=hits.items[0],code='> west build\n  x > out\n\n>> prompt';
+  assert.equal(first.examples[0].code,code);
+  assert.equal(first.examples[0].active,0);
+  assert.equal(first.point.total,4);
+  const points=index.matchPage(first,0).rows;
+  assert.deepEqual(points.map(p=>[p.line,p.column]),[[6,6],[7,9],[9,6],[9,7]]);
+  assert.equal(index.matchPage(first,0,'prompt').total,2);
+  const chapter=index.search({kind:'doc',query:'>'}).items[0];
+  assert.equal(chapter.point.total,4);
+  assert.equal(chapter.preview,lines.slice(2,16).join('\n')+'\n');
+  assert.equal(chapter.markdown.tokens.filter(t=>t.tag==='blockquote' && t.nesting===1).length,3);
+  assert.deepEqual(chapter.markdown.tokens.filter(t=>t.tag==='pre').map(t=>t.start),
+    chapter.examples.map(example=>example.start));
+  for (const {at,line,column} of points) {
+    const sample=index.occurrence(first,at);
+    const context=index.occurrence(first,at,true);
+    const hit=index.occurrence(chapter,at);
+    for (const item of [sample,context,hit]) {
+      assert.equal(item.line,line);
+      assert.equal(item.point.column,column);
+      assert.equal(item.preview[item.point.offset],'>');
+      assert.equal(item.examples[0].code,code);
+      assert.equal(item.examples[0].active,[...code.matchAll(/>/g)][at].index);
+    }
+  }
+  const lock=index.search({kind:'example',query:'lock'}).items[0];
+  const context=index.occurrence(lock,1,true);
+  assert.equal(context.currentExample,1);
+  assert.equal(context.examples[1].code,'    lock();\n\n    lock();');
+  assert.equal(context.line,15);
+  assert.equal(context.point.column,9);
+});
+
+test('a quoted fence keeps its source in plain excerpts and needs a verified end and prefix',()=>{
+  const index=new ManualIndex();
+  const long='> context\n'.repeat(450);
+  index.add('guide','long.md',long+'> ~~~c\n> run();\n> run();\n> ~~~\n'+long);
+  const example=index.search({kind:'example',query:'run'}).items[0];
+  const context=index.occurrence(example,1,true);
+  assert.equal(context.markdown,undefined);
+  assert.ok(context.preview.includes('> ~~~c\n> run();\n> run();\n> ~~~'));
+  assert.equal(context.point.column,2);
+  assert.equal(context.line,453);
+  assert.equal(context.examples[context.currentExample].active,7);
+  index.add('doc','incomplete.md','> ~~~c\n> no_end();\n>');
+  index.add('doc','short.md','> ~~~~c\n> short();\n> ~~~');
+  index.add('doc','expanded.md','   >  ~~~c\n   >\texpanded();\n   >  ~~~');
+  assert.equal(index.search({kind:'example'}).counts.example,1);
+});
+
 test('search ignores apparent fences inside indented literals, missing closes and unsupported metadata',()=>{
   const index=new ManualIndex();
   index.add('doc','steps.md',['# Cases','','    ~~~c','    quoted();','    ~~~','',

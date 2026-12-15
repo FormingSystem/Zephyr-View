@@ -42,7 +42,7 @@ function tableSlices(tokens,index,starts,base,end) {
 
 // Reuse the parser's list and fence boundaries. Only offer copying if the
 // logical code maps back to complete source lines without tab expansion.
-function fencedExample(token,source,starts,line,limit) {
+function fencedExample(token,source,starts,line,limit,quotes,markers) {
   const [opening,last]=token.map;
   const first=opening+1, closing=last-1, base=starts[line];
   if (closing<=first || starts[closing]-starts[first]-1>limit) return;
@@ -53,15 +53,37 @@ function fencedExample(token,source,starts,line,limit) {
   // An unclosed fence consumes its last source line as content.
   const lines=token.content.replace(/\n$/,'').split('\n');
   if (lines.length!==closing-first) return;
+  // Accept exactly the enclosing blockquotes, including when a list item
+  // starts before a quote. Never infer quote depth from the code itself.
+  const marked=[];
+  function prefix(at,text) {
+    let count=0;
+    for (let i=text.indexOf('>');i>=0;i=text.indexOf('>',i+1)) {
+      marked.push(at-base+i);
+      count++;
+    }
+    return count===quotes;
+  }
+  if (quotes) {
+    const header=source.slice(starts[opening],starts[first]-1);
+    const at=header.indexOf(token.markup);
+    if (at<0 || !prefix(starts[opening],header.slice(0,at))) return;
+  }
   const prefixes=[];
   for (const [i,text] of lines.entries()) {
-    const raw=source.slice(starts[first+i],starts[first+i+1]-1);
+    const at=starts[first+i],raw=source.slice(at,starts[first+i+1]-1);
     const n=raw.length-text.length;
-    if (!raw.endsWith(text) || !/^\s*$/.test(raw.slice(0,n))) return;
+    const leading=raw.slice(0,n);
+    if (!raw.endsWith(text) || !/^[ \t>]*$/.test(leading) || !prefix(at,leading)) return;
     prefixes.push(n);
   }
+  // A trailing empty quoted line can make an unclosed token look complete.
+  const tail=source.slice(starts[closing],starts[last]===undefined ? source.length : starts[last]-1);
+  const close=/^([ \t>]*)(`+|~+)[ \t]*$/.exec(tail);
+  if (!close || !close[2].startsWith(token.markup) || !prefix(starts[closing],close[1])) return;
   while (lines.length && !lines.at(-1).trim()) lines.pop();
   if (!lines.length) return;
+  markers.push(...marked);
   const indent=prefixes[0];
   return {start:starts[opening]-base,end:(starts[last] ?? source.length)-base,
     from:starts[first]-base,to:starts[first+lines.length]-1-base,first:first-line,language,indent,
@@ -75,15 +97,31 @@ function indexMarkdown(text, fallback, emit, exampleLimit) {
   const starts = lineOffsets(source);
   const tokens = [], env = {};
   md.block.parse(source,md,env,tokens);
-  let title=fallback, depth=0, line=0, ranges=[], examples=[];
+  let title=fallback, depth=0, line=0, ranges=[], examples=[], quotes=0;
+  const markers=[];
 
   function flush(end) {
-    const body=source.slice(starts[line],end).replace(/\n$/,'');
+    const original=source.slice(starts[line],end).replace(/\n$/,'');
+    // Search the chapter and its examples on the same column grid. Only
+    // quoted fences need a separate copy of the original for rendering.
+    let body=original;
+    if (markers.length) {
+      const parts=[];
+      let from=0;
+      for (const i of markers) {
+        parts.push(original.slice(from,i),' ');
+        from=i+1;
+      }
+      parts.push(original.slice(from));
+      body=parts.join('');
+    }
     if (examples.length) examples.at(-1).end=Math.min(examples.at(-1).end,body.length);
     const oversized=ranges.some(range=>range.table?.oversized);
-    if (body.trim()) emit({title,depth,line:line+1,body,markdown:{ranges,references:env.references,oversized,examples}});
+    if (body.trim()) emit({title,depth,line:line+1,body,markdown:{ranges,references:env.references,oversized,examples,
+      ...(markers.length && {original})}});
     ranges=[];
     examples=[];
+    markers.length=0;
   }
 
   let longList;
@@ -97,8 +135,9 @@ function indexMarkdown(text, fallback, emit, exampleLimit) {
         grouped:true,number});
     }
     if (!token.level) longList=undefined;
+    if (token.tag==='blockquote') quotes+=token.nesting;
     if (token.type==='fence') {
-      const block=fencedExample(token,source,starts,line,exampleLimit);
+      const block=fencedExample(token,source,starts,line,exampleLimit,quotes,markers);
       if (block) examples.push(block);
     }
     if (token.level || !token.map) continue;
@@ -243,7 +282,7 @@ function markdownWindow(row,found,limit) {
   const {begin,end,number,header='',tableRows,key=row}=bounds;
   const cached=recent.get(key);
   if (cached?.begin===begin && cached.preview.length===end-begin) return cached;
-  const preview=row.body.slice(begin,end);
+  const preview=(row.markdown.original ?? row.body).slice(begin,end);
   const markdown=renderTokens(header+preview,row.markdown.references);
   if (!markdown?.tokens.length) return;
   // The repeated header is for display only. The raw preview, jump offsets

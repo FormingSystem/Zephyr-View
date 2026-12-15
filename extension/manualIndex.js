@@ -1050,7 +1050,10 @@ class ManualIndex {
     const formatted = !block && row.markdown && require('./manualMarkdown').markdownWindow(row,found,limit);
     const anchor=focus ? focus.start : found;
     const begin=formatted?.begin ?? (block || expanded || (focus && body.length<=limit) ? 0 : Math.max(0,anchor-600));
-    const preview=formatted?.preview ?? body.slice(begin,begin+limit);
+    // Even an unformatted Markdown excerpt needs its original quote
+    // markers. A standalone example already has section-relative offsets.
+    const sourceBody=block ? body : row.markdown?.original ?? body;
+    const preview=formatted?.preview ?? sourceBody.slice(begin,begin+limit);
     const references = new Set(), settings = new Set();
     for (const token of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
       const name=token[0], at=begin+token.index;
