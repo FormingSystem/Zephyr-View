@@ -51,15 +51,16 @@ small,.context,.empty {font-size:.95em;color:var(--vscode-descriptionForeground,
   .setting-entry {grid-template-columns:minmax(0,1fr) auto;}
   .setting-entry > :first-child {grid-column:1/-1;}
 }
-.examples button,.browse-file,.outline button {border-color:var(--rule);padding:.16em .48em;}
+.examples button,.browse-file,.find-examples,.outline button {border-color:var(--rule);padding:.16em .48em;}
 .outline,.source {display:flex;align-items:center;gap:.35em .7em;}
 .outline {margin-bottom:.35em;}
 .outline strong {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .outline span {color:var(--vscode-descriptionForeground,GrayText);font-variant-numeric:tabular-nums;}
-.outline button,.browse-file {flex-shrink:0;}
+.outline button,.browse-file,.find-examples {flex-shrink:0;}
 .source {flex-wrap:wrap;margin:0 .45em .85em;}
 .source .address {flex:1 1 16em;min-width:0;}
-.browse-file {margin-left:auto;}
+.browse-file,.find-examples {margin-left:auto;}
+.browse-file + .find-examples {margin-left:0;}
 .file-list .hit summary {padding:.5em .45em;}
 .file-list summary[data-level="1"] {padding-inline-start:1.5em;}
 .file-list summary[data-level="2"] {padding-inline-start:2.55em;}

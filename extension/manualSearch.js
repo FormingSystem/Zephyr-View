@@ -253,9 +253,9 @@ function createManual(api,context,target) {
     if (!ready || !message) return;
     if (message.type === 'reload') return refresh(true);
     if (message.type === 'search' && typeof message.query === 'string' &&
-        ['all','api','doc','guide'].includes(message.kind)) {
+        ['all','api','doc','guide','example'].includes(message.kind)) {
       request = {query:message.query.slice(0,120), kind:message.kind, page:Number.isSafeInteger(message.page) ? message.page : 0,
-        within:typeof message.within==='string' ? message.within : undefined,
+        within:message.kind!=='example' && typeof message.within==='string' ? message.within : undefined,
         sequence:request.sequence+1};
       section=undefined;
       items.clear();

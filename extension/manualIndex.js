@@ -78,15 +78,16 @@ function settingPattern(term) {
 }
 
 function matchPattern(term,exact) {
-  const pattern=exact ? settingPattern(term).source : term.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&');
+  const pattern=exact ? '\\b'+term+'\\b' : term.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&');
   return new RegExp(pattern,'gi');
 }
 
 // Promote only complete top-level examples. Options, incomplete fences and
 // fragments clipped mid-block stay visible as literal documentation.
-function codeExamples(text,rst,begin,atEnd,offset) {
+const previewLimit=3400;
+function exampleRanges(text,rst,begin=0,atEnd=true) {
   const examples=[];
-  if (rst ? !text.includes('.. code-block::') : begin || !/^(?:\x60{3}|~{3})/m.test(text)) return examples;
+  if (rst ? !text.includes('.. code-block::') : begin || !/^ {0,3}(?:\x60{3}|~{3})/m.test(text)) return examples;
   const lines=[...text.matchAll(/^.*$/gm)];
   for (let i=0;i<lines.length;i++) {
     const heading=lines[i][0];
@@ -115,15 +116,42 @@ function codeExamples(text,rst,begin,atEnd,offset) {
     const end=lines[i+1]?.index ?? text.length;
     while (last>first && !lines[last-1][0].trim()) last--;
     if (last===first) continue;
-    const parts=lines.slice(first,last).map(m=>m[0].slice(indent));
-    const code=parts.join('\n');
-    let active;
-    if (offset>=start && offset<end) {
-      const line=lines.slice(first,last).findIndex(m=>offset>=m.index+indent && offset<m.index+m[0].length);
-      if (line<0) continue; // The match is on the directive itself.
-      active=parts.slice(0,line).reduce((n,s)=>n+s.length+1,0)+offset-lines[first+line].index-indent;
+    const from=lines[first].index, to=lines[last-1].index+lines[last-1][0].length;
+    if (to-from<=previewLimit) examples.push({start,end,from,to,first,indent,language:directive.at(-1)});
+  }
+  return examples;
+}
+
+function containsWords(text,words) {
+  const lower=text.toLowerCase();
+  return words.every(word=>lower.includes(word));
+}
+
+// The source selection includes RST indentation. The copy and highlight
+// inside the code card use columns after the directive's indent is removed.
+function blockPreview(body,{language,indent},offset) {
+  const lines=body.split('\n');
+  let active=offset;
+  if (offset!==undefined) {
+    let start=0;
+    for (const line of lines) {
+      active-=Math.min(indent,line.length);
+      start+=line.length+1;
+      if (offset<start) break;
     }
-    examples.push({start,end,language:directive.at(-1),code,active});
+  }
+  return {start:0,end:body.length,language,active,code:lines.map(text=>text.slice(indent)).join('\n')};
+}
+
+function codeExamples(text,rst,begin,atEnd,offset) {
+  const examples=[];
+  for (const block of exampleRanges(text,rst,begin,atEnd)) {
+    const {start,end,from,to}=block;
+    const inside=offset>=start && offset<end;
+    // Preserve a match on the directive or the closing fence itself.
+    if (inside && (offset<from || offset>=to)) continue;
+    const example=blockPreview(text.slice(from,to),block,inside ? offset-from : undefined);
+    examples.push({...example,start,end});
   }
   return examples;
 }
@@ -219,6 +247,7 @@ class ManualIndex {
     this.rows = [];
     this.cache = new Map();
     this.pages = new Map();
+    this.blocks = new WeakMap();
     this.contents = {all:[], api:[], doc:[], guide:[]};
     this.sources = new Map();
     this.symbols = new Set();
@@ -271,7 +300,7 @@ class ManualIndex {
     this.bytes += bytes;
     this.cache.clear();
     this.pages.clear();
-    this.active=undefined;
+    this.lastExamples=this.active=undefined;
     const emit = ({title, line, body, depth}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
       if (kind === 'api') this.addSymbol(title);
@@ -302,7 +331,7 @@ class ManualIndex {
     if (update.partial || this.rows.length-source.count+update.rows.length > rowLimit) return false;
     this.cache.clear();
     this.pages.clear();
-    this.active=undefined;
+    this.lastExamples=this.active=undefined;
     this.preparing=undefined;
     if (source.kind === 'api') {
       for (let i=0;i<source.count;i++) this.removeSymbol(this.rows[source.start+i].title);
@@ -404,11 +433,46 @@ class ManualIndex {
     return hits;
   }
 
+  // Keep only block boundaries per immutable section. Resolve them against
+  // the current row ID so edits above a chapter cannot shift a code jump.
+  exampleHits(hits,terms,translated,exact) {
+    if (this.lastExamples?.hits===hits) return this.lastExamples.ids;
+    const ids=[];
+    const pattern=exact && matchPattern(terms[0],true);
+    for (const id of hits.all) {
+      const row=this.rows[id];
+      if (row.kind==='api') continue;
+      let blocks=this.blocks.get(row);
+      if (!blocks) {
+        blocks=exampleRanges(row.body,row.file.endsWith('.rst'));
+        this.blocks.set(row,blocks);
+      }
+      const words=row.kind==='guide' ? terms : translated;
+      for (let i=0;i<blocks.length;i++) {
+        const {from,to}=blocks[i];
+        const code=row.body.slice(from,to);
+        if (pattern ? code.search(pattern)<0 : words.length && !containsWords(code,words)) continue;
+        ids.push(id+':'+i);
+      }
+    }
+    this.lastExamples={hits,ids};
+    return ids;
+  }
+
+  rowFor(id) {
+    if (typeof id!=='string') return this.rows[id];
+    const [section,index]=id.split(':').map(Number);
+    const row=this.rows[section], block=this.blocks.get(row)?.[index];
+    if (!block) return;
+    return {...row,section,block,line:row.line+block.first,body:row.body.slice(block.from,block.to)};
+  }
+
   search({query = '', kind = 'all', page = 0, within} = {}) {
     const term = normalize(query.slice(0, 120));
     const terms = term.split(' ').filter(Boolean).slice(0,12);
     const translated = terms.map(word => aliases.get(word) || word);
-    const scope = Object.hasOwn(this.contents,kind) ? kind : 'all';
+    const examples=kind==='example' && within===undefined;
+    const scope = (examples || Object.hasOwn(this.contents,kind)) ? kind : 'all';
     const pageNumber = Math.max(0,Math.trunc(page) || 0);
     // A cached page can outlive its ranking. Check before computing either
     // the file subset or a fresh global ranking.
@@ -421,17 +485,19 @@ class ManualIndex {
     }
     const hits = within === undefined ? this.rank(term)
       : this.inFile(within,this.sources.get(within)?.kind==='guide' ? terms : translated);
-    const ids = hits[scope];
+    const setting=settingPattern(term);
+    const exactExample=examples && /^\w+$/.test(term) && (!!setting || hits.api.some(id=>this.rows[id].name===term));
+    const ids = examples ? this.exampleHits(hits,terms,translated,exactExample) : hits[scope];
     const start = Math.max(0, Math.min(Math.ceil(ids.length / 20) - 1, pageNumber)) * 20;
     const counts = Object.fromEntries(Object.entries(hits).map(([key,list]) => [key,list.length]));
-    const setting=settingPattern(term);
+    if (examples) counts.example=ids.length;
     const items = ids.slice(start, start+20).map(id => {
-      const {kind,body} = this.rows[id];
+      const {kind,body} = this.rowFor(id);
       const words = kind === 'guide' ? terms : translated;
       const lower = body.toLowerCase();
       let match = words.join(' ');
       let found = setting ? lower.search(setting) : lower.indexOf(match);
-      const exact = !!setting && found>=0;
+      const exact = exactExample || (!!setting && found>=0);
       if (found < 0) {
         match = words.find(word=>lower.includes(word)) || '';
         found = match ? lower.indexOf(match) : -1;
@@ -456,7 +522,7 @@ class ManualIndex {
   // chapter to the host or reranking the page on each click is unnecessary.
   occurrence(item,at) {
     if (!item?.point || !Number.isInteger(at) || at<0 || at>=item.point.total) return;
-    const row=this.rows[item.id];
+    const row=this.rowFor(item.id);
     if (!row) return;
     if (this.active?.item!==item) {
       const offsets=new Uint32Array(item.point.total);
@@ -471,15 +537,15 @@ class ManualIndex {
   }
 
   preview(id,match,found,point,position) {
-    const {kind,file,title,line,body,depth}=this.rows[id];
+    const {kind,file,title,line,body,depth,block,section}=this.rowFor(id);
     let location=line;
     if (position) location+=position.line;
     else if (kind!=='api' && found>0) {
       for (let pos=body.indexOf('\n');pos>=0 && pos<found;pos=body.indexOf('\n',pos+1)) location++;
     }
     if (point) point.column=position?.column ?? found-body.lastIndexOf('\n',found-1)-1;
-    const begin = Math.max(0,found-600);
-    const preview = body.slice(begin,begin+3400);
+    const begin = block ? 0 : Math.max(0,found-600);
+    const preview = body.slice(begin,begin+previewLimit);
     const references = new Set(), settings = new Set();
     for (const token of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
       const name=token[0], at=begin+token.index;
@@ -490,7 +556,8 @@ class ManualIndex {
       if (references.size<16 && name!==title && (config || this.symbols.has(name))) references.add(name);
     }
     const complete = !begin && body.length === preview.length;
-    const examples=kind==='api' ? [] : codeExamples(preview,file.endsWith('.rst'),begin,
+    const examples=kind==='api' ? [] : block ? [blockPreview(body,block,point ? found : undefined)]
+      : codeExamples(preview,file.endsWith('.rst'),begin,
       begin+preview.length===body.length,found-begin);
     const declaration = kind === 'api' && complete ? preview.indexOf('\n\n') : -1;
     // A cut-off parameter or return-code list must not look authoritative.
@@ -498,7 +565,7 @@ class ManualIndex {
       ? excerpt(body.slice(declaration+2),0).replace(/@(a|p|c)\s+(?=\w)/g,'') : '';
     const source=this.sources.get(file);
     return {id, kind, file, title:title.slice(0,180), line:location, match,
-      ...(source.count>1 && {outline:{index:id-source.start,total:source.count,depth}}),
+      ...(source.count>1 && {outline:{index:(section ?? id)-source.start,total:source.count,depth}}),
       ...(point && {point:{firstLine:location,...point,offset:found-begin}}),
       snippet:summary || excerpt(body,found),preview,references:[...references],
       ...(settings.size && {settings:[...settings]}),

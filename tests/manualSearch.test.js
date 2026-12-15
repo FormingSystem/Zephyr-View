@@ -123,6 +123,60 @@ test('only complete manual examples offer copying and preserve code indentation 
   assert.equal(index.search({query:'testing'}).items[0].examples,undefined,'clipped code is not a complete example');
 });
 
+test('example searches return complete blocks with original line and column, not prose or longer API names',()=>{
+  const index=new ManualIndex();
+  index.add('api','kernel.h','/** Lock */\nint k_mutex_lock(void);');
+  index.add('doc','doc/locks.rst',[
+    'Locks','=====','k_mutex_lock in prose.', '','.. code-block:: c','','    k_mutex_lock_ext(a);',
+    '', 'More text.','','.. code-block:: c','','    if (a) {','        k_mutex_lock(a);','','        k_mutex_lock(b);','    }',
+    '', 'Another call.', '', '.. code-block:: c', '', '    k_mutex_lock(c);', '', 'Next', '====', 'k_mutex_lock().'
+  ].join('\r\n'));
+  index.add('guide','guide.md','# Usage\n   ~~~c++\ntry_k_mutex_lock(); k_mutex_lock();\n   ~~~\n~~~c\nk_mutex_lock();');
+  index.add('doc','doc/large.rst','.. code-block:: c\n\n    k_mutex_lock();'+'x'.repeat(4000));
+  const query={kind:'example',query:'k_mutex_lock()'};
+  const result=index.search(query);
+  assert.equal(result.counts.example,3);
+  assert.equal(new Set(result.items.map(row=>row.id)).size,3);
+  const [first,second,guide]=result.items;
+  assert.deepEqual(result.items.map(item=>[item.line,item.point.column]),[[14,8],[23,4],[3,20]]);
+  assert.equal(first.point.total,2);
+  assert.equal(first.outline.index,0);
+  const moved=index.occurrence(first,1);
+  assert.equal(moved.line,16);
+  assert.equal(moved.point.column,8);
+  assert.equal(moved.point.firstLine,14);
+  const block=moved.examples[0];
+  assert.equal(block.code,'if (a) {\n    k_mutex_lock(a);\n\n    k_mutex_lock(b);\n}');
+  assert.equal(block.active,block.code.lastIndexOf('k_mutex_lock'));
+  assert.equal(second.examples[0].code,'k_mutex_lock(c);');
+  assert.equal(guide.examples[0].language,'c++');
+  assert.equal(index.search({kind:'example',query:'lock(b) if'}).counts.example,1);
+  assert.equal(index.search({kind:'example',query:'if lock(c)'}).counts.example,0,'terms must share a block');
+  assert.equal(index.search(query),result);
+});
+
+test('example pages reuse unchanged chapter ranges after row shifts and replace edited code',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'zv-block-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const index=new ManualIndex();
+  index.add('doc','first.md','# Intro');
+  index.add('doc','sample.md','# Title\n'+Array.from({length:22},(_,n)=>'~~~c\nfoo('+n+');\n~~~\n').join(''));
+  const query={kind:'example',query:'foo',page:1};
+  const before=index.search(query);
+  assert.deepEqual(before.items.map(item=>item.examples[0].code),['foo(20);','foo(21);']);
+  const ranges=index.blocks.get(index.rows[1]);
+  await fs.writeFile(path.join(root,'first.md'),'# New\n# Intro');
+  assert.ok(await index.updateFile(root,'first.md'));
+  const moved=index.search(query);
+  assert.notEqual(moved.items[0].id,before.items[0].id);
+  assert.equal(index.blocks.get(index.rows[2]),ranges);
+  assert.equal(moved.items[0].examples[0].code,'foo(20);');
+  await fs.writeFile(path.join(root,'sample.md'),'# Title\n~~~c\nbar();\n~~~');
+  assert.ok(await index.updateFile(root,'sample.md'));
+  assert.equal(index.search(query).counts.example,0);
+  assert.equal(index.search({kind:'example'}).items[0].examples[0].code,'bar();');
+});
+
 test('API previews use the complete signature and flag excerpts cut inside a description',()=>{
   const index=new ManualIndex();
   index.add('api','include/zephyr/locks.h',[
@@ -644,6 +698,15 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(switchedApp.session,updated.session);
   assert.equal((await compare(switchedApp)).rows[0].value,'y');
   assert.equal(await compare(updated),undefined);
+  await listeners.receive({type:'search',query:'lock(a)',kind:'example',page:0});
+  const sample=await results();
+  assert.equal(sample.items.length,1);
+  const code={session:sample.session,sequence:sample.sequence,id:sample.items[0].id,at:0};
+  await listeners.receive({...code,type:'copyExample',index:0,text:'arbitrary'});
+  assert.equal(copied.at(-1),'lock(a);');
+  await listeners.receive({...code,type:'open',file:'other.md'});
+  assert.ok(opened.at(-1).file.endsWith('locks.rst'));
+  assert.equal(opened.at(-1).options.selection.start.character,4);
   api.workspace.isTrusted=false;
   await listeners.change();
   const local=await results();
@@ -940,6 +1003,21 @@ function exercise() {
     check(!outline.hidden && current()==='Last section','restore file on forward');
     key(input,'Escape');
     check(outline.hidden && input.value==='mutex','Escape leaves the outline');
+    showApi(formatted,33);
+    document.querySelector('.find-examples').click();
+    check(messages.at(-1).kind==='example' && !messages.at(-1).within,'example lookup by symbol');
+    const examplePage={...chapter,kind:'example',sequence:34,counts:{...chapter.counts,example:1},
+      items:[{...doc,id:'8:0',match:'k_mutex_lock',preview:'k_mutex_lock(a);',
+        examples:[{start:0,end:16,active:0,language:'c',code:'k_mutex_lock(a);'}]}]};
+    send(examplePage);
+    check(document.querySelector('.manual-example .current-hit')?.textContent==='k_mutex_lock','automatically show first complete example');
+    check(document.querySelector('nav button[aria-pressed=true]').textContent==='代码示例 1','block count');
+    check(document.documentElement.scrollWidth<=innerWidth,'example tab fits');
+    document.querySelector('.example-tools button').click();
+    check(messages.at(-1).id==='8:0','copy selected example by key');
+    back.click();
+    send({...data,items:[formatted],sequence:35});
+    check(document.querySelector('.declaration')?.textContent===signature,'back to original API');
     send({type:'index',session:5,root:'/other'});
     check(!document.querySelector('.preview') && document.querySelector('.bar button').hidden,'switch clears stale preview');
     document.documentElement.dataset.result='pass';

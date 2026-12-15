@@ -42,7 +42,7 @@
   setting.hidden=true;
   setting.setAttribute('role','status');
   const examples = el('div','examples');
-  const kinds = {all:t('全部','All'),doc:t('Zephyr 文档','Zephyr docs'),api:'API',guide:t('插件手册','User guide')};
+  const kinds = {all:t('全部','All'),doc:t('Zephyr 文档','Zephyr docs'),api:'API',guide:t('插件手册','User guide'),example:t('代码示例','Examples')};
   let kind = 'all', page = 0, timer, current, session, openFirst = false;
   const filters = new Map();
   for (const [key,label] of Object.entries(kinds)) {
@@ -52,6 +52,7 @@
       kind=key;
       search();
     });
+    if (key==='example') tab.title=t('只查文档和手册中的完整代码块','Search complete code blocks in docs and guides');
     filters.set(key,tab);
     tabs.append(tab);
   }
@@ -123,7 +124,8 @@
     fileName.textContent=within?.split('/').at(-1) || '';
     fileName.title=within || '';
     if (!current) fileCount.textContent='';
-    input.placeholder=within ? t('在此文件中查找','Find in this file') : globalPrompt;
+    input.placeholder=within ? t('在此文件中查找','Find in this file')
+      : kind==='example' ? t('在示例中查找','Find in examples') : globalPrompt;
     input.setAttribute('aria-label',input.placeholder);
   }
   function search(next=0) {
@@ -244,6 +246,15 @@
     kind=item.kind;
     input.value='';
     showIndex(item.outline.index);
+    input.focus({preventScroll:true});
+  }
+  function findExamples(item) {
+    if (current?.loading || !current?.items.includes(item)) return;
+    remember();
+    within=undefined;
+    input.value=item.title;
+    kind='example';
+    showIndex(0);
     input.focus({preventScroll:true});
   }
   function follow(term) {
@@ -595,7 +606,7 @@
     const refs=new Set(item.references);
     let start=0;
     // The result heading is already visible above the excerpt.
-    if (item.examples && item.file.endsWith('.rst') && item.preview.startsWith(item.title+'\n')) {
+    if (kind!=='example' && item.examples && item.file.endsWith('.rst') && item.preview.startsWith(item.title+'\n')) {
       const heading=item.preview.match(/^[^\n]+\n([=~^*#"+_-])\1{2,}[ \t]*\n\s*/);
       if (heading && !(item.point?.offset<heading[0].length)) start=heading[0].length;
     }
@@ -654,6 +665,12 @@
       browseFile.className='browse-file';
       browseFile.title=t('按源码顺序浏览和搜索','Browse and search in source order')+' · '+item.file;
       source.append(browseFile);
+    }
+    if (item.kind==='api' && !current.loading && item.title.length<=input.maxLength) {
+      const find=button(t('查示例','Find examples'),()=>findExamples(item));
+      find.className='find-examples';
+      find.title=t('查看完整代码示例','Browse complete examples')+' · '+item.title;
+      source.append(find);
     }
     box.append(tools,source);
     if (item.clipped) box.append(el('small','address',t('仅显示匹配片段，打开原文查看完整内容。','Excerpt only. Open the file for the full text.')));
@@ -777,12 +794,16 @@
     progress.hidden = !data.loading;
     const total = data.counts[kind];
     if (within) fileCount.textContent=input.value ? t(total+' 项匹配',total+' matches') : t(total+' 项',total+' entries');
-    for (const [key,tab] of filters) tab.textContent = kinds[key]+' '+data.counts[key];
+    for (const [key,tab] of filters) {
+      tab.textContent=kinds[key]+(data.counts[key]===undefined ? '' : ' '+data.counts[key]);
+    }
     status.textContent = (data.loading?t('建立索引中','Indexing'):t('已索引','Indexed'))+' · '+
       t(data.files+' 个文件',data.files+' files')+(data.partial?t(' · 部分文件未收录',' · Some files omitted'):'');
     showPage(data);
     if (!total && !data.loading) results.append(el('p','empty',within
       ? t('本文件内没有匹配项。清空搜索框查看目录，或返回原来的结果。','No matches in this file. Clear the search to browse it, or go back to the results.')
+      : kind==='example'
+      ? t('没有匹配的完整示例。可切换到「全部」查找说明和原文。','No complete examples match. Choose All to include descriptions and source text.')
       : data.setting
       ? t('该分类没有匹配的手册条目。','No manual entries in this category.')
       : t('未找到结果，试试更短的词或切换分类。','No matches. Try a shorter term or another category.')));
