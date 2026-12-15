@@ -65,6 +65,8 @@ In **Examples**, open the second `k_mutex_lock` sample and choose **Show context
 
 If a Markdown preview shows an excerpt, choose **Expand section** to read the surrounding steps. **Collapse section** returns to the same match. For sections longer than 65,536 characters, choose **Open file**.
 
+When a section has multiple matches, click the list icon beside the match arrows to open **Matches in this section**. Each page shows up to 12 excerpts. Line and column numbers distinguish matches on the same line. Click an excerpt to jump there. An expanded section stays open. Use `↑` and `↓` to select a row, `Enter` to jump or `Esc` to close.
+
 Use **‹** and **›** below the search field to step through results across pages. Click the count to locate the current item. With focus on these controls, use `←` or `→` to step and `Home` or `End` to jump to either end. Examples keep the same context mode as you browse. **Back** still returns directly to your previous search.
 
 You can also select **Examples** directly. Each result is one complete code block from the documentation or user guide. All search terms must occur in that block. A full indexed API name or `CONFIG_*` name matches whole identifiers only. Text matches can include comments. Use **All** to find blocks that exceed the preview limit, have no closing fence or use unsupported options.
