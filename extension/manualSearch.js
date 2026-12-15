@@ -7,17 +7,22 @@ const {randomBytes} = require('node:crypto');
 const {isZephyrSource} = require('./checkout');
 const {ManualConfiguration,configurationSource,settingName} = require('./manualConfiguration');
 
-function configurationTerm(document,selection) {
-  const file=path.basename(document.fileName || '');
-  const definition=/^Kconfig(\..*)?$/i.test(file);
-  if (!definition && document.languageId!=='kconfig' && !/(\.conf|^\.config|_defconfig)$/i.test(file)) return '';
+// File associations can make generated .config files open in C/C++ mode.
+// A configuration selection must never pass its value to the C text search.
+function configurationKind(document) {
+  const file=path.win32.basename(document.fileName || '');
+  if (/(?:\.conf|^\.config|_defconfig)$/i.test(file)) return 'assignment';
+  if (/^Kconfig(\..*)?$/i.test(file) || document.languageId==='kconfig') return 'kconfig';
+}
+
+function configurationTerm(document,selection,kind) {
   const {line,character}=selection.active;
   const text=document.lineAt(line).text;
   // Values may include credentials. Only use the key, even if the click
   // or the editor selection covers the right hand side of the assignment.
   const assignment=text.match(/^\s*(?:#\s*(CONFIG_\w+)\s+is not set\b|(CONFIG_\w+)\s*=)/);
   if (assignment) return assignment[1] || assignment[2];
-  if (!definition && document.languageId!=='kconfig') return '';
+  if (kind!=='kconfig') return '';
   const declaration=text.match(/^\s*(?:menu)?config\s+([A-Za-z_]\w*)\b/);
   if (declaration) return 'CONFIG_'+declaration[1];
   // Recognize identifiers in Kconfig expressions, excluding prompts and comments.
@@ -34,11 +39,13 @@ function selectedTerm(editor, resource) {
   if (!editor) return '';
   const {document,selection} = editor;
   if (resource && resource.toString() !== document.uri.toString()) return '';
-  if (!['c','cpp'].includes(document.languageId)) {
+  const kind=configurationKind(document);
+  if (kind) {
     if ((!resource && selection.isEmpty) || (!selection.isEmpty && !selection.isSingleLine)) return '';
-    const symbol=configurationTerm(document,selection);
+    const symbol=configurationTerm(document,selection,kind);
     return symbol.length<=120 ? symbol : '';
   }
+  if (!['c','cpp'].includes(document.languageId)) return '';
   if (!selection.isEmpty && selection.isSingleLine) {
     const text = document.getText(selection).trim();
     return text.match(/^([a-zA-Z_]\w{0,119})\s*\(.*\)\s*;?$/)?.[1] || text.slice(0,120);

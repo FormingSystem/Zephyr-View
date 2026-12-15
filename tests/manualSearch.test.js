@@ -342,6 +342,13 @@ test('configuration editors look up only symbols, including unset lines and Kcon
   assert.equal(lookup('Kconfig','   config SERIAL',7,false,null),'');
   assert.equal(lookup('Kconfig','   config SERIAL',7,true,'other'),'');
   assert.equal(lookup('notes.md','CONFIG_LOG=y'),'');
+  for (const language of ['c','cpp','plaintext','kconfig']) {
+    assert.equal(lookup('build/zephyr/.config','CONFIG_LABEL="the value"',19,true,'file',language),'CONFIG_LABEL');
+    assert.equal(lookup('build\\zephyr\\.config','# CONFIG_LOG is not set',22,false,'file',language),'CONFIG_LOG');
+    assert.equal(lookup('app/prj.conf','# no option here',6,true,'file',language),'');
+    assert.equal(lookup('board_defconfig','CONFIG_LOG=n',11,true,null,language),'CONFIG_LOG');
+    assert.equal(lookup('app/Kconfig.board','depends on SERIAL',14,false,'file',language),'CONFIG_SERIAL');
+  }
   assert.equal(lookup('prj.conf','# CONFIG_SERIAL=y'),'');
   assert.equal(lookup('project','config Test_Item',1,false,'file','kconfig'),'CONFIG_Test_Item');
 });
