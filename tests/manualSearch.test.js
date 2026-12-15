@@ -213,6 +213,32 @@ test('only complete manual examples offer copying and preserve code indentation 
   assert.equal(index.search({query:'testing'}).items[0].examples,undefined,'clipped code is not a complete example');
 });
 
+test('RST tab stops preserve raw columns, leading code tabs and mixed indentation when copying',()=>{
+  const index=new ManualIndex();
+  index.add('doc','doc/usb.rst',[
+    'USB','===','','.. code-block:: c','\t:caption: Wait','','\twhile (!dtr) {',
+    '\t\tk_sleep(K_MSEC(100));','        }','','.. note::','','\t.. code-block:: c','',
+    '\t\twhile (busy) {','                \tk_sleep(1);','\t\t}','','.. A comment',
+    '\t.. code-block:: c','','\t\tk_sleep(2);','','.. code:: c','','    if (ok) {','\tk_sleep(3);','    }'
+  ].join('\r\n'));
+  const req={kind:'example',query:'k_sleep'};
+  const items=index.search(req).items;
+  assert.deepEqual(items.map(i=>[i.line,i.point.column]),[[8,2],[16,17],[27,1]]);
+  assert.equal(items[0].examples[0].caption,'Wait');
+  assert.deepEqual(items.map(i=>i.examples[0].code),[
+    'while (!dtr) {\n\tk_sleep(K_MSEC(100));\n}',
+    'while (busy) {\n\tk_sleep(1);\n}',
+    'if (ok) {\n    k_sleep(3);\n}'
+  ]);
+  for(const item of items){
+    const context=index.occurrence(item,0,true);
+    const card=context.examples[context.currentExample];
+    assert.equal(card.code,item.examples[0].code);
+    assert.equal(card.code.slice(card.active,card.active+7),'k_sleep');
+  }
+  assert.deepEqual(index.resultPage(req,0).rows.map(row=>row.line),[8,16,27]);
+});
+
 test('nested RST examples keep captions, original coordinates and complete source only',()=>{
   const index=new ManualIndex();
   index.add('doc','doc/steps.rst',[

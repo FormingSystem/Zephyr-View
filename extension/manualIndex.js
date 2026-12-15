@@ -189,6 +189,34 @@ const previewLimit=3400;
 // An explicit request may load one long Markdown section, never a whole
 // result page of them. Larger sections remain available in the source editor.
 const sectionLimit=64*1024;
+
+// RST compares indentation at tab stops, while editor positions count
+// source characters. Keep the two measures separate for copy and reveal.
+function rstIndent(line,limit=Infinity) {
+  let width=0,length=0;
+  while (width<limit) {
+    if (line[length]===' ') width++;
+    else if (line[length]==='\t') width+=8-width%8;
+    else break;
+    length++;
+  }
+  return {width,length};
+}
+
+// The common space-only case needs just one prefix length. Store overrides
+// only for lines with a different raw prefix or a tab split by dedenting.
+function rstMargins(lines,first,last,indent) {
+  let prefixes,padding;
+  for (let i=first;i<last;i++) {
+    const text=lines[i][0];
+    const {width,length}=rstIndent(text,indent);
+    if (width<indent && length<text.length) return;
+    if (length!==indent) (prefixes ??= [])[i-first]=length;
+    if (width>indent) (padding ??= [])[i-first]=width-indent;
+  }
+  return {indent,prefixes,padding};
+}
+
 // Keep source positions in the section, including indentation under list
 // items, tabs and admonitions. Only presentation options with no effect on
 // the copied source are safe to omit from a code card.
@@ -198,21 +226,21 @@ function rstExamples(text) {
   const lines=[...text.matchAll(/^.*$/gm)];
   for (let i=0;i<lines.length;i++) {
     const line=lines[i][0];
-    const directive=/^( *)\.\.[ \t]+(?:code-block|code|sourcecode)::[ \t]+([\w.+-]+)[ \t]*$/i.exec(line);
-    const comment=!directive && /^( *)\.\.(?:$|[ \t]+(?![ \t]|[\w-]+::|_|\[|\|))/.exec(line);
+    const directive=/^([ \t]*)\.\.[ \t]+(?:code-block|code|sourcecode)::[ \t]+([\w.+-]+)[ \t]*$/i.exec(line);
+    const comment=!directive && /^([ \t]*)\.\.(?:$|[ \t]+(?![ \t]|[\w-]+::|_|\[|\|))/.exec(line);
     if (!directive && !comment) continue;
-    const base=(directive || comment)[1].length;
+    const base=rstIndent(line).width;
     // Consume the whole region, even for an unsupported option or a literal
     // example of RST syntax. Never promote its contents to another example.
     let next=i+1;
-    while (next<lines.length && (!lines[next][0].trim() || lines[next][0].search(/\S/)>base)) next++;
+    while (next<lines.length && (!lines[next][0].trim() || rstIndent(lines[next][0]).width>base)) next++;
     const start=lines[i].index, end=lines[next]?.index ?? text.length;
     let first=i+1;
     i=next-1;
     if (!directive) continue;
     let caption;
     while (first<next) {
-      const option=/^ +:(caption|linenos|lineno-start|emphasize-lines|name|class):[ \t]*(.*)$/i.exec(lines[first][0]);
+      const option=/^[ \t]+:(caption|linenos|lineno-start|emphasize-lines|name|class):[ \t]*(.*)$/i.exec(lines[first][0]);
       if (!option) break;
       if (option[1].toLowerCase()==='caption') caption=option[2].trim();
       first++;
@@ -220,16 +248,12 @@ function rstExamples(text) {
     if (first>=next || lines[first][0].trim()) continue;
     while (first<next && !lines[first][0].trim()) first++;
     if (first===next) continue;
-    const indent=lines[first][0].match(/^ */)[0].length;
-    if (indent<=base) continue;
-    const prefix=' '.repeat(indent);
-    let last=first;
-    while (last<next && (!lines[last][0].trim() || lines[last][0].startsWith(prefix))) last++;
-    if (last!==next) continue;
+    let last=next;
     while (last>first && !lines[last-1][0].trim()) last--;
     const from=lines[first].index,to=lines[last-1].index+lines[last-1][0].length;
-    if (to-from<=previewLimit && end-start<=previewLimit*2)
-      examples.push({start,end,from,to,first,indent,language:directive[2],caption});
+    if (to-from>previewLimit || end-start>previewLimit*2) continue;
+    const margins=rstMargins(lines,first,last,rstIndent(lines[first][0]).width);
+    if (margins) examples.push({start,end,from,to,first,...margins,language:directive[2],caption});
   }
   return examples;
 }
@@ -253,13 +277,14 @@ function lineAt(body,offset,firstLine) {
 
 // Match and jump on original columns. Copy only the code after removing the
 // RST directive or Markdown list indentation, including short blank lines.
-function blockPreview(body,{language,indent,prefixes,caption},offset) {
+function blockPreview(body,{language,indent,prefixes,padding,caption},offset) {
   let active=offset,start=0;
   const code=body.split('\n').map((text,i)=>{
     const prefix=Math.min(text.length,prefixes?.[i] ?? indent);
-    if (offset>=start) active-=prefix;
+    const spaces=padding?.[i] ?? 0;
+    if (offset>=start) active+=spaces-prefix;
     start+=text.length+1;
-    return text.slice(prefix);
+    return ' '.repeat(spaces)+text.slice(prefix);
   }).join('\n');
   return {start:0,end:body.length,language,active,code,...(caption && {caption})};
 }
