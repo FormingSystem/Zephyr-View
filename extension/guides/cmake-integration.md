@@ -32,6 +32,7 @@
 ## 切换 GNU、LLVM 和 SDK 版本
 
 - **查看工作区支持的方案。** 打开「工作区 → 环境搭建 → 源码与工具链」的 `ZEPHYR_TOOLCHAIN_VARIANT`。扩展从当前 Zephyr 源码或环境变量 `TOOLCHAIN_ROOT` 指定目录下的 `cmake/toolchain/<name>/generic.cmake` 读取方案。依源码版本，列表可能包含 `host/llvm`、`zephyr/llvm` 或外部工具链。要确认本机是否有匹配的编译器，选板后查看「构建 → 目标编译器」。 扩展可识别写在 `STREQUAL` 任一侧的编译器名称。例如，供应商的 `generic.cmake` 中写有 `if("llvm" STREQUAL TOOLCHAIN_VARIANT_COMPILER)` 时，支持这类选择的工作区会列出对应的 `/llvm` 选项。
+- **指定工具链目录。** 选择 `armclang` 或 `iar` 后，在下方的 `ARMCLANG_TOOLCHAIN_PATH` 或 `IAR_TOOLCHAIN_PATH` 点**配置**选择目录，也可以点**输入路径…**。独立的 `host/llvm` 使用 `LLVM_TOOLCHAIN_PATH`，`zephyr/llvm` 使用 `ZEPHYR_SDK_INSTALL_DIR`。只有使用自定义工具链集成时才需要设置 `TOOLCHAIN_ROOT`，选择包含 `cmake/toolchain` 的根目录。这些设置仅对当前工作区文件夹生效。切换方案后，展开**其他方案的已保存目录**，点**恢复继承**可撤销旧目录设置。重新配置后在构建页核对实际使用的编译器。
 - **仅为当前应用和板使用 Clang。** 若只有 LLVM 适用，看到「采用 LLVM / Clang」可直接点击。GNU 和 LLVM 都可用时，选中 LLVM 并点「应用」。保留「自动」时，推荐项不会覆盖工程选择。配置后，若能从 SDK 规则和当前构建的 `.config` 确认目标，编译器列表会显示类似 `LLVM · Clang · armv7m-none-eabi` 的名称。条件不明时只显示 `LLVM · Clang`。列表优先采用 SDK 在 `CMAKE_C_COMPILER_TARGET` 中明确设置的 C 目标，包括通过 `triple` 传入的目标。 如果 SDK 用 `OR` 并列多个架构名，扩展会逐一识别，再根据当前构建的配置判断架构分支内的 `AND` 和 `OR` 条件。
 - **并存多个版本。** 将工作区的 `ZEPHYR_SDK_INSTALL_DIR` 指向多个 `zephyr-sdk-*` 子目录的共同父目录。按子目录名区分同名编译器，选中一项并应用，构建命令会带入具体 SDK 目录和工具链。若工程已用 `-DZEPHYR_SDK_INSTALL_DIR` 指定目录，优先使用工程指定的位置。
 - **切换后验证。** 要恢复原工程参数，选「自动」并应用。切换工具链或 SDK 后，使用新构建目录，或确认当前应用与目标后点「清除配置」。重新配置，核对 `CMakeCache.txt` 中的 `CMAKE_C_COMPILER` 和 `compile_commands.json` 中当前源文件的命令。
