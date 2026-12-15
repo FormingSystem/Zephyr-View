@@ -58,6 +58,8 @@ If the type has both linked and unlinked fields, choose **Linked only** to hide 
 
 When at least two other locations are available, open **Diagram history** with the arrow beside the back and forward buttons. Search by type, field, file, field number such as `#24`, or line such as `L42`. Select an entry to restore the type path, zoom and highlighted field. Back and forward still visit the locations in between.
 
+To see which types reference the current type, choose the page number or the **Links** count below the diagram. In **Find adjacent relationships**, select **Incoming**. Use **Outgoing** for types referenced by this type or **Self** for self-references. Only directions with matches appear. Filter by field name or a line such as `L42`. Select a result to highlight its field and connector while keeping the same type in focus.
+
 To share the diagram, choose **Export PlantUML…** and save a `.puml` file. It contains the resolved types and relationships for the current file. If PlantUML is installed, choose **Preview with PlantUML** after saving to use its configured local or server renderer. The built-in view and export both work offline. [PlantUML extension guide](https://marketplace.visualstudio.com/items?itemName=jebbs.plantuml)
 
 ## Trace a pipeline, a sequence and a control-flow branch
@@ -173,6 +175,8 @@ In narrow panes, each level of the call path occupies a row. The call site is on
 
 Open **Call path** to search a path with eight or more levels. Combine function, file, condition, level or source position, for example `#24 main.c` or `L12:3`. Use `Enter` and `Shift+Enter` to move between matches. The full path stays in order until you choose a call site to follow. Press `Esc` to clear the search and restore your scroll position.
 
+Press `Ctrl+Enter` (`⌘+Enter` on macOS) in the search box to follow the matched call. Reopen the path on the same side to resume at that match with your query intact. Clearing the search or rebuilding the index clears this position.
+
 **Compare paths from one entry.** If `main` can also call `save_config` directly, choose a path on the row for `main` in the entry list.
 
 - Select the entry name `main` to follow the shortest path, `main → save_config`. If several paths tie for shortest, choose the call site.
@@ -281,6 +285,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
    When two paths diverge at different calls in a shared function, choose **Locate in paths** beside the split. Use **Show comparison** and **Show current** to compare source positions, including two calls on the same line. Choose **Back to split** or press `Esc` on the switch controls to return to the summary.
 
    If both accesses originate in the same thread or interrupt, choose the coordinates after **Selected static paths diverge at** to locate the first split in both paths. You can compare the two sites even if the paths never share another function.
+
+   In **Compare accesses**, revisit up to 16 recent comparison sites with their entry, filters, page and path intact. A new thread or interrupt filter takes precedence. Ending the comparison clears these choices.
 
    To see where the paths first diverge, choose **Shared entries** and select a thread or IRQ to trace its paths to both accesses. Each registration has its own entry even when several threads or IRQs share a handler. If there are several possible calls, select a line and column on each side to highlight the first difference. Selecting an entry under **Current only** or **Comparison only** updates just that side. If either entry is unresolved, Studio cannot tell whether the two sites share an entry.
 
@@ -396,6 +402,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
    **Read back** shows the value returned by the debugger alongside the previous value. If the new value no longer matches the filter, its row temporarily shows **Outside filter**. Choose **Back to results** or press `Esc` to restore the filtered view. If readback is unavailable, check the variable again in the inspector.
 
    While **Reading watches** is visible, you can switch frames or reveal the source. Only results for the inspected frame appear. Wait for the refresh to finish before editing variables.
+
+   During one pause, **Previous frame**, **Next frame** and the frame list can reuse recently read locals for the same thread. Watches are evaluated again for the selected frame. Writing a variable, switching threads or resuming execution invalidates the saved values.
 
    Use **Previous frame** and **Next frame** to move through loaded frames in numerical order. Click the file and line to see the inspected frame in the editor with the inspector open. Choose **Reveal pause location** on the toolbar to see the source for frame `#0`.
 

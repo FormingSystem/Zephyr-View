@@ -97,6 +97,8 @@ When you narrow the list, a result that still matches stays open at the same occ
 
 In the first `k_mutex_lock` example, choose **API · 2** above the code. Use the dropdown to compare the declarations of `k_mutex_lock` and `K_FOREVER`. The count covers distinct identifiers matching indexed API or macro names with the same case, including mentions in comments. For multiple declarations of a name, choose **1 / 2 ›** to cycle through them. Select the header and line number to read that declaration’s documentation, then choose **Back** to return to the example.
 
+To find examples that use two APIs together, select `K_FOREVER` in a `k_mutex_lock` example and choose **Filter by API**. The list opens with `@K_FOREVER` filled in. Apply the filter and repeat from another declaration to narrow the results further. Press `Esc` to cancel the preview and keep your place. To widen the search, choose **Find all examples**, then **Back** to return to your filters and declaration.
+
 You can also click a name with a dotted underline in the code. Select `K_FOREVER` to inspect the macro, then `k_mutex_lock` to switch back to the function. Matching names in that example are highlighted together. Press `Esc` to close the declaration.
 
 If a name occurs several times, click one occurrence and choose **Find in example** below its declaration. An outline marks that occurrence. Use `↑` and `↓` to move between occurrences, or click the counter to reveal the current one again. Choose **Back to declaration** or press `Esc` to return to the same declaration. Your section and original search position stay in place.
