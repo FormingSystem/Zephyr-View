@@ -187,14 +187,26 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.tags=el('div','concurrency-directions');
       this.list=el('div','concurrency-matches');
       this.pages=el('div','concurrency-pages');
-      this.body=el('section','concurrency-results',this.tags,this.list,this.pages);
+      this.previous=button(t('上一条匹配','Previous match'),()=>this.step(-1),'concurrency-match-prev');
+      this.next=button(t('下一条匹配','Next match'),()=>this.step(1),'concurrency-match-next');
+      this.previous.title=this.previous.textContent+' ↑';
+      this.next.title=this.next.textContent+' ↓';
+      this.previous.setAttribute('aria-keyshortcuts','ArrowUp');
+      this.next.setAttribute('aria-keyshortcuts','ArrowDown');
+      this.count=el('output','concurrency-match-count');
+      this.count.setAttribute('aria-label',t('当前匹配位置','Current match'));
+      this.walk=el('div','concurrency-walk',this.previous,this.count,this.next);
+      this.body=el('section','concurrency-results',this.tags,this.list,el('div','concurrency-footer',this.walk,this.pages));
       this.root=el('div','concurrency-finder',el('div','concurrency-query',this.input,this.toggle),this.body);
       this.show(false);
       this.input.oninput=()=>this.show(true);
       this.root.onkeydown=event=>{
-        if (event.isComposing) return;
+        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         if (event.key==='Escape' && !this.body.hidden) {
           event.preventDefault();event.stopPropagation();this.show(false);this.input.focus();
+        } else if (!this.body.hidden && ['ArrowUp','ArrowDown'].includes(event.key)) {
+          event.preventDefault();event.stopPropagation();
+          this.step(event.key==='ArrowDown'?1:-1);
         } else if (event.key==='Enter' && event.target===this.input) {
           if (this.body.hidden) this.show(true);
           else this.list.querySelector('button')?.click();
@@ -202,16 +214,29 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       };
     }
 
-    show(open) {
-      this.body.hidden=!open;
-      this.toggle.setAttribute('aria-expanded',String(open));
-      if (open) this.filter();
+    snapshot() {
+      return {query:this.input.value,kind:this.kind,local:this.local,offset:this.offset,open:!this.body.hidden};
     }
 
-    filter() {
+    restore(state) {
+      this.input.value=state.query;
+      this.local=state.local;
+      this.kind=state.kind;
+      this.show(state.open,state.offset);
+    }
+
+    show(open,offset) {
+      if (open && this.panel.finder!==this) return;
+      this.body.hidden=!open;
+      this.toggle.setAttribute('aria-expanded',String(open));
+      if (open) this.filter(offset);
+    }
+
+    filter(offset) {
       const {panel}=this,{t}=panel;
       const scope=this.local?panel.selected:undefined;
       const query=this.input.value.toLowerCase().trim();
+      if (this.rows && this.query===query && this.scopeKey===scope) return this.select(this.kind,offset);
       const terms=query.split(/\s+/);
       const at=terms.find(word=>/^l\d+(?::\d+)?$/.test(word));
       // Reuse the smaller candidate set as the reader refines the query.
@@ -221,6 +246,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         (!at || at==='l'+row.line || at===position(row).toLowerCase()) && terms.every(word=>text.includes(word)));
       this.query=query;this.scopeKey=scope;this.at=at;
       this.groups=new Map([['all',this.matched]]);
+      this.positions=new Map();
       for (const item of this.matched) {
         if (!this.groups.has(item.kind)) this.groups.set(item.kind,[]);
         this.groups.get(item.kind).push(item);
@@ -233,20 +259,37 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         tag.dataset.kind=kind;
         this.tags.append(tag);
       }
-      this.select(this.groups.has(this.kind)?this.kind:'all');
+      this.select(this.kind,offset);
     }
 
-    select(kind) {
-      this.kind=kind;
+    select(kind,offset) {
+      this.kind=this.groups.has(kind)?kind:'all';
       for (const tag of this.tags.querySelectorAll('[data-kind]'))
-        tag.setAttribute('aria-pressed',String(tag.dataset.kind===kind));
-      this.items=this.groups.get(kind);
-      this.indices=new Map(this.items.map(({row},i)=>[row,i]));
-      this.page(0);
+        tag.setAttribute('aria-pressed',String(tag.dataset.kind===this.kind));
+      const items=this.groups.get(this.kind);
+      if (items!==this.items) {
+        this.items=items;
+        if (!this.positions.has(this.kind)) {
+          const indices=new Map();
+          items.forEach(({row},i)=>indices.set(row,i));
+          this.positions.set(this.kind,indices);
+        }
+        this.indices=this.positions.get(this.kind);
+        this.offset=undefined;
+      }
+      const index=this.current() ?? (offset<items.length?offset:0);
+      this.page(index-index%result_page);
+    }
+
+    current() {
+      const {panel}=this;
+      const selected=panel.cards?.get(panel.pinned) || panel.links?.get(panel.pinned);
+      return this.indices.get(selected?.row);
     }
 
     page(offset) {
       const {items,panel}=this,{t}=panel;
+      if (offset===this.offset) return this.highlight(false);
       this.offset=offset;
       this.list.replaceChildren();this.pages.replaceChildren();
       const end=Math.min(offset+result_page,items.length);
@@ -274,24 +317,46 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (this.body.hidden) return;
       const {panel}=this;
       if (!this.rows || this.local && this.scopeKey!==panel.selected) return this.filter();
-      const selected=panel.cards?.get(panel.pinned) || panel.links?.get(panel.pinned);
-      const index=this.indices.get(selected?.row);
+      const index=this.current();
       if (follow && index!==undefined && (index<this.offset || index>=this.offset+result_page))
         return this.page(index-index%result_page);
       for (const [i,hit] of this.list.querySelectorAll('button').entries())
         hit.setAttribute('aria-pressed',String(this.offset+i===index));
+      // Browsing another page does not change the diagram. Start walking
+      // from that page's first/last result until a row on it is selected.
+      const end=Math.min(this.offset+result_page,this.items.length);
+      const here=index>=this.offset && index<end;
+      this.walk.hidden=!end;
+      this.count.textContent=(here?index+1:'—')+' / '+this.items.length;
+      this.before=here?index-1:end-1;
+      this.after=here?index+1:this.offset;
+      this.previous.disabled=!this.items[this.before];
+      this.next.disabled=!this.items[this.after];
+    }
+
+    step(delta) {
+      if (this.body.hidden || this.panel.finder!==this || !this.items.length) return;
+      const target=delta>0?this.after:this.before;
+      if (!this.items[target]) return;
+      const focus=document.activeElement;
+      this.open(this.items[target]);
+      if (focus.classList.contains('concurrency-match') || focus.disabled)
+        this.list.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
     }
 
     open({key,row,kind}) {
       const {panel}=this;
       if (panel.finder!==this) return;
+      panel.bookmark();
       if (kind==='decl' || kind==='irq') {
-        panel.bookmark();
         if (key!==panel.selected) panel.choose(key,false);
         panel.focus_card(panel.cards.get(location_key(row,kind==='decl'?'concurrency-object':'concurrency-irq')),false);
-        panel.bookmark();
-      } else panel.locate_access(panel.data.objects.get(key),row);
-      panel.reveal(row);
+      } else panel.locate_access(panel.data.objects.get(key),row,false);
+      // A deliberate visit to the same call with a different filter is a
+      // new reading position. Typing or paging alone must not add visits.
+      this.reading=[this.query,this.kind,!!this.local];
+      panel.bookmark();
+      panel.reveal(row,true);
     }
   }
 
@@ -329,9 +394,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return node;
     }
 
-    reveal(row) {
-      if (row.trackKey) this.send('objectLocation',{revision:this.model.revision,key:row.trackKey,use:row.useIndex});
-      else this.send('reveal',{revision:this.model.revision,id:row.id});
+    reveal(row,preserveFocus=false) {
+      const options={revision:this.model.revision};
+      if (preserveFocus) options.preserveFocus=true;
+      if (row.trackKey) this.send('objectLocation',{...options,key:row.trackKey,use:row.useIndex});
+      else this.send('reveal',{...options,id:row.id});
     }
 
     tracked_item(item) {
@@ -340,6 +407,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const object=this.data.objects.get(key) || {key,name:item.name,kind:item.kind==='global'?this.t('全局变量','Global variable'):item.kind,
         decl:{...item,trackKey:item.key},general:true,sites:[]};
       if (object.tracked) return key;
+      if (object.general) this.data.record_line(object.decl,key);
       item.uses.forEach((use,useIndex)=>{
         if (use.role==='declaration' || use.role==='definition') return;
         const fn=this.data.functions.get(use.owner);if (!fn) return;
@@ -548,13 +616,34 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     bookmark() {
+      if (!this.history || !this.finder) return;
       const item=this.selected,pin=this.pinned,occurrence=this.occurrence;
       const {x,y,scale,fitted}=this.camera;
-      this.history?.visit(JSON.stringify(['concurrency',item,pin,occurrence]),()=>{
+      // Keep only primitive search state, never a model, DOM row or result
+      // index. Back/forward may load a newer revision of the same object.
+      const finder=this.finder.snapshot(),entry=this.expandedEntry?.id;
+      const reading=this.finder.reading;
+      const owner=this.expandedEntry && location_key(this.expandedEntry,'entry');
+      const query=this.entrySearch?.value,related=this.relatedOnly,limit=this.entryLimit;
+      this.history.visit(JSON.stringify(['concurrency',item,pin,occurrence,reading]),()=>{
         if (!this.has_item(item)) return false;
         this.activate?.();
-        if (!pin || item!==this.selected) this.choose(item,false);
-        if (pin && !this.inspect(pin,false,occurrence)) return false;
+        const redraw=!pin || item!==this.selected;
+        const fn=this.data.functions.get(entry);
+        const expanded=fn && location_key(fn,'entry')===owner?fn:undefined;
+        const updateEntries=this.entrySearch && (this.entrySearch.value!==query || this.relatedOnly!==related ||
+          this.expandedEntry!==expanded || this.entryLimit!==limit);
+        if (updateEntries) {
+          this.entrySearch.value=query ?? '';this.relatedOnly=!!related;
+          this.entryLimit=limit ?? entry_page;this.expandedEntry=expanded;
+        }
+        this.finder.show(false);
+        if (redraw) this.choose(item,false);
+        const valid=!pin || this.inspect(pin,false,occurrence);
+        if (updateEntries && !redraw) this.list_entries();
+        this.finder.restore(finder);
+        this.finder.reading=reading;
+        if (!valid) return false;
         Object.assign(this.camera,{x,y,scale,fitted});
         if (fitted) this.camera.fit();else this.camera.apply();
         return true;
@@ -884,21 +973,27 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (this.model?.status!=='ready') return;
       const matches=this.data.lines.get(JSON.stringify([uri,line])) || [];
       const current=(this.cards?.get(this.pinned) || this.links?.get(this.pinned))?.row;
+      const filtered=this.finder && !this.finder.body.hidden && this.finder.indices;
       let match;
       for (const candidate of matches) {
         if (candidate.column>column) continue;
-        if (!match || candidate.column>match.column || candidate.column===match.column && candidate.row===current)
-          match=candidate;
+        if (!match || candidate.column>match.column) match=candidate;
+        else if (candidate.column===match.column && match.row!==current &&
+          (candidate.row===current || filtered && filtered.has(candidate.row) && !filtered.has(match.row))) match=candidate;
       }
       match??=matches[0];
       const switching=match && match.key!==this.selected;
-      const changed=switching || (this.activeCall!==match?.row && current!==match?.row);
+      const changed=switching || current!==match?.row;
       this.activeCall=match?.row;
       if (switching) this.choose(match.key,false);
       // Editor notifications echo jumps from the diagram. Keep a selected wire
       // or write lane when its call is already the exact source occurrence.
-      if (changed && match && this.data.objects.has(match.key) && this.siteIndex?.has(match.row))
-        this.locate_access(this.data.objects.get(match.key),match.row,false);
+      if (changed && match) {
+        const obj=this.data.objects.get(match.key);
+        if (obj && this.siteIndex?.has(match.row)) this.locate_access(obj,match.row,false);
+        else if (obj?.decl===match.row || this.data.interrupts.get(match.key)===match.row)
+          this.inspect(location_key(match.row,obj?'concurrency-object':'concurrency-irq'),false);
+      }
       this.highlight();
     }
 

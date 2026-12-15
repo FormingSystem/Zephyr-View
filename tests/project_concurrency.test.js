@@ -274,6 +274,14 @@ test('a tracked read-modify-write retains both lanes and the selected operation 
       readFilter.click();
       panel.root.querySelector('.concurrency-match').click();
       check(read.getAttribute('aria-pressed')==='true' && sent.at(-1).op==='objectLocation','search lands on the exact read lane');
+      panel.root.querySelector('.concurrency-match-next').click();
+      check(sent.at(-1).preserveFocus && sent.at(-1).use===message.use && read.getAttribute('aria-pressed')==='true',
+        'walking a tracked query keeps focus and follows the chosen lane');
+      panel.root.querySelector('.concurrency-direction[data-kind=write]').click();
+      const first=item.uses.find(row=>row.role==='readwrite');
+      panel.focus_file(first.uri,first.line,first.column);
+      check(write.getAttribute('aria-pressed')==='true' && panel.root.querySelector('.concurrency-match[aria-pressed=true]'),
+        'when visiting a different compound operation from source, prefer the filtered lane');
     }});
 });
 
@@ -340,6 +348,84 @@ test('access overview searches exact objects, callers and directions without red
       input.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
       check(q('.concurrency-results').hidden && card===q('.concurrency-site[aria-pressed=true]'),'closing keeps selection');
       panel.update({...model,revision:8});stale.click();check(sent.length===before,'old search results cannot navigate');
+    }});
+});
+
+test('filtered match navigation crosses objects and pages and restores the query and entry controls',browser_required,async t=>{
+  const model=view([file('src/events.c',[
+    'K_SEM_DEFINE(sensor_ready,0,1);',
+    'K_SEM_DEFINE(frame_ready,0,1);',
+    'void publish(void) {',
+    ...Array(6).fill('  k_sem_give(&sensor_ready);'),
+    '  k_sem_give(&frame_ready); k_sem_give(&frame_ready);',
+    '  k_sem_take(&frame_ready,K_NO_WAIT);',
+    '}',
+    'K_THREAD_DEFINE(worker,1024,publish,0,0,0,5,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],history=ZephyrProjectDiagram.history(window),check=(ok,msg)=>{if(!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?en:zh,send:(op,x)=>sent.push({op,...x}),history});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const input=q('.concurrency-find'),entry=q('.concurrency-search');
+      const type=(input,value)=>{input.value=value;input.dispatchEvent(new Event('input'));};
+      const key=(node,key)=>node.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
+      const prev=q('.concurrency-match-prev'),next=q('.concurrency-match-next');
+      const count=()=>q('.concurrency-match-count').textContent;
+      const current=()=>q('.concurrency-match[aria-pressed=true]');
+      const direction=kind=>q('.concurrency-direction[data-kind='+kind+']');
+      const calls=model.functions.find(fn=>fn.name==='publish').calls;
+      type(entry,'worker');q('.concurrency-filter').click();q('.concurrency-handler-toggle').click();
+      type(input,'publish ready');direction('give').click();
+      const scope=q('.concurrency-scope');
+      const rows=panel.finder.rows,indices=panel.finder.indices;
+      direction('all').click();direction('give').click();
+      check(indices===panel.finder.indices,'reuse positions while switching direction in one result set');
+      all('.concurrency-match')[5].click();
+      check(count()==='6 / 8' && q('.concurrency-next').disabled && !next.disabled,'group ends before the query does');
+      next.click();
+      check(count()==='7 / 8' && sent.at(-1).id===calls[6].id && sent.at(-1).preserveFocus &&
+        current()===q('.concurrency-match') && q('.concurrency-object').textContent.includes('frame_ready'),'next match across objects');
+      const selected=q('.concurrency-site[aria-pressed=true]');
+      input.focus();key(input,'ArrowDown');
+      check(count()==='8 / 8' && next.disabled && sent.at(-1).id===calls[7].id && document.activeElement===input &&
+        selected===q('.concurrency-site[aria-pressed=true]') && indices===panel.finder.indices,'retain focus and reuse the card and index');
+      const end=sent.length;key(input,'ArrowDown');check(sent.length===end,'no wrapping past the last match');
+      prev.click();current().focus();key(current(),'ArrowUp');
+      check(count()==='6 / 8' && current()===document.activeElement && sent.at(-1).id===calls[5].id,'back through a page boundary by keyboard');
+      scope.click();type(input,'sensor_ready L4');type(entry,'none');q('.concurrency-filter').click();
+      q('.concurrency-match').click();
+      check(prev.disabled && next.disabled && count()==='1 / 1' && sent.at(-1).id===calls[0].id,'single result');
+      history.go(-1);
+      check(count()==='6 / 8' && input.value==='publish ready' && scope.getAttribute('aria-pressed')==='false' &&
+        direction('give').getAttribute('aria-pressed')==='true' && entry.value==='worker' &&
+        q('.concurrency-filter').getAttribute('aria-pressed')==='true' && q('.concurrency-accesses'),'restore both searches and filters');
+      history.go(1);
+      check(count()==='1 / 1' && input.value==='sensor_ready L4' && entry.value==='none' &&
+        scope.getAttribute('aria-pressed')==='true' && rows===panel.finder.rows,'forward restores scoped query without rebuilding rows');
+      history.go(-1);
+      key(input,'Escape');panel.focus_file(calls[7].uri,calls[7].line,calls[7].column);
+      q('.concurrency-overview').click();
+      check(count()==='8 / 8' && current().textContent.includes('frame_ready'),'reopening follows the editor into another object');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'navigation fits a narrow pane');
+      current().click();scope.click();current().click();
+      history.go(-1);
+      check(count()==='8 / 8' && scope.getAttribute('aria-pressed')==='false','same location with a new scope has its own history');
+      history.go(1);
+      check(count()==='2 / 2' && scope.getAttribute('aria-pressed')==='true','restore the scoped visit to the exact same call');
+      scope.click();
+      type(input,'ready');direction('decl').click();
+      const sensor=model.objects.find(row=>row.name==='sensor_ready');
+      panel.focus_file(sensor.uri,sensor.line,sensor.column);
+      check(count()==='1 / 2' && current().textContent.includes('sensor_ready'),'follow a declaration from the editor');
+      next.click();
+      check(count()==='2 / 2' && q('.concurrency-object[aria-pressed=true]').textContent.includes('frame_ready'),'walk declarations, too');
+      const before=sent.length;
+      panel.update({...model,revision:8});prev.click();key(input,'ArrowUp');
+      check(sent.length===before && !panel.finder.rows,'detached controls cannot reveal stale calls or initialize the new index');
     }});
 });
 

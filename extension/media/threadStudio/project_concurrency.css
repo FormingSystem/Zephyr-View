@@ -33,7 +33,9 @@
 }
 .concurrency-search:focus-visible {outline:1px solid var(--diagram-accent);}
 .concurrency-finder {min-width:0;}
-.concurrency-query,.concurrency-directions,.concurrency-pages {display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;}
+.concurrency-query,.concurrency-directions,.concurrency-pages,.concurrency-walk,.concurrency-footer {
+  display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;
+}
 .concurrency-query .concurrency-find {
   flex:1 1 9rem;min-width:0;max-width:100%;padding:.32em .55em;border:1px solid var(--vscode-input-border,var(--concurrency-border));
   background:var(--vscode-input-background,Canvas);color:var(--vscode-input-foreground,CanvasText);border-radius:3px;font:inherit;
@@ -60,9 +62,11 @@
 .concurrency-match:is([data-kind=send],[data-kind=write],[data-kind=give],[data-kind=unlock]) .concurrency-action {border-color:var(--diagram-io);}
 .concurrency-match:is([data-kind=receive],[data-kind=read],[data-kind=take],[data-kind=lock]) .concurrency-action {border-color:var(--diagram-accent);}
 .concurrency-match[data-kind=irq] .concurrency-action {border-color:var(--diagram-irq);}
-.concurrency-pages {justify-content:flex-end;}
-.concurrency-pages:empty {display:none;}
-.concurrency-pages button:disabled {opacity:.55;cursor:default;text-decoration:none;}
+.concurrency-footer {justify-content:space-between;}
+.concurrency-walk[hidden],.concurrency-pages:empty {display:none;}
+.concurrency-walk button {border-color:var(--concurrency-border);padding:.22em .48em;}
+.concurrency-match-count {font-variant-numeric:tabular-nums;font-weight:600;}
+.concurrency-footer button:disabled {opacity:.55;cursor:default;text-decoration:none;}
 @container (max-width:680px) {
   .concurrency-matches .concurrency-match {grid-template-columns:minmax(0,.9fr) minmax(0,1.4fr);}
   .concurrency-match small {text-align:left;}
