@@ -4,9 +4,7 @@
 globalThis.ZephyrSourceUmlView=(()=>{
   const {el,button}=ThreadStudioUI;
   const pageSize=20;
-  const {location}=ZephyrSourceUml;
-  const source_order=({row:a},{row:b})=>
-    (a.path || '').localeCompare(b.path || '') || a.line-b.line || (a.column??0)-(b.column??0);
+  const {location,source_order}=ZephyrSourceUml;
 
   // The local layouts share the full diagram's immutable message lists.
   // Sort only a selected list, without changing the order used by the export.
@@ -43,6 +41,12 @@ globalThis.ZephyrSourceUmlView=(()=>{
         this.cache.set(pair.links,state);
       }
       return state;
+    }
+    seek(pair,link) {
+      if (pair.links.length<2) return;
+      const state=this.sequence(pair);
+      state.positions??=new Map(state.ordered.map((item,i)=>[item,i]));
+      state.index=state.positions.get(link);
     }
     inspect() {
       const {canvas}=this.nav;
@@ -117,6 +121,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.cursor=cursor;
       const index=this.absolute(cursor);
       state.index=this.index=index;
+      this.nav.directory.mark(state.ordered[index]);
       if (path.current && path.current.message!==index) path.current={...path.current,message:index};
       this.count.textContent=(cursor+1)+' / '+this.length;
       this.prev.disabled=cursor===0;this.next.disabled=cursor===this.length-1;
@@ -148,6 +153,144 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const at={ArrowUp:this.cursor-1,ArrowDown:this.cursor+1,Home:0,End:this.length-1}[event.key];
       if (at===undefined) return;
       event.preventDefault();event.stopPropagation();this.move(at);
+    }
+  }
+
+  // Search across the full communication graph without first choosing a
+  // participant. Only the active result page has buttons, even in pane mode.
+  class message_directory {
+    constructor(nav) {
+      this.nav=nav;
+      const {canvas,t}=nav;
+      this.trigger=button(t('消息','Messages'),()=>nav.toggle('messages'),'uml-find-messages');
+      this.trigger.title=t('在全图中查找消息','Find messages in the full diagram');
+      nav.nodes.after(this.trigger);
+      this.query=el('input');this.query.type='search';
+      this.query.placeholder=t('查消息，如 L12:3','Find message, e.g. L12:3');
+      this.query.title=t('参与者、参数、条件、文件或 L12:3','Participant, argument, condition, file or L12:3');
+      this.query.setAttribute('aria-label',this.query.title);
+      this.query.oninput=event=>{if (!event.isComposing) this.search();};
+      this.query.addEventListener('compositionend',this.query.oninput);
+      this.status=el('small');this.status.setAttribute('role','status');
+      const action=(label,name,click)=>{
+        const item=button(label,click);
+        item.title=name;item.setAttribute('aria-label',name);return item;
+      };
+      this.prev=action('‹',t('上一页','Previous page'),()=>this.page(this.start-pageSize));
+      this.next=action('›',t('下一页','Next page'),()=>this.page(this.start+pageSize));
+      const close=action('×',t('关闭消息列表','Close messages'),()=>nav.close());
+      this.results=el('div','uml-index-results');
+      this.panel=el('section','uml-index uml-directory',
+        el('div','uml-directory-bar',this.query,this.prev,this.status,this.next,close),this.results);
+      this.panel.setAttribute('aria-label',this.trigger.title);
+      this.panel.addEventListener('keydown',event=>this.keydown(event));
+      nav.panel.after(this.panel);
+    }
+    sync(layout) {
+      const {canvas,focusMode,mode,t}=this.nav;
+      if (layout!==this.layout) {
+        this.layout=layout;
+        this.index=this.rows=this.positions=this.selected=this.term=undefined;
+        this.query.value='';this.results.replaceChildren();
+      }
+      this.trigger.hidden=!!focusMode.full;
+      this.trigger.disabled=!layout?.pairs.size;
+      this.panel.hidden=this.trigger.hidden || this.trigger.disabled || mode!=='messages';
+      this.trigger.setAttribute('aria-expanded',String(!this.panel.hidden));
+      if (this.panel.hidden) return;
+      this.index??=ZephyrSourceUml.message_index(canvas.data,layout,row=>ZephyrProjectDiagram.guard_text(row,t));
+      this.search();
+      const pair=layout.pairs.get(canvas.edge);
+      if (!pair || pair.links.length===1) this.mark(pair?.links[0]);
+      else {
+        const state=this.nav.messages.sequence(pair);
+        this.mark(state.ordered[state.index]);
+      }
+    }
+    search() {
+      const term=this.query.value.trim().toLowerCase();
+      if (!this.index || term===this.term) return;
+      this.term=term;
+      const rows=this.index.find(term);
+      if (this.rows && rows.length===this.rows.length && rows.every((item,i)=>this.rows[i]===item)) return;
+      this.rows=rows;
+      this.positions=new Map();
+      rows.forEach((item,i)=>this.positions.set(item.link,i));
+      this.page(this.positions.get(this.selected) ?? 0);
+    }
+    page(at) {
+      const {results,rows,nav:{t}}=this;
+      this.start=at-at%pageSize;
+      const end=Math.min(this.start+pageSize,rows.length);
+      this.prev.disabled=!this.start;this.next.disabled=end===rows.length;
+      this.prev.hidden=this.next.hidden=rows.length<=pageSize;
+      this.status.textContent=this.prev.hidden?String(rows.length):(this.start+1)+'–'+end+' / '+rows.length;
+      results.replaceChildren();
+      for (let i=this.start;i<end;i++) results.append(this.item(rows[i]));
+      if (!rows.length) results.append(el('small','uml-index-empty',t('没有匹配项','No matches')));
+      results.scrollTop=0;this.highlight();
+    }
+    item(item) {
+      const {pair,link,row}=item,{canvas,t}=this.nav;
+      const where=row.path+' · '+location(row);
+      const choose=(event,key)=>{
+        if (this.results.contains(event.currentTarget)) this.choose(item,key);
+      };
+      const endpoint=key=>{
+        const node=canvas.data.nodes.get(key);
+        const pin=button(node.name,event=>choose(event,key),'uml-endpoint');
+        pin.title=t('定位参与者','Center participant')+' · '+node.name+' · '+node.row.path;
+        return pin;
+      };
+      const site=button(el('span','',link.detail),event=>choose(event,pair.from),'uml-site');
+      site.append(el('small','',el('span','',row.path.split(/[\\/]/).at(-1)),' · '+location(row)));
+      site.title=[canvas.edgeName(pair),link.detail,ZephyrProjectDiagram.guard_text(row,t),where].filter(Boolean).join('\n');
+      const arrow=ZephyrProjectDiagram.endpoints('','',pair.kind).trim();
+      const result=el('div','uml-directory-row',endpoint(pair.from),el('span','',arrow),endpoint(pair.to),site);
+      result.setAttribute('role','group');
+      return result;
+    }
+    mark(link) {
+      if (this.panel.hidden || this.selected===link) return;
+      this.selected=link;
+      const at=this.positions.get(link);
+      if (at!==undefined && (at<this.start || at>=this.start+pageSize)) this.page(at);
+      else this.highlight();
+    }
+    highlight() {
+      const {results}=this;
+      results.querySelector('[aria-current]')?.removeAttribute('aria-current');
+      const row=results.children[this.positions.get(this.selected)-this.start];
+      if (!row) return;
+      row.setAttribute('aria-current','step');
+      const y=row.getBoundingClientRect().top-results.getBoundingClientRect().top;
+      if (y<0 || y+row.offsetHeight>results.clientHeight) results.scrollTop+=y;
+    }
+    choose({pair,link,row},anchor) {
+      if (this.panel.hidden || !this.positions.has(link)) return;
+      const {canvas,messages}=this.nav,{positions}=canvas.layout;
+      messages.seek(pair,link);
+      this.nav.anchor=anchor;
+      canvas.selectEdge(pair);
+      canvas.camera.centerPair(positions.get(anchor),positions.get(anchor===pair.from?pair.to:pair.from));
+      canvas.reveal(row,true);
+    }
+    keydown(event) {
+      if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.key==='Escape') {
+        event.preventDefault();event.stopPropagation();
+        if (!this.query.value) return this.nav.close();
+        this.query.value='';this.search();this.query.focus({preventScroll:true});return;
+      }
+      if (event.target!==this.query) return;
+      const at=this.positions.get(this.selected);
+      const here=at>=this.start && at<this.start+pageSize;
+      const index={Enter:here?at:this.start,ArrowDown:here?at+1:this.start,
+        ArrowUp:here?at-1:Math.min(this.start+pageSize,this.rows.length)-1}[event.key];
+      if (index===undefined) return;
+      event.preventDefault();event.stopPropagation();
+      const item=this.rows[index];
+      if (item) this.choose(item,item.pair.from);
     }
   }
 
@@ -516,6 +659,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
         }
       });
       canvas.viewport.before(this.panel);
+      if (!canvas.flow) this.directory=new message_directory(this);
       this.sync();
     }
 
@@ -526,11 +670,12 @@ globalThis.ZephyrSourceUmlView=(()=>{
       if (this.mode===mode) return this.close();
       if (this.local()) this.focusMode.search('');
       this.mode=mode;
-      this.reset();
+      if (mode!=='messages') this.reset();
       this.sync();
+      if (mode==='messages') this.directory.query.focus({preventScroll:true});
     }
     close() {
-      const trigger=this.mode==='links'?this.links:this.nodes;
+      const trigger=this.mode==='links'?this.links:this.mode==='messages'?this.directory.trigger:this.nodes;
       if (this.local()) this.focusMode.search('');
       this.mode=undefined;
       this.results.replaceChildren();
@@ -541,12 +686,14 @@ globalThis.ZephyrSourceUmlView=(()=>{
     sync() {
       if (this.focusMode?.sync()) return true;
       const {canvas}=this,layout=this.focusMode?.full?.layout || canvas.layout;
+      this.directory?.sync(layout);
       if (layout!==this.layout) {
         this.layout=layout;
         this.index=this.anchor=this.items=undefined;
         this.results.replaceChildren();
       }
       const pair=layout?.pairs.get(canvas.edge);
+      if (!canvas.flow) canvas.root.classList.toggle('uml-selected-edge',!!pair);
       const anchor=this.focusMode?.anchor ?? (pair && (pair.from===this.anchor || pair.to===this.anchor)?this.anchor:canvas.selected ?? pair?.from);
       const moved=anchor!==this.anchor;
       this.anchor=anchor;
@@ -559,7 +706,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       }
       this.nodes.disabled=!layout?.positions.size;
       this.links.disabled=anchor===undefined;
-      this.panel.hidden=!this.mode || this.nodes.disabled || this.mode==='links' && this.links.disabled;
+      this.panel.hidden=!this.mode || this.mode==='messages' || this.nodes.disabled || this.mode==='links' && this.links.disabled;
       this.nodes.setAttribute('aria-expanded',String(this.mode==='nodes'));
       this.links.setAttribute('aria-expanded',String(this.mode==='links'));
       if (this.panel.hidden) return;
@@ -676,10 +823,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
         if (this.focusMode?.full) {
           this.focusMode.center(positions.get(peer.key));canvas.camera.apply();
         } else canvas.camera.centerPair(positions.get(this.anchor),positions.get(peer.key));
-        if (site && pair.links.length>1) {
-          const state=this.messages.sequence(pair);
-          state.index=state.ordered.indexOf(site);
-        }
+        if (site) this.messages.seek(pair,site);
         canvas.selectEdge(canvas.layout.pairs.get(pair.key));
         canvas.info.scrollIntoView({block:'nearest'});
       },'uml-index-link');

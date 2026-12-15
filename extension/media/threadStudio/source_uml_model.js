@@ -70,6 +70,33 @@ globalThis.ZephyrSourceUml=(()=>{
   }
   const location=row=>'L'+row.line+(Number.isInteger(row.column)?':'+(row.column+1):'');
   const source_comment=row=>"' "+literal(row.path)+' · '+location(row);
+  const source_order=({row:a},{row:b})=>
+    (a.path || '').localeCompare(b.path || '') || a.line-b.line || (a.column??0)-(b.column??0);
+
+  // The same call can contribute several relationships. Index the actual
+  // message object, not just its source position or the wire it belongs to.
+  function message_index(data,layout,guards) {
+    const rows=[];
+    for (const pair of layout.pairs.values()) {
+      const ends=[data.nodes.get(pair.from).name,data.nodes.get(pair.to).name];
+      for (const link of pair.links) {
+        const {row}=link;
+        const search=[...ends,link.detail,row.path,location(row),guards(row)].join(' ').toLowerCase();
+        rows.push({pair,link,row,search});
+      }
+    }
+    rows.sort(source_order);
+    function find(query) {
+      if (!query) return rows;
+      const tests=query.toLowerCase().split(/\s+/).map(term=>{
+        const at=/^l(\d+)(?::(\d+))?$/.exec(term);
+        if (!at) return item=>item.search.includes(term);
+        return ({row})=>row.line===Number(at[1]) && (!at[2] || row.column+1===Number(at[2]));
+      });
+      return rows.filter(item=>tests.every(test=>test(item)));
+    }
+    return {rows,find};
+  }
 
   // Index the layout, not the mounted cards. Offscreen cards are virtualized
   // and the activity renderer can replace the synthetic exit with local ends.
@@ -254,7 +281,7 @@ globalThis.ZephyrSourceUml=(()=>{
     return ['@startuml','title '+literal(model.title),...body,'@enduml',''].join('\n');
   }
 
-  return {activity,communication,plantuml,outline,directions,neighborhood,location};
+  return {activity,communication,plantuml,outline,directions,neighborhood,location,source_order,message_index};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=globalThis.ZephyrSourceUml;
 

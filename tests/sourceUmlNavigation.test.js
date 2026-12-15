@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const {inspect_buffer}=require('../extension/liveSourceGraph');
 const {build_project_flow}=require('../extension/studio_project_flow');
 const {function_flow}=require('../extension/source_control_flow');
-const {outline,directions,neighborhood}=require('../extension/media/threadStudio/source_uml_model');
+const {outline,directions,neighborhood,message_index}=require('../extension/media/threadStudio/source_uml_model');
 const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
 function fixture(extraCalls=[]) {
@@ -112,6 +112,88 @@ function exercise_uml(t,exercise,input=fixture()) {
     body:'<main id="project-studio"></main>',input,exercise
   });
 }
+
+test('UML full message index joins endpoints and evidence per site, with exact line and column tokens',()=>{
+  const nodes=new Map([[0,{name:'send'}],[1,{name:'deliver'}],[2,{name:'ack'}]]);
+  const link=(line,column,detail)=>({row:{line,column,path:'src/net.c'},detail});
+  const first=link(12,2,'deliver(one)'),second=link(12,12,'deliver(two)'),later=link(120,2,'deliver(one)');
+  const call={from:0,to:1,links:[later,second,first]},reverse={from:2,to:0,links:[link(12,2,'send(one)')]};
+  const layout={pairs:new Map([['a',call],['b',reverse]])};
+  const index=message_index({nodes},layout,row=>row===first.row?'if (ready)':'');
+  assert.deepEqual(index.find('SEND NET.C deliver L12').map(item=>item.link),[first,second]);
+  assert.deepEqual(index.find('ready L12:3').map(item=>item.link),[first]);
+  assert.deepEqual(index.find('L12:13').map(item=>item.link),[second]);
+  assert.deepEqual(index.find('one two'),[]);
+  assert.deepEqual(index.find('L12:3').map(item=>item.pair),[call,reverse]);
+  assert.deepEqual(index.find('L1'),[]);
+  assert.deepEqual(call.links,[later,second,first]);
+});
+
+test('UML full diagram finds an exact call anywhere, synchronizes its endpoints and follows the reader across pages',
+  browser_required,t=>{
+    const input=fixture(['  update_panel(3); update_panel(4);']);
+    const fn=input.model.functions.find(fn=>fn.id===input.main.id),source=fn.calls.find(site=>site.line===7);
+    for (let i=0;i<2000;i++) fn.calls.push({...source,id:'extra-'+i,line:100+i,args:'frame'});
+    return exercise_uml(t,({model,main})=>{
+      const check=(value,reason)=>{if (!value) throw Error(reason);};
+      const reveals=[],overview={model,by_id:new Map(),reveal:(row,preserve)=>reveals.push({row,preserve})};
+      const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},onKind:()=>view.sync()});
+      document.querySelector('main').append(view.root);
+      view.communication.click();
+      const canvas=view.canvas(),{navigator:nav,layout,root}=canvas;
+      const {directory:dir}=nav;
+      root.style.width='320px';
+      const search=text=>{dir.query.value=text;dir.query.dispatchEvent(new Event('input'));};
+      const key=key=>dir.query.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
+      const chosen=()=>dir.results.querySelector('[aria-current=step]');
+      const get=selector=>root.querySelector(selector);
+      check(!dir.index,'no search costs until the first request');
+      dir.trigger.click();
+      const index=dir.index;
+      check(!nav.index && dir.results.childElementCount===20 && index.rows.length>2000,'bounded independent message page');
+      check(document.activeElement===dir.query,'ready for typing');
+      search('src/main.c L7');
+      const first=dir.results.firstElementChild,second=first.nextElementSibling;
+      search('src/main.c L7 update_panel');
+      check(dir.results.childElementCount===2 && first===dir.results.firstElementChild && !reveals.length,'reuse rows with identical matches');
+      second.querySelector('.uml-site').click();
+      check(chosen()===second && nav.anchor===main.id && canvas.edge!==undefined,'selected second call');
+      check(reveals.at(-1).row.line===7 && reveals.at(-1).row.args==='4' && reveals.at(-1).preserve,'exact second location');
+      check(get('.uml-message-count').textContent==='4 / 2004','absolute position in evidence');
+      const frame=canvas.camera.y;
+      second.querySelectorAll('.uml-endpoint')[1].click();
+      check(canvas.camera.y!==frame && canvas.data.nodes.get(nav.anchor).name==='update_panel','destination in a narrow split');
+      check(root.scrollWidth<=root.clientWidth+1 && dir.results.scrollWidth<=dir.results.clientWidth+1,'narrow controls');
+      nav.focusMode.toggle.click();
+      check(dir.panel.hidden && nav.anchor!==main.id,'focus chosen endpoint');
+      nav.focusMode.toggle.click();
+      check(!dir.panel.hidden && dir.query.value.endsWith('update_panel') && chosen()===second,'return preserves results');
+      get('.uml-message-prev').click();
+      check(chosen()===first,'inspector moves the full index selection');
+      key('ArrowDown');check(chosen()===second,'next result');
+      search('main.c frame');
+      check(!chosen() && dir.results.childElementCount===20 && dir.status.textContent.includes('2000'),'no stale selection');
+      const count=reveals.length;
+      second.querySelector('.uml-site').click();
+      check(reveals.length===count,'no jump from detached buttons');
+      dir.next.click();
+      check(dir.start===20 && reveals.length===count,'paging does not select');
+      key('Enter');check(reveals.at(-1).row.line===120 && chosen()===dir.results.firstElementChild,'open first visible result');
+      key('ArrowUp');check(dir.start===0 && reveals.at(-1).row.line===119,'walk backwards across a page');
+      get('.uml-message-next').click();
+      check(dir.start===20 && chosen()===dir.results.firstElementChild,'reader walks across an index page');
+      search('missing');
+      check(get('.uml-directory .uml-index-empty') && !chosen(),'empty search still keeps the diagram');
+      key('Escape');
+      check(chosen()?.textContent.includes('L120:') && !dir.query.value,'escape reveals selection in full list');
+      key('Escape');
+      check(dir.panel.hidden && document.activeElement===dir.trigger,'close and restore button focus');
+      dir.trigger.click();
+      check(dir.index===index && canvas.layout===layout,'reuse immutable graph and message index');
+      overview.model=undefined;view.sync();
+      check(!dir.index && dir.panel.hidden && !dir.results.childElementCount,'release stale graph');
+    },input);
+  });
 
 test('UML message navigation preserves the exact occurrence through filters, full view and participant history',
   browser_required,t=>exercise_uml(t,({model,main})=>{
