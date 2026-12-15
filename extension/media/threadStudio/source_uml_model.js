@@ -109,7 +109,30 @@ globalThis.ZephyrSourceUml=(()=>{
       });
       return scope.filter(item=>tests.every(test=>test(item)));
     }
-    return {rows,positions,find,incoming,outgoing};
+    // One directional scope has one fixed endpoint. Group the opposite
+    // endpoint by identity, including same-name functions in different files.
+    // Build only on traversal and let temporary query results be collected.
+    const senders=new WeakMap(),receivers=new WeakMap();
+    function peers(scope,up) {
+      const grouped=up?senders:receivers;
+      if (grouped.has(scope)) return grouped.get(scope);
+      const byKey=new Map(),groups=[];
+      let largest=0;
+      for (const item of scope) {
+        const key=up?item.pair.from:item.pair.to;
+        if (!byKey.has(key)) {
+          const group={key,slot:groups.length,sites:[]};
+          byKey.set(key,group);groups.push(group);
+        }
+        const {sites}=byKey.get(key);
+        sites.push(item);
+        largest=Math.max(largest,sites.length);
+      }
+      const result={byKey,groups,largest};
+      grouped.set(scope,result);
+      return result;
+    }
+    return {rows,positions,find,incoming,outgoing,peers};
   }
 
   // Index the layout, not the mounted cards. Offscreen cards are virtualized

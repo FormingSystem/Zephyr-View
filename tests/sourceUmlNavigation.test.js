@@ -166,6 +166,76 @@ test('UML full message directions exclude undirected links, self references and 
   assert.equal(index.find('ping').length,4);
 });
 
+test('UML one-hop groups distinguish same-name senders and share the source-ordered index',()=>{
+  const nodes=new Map([[0,{name:'run'}],[1,{name:'run'}],[2,{name:'dispatch'}]]);
+  const row=line=>({detail:'dispatch()',row:{path:'app.c',line,column:2}});
+  const pairs=new Map([[1,{from:0,to:2,links:[row(4),row(2)]}],[2,{from:1,to:2,links:[row(3)]}]]);
+  const index=message_index({nodes},{pairs},()=>'');
+  const senders=index.incoming.get(2),peers=index.peers(senders,true);
+  assert.equal(index.peers(senders,true),peers);
+  assert.equal(peers.largest,2);
+  assert.deepEqual(peers.groups.map(group=>group.key),[0,1]);
+  assert.deepEqual(peers.byKey.get(0).sites.map(item=>item.row.line),[2,4]);
+  assert.deepEqual(index.peers(index.outgoing.get(0),false).groups.map(group=>group.key),[2]);
+});
+
+test('UML full message hops group noisy callers, drill into exact sites and return to the same participant page',
+  browser_required,t=>exercise_uml(t,({model})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    const reveals=[],overview={model,by_id:new Map(),reveal:row=>reveals.push(row)};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);view.communication.click();
+    const canvas=view.canvas(),{navigator:nav,root,layout}=canvas,{directory:dir}=nav;
+    root.style.width='320px';
+    const search=value=>{dir.query.value=value;dir.query.dispatchEvent(new Event('input'));};
+    const click=()=>dir.results.querySelector('.uml-site').click();
+    const key=(key,target=dir.query)=>target.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
+    const peers=()=>[...dir.results.querySelectorAll('.uml-hop-peer-row')];
+    dir.trigger.click();
+    search('push_pixels L2');click();
+    const start=dir.selected;
+    dir.up.click();
+    check(dir.grouped && !dir.group.hidden && peers().length===20 && dir.status.textContent.endsWith('/ 34'),'one row per distinct sender');
+    check(root.scrollWidth<=root.clientWidth+1 && dir.panel.scrollWidth<=dir.panel.clientWidth+1,'narrow split');
+    key('ArrowDown');
+    check(document.activeElement===peers()[0] && reveals.length===1,'keyboard preview without navigation');
+    dir.next.click();
+    const main=peers().find(item=>item.textContent.includes('← main'));
+    check(main && main.textContent.includes('48 sites'),'all repeated lines counted exactly once');
+    dir.results.scrollTop=300;
+    const scroll=dir.results.scrollTop;
+    main.click();
+    check(dir.drill && dir.rows.length===48 && dir.results.childElementCount===20 && reveals.length===1,'group previews real sites');
+    main.click();
+    check(dir.steps.length===1 && reveals.length===1,'detached groups cannot jump');
+    dir.next.click();click();
+    const pick=dir.selected;
+    check(nav.messages.index===20 && pick.row===reveals.at(-1) && dir.start===20,'exact occurrence selected');
+    dir.down.click();click();
+    dir.back.click();
+    check(dir.drill && dir.start===20 && dir.selected===pick && nav.messages.index===20,'step back preserves group and page');
+    const before=reveals.length;
+    dir.group.click();
+    check(dir.grouped && !dir.drill && dir.start===20 && dir.results.scrollTop===scroll,'return to peer page');
+    check(dir.results.querySelector('[aria-current]').textContent.includes('← main') && reveals.length===before,'selected participant highlighted');
+    dir.group.click();
+    check(!dir.grouped && dir.rows.length===81 && dir.results.querySelector('[aria-current]').textContent.includes('L'+pick.row.line+':'),'source order keeps the exact occurrence');
+    dir.group.click();
+    search('main.c L7');
+    check(peers().length===1 && peers()[0].textContent.includes('2 sites'),'filtered count by peer');
+    key('Enter');
+    check(dir.drill && dir.rows.length===2,'keyboard opens only matching sites');
+    dir.results.lastElementChild.querySelector('.uml-site').click();
+    check(reveals.at(-1).args==='4','exact column in repeated line');
+    key('Escape');
+    check(dir.query.value==='main.c L7' && peers().length===1,'return to filtered peers');
+    search('on_event_12');
+    peers()[0].click();
+    check(reveals.at(-1).path.endsWith('display.c'),'single-site peer opens directly');
+    dir.back.click();
+    check(dir.group.hidden && dir.selected===start && dir.query.value==='push_pixels L2' && canvas.layout===layout,'return to global search without layout');
+  },fixture(['  update_panel(3); update_panel(4);',...Array.from({length:44},(_,i)=>'  update_panel('+(5+i)+');')])));
+
 test('UML full message hops preview one direction, preserve duplicate sites and return to the exact reading position',
   browser_required,t=>exercise_uml(t,({model})=>{
     const check=(value,reason)=>{if (!value) throw Error(reason);};

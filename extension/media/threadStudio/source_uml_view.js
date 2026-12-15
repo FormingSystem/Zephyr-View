@@ -242,6 +242,8 @@ globalThis.ZephyrSourceUmlView=(()=>{
       };
       this.prev=action('‹',t('上一页','Previous page'),()=>this.page(this.start-pageSize));
       this.next=action('›',t('下一页','Next page'),()=>this.page(this.start+pageSize));
+      this.group=button('',()=>this.toggleGrouping(),'uml-hop-group');
+      this.group.hidden=true;
       const close=action('×',t('关闭消息列表','Close messages'),()=>nav.close());
       this.steps=[];this.future=[];
       this.trace=new message_trace(nav.canvas);
@@ -255,7 +257,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.hops.hidden=true;
       this.results=el('div','uml-index-results');
       this.panel=el('section','uml-index uml-directory',
-        el('div','uml-directory-bar',this.query,this.prev,this.status,this.next,close),this.hops,this.results);
+        el('div','uml-directory-bar',this.query,this.group,this.prev,this.status,this.next,close),this.hops,this.results);
       this.panel.setAttribute('aria-label',this.trigger.title);
       this.panel.addEventListener('keydown',event=>this.keydown(event));
       nav.panel.after(this.panel);
@@ -265,6 +267,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       if (layout!==this.layout) {
         this.layout=layout;
         this.index=this.rows=this.positions=this.selected=this.term=undefined;
+        this.buckets=this.drill=undefined;this.grouped=false;this.group.hidden=true;
         this.steps.length=this.future.length=0;this.hops.hidden=true;this.query.placeholder=this.prompt;
         this.trace.clear();
         this.preview=this.previewStep=undefined;
@@ -292,15 +295,44 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const term=this.query.value.trim().toLowerCase();
       if (!this.index || term===this.term) return;
       this.term=term;
-      const rows=this.index.find(term,this.steps.at(-1)?.scope);
-      if (this.rows && rows.length===this.rows.length && rows.every((item,i)=>this.rows[i]===item)) return;
+      const step=this.steps.at(-1);
+      const rows=this.index.find(term,this.drill?.scope || step?.scope);
+      const byPeer=!!this.grouped && !this.drill;
+      if (this.rows && !!this.buckets===byPeer && rows.length===this.rows.length &&
+        rows.every((item,i)=>this.rows[i]===item)) return;
       this.rows=rows;
+      this.buckets=byPeer?this.index.peers(rows,step.up):undefined;
       if (rows===this.index.rows) this.positions=this.index.positions;
       else {
         this.positions=new Map();
         rows.forEach((item,i)=>this.positions.set(item.link,i));
       }
-      this.page(this.positions.get(this.selected) ?? 0);
+      this.page(this.visibleIndex() ?? 0);
+    }
+    visibleIndex() {
+      const at=this.positions.get(this.selected);
+      if (!this.buckets || at===undefined) return at;
+      const {pair}=this.rows[at];
+      return this.buckets.byKey.get(this.steps.at(-1).up?pair.from:pair.to).slot;
+    }
+    toggleGrouping() {
+      if (!this.steps.at(-1)?.peers) return;
+      const previous=this.drill;
+      if (previous) this.drill=undefined;
+      else this.grouped=!this.grouped;
+      this.resetSearch(previous?.value ?? this.query.value);
+      if (previous) {
+        if (this.start!==previous.start) this.page(previous.start);
+        this.results.scrollTop=previous.scrollTop;
+      }
+    }
+    openGroup({key,sites}) {
+      if (sites.length===1) return this.choose(sites[0],key);
+      // Search and count within the chosen participant only. Neither opening
+      // a group nor returning to it is a call hop or an editor navigation.
+      const scope=this.steps.at(-1).peers.byKey.get(key).sites;
+      this.drill={key,scope,value:this.query.value,start:this.start,scrollTop:this.results.scrollTop};
+      this.resetSearch(this.query.value);
     }
     // Preview candidates first. Never infer a runtime stack or silently pick
     // one of several callers, even when they share a wire or a source line.
@@ -359,17 +391,30 @@ globalThis.ZephyrSourceUmlView=(()=>{
       if (!scope) return;
       const label=(up?t('上游','Upstream'):t('下游','Downstream'))+' · '+canvas.data.nodes.get(key).name;
       this.future.length=0;
-      this.steps.push({up,scope,label,...this.position()});
+      const groups=this.index.peers(scope,up);
+      const peers=groups.groups.length>1 && groups.largest>1?groups:undefined;
+      this.steps.push({up,scope,label,peers,...this.position()});
+      this.grouped=!!peers && peers.largest>pageSize;
+      this.drill=undefined;
       this.resetSearch('');
     }
     position() {
       const {nav:{anchor,canvas},start,results:{scrollTop},query:{value}}=this;
       return {pair:this.layout.pairs.get(canvas.edge),link:this.selected,selected:canvas.selected,
-        anchor,start,scrollTop,value,...captureFrame(canvas)};
+        anchor,start,scrollTop,value,grouped:this.grouped,drill:this.drill,...captureFrame(canvas)};
     }
     resetSearch(value) {
       this.query.value=value;
-      this.query.placeholder=this.steps.at(-1)?.label ?? this.prompt;
+      const {t,canvas}=this.nav,step=this.steps.at(-1);
+      this.group.hidden=!step?.peers;
+      const peer=this.drill && canvas.data.nodes.get(this.drill.key);
+      this.query.placeholder=peer?.name ?? step?.label ?? this.prompt;
+      if (step?.peers) {
+        this.group.textContent=peer?'‹ '+peer.name:this.grouped?t('按源码','Source order'):t('按参与者','Group peers');
+        this.group.title=peer?t('返回参与者列表','Back to participants')+' · '+peer.name:
+          this.grouped?t('逐处显示所有消息','List all message sites'):t('按参与者汇总重复消息','Group repeated messages by participant');
+        this.group.setAttribute('aria-label',this.group.title);
+      }
       this.term=undefined;this.search();
       this.query.focus({preventScroll:true});
     }
@@ -388,6 +433,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
     restore(step) {
       const {canvas,messages}=this.nav;
       const changed=step.link!==this.selected;
+      this.grouped=step.grouped;this.drill=step.drill;
       this.resetSearch(step.value);
       this.nav.anchor=step.anchor;
       this.restoring=true;
@@ -403,16 +449,33 @@ globalThis.ZephyrSourceUmlView=(()=>{
       if (changed && step.link) canvas.reveal(step.link.row,true);
     }
     page(at) {
-      const {results,rows,nav:{t}}=this;
+      const {results,nav:{t}}=this;
+      const rows=this.buckets?.groups || this.rows;
       this.start=at-at%pageSize;
       const end=Math.min(this.start+pageSize,rows.length);
       this.prev.disabled=!this.start;this.next.disabled=end===rows.length;
       this.prev.hidden=this.next.hidden=rows.length<=pageSize;
       this.status.textContent=this.prev.hidden?String(rows.length):(this.start+1)+'–'+end+' / '+rows.length;
       results.replaceChildren();
-      for (let i=this.start;i<end;i++) results.append(this.item(rows[i]));
+      for (let i=this.start;i<end;i++) results.append(this.buckets?this.peerRow(rows[i]):this.item(rows[i]));
       if (!rows.length) results.append(el('small','uml-index-empty',t('没有匹配项','No matches')));
       results.scrollTop=0;this.highlight();
+    }
+    peerRow(group) {
+      const {canvas,t}=this.nav,{key,sites}=group;
+      const peer=canvas.data.nodes.get(key);
+      const single=sites.length===1;
+      const {row}=sites[0];
+      const direction=this.steps.at(-1).up?'←':'→';
+      const result=button(el('strong','',direction+' '+peer.name),event=>{
+        if (this.results.contains(event.currentTarget)) this.openGroup(group);
+      },'uml-hop-peer-row');
+      const count=t(sites.length+' 处',sites.length+(single?' site':' sites'));
+      const where=row.path.split(/[\\/]/).at(-1)+' · '+location(row)+(single?'':' …');
+      result.append(el('small','',where),el('span','',count+(single?' ↗':' ›')));
+      result.title=[peer.name,peer.row.path,location(peer.row),count].join(' · ')+'\n'+
+        [sites[0].link.detail,row.path,location(row)].join(' · ');
+      return result;
     }
     item(item) {
       const {pair,link,row}=item,{canvas,t}=this.nav;
@@ -438,7 +501,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       if (this.panel.hidden || this.selected===link) return;
       if (!this.restoring) this.future.length=0;
       this.selected=link;
-      const at=this.positions.get(link);
+      const at=this.visibleIndex();
       if (at!==undefined && (at<this.start || at>=this.start+pageSize)) this.page(at);
       else this.highlight();
     }
@@ -446,7 +509,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const {results}=this;
       this.directions();
       results.querySelector('[aria-current]')?.removeAttribute('aria-current');
-      const row=results.children[this.positions.get(this.selected)-this.start];
+      const row=results.children[this.visibleIndex()-this.start];
       if (!row) return;
       row.setAttribute('aria-current','step');
       const y=row.getBoundingClientRect().top-results.getBoundingClientRect().top;
@@ -465,18 +528,26 @@ globalThis.ZephyrSourceUmlView=(()=>{
       if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
       if (event.key==='Escape') {
         event.preventDefault();event.stopPropagation();
+        if (this.drill && (!this.query.value || this.query.value===this.drill.value)) return this.toggleGrouping();
         if (!this.query.value) return this.steps.length?this.returnToMessage():this.nav.close();
         this.query.value='';this.search();this.query.focus({preventScroll:true});return;
       }
-      if (event.target!==this.query) return;
-      const at=this.positions.get(this.selected);
+      const groupRow=this.buckets && event.target.matches('.uml-hop-peer-row');
+      if (event.target!==this.query && !groupRow) return;
+      const rows=this.buckets?.groups || this.rows;
+      const at=groupRow?this.start+[...this.results.children].indexOf(event.target):this.visibleIndex();
       const here=at>=this.start && at<this.start+pageSize;
       const index={Enter:here?at:this.start,ArrowDown:here?at+1:this.start,
-        ArrowUp:here?at-1:Math.min(this.start+pageSize,this.rows.length)-1}[event.key];
+        ArrowUp:here?at-1:Math.min(this.start+pageSize,rows.length)-1}[event.key];
       if (index===undefined) return;
       event.preventDefault();event.stopPropagation();
-      const item=this.rows[index];
-      if (item) this.choose(item,item.pair.from);
+      const item=rows[index];
+      if (!item) return;
+      if (!this.buckets) return this.choose(item,item.pair.from);
+      if (event.key==='Enter') return this.openGroup(item);
+      if (index<this.start || index>=this.start+pageSize) this.page(index);
+      const row=this.results.children[index-this.start];
+      row.focus({preventScroll:true});row.scrollIntoView({block:'nearest'});
     }
   }
 

@@ -254,6 +254,19 @@
 .source-uml .uml-directory-bar input {flex:1 1 9em;}
 .source-uml .uml-directory-bar small {font-variant-numeric:tabular-nums;white-space:nowrap;}
 .source-uml .uml-directory-bar button {font-size:1.15em;padding:.15em .45em;}
+.source-uml .uml-directory-bar .uml-hop-group {
+  font-size:inherit;max-width:10em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  border:1px solid var(--diagram-border);padding:.25em .45em;
+}
+.source-uml .uml-directory .uml-hop-peer-row {
+  width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,42%) auto;gap:.5em;
+  align-items:baseline;padding:.32em .5em;border-inline-start:3px solid transparent;
+}
+.source-uml .uml-hop-peer-row :is(strong,small) {
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--diagram-text);
+}
+.source-uml .uml-hop-peer-row small {color:var(--diagram-muted);text-align:end;}
+.source-uml .uml-hop-peer-row span {white-space:nowrap;font-variant-numeric:tabular-nums;}
 .source-uml .uml-directory button:disabled {color:var(--vscode-disabledForeground,GrayText);cursor:default;}
 .source-uml .uml-hops:not([hidden]) {
   display:flex;gap:.4em;align-items:center;flex:none;min-width:0;padding-block:.2em;
@@ -279,7 +292,7 @@
   color:var(--diagram-muted);border-inline-start:3px solid transparent;
 }
 .source-uml .uml-directory-row:hover {background:var(--vscode-list-hoverBackground);}
-.source-uml .uml-directory-row[aria-current=step] {
+.source-uml .uml-directory :is(.uml-directory-row,.uml-hop-peer-row)[aria-current=step] {
   border-color:var(--diagram-accent);
   background:var(--vscode-list-inactiveSelectionBackground,color-mix(in srgb,var(--diagram-accent) 12%,transparent));
 }
