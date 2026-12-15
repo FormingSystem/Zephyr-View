@@ -21,7 +21,7 @@ function fileVersion(file,info) {
 
 // Share small SDK and checkout declarations between the environment picker
 // and the per-board compiler list. Always recheck the file version. Project
-// configuration, package listings and executable probes stay live.
+// configuration, package validation and executable probes stay live.
 async function declaration(file) {
   const source=probe_path(file);
   let info;
@@ -30,11 +30,6 @@ async function declaration(file) {
   if (!info.isFile()) return '';
   if (info.size>64n*1024n) return text(source);
   return toolchainDeclarations.read(fileVersion(source,info),()=>text(source),Boolean);
-}
-
-async function entries(directory) {
-  try {return await fs.readdir(directory, {withFileTypes:true});}
-  catch (error) {if (['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code)) return []; throw error;}
 }
 
 /** SDK/package searches never execute workspace binaries. Select the current host's executable. */
@@ -232,13 +227,13 @@ async function toolchain_variants(base,root=base) {
   return probeCompilerPath('variants',JSON.stringify([base,root]),async()=>{
     const location=path.join(root,'cmake','toolchain');
     const [dirs,host]=await Promise.all([
-      entries(location),base ? declaration(path.join(base,'cmake','modules','FindHostTools.cmake')) : ''
+      candidateNames(location,'variants'),base ? declaration(path.join(base,'cmake','modules','FindHostTools.cmake')) : ''
     ]);
     const choices=new Set(root===base?['cross-compile','zephyr']:[]);
     const families=cmakeCode(host).includes('TOOLCHAIN_VARIANT_COMPILER');
-    const pending=dirs.filter(d=>d.isDirectory() && /^[\w][\w.+-]*$/.test(d.name)).values();
+    const pending=dirs.values();
     async function worker() {
-      for(const {name} of pending) {
+      for(const name of pending) {
         const integration=await declaration(path.join(location,name,'generic.cmake'));
         if(!integration)continue;
         choices.add(name);
@@ -326,25 +321,32 @@ function cross_prefix(file) {
   return file.replace(suffix,'');
 }
 
-// Keep just relevant names. Recheck directory changes and the executable itself before offering it.
-function candidateNames(dir, workspaceRoot = false) {
-  return probeCompilerPath(workspaceRoot?'root':'bin',dir,()=>readCandidateNames(dir,workspaceRoot));
+// A parent timestamp does not change when an existing installation gains
+// generic.cmake or its package descriptor. Cache names, never validity.
+const candidates = {
+  bin:item=>cross_prefix(item.name),
+  root:item=>item.isDirectory() && !item.name.startsWith('.'),
+  variants:item=>item.isDirectory() && /^[\w][\w.+-]*$/.test(item.name),
+  packages:item=>item.isDirectory() && item.name.startsWith('zephyr-sdk-')
+};
+
+function candidateNames(dir, kind='bin') {
+  return probeCompilerPath('names-'+kind,dir,()=>readCandidateNames(dir,kind));
 }
 
-async function readCandidateNames(dir, workspaceRoot) {
-  let info;
-  try { info = await fs.stat(dir,{bigint:true}); }
-  catch (error) {
-    if (['ENOENT','ENOTDIR','EACCES','EPERM'].includes(error.code)) return [];
+async function readCandidateNames(dir, kind) {
+  try {
+    const info=await fs.stat(dir,{bigint:true});
+    if (!info.isDirectory()) return [];
+    const key=kind+':'+fileVersion(dir,info);
+    return await compilerDirectories.read(key,async()=>{
+      const files=await fs.readdir(dir,{withFileTypes:true});
+      return files.filter(candidates[kind]).map(item=>item.name);
+    });
+  } catch (error) {
+    if (unavailable(error)) return [];
     throw error;
   }
-  if (!info.isDirectory()) return [];
-  const key = JSON.stringify([dir,workspaceRoot,String(info.ino),String(info.mtimeNs),String(info.ctimeNs)]);
-  return compilerDirectories.read(key, async () => {
-    const files = await entries(dir);
-    return files.filter(item=>workspaceRoot ? item.isDirectory() && !item.name.startsWith('.') : cross_prefix(item.name))
-      .map(item=>item.name);
-  });
 }
 
 async function cross_catalog(s, env, prefix, sdk, triplet, facts) {
@@ -356,7 +358,7 @@ async function cross_catalog(s, env, prefix, sdk, triplet, facts) {
   const roots = new Set([s.folder.uri.fsPath,s.manifest?.root?.fsPath].filter(Boolean).map(directory));
   for (const root of roots) {
     dirs.add(path.join(root,'bin'));
-    for (const name of await candidateNames(root,true)) dirs.add(path.join(root,name,'bin'));
+    for (const name of await candidateNames(root,'root')) dirs.add(path.join(root,name,'bin'));
   }
   const installations=[].concat(sdk || []);
   async function scan(dir) {
@@ -410,8 +412,7 @@ async function select_sdk(hint,preferred,all) {
   if (await valid(hint)) return [hint];
   const matches=await valid(preferred)?[preferred]:[];
   if (!hint || (!all && matches.length)) return matches;
-  const dirs=(await entries(hint)).filter(entry=>entry.isDirectory() && entry.name.startsWith('zephyr-sdk-'))
-    .map(entry=>path.join(hint,entry.name)).filter(dir=>dir!==preferred);
+  const dirs=(await candidateNames(hint,'packages')).map(name=>path.join(hint,name)).filter(dir=>dir!==preferred);
   // Only a unique installation may be inferred. Stop scheduling metadata
   // reads once a second valid package makes automatic selection ambiguous.
   const batchSize=4;

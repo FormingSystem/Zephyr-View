@@ -498,6 +498,41 @@ test('checkout, package and compiler views share only current declarations acros
   assert.equal(reads.get(host),2,'explicit refresh invalidates declaration snapshots too');
 });
 
+test('warm SDK and variant pickers share names but recheck children and retry unreadable directories',async t=>{
+  const {base,root,sdk}=await fixture(t);
+  const parent=path.join(base,'cmake','toolchain');
+  const vendor=path.join(parent,'vendor');
+  const extra=path.join(root,'zephyr-sdk-extra');
+  await fs.mkdir(vendor);
+  await put(extra,'sdk_version','1.0');
+  const list=fs.readdir;
+  let reads=0;
+  t.mock.method(fs,'readdir',async(dir,...args)=>{
+    if ((dir===parent || dir===root) && ++reads===1) throw Object.assign(Error('busy'),{code:'EACCES'});
+    return list(dir,...args);
+  });
+  const variants=()=>catalog.toolchain_variants(base);
+  assert.deepEqual(await variants(),['cross-compile','zephyr']);
+  assert.ok((await variants()).includes('zephyr/llvm'));
+  assert.deepEqual(await catalog.sdk_directories(root),[sdk]);
+  assert.equal(reads,3);
+  const script=await put(vendor,'generic.cmake','set(COMPILER custom)');
+  await put(extra,'cmake/Zephyr-sdkConfig.cmake','# complete');
+  assert.ok((await variants()).includes('vendor'));
+  assert.equal(await catalog.sdk_directory(root),undefined,'newly complete installation prevents implicit choice');
+  await fs.unlink(script);
+  assert.ok(!(await variants()).includes('vendor'));
+  assert.equal(reads,3,'no repeat directory listing for unchanged parent directories');
+  await put(parent,'new-compiler/generic.cmake','set(COMPILER custom)');
+  const later=new Date(Date.now()+5000);
+  await fs.utimes(parent,later,later);
+  assert.ok((await variants()).includes('new-compiler'));
+  assert.equal(reads,4);
+  clearToolchainDiscovery();
+  await Promise.all([variants(),catalog.sdk_directories(root)]);
+  assert.equal(reads,6,'explicit refresh invalidates both directory snapshots');
+});
+
 test('temporarily unreadable and oversized toolchain declarations cannot poison the next picker',async t=>{
   const {base,root}=await fixture(t);
   const file=await put(root,'cmake/toolchain/custom/generic.cmake','if(TOOLCHAIN_VARIANT_COMPILER STREQUAL local)');
