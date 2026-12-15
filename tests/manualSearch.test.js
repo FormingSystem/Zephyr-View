@@ -330,6 +330,42 @@ test('trigram filtering preserves ranked substrings, aliases, file order and sav
   assert.equal(index.rank('task_1031').all.length,0);
 });
 
+test('moving trigram columns reuses unchanged text and matches full rebuilds across word boundaries',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'zv-shift-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const content=(name,count)=>Array.from({length:count},(_,i)=>'# '+name+'_'+i+'\ntoken_'+(i*17)+'\n').join('');
+  const files=new Map([['first.md',content('abc',31)],['edit.md',content('before',1)],
+    ['bulk.md',content('frozen',1088)],['end.md','']]);
+  const build=async()=>{
+    const index=new ManualIndex();
+    for (const [file,body] of files) index.add('doc',file,body);
+    await index.prepare();
+    return index;
+  };
+  const index=await build();
+  const replace=async(file,count)=>{
+    files.set(file,content('changed',count));
+    await fs.writeFile(path.join(root,file),files.get(file));
+    assert.ok(await index.updateFile(root,file));
+  };
+  for (const [file,count] of [['edit.md',0],['edit.md',33],['first.md',0],['first.md',1],
+    ['edit.md',1],['edit.md',64],['edit.md',31],['end.md',32],['end.md',0]]) {
+    await replace(file,count);
+    const untouched=index.rows[index.sources.get('bulk.md').start];
+    const {search}=untouched;
+    Object.defineProperty(untouched,'search',{configurable:true,get(){assert.fail('unchanged text reindexed');}});
+    await index.prepare();
+    Object.defineProperty(untouched,'search',{configurable:true,value:search});
+    const reference=await build();
+    assert.ok(index.filter && index.filter.every((value,i)=>value===reference.filter[i]),file+' '+count);
+    assert.deepEqual(index.rank('frozen_104'),reference.rank('frozen_104'));
+  }
+  await replace('edit.md',2);
+  await replace('first.md',3);
+  await index.prepare();
+  assert.deepEqual(index.filter,(await build()).filter,'two saves before prepare cannot reuse the old layout');
+});
+
 test('updating duplicate declarations only touches the saved header and its search bits',async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'zv-symbols-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));

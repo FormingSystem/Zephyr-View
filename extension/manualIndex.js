@@ -174,6 +174,7 @@ const rowLimit = 50000;
 // candidate and ranks them in file order, including partial identifiers.
 // 2048 slots take at most 12.3 MiB for the 50,000-row limit.
 const slots=2048;
+const minFilterRows=1024;
 function slot(a,b,c) {
   return ((a*137+b)*137+c) & (slots-1);
 }
@@ -189,6 +190,27 @@ function indexRow(bits,row,id) {
       a=b;
       b=c;
     }
+  }
+}
+
+// A changed chapter count moves the tail of every trigram column by the
+// same number of bits. Copy the prefix, leave the edited range clear and
+// read the tail in 32-bit windows, even when the two boundaries share a word.
+function relocateColumn(bits,{previous,start,oldEnd,newEnd},column) {
+  const width=bits.length/slots, oldWidth=previous.length/slots;
+  const out=column*width, base=column*oldWidth;
+  const whole=start>>>5;
+  bits.set(previous.subarray(base,base+whole),out);
+  if (start&31) bits[out+whole]=previous[base+whole] & ((1<<(start&31))-1);
+  const first=newEnd>>>5;
+  const from=oldEnd-(newEnd&31);
+  const shift=from&31;
+  let source=from>>5;
+  for (let dest=first;dest<width;dest++,source++) {
+    let value=source<0 ? 0 : previous[base+source]>>>shift;
+    if (shift && source+1<oldWidth) value|=previous[base+source+1]<<(32-shift);
+    if (dest===first) value&=-1<<(newEnd&31);
+    bits[out+dest]|=value;
   }
 }
 
@@ -260,14 +282,22 @@ class ManualIndex {
   // Build after the first page, in short slices. Until the final slice the
   // ordinary search remains available. A save cancels any obsolete build.
   async prepare() {
-    if (this.rows.length<1024 || this.filter || this.preparing) return;
+    if (this.rows.length<minFilterRows || this.filter || this.preparing) return;
+    const move=this.pendingMove;
+    this.pendingMove=undefined;
     const token=this.preparing=Symbol();
     await new Promise(resolve=>setImmediate(resolve));
     if (token!==this.preparing) return;
     const bits=new Uint32Array(Math.ceil(this.rows.length/32)*slots);
     let deadline=Date.now()+4;
-    for (let id=0;id<this.rows.length;id++) {
-      indexRow(bits,this.rows[id],id);
+    const columns=move ? slots : 0;
+    const start=move?.start ?? 0, end=move?.newEnd ?? this.rows.length;
+    for (let i=0;i<columns+end-start;i++) {
+      if (i<columns) relocateColumn(bits,move,i);
+      else {
+        const id=start+i-columns;
+        indexRow(bits,this.rows[id],id);
+      }
       if (Date.now()>=deadline) {
         await new Promise(resolve=>setImmediate(resolve));
         if (token!==this.preparing) return;
@@ -293,7 +323,7 @@ class ManualIndex {
   }
 
   add(kind, file, text) {
-    this.filter=this.preparing=undefined;
+    this.filter=this.preparing=this.pendingMove=undefined;
     const start = this.rows.length;
     const bytes = kind === 'guide' ? 0 : Buffer.byteLength(text);
     this.files++;
@@ -332,7 +362,7 @@ class ManualIndex {
     this.cache.clear();
     this.pages.clear();
     this.lastExamples=this.active=undefined;
-    this.preparing=undefined;
+    this.preparing=this.pendingMove=undefined;
     if (source.kind === 'api') {
       for (let i=0;i<source.count;i++) this.removeSymbol(this.rows[source.start+i].title);
       for (const row of update.rows) this.addSymbol(row.title);
@@ -351,6 +381,12 @@ class ManualIndex {
         indexRow(this.filter,row,id);
       });
       return true;
+    }
+    // Only a complete previous filter is reusable. A second edit while the
+    // replacement is pending falls back to the usual cooperative rebuild.
+    if (this.filter && this.rows.length-source.count+update.rows.length>=minFilterRows) {
+      this.pendingMove={previous:this.filter,start:source.start,oldEnd:source.start+source.count,
+        newEnd:source.start+update.rows.length};
     }
     this.filter=undefined;
     const tail = this.rows.slice(source.start + source.count);
