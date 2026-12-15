@@ -54,7 +54,9 @@ Select a function or statement in the project panorama and click **Open UML acti
 
 In a large diagram, open **Activity nodes** or **Participants**. Filter by type and search by name, path or line number such as `L42`. Select a result, open **Connections** and filter by **Incoming** or **Outgoing**. Select the name at the other end to follow it, or choose the message or link label to inspect the connection. Press `Esc` to close the list.
 
-In **Application communication**, select a participant and choose **Focus connections** to keep just that participant and its direct neighbors on the canvas. Select a neighboring card to follow its connections. **Back to full diagram** restores the original selection, position and zoom.
+In **Application communication**, select a participant and choose **Focus connections** to keep just that participant and its direct neighbors on the canvas. Select a neighboring card to follow its connections.
+
+Choose **← Back one level** to retrace your steps or expand **Path N** to return to an earlier participant. The diagram restores the selected message and canvas position. The path records your browsing history. A `⋯` marks a search jump beyond the direct neighbors. Use the message arrows to check who actually communicates. **Back to full diagram** restores the original selection, position and zoom.
 
 Choose **Save as PlantUML…** to create an editable design. The studio follows subsequent source edits while the saved file retains your manual changes. Open that file in the current workspace and use **Return to function activity** or **Return to application communication** above the first line to revisit the latest analysis. A saved activity identifies its original function by source file, name and signature.
 
@@ -72,6 +74,8 @@ In **Project panorama → Control flow and relationships**, the flowchart opens 
 - **Callers** lists the direct callers. Select a caller’s name to change the path while keeping the current target in view. Select **Go to caller** on that row to open the caller. If the path is unknown and several call sites are possible, choose one first. Even with just one caller, use column numbers to distinguish the two calls in `sample(1) + sample(2)`.
 
 Opening a list closes the previous one. Select the same button again or press `Esc` to close it. In long lists of callers, callees or entry points, filter by function name, file path or line and column.
+
+Select a flowchart statement containing an external call, an unexpanded macro or a concurrency API. Choose **Look up API · symbol name** in the details to look up that symbol beside the flowchart without losing your place.
 
 **Walk the current path.** Suppose you followed `main → commit_config → save_config` to `++writes;` and want to inspect the two calls on that path. You can leave your position unpinned.
 
@@ -177,7 +181,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
 2. Type a filename, part of a path or a few letters in sequence in the search box. Select a result by path, or enter an application-relative, workspace-relative or absolute path and press Enter. If two files match the exact path, pick the intended result. Open `prj.conf`, devicetree files and build scripts here as well. The call graph remains available.
 3. Select **Current file → Call sites** to group calls in the open C/C++ file by caller and target. Each occurrence keeps its own arguments and source location. Click an expression to open it in the native editor. Move the caret back to that expression to highlight its call site. **Find definition** or **Go to definition** queries the workspace language service when needed. Unsaved edits update the diagram. An incomplete edit retains the last valid result.
 4. Switch to **Concurrency** and choose a queue, semaphore or mutex. Select the object to inspect its declaration. Accesses in the same function that share a direction and compilation state use one card and one edge. A `×2` badge indicates two sites. Reads and writes appear in separate lanes. Select a card or edge, then choose a line and column under **Access sites** or use **Previous** and **Next**. Moving the editor cursor to a call also selects that site. For an API call such as `k_msgq_put` or `k_sem_take`, choose **Look up API** to open the manual beside the diagram.
-5. In **Threads and entries**, select **Related only** and search by thread, function or file. Registrations that share a handler appear together. Select a thread name to see its registration or a function name to expand its access list. Select a line and column to locate that access in the diagram and source. These entries follow static direct calls. Pause at a breakpoint to check which thread actually ran.
+5. Open **Access overview** and combine an object, API, function, file or line and column with spaces, as in `k_msgq_put main.c`. Use the direction buttons to filter sends, receives, reads, writes, locks or unlocks. Choose **Current only** to narrow the search to the selected object. Select a result to locate that exact access in the diagram and source.
+6. In **Threads and entries**, select **Related only** and search by thread, function or file. Registrations that share a handler appear together. Select a thread name to see its registration or a function name to expand its access list. Select a line and column to locate that access in the diagram and source. These entries follow static direct calls. Pause at a breakpoint to check which thread actually ran.
 
 For other text files such as JSON, **Current file** shows symbols from the language service.
 
@@ -251,6 +256,7 @@ While the target is running or waiting during a step, select **Stop Debugging** 
 3. Select a frame with a source location to inspect its file and line. The studio requests up to 32 frames at a time. Choose **More frames** to inspect a deeper stack. Optimization and debug symbols affect the frames and source locations available. Choose **Step into**, **Step over** or **Step out**, then compare the new stop.
 4. Open **Inspect state**, select a frame under **Inspect frame**, enter an expression and choose **Add watch**. After stepping or changing frames, locals appear first. A watch showing `…` is still being evaluated. Adding a watch evaluates only the new expression. Choosing **Remove** leaves the other watches unchanged.
 5. In frame `#0`, choose **Step over** or **Step into**. When both stops have the same identifiable thread, top function and caller chain, the inspector highlights changes to comparable locals and watches as “previous value → current value”. Choose **Changes only** when changes appear to hide other values. Continuing execution, switching threads or frames, or an incomplete stack prevents comparison with the previous step.
+6. Filter loaded variables and watches by name, type, previous value or current value. You can also enable **Changes only**. Stepping preserves the query. Press `Esc` in the filter box or choose **Clear filters** to reset both filters. When the debugger provides a unique expression, choose **Watch** beside the variable to add it.
 
 ![The studio shows the stopped thread, numbered stack frames and their source locations](media/studio-call-stack.png)
 
