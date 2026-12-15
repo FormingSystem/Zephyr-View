@@ -77,25 +77,25 @@ globalThis.ZephyrCallPath=(()=>{
     return true;
   }
 
+  function adjacent(path,index) {
+    if (!Number.isInteger(index) || index<1 || !completePath(path) || index>=path.length) return;
+    return {previous:index>1?index-1:undefined,next:index+1<path.length?index+1:undefined};
+  }
+
   // Calls live on destination steps, but a choice belongs to the caller.
   // A shared destination alone cannot justify switching to a different caller.
   function walk(left,right,side,index) {
-    if ((side!=='left' && side!=='right') || !Number.isInteger(index) || index<1) return;
-    if (!completePath(left) || !completePath(right)) return;
+    if (side!=='left' && side!=='right') return;
     const paths={left,right},other=side==='left'?'right':'left';
-    const path=paths[side];
-    if (index>=path.length) return;
+    const path=paths[side],steps=adjacent(path,index);
+    if (!steps || !completePath(paths[other])) return;
     const caller=align(left,right).find(row=>row.shared && row[side]===index-1);
     let alternate;
     if (caller) {
       const peer=caller[other]+1,via=paths[other][peer]?.via;
       if (via && via!==path[index].via) alternate=peer;
     }
-    return {
-      previous:index>1?index-1:undefined,
-      next:index+1<path.length?index+1:undefined,
-      alternate
-    };
+    return {...steps,alternate};
   }
 
   function unresolved(site) {
@@ -432,5 +432,5 @@ globalThis.ZephyrCallPath=(()=>{
     return {up,down,entry,path,resolve,origins,workFor,submittedFrom,workState};
   }
 
-  return {index,identity,align,walk};
+  return {index,identity,align,adjacent,walk};
 })();

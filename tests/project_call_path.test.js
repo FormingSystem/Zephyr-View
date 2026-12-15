@@ -226,6 +226,19 @@ test('walk never substitutes a similarly named caller in another file at the sam
   assert.equal(ZephyrCallPath.walk(left,right,'left',1).alternate,undefined);
 });
 
+test('a single reading path steps through its chosen calls without a comparison or graph search',()=>{
+  const [main,commit,save,write]=storageFunctions();
+  const path=callChain(main,commit,save,write);
+  const {adjacent}=ZephyrCallPath;
+  for (const {fn} of path) Object.defineProperty(fn,'calls',{get(){throw Error('unexpected graph search');}});
+  assert.deepEqual(adjacent(path,1),{previous:undefined,next:2});
+  assert.deepEqual(adjacent(path,2),{previous:1,next:3});
+  assert.deepEqual(adjacent(path,3),{previous:2,next:undefined});
+  for (const bad of [0,4,1.5,'1',undefined]) assert.equal(adjacent(path,bad),undefined);
+  assert.equal(adjacent([{fn:main},{fn:commit}],1),undefined);
+  assert.equal(adjacent(path.slice(0,1),1),undefined);
+});
+
 test('walk rejects missing call sites, invalid sides and out-of-range call indices',()=>{
   const {walk}=ZephyrCallPath;
   const [main,step]=readingModel().functions;
