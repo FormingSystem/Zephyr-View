@@ -12,6 +12,7 @@ globalThis.ZephyrCallWalk=(()=>{
       this.nav=pins.nav;
       this.t=pins.t;
       this.original=original;
+      this.route=original.route;
       this.pin=pin;
       this.display=display;
       this.crossing=this.nav.work.crossing;
@@ -19,7 +20,7 @@ globalThis.ZephyrCallWalk=(()=>{
 
     routes() {
       const {nav,pins}=this;
-      const left=nav.index.resolve(this.original.route,nav.states)?.path;
+      const left=nav.index.resolve(this.route,nav.states)?.path;
       if (!this.pin) return left && {left};
       if (pins.entries.get(this.pin.key)!==this.pin) return;
       const right=nav.index.resolve(this.pin.route,nav.states)?.path;
@@ -27,7 +28,7 @@ globalThis.ZephyrCallWalk=(()=>{
     }
 
     get length() {
-      return (this.side==='right'?this.pin:this.original).route.steps.length;
+      return (this.side==='right'?this.pin.route:this.route).steps.length;
     }
 
     end(unavailable=false) {
@@ -58,12 +59,13 @@ globalThis.ZephyrCallWalk=(()=>{
     back() {
       if (!this.routes()) return this.end(true);
       const {pins,nav,display,pin}=this;
+      if (this.route!==this.original.route && !nav.index.resolve(this.original.route,nav.states)) return this.end(true);
       pins.open(this.original,()=>{
         if (!this.routes()) return this.end(true);
         nav.work.crossing=this.crossing;
         if (!pin) {
           if (this.crossing) nav.render();
-          nav.root.querySelector('.call-route')?.focus({preventScroll:true});
+          (nav.root.querySelector('.call-route') || nav.root.querySelector('.call-up'))?.focus({preventScroll:true});
           return;
         }
         nav.drawer='saved';
@@ -135,6 +137,18 @@ globalThis.ZephyrCallWalk=(()=>{
     return true;
   }
 
+  // Inspect a map link without adopting it. Its certain suffix can differ
+  // from the user's chosen path, which must survive the return trip intact.
+  function inspect(nav,path) {
+    const {pins}=nav;
+    const original=!pins.walk?.pin && pins.capture();
+    const route=nav.snapshot(path);
+    if (!original || !nav.index.resolve(route,nav.states)) return nav.go([path[0]],path[1].via);
+    pins.walk=new walk(pins,original);
+    pins.walk.route=route;
+    pins.walk.move('left',1);
+  }
+
   // Each outgoing call belongs to the function above the next level. Read
   // the retained route here, even when the editor has moved up to its root.
   function routeList(nav) {
@@ -183,5 +197,5 @@ globalThis.ZephyrCallWalk=(()=>{
     return list;
   }
 
-  return {start,routeList};
+  return {start,inspect,routeList};
 })();

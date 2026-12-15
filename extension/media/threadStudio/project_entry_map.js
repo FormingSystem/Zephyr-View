@@ -1,0 +1,149 @@
+'use strict';
+
+/** Lay callers above the callee. A shared suffix has one source link per
+ * actual call, independent of how many entries reach it. */
+globalThis.ZephyrEntryMap=(()=>{
+  const {el}=ThreadStudioUI;
+  const at=site=>'L'+site.line+':'+(site.column+1);
+
+  // A click on a shared call can establish the suffix, never the caller above it.
+  function suffix(link) {
+    const path=[{fn:link.node.fn}];
+    for (;link.next;link=link.next) path.push({fn:link.next.node.fn,via:link.node.site});
+    return path;
+  }
+
+  function entryButton(sources,entry,link) {
+    const {nav,t,action}=sources;
+    const {fn,compileState}=entry;
+    const {work,caption}=sources.entryLabel(entry);
+    const item=action('',()=>link?sources.apply(suffix(link)):sources.continue([{fn}],sources.trace.truncated),
+      link?'call-map-entry':'call-map-choice');
+    item.dataset.fn=fn.id;
+    if (work) item.append(el('span','work-tag',t('工作项','Work item')));
+    item.append(el('strong','',caption));
+    if (!link) item.append(el('small','call-file',fn.path+' · '+at(fn)),
+      el('span','call-distance',t('最短 '+entry.distance+' 层',entry.distance+(entry.distance===1?' call':' calls'))+' ›'));
+    sources.badge(item,compileState);
+    item.title=nav.view.label(fn)+' · '+(link?t('采用此路径','Use this path'):t('确认调用路径','Confirm call path'));
+    if (link) {
+      const chosen=nav.path.length===entry.distance+1 && nav.path[0].fn===fn &&
+        suffix(link).every(({via},i)=>nav.path[i].via===via);
+      item.setAttribute('aria-pressed',String(chosen));
+    }
+    return item;
+  }
+
+  function row(sources,link) {
+    const {nav,t,action,trace}=sources;
+    const {fn,site,entry,count}=link.node;
+    const label=entry?entryButton(sources,entry,link):el('strong','call-map-name',fn.name);
+    const title=el('div','call-map-label',label);
+    const item=el('div','call-map-row',el('span','call-map-mark'),title);
+    item.dataset.fn=fn.id;
+    if (!entry) label.title=nav.view.label(fn);
+    if (count>1 && (entry || link.node.children.length>1)) {
+      title.append(el('small','call-map-count',t(count+' 个入口',count+' entries')));
+    }
+    if (!site) {
+      item.classList.add('call-map-target');
+      item.append(el('small','',t('目标','Target')));
+      return item;
+    }
+    const jump=action(site.path.split(/[\\/]/).at(-1)+' '+at(site),()=>{
+      ZephyrCallWalk.inspect(nav,suffix(link));
+    },'call-map-site');
+    jump.dataset.site=site.id;
+    jump.title=[t('从这里走读','Walk from here')+' · '+fn.name+' → '+link.next.node.fn.name,
+      site.path+' · '+at(site),ZephyrProjectDiagram.guard_text(site,t)].filter(Boolean).join('\n');
+    nav.annotate(jump,site);
+    jump.setAttribute('aria-label',jump.title);
+    if (!entry && (trace.state(fn)==='unknown' || trace.state(site)==='unknown')) sources.badge(title,'unknown');
+    item.append(jump);
+    return item;
+  }
+
+  // Fold only uninterrupted chains. Entries and junctions stay visible even
+  // when a page contains many long paths through different helper functions.
+  function branch(sources,node,next) {
+    const link={node,next};
+    const block=el('div','call-map-node');
+    if (node.children.length>1) {
+      const fork=el('div','call-map-fork');
+      for (const caller of node.children) fork.append(branch(sources,caller,link));
+      block.append(fork);
+    } else if (node.children.length) {
+      const chain=[];
+      let child=node.children[0],tail=link;
+      while (!child.entry && child.children.length===1) {
+        tail={node:child,next:tail};
+        chain.push(tail);
+        child=child.children[0];
+      }
+      block.append(branch(sources,child,tail));
+      if (chain.length) {
+        chain.reverse();
+        const reveal=()=>chain.map(hop=>row(sources,hop));
+        if (chain.length<4) block.append(...reveal());
+        else {
+          const {t,action}=sources;
+          const fold=action(t('展开 '+chain.length+' 层','Show '+chain.length+' calls'),()=>{
+            const rows=reveal();
+            fold.replaceWith(...rows);
+            rows[0].querySelector('button').focus({preventScroll:true});
+          },'call-map-fold');
+          block.append(fold);
+        }
+      }
+    }
+    block.append(row(sources,link));
+    return block;
+  }
+
+  function draw(sources,list,key,size) {
+    const {t,action,trace}=sources;
+    list.classList.add('call-map-view');
+    const body=el('div','call-results call-map-body');
+    const rows=trace.roots.map(entry=>({entry,key:key(entry)}));
+    const render=filtered=>{
+      body.replaceChildren();
+      if (filtered) sources.mapPage=0;
+      const query=sources.query.trim().toLowerCase();
+      const matches=query?rows.filter(row=>row.key.includes(query)):rows;
+      if (!matches.length) {
+        body.append(el('small','call-empty',t('没有匹配项','No matches')));
+        return;
+      }
+      const page=sources.mapPage,start=page*size;
+      const {tree,choices}=trace.entryMap(matches.slice(start,start+size).map(row=>row.entry));
+      const legend=el('div','call-map-legend',el('small','',t('最短路径 ↓','Shortest paths ↓')));
+      if (!tree?.count) legend.append(el('strong','',sources.nav.view.by_id.get(sources.nav.view.selected).name));
+      if (matches.length>size) {
+        const turn=(text,delta,disabled)=>{
+          const button=action(text,()=>{
+            sources.mapPage+=delta;
+            render();
+            list.scrollTop=0;
+            body.querySelector('.call-map-pages button:enabled').focus({preventScroll:true});
+          },'call-map-turn');
+          button.disabled=disabled;
+          return button;
+        };
+        legend.append(el('span','call-map-pages',turn(t('上一页','Previous'),-1,!page),
+          el('span','',(start+1)+'–'+Math.min(start+size,matches.length)+' / '+matches.length),
+          turn(t('下一页','Next'),1,start+size>=matches.length)));
+      }
+      body.append(legend);
+      if (tree?.count) body.append(branch(sources,tree));
+      if (choices.length) {
+        const unresolved=el('div','call-map-choices',el('small','',
+          t('待确认 · 选择调用位置','Needs confirmation · Choose call site')));
+        for (const entry of choices) unresolved.append(entryButton(sources,entry));
+        body.append(unresolved);
+      }
+    };
+    sources.results(list,body,rows.length>=6,render);
+  }
+
+  return {draw};
+})();

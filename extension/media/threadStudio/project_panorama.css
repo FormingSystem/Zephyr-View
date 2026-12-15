@@ -99,6 +99,71 @@
 .call-pin-detail {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--diagram-muted);}
 .call-restore[aria-pressed=true] {box-shadow:inset 3px 0 var(--diagram-accent);}
 .pan-call-path .call-diff:enabled {border-color:var(--diagram-border);}
+.pan-call-path .call-origin-map {border-color:var(--diagram-border);}
+.call-list.call-map-view {max-height:min(38vh,28rem);}
+.diagram-pane-expanded>.pan-call-path:has(.call-map-view) {display:flex;flex-direction:column;max-height:48%;}
+.diagram-pane-expanded>.pan-call-path:has(.call-map-view)>.call-bar {flex:none;}
+.call-map-view .call-summary {border-bottom:1px solid var(--diagram-border);}
+.call-map-body {
+  --muted-rail:color-mix(in srgb,var(--diagram-accent) 58%,var(--diagram-paper));
+  padding:.1em .4em .4em;overflow-wrap:anywhere;
+}
+.call-map-legend,.call-map-pages,.call-map-label,.pan-call-path :is(.call-map-entry,.call-map-choice) {
+  display:flex;flex-wrap:wrap;align-items:center;gap:.2em .5em;
+}
+.call-map-legend {color:var(--diagram-muted);justify-content:space-between;padding:.25em .18em;}
+.call-map-pages {font-variant-numeric:tabular-nums;}
+.call-map-node {--rail:var(--muted-rail);position:relative;}
+.call-map-fork {--inset:min(1.6em,5cqi);padding-inline-start:var(--inset);}
+.call-map-fork .call-map-fork .call-map-fork {--inset:1.65cqi;}
+.call-map-row {
+  display:grid;grid-template-columns:1.45em minmax(0,1fr) fit-content(42%);align-items:center;gap:.4em;
+  position:relative;min-height:2.35em;box-sizing:border-box;border-radius:4px;
+}
+.call-map-count {color:var(--diagram-muted);font-weight:500;}
+.call-map-label {min-width:0;}
+.call-map-name {padding:.24em .35em;}
+.call-map-mark {
+  justify-self:center;width:.64em;height:.64em;background:var(--rail);
+  border-radius:50%;position:relative;z-index:0;
+}
+.call-map-row:not(:first-child) .call-map-mark {
+  width:.86em;height:.62em;clip-path:polygon(0 0,100% 0,50% 100%);border-radius:0;
+}
+/* In a fork, only the last row of each sibling meets the common rail.
+   All intermediate calls keep their own straight, vertical connection. */
+.call-map-row:not(:first-child)::before,.call-map-row:not(.call-map-target)::after,
+.call-map-fork>.call-map-node+.call-map-node::before {
+  position:absolute;content:'';left:calc(.725em - 1px);height:50%;border-left:2px solid var(--rail);
+  top:0;pointer-events:none;
+}
+.call-map-row:not(.call-map-target)::after {top:50%;box-sizing:border-box;}
+.call-map-fork>.call-map-node>.call-map-row:last-child::after {
+  left:calc(.725em - var(--inset) - 1px);width:var(--inset);border-top:2px solid var(--rail);
+}
+.call-map-fork>.call-map-node+.call-map-node::before {
+  left:calc(.725em - var(--inset) - 1px);height:100%;border-color:var(--muted-rail);
+}
+.call-map-fork>.call-map-node:has(.call-map-row:is(:hover,:focus-within))~.call-map-node::before {
+  border-color:var(--diagram-accent);
+}
+.pan-call-path :is(.call-map-entry,.call-map-choice,.call-map-site) {
+  white-space:normal;overflow-wrap:anywhere;min-width:0;text-align:start;padding:.24em .35em;
+}
+.pan-call-path .call-map-site {text-align:end;font-family:var(--vscode-editor-font-family,monospace);}
+.call-map-target {padding-inline-end:.5em;color:var(--diagram-text);background:var(--vscode-editor-inactiveSelectionBackground);}
+.call-map-target small {color:var(--diagram-muted);}
+.pan-call-path .call-map-fold {
+  display:block;white-space:normal;padding-inline-start:2.25em;
+  background:linear-gradient(var(--rail),var(--rail)) calc(.725em - 2px) center/2px 100% no-repeat;
+}
+.call-map-node:has(.call-map-row:is(:hover,:focus-within)) {--rail:var(--diagram-accent);}
+.call-map-node:has(> :is(.call-map-node,.call-map-fork) .call-map-row:is(:hover,:focus-within))>.call-map-row,
+.call-map-row:is(:hover,:focus-within),.call-map-row:is(:hover,:focus-within) ~ .call-map-row {
+  background:color-mix(in srgb,var(--diagram-accent) 12%,var(--diagram-paper));
+}
+.call-map-choices {border-top:1px solid var(--diagram-border);margin-top:.35em;padding:.45em .15em 0;color:var(--diagram-muted);}
+.pan-call-path .call-map-choice {width:100%;padding-block:.38em;}
 .call-list.call-diff-view {max-height:min(35vh,24rem);}
 .diagram-pane-expanded>.pan-call-path:has(.call-diff-view) {display:flex;flex-direction:column;max-height:44%;}
 .diagram-pane-expanded>.pan-call-path:has(.call-diff-view)>.call-bar {flex:none;}

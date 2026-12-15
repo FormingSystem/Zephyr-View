@@ -19,6 +19,7 @@ globalThis.ZephyrCallSources=(()=>{
     cancel() {
       this.asyncSources=false;
       this.trace=undefined;
+      this.mapPage=undefined;
       this.choices=[];
       this.query='';
     }
@@ -44,12 +45,12 @@ globalThis.ZephyrCallSources=(()=>{
       this.redraw();
     }
 
-    continue(path) {
+    continue(path,confirm=false) {
       const {nav,trace}=this;
       const root=path[0].fn.id;
       while (path.at(-1).fn.id!==nav.view.selected) {
         const groups=trace.options(root,path.at(-1).fn.id);
-        if (groups.length!==1 || groups[0].sites.length!==1) {
+        if (confirm || groups.length!==1 || groups[0].sites.length!==1) {
           // Store only the prefix at each decision. Backtracking never issues
           // a new control-flow request or commits a partial path.
           this.choices.push({path,groups,query:this.query});
@@ -127,6 +128,12 @@ globalThis.ZephyrCallSources=(()=>{
       return list;
     }
 
+    entryLabel({fn,label}) {
+      const work=this.nav.index.workFor(fn.id,this.nav.states).length>0;
+      const caption=work?label+' · '+fn.name:label===fn.name?fn.name:label+' → '+fn.name;
+      return {work,caption};
+    }
+
     drawRoots(list,bar) {
       const {el}=ThreadStudioUI,{t,trace,nav}=this;
       const n=trace.roots.length;
@@ -136,15 +143,28 @@ globalThis.ZephyrCallSources=(()=>{
           'No bound entry found. Only direct calls are followed. Check indirect calls and asynchronous triggers separately.')));
         return;
       }
-      this.rows(list,trace.roots.map(({fn,label,distance,compileState})=>({
-        key:words(label,fn.name,fn.path,at(fn)),
+      const mapped=this.mapPage!==undefined;
+      if (n>1) {
+        const toggle=this.action(mapped?t('入口列表','Entry list'):t('入口汇合图','Entry map'),()=>{
+          this.mapPage=mapped?undefined:0;
+          this.redraw(this.query);
+          nav.root.querySelector('.call-origin-map')?.focus({preventScroll:true});
+        },'call-origin-map');
+        toggle.title=mapped?t('返回入口列表','Return to entry list'):
+          t('查看多条最短路径在哪里汇合','Show where shortest paths converge');
+        bar.append(toggle);
+      }
+      const key=({fn,label})=>words(label,fn.name,fn.path,at(fn));
+      if (mapped) return ZephyrEntryMap.draw(this,list,key,pageSize);
+      this.rows(list,trace.roots.map(entry=>({
+        key:key(entry),
         build:()=>{
+          const {fn,distance,compileState}=entry;
           const item=this.action('',()=>this.continue([{fn}]),'call-origin');
           item.dataset.fn=fn.id;
           item.setAttribute('aria-pressed',String(fn.id===nav.path[0].fn.id));
           item.title=nav.view.label(fn)+' · '+t('沿最短路径追溯','Follow a shortest path');
-          const work=nav.index.workFor(fn.id,nav.states).length;
-          const caption=work?label+' · '+fn.name:label===fn.name?fn.name:label+' → '+fn.name;
+          const {work,caption}=this.entryLabel(entry);
           if (work) item.append(el('span','work-tag',t('工作项','Work item')));
           item.append(el('strong','',caption),el('small','call-file',fn.path));
           this.badge(item,compileState);
@@ -295,8 +315,13 @@ globalThis.ZephyrCallSources=(()=>{
         };
         append();
       };
-      if (this.query || rows.length>=6 || count>=10) {
-        const search=el('input','call-filter');
+      this.results(list,body,rows.length>=6 || count>=10,render);
+    }
+
+    results(list,body,searchable,render) {
+      const {nav,t}=this;
+      if (this.query || searchable) {
+        const search=ThreadStudioUI.el('input','call-filter');
         search.type='search';
         search.placeholder=t('筛选函数、路径或行列','Filter by function, path or location');
         search.setAttribute('aria-label',search.placeholder);
@@ -304,7 +329,7 @@ globalThis.ZephyrCallSources=(()=>{
         search.addEventListener('input',()=>{
           if (!nav.root.contains(search)) return;
           this.query=search.value;
-          render();
+          render(true);
         });
         list.append(search);
       }

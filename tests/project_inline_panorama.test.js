@@ -212,7 +212,7 @@ function exercise({model,graphs}) {
 
 function runStudio(t,input,exercise) {
   return exercise_webview(t,{scripts:['ui','classDiagram','call_paths','projectCallTree','sourceRelations','resultList','studioToolbar',
-    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_walk','project_path_comparison','project_path_pins','project_work_links','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
+    'project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_walk','project_path_comparison','project_path_pins','project_work_links','project_entry_map','project_call_sources','project_call_navigation','flowRoutePalette','project_inline_flow','project_panorama_modules',
     'project_panorama','project_function_graph','project_flow','project_concurrency','project_object_trace','source_uml_model','source_uml_view','project_studio'],
     styles:['toolIcons','sourceRelations','classDiagram','project_flow','project_concurrency','project_panorama','project_object_trace','project_studio','project_diagram','flowRouteColors'],
     body:'<main id="project-studio"></main><script>const messages=[];function acquireVsCodeApi(){return {postMessage:m=>messages.push(m),getState:()=>({}),setState(){}};}</script>',
@@ -714,6 +714,7 @@ test('entry routes reuse build evidence, mark uncertain conditions and never inv
     };
     answer();trace('paint');
     const root=path.querySelector('.call-origin');
+    check(!path.querySelector('.call-origin-map'),'a single entry needs no merge view');
     check(root?.textContent.includes('2 calls') && root.querySelector('.call-warning'),
       'exclude proven inactive direct call and label uncertain remaining path');
     root.click();
@@ -1707,3 +1708,148 @@ test('a collapsed path opens at its start, keeps the inspected caller in view an
     check(messages.length===now && !one('.call-walk') && !one('.call-route-view'),'a stale control cannot revisit the old call');
   });
 });
+
+test('entry map joins precise shared calls only and walks the suffix without inventing a caller',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {','  IRQ_CONNECT(18, 2, key_isr, NULL, 0);','  shared_save();','  return 0;','}',
+      'void key_isr(void) {','  save_config(); save_config();','}'],
+    'work.c':['void save_work_fn(struct k_work *work) {','  if (dirty) shared_save();','}',
+      'K_WORK_DEFINE(save_work, save_work_fn);'],
+    'storage.c':['void shared_save(void) {','  commit_config();','}','void commit_config(void) {','  save_config();','}',
+      'void save_config(void) {','  int writes = 0;','  ++writes;','}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    const fn=name=>model.functions.find(f=>f.name===name);
+    const target=fn('save_config'),work=fn('save_work_fn'),shared=fn('shared_save'),irq=fn('key_isr');
+    receive({type:'openProjectStudio',application:'Entry map',trusted:true});receive(model);answer();
+    receive({type:'projectLocation',uri:target.uri,line:9,column:3});answer();
+    const path=document.querySelector('.pan-path .pan-call-path'),page=path.parentNode;
+    const all=s=>[...path.querySelectorAll(s)],one=s=>path.querySelector(s);
+    const click=s=>{
+      const b=one(s);check(b && !b.disabled,'enabled button '+s);b.click();
+    };
+    const trail=()=>all('.call-level').map(n=>model.functions.find(f=>String(f.id)===n.dataset.fn).name).join('/');
+    const open=()=>{click('.call-up');click('.call-origins');click('.call-origin-map');};
+    const port=page.querySelector('.pan-viewport'),scene=page.querySelector('.pan-scene');
+    port.dispatchEvent(new WheelEvent('wheel',{deltaX:47,deltaY:32,cancelable:true}));
+    const view=scene.style.transform,before=messages.length;
+    click('.call-up');click('.call-origins');
+    check(!one('.call-map-view') && all('.call-origin').length===3,'map is opt-in for multiple bound entries');
+    click('.call-origin-map');
+    const entries=all('.call-map-entry'),rows=all('.call-map-row');
+    check(entries.length===2 && one('.call-map-entry .work-tag') && one('.call-map-choice').textContent.includes('IRQ 18'),
+      'work item is its own entry, a choice on another branch stays unmerged');
+    check(rows.length===5 && rows.slice(-3).map(row=>row.dataset.fn).join('/')===[shared,fn('commit_config'),target].map(f=>f.id).join('/') &&
+      one('.call-map-count').textContent==='2 entries' && all('.call-map-site').length===4,'two entries converge on the same two calls');
+    const worker=one('.call-map-entry[data-fn="'+work.id+'"]');
+    worker.focus();
+    const background=el=>getComputedStyle(el).backgroundColor;
+    check(background(worker.closest('.call-map-row'))===background(rows.at(-2)) &&
+      background(entries.find(e=>e!==worker).closest('.call-map-row'))!==background(rows.at(-2)),
+      'keyboard focus highlights the connected chain, excluding sibling callers');
+    check(one('.call-map-site[data-site="'+work.calls[0].id+'"]').title.includes('dirty'),'guard carried on exact source link');
+    check(one('.call-map-view').scrollWidth<=one('.call-map-view').clientWidth+1,'fits the split');
+    const stale=one('.call-map-site');
+    click('.call-map-choice');
+    check(all('.call-branch').length===2 && all('.call-branch')[1].textContent.includes('L7:18'),'same-line IRQ positions stay distinct');
+    click('.call-previous');stale.click();
+    check(one('.call-map-view') && messages.length===before && view===scene.style.transform,'back preserves preview and ignores stale clicks');
+    click('.call-origin-map');
+    check(all('.call-origin').length===3 && one('.call-compare'),'list and comparisons still available');
+    click('.call-origin-map');click('.call-map-entry[data-fn="'+work.id+'"]');
+    check(trail()==='save_work_fn/shared_save/commit_config/save_config' && messages.length===before &&
+      view===scene.style.transform,'adopt a route without moving the camera or source');
+    open();
+    check(one('.call-map-entry[aria-pressed=true]').dataset.fn===String(work.id),'chosen route is marked when reopening');
+    click('.call-map-site[data-site="'+shared.calls[0].id+'"]');
+    check(messages.at(-1).op==='reveal' && messages.at(-1).id===shared.calls[0].id,'jump to source of the shared call');
+    answer();
+    check(trail()==='shared_save' && one('.call-walk-count').textContent==='Call 1/2','walk retains just the certain suffix');
+    click('.call-walk-return');
+    check(trail()==='save_work_fn/shared_save/commit_config/save_config' && scene.style.transform===view &&
+      page.querySelector('.flow-step[aria-pressed=true]').textContent.includes('++writes'),'return to the chosen path, statement and camera');
+    open();click('.call-map-choice');all('.call-branch')[1].click();click('.call-parent');
+    check(messages.at(-1).id===irq.calls[1].id,'manual choice adopts exact second IRQ call');
+  }));
+
+test('entry map pages bound entries before drawing and unfolds long private runs on demand',browser_required,t=>{
+  const readers=Array.from({length:26},(_,i)=>'reader_'+i);
+  const files={
+    'main.c':['int main(void) { checkpoint(); return 0; }'],
+    'worker.c':readers.flatMap((name,i)=>['void '+name+'(void) { '+(i===25?'phase0':'checkpoint')+'(); }',
+      'K_THREAD_DEFINE(thread_'+i+', 1024, '+name+', 0, 0, 0, 5, 0, 0);']),
+    'helpers.c':[...Array.from({length:7},(_,i)=>'void phase'+i+'(void) { '+(i===6?'checkpoint':'phase'+(i+1))+'(); }')],
+    'storage.c':['void checkpoint(void) {','  flush();','}']
+  };
+  return runStudio(t,application(files),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    const fn=name=>model.functions.find(f=>f.name===name);
+    receive({type:'openProjectStudio',application:'Paging entries',trusted:true});receive(model);answer();
+    receive({type:'projectLocation',uri:fn('checkpoint').uri,line:2,column:3});answer();
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const all=s=>[...path.querySelectorAll(s)],one=s=>path.querySelector(s),click=s=>one(s).click();
+    const search=query=>{
+      const input=one('.call-filter');
+      input.value=query;
+      input.dispatchEvent(new Event('input'));
+    };
+    const start=messages.length;
+    click('.call-up');click('.call-origins');click('.call-origin-map');
+    check(all('.call-map-entry').length===24 && !one('.call-map-fold') && one('.call-map-count').textContent==='24 entries' &&
+      one('.call-map-pages').textContent.includes('1–24 / 27'),'one page only, visible join count and page range');
+    click('.call-map-turn:enabled');
+    check(all('.call-map-entry').length===3 && one('.call-map-count').textContent==='3 entries' &&
+      one('.call-map-fold').textContent==='Show 6 calls','long private chain starts collapsed with last caller still visible');
+    search('no such reader');
+    check(one('.call-empty') && !one('.call-map-turn'),'no stale fork or pages');
+    search('thread_25');
+    check(all('.call-map-entry').length===1 && !one('.call-map-count') && all('.call-map-row').length===2,
+      'filter reaches entries outside page one');
+    click('.call-origin-map');
+    check(all('.call-origin').length===1 && one('.call-filter').value==='thread_25','list retains the map filter');
+    click('.call-origin-map');click('.call-map-fold');
+    check(all('.call-map-row').length===9 && all('.call-map-site').every((site,i)=>
+      site.dataset.site===String(fn(i?'phase'+(i-1):'reader_25').calls[0].id)) &&
+      document.activeElement===all('.call-map-site')[1],'all hidden calls revealed in order, focus on the first new call');
+    check(messages.length===start,'pagination, search and expand are local');
+    const stale=one('.call-map-site');
+    receive({type:'projectFlow',status:'loading'});receive({...model,revision:55});answer();
+    const count=messages.length;
+    stale.click();
+    check(!one('.call-map-view') && !one('.call-walk') && messages.length===count,'a detached map cannot jump after refresh');
+  });
+});
+
+test('entry map respects build conditions when a shorter call is compiled out',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {','#if FAST','  paint();','#else','  render();','#endif','  return 0;','}'],
+    'display.c':['void tick(void) { render(); }','K_THREAD_DEFINE(display, 1024, tick, 0, 0, 0, 5, 0, 0);',
+      'void render(void) {','#ifdef OPTIONAL','  paint();','#endif','}'],
+    'output.c':['void paint(void) { flush(); }']
+  },{macros:new Map([['FAST','0']])}),({model,graphs})=>{
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    receive({type:'openProjectStudio',application:'Build evidence',trusted:true});receive(model);answer();
+    const fn=name=>model.functions.find(f=>f.name===name),paint=fn('paint');
+    receive({type:'projectLocation',uri:paint.uri,line:paint.line,column:paint.column});answer();
+    const path=document.querySelector('.pan-path .pan-call-path');
+    for (const key of ['up','origins','origin-map']) path.querySelector('.call-'+key).click();
+    const main=path.querySelector('.call-map-row[data-fn="'+fn('main').id+'"]');
+    if (!main.querySelector('.call-map-site').textContent.includes('L5:3') ||
+      path.querySelector('.call-map-site[data-site="'+fn('main').calls[0].id+'"]')) throw Error('inactive shortcut');
+    if (path.querySelectorAll('.call-map-entry .call-warning').length!==2 ||
+      !path.querySelector('.call-map-row[data-fn="'+fn('render').id+'"] .call-warning')) throw Error('uncertain shared segment');
+  }));

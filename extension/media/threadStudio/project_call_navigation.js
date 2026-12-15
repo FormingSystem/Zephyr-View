@@ -73,8 +73,8 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.render();
     }
 
-    snapshot() {
-      if (this.model) return {app:this.model.applicationUri,steps:this.path.map(({fn,via})=>[identity(fn),identity(via)]),
+    snapshot(path=this.path) {
+      if (this.model) return {app:this.model.applicationUri,steps:path.map(({fn,via})=>[identity(fn),identity(via)]),
         selected:identity(this.selectedSite)};
     }
 
