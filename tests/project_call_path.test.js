@@ -1,0 +1,156 @@
+'use strict';
+
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {inspect_buffer}=require('../extension/liveSourceGraph');
+const {build_project_flow}=require('../extension/studio_project_flow');
+require('../extension/media/threadStudio/project_call_path');
+
+function file(path,source,inBuild=true) {
+  const uri=name=>({scheme:'file',path:name,toString:()=>'file://'+name,with:({path})=>uri(path)});
+  const text=source.join('\n');
+  return {uri:uri('/app/'+path),path,text,inBuild,graph:inspect_buffer(path,text).graph};
+}
+const names=rows=>rows.map(row=>row.fn.name);
+
+test('source-order groups preserve repeated sites, their guards and the exact selected route',()=>{
+  const model=build_project_flow([
+    file('main.c',['int main(void) { run(); return 0; }']),
+    file('runtime.c',[
+      'void run(void) { update(); }',
+      'static void update(void) {',
+      '  policy();',
+      '  if (changed) invalidate();',
+      '  if (tick()) invalidate();',
+      '}',
+      'static void policy(void) { invalidate(); }'
+    ]),
+    file('view.c',['void invalidate(void) { finish(0); }','void finish(int complete) {}'])
+  ]);
+  const [main,run,update,policy,invalidate,finish]=model.functions;
+  const idx=ZephyrCallPath.index(model);
+  assert.equal(idx.entry(main.id),'main');
+  assert.equal(idx.entry(update.id),undefined);
+  assert.deepEqual(names(idx.path(policy.id)),['main','run','update','policy']);
+  assert.deepEqual(idx.path(policy.id).map(row=>row.via),[undefined,main.calls[0],run.calls[0],update.calls[0]]);
+  assert.deepEqual(idx.down(update.id).map(group=>group.name),['policy','invalidate','tick']);
+  const group=idx.down(update.id)[1];
+  assert.equal(group.fn,invalidate);
+  assert.equal(group.sites[0],update.calls[1]);
+  assert.equal(group.sites[1],update.calls[3]);
+  assert.deepEqual(group.sites.map(row=>row.line),[4,5]);
+  assert.notEqual(group.sites[0].guards[0].id,group.sites[1].guards[0].id);
+  const callers=idx.up(invalidate.id);
+  assert.deepEqual(names(callers),['update','policy']);
+  assert.deepEqual(callers[0].sites,group.sites);
+  assert.equal(callers[1].sites[0],policy.calls[0]);
+  assert.deepEqual(names(idx.path(finish.id)),['invalidate','finish']);
+  const chosen=[...idx.path(update.id),{fn:invalidate,via:callers[0].sites[1]}];
+  assert.equal(chosen.at(-1).via.line,5);
+  assert.deepEqual(names(idx.path(invalidate.id)),['invalidate']);
+  assert.equal(idx.path(finish.id)[1].via,invalidate.calls[0]);
+  assert.equal(idx.down(update.id),idx.down(update.id));
+  assert.equal(idx.up(invalidate.id),idx.up(invalidate.id));
+});
+
+test('one caller at two columns still requires a site choice and an uncalled function is not an entry',()=>{
+  const model=build_project_flow([file('two.cpp',[
+    'int helper() { return sample(1) + sample(2); }',
+    'int sample(int n) { return n; }'
+  ])]);
+  const [helper,sample]=model.functions,idx=ZephyrCallPath.index(model);
+  const [caller]=idx.up(sample.id);
+  assert.equal(caller.fn,helper);
+  assert.deepEqual(caller.sites.map(site=>site.column),[22,34]);
+  assert.equal(idx.entry(helper.id),undefined);
+  assert.deepEqual(names(idx.path(sample.id)),['sample']);
+  assert.deepEqual(idx.down(sample.id),[]);
+  assert.deepEqual(idx.path(-1),[]);
+});
+
+test('indirect calls, macros, ambiguous C++ overloads and archives are inspectable leaves',()=>{
+  const model=build_project_flow([file('source.cpp',[
+    'void use(void (*fp)()) { fp(); OPAQUE(); run(1); external(); lib(); k_sem_give(&ready); }',
+    'int run(int n) { return n; }',
+    'double run(double n) { return n; }',
+    'void fp() {}'
+  ])]);
+  const [use,...candidates]=model.functions;
+  use.calls.find(site=>site.name==='lib').linkedArchive='libc.a(lib.o)';
+  const idx=ZephyrCallPath.index(model);
+  assert.deepEqual(idx.down(use.id).map(group=>[group.name,group.reason]),[
+    ['fp','indirect'],['OPAQUE','macro'],['run','ambiguous'],['external','unresolved'],['lib','library']
+  ]);
+  for (const group of idx.down(use.id)) assert.equal(group.fn,undefined);
+  for (const candidate of candidates) assert.deepEqual(idx.up(candidate.id),[]);
+});
+
+test('thread and IRQ registration label only the bound entry, not a synchronous call from the registrar',()=>{
+  const model=build_project_flow([file('irq.c',[
+    'void init(void) { IRQ_CONNECT(0, 1, handler, 0, 0); }',
+    'void handler(void) { drain(); }',
+    'void worker(void) { drain(); }',
+    'void drain(void) {}',
+    'K_THREAD_DEFINE(sampler, 1024, worker, 0, 0, 0, 5, 0, 0);'
+  ])]);
+  const [init,handler,worker,drain]=model.functions;
+  const idx=ZephyrCallPath.index(model);
+  assert.equal(idx.entry(init.id),undefined);
+  assert.equal(idx.entry(handler.id),'IRQ 0');
+  assert.equal(idx.entry(worker.id),'sampler');
+  assert.equal(idx.entry(drain.id),undefined);
+  assert.deepEqual(idx.up(handler.id),[]);
+  assert.deepEqual(idx.up(worker.id),[]);
+  assert.deepEqual(names(idx.up(drain.id)),['handler','worker']);
+  assert.deepEqual(names(idx.path(drain.id)),['drain']);
+});
+
+test('an excluded file or callback binding cannot inject a caller into the current build',()=>{
+  const model=build_project_flow([
+    file('app.c',['int main(void) { subscribe(); return 0; }','void notify(void) {}']),
+    file('alternate.c',['int main(void) { notify(); return 0; }'],false)
+  ]);
+  const [main,notify,alternate]=model.functions;
+  main.calls[0].callbackTargets=[notify.id];
+  const idx=ZephyrCallPath.index(model);
+  assert.equal(idx.entry(main.id),'main');
+  assert.equal(idx.entry(alternate.id),undefined);
+  assert.equal(idx.down(alternate.id)[0].reason,'unresolved');
+  assert.deepEqual(idx.up(notify.id),[]);
+});
+
+test('only unique unconditional bindings stop an otherwise unambiguous source path',()=>{
+  const [caller,handler,child]=[
+    {id:1,name:'caller',calls:[{direction:'call',name:'handler',targets:[2]}]},
+    {id:2,name:'handler',calls:[{direction:'call',name:'child',targets:[3]}]},
+    {id:3,name:'child',calls:[]}
+  ];
+  const functions=[caller,handler,child];
+  const entries=[{name:'uncertain',targets:[2,3]},{name:'optional',conditional:true,targets:[2]}];
+  const inferred=ZephyrCallPath.index({functions,entries});
+  assert.equal(inferred.entry(handler.id),undefined);
+  assert.deepEqual(names(inferred.path(child.id)),['caller','handler','child']);
+  const bound=ZephyrCallPath.index({functions,entries:[...entries,{name:'worker',targets:[2]}]});
+  assert.equal(bound.entry(handler.id),'worker');
+  assert.deepEqual(names(bound.path(child.id)),['handler','child']);
+  assert.deepEqual(names(bound.up(handler.id)),['caller']);
+});
+
+test('cycles and very deep chains stay bounded with no invented first-site evidence',()=>{
+  const model=build_project_flow([file('cycle.c',[
+    'void left(void) { right(); }','void right(void) { left(); }','void self(void) { self(); }'
+  ])]);
+  const [left,right,self]=model.functions,idx=ZephyrCallPath.index(model);
+  const path=idx.path(left.id);
+  assert.deepEqual(names(path),['right','left']);
+  assert.equal(path[0].via,undefined);
+  assert.equal(path[1].via,right.calls[0]);
+  assert.deepEqual(idx.path(self.id),[{fn:self,via:undefined}]);
+  assert.equal(idx.down(self.id)[0].fn,self);
+  const functions=Array.from({length:20000},(_,id)=>({id,name:'f'+id,
+    calls:id?[{name:'f'+(id-1),direction:'call',targets:[id-1]}]:[]}));
+  const deep=ZephyrCallPath.index({functions}).path(0);
+  assert.equal(deep.length,64);
+  assert.equal(deep[0].via,undefined);
+  assert.equal(deep.at(-1).fn,functions[0]);
+});
