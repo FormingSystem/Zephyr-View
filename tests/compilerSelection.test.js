@@ -458,6 +458,39 @@ test('grouped ARCH and Kconfig checks select GNU and LLVM targets, ignoring quot
   assert.equal(await label('arm',[]),undefined,'incomplete outer command');
 });
 
+test('LLVM discovery requires guarded targets, not unrelated ARCH flags or disabled assignments',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const file=await put(sdk,'cmake/zephyr/llvm/target.cmake',[
+    'if(ARCH STREQUAL x86)','  list(APPEND TOOLCHAIN_C_FLAGS -m32)','endif()',
+    'if((ARCH STREQUAL arm OR ARCH STREQUAL arm64) AND CONFIG_BOARD_LLVM)',
+    '  set(triple arm-vendor)','elseif(CONFIG_ALLOW AND "riscv" STREQUAL ARCH)',
+    '  set(triple riscv-vendor)','elseif(ARCH STREQUAL mips OR CONFIG_OTHER)',
+    '  set(triple mystery)','endif()',
+    'if(DEFINED triple)','  set(CMAKE_C_COMPILER_TARGET ${triple})','endif()'
+  ].join('\n'));
+  const label=async(arch,flags)=>(await catalog.sdk_catalog(sdk,base,{
+    arch,config:flags && new Map(flags.map(name=>['CONFIG_'+name,'y']))
+  })).options.find(row=>row.family==='llvm')?.label;
+  assert.equal(await label('x86',[]),undefined,'flags alone are not a target');
+  assert.equal(await label('arm'),undefined,'missing Kconfig facts cannot enable a conditional target');
+  assert.equal(await label('arm',[]),undefined);
+  assert.equal(await label('arm',['BOARD_LLVM']),'LLVM · Clang · arm-vendor');
+  assert.equal(await label('arm64',['BOARD_LLVM']),'LLVM · Clang · arm-vendor');
+  assert.equal(await label('riscv',['ALLOW']),'LLVM · Clang · riscv-vendor');
+  assert.equal(await label('mips',[]),undefined,'an OR branch can match without testing ARCH');
+  assert.equal(await label('sparc',['OTHER']),undefined);
+  await fs.writeFile(file,[
+    'if(ARCH STREQUAL arm)','  if(CONFIG_USE_V8)','    set(triple arm-v8)','  endif()','endif()',
+    'if(NOT (ARCH STREQUAL arm64))','  set(triple unknown)','endif()'
+  ].join('\n'));
+  assert.equal(await label('arm',[]),undefined,'a known inactive assignment cannot select an SDK');
+  assert.equal(await label('arm',['USE_V8']),'LLVM · Clang','two distinct targets do not resolve a triple');
+  assert.equal(await label('x86',[]),undefined);
+  await fs.writeFile(file,'if(ARCH STREQUAL arm)\nset(triple incomplete)\n');
+  assert.equal(await label('arm',[]),undefined,'unclosed guard');
+});
+
 test('SDK rules reuse parsed programs, never board decisions, and follow edits and explicit refresh',async t=>{
   const {sdk,base}=await fixture(t);
   const {sdkTargetRules}=require('../extension/toolchainDiscoveryCache');

@@ -224,20 +224,34 @@ function* cmakeCommands(script) {
   }
 }
 
+// For a true AND, either operand can require ARCH. For a true OR, both
+// must require it. Keep CMake's left-to-right order, including nested groups.
+function requiresArchitecture(test) {
+  if (test.negative) return false;
+  if (test.names) return true;
+  if (!test.terms) return false;
+  const {terms}=test;
+  let required=requiresArchitecture(terms[0]);
+  for (let i=1;i<terms.length;i+=2) {
+    const other=requiresArchitecture(terms[i+1]);
+    required=terms[i]==='AND' ? required || other : required && other;
+  }
+  return required;
+}
+
 function targetRules(script) {
-  const steps=[],architectures=new Set();
+  const steps=[];
   let direct=false;
   for (const {command,args} of cmakeCommands(script)) {
     if (command==='if' || command==='elseif') {
       const test=targetCondition(args);
-      for (const arch of test.names || []) architectures.add(arch);
-      steps.push({command,...test});
+      steps.push({command,guard:requiresArchitecture(test),...test});
     } else if (command==='set' || command==='unset') {
       if (args[0]==='CMAKE_C_COMPILER_TARGET') direct=true;
       steps.push({command,args});
     } else if (command==='else' || command==='endif') steps.push({command});
   }
-  return {steps,architectures,variable:direct?'CMAKE_C_COMPILER_TARGET':'triple'};
+  return {steps,variable:direct?'CMAKE_C_COMPILER_TARGET':'triple'};
 }
 
 // Script contents are independent of paths and build flags. Keep only
@@ -258,38 +272,47 @@ function targetValue(word,facts,triple) {
   if (/^[\w.-]+$/.test(token)) return token;
 }
 
-function literalTarget(rules, facts, variable) {
-  if (!facts.arch) return;
+function targetSelection(rules, facts, variable) {
+  if (!facts.arch) return {};
   const branches=[], candidates=new Set();
-  let triple;
+  let triple,supported=false;
+  function branch(taken,step) {
+    const matches=step.command==='else' ? true : condition(step,facts,triple);
+    const next=nextBranch(taken,matches);
+    next.guarded=step.guard && next.active;
+    branches.push(next);
+  }
   for (const step of rules.steps) {
     const {command}=step;
-    if (command==='if') branches.push(nextBranch(false,condition(step,facts,triple)));
+    if (command==='if') branch(false,step);
     else if (command==='endif') {
-      if (!branches.pop()) return;
+      if (!branches.pop()) return {};
     } else if (command==='elseif' || command==='else') {
       const previous=branches.pop();
-      if (!previous) return;
-      branches.push(nextBranch(previous.taken,command==='else' ? true : condition(step,facts,triple)));
+      if (!previous) return {};
+      branch(previous.taken,step);
     } else if (!branches.some(branch=>branch.active===false)) {
       const [name,triplet,...extra]=step.args;
       const helper=variable==='CMAKE_C_COMPILER_TARGET' && name==='triple';
       if (!helper && name!==variable) continue;
+      // An architecture check around flags alone is not evidence of a
+      // compiler target. A nested CPU choice may still await the first build.
+      if (command==='set' && triplet && branches.some(item=>item.guarded)) supported=true;
       const known=command==='set' && typeof triplet==='string' && !extra.length && branches.every(branch=>branch.active);
       const resolved=known ? targetValue(triplet,facts,triple) : undefined;
       if (helper) {
         triple=resolved;
         continue;
       }
-      if (!resolved) return;
       candidates.add(resolved);
     }
   }
-  return !branches.length && candidates.size===1 ? [...candidates][0] : undefined;
+  if (branches.length) return {};
+  return {supported,target:candidates.size===1 ? [...candidates][0] : undefined};
 }
 
 function sdk_triplet(script, facts) {
-  return literalTarget(targetRules(script),facts,'CROSS_COMPILE_TARGET_'+facts.arch);
+  return targetSelection(targetRules(script),facts,'CROSS_COMPILE_TARGET_'+facts.arch).target;
 }
 
 function compare_versions(left,right) {
@@ -453,16 +476,16 @@ async function sdk_catalog(sdk, base, facts) {
   if (!metadata) return {options:[]};
   if (metadata.reason) return {options:[],reason:metadata.reason};
   const {families,modern,gnuRules,llvmRules,split_arm} = metadata;
-  const triplet = literalTarget(gnuRules,{...facts,split_arm},'CROSS_COMPILE_TARGET_'+facts.arch);
+  const triplet = targetSelection(gnuRules,{...facts,split_arm},'CROSS_COMPILE_TARGET_'+facts.arch).target;
+  const {supported,target}=targetSelection(llvmRules,facts,llvmRules.variable);
   const extension = process.platform === 'win32' ? '.exe' : '';
   const options = [];
   const gcc = triplet && path.join(sdk,modern?'gnu':'',triplet,'bin',triplet+'-gcc'+extension);
-  const clang = llvmRules.architectures.has(facts.arch) && path.join(sdk,'llvm','bin','clang'+extension);
+  const clang = supported && path.join(sdk,'llvm','bin','clang'+extension);
   const [gnu,llvm] = await Promise.all([probe_image(gcc),probe_image(clang)]);
   if (gnu) options.push({id:'sdk:gnu',family:'gnu',label:'GNU · '+triplet,path:gcc,
     source:'sdk',compatibility:'sdk',variant:families?'zephyr/gnu':'zephyr'});
   if (llvm) {
-    const target=literalTarget(llvmRules,facts,llvmRules.variable);
     const label=target ? 'LLVM · Clang · '+target : 'LLVM · Clang';
     options.push({id:'sdk:llvm',family:'llvm',label,path:clang,
       source:'sdk',compatibility:'sdk',variant:'zephyr/llvm'});
