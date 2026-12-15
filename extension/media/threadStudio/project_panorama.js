@@ -1038,6 +1038,12 @@ globalThis.ZephyrProjectPanorama=(()=>{
           button(this.t('打开源码','Open source'),()=>this.reveal(edge.row))));
       }
     }
+    messageRow(link) {
+      return el('div','pan-link',el('span','',[D.branch_label(link.branch,this.t),link.detail,buildCaption(link,this.t)].filter(Boolean).join(' · ')),
+        D.guard_badges(link.row,this.t),el('small','',link.row.path+' · '+sourcePosition(link.row)),
+        button(this.t('打开源码','Open source'),()=>this.reveal(link.row)),
+        this.locateInProject && button(this.t('在工程全景中定位','Locate in project panorama'),()=>this.locateInProject(link)));
+    }
     inspect() {
       if (this.pathNav?.drawer==='saved') this.pathNav.highlight();
       this.checks?.refresh();
@@ -1046,9 +1052,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (this.selectionInspector?.(this.info,pair || n)) return;
       if (pair) {
         this.info.append(el('div','pan-selection',el('strong','',this.edgeName(pair))));
-        for (const link of pair.links) this.info.append(el('div','pan-link',el('span','',[D.branch_label(link.branch,this.t),link.detail,buildCaption(link,this.t)].filter(Boolean).join(' · ')),D.guard_badges(link.row,this.t),el('small','',link.row.path+' · '+sourcePosition(link.row)),
-          button(this.t('打开源码','Open source'),()=>this.reveal(link.row)),
-          this.locateInProject && button(this.t('在工程全景中定位','Locate in project panorama'),()=>this.locateInProject(link))));
+        for (const link of pair.links) this.info.append(this.messageRow(link));
         return;
       }
       if (!n) {

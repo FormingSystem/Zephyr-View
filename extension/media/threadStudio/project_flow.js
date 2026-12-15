@@ -184,10 +184,11 @@ globalThis.ZephyrProjectFlow=(()=>{
     refresh() {this.send('refresh',{});}
     key(fn) {return JSON.stringify([fn.uri,fn.name,fn.line,fn.column]);}
     label(fn) {return fn.name+' · '+fn.path+' L'+fn.line;}
-    reveal(item) {
+    reveal(item,preserveFocus=false) {
       if (!this.model) return;
-      if (item.trackKey) this.send('objectLocation',{revision:this.model.revision,key:item.trackKey,use:item.useIndex});
-      else this.send('reveal',{revision:this.model.revision,id:item.id});
+      const fields={revision:this.model.revision,...(preserveFocus && {preserveFocus:true})};
+      if (item.trackKey) this.send('objectLocation',{...fields,key:item.trackKey,use:item.useIndex});
+      else this.send('reveal',{...fields,id:item.id});
     }
 
     step_node(row) {

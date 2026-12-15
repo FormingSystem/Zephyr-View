@@ -963,7 +963,12 @@ test('the application panorama opens and navigates the indexed function path in 
       const evidence=[...communication.querySelectorAll('.pan-inspector .pan-link')];
       check(evidence.length===2 && evidence[1].textContent.includes('emit(2)') && evidence[1].textContent.includes('L5:'),
         'both calls retain independently navigable arguments, lines and columns');
-      button(evidence[1],'Open source').click();check(messages.at(-1).op==='reveal' && messages.at(-1).id===main.calls[1].id,'second message opens its actual call site');
+      communication.querySelector('.uml-message-next').click();
+      check(messages.at(-1).op==='reveal' && messages.at(-1).id===main.calls[1].id && messages.at(-1).preserveFocus,
+        'read the second message in the source editor while keeping focus in UML');
+      button(evidence[1],'Open source').click();
+      check(messages.at(-1).op==='reveal' && messages.at(-1).id===main.calls[1].id && !('preserveFocus' in messages.at(-1)),
+        'explicit open still activates the editor at the actual call site');
       button(evidence[1],'Locate in project panorama').click();
       check(relation.checkVisibility() && relation.querySelector('.pan-edge[aria-pressed=true]') &&
         relation.querySelector('.pan-inspector .pan-link').textContent.includes('L5:'),'second message locates its own edge in the project panorama');

@@ -8,11 +8,11 @@ const {function_flow}=require('../extension/source_control_flow');
 const {outline,directions,neighborhood}=require('../extension/media/threadStudio/source_uml_model');
 const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
-function fixture() {
+function fixture(extraCalls=[]) {
   const uri=path=>({scheme:'file',path,toString:()=>'file://'+path,with:({path})=>uri(path)});
   const app=[
     'int main(void) {','  boot_display();','  if (ready()) {','    update_panel(1);','  }',
-    '  update_panel(2);','  return 0;','}',
+    '  update_panel(2);',...extraCalls,'  return 0;','}',
     'void boot_display(void) { update_panel(0); }','int ready(void) { return 1; }'
   ];
   const driver=[
@@ -99,14 +99,101 @@ test('UML direction counts unique peers and keeps only the actual messages for e
   }
 });
 
-function exercise_uml(t,exercise) {
+function exercise_uml(t,exercise,input=fixture()) {
   return exercise_webview(t,{
     scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','flowRoutePalette',
       'project_inline_flow','project_panorama','source_uml_model','source_uml_view'],
     styles:['project_panorama','project_studio','project_flow','project_diagram'],
-    body:'<main id="project-studio"></main>',input:fixture(),exercise
+    body:'<main id="project-studio"></main>',input,exercise
   });
 }
+
+test('UML message navigation preserves the exact occurrence through filters, full view and participant history',
+  browser_required,t=>exercise_uml(t,({model,main})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    const history=ZephyrProjectDiagram.history(window),reveals=[],locations=[];
+    const overview={model,by_id:new Map(),reveal:(row,preserve)=>reveals.push({row,preserve})};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history,
+      activate:kind=>{view.set_kind(kind);view.sync();},locate:(kind,item)=>locations.push(item),onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);
+    view.communication.click();
+    const canvas=view.canvas(),nav=canvas.navigator,root=canvas.root;
+    const get=selector=>root.querySelector(selector);
+    const current=()=>get('.uml-message-list [aria-current=step]');
+    const index=()=>get('.uml-message-count').textContent;
+    const toggle=()=>get('.uml-focus-toggle').click();
+    const scope=key=>get('.uml-directions [data-scope="'+key+'"]').click();
+    const update=[...canvas.data.nodes.values()].find(n=>n.name==='update_panel');
+    const call=[...canvas.layout.pairs.values()].find(p=>p.from===main.id && p.to===update.key);
+    canvas.select(update.key);
+    canvas.selectEdge(call);
+    const next=get('.uml-message-next'),prev=get('.uml-message-prev');
+    check(index()==='1 / 2' && prev.disabled && !next.disabled && !reveals.length,'no unsolicited jump');
+    next.click();
+    check(index()==='2 / 2' && next.disabled && current().textContent.includes('L6:'),'second source site selected');
+    check(reveals.at(-1).row.line===6 && reveals.at(-1).preserve,'stepping retains webview focus');
+    history.go(-1);check(index()==='1 / 2','back to first message in full diagram');
+    history.go(1);check(index()==='2 / 2','forward to second message in full diagram');
+    toggle();scope('in');
+    check(index()==='2 / 2','same occurrence in local diagram');
+    prev.click();
+    check(index()==='1 / 2' && reveals.at(-1).row.line===4,'previous site');
+    scope('out');check(!current(),'filtered message not shown');
+    scope('in');check(index()==='1 / 2','recover same site when filter is cleared');
+    nav.focus(canvas.data.nodes.get(main.id));
+    canvas.selectEdge(canvas.layout.pairs.get(call.key));
+    next.click();
+    check(index()==='2 / 2','opposite endpoint reads second occurrence');
+    get('.uml-path-back').click();
+    check(index()==='1 / 2','parent remembers its own occurrence');
+    toggle();
+    check(index()==='2 / 2','home site restored separately');
+    const first=get('.uml-message-list .pan-link');
+    first.querySelector('button').click();
+    check(index()==='1 / 2' && !reveals.at(-1).preserve,'explicit open moves the cursor and activates source');
+    first.nextElementSibling.querySelector('button:last-child').click();
+    check(index()==='2 / 2' && locations.at(-1).row.line===6,'panorama receives the exact chosen occurrence');
+    const single=[...canvas.layout.pairs.values()].find(p=>p.links.length===1);
+    canvas.selectEdge(single);
+    check(!get('.uml-message-bar') && !!get('.pan-link'),'single messages retain the simple inspector');
+    const opened=reveals.length;
+    first.querySelector('button').click();
+    check(reveals.length===opened,'detached message rows cannot jump');
+  }));
+
+test('UML repeated calls page in source order including columns, without rebuilding the diagram',
+  browser_required,t=>exercise_uml(t,({model,main})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    const reveals=[];
+    const overview={model,by_id:new Map(),reveal:row=>reveals.push(row)};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);
+    view.communication.click();
+    const canvas=view.canvas(),root=canvas.root,layout=canvas.layout;
+    const get=selector=>root.querySelector(selector);
+    const pair=[...layout.pairs.values()].find(p=>p.from===main.id && p.links.length>20);
+    pair.links.reverse();
+    const original=pair.links[0];
+    canvas.selectEdge(pair);
+    const next=get('.uml-message-next'),prev=get('.uml-message-prev');
+    const press=key=>next.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
+    const at=()=>get('.uml-message-count').textContent;
+    check(root.querySelectorAll('.uml-message-list .pan-link').length===20 && at()==='1 / 44','bounded initial page');
+    next.click();next.click();next.click();
+    check(reveals[1].line===7 && reveals[2].line===7 && reveals[1].column<reveals[2].column,'same-line calls by column');
+    get('.uml-message-page').click();
+    check(at()==='21 / 44','next page');
+    prev.click();
+    check(at()==='20 / 44','back across a page boundary');
+    root.style.width='320px';
+    press('End');
+    check(at()==='44 / 44' && next.disabled && reveals.at(-1).line===47,'last occurrence');
+    press('ArrowUp');check(at()==='43 / 44','previous from keyboard');
+    press('ArrowDown');check(at()==='44 / 44','next from keyboard');
+    press('Home');check(at()==='1 / 44' && prev.disabled,'first from keyboard');
+    check(pair.links[0]===original && layout===canvas.layout,'preserve projection identity and evidence order');
+    check(root.scrollWidth<=root.clientWidth+1,'narrow viewport');
+  },fixture(['  update_panel(3); update_panel(4);',...Array.from({length:40},(_,i)=>'  update_panel('+(5+i)+');')])));
 
 test('UML direction controls coordinate the canvas, connections, selected messages and reading history',
   browser_required,t=>exercise_uml(t,({model,main})=>{

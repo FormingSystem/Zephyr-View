@@ -193,6 +193,26 @@
 .source-uml :is(.uml-index-origin,.uml-index-empty) {display:block;padding:.45em .52em;}
 .source-uml .uml-index-origin {display:flex;align-items:baseline;gap:.65em;}
 .source-uml .uml-index-origin small {flex:none;color:var(--diagram-muted);}
+.source-uml .pan-inspector:has(.uml-message-bar) {
+  display:flex;flex-direction:column;min-width:0;overflow:hidden;overflow-wrap:anywhere;
+}
+.source-uml .diagram-pane-expanded>.pan-inspector:has(.uml-message-bar) {max-height:min(28%,12em);}
+.source-uml .uml-message-bar {flex:none;gap:.18rem .5rem;}
+.source-uml .uml-message-bar strong {
+  min-width:0;flex:1 1 12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.source-uml .uml-message-controls {
+  display:flex;align-items:center;gap:.35em;white-space:nowrap;font-variant-numeric:tabular-nums;
+}
+.source-uml .uml-message-controls button:disabled {color:var(--diagram-muted);opacity:.65;cursor:default;}
+.source-uml .uml-message-list {min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;}
+.source-uml .uml-message-list .pan-link {padding:.25em .4em;border-inline-start:3px solid transparent;row-gap:.15em;}
+.source-uml .uml-message-list [aria-current=step] {
+  border-color:var(--diagram-accent);
+  background:var(--vscode-list-inactiveSelectionBackground,color-mix(in srgb,var(--diagram-accent) 12%,transparent));
+}
+.source-uml .uml-message-list [aria-current=step] small {color:var(--diagram-text);font-weight:600;}
+.source-uml .uml-message-page {display:block;margin-inline:auto;}
 @container (max-width:440px) {
   .source-uml .uml-index .uml-index-node {grid-template-columns:auto minmax(0,1fr);row-gap:0;}
   .source-uml .uml-index-node small {grid-column:2;text-align:start;}
