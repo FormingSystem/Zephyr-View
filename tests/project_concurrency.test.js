@@ -1227,6 +1227,63 @@ test('switching registrations and occurrence columns reuses a long route until i
     }});
 });
 
+test('returning to a comparison card reuses its filtered entries and selected call column',browser_required,async t=>{
+  const model=view([file('src/events.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void consume(void) { k_sem_take(&done,K_FOREVER); }',
+    'void route(void) { consume(); consume(); }',
+    ...Array.from({length:9},(_,i)=>'K_THREAD_DEFINE(worker_'+i+',1024,route,0,0,0,5,0,0);'),
+    'IRQ_CONNECT(7,1,route,0,0);',
+    ...Array.from({length:19},(_,i)=>'void wait_'+i+'(void) { k_sem_take(&done,K_NO_WAIT); }\n'+
+      'K_THREAD_DEFINE(reader_'+i+',1024,wait_'+i+',0,0,0,5,0,0);')
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,send:(op,row)=>sent.push(row)});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s);
+      const right=part=>q('.concurrency-compare-side:last-child .concurrency-'+part);
+      const type=(input,value)=>{input.value=value;input.dispatchEvent(new Event('input'));};
+      q('.concurrency-site').click();
+      q('.concurrency-compare').click();
+      const pair=panel.finder.comparison,pin=panel.pinned;
+      const filter=right('entry-search');
+      type(filter,'worker_');
+      pair.other.next.click();
+      right('site-origin').click();
+      pair.right.querySelectorAll('.concurrency-route-choice')[1].click();
+      const column=right('route-call').textContent,matches=pair.other.filter.matches;
+      const chosen=right('site-origin[aria-pressed=true]').textContent;
+      check(chosen.includes('worker_6') && column.includes('L4:31'),'select a second-page entry and second call on one line');
+      const count=sent.length;
+      pair.next.click();
+      right('site-origin').click();
+      pair.prev.click();
+      check(pair.other.filter.matches===matches && filter.value==='worker_' && pair.other.start===6 &&
+        right('site-origin[aria-pressed=true]').textContent===chosen && right('route-call').textContent===column &&
+        panel.pinned===pin && sent.length===count,'reuse filtered results, exact registration and branch without an editor jump');
+      pair.next.click();
+      check(right('site-origin[aria-pressed=true]').textContent.includes('reader_0'),'the other card retains its own selection');
+      pair.choose.click();
+      type(pair.picker.input,'IRQ 7');
+      pair.picker.list.querySelector('button').click();
+      check(right('site-origin[aria-pressed=true]').textContent.includes('IRQ 7') && !filter.value &&
+        right('route-choice'),'a more specific search supersedes prior selections');
+      pair.clear.click();
+      for(let i=0;i<19;i++) {
+        pair.next.click();
+        if (!right('site-origin[aria-pressed=true]')) right('site-origin').click();
+      }
+      check(pair.recentPeers.size===16 && panel.root.scrollWidth<=panel.root.clientWidth+1,'bound the comparison cache');
+      pair.toggle.click();pair.toggle.click();
+      check(!pair.recentPeers && !right('site-origin[aria-pressed=true]'),'ending the comparison forgets local entries');
+    }});
+});
+
 test('compare exact accesses across lanes and swap their independent static paths without moving the original pin',browser_required,async t=>{
   const model=view([file('src/check.c',[
     'K_SEM_DEFINE(done,0,1);',

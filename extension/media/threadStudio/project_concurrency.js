@@ -821,7 +821,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.input.value=this.root.hidden?'':saved?.query || '';
       const kind=[...this.kinds.children].some(node=>node.dataset.entryKind===saved?.kind)?saved.kind:'all';
       const group=saved?.handler && this.groups?.find(({fn})=>location_key(fn,'handler')===saved.handler);
-      this.filter(kind,group || null);
+      this.filter(kind,group || null,saved?.matches);
     }
 
     by_handler(groups) {
@@ -898,19 +898,19 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return finder.entryText.get(entry);
     }
 
-    filter(kind,group) {
+    filter(kind,group,restored) {
       const query=this.input.value.trim().toLowerCase();
       if (this.matches && query===this.query && kind===this.kind && group===this.group) return;
       if (!this.matches || group!==this.group) this.markHandler?.(group);
       const {exact,terms,accepts}=registration_terms(query);
       const narrow=this.matches && this.group===group && !this.exact && this.kind===kind && query.startsWith(this.query);
       const entries=group?.entries || this.entries,base=narrow?this.matches:entries;
-      this.matches=!query && kind==='all'?entries:base.filter(entry=>{
+      this.matches=restored || (!query && kind==='all'?entries:base.filter(entry=>{
         if ((kind!=='all' && kind!==origin_kind(entry)) || !accepts(entry)) return false;
         if (!terms.length) return true;
         const text=this.text(entry);
         return terms.every(word=>text.includes(word));
-      });
+      }));
       this.query=query;this.exact=exact;this.kind=kind;this.group=group;
       for (const tag of this.kinds.children) tag.setAttribute('aria-pressed',String(tag.dataset.entryKind===kind));
     }
@@ -983,7 +983,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (this.access!==access || saved) {
         if (this.access!==access) this.visible=undefined;
         this.access=access;
-        const entry=saved?.key && entries.find(row=>origin_key(row)===saved.key);
+        const entry=saved?.entry || (saved?.key && entries.find(row=>origin_key(row)===saved.key));
         this.set_entry(entry);
         this.filter.show(entries,saved?.filter);
         this.page(saved?.start || 0);
@@ -1977,6 +1977,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     close() {
       this.reverse=undefined;
+      this.recentPeers=undefined;
       this.reset_picker();
       if (!this.peer) {
         if (this.current.access) this.panel.info.append(this.current.root);
@@ -1996,6 +1997,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     build(peer,kind,saved,query) {
       const {panel,primary}=this,{t}=panel;
       this.reverse=undefined;
+      this.recentPeers=undefined;
       this.reset_picker();
       this.choose.hidden=this.groups.get('all').length<=result_page+1;
       this.other??=new site_origins(panel.finder,()=>this.jump());
@@ -2039,13 +2041,33 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return this.groups.get(this.kind)[at+Number(at>=this.skip())];
     }
 
+    // All columns on a card share a registration set and path choices.
+    // Carry those choices across cards only within this live comparison.
+    // Unlike history snapshots, these references never cross a model change.
+    resumePeer(access,entries) {
+      const {other}=this;
+      if (other.access===access) return;
+      const saved=this.recentPeers?.get(access);
+      this.recentPeers?.delete(access);
+      const entry=other.origin?.entry,filter=other.filter.snapshot();
+      const filtered=filter && (filter.query || filter.handler || filter.kind!=='all');
+      if (entry || other.start || filtered) {
+        const recent=this.recentPeers??=new Map();
+        if (filter) filter.matches=other.filter.matches;
+        recent.set(other.access,{entry,filter,start:other.start,via:other.path.picks});
+        if (recent.size>16) recent.delete(recent.keys().next().value);
+      }
+      // An explicit thread or IRQ filter takes precedence over a prior choice.
+      if (!entries || entries===access.entries || (saved?.entry && entries.includes(saved.entry))) return saved;
+    }
+
     move(at,entries) {
       if (!this.live() || !this.peer) return;
       const target=this.scope?this.scope.matches[at]:this.atRank(at);
       if (!target || target===this.primary) return;
       if (target!==this.peer) this.reverse=undefined;
       if (this.scope) entries=this.scope.filtered.get(target) || target.access.entries;
-      this.display(target,undefined,at);
+      this.display(target,this.resumePeer(target.access,entries),at);
       if (entries?.length===1) this.other.locate_entry(entries[0]);
       else if (entries && this.other.origin && !entries.includes(this.other.origin.entry)) this.other.select(undefined,undefined,false);
       if (this.picker?.root.parentElement) this.picker.filter();
