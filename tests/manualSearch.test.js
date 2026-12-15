@@ -1113,7 +1113,7 @@ test('result numbers refer to the selected example block or typed declaration',(
   assert.equal(index.resultPage(type,0,'api.h lock').rows[0].title,'k_lock');
 });
 
-test('only the current manual section keeps line offsets, including blank lines and same-line matches',()=>{
+test('recent sections reuse offsets including blank lines and same-line matches until an edit',()=>{
   const index=new ManualIndex();
   index.add('doc','guide.md','# A\nitem item\n'+'\n'.repeat(8000)+' item\n# B\nitem item');
   const [a,b]=index.search({query:'item'}).items;
@@ -1125,8 +1125,41 @@ test('only the current manual section keeps line offsets, including blank lines 
   assert.equal(index.active,cached);
   assert.equal(index.occurrence(b,0).line,8005);
   assert.notEqual(index.active,cached);
+  index.matchPage({...a},0,'L2');
+  assert.equal(index.active,cached);
+  const filtered=index.active.filtered;
+  index.matchPage(b,0,'L2');
+  assert.equal(index.occurrence(a,1,false,'L2').point.column,5);
+  assert.equal(index.active.filtered,filtered);
   index.add('guide','other.md','# Welcome');
+  assert.equal(index.positionTables.size,0);
   assert.equal(index.active,undefined);
+});
+
+test('manual position tables promote recent sections and account for typed filter arrays',()=>{
+  const index=new ManualIndex();
+  for (let i=0;i<5;i++) index.add('guide',i+'.md','# Chapter\nhit hit');
+  const items=index.search({query:'hit'}).items;
+  const table=(item,filter)=>{
+    index.matchPage(item,0,filter);
+    return index.active;
+  };
+  const [a,b]=items.slice(0,4).map(item=>table(item));
+  assert.equal(table(items[0]),a);
+  table(items[4]);
+  assert.equal(index.positionTables.size,4);
+  assert.notEqual(table(items[1]),b);
+  assert.equal(table(items[0]),a);
+  index.add('guide','huge.md','# Chapter\n'+'dense '.repeat(190000));
+  const big=index.search({query:'dense'}).items[0];
+  table(items[0]);
+  table(big);
+  assert.equal(index.positionTables.size,2);
+  const dense=table(big,'dense');
+  assert.ok(dense.bytes>2*1024*1024);
+  assert.equal(index.positionTables.size,1);
+  table(items[0]);
+  assert.equal(index.positionTables.size,1);
 });
 
 test('section filters keep recent narrowings and seek absolute line ranges independently of text prefixes',()=>{

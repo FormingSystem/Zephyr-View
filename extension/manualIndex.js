@@ -395,8 +395,7 @@ function matchingRows(mask) {
   return ids;
 }
 
-// Offsets are UTF-16 indices, like editor columns. Only the section being
-// stepped through keeps a line table, even if many result pages are cached.
+// Offsets are UTF-16 indices, like editor columns.
 function lineStarts(body) {
   const starts=[0];
   for (let i=body.indexOf('\n');i!==-1;i=body.indexOf('\n',i+1)) starts.push(i+1);
@@ -517,7 +516,6 @@ function filterPositions(row,positions,filter) {
 // Share the last eight filters between preview, paging and stepping. Limit
 // the total to 256 KiB of offsets, except for a larger active result alone.
 function matchingPositions(row,positions,filter) {
-  if (positions.filtered?.filter===filter) return positions.filtered.ids;
   const key=filter.trim().toLowerCase().replace(/\s+/g,' ');
   const recent=positions.recent??=new Map();
   const current=reuseReading(recent,key,()=>({filter:key,ids:filterPositions(row,positions,key)}));
@@ -529,7 +527,6 @@ function matchingPositions(row,positions,filter) {
     recent.delete(first);
   }
   positions.filtered=current;
-  return current.ids;
 }
 
 // Keep recent reading data separate from the rendered result pages. Paging a
@@ -554,6 +551,7 @@ class ManualIndex {
     this.pages = new Map();
     this.pageRankings = new WeakMap();
     this.fileHits = new Map();
+    this.positionTables=new Map();
     this.contexts = new Map();
     this.blocks = new WeakMap();
     this.signatureHits=new WeakMap();
@@ -625,6 +623,7 @@ class ManualIndex {
     this.cache.clear();
     this.pages.clear();
     this.fileHits.clear();
+    this.positionTables.clear();
     this.contexts.clear();
     this.annotationHits.delete(this.contents);
     this.exampleRankings.delete(this.contents);
@@ -1163,17 +1162,35 @@ class ManualIndex {
     });
   }
 
-  // The picker and direct jumps share one line table. Neither needs to
-  // render each intervening excerpt or send an entire chapter to the UI.
-  positions(item,row) {
-    if (this.active?.item===item) return this.active;
-    const offsets=new Uint32Array(item.point.total);
-    const re=matchPattern(item.match,item.point.exact);
-    let i=0, match;
-    while ((match=re.exec(row.body))) offsets[i++]=match.index;
-    if (i!==offsets.length) return;
-    this.active={item,offsets,starts:lineStarts(row.body)};
-    return this.active;
+  // Stepping, paging and returning to a chapter share worker-local offsets.
+  // Keep no preview objects here. A selection larger than 2 MiB stands alone.
+  positions(item,row,filter) {
+    const key=JSON.stringify([item.id,item.match,item.point.exact,item.point.total]);
+    const tables=this.positionTables;
+    let current=tables.get(key);
+    if (current===this.active && current && (!filter || current.filtered?.filter===filter)) return current;
+    if (current) tables.delete(key);
+    else {
+      const offsets=new Uint32Array(item.point.total);
+      const re=matchPattern(item.match,item.point.exact);
+      let i=0, match;
+      while ((match=re.exec(row.body))) offsets[i++]=match.index;
+      if (i!==offsets.length) return;
+      current={offsets,starts:lineStarts(row.body)};
+    }
+    if (filter) matchingPositions(row,current,filter);
+    current.bytes=current.offsets.byteLength+current.starts.byteLength+(current.lines?.byteLength || 0);
+    if (current.recent) for (const {ids} of current.recent.values()) current.bytes+=ids.byteLength;
+    let bytes=current.bytes;
+    for (const table of tables.values()) bytes+=table.bytes;
+    while (tables.size && (tables.size>=4 || bytes>2*1024*1024)) {
+      const oldest=tables.keys().next().value;
+      bytes-=tables.get(oldest).bytes;
+      tables.delete(oldest);
+    }
+    tables.set(key,current);
+    this.active=current;
+    return current;
   }
 
   matchPage(item,at,filter='',anchor) {
@@ -1181,10 +1198,10 @@ class ManualIndex {
     if (typeof filter!=='string' || filter.length>120) return;
     if (anchor!==undefined && (!Number.isSafeInteger(anchor) || anchor<0 || anchor>=item.point.total)) return;
     const row=this.rowFor(item.id);
-    const positions=row && this.positions(item,row);
+    const positions=row && this.positions(item,row,filter);
     if (!positions) return;
     const {starts,offsets}=positions;
-    const ids=filter ? matchingPositions(row,positions,filter) : undefined;
+    const ids=filter ? positions.filtered.ids : undefined;
     const total=ids?.length ?? offsets.length;
     if (at && at>=total) return;
     const size=12,start=at-at%size,rows=[];
@@ -1217,9 +1234,9 @@ class ManualIndex {
     if (filter) {
       if (!item.point) return;
       const row=this.rowFor(item.id);
-      const positions=row && this.positions(item,row);
+      const positions=row && this.positions(item,row,filter);
       if (!positions) return;
-      const ids=matchingPositions(row,positions,filter);
+      const ids=positions.filtered.ids;
       if (at>=ids.length) return;
       const hit=this.occurrence(item,ids[at],inSection);
       if (hit) return {...hit,narrow:{filter,at,total:ids.length}};
