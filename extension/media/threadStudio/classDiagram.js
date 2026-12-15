@@ -4,6 +4,7 @@ globalThis.ZephyrClassDiagram = (() => {
   const {el,button,select}=ThreadStudioUI;
   const ns='http://www.w3.org/2000/svg';
   const perPage=4;
+  const wiresPerPage=6;
   const compactMembers=5;
   const autoExpandLimit=96;
   const memberPageSize=12;
@@ -48,7 +49,42 @@ globalThis.ZephyrClassDiagram = (() => {
     }
     const labels=new Map(diagram.nodes.map(n=>[n.id,duplicates.has(n.name)?
       n.name+' · '+(n.file?n.file.split('/').pop()+' ':'')+'L'+n.line:n.name]));
-    return {nodes,groups,labels,initial};
+    return {nodes,groups,labels,initial,pages:new Map()};
+  }
+
+  // Keep the semantic pairs intact for shortest paths. A single pair can
+  // represent thousands of fields, so bound the wire count as well as the
+  // number of cards. All navigation uses the same source-ordered page plan.
+  function relationshipPages(index,focus) {
+    if (index.pages.has(focus)) return index.pages.get(focus);
+    const pages=[];
+    let page;
+    for (const [other,links] of index.groups.get(focus)) {
+      if (links.length>compactMembers) {
+        for (let start=0;start<links.length;start+=compactMembers) {
+          const batch=links.slice(start,start+compactMembers);
+          pages.push({groups:[[other,batch]],count:batch.length,start,total:links.length});
+        }
+        page=undefined;
+      } else {
+        if (!page || page.groups.length===perPage || page.count+links.length>wiresPerPage) {
+          page={groups:[],count:0};
+          pages.push(page);
+        }
+        page.groups.push([other,links]);
+        page.count+=links.length;
+      }
+    }
+    index.pages.set(focus,pages);
+    return pages;
+  }
+
+  function eachRelationship(index,focus,visit) {
+    relationshipPages(index,focus).forEach(({groups},page)=>{
+      for (const [target,links] of groups) {
+        for (const link of links) visit(link,page,target);
+      }
+    });
   }
 
   function marker(id,kind,ink,paper) {
@@ -115,16 +151,14 @@ globalThis.ZephyrClassDiagram = (() => {
       add(node,{kind:'types',key:'type:'+focus,detail:node.kind});
       const members=(node.members || []).map((item,member)=>({item,member,links:[]}));
       const other=[];
-      index.groups.get(focus).forEach(([target,links],group)=>{
-        for (const {edge,index:edgeIndex} of links) {
-          if (edge.from!==focus) continue;
-          const field=members[edge.member];
-          const owner=node.name+(field?'.'+edge.label:'');
-          const link={kind:'relations',edgeIndex,key:'edge:'+edgeIndex,page:Math.floor(group/perPage),label:edge.label,line:edge.line,conditional:edge.conditional,
-            detail:owner+' → '+index.nodes.get(target).name+' · '+terms[edge.kind]};
-          if (field) field.links.push(link);
-          else other.push({item:{...edge,name:edge.label || index.nodes.get(target).name},link});
-        }
+      eachRelationship(index,focus,({edge,index:edgeIndex},page,target)=>{
+        if (edge.from!==focus) return;
+        const field=members[edge.member];
+        const owner=node.name+(field?'.'+edge.label:'');
+        const link={kind:'relations',edgeIndex,key:'edge:'+edgeIndex,page,label:edge.label,line:edge.line,conditional:edge.conditional,
+          detail:owner+' → '+index.nodes.get(target).name+' · '+terms[edge.kind]};
+        if (field) field.links.push(link);
+        else other.push({item:{...edge,name:edge.label || index.nodes.get(target).name},link});
       });
       for (const {item,member,links} of members) {
         if (!links.length) add(item,{kind:'members',member,key:focus+':member:'+member,detail:node.name});
@@ -252,20 +286,17 @@ globalThis.ZephyrClassDiagram = (() => {
       return saved;
     }
     const entries=[],counts={incoming:0,outgoing:0,self:0};
-    index.groups.get(focus).forEach(([,links],group)=>{
-      const page=Math.floor(group/perPage);
-      for (const {edge,index:id} of links) {
-        const owner=index.nodes.get(edge.from);
-        const member=owner.members?.[edge.member];
-        const file=owner.file || uri,line=edge.line ?? member?.line ?? owner.line;
-        const kind=edge.from===edge.to?'self':edge.from===focus?'outgoing':'incoming';
-        const name=index.labels.get(edge.from)+(edge.label?'.'+edge.label:'')+' → '+index.labels.get(edge.to);
-        const detail=['#'+(page+1),terms[edge.kind],edge.conditional?t('条件','Conditional'):'',
-          fileName(file),'L'+line].filter(Boolean).join(' · ');
-        const text=[name,detail,member?.name,fileName(index.nodes.get(edge.to).file)].join(' ').toLowerCase();
-        entries.push({focus,page,kind,key:'edge:'+id,edge,name,detail,file,line,start:member?.line,text});
-        counts[kind]++;
-      }
+    eachRelationship(index,focus,({edge,index:id},page)=>{
+      const owner=index.nodes.get(edge.from);
+      const member=owner.members?.[edge.member];
+      const file=owner.file || uri,line=edge.line ?? member?.line ?? owner.line;
+      const kind=edge.from===edge.to?'self':edge.from===focus?'outgoing':'incoming';
+      const name=index.labels.get(edge.from)+(edge.label?'.'+edge.label:'')+' → '+index.labels.get(edge.to);
+      const detail=['#'+(page+1),terms[edge.kind],edge.conditional?t('条件','Conditional'):'',
+        fileName(file),'L'+line].filter(Boolean).join(' · ');
+      const text=[name,detail,member?.name,fileName(index.nodes.get(edge.to).file)].join(' ').toLowerCase();
+      entries.push({focus,page,kind,key:'edge:'+id,edge,name,detail,file,line,start:member?.line,text});
+      counts[kind]++;
     });
     const result={focus,entries,counts};
     if (entries.length<=adjacentCacheRows) {
@@ -551,7 +582,7 @@ globalThis.ZephyrClassDiagram = (() => {
     count.setAttribute('aria-live','polite');
     const close=button('×',()=>{
       view.adjacentWalk=view.adjacentFilter=undefined;
-      view.relationshipControls(view.index.groups.get(view.focus));
+      view.relationshipControls();
       view.foot.querySelector('.uml-adjacent-find').focus({preventScroll:true});
     });
     close.title=t('结束关系浏览','End relationship navigation');close.setAttribute('aria-label',close.title);
@@ -753,11 +784,19 @@ globalThis.ZephyrClassDiagram = (() => {
     visit(id,viaCard=false) {
       if (id===this.focus || !this.index.nodes.has(id)) return;
       this.remember(this.back);this.forward=[];
-      const groups=this.index.groups.get(id);
-      const from=viaCard?groups.findIndex(([other])=>other===this.focus):-1;
-      const links=groups[from]?.[1] || [];
-      const selected=links.find(({index})=>'edge:'+index===this.selected) || (links.length===1?links[0]:undefined);
-      this.focus=id;this.page=from<0?0:Math.floor(from/perPage);
+      let selected;
+      this.page=0;
+      if (viaCard) {
+        const links=this.index.groups.get(id).find(([other])=>other===this.focus)?.[1] || [];
+        selected=links.find(({index})=>'edge:'+index===this.selected) || (links.length===1?links[0]:undefined);
+        // Preserve a browsed batch even when the reader has not picked a
+        // particular link. The reverse side can have different page numbers.
+        const anchor=selected || this.connections.find(link=>link.target.dataset.owner===id);
+        const page=relationshipPages(this.index,id).findIndex(({groups})=>groups.some(([other,batch])=>
+          other===this.focus && (!anchor || batch.some(link=>link.index===anchor.index))));
+        this.page=Math.max(0,page);
+      }
+      this.focus=id;
       this.selected=selected?'edge:'+selected.index:undefined;
       if (selected?.edge.member!==undefined) this.followMemberPage(selected.edge.from,selected.edge.member);
       this.render();this.canvas.scrollTo(0,0);
@@ -832,7 +871,7 @@ globalThis.ZephyrClassDiagram = (() => {
         this.render();
       } else {
         this.revealField(edge,true);
-        if (!step) this.controls(this.index.groups.get(focus));
+        if (!step) this.controls();
         this.highlight();
       }
       const label=this.grid.querySelector('button[data-uml-edge].picked');
@@ -849,7 +888,7 @@ globalThis.ZephyrClassDiagram = (() => {
         at=walk.position(this.selected);
         if (at<0) {
           this.adjacentWalk=this.adjacentFilter=undefined;
-          this.relationshipControls(this.index.groups.get(this.focus));
+          this.relationshipControls();
           return;
         }
         this.adjacentFilter={...this.adjacentFilter,at,key:this.selected,page:this.page};
@@ -945,7 +984,7 @@ globalThis.ZephyrClassDiagram = (() => {
           this.openCards.set(node.id,start);
           this.members(card,node);this.drawWires();
         }
-        if (!direction) this.controls(this.index.groups.get(this.focus));
+        if (!direction) this.controls();
         this.highlight();
       }
       const field=card.querySelector('[data-member-index="'+row.member+'"]');
@@ -991,7 +1030,7 @@ globalThis.ZephyrClassDiagram = (() => {
       this.toolbar.replaceChildren(...children);
     }
 
-    controls(groups) {
+    controls() {
       const {t,picker}=this;
       // Moving the select between detached toolbars makes Chromium lay out
       // every type option again at each hop, even on an unrelated path.
@@ -1014,18 +1053,19 @@ globalThis.ZephyrClassDiagram = (() => {
         this.pathBar=pathBar(this,this.path.steps);
         this.toolbar.after(this.pathBar.root);
       }
-      this.relationshipControls(groups);
+      this.relationshipControls();
     }
 
-    relationshipControls(groups) {
+    relationshipControls() {
       const {t}=this;
-      const last=Math.max(0,Math.ceil(groups.length/perPage)-1);
+      const pages=relationshipPages(this.index,this.focus),last=Math.max(0,pages.length-1);
       this.page=Math.min(this.page,last);
       const notes=[];
-      const total=last?undefined:groups.reduce((n,[,links])=>n+links.length,0);
+      const current=pages[this.page];
       if (this.adjacentWalk) notes.push(this.adjacentWalk.bar);
-      else if (last || total>resultPage) {
-        const text=last?(this.page+1)+' / '+(last+1):t('关系','Links')+' · '+total;
+      else if (last) {
+        const range=current.total?t('关系','Links')+' '+(current.start+1)+'–'+(current.start+current.count)+' / '+current.total+' · ':'';
+        const text=range+(this.page+1)+' / '+(last+1);
         const find=button(text,()=>this.openLocal({adjacent:adjacentRows(this)}),'uml-adjacent-find');
         find.title=t('查找相邻关系','Find adjacent relationships');
         find.setAttribute('aria-label',find.title+' · '+text);
@@ -1033,7 +1073,14 @@ globalThis.ZephyrClassDiagram = (() => {
         notes.push(find);
       }
       if (last && !this.adjacentWalk) {
-        const move=by=>{this.endPath();this.page+=by;this.canvas.scrollTo(0,0);this.render();this.foot.querySelector('button:enabled')?.focus();};
+        const move=by=>{
+          this.endPath();
+          this.page+=by;
+          if (current.total || pages[this.page].total) this.selected=undefined;
+          this.canvas.scrollTo(0,0);
+          this.render();
+          this.foot.querySelector('button:enabled')?.focus();
+        };
         const prev=this.action('chevron-left',t('上一组关系','Previous relationships'),()=>move(-1));prev.disabled=!this.page;
         const next=this.action('chevron-right',t('下一组关系','Next relationships'),()=>move(1));next.disabled=this.page===last;
         notes.unshift(prev);notes.push(next);
@@ -1061,6 +1108,11 @@ globalThis.ZephyrClassDiagram = (() => {
       if (match && key===match.focus+':member:'+match.member) key=match.key;
       if (this.adjacentWalk) {
         const link=this.adjacentWalk.rows[this.adjacentWalk.position(key)];
+        if (link && link.page!==this.page) {
+          this.selected=link.key;this.page=link.page;this.render();
+          this.onLine(line,file);
+          return;
+        }
         if (link) key=link.key;
       }
       this.selected=key;
@@ -1172,6 +1224,14 @@ globalThis.ZephyrClassDiagram = (() => {
 
     memberStart(node) {
       const index=this.memberIndex(node);
+      const page=relationshipPages(this.index,this.focus)[this.page];
+      if (page?.total) {
+        const first=page.groups[0][1].find(({edge})=>edge.from===node.id && edge.member!==undefined);
+        const start=first?.edge.member;
+        if (start!==undefined && (index===undefined || (index>=start && index<start+compactMembers))) {
+          return Math.min(start,node.members.length-compactMembers);
+        }
+      }
       if (!(index>=compactMembers)) return 0;
       return Math.min(index-Math.floor(compactMembers/2),node.members.length-compactMembers);
     }
@@ -1206,7 +1266,8 @@ globalThis.ZephyrClassDiagram = (() => {
     members(card,node) {
       const members=node.members||[], expanded=this.openCards.has(node.id);
       const large=members.length>autoExpandLimit;
-      const start=!large?0:expanded?Math.min(this.openCards.get(node.id),this.memberPage(members.length-1)):this.memberStart(node);
+      const start=expanded?(large?Math.min(this.openCards.get(node.id),this.memberPage(members.length-1)):0):
+        members.length>compactMembers?this.memberStart(node):0;
       const size=expanded?(large?memberPageSize:members.length):compactMembers;
       const end=Math.min(start+size,members.length);
       const range=(start+1)+'–'+end+' / '+members.length;
@@ -1223,7 +1284,7 @@ globalThis.ZephyrClassDiagram = (() => {
         const expand=large?this.t('分段查看','Browse members')+' · '+members.length:
           this.t('展开其余成员','Show remaining members')+' · '+(members.length-compactMembers);
         const more=button(expanded?collapse:expand,()=>{
-          const page=large?this.memberPage(this.memberIndex(node) ?? 0):0;
+          const page=large?this.memberPage(this.memberIndex(node) ?? start):0;
           this.changeMembers(card,node,expanded?undefined:page);
         });
         more.dataset.more=node.id;more.setAttribute('aria-expanded',String(expanded));
@@ -1271,17 +1332,22 @@ globalThis.ZephyrClassDiagram = (() => {
         this.connections.push({edge,index,label,focusCard,target,self,order:lane.children.length-1,total:relations.length});
       }
       this.grid.append(lane);
-      if (!self) {target.style.setProperty('--uml-row',String(row));this.grid.append(target);}
+      if (!self) {
+        target.style.setProperty('--uml-row',String(row));
+        target.style.setProperty('--uml-ports',String(relations.length));
+        this.grid.append(target);
+      }
     }
 
     render() {
       const active=this.grid.contains(document.activeElement) && document.activeElement.dataset.pick;
       const {nodes}=this.index;
-      const groups=this.index.groups.get(this.focus);
-      this.controls(groups);
+      this.controls();
       this.grid.replaceChildren();this.connections=[];
       const focus=this.card(nodes.get(this.focus));this.grid.append(focus);
-      const visible=groups.slice(this.page*perPage,(this.page+1)*perPage);
+      const page=relationshipPages(this.index,this.focus)[this.page];
+      const visible=page?.groups || [];
+      focus.style.setProperty('--uml-ports',String(page?.count || 0));
       focus.style.setProperty('--uml-rows',String(Math.max(1,visible.length)));
       this.grid.classList.toggle('uml-single',!visible.length);
       visible.forEach((group,index)=>this.groupRow(group,index+1,focus,nodes));
@@ -1307,19 +1373,42 @@ globalThis.ZephyrClassDiagram = (() => {
       const ink='context-stroke',paper='var(--vscode-editor-background,Canvas)';
       for (const kind of ['composition','inheritance','association']) defs.append(marker(this.diagramId+kind,kind,ink,paper));
       const paths=document.createDocumentFragment();
-      this.connections.forEach((connection,i)=>this.wire(connection,dims,i,stacked,paths));
+      const ports=this.fieldPorts(dims,stacked);
+      this.connections.forEach((connection,i)=>this.wire(connection,dims,i,stacked,paths,ports?.[i]));
       this.wires.replaceChildren(defs,paths);
     }
 
-    wire({edge,index,label,focusCard,target,self,order,total},dims,slot,stacked,paths) {
+    // Anchor a parallel fan to the actual declarations whenever they form
+    // distinct ordered ports. Shared or hidden fields need separate tracks.
+    fieldPorts(dims,stacked) {
+      const {edge,focusCard,target,self,total}=this.connections[0];
+      const forward=edge.from===this.focus;
+      if (self || total<2 || total!==this.connections.length || (stacked && forward)) return;
+      const owner=forward?focusCard:target,ports=[];
+      for (const link of this.connections) {
+        if (link.edge.from!==edge.from || !Number.isInteger(link.edge.member)) return;
+        const field=owner.querySelector('[data-member-index="'+link.edge.member+'"]');
+        if (!field) return;
+        const {y,h}=dims(field),port=y+h/2;
+        if (ports.length && port<=ports.at(-1)) return;
+        ports.push(port);
+      }
+      return ports;
+    }
+
+    wire({edge,index,label,focusCard,target,self,order,total},dims,slot,stacked,paths,portY) {
       const a=dims(focusCard),b=dims(target),mid=dims(label);
-      const sy=a.y+10+(a.h-20)*(slot+1)/(this.connections.length+1);
-      const ey=self?Math.min(a.y+a.h-3,sy+12):b.y+10+(b.h-20)*(order+1)/(total+1);
+      const forward=edge.from===this.focus;
+      const sy=forward && portY!==undefined?portY:a.y+10+(a.h-20)*(slot+1)/(this.connections.length+1);
+      const ey=self?Math.min(a.y+a.h-3,sy+12):!forward && portY!==undefined?portY:b.y+10+(b.h-20)*(order+1)/(total+1);
       const lx=a.x+a.w,rx=self?lx:b.x,cy=mid.y+mid.h/2;
       // Keep long vertical segments on separate tracks so parallel relations never read as a shared bus.
       const lane=(this.connections.length-slot)/(this.connections.length+1);
-      const turn=lx+(mid.x-lx)*(.18+.64*lane);
-      const other=self?mid.x+mid.w+16:mid.x+mid.w+(rx-mid.x-mid.w)*(.2+.6*(order+1)/(total+1));
+      // Reverse the bend order above the receiving port. Otherwise a fan
+      // of parallel links crosses itself just before reaching an empty card.
+      const turn=lx+(mid.x-lx)*(.18+.64*(sy<cy?lane:1-lane));
+      const track=(ey>cy?total-order:order+1)/(total+1);
+      const other=self?mid.x+mid.w+16:mid.x+mid.w+(rx-mid.x-mid.w)*(.2+.6*track);
       let points;
       if (stacked) {
         // Space the diamonds along the bottom before narrowing into the left gutter.
@@ -1337,7 +1426,7 @@ globalThis.ZephyrClassDiagram = (() => {
         points=self?[[lx,sy],[turn,sy],[turn,cy],[other,cy],[other,ey],[lx,ey]]:
           [[lx,sy],[turn,sy],[turn,cy],[other,cy],[other,ey],[rx,ey]];
       }
-      if (edge.from!==this.focus) points.reverse();
+      if (!forward) points.reverse();
       const d=points.map(([x,y],i)=>(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)).join(' ');
       const path=svg('path',{d,'class':'uml-wire'+(edge.conditional?' conditional':'')});
       path.setAttribute(edge.kind==='composition'?'marker-start':'marker-end','url(#'+this.diagramId+edge.kind+')');

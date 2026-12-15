@@ -87,6 +87,7 @@
 .uml-hit {fill:none; stroke:transparent; stroke-width:11;pointer-events:stroke; cursor:pointer;}
 .uml-wire:has(+ .uml-hit:is(:hover,.picked)) {stroke:var(--uml-action);stroke-width:3;}
 .uml-card {align-self:center; grid-column:3; z-index:1; overflow:clip; display:flex; flex-direction:column; min-width:0;
+  min-height:calc(34px + 14px * var(--uml-ports,0));
   border:1px solid var(--uml-border); border-radius:5px; background:var(--vscode-editor-background);}
 .uml-layout :is(.uml-card,.uml-lane) {grid-row:var(--uml-row);}
 .uml-card.uml-focus {grid-column:1; grid-row:1 / span var(--uml-rows); align-self:start; border-color:var(--uml-action);}
@@ -128,7 +129,7 @@
 @media (max-width:700px) {.uml-layout {padding:12px;} .uml-tools {gap:2px;} .uml-tools select {max-width:min(100%,17em);}}
 @container (width < 660px) {
   .uml-layout:not(.uml-single,.empty) {--uml-stacked:1; min-width:260px; grid-template-columns:minmax(116px,.8fr) minmax(0,1fr); padding:12px; row-gap:32px;}
-  .uml-layout .uml-card.uml-focus {grid-area:1 / 1 / 2 / -1;}
+  .uml-layout .uml-card.uml-focus {grid-area:1 / 1 / 2 / -1; min-height:0;}
   .uml-layout .uml-card:not(.uml-focus) {grid-column:2; grid-row:calc(var(--uml-row) + 1);}
   .uml-layout .uml-lane {grid-column:1; grid-row:calc(var(--uml-row) + 1); padding:4px 14px 4px 28px;}
   .uml-layout .uml-lane.uml-self {grid-column:1 / -1;}

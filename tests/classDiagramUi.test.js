@@ -510,6 +510,56 @@ function check_adjacent_picker(check,t) {
   view.dispose();view.root.remove();
 }
 
+function check_parallel_fields(check,t) {
+  const jumps=[],view=ZephyrClassDiagram.mount({t,onLine:line=>jumps.push(line)});
+  const q=s=>view.root.querySelector(s),uri='file:///ports.h';
+  document.body.append(view.root);
+  const members=Array.from({length:1200},(_,i)=>({name:'struct Port *rx_'+(i+1),line:i+100}));
+  const nodes=[{id:'hub',name:'Controller',kind:'struct',line:1,members},
+    {id:'port',name:'Port',kind:'struct',line:2,members:[]}];
+  const edges=members.map(({line},i)=>({from:'hub',to:'port',member:i,line,label:'rx_'+(i+1),kind:'association'}));
+  view.update({nodes,edges},false,uri,1);
+  const plan=view.index.pages.get('hub');
+  check(plan.length===240 && !view.index.rows && !view.index.adjacent && view.connections.length===5 &&
+    view.grid.querySelectorAll('.uml-hit').length===5 && view.grid.clientHeight<1200,'bound a 1200-field pair before building search rows');
+  q('.uml-footer button:last-child').click();
+  check(q('.uml-adjacent-find').textContent.includes('6–10 / 1200') && q('[data-uml-member]').dataset.memberIndex==='5' &&
+    q('button[data-uml-edge]').dataset.umlEdge==='5' && view.index.pages.get('hub')===plan,'advance the compact declarations with the wires');
+  const canvas=view.canvas.getBoundingClientRect();
+  if (canvas.width>660) {
+    const wire=q('path[data-uml-edge="5"]'),point=wire.getPointAtLength(0).matrixTransform(wire.getScreenCTM());
+    const field=q('[data-member-index="5"]').getBoundingClientRect();
+    check(Math.abs(point.y-field.top-field.height/2)<1,'anchor the parallel wire to its field');
+  }
+  q('[data-uml-pivot="port"]').click();
+  check(view.page===1 && !view.selected && q('button[data-uml-edge]').dataset.umlEdge==='5',
+    'preserve the browsed batch without an arbitrary selection on pivot');
+  q('.uml-back').click();
+  q('.uml-adjacent-find').click();
+  const search=q('.uml-adjacent-dialog input');
+  search.value='#240';search.dispatchEvent(new Event('input'));
+  q('[data-result="edge:1199"]').click();
+  check(q('.uml-evidence').dataset.memberIndex==='1199' && view.page===239 && !view.index.rows,'pick the exact last declaration locally');
+  q('[data-link-step="1"]').click();
+  check(q('.uml-hit.picked').dataset.umlEdge==='1195','walk just the final batch');
+  q('[data-uml-pivot="port"]').click();
+  check(view.page===239 && q('.uml-hit.picked').dataset.umlEdge==='1195','pivot to the reverse page of a parallel pair');
+  q('.uml-back').click();
+  check(view.page===239 && q('.uml-adjacent-walk output').textContent.endsWith('1 / 5'),'restore the filtered group in history');
+  check(view.follow_line(105,uri) && view.page===1 && q('.uml-hit.picked').dataset.umlEdge==='5' &&
+    q('.uml-evidence').dataset.memberIndex==='5' && !jumps.length,'the source index and local picker agree on the same page');
+  q('.uml-find').click();q('[data-kind=types]').click();
+  const path=q('[data-result="type:port"]').nextElementSibling;
+  check(path.textContent.endsWith(' · 1'),'a paged pair is still a single semantic hop');
+  path.click();q('.uml-path-open').click();
+  const filter=q('.uml-path-dialog input');
+  filter.value='L1299';filter.dispatchEvent(new Event('input'));
+  q('.uml-path-dialog [data-result="edge:1199"]').click();
+  q('button[data-uml-edge].picked').click();
+  check(view.page===239 && jumps.length===1 && jumps[0]===1299,'the route picker reaches every declaration, opening source only on click');
+  view.dispose();view.root.remove();
+}
+
 function check_type_path(check,t) {
   const jumps=[],view=ZephyrClassDiagram.mount({t,onLine:(...args)=>jumps.push(args)});
   const q=s=>view.root.querySelector(s),source='file:///nodes.h';
@@ -726,6 +776,7 @@ async function exercise() {
     q('[data-mode="signals"]').click();check(!q('.uml-workspace'),'switch away');
     check_class_finder(check,t);
     check_adjacent_picker(check,t);
+    check_parallel_fields(check,t);
     check_type_path(check,t);
     await check_header_navigation(check,t);
     result.ok=true;
@@ -745,7 +796,7 @@ test('UML canvas links declarations and directional edges to source at narrow an
     for (const theme of themes) {
       const page='<!doctype html><html data-theme="'+theme+'"><meta charset="utf-8">'+styles+
         '<style>html{--vscode-font-size:14px;--vscode-font-family:sans-serif;--vscode-editor-background:'+(theme==='dark'?'#222':'#fff')+'}</style>'+
-        '<body><nav></nav><main></main>'+scripts+'<script>'+check_header_navigation.toString()+';'+check_class_finder.toString()+';'+check_adjacent_picker.toString()+';'+check_type_path.toString()+';('+exercise.toString()+')()</script></body></html>';
+        '<body><nav></nav><main></main>'+scripts+'<script>'+check_header_navigation.toString()+';'+check_class_finder.toString()+';'+check_adjacent_picker.toString()+';'+check_parallel_fields.toString()+';'+check_type_path.toString()+';('+exercise.toString()+')()</script></body></html>';
       await fs.writeFile(path.join(dir,theme+'.html'),page);
     }
     const frames=themes.flatMap(theme=>widths.map(width=>'<iframe width="'+width+'" height="680" src="'+theme+'.html"></iframe>'));
