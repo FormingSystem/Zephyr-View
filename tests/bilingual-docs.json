@@ -29,12 +29,12 @@
   "design/review/uml-modeling.md": "18a59d06da3ea88fca16b2a3befdbb9a3526355c0c9243afab2baf71fdcc2136",
   "design/review/visual-development-audit.md": "fc7d6c29f2c50a716933f75625305627e2d8b5e1326773c121fa30a586001df7",
   "design/review/workbench-debug.md": "44320e34b20b46b2f000418e17908567257dff94805a95643f95ba5ef1ca100e",
-  "extension/GETTING_STARTED.md": "919b4e4110cac06a994158998b868e5dcfb894444d7756d0ba1d3ac5d74c2493",
+  "extension/GETTING_STARTED.md": "8fd10a50054b12215ceed95e86891e80fa68182b848497fb173abc4d43f480c6",
   "extension/README.md": "4475c2860d377a4b5330e26851af20aa7cb0bce0d1464dddb5ee992a4639e3df",
-  "extension/guides/cmake-integration.md": "81dd4826a9c04b1117efb98919ecb48d502781806102359f31ad20875e1bee52",
+  "extension/guides/cmake-integration.md": "97e03d531411ec8f6f3900c638616dd42e59a098bfacbc6b232512dc547b9f27",
   "extension/guides/gdb-debugger.md": "073e04f76717c12d7916c6236d868e74f9e59b907c4fb8b921ce8db8834883dc",
   "extension/guides/hardware-port.md": "a5e238306429cdcdf6738848d223d37ff5ae079033054ed1bad83a1d4b120494",
   "extension/guides/threads.md": "f7f17173522fba4bf6c6fa958654691f045135e6f0148402acac28d9dd3ad6f6",
-  "extension/guides/visual-program.md": "824ed4023b3a16dbbceb8cf78bf3e649076dce31500adc2d06a7a4e6cfe7e2d2",
+  "extension/guides/visual-program.md": "1517f38af5971e2d778ccf3f70c3dc06d235a9cf4261777d3ef2d84b382da04e",
   "extension/guides/west-workspace.md": "43d50b819eb8f096801cf8a039bbe0bf1055872aa796b43fb3fcb208421572b4"
 }
