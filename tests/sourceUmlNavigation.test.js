@@ -300,6 +300,81 @@ test('activity call lookup includes nested calls and exact columns, including ob
   assert.equal(call_message(data,index,main.id,{...sites[0],uri:'another.c'}),undefined);
 });
 
+test('UML wire endpoints locate unmounted participants at reading scale without losing the selected call',
+  browser_required,t=>exercise_uml(t,async({model,main})=>{
+    const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+    const events=[],overview={model,by_id:new Map(),reveal:row=>events.push(row),send:op=>events.push(op)};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit:key=>events.push(key)},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);view.communication.click();
+    const canvas=view.canvas(),{camera,viewport,root,navigator:nav,layout}=canvas;
+    root.style.width='320px';
+    const links=[...layout.pairs.values()].filter(p=>p.from===main.id);
+    const group=links.find(p=>p.links.length===2);
+    canvas.select(group.to,true);nav.links.click();
+    nav.query.value='main';nav.query.dispatchEvent(new Event('input'));
+    nav.items.get(group.key).click();
+    root.querySelector('.uml-message-next').click();
+    camera.zoom(1.45);
+    const count=events.length;
+    const controls=()=>[...canvas.info.querySelectorAll('.uml-relation-end')];
+    const [from,to]=controls();
+    check(from.textContent==='main' && to.textContent==='update_panel' && to.title.includes('display.c'),
+      'real sender and receiver in an incoming list');
+    viewport.dispatchEvent(new WheelEvent('wheel',{deltaX:30000,deltaY:30000}));
+    await Promise.resolve();
+    check(!canvas.cards.size && [from,to].every(node=>node.dataset.direction==='↖'),'direction follows a virtualized pan');
+    const centered=key=>{
+      const b=layout.positions.get(key);
+      return Math.abs(camera.x+(b.x+b.w/2)*camera.scale-viewport.clientWidth/2)<1 &&
+        Math.abs(camera.y+(b.y+b.h/2)*camera.scale-viewport.clientHeight/2)<1;
+    };
+    from.click();
+    check(centered(group.from) && from.dataset.direction==='◎' && to.dataset.direction!=='◎','locate sender');
+    to.click();
+    check(centered(group.to) && to.dataset.direction==='◎' && from.dataset.direction!=='◎','locate receiver');
+    check(canvas.layout===layout && camera.scale===1.45 && nav.anchor===group.to && nav.query.value==='main','keep frame and filter');
+    check(canvas.edge===group.key && nav.messages.index===1 && events.length===count,'no history, source or message change');
+    check(canvas.info.scrollWidth<=canvas.info.clientWidth+1,'compact message title fits');
+    canvas.selectEdge(links.find(p=>p.links.length===1));
+    check(controls().length===2 && !root.querySelector('.uml-message-bar'),'single wire has the same controls');
+    canvas.select(group.to,true);
+    canvas.selectEdge(group);
+    check(controls().length===2 && nav.messages.index===1,'return to grouped reader');
+    nav.focusMode.toggle.click();
+    const path=nav.focusMode.path.current;
+    camera.zoom(1.2);
+    controls()[0].click();
+    check(nav.focusMode.path.current===path && nav.focusMode.anchor===group.to && camera.scale===1.2 &&
+      canvas.edge===group.key && nav.messages.index===1,'centering the other end does not descend the local path');
+    overview.model=undefined;view.sync();
+    check(!nav.title.pair && !controls().length,'drop the old endpoint bindings');
+  }));
+
+test('UML activity endpoint controls disambiguate identical statements, keep the branch and collapse self-loops',
+  browser_required,t=>exercise_uml(t,({model,main,graph})=>{
+    const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+    const overview={model,selected:main.id,by_id:new Map([[main.id,main]]),charts:new Map([[main.id,graph]]),
+      request_control(){},key:fn=>fn.name,reveal(){}};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);view.sync();
+    const canvas=view.canvas(),{layout,info}=canvas;
+    canvas.root.style.width='300px';
+    const step=line=>graph.nodes.find(n=>n.line===line).id;
+    const ends=()=>[...info.querySelectorAll('.uml-relation-end')];
+    const select=(from,to)=>canvas.selectEdge([...layout.pairs.values()].find(p=>p.from===step(from) && p.to===step(to)));
+    select(6,7);
+    check(ends()[0].textContent.includes('L6:3') && ends()[1].textContent.includes('L7:3'),'same names carry the source location');
+    check(info.scrollWidth<=info.clientWidth+1,'same-name buttons fit a narrow pane');
+    select(3,6);
+    ends()[1].click();ends()[0].click();
+    canvas.flowSteps.next.click();
+    check(canvas.selected===step(6),'next step follows the chosen false branch');
+    select(8,8);
+    check(ends().length===1 && info.textContent.includes('↻'),'one self-loop endpoint');
+    ends()[0].click();
+    check(ends()[0].dataset.direction==='◎','center self-loop');
+  },fixture(['  update_panel(2);','  while(1);'])));
+
 test('UML selected wire stays available beyond the peer page or filter without altering either',
   browser_required,t=>exercise_uml(t,({model})=>{
     const check=(ok,msg)=>{if (!ok) throw Error(msg);};

@@ -27,6 +27,80 @@ globalThis.ZephyrSourceUmlView=(()=>{
     canvas.restoreCamera({x:axis(dx,w,width,'x','w'),y:axis(dy,h,height,'y','h'),scale});
   }
 
+  // Inspect distant ends without changing the selection, source or reading
+  // scale. Layout boxes are available even when neither card is mounted.
+  class relation_title {
+    constructor(nav) {
+      this.nav=nav;
+      this.root=el('strong','uml-relation-title');
+      this.pan=new MutationObserver(()=>this.update());
+      this.resize=new ResizeObserver(([entry])=>{
+        this.width=entry.contentRect.width;
+        this.height=entry.contentRect.height;
+        this.update();
+      });
+    }
+    bind(pair) {
+      if (pair===this.pair) return;
+      const {canvas,t}=this.nav;
+      this.pair=pair;
+      this.root.replaceChildren();
+      if (!pair) {
+        this.pan.disconnect();
+        this.resize.disconnect();
+        this.ends=undefined;
+        return;
+      }
+      const from=canvas.data.nodes.get(pair.from),to=canvas.data.nodes.get(pair.to);
+      const same=from.name===to.name && from!==to;
+      this.ends=[];
+      const end=node=>{
+        const control=button(el('span','',node.name),()=>this.center(node.key),'uml-relation-end');
+        const at=location(node.row);
+        if (same) control.append(el('small','',at));
+        control.title=[t('在画布中定位，保持缩放','Center on canvas at current zoom'),node.name,node.row.path,at].join(' · ');
+        control.setAttribute('aria-label',control.title);
+        this.ends.push({key:node.key,control});
+        this.root.append(control);
+      };
+      end(from);
+      if (from===to) this.root.append('↻');
+      else {
+        this.root.append(ZephyrProjectDiagram.endpoints('','',pair.kind));
+        end(to);
+      }
+      this.width=canvas.viewport.clientWidth;
+      this.height=canvas.viewport.clientHeight;
+      this.resize.observe(canvas.viewport);
+      this.pan.observe(canvas.scene,{attributes:true,attributeFilter:['style']});
+      this.update();
+    }
+    center(key) {
+      const {canvas,focusMode}=this.nav;
+      canvas.camera.center(canvas.layout.positions.get(key),true);
+      focusMode?.path.capture();
+      this.update();
+    }
+    update() {
+      if (!this.pair || !this.width || !this.height) return;
+      const {layout,camera:{x,y,scale}}=this.nav.canvas;
+      // At high zoom a card can be wider than the viewport. A centered
+      // oversized card is already at the desired position on that axis.
+      const axis=(start,size,limit)=>{
+        const center=start+size/2,margin=Math.min(size,limit)/2;
+        return center<margin-1?0:center>limit-margin+1?2:1;
+      };
+      for (const {key,control} of this.ends) {
+        const box=layout?.positions.get(key);
+        if (!box) continue;
+        const dx=axis(x+scale*box.x,scale*box.w,this.width);
+        const dy=axis(y+scale*box.y,scale*box.h,this.height);
+        const direction='↖↑↗←◎→↙↓↘'[3*dy+dx];
+        if (control.dataset.direction!==direction) control.dataset.direction=direction;
+      }
+    }
+  }
+
   // The local layouts share the full diagram's immutable message lists.
   // Sort only a selected list, without changing the order used by the export.
   class message_reader {
@@ -34,7 +108,6 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.nav=nav;
       this.cache=new WeakMap();
       const {t}=nav;
-      this.heading=el('strong');
       this.activity=button('',()=>{
         if (this.owner && nav.canvas.info.contains(this.activity)) openActivity(this.owner,this.site);
       },'uml-show-activity');
@@ -48,7 +121,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       controls.setAttribute('aria-label',t('按源码顺序查看消息','Messages in source order'));
       this.prev.setAttribute('aria-keyshortcuts','ArrowUp');this.next.setAttribute('aria-keyshortcuts','ArrowDown');
       this.prev.title=this.prev.textContent+' ↑';this.next.title=this.next.textContent+' ↓';
-      this.bar=el('div','pan-selection uml-message-bar',this.heading,controls);
+      this.bar=el('div','pan-selection uml-message-bar',controls);
       this.bar.addEventListener('keydown',event=>this.keydown(event));
       this.list.addEventListener('keydown',event=>this.keydown(event));
     }
@@ -90,7 +163,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
         this.state=this.index=this.start=this.matches=this.subset=undefined;
         const single=pair?.links[0];
         if (single && this.bindActivity(single)) {
-          canvas.info.append(el('div','pan-selection',el('strong','',canvas.edgeName(pair)),this.activity),
+          canvas.info.append(el('div','pan-selection',this.nav.title.root,this.activity),
             canvas.messageRow(single));
           return true;
         }
@@ -108,8 +181,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
         }
       }
       this.state=state;
-      this.heading.title=this.heading.textContent=canvas.edgeName(pair);
-      this.heading.after(this.activity);
+      this.bar.prepend(this.nav.title.root,this.activity);
       canvas.info.append(this.bar,this.list);
       this.range();
       return true;
@@ -1281,6 +1353,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
   class diagram_index {
     constructor(canvas,t,openActivity) {
       this.canvas=canvas;this.t=t;
+      this.title=new relation_title(this);
       this.nodes=button(canvas.flow?t('活动节点','Activity nodes'):t('参与者','Participants'),()=>this.toggle('nodes'));
       this.links=button(t('相邻关系','Connections'),()=>this.toggle('links'));
       canvas.caption.after(this.nodes,this.links);
@@ -1352,10 +1425,19 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.sync();
       trigger.focus({preventScroll:true});
     }
+    inspect() {
+      if (this.sync() || this.messages?.inspect()) return true;
+      const {canvas,title}=this;
+      if (!title.pair) return;
+      canvas.info.append(el('div','pan-selection',title.root));
+      for (const link of title.pair.links) canvas.info.append(canvas.messageRow(link));
+      return true;
+    }
     sync() {
       this.feedback.clearPreview();
       if (this.focusMode?.sync()) return true;
       const {canvas}=this,layout=this.focusMode?.full?.layout || canvas.layout;
+      this.title.bind(canvas.layout?.pairs.get(canvas.edge));
       this.directory?.sync(layout);
       if (layout!==this.layout) {
         this.layout=layout;
@@ -1696,7 +1778,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
       const navigator=new diagram_index(canvas,this.t,(fn,site)=>this.open_activity(fn,site));
       canvas.caption.after(canvas.flow?this.messageBack:this.activityBack);
       if (canvas.flow) canvas.stepActions=row=>this.call_actions(canvas,row);
-      canvas.selectionInspector=()=>navigator.sync() || navigator.messages?.inspect();
+      canvas.selectionInspector=()=>navigator.inspect();
       canvas.navigator=navigator;
       if (!canvas.flow) canvas.camera.controls.append(ZephyrProjectDiagram.paneToggle(canvas.root,canvas.camera,this.t));
       if (kind==='activity') canvas.checks=globalThis.ZephyrFlowChecks?.attach(canvas,(id,step)=>this.overview.check_location(id,step));

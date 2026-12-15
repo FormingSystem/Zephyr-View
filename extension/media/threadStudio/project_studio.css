@@ -266,8 +266,26 @@
 }
 .source-uml .diagram-pane-expanded>.pan-inspector:has(.uml-message-bar) {max-height:min(28%,12em);}
 .source-uml .uml-message-bar {flex:none;gap:.18rem .5rem;}
-.source-uml .uml-message-bar strong {
-  min-width:0;flex:1 1 12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+.source-uml .uml-relation-title {
+  display:inline-flex;align-items:center;gap:.22em;min-width:0;max-width:100%;white-space:nowrap;
+}
+.source-uml .uml-message-bar .uml-relation-title {flex:1 1 15em;}
+.source-uml .uml-relation-title .uml-relation-end {
+  display:inline-flex;align-items:center;gap:.32em;min-width:0;padding:.14em .25em;
+  font-family:var(--vscode-editor-font-family,monospace);font-weight:600;
+}
+.source-uml .uml-relation-end span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.source-uml .uml-relation-end small {color:var(--diagram-muted);font-weight:400;}
+.source-uml .uml-relation-end::before {
+  content:attr(data-direction);flex:none;width:1.25em;line-height:1.25;text-align:center;
+  border-radius:50%;font-family:var(--vscode-font-family,sans-serif);
+  background:var(--vscode-badge-background,var(--vscode-list-hoverBackground));
+  color:var(--vscode-badge-foreground,var(--diagram-text));
+}
+.source-uml .uml-relation-end[data-direction="◎"]::before {
+  content:"";box-sizing:border-box;width:.95em;height:.95em;margin-inline:.15em;
+  border:1px solid currentColor;color:var(--diagram-muted);
+  background:radial-gradient(currentColor 22%,transparent 26%);
 }
 .source-uml .uml-message-controls {
   display:flex;align-items:center;gap:.35em;white-space:nowrap;font-variant-numeric:tabular-nums;
