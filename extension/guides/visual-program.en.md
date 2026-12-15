@@ -36,6 +36,8 @@ To follow a relationship, choose **Focus this type** in the related card’s upp
 
 Choose **Find** in the class diagram toolbar. Browse **Types**, **Members** or **Relationships**, or combine a field, file and line number as in `screen controller.h L13`. Select a result to reveal and highlight the member or link without moving the editor cursor. Click the member or link in the diagram to open the source. Large collapsed types show just the members near the match.
 
+To see which fields connect two types, choose **Find → Types** and select **Path · N** beside the destination. The number is the shortest path length. Use **Previous link** and **Next link**, or select a link and field in the dropdown. You can read a link in reverse while its arrow keeps the original direction. If several paths are equally short, the diagram shows the first in model order. Choose **Back to start** to restore the original selection and zoom.
+
 To navigate from code, open **UML class diagram** under **Project source** and click the first line of a member declaration in the editor. The diagram opens the matching page, reveals the member and highlights its link. If several members share a line, choose **Find · 2** (the count varies) and pick the member. Clear the search field to search the whole diagram.
 
 Select the `host_props` relationship on `sd_card` to read the member declaration in `sd.h`. Select its target, `sdhc_host_props`, to see the host controller properties in `sdhc.h`. Use the source pane’s back button to return to `sd.h`. If a header is open with unsaved edits, the diagram reads the editor buffer.
@@ -158,6 +160,8 @@ Suppose `main` and the work handler `save_work_fn` both reach `save_config` thro
 
 Studio fills in unambiguous steps and pauses at the next fork. If only one path is available for comparison, check the preview and choose **Use path**. Select **Change entry** to pick another starting point, **Previous choice** to revisit a fork, or **Direct callers** to return to the regular list. Press `Esc` to cancel. Applying a path leaves the flowchart and editor in place. Choose **Up one level** to visit the selected call site.
 
+If you filter the call sites and load several batches while tracing an entry, **Previous choice** restores that level’s filter, visible results and selected line and column. **Change entry** returns to the entry you selected. Closing and reopening the trace starts with the first batch.
+
 Tracing uses the current index and build information from functions already analyzed. It does not verify every build condition in the project. Studio excludes calls known to be compiled out and flags paths with uncertain conditions. To avoid recursion, path comparison skips functions already on the path. If the search stops at a limit, the list may be incomplete. Synchronous paths exclude asynchronous wakeups. A function with no known callers still needs an entry binding to appear here.
 
 **Pin a reading position.** Follow `main → save_config` and select a statement or edge in the flowchart. Open **Pinned** on the path bar and choose **Pin current position**. You can pin several paths or save positions in different target functions.
@@ -260,6 +264,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
 
    When paths merge and share more than 6 consecutive call sites, both columns show the first and last calls of that run. Choose **Expand shared calls** on either side to show the intermediate calls in both columns and locate the corresponding segment below. `+7` means 7 hidden calls. Press `Esc` inside the expanded segment or choose **Collapse shared calls** to return to the compact view.
 
+   Select **Change** to revisit the previous call and choose a different upstream path. Later choices that remain reachable after the paths merge are retained. Choose again at any new fork. Select **Cancel change** or press `Esc` to restore the original path. If the search field contains text, the first `Esc` clears it.
+
    Under **Access origins**, select a resolved thread, interrupt or `main`. If the index contains multiple objects, select **All objects at this entry** to see direct and indirect access sites grouped by object. Filter by keyword and operation. Moving between objects keeps the original registration. Click again to show only the current object. Use a debug trace to check execution order.
 
    With more than six IRQ bindings, combine filters across pages, for example `IRQ 7 timer L42:3`. Select an IRQ to locate it in the diagram, the line and column to see the registration, or a resolved handler to view its definition. Choose **Back to IRQ list** to return. Use **Repeated IRQs only** to find repeated numbers. Check interrupt sharing and conditional compilation before concluding that registrations conflict.
@@ -347,6 +353,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
 
    Switch back to the previous thread with **Stopped thread** to restore loaded stack pages, the filter and scroll position. This requires all threads to remain paused, at most 256 loaded frames per thread and valid, distinct frame IDs. Resuming execution, writing a variable or invalidating the stack triggers a fresh read. Variable inspection reads values from the current frame.
 3. Filter loaded frames by function, file, depth or line, for example `read_fifo #12 L31`. A `+` beside the count indicates more frames are available. Select a function name for its source or **Inspect** for its variables. Choose **Back to stack** or press `Esc` to restore the filter and position. The studio requests up to 32 frames at a time. Choose **More frames** to inspect a deeper stack. Optimization and debug symbols affect the frames and source locations available. Choose **Step into**, **Step over** or **Step out**, then compare the new stop.
+
+   To compare several frames for the same function, filter the list and use **↑** and **↓** or the arrow keys to cycle through matches. Press `Enter` or select a function name to open its source while keeping the list open. Choose **Clear** or press `Esc` in the search field to show all loaded frames with the selected frame in view.
 4. Open **Inspect state**, select a frame under **Inspect frame**, enter an expression and choose **Add watch**. After stepping or changing frames, locals appear first. A watch showing `…` is still being evaluated. Adding a watch evaluates only the new expression. Choosing **Remove** leaves the other watches unchanged.
 
    Use **Previous frame** and **Next frame** to move through loaded frames in numerical order. Click the file and line to see the inspected frame in the editor with the inspector open. Choose **Reveal pause location** on the toolbar to see the source for frame `#0`.

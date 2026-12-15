@@ -37,6 +37,8 @@
 - **查找编译器。** 如果目标有超过 6 个候选，在**构建 → 目标编译器**点**查找编译器**。输入 `LLVM 1.0.1` 等关键词，按版本、名称和路径筛选。点一项先核对完整路径，再点**应用**。按 `Esc` 关闭列表会保留待应用的选择。
 - **核对混合语言工程。** 在**目标编译器**中对照当前镜像的 C、C++ 和 ASM 编译器。共用同一路径的语言列在一起。若工程参数中的编译器绝对路径与已生成的构建目录冲突，点**核对 CMAKE_CXX_COMPILER** 等按钮，直接选中草稿里最后一次指定的值。确认需要更换编译器时，选择新构建目录再配置。
 - **确认编译器家族。** 如果同一份 `CMakeCache.txt` 将 `ZEPHYR_TOOLCHAIN_VARIANT` 记为 `zephyr`，将 `TOOLCHAIN_VARIANT_COMPILER` 记为 `llvm`，环境和构建对照会显示 `zephyr/llvm`。若后一个值是 `gnu`，则显示 `zephyr/gnu`。多镜像构建只合并同一份缓存中的值。
+
+  在附加 CMake 参数中分两行填写 `ZEPHYR_TOOLCHAIN_VARIANT=zephyr` 和 `TOOLCHAIN_VARIANT_COMPILER=llvm`，目标编译器和组件安装提示会按 `zephyr/llvm` 识别，原参数保持不变。指定了带编译器家族的完整值时，以完整值为准。
 - **仅为当前应用和板使用 Clang。** 若只有 LLVM 适用，看到「采用 LLVM / Clang」可直接点击。GNU 和 LLVM 都可用时，选中 LLVM 并点「应用」。保留「自动」时，推荐项不会覆盖工程选择。配置后，若能从 SDK 规则和当前构建的 `.config` 确认目标，编译器列表会显示类似 `LLVM · Clang · armv7m-none-eabi` 的名称。条件不明时只显示 `LLVM · Clang`。列表优先采用 SDK 在 `CMAKE_C_COMPILER_TARGET` 中明确设置的 C 目标，包括通过 `triple` 传入的目标。 如果 SDK 用 `OR` 并列多个架构名，扩展会逐一识别，再根据当前构建的配置判断架构分支内的 `AND` 和 `OR` 条件。
 - **并存多个版本。** 将工作区的 `ZEPHYR_SDK_INSTALL_DIR` 指向多个 `zephyr-sdk-*` 子目录的共同父目录。按子目录名区分同名编译器，选中一项并应用，构建命令会带入具体 SDK 目录和工具链。若工程已用 `-DZEPHYR_SDK_INSTALL_DIR` 指定目录，优先使用工程指定的位置。
 - **切换后验证。** 要恢复原工程参数，选「自动」并应用。切换工具链或 SDK 后，使用新构建目录，或确认当前应用与目标后点「清除配置」。重新配置，核对 `CMakeCache.txt` 中的 `CMAKE_C_COMPILER` 和 `compile_commands.json` 中当前源文件的命令。

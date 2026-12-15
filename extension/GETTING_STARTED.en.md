@@ -83,6 +83,8 @@ You can also select **Examples** directly. Each result is one complete code bloc
 
 Search for a full API or configuration name such as `k_mutex_lock` or `CONFIG_SERIAL`. The number beside **Examples** counts complete blocks. Two calls in one block count once. Choose **Find examples** beside the API declaration, then **Back** to return. You can search and copy fenced code inside Markdown lists. Copying removes list indentation, while opening the source preserves the original column.
 
+To find two names in the same code block, search for `k_mutex_lock` and choose **Examples → Find in results**. Select `K_FOREVER` to keep only blocks that also mention that macro. The picker suggests up to five names that narrow the results and shows the block count for each. You can also type a complete name such as `@k_mutex_unlock` to match an indexed API, macro or `CONFIG_*` option. Matching is case sensitive. Select **×** beside the filter to return to the same example in the original list.
+
 In the first `k_mutex_lock` example, choose **API · 2** above the code. Use the dropdown to compare the declarations of `k_mutex_lock` and `K_FOREVER`. The count covers distinct identifiers matching indexed API or macro names with the same case, including mentions in comments. For multiple declarations of a name, choose **1 / 2 ›** to cycle through them. Select the header and line number to read that declaration’s documentation, then choose **Back** to return to the example.
 
 You can also click a name with a dotted underline in the code. Select `K_FOREVER` to inspect the macro, then `k_mutex_lock` to switch back to the function. Matching names in that example are highlighted together. Press `Esc` to close the declaration.
