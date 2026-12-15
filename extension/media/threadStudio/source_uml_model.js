@@ -119,9 +119,9 @@ globalThis.ZephyrSourceUml=(()=>{
 
   // A focused diagram contains only messages incident to the chosen participant.
   // Keep the full layout immutable so returning to it needs no second layout pass.
-  function neighborhood(data,full,index,anchor,width,scope='all') {
+  function neighborhood(data,full,index,anchor,width,scope='all',links=directions(index,anchor)[scope]) {
     const peers=new Map(),pairs=new Map(),adjacent=new Map([[anchor,[]]]);
-    for (const {pair,peer,direction} of directions(index,anchor)[scope]) {
+    for (const {pair,peer,direction} of links) {
       if (!peers.has(peer.key)) {
         peers.set(peer.key,{...full.positions.get(peer.key),key:peer.key,incoming:scope==='in' || direction==='in',links:[]});
         if (peer.key!==anchor) adjacent.set(peer.key,[]);

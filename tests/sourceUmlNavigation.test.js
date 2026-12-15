@@ -96,6 +96,11 @@ test('UML direction counts unique peers and keeps only the actual messages for e
     }
     assert.equal(receivers.layout.pairs.get(3).from,2);
     assert.equal(receivers.layout.pairs.get(3).to,0);
+    const filtered=neighborhood(data,full,index,0,width,'in',links.in.filter(link=>link.peer.key===1));
+    assert.deepEqual([...filtered.data.nodes.keys()],[0,1]);
+    assert.deepEqual(filtered.data.edges,[edges[2],repeated]);
+    assert.equal(filtered.layout.pairs.get(2).links,pairs.get(2).links);
+    assert.equal(links.in.length,4);
   }
 });
 
@@ -247,6 +252,70 @@ test('UML direction controls coordinate the canvas, connections, selected messag
     get('.uml-focus-toggle').click();
     check(canvas.layout===full && before===camera() && !nav.filter.hidden,'full diagram and drawer restored');
     check(get('.uml-focus-bar').hidden,'direction controls only in local mode');
+  }));
+
+test('UML local search narrows the graph, jumps to a specific call and restores a paged list and camera',
+  browser_required,t=>exercise_uml(t,({model,main})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    const history=ZephyrProjectDiagram.history(window),sources=[];
+    const view=ZephyrSourceUmlView.mount({overview:{model,reveal:row=>sources.push(row)},t:(_zh,en)=>en,history,
+      activate:kind=>{view.set_kind(kind);view.sync();},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);
+    view.communication.click();
+    const canvas=view.canvas(),nav=canvas.navigator,root=canvas.root;
+    const get=selector=>root.querySelector(selector);
+    const search=text=>{
+      nav.query.value=text;
+      nav.query.dispatchEvent(new Event('input'));
+    };
+    const key=key=>nav.query.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
+    const camera=()=>[canvas.camera.x,canvas.camera.y,canvas.camera.scale].join(',');
+    const update=[...canvas.data.nodes.values()].find(n=>n.name==='update_panel');
+    root.style.width='320px';
+    canvas.select(update.key);
+    get('.uml-focus-toggle').click();
+    get('[data-scope=in]').click();
+    nav.links.click();
+    search('ON_EVENT');
+    check(canvas.data.nodes.size===33 && nav.status.textContent==='32 / 34','matched subset of upstream');
+    get('.uml-index-more').click();
+    nav.results.scrollTop=nav.results.scrollHeight;
+    const top=nav.results.scrollTop;
+    nav.results.lastElementChild.querySelector('.uml-index-peer').click();
+    check(!nav.query.value,'new participant starts unfiltered');
+    get('.uml-path-back').click();
+    check(nav.query.value==='ON_EVENT' && nav.items.size===32 && top>0 && nav.results.scrollTop===top,'return at the same page');
+    search('main L6:3');
+    check(canvas.data.nodes.size===2 && canvas.data.nodes.has(main.id) && canvas.data.edges.length===2,'keep both calls');
+    check(get('.uml-index-link').innerText.includes('L6:3'),'preview precise site');
+    get('.uml-index-link').click();
+    const relation=canvas.edge;
+    check(get('.uml-message-count').textContent==='2 / 2' && !sources.length,'choose without moving the editor');
+    get('.uml-message-list [aria-current] button').click();
+    check(sources.at(-1).line===6,'open matched source');
+    canvas.camera.zoom(1.2);
+    const position=camera();
+    get('.uml-index-peer').click();
+    get('.uml-path-back').click();
+    check(nav.query.value==='main L6:3' && canvas.edge===relation && camera()===position,'restore search and camera');
+    check(get('.uml-message-count').textContent==='2 / 2','restore occurrence');
+    get('[data-scope=out]').click();
+    check(!nav.query.value && nav.status.textContent==='1','separate query for each direction');
+    get('[data-scope=in]').click();
+    check(nav.query.value==='main L6:3' && canvas.edge===relation && camera()===position,'restore upstream frame');
+    search('src/main.c update_panel(1) L6');
+    check(get('.uml-index-empty') && canvas.data.nodes.size===1 && !canvas.edge,'no matching across separate calls');
+    search('MAIN update_panel(1)');
+    key('Enter');
+    check(canvas.edge===relation && get('.uml-message-count').textContent==='1 / 2','match by actual call');
+    key('Escape');
+    check(!nav.query.value && !nav.panel.hidden && canvas.data.nodes.size===35,'clear without closing');
+    get('[data-scope=out]').click();
+    search('push_pixels');
+    check(nav.status.textContent==='1 / 1' && !!get('.uml-index-relation.uml-out'),'search follows downstream');
+    check(root.scrollWidth<=root.clientWidth+1,'narrow results fit');
+    nav.close();
+    check(nav.panel.hidden && !nav.query.value,'no hidden filters');
   }));
 
 test('UML drawers navigate offscreen participants, message evidence and activity steps without changing the export',
