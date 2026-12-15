@@ -121,6 +121,12 @@ async function followRealMember(h,waitLine,targets) {
     assert.equal(parent.variables.find(row=>row.name==='seed').value,'35');
     assert.equal(parent.watches[0].previous,undefined);
     assert.ok(parent.watches[0].error);
+    await act('frame',caller.id);
+    assert.equal(opened.id,caller.id);
+    assert.equal(opened.line,caller.line);
+    await act('frame');
+    assert.equal(opened.id,state.frame.id);
+    assert.equal(state.inspection,parent);
     assert.equal(state.frame.name,'transform');
     await act('inspectClose');
     assert.equal(state.inspection,undefined);

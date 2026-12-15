@@ -9,6 +9,10 @@ globalThis.ZephyrStudioToolbar = (() => {
     return group;
   }
 
+  function hasFrameSource(frame) {
+    return frame?.line>0 && Boolean(frame.path || frame.sourceReference>0);
+  }
+
   class RuntimeStack {
     constructor(t,send,close,inspect) {
       this.t=t;this.send=send;this.close=close;this.inspect=inspect;
@@ -75,7 +79,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       inspect.title=t('检查栈帧','Inspect frame')+' '+depth+' '+frame.name;
       inspect.setAttribute('aria-label',inspect.title);
       inspect.disabled=!this.enabled || !Number.isSafeInteger(frame.id);
-      source.disabled=inspect.disabled || !(frame.path || frame.sourceReference>0) || !(frame.line>0);
+      source.disabled=inspect.disabled || !hasFrameSource(frame);
       const node=el('li','',el('span','studio-frame-index',depth),source,inspect);
       const text=[frame.name,frame.path,file].join('\n').replaceAll('\\','/').toLowerCase();
       this.rows.push({node,depth,line:'l'+frame.line,text});
@@ -638,10 +642,73 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
   }
 
+  // A stack is append-only within one stopped thread. Keep the chooser and
+  // its options when a scope, frame or watch republishes that same stack.
+  class FramePicker {
+    constructor(inspector,thread) {
+      this.inspector=inspector;
+      this.thread=thread;
+      const {t}=inspector;
+      this.previous=button('‹',()=>this.inspect(this.index-1),'studio-frame-previous');
+      this.next=button('›',()=>this.inspect(this.index+1),'studio-frame-next');
+      this.choice=select(t('检查栈帧','Inspect frame'),[],undefined,()=>{
+        const index=this.choice.selectedIndex;
+        this.choice.selectedIndex=this.index;
+        this.inspect(index);
+      });
+      this.source=button('',()=>{
+        if (this.enabled() && !this.source.disabled)
+          inspector.send('frame',this.frames[this.index].id,thread);
+      },'studio-frame-source');
+      inspector.frameSlot.replaceChildren(this.previous,this.next,this.choice,this.source);
+    }
+    enabled() {
+      const {inspector}=this;
+      return inspector.framePicker===this && !inspector.inputs.disabled && !inspector.panel.hidden &&
+        inspector.history.root.hidden && this.thread===inspector.thread && this.index>=0;
+    }
+    inspect(index) {
+      const frame=this.frames[index];
+      if (this.enabled() && index!==this.index && Number.isSafeInteger(frame?.id))
+        this.inspector.send('inspect',frame.id,this.thread);
+    }
+    update(frames,id) {
+      const {t}=this.inspector;
+      if (this.frames?.length===frames.length && this.frames[this.index]?.id===id) return;
+      this.frames=frames;
+      for (let i=this.choice.length;i<frames.length;i++) {
+        const option=el('option','','#'+i+' '+frames[i].name);
+        option.value=String(frames[i].id);
+        option.disabled=!Number.isSafeInteger(frames[i].id);
+        this.choice.append(option);
+      }
+      const index=this.index=frames.findIndex(frame=>frame.id===id);
+      const frame=frames[index];
+      this.choice.selectedIndex=index;
+      this.choice.title=this.choice.options[index]?.textContent || '';
+      const adjacent=(control,at,label)=>{
+        const target=frames[at];
+        control.hidden=frames.length<2;
+        control.disabled=index<0 || !Number.isSafeInteger(target?.id);
+        control.title=label+(control.disabled?'':' · #'+at+' '+target.name);
+        control.setAttribute('aria-label',control.title);
+      };
+      adjacent(this.previous,index-1,t('上一帧','Previous frame'));
+      adjacent(this.next,index+1,t('下一帧','Next frame'));
+      const file=frame?.path || frame?.sourceName || '';
+      this.source.disabled=!Number.isSafeInteger(frame?.id) || !hasFrameSource(frame);
+      this.source.title=this.source.disabled ? t('无源码位置','No source location') :
+        t('定位所检查的帧','Reveal inspected frame')+' #'+index+' · '+file+' L'+frame.line;
+      this.source.setAttribute('aria-label',this.source.title);
+      if (this.source.disabled) this.source.textContent=this.source.title;
+      else this.source.replaceChildren(el('span','',file.split(/[\\/]/).pop()),'L'+frame.line);
+    }
+  }
+
   class DebugInspector {
     constructor(t,send) {
       this.t=t;this.send=send;
-      this.frameSlot=el('div');this.values=el('div','studio-inspector-values');this.watchRows=el('div');
+      this.frameSlot=el('div','studio-inspected-frame');this.values=el('div','studio-inspector-values');this.watchRows=el('div');
       this.watchButtons=new Map();
       this.watched=new Map();
       this.pins=new Map();
@@ -1002,6 +1069,13 @@ globalThis.ZephyrStudioToolbar = (() => {
     update(state,trusted) {
       const {t,send}=this, model=state.inspection, caps=state.capabilities || {};
       const thread=state.thread?.id;
+      const frames=state.frames || [];
+      const hasFrames=trusted && state.paused && model && frames.length && Number.isSafeInteger(thread);
+      if (this.framePicker && (!hasFrames || state.token!==this.token || state.sessionId!==this.session ||
+          thread!==this.thread || frames.length<this.framePicker.choice.length)) {
+        this.framePicker=undefined;
+        this.frameSlot.replaceChildren();
+      }
       if (!trusted || !state.active || state.sessionId!==this.session) {
         this.pins.clear();
         this.pinBar.replaceChildren();
@@ -1053,7 +1127,6 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (!model) {
         for (const expression of this.pins.keys()) this.refreshPin(expression);
         this.history.render();
-        this.frameSlot.replaceChildren();
         this.trail.replaceChildren();
         if (!this.panel.hidden && state.frame && this.waiting!==state.token) {
           this.waiting=state.token;send('inspect');
@@ -1061,11 +1134,9 @@ globalThis.ZephyrStudioToolbar = (() => {
         return;
       }
       const restore=this.showPath(model);
-      const frames=state.frames || [];
-      if (!reuse || this.frameSlot.firstChild?.length!==frames.length) {
-        const options=frames.map((frame,index)=>[frame.id,'#'+index+' '+frame.name]);
-        this.frameSlot.replaceChildren(select(t('检查栈帧','Inspect frame'),options,model.frameId,
-          id=>send('inspect',Number(id),thread)));
+      if (hasFrames) {
+        this.framePicker??=new FramePicker(this,thread);
+        this.framePicker.update(frames,model.frameId);
       }
       if (!reuse) this.variableChanges=this.renderVariables(model);
       this.watchChanges=this.renderWatches(model.watches);
@@ -1165,7 +1236,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.start=button(t('启动调试','Start debugging'),()=>this.dispatch('start',this.profile),'studio-debug-start');
       this.start.dataset.command='debug';
       const labels={continue:t('继续','Continue'),pause:t('暂停','Pause'),next:t('逐过程','Step over'),
-        stepIn:t('步入','Step into'),stepOut:t('跳出','Step out'),frame:t('定位栈帧','Reveal stack frame'),stop:t('停止','Stop')};
+        stepIn:t('步入','Step into'),stepOut:t('跳出','Step out'),frame:t('定位暂停处','Reveal pause location'),stop:t('停止','Stop')};
       this.buttons={};
       for(const [op,label] of Object.entries(labels)){
         const item=button(label,()=>this.dispatch(op));item.dataset.debug=op;
@@ -1271,7 +1342,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.buttons.stop.hidden=!active && !starting;
       this.buttons.stop.textContent=starting ? this.t('取消启动','Cancel launch') : this.t('停止','Stop');
       this.buttons.stop.disabled=!this.trusted || Boolean(state.stopping);
-      this.buttons.frame.disabled=!this.trusted || state.stopping || !state.frame;
+      this.buttons.frame.disabled=!this.trusted || state.stopping || !hasFrameSource(state.frame);
+      this.buttons.frame.title=hasFrameSource(state.frame) ? '#0 '+state.frame.name+' · '+
+        (state.frame.path || state.frame.sourceName || '')+' L'+state.frame.line : this.t('无源码位置','No source location');
       this.sessionSlot.replaceChildren();
       if (!active) this.show_profiles(state.profiles);
       if(active && state.sessions?.length>1) this.sessionSlot.append(select(this.t('调试会话','Debug session'),

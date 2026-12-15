@@ -7,6 +7,18 @@
 .studio-stack-thread {min-width:0;max-width:100%;}
 .studio-stack-thread strong {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .studio-stack-thread select {max-width:100%;}
+.studio-inspected-frame {display:flex;align-items:center;gap:.25em;min-width:0;}
+.studio-inspected-frame:empty {display:none;}
+.studio-inspected-frame select {min-width:0;flex:1;}
+#commands .studio-inspected-frame button:enabled {color:var(--vscode-textLink-foreground,LinkText);}
+#commands .studio-inspected-frame button:disabled {color:var(--vscode-disabledForeground,GrayText);}
+#commands .studio-inspected-frame :is(.studio-frame-previous,.studio-frame-next) {
+  flex:none;width:1.75em;padding:.1em;font-weight:600;font-size:1.15em;
+}
+#commands .studio-inspected-frame .studio-frame-source {
+  display:inline-flex;align-items:baseline;gap:.35em;max-width:42%;padding-inline:.35em;white-space:nowrap;overflow:hidden;
+}
+.studio-frame-source span {overflow:hidden;text-overflow:ellipsis;}
 .studio-stack-tools .studio-inspector-input {min-width:0;flex:1 1 20rem;}
 .studio-stack-tools [role=status] {color:var(--vscode-descriptionForeground);font-variant-numeric:tabular-nums;}
 .studio-stack > small {display:block;overflow-wrap:anywhere;margin-block:.3em;}

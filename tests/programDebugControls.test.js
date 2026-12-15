@@ -181,6 +181,59 @@ test('filter loaded frames, inspect an exact recursion depth and return to its r
       check(!back.checkVisibility() && !stack.querySelector('li'),'no stale return after resume');
     }}));
 
+test('the inspector steps through loaded frames in stack order and reveals the inspected source without closing',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const root=document.getElementById('commands'),actions=[];
+      const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,action)=>actions.push(action));
+      const frames=[
+        {id:57,name:'recursive',line:6,path:'D:\\project\\src\\'+'very_long_name'.repeat(8)+'.cpp'},
+        {id:0,name:'recursive',line:24,sourceReference:22,sourceName:'generated.cpp'},
+        {id:11,name:'bridge',line:0}
+      ];
+      const paused={active:true,paused:true,token:'s1',sessionId:'A',thread:{id:7},frame:frames[0],
+        frames:frames.slice(0,2),hasMore:true};
+      const state=(id,extra={})=>({...paused,inspection:{frameId:id,viewId:1,path:[],scopes:[],variables:[],watches:[]},...extra});
+      const check=(ok,why)=>{if (!ok) throw Error(why+' '+JSON.stringify(actions));};
+      const q=s=>root.querySelector(s);
+      bar.trust(true);bar.update(paused);q('[data-debug-panel=inspector]').click();bar.update(state(57));
+      const panel=q('.studio-inspector'),choice=q('.studio-inspected-frame select'),source=q('.studio-frame-source');
+      const previous=q('.studio-frame-previous'),next=q('.studio-frame-next'),first=choice.options[0];
+      panel.style.width='min(100%,290px)';
+      check(previous.disabled && !next.disabled && choice.selectedIndex===0 && source.title.includes('L6') &&
+        panel.scrollWidth<=panel.clientWidth,'fit a long source at stack depth zero');
+      next.click();
+      check(actions.at(-1).op==='inspect' && actions.at(-1).id===0 && actions.at(-1).threadId===7,'frame ids are not ordinals');
+      const parent=state(0);
+      bar.update({...parent,inspection:{...parent.inspection,busy:true}});
+      previous.click();source.click();
+      check(actions.length===2,'no overlapping reads or source jumps while busy');
+      bar.update(parent);
+      check(choice.selectedIndex===1 && first===choice.options[0] && next.disabled && !previous.disabled,
+        'reuse the choices and do not fetch an unloaded caller');
+      source.click();
+      check(!panel.hidden && source.title.includes('generated.cpp L24') && actions.at(-1).op==='frame' &&
+        actions.at(-1).id===0 && actions.at(-1).threadId===7,'use the loaded frame even for adapter-owned sources');
+      q('[data-debug=frame]').click();
+      check(actions.at(-1).op==='frame' && actions.at(-1).id===undefined,'pause location stays separate');
+      bar.update(state(0,{frames,hasMore:false}));
+      check(choice.length===3 && !next.disabled && choice.options[0]===first,'append a loaded page in place');
+      next.click();bar.update(state(11,{frames,hasMore:false}));
+      source.click();next.click();
+      check(source.disabled && next.disabled && actions.length===5,'no source or unobserved frame');
+      previous.click();
+      check(actions.at(-1).id===0 && actions.at(-1).op==='inspect','move back toward the pause');
+      bar.update(state(0,{frames,hasMore:false}));
+      choice.value='57';choice.dispatchEvent(new Event('change'));
+      check(actions.at(-1).id===57 && actions.length===7,'direct selection still works');
+      bar.update(state(0,{thread:{id:9}}));
+      previous.click();source.click();choice.dispatchEvent(new Event('change'));
+      check(!choice.isConnected && actions.length===7,'old controls cannot use handles in another thread');
+      bar.update(state(11,{token:'s2',frames:[frames[2]],frame:frames[2]}));
+      check(q('[data-debug=frame]').disabled && q('.studio-frame-previous').hidden && q('.studio-frame-next').hidden,
+        'a single frame with no source offers no unavailable navigation');
+    }}));
+
 test('a debugger-owned source uses its session reference; only the latest frame click at that stop may finish',async()=>{
   const h=fixture(),a=h.connect('gdb'),pending=[];
   a.results.stackTrace=()=>({stackFrames:[
