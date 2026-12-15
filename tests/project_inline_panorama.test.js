@@ -1486,6 +1486,12 @@ test('walk calls along a comparison, switch at the same caller, and return to an
     check(scene.style.transform===split && calls.every(visible),'switching highlights the alternate without shifting the diagram');
     check(reveal(main.calls[1]) && one('.call-walk-count').textContent==='Pinned 1/1' &&
       one('.call-walk-next').disabled && one('.call-walk-prev').disabled,'short route has only one call');
+    click('.call-route');
+    check(all('.call-route-hop').length===1 && one('.call-route-hop[aria-current=step]').dataset.site===String(main.calls[1].id),
+      'a comparison shows the complete active side, not the caller prefix or the longer side');
+    click('.call-route-hop');
+    check(one('.call-walk-return').textContent.includes('Back to comparison') && one('.call-walk-switch'),
+      'jumping from the list retains the comparison and branch choice');
     port.style.width='355px';
     port.dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-150,cancelable:true}));
     const zoom=new DOMMatrix(getComputedStyle(scene).transform).a;
@@ -1566,3 +1572,130 @@ test('walkthrough restores a filtered second page and expires on unpin or reinde
     stale.click();
     check(!one('.call-walk') && !one('.call-diff-view') && messages.length===events,'refresh drops stale navigation');
   }));
+
+test('walk a single chosen path from any caller and recover the unpinned statement, editor and camera',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {','  if (dirty) commit_config();','  else save_config();','  return 0;','}'],
+    'store.c':['void commit_config(void) {','  save_config(); save_config();','}',
+      'void save_config(void) {','  int writes = 1;','  ++writes;','  flush();','}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    const fn=name=>model.functions.find(f=>f.name===name);
+    const main=fn('main'),first=main.calls[0],second=fn('commit_config').calls[1],target=fn('save_config');
+    receive({type:'openProjectStudio',application:'One path',trusted:true});receive(model);answer();
+    const path=document.querySelector('.pan-path .pan-call-path'),page=path.parentNode;
+    const all=s=>[...path.querySelectorAll(s)],one=s=>path.querySelector(s);
+    const click=s=>{
+      const b=one(s);check(b && !b.disabled,'enabled button '+s);b.click();
+    };
+    const at=site=>messages.at(-1).op==='reveal' && messages.at(-1).id===site.id;
+    const route=()=>all('.call-route-name').map(n=>n.textContent).join('/');
+    check(!one('.call-route'),'no empty route picker at a standalone root');
+    for (const site of [first,second]) {
+      click('.call-down');click('.call-site[data-site="'+site.id+'"]');click('.call-name');answer();
+    }
+    receive({type:'projectLocation',uri:target.uri,line:6,column:3});
+    const scene=page.querySelector('.pan-scene'),port=page.querySelector('.pan-viewport');
+    port.dispatchEvent(new WheelEvent('wheel',{deltaX:38,deltaY:27,cancelable:true}));
+    port.dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-90,cancelable:true}));
+    const camera=scene.style.transform,count=messages.length;
+    check(one('.call-route').textContent==='Call path 3' && one('.call-saved').textContent==='Pinned 0','three functions, no pins');
+    click('.call-route');
+    check(route()==='main/commit_config/save_config' && all('.call-route-hop').length===2 &&
+      one('.call-route-end[aria-current=step]') && one('.call-route-guard').textContent.includes('dirty'),'one vertical sequence with guards');
+    check(all('.call-route-source').map(b=>b.textContent).join('/')==='main.c L2:14/store.c L2:18','line and exact column of the chosen calls');
+    for (const width of [315,420,680,920]) {
+      path.style.width=width+'px';
+      check(path.scrollWidth<=path.clientWidth+1 && one('.call-route-view').scrollWidth<=one('.call-route-view').clientWidth+1,
+        'call path fits '+width);
+    }
+    path.style.width='';
+    const stale=one('.call-route-hop');
+    stale.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(document.activeElement===one('.call-route') && !one('.call-route-view') && messages.length===count &&
+      scene.style.transform===camera,'preview and Escape are local to the panel');
+    click('.call-route');
+    all('.call-route-hop')[1].click();
+    check(at(second) && one('.call-walk-return').textContent.includes('Back to position') && !one('.call-walk-switch'),
+      'opening the chosen column starts a single walk');
+    click('.call-walk-prev');
+    check(at(first) && one('.call-walk-prev').disabled && all('.call-level').length===1,'reach the root');
+    click('.call-route');
+    check(route()==='main/commit_config/save_config' && one('.call-route-hop[aria-current=step]').dataset.site===String(first.id),
+      'root keeps the entire route and marks its invocation');
+    stale.click();check(one('.call-route-view') && at(first),'detached controls cannot start a new walk');
+    all('.call-route-hop')[1].click();check(at(second),'directly jump forward along the original route');
+    click('.call-saved');click('.call-pin');click('.call-unpin');click('.call-saved');
+    const restored=()=>{
+      click('.call-walk-return');
+      check(!one('.call-walk') && !one('.call-diff-view') && one('.call-saved').textContent==='Pinned 0' &&
+        one('.call-route').textContent==='Call path 3' && document.activeElement===one('.call-route'),'return to the ordinary unpinned path');
+      check(scene.style.transform===camera && page.querySelector('.flow-step[aria-pressed=true]')?.textContent.includes('++writes') &&
+        messages.at(-1).op==='flowLocation' && messages.at(-1).id===target.id && graphs[target.id].nodes[messages.at(-1).step].line===6,
+        'restore exact statement, camera and native source');
+    };
+    restored();
+    click('.call-parent');check(at(second),'up one level also starts a walk');
+    click('.call-link');check(at(first),'breadcrumb line label walks to the selected earlier invocation');
+    click('.call-walk-next');check(at(second),'step forward along retained suffix');restored();
+    click('.call-level');check(at(first),'start directly at the first caller');
+    click('.call-walk-close');
+    check(!one('.call-walk') && !one('.call-route') && at(first),'close leaves the current function in place');
+    click('.call-down');click('.call-site[data-site="'+first.id+'"]');click('.call-name');click('.call-parent');
+    check(one('.call-walk'),'a second upstream inspection starts independently');
+    click('.call-down');
+    one('.call-site[data-site="'+main.calls[1].id+'"]').closest('.call-group').querySelector('.call-name').click();
+    check(!one('.call-walk'),'choosing another downstream route replaces the temporary walk');
+    click('.call-route');
+    check(route()==='main/save_config' && one('.call-route-hop').dataset.site===String(main.calls[1].id),'no stale call in the route list');
+  }));
+
+test('a collapsed path opens at its start, keeps the inspected caller in view and drops invalidated controls',browser_required,t=>{
+  const chain=Array.from({length:30},(_,i)=>'stage_'+i);
+  const lines=['int main(void) { stage_0(); return 0; }',
+    ...chain.map((name,i)=>'void '+name+'(void) { '+(chain[i+1] || 'finish')+'(); }'),
+    'void finish(void) { flush(); }'];
+  return runStudio(t,application({'main.c':lines}),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    receive({type:'openProjectStudio',application:'Thirty calls',trusted:true});receive(model);answer();
+    const fn=name=>model.functions.find(f=>f.name===name);
+    const finish=fn('finish'),middle=fn('stage_22').calls[0];
+    receive({type:'projectLocation',uri:finish.uri,line:finish.line,column:7});answer();
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const all=s=>[...path.querySelectorAll(s)],one=s=>path.querySelector(s),click=s=>one(s).click();
+    check(one('.call-more') && one('.call-route').textContent==='Call path 32','long trail has a single compact path picker');
+    const before=messages.length;
+    click('.call-route');
+    const panel=()=>one('.call-route-view');
+    const inside=el=>{
+      const rect=el.getBoundingClientRect(),box=panel().getBoundingClientRect();
+      return rect.top>=box.top && rect.bottom<=box.bottom;
+    };
+    check(all('.call-route-hop').length===31 && inside(one('.call-route-hop')) && messages.length===before,
+      'the first caller is visible immediately without fetching intermediate graphs');
+    const step=()=>one('.call-route-hop[data-site="'+middle.id+'"]');
+    step().click();answer();
+    check(one('.call-level[aria-current]').textContent==='stage_22' && one('.call-walk-count').textContent==='Call 24/31',
+      'jump to the exact collapsed middle level');
+    click('.call-route');
+    check(inside(step()) && step().getAttribute('aria-current')==='step' && panel().scrollTop>0,
+      'reopening a long route reveals the walked call');
+    const stale=step();
+    receive({type:'projectFlow',status:'loading'});
+    middle.compileState='inactive';
+    receive({...model,revision:31});answer();
+    const now=messages.length;
+    stale.click();
+    check(messages.length===now && !one('.call-walk') && !one('.call-route-view'),'a stale control cannot revisit the old call');
+  });
+});

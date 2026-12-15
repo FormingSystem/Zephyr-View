@@ -36,10 +36,11 @@ globalThis.ZephyrPathComparison=(()=>{
       if (!via) return joins?el('small','call-diff-stop',t('从这里开始','Starts here')):
         el('div','call-diff-root',el('strong','',fn.name),el('small','',location(fn)));
       const button=nav.action('',()=>{
-        ZephyrCallWalk.start(pins,pin,side.key,index,{
+        const started=ZephyrCallWalk.start(pins,pin,side.key,index,{
           query:nav.sources.query,count:nav.buttons.size,listScroll:scroll,scroll:panel.scrollTop,
           expanded:chains.map(chain=>chain.more.open)
         });
+        if (!started) nav.render();
       },'call-diff-hop');
       button.dataset.site=via.id;
       button.dataset[side.key]=index;

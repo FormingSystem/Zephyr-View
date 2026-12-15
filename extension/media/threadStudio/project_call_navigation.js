@@ -99,8 +99,11 @@ globalThis.ZephyrCallNavigation=(()=>{
         path.at(-1).via=matches[0];
         path.push({fn:previous[0].fn});
       }
-      this.reset(path.reverse());
-      if (snapshot.selected) this.selectedSite=target.calls?.find(site=>identity(site)===snapshot.selected);
+      path.reverse();
+      const site=snapshot.selected && target.calls?.find(item=>identity(item)===snapshot.selected);
+      this.pins.walk?.ascend(path,site);
+      this.reset(path);
+      this.selectedSite=site;
       return true;
     }
 
@@ -118,6 +121,12 @@ globalThis.ZephyrCallNavigation=(()=>{
       view.bookmark();
     }
 
+    // Explicitly choosing another route supersedes a temporary single-path
+    // walk. A comparison keeps its own return point through side trips.
+    leaveSinglePath() {
+      if (this.pins.walk && !this.pins.walk.pin) this.pins.walk=undefined;
+    }
+
     canEnter(owner,site,target) {
       return this.index?.down(owner.id).some(group=>group.fn===target && group.sites.includes(site));
     }
@@ -131,6 +140,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         path.push({fn,via});
       }
       if (!this.canEnter(path.at(-1).fn,site,target)) return;
+      this.leaveSinglePath();
       const repeated=path.findIndex(row=>row.fn===target);
       if (repeated!==-1) return this.go(path.slice(0,repeated+1),path[repeated+1]?.via || site);
       this.go([...path,{fn:target,via:site}]);
@@ -138,8 +148,12 @@ globalThis.ZephyrCallNavigation=(()=>{
 
     backTo(index) {
       const via=this.path[index+1]?.via;
-      if (via) this.go(this.path.slice(0,index+1),via);
-      else {
+      if (via) {
+        // Capture before shortening the trail. If the source cannot be matched
+        // yet, ordinary upstream navigation must still work.
+        if (!this.pins.walk && ZephyrCallWalk.start(this.pins,undefined,'left',index+1)) return;
+        this.go(this.path.slice(0,index+1),via);
+      } else {
         this.plot.readFromEntry();
         this.view.reveal(this.path[index].fn);
       }
@@ -205,7 +219,7 @@ globalThis.ZephyrCallNavigation=(()=>{
     }
 
     highlight() {
-      if (!this.drawer) return;
+      if (!this.drawer || this.drawer==='route') return;
       if (this.drawer==='saved') return this.pins.highlight();
       const active=this.drawer==='up'?this.path.at(-1)?.via:this.selectedSite;
       for (const [site,button] of this.buttons) button.setAttribute('aria-pressed',String(site===active));
@@ -222,7 +236,8 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.sources.cancel();
       this.drawer=this.drawer===direction?undefined:direction;
       this.render();
-      this.root.querySelector('.call-'+direction).focus({preventScroll:true});
+      const button=this.root.querySelector('.call-'+direction) || this.root.querySelector('.call-up');
+      button.focus({preventScroll:true});
     }
 
     render() {
@@ -248,7 +263,14 @@ globalThis.ZephyrCallNavigation=(()=>{
         sources.append(el('small','work-tag',this.t(' · 异步',' · Async')));
         sources.title=this.t('查看直接调用者或工作项异步来源','Inspect direct callers or asynchronous work sources');
       }
-      bar.append(parent,sources,trail,
+      const length=this.pins.walk?.length || this.path.length;
+      bar.append(parent,sources);
+      if (length>1) {
+        const route=picker(this.t('调用路径','Call path'),'route',length);
+        route.title=this.t('查看整条路径和每一处调用','Show the entire path and each call site');
+        bar.append(route);
+      }
+      bar.append(trail,
         picker(this.t('下一层','Next level'),'down',down.length+jobs.length),
         picker(this.t('已固定','Pinned'),'saved',this.pins.entries.size));
       this.root.replaceChildren(bar);
@@ -256,7 +278,15 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (this.pins.walk && !this.drawer) this.root.append(this.pins.walk.bar());
       if (this.work.crossing) this.root.append(this.work.context());
       this.buttons=new Map();
-      if (this.drawer) {
+      if (this.drawer==='route') {
+        const list=ZephyrCallWalk.routeList(this);
+        this.root.append(list);
+        const active=list.querySelector('.call-route-hop[aria-current=step]');
+        if (active) {
+          const area=list.getBoundingClientRect(),box=active.getBoundingClientRect();
+          if (box.bottom>area.bottom) list.scrollTop=box.top-area.top-Math.max(0,(area.height-box.height)/2);
+        }
+      } else if (this.drawer) {
         const callers=this.drawer==='up';
         this.root.append(this.drawer==='saved'?this.pins.draw():this.sources.draw(callers?up:down,callers,callers?[]:jobs));
         this.highlight();
@@ -280,8 +310,9 @@ globalThis.ZephyrCallNavigation=(()=>{
         if (via) {
           // Repeated calls on one line must remain distinguishable after the picker closes.
           const repeated=this.path[i-1].fn.calls.some(site=>site!==via && site.line===via.line && site.name===via.name);
-          const line=el('span','call-link',repeated?position(via):'L'+via.line);
+          const line=this.action(repeated?position(via):'L'+via.line,()=>this.backTo(i-1),'call-link');
           line.title=via.path+' · '+position(via);
+          line.setAttribute('aria-label',this.path[i-1].fn.name+' → '+fn.name+' · '+line.title);
           this.annotate(line,via);
           trail.append(line);
         }
@@ -319,6 +350,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       };
       const origin=site=>{
         this.view.bookmark();
+        this.leaveSinglePath();
         this.path=[...this.callerPath(fn),{fn:this.view.by_id.get(this.view.selected),via:site}];
         this.expanded=false;
         this.render();
@@ -373,7 +405,10 @@ globalThis.ZephyrCallNavigation=(()=>{
         choices.prepend(this.buttons.get(current));
       }
       row.append(choices);
-      if (callers && !recursive) row.append(this.action(this.t('上溯','Go to caller'),()=>select(site=>this.go(this.callerPath(fn),site)),'call-ascend'));
+      if (callers && !recursive) row.append(this.action(this.t('上溯','Go to caller'),()=>select(site=>{
+        this.leaveSinglePath();
+        this.go(this.callerPath(fn),site);
+      }),'call-ascend'));
       row.append(prompt);
       return row;
     }

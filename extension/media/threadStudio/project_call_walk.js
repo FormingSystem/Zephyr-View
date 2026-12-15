@@ -1,6 +1,6 @@
 'use strict';
 
-/** Inspect calls from a comparison without saving or replacing its live side. */
+/** Inspect a chosen route or a comparison without pinning the original position. */
 globalThis.ZephyrCallWalk=(()=>{
   const {el}=ThreadStudioUI;
   const at=site=>'L'+site.line+':'+(site.column+1);
@@ -14,21 +14,28 @@ globalThis.ZephyrCallWalk=(()=>{
       this.original=original;
       this.pin=pin;
       this.display=display;
+      this.crossing=this.nav.work.crossing;
     }
 
     routes() {
       const {nav,pins}=this;
-      if (pins.entries.get(this.pin.key)!==this.pin) return;
       const left=nav.index.resolve(this.original.route,nav.states)?.path;
+      if (!this.pin) return left && {left};
+      if (pins.entries.get(this.pin.key)!==this.pin) return;
       const right=nav.index.resolve(this.pin.route,nav.states)?.path;
       if (left && right) return {left,right};
     }
 
+    get length() {
+      return (this.side==='right'?this.pin:this.original).route.steps.length;
+    }
+
     end(unavailable=false) {
+      if (this.nav.drawer==='route') this.nav.drawer=undefined;
       this.pins.walk=undefined;
       this.nav.render();
       if (unavailable) this.pins.notice(this.t('路径已失效','Path unavailable'));
-      this.nav.root.querySelector('.call-saved')?.focus({preventScroll:true});
+      (this.nav.root.querySelector('.call-route') || this.nav.root.querySelector('.call-saved'))?.focus({preventScroll:true});
     }
 
     move(side,index) {
@@ -53,6 +60,12 @@ globalThis.ZephyrCallWalk=(()=>{
       const {pins,nav,display,pin}=this;
       pins.open(this.original,()=>{
         if (!this.routes()) return this.end(true);
+        nav.work.crossing=this.crossing;
+        if (!pin) {
+          if (this.crossing) nav.render();
+          nav.root.querySelector('.call-route')?.focus({preventScroll:true});
+          return;
+        }
         nav.drawer='saved';
         nav.sources.query=display.query;
         pins.visibleRows=display.count;
@@ -69,7 +82,8 @@ globalThis.ZephyrCallWalk=(()=>{
     bar() {
       const {nav,t,side,index}=this;
       const routes=this.routes();
-      const steps=routes && ZephyrCallPath.walk(routes.left,routes.right,side,index);
+      const steps=routes && (this.pin?ZephyrCallPath.walk(routes.left,routes.right,side,index):
+        ZephyrCallPath.adjacent(routes.left,index));
       if (!steps) {
         this.pins.walk=undefined;
         return el('small','call-warning',t('路径已失效','Path unavailable'));
@@ -92,10 +106,13 @@ globalThis.ZephyrCallWalk=(()=>{
         if (!action.disabled) action.title=title(key,n);
         return action;
       };
-      const origin=side==='left'?t('原路径','Original'):t('固定路径','Pinned');
+      const origin=!this.pin?t('调用','Call'):side==='left'?t('原路径','Original'):t('固定路径','Pinned');
+      const back=this.pin?t('返回对照','Back to comparison'):t('返回原位','Back to position');
       const point=move(at(via)+' → '+fn.name,'point',side,index);
       point.setAttribute('aria-label',t('定位到此调用','Locate this call')+' · '+point.title);
-      bar.append(button('↩ '+t('返回对照','Back to comparison'),()=>this.back(),'return'),
+      const restore=button('↩ '+back,()=>this.back(),'return');
+      restore.title=this.original.detail;
+      bar.append(restore,
         el('span','call-walk-count',origin+' '+index+'/'+(path.length-1)),point);
       controls.append(move(t('上一处','Previous call'),'prev',side,steps.previous),
         move(t('下一处','Next call'),'next',side,steps.next));
@@ -112,10 +129,59 @@ globalThis.ZephyrCallWalk=(()=>{
 
   function start(pins,pin,side,index,display) {
     const original=pins.capture();
-    if (!original) return pins.nav.render();
+    if (!original) return false;
     pins.walk=new walk(pins,original,pin,display);
     pins.walk.move(side,index);
+    return true;
   }
 
-  return {start};
+  // Each outgoing call belongs to the function above the next level. Read
+  // the retained route here, even when the editor has moved up to its root.
+  function routeList(nav) {
+    const {pins,t}=nav,current=pins.walk;
+    const path=current?current.routes()?.[current.side]:nav.path;
+    const list=el('section','call-list call-route-view');
+    list.setAttribute('aria-label',t('调用路径','Call path'));
+    if (!path) {
+      list.append(el('small','call-warning',t('路径已失效','Path unavailable')));
+      return list;
+    }
+    const available=current || nav.index.resolve(nav.snapshot(),nav.states);
+    if (!available) list.append(el('small','call-warning',t('路径已失效','Path unavailable')));
+    for (const [i,{fn}] of path.entries()) {
+      const next=path[i+1],via=next?.via;
+      const number=el('span','call-route-number',String(i+1));
+      const label=el('strong','call-route-name',fn.name);
+      label.title=nav.view.label(fn);
+      const entry=i===0 && nav.index.entry(fn.id);
+      if (!via) {
+        const end=el('div','call-route-end',number,label,
+          el('small','call-route-tag',t('目标','Target')));
+        if (!current) end.setAttribute('aria-current','step');
+        list.append(end);
+        break;
+      }
+      const go=()=>{
+        if (current) current.move(current.side,i+1);
+        else nav.backTo(i);
+      };
+      const button=nav.action('',go,'call-route-hop');
+      button.disabled=!available;
+      button.dataset.site=via.id;
+      const guards=ZephyrProjectDiagram.guard_text(via,t);
+      const where=via.path+' · '+at(via);
+      button.title=[fn.name+' → '+next.fn.name,where,guards].filter(Boolean).join('\n');
+      nav.annotate(button,via);
+      button.setAttribute('aria-label',button.title);
+      button.append(number,label);
+      if (i===0) button.append(el('small','call-route-tag',entry && entry!==fn.name?entry:t('起点','Start')));
+      button.append(el('span','call-route-source',via.path.split(/[\\/]/).at(-1)+' '+at(via)));
+      if (guards) button.append(el('small','call-route-guard',guards));
+      if (current?.index===i+1) button.setAttribute('aria-current','step');
+      list.append(button);
+    }
+    return list;
+  }
+
+  return {start,routeList};
 })();

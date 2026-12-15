@@ -65,6 +65,7 @@ globalThis.ZephyrCallSources=(()=>{
       const {nav}=this;
       const site=nav.selectedSite;
       nav.view.bookmark();
+      nav.leaveSinglePath();
       nav.reset(path);
       // A statement alone cannot identify which call in a compound expression was chosen.
       const sites=nav.plot.data?.nodes.get(nav.plot.selected)?.row.sites;

@@ -118,12 +118,12 @@ globalThis.ZephyrPathPins=(()=>{
       const prefix=entry && entry!==nav.path[0].fn.name?entry+' · ':'';
       const trail=prefix+nav.path.map(({fn,via})=>(via?at(via)+' → ':'')+fn.name).join(' ');
       const files=nav.path.map(({fn},i)=>fn.name+' · '+location(nav.path[i+1]?.via || fn)).join(' → ');
-      if (key===this.walk?.pin.key) this.walk=undefined;
+      if (key===this.walk?.pin?.key) this.walk=undefined;
       this.entries.delete(key);
       this.entries.set(key,{...saved,trail,files});
       // New or updated pins move to the front. Keep the comparison within
       // the restored page even if its row used to be the last visible one.
-      if (this.walk) this.walk.display.count++;
+      if (this.walk?.display) this.walk.display.count++;
       nav.sources.redraw();
     }
 
@@ -234,7 +234,7 @@ globalThis.ZephyrPathPins=(()=>{
       compare.setAttribute('aria-label',compare.textContent+' · '+pin.trail+' · '+pin.detail);
       nav.buttons.set(key,{open,compare});
       const remove=nav.action(t('取消固定','Unpin'),()=>{
-        if (key===this.walk?.pin.key) this.walk=undefined;
+        if (key===this.walk?.pin?.key) this.walk=undefined;
         this.entries.delete(key);
         nav.sources.redraw(this.entries.size?nav.sources.query:'');
       },'call-unpin');
