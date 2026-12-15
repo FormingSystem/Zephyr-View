@@ -236,7 +236,18 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (!this.drawer || this.drawer==='route') return;
       if (this.drawer==='saved') return this.pins.highlight();
       const active=this.drawer==='up'?this.path.at(-1)?.via:this.selectedSite;
-      for (const [site,button] of this.buttons) button.setAttribute('aria-pressed',String(site===active));
+      for (const [site,button] of this.buttons) {
+        const selected=String(site===active);
+        if (button.getAttribute('aria-pressed')!==selected) button.setAttribute('aria-pressed',selected);
+      }
+      const item=this.buttons.get(active);
+      const list=item?.closest('.call-direct-list');
+      if (!list?.isConnected || list.querySelector('.call-filter:focus')) return;
+      // Follow the editor inside the drawer without scrolling the flow canvas.
+      const area=list.getBoundingClientRect(),box=item.getBoundingClientRect();
+      const top=area.top+(list.querySelector('.call-summary')?.offsetHeight || 0);
+      if (box.bottom>area.bottom) list.scrollTop+=box.bottom-area.bottom;
+      else if (box.top<top) list.scrollTop-=top-box.top;
     }
 
     action(text,fn,cls) {
@@ -349,9 +360,10 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (state==='unknown') element.title+=' · '+this.t('编译条件待确认','Build condition unknown');
     }
 
-    group(group,callers) {
+    group(group,callers,sites) {
       const {el}=ThreadStudioUI;
-      const {fn,name,sites,reason}=group;
+      const {fn,name,reason}=group;
+      const detailed=group.sites.length>1 || sites.some(site=>site.guards?.length);
       const row=el('div','call-group');
       const chosen=()=>sites.length===1?sites[0]:sites.find(s=>s===(callers?this.path.at(-1).via:this.selectedSite));
       const prompt=el('small','call-prompt',this.t('请选择调用位置','Choose a call site'));
@@ -368,6 +380,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         this.path=[...this.callerPath(fn),{fn:this.view.by_id.get(this.view.selected),via:site}];
         this.expanded=false;
         this.render();
+        this.buttons.get(site)?.focus({preventScroll:true});
         this.view.bookmark();
       };
       const recursive=fn && fn.id===this.view.selected;
@@ -380,9 +393,9 @@ globalThis.ZephyrCallNavigation=(()=>{
       const description=recursive?this.t('递归调用','Recursive call'):fn?fn.path:this.reason(reason,sites[0]);
       label.title=fn?this.view.label(fn):description;
       row.append(label,el('small','call-file',description));
-      const choices=el('div','call-sites');
+      const choices=el('div',detailed?'call-sites call-occurrences':'call-sites');
       const append=site=>{
-        const item=this.action(position(site),()=>{
+        const item=this.action(detailed?'':position(site),()=>{
           if (callers) return open(site);
           prompt.hidden=true;
           this.openSite(site);
@@ -390,6 +403,16 @@ globalThis.ZephyrCallNavigation=(()=>{
         this.buttons.set(site,item);
         item.dataset.site=site.id;
         item.title=site.path+' · '+position(site);
+        if (detailed) {
+          const {expression,guards}=this.sources.describe(site);
+          item.title+='\n'+[expression,...guards].join('\n');
+          item.append(el('span','call-position',position(site)),el('span','call-expression',expression));
+          if (guards.length) {
+            const label=el('span','call-condition',guards.at(-1));
+            label.dataset.branch=site.guards.at(-1).branch;
+            item.append(label);
+          }
+        }
         this.annotate(item,site);
         choices.append(item);
       };

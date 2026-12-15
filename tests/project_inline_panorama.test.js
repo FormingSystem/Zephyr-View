@@ -275,8 +275,22 @@ test('call path groups repeated calls and follows the exact occurrence, even on 
     check(transform()===before,'opening the call list preserves the control flow camera');
     check(path.querySelectorAll('.call-group').length===1 && sites().length===4,'one printf group keeps four independent call sites');
     const positions=['L2:2','L2:15','L3:9','L4:7'];
-    check(sites().every((item,i)=>item.dataset.site===String(main.calls[i].id) && item.textContent===positions[i]),
+    check(sites().every((item,i)=>item.dataset.site===String(main.calls[i].id) && item.querySelector('.call-position')?.textContent===positions[i]),
       'source links are in code order with exact lines and columns');
+    check(sites().map(site=>site.querySelector('.call-expression').textContent).join('|')===
+      'printf("a")|printf("b")|printf("yes")|printf("no")','arguments distinguish the two calls on one line');
+    check(sites()[2].querySelector('.call-condition').textContent==='if (x) · Yes' &&
+      sites()[3].querySelector('.call-condition').textContent==='if (x) · No','conditions label the corresponding arm');
+    const field=path.querySelector('.call-filter');
+    const filter=value=>{field.value=value;field.dispatchEvent(new Event('input'));};
+    const unchanged=messages.length;
+    filter('printf "b" L2:15');
+    check(sites().length===1 && sites()[0].dataset.site===String(main.calls[1].id),'filter by argument and column');
+    filter('L2:1');check(!sites().length,'columns are exact');
+    filter('"a" L2:15');check(!sites().length,'same-line arguments cannot match a different call');
+    filter('if (x) no');check(sites().length===1 && sites()[0].dataset.site===String(main.calls[3].id),'branch filter');
+    filter('');
+    check(messages.length===unchanged && before===transform(),'filtering never moves the chart or source');
     framePanorama(page);
     sites()[1].click();
     const selected=flow.querySelector('.flow-step[aria-pressed=true]');
@@ -779,6 +793,10 @@ test('a heavily repeated call pages its locations and follows the editor outside
     const filter=path.querySelector('.call-filter');
     filter.value='L66:3';filter.dispatchEvent(new Event('input'));
     check(sites().length===1 && sites()[0].dataset.site===String(last.id),'filter selects exact location');
+    filter.value='emit(62)';filter.dispatchEvent(new Event('input'));
+    check(sites().length===1 && sites()[0].dataset.site===String(main.calls[62].id),'argument on a later page');
+    filter.value='L6';filter.dispatchEvent(new Event('input'));
+    check(sites().length===1 && sites()[0].dataset.site===String(main.calls[4].id),'exact line excludes L60 through L66');
   }));
 
 test('work submission and handler jumps cross an async boundary and return to the exact reading point',browser_required,t=>

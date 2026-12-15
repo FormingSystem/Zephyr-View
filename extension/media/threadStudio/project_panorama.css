@@ -293,6 +293,30 @@
 .call-file {color:var(--diagram-muted);}
 .call-sites {flex-wrap:wrap;margin-inline-start:auto;}
 .pan-call-path .call-site {font-variant-numeric:tabular-nums;}
+.call-direct-list:has(.call-occurrences) {max-height:min(32vh,22rem);}
+.call-sites.call-occurrences {flex:1 0 100%;order:2;display:grid;grid-template-columns:minmax(0,1fr);gap:1px;}
+.pan-call-path .call-occurrences .call-site {
+  display:grid;grid-template-columns:9ch minmax(0,3fr) minmax(0,2fr);align-items:baseline;
+  gap:.1em .7em;padding:.28em .55em;box-sizing:border-box;text-align:start;
+}
+.call-occurrences .call-site:not(:has(.call-condition)) {grid-template-columns:9ch minmax(0,1fr);}
+.call-occurrences .call-position {font-variant-numeric:tabular-nums;}
+.call-occurrences .call-expression,.call-occurrences .call-condition {overflow:hidden;text-overflow:ellipsis;}
+.call-occurrences .call-expression {color:var(--diagram-text);}
+.call-occurrences .call-condition {
+  max-width:100%;justify-self:start;color:var(--diagram-muted);font-size:.94em;
+  border-inline-start:2px solid var(--diagram-border);padding-inline-start:.5em;
+}
+.call-condition[data-branch=true] {border-color:var(--diagram-io);}
+.call-condition[data-branch=false] {border-color:var(--diagram-irq);}
+.call-occurrences .call-site[aria-pressed=true] {box-shadow:inset 3px 0 var(--diagram-accent);}
+.call-occurrences .call-site[aria-pressed=true] :is(.call-expression,.call-condition) {
+  white-space:normal;overflow-wrap:anywhere;
+}
+@container (max-width:40em) {
+  .pan-call-path .call-occurrences .call-site {grid-template-columns:8ch minmax(0,1fr);}
+  .call-occurrences .call-condition {grid-column:2;}
+}
 .pan-call-path [data-compile-state=inactive] {opacity:.5;text-decoration:line-through;}
 .pan-call-path [data-compile-state=unknown] {text-decoration:underline dotted;text-underline-offset:2px;}
 .call-prompt {color:var(--vscode-editorWarning-foreground,var(--diagram-irq));}
