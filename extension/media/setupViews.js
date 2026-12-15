@@ -53,10 +53,10 @@ const setupViews=(()=>{
     const actions=(variant?variantSelect(field,disabled):b(tr('配置','Configure'),'setup:edit:'+name,'plain','',disabled))+manual+sourceAction+
       (installable?installActions(name,disabled):'')+(override?b(tr('恢复继承','Inherit'),'setup:inherit:'+name,'plain','',disabled):'');
     const status=cacheOnly?tr('构建缓存','Build cache'):v?tr('已识别','Detected'):variant?tr('自动','Automatic'):tr('未指定','Unset');
-    const display = data.tools[name] ? ZephyrPathDisplay.path(v) : v;
-    const note=variant?tr('此处列出工具链方案。请在构建页核对当前目标可用的编译器。',
-      'Toolchain variants are listed here. Check the Build page for compilers available to this target.'):directoryHint(field);
-    return environmentField(label,display||(variant?tr('由 Zephyr 选择','Selected by Zephyr'):'—'),source,actions,badge(status,v?'':'neutral'),note);
+    const display = variant && !cacheOnly ? undefined : data.tools[name] ? ZephyrPathDisplay.path(v) : v;
+    const note=variant?tr('在构建页核对当前目标可用的编译器。',
+      'Check available compilers for this target on the Build page.'):directoryHint(field);
+    return environmentField(label,display||undefined,source,actions,badge(status,v?'':'neutral'),note);
   }
   function installActions(name,disabled){
     return b(tr('安装…','Install…'),'setup:installComponent:'+name,'plain','',disabled)+
@@ -102,7 +102,7 @@ const setupViews=(()=>{
       content += entry('ZEPHYR_SDK_INSTALL_DIR') + entry('TOOLCHAIN_ROOT');
       const saved = s.environmentRows.filter(field => field.toolchainDirectory === 'saved');
       if (saved.length) content += '<details class="detected-modules"><summary>' +
-        tr('其他方案的已保存目录','Saved directories for other variants') + ' · ' + saved.length +
+        tr('其他方案的已保存目录','Other saved toolchain paths') + ' · ' + saved.length +
         '</summary>' + saved.map(field => entry(field.name)).join('') + '</details>';
       let prefix=external_prefix_details(s);
       if(expanded_prefixes.get(s.folder))prefix=prefix.replace('<details ','<details open ');

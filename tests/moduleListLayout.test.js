@@ -128,6 +128,14 @@ function exerciseModules() {
     mount(vendor);
     const action=id=>document.querySelector('[data-act="setup:'+id+'"]');
     check(document.getElementById('variant-select').value==='armclang','variant selection lost');
+    const selector=document.getElementById('variant-select');
+    const variantField=selector.closest('.environment-field');
+    check(!variantField.querySelector('code') && variantField.querySelector('.environment-hint'),'avoid repeating the selected variant');
+    check(action('path:ARMCLANG_TOOLCHAIN_PATH').parentElement===action('edit:ARMCLANG_TOOLCHAIN_PATH').parentElement,'keep directory actions together');
+    mount({...vendor,environmentRows:[{name:'ZEPHYR_TOOLCHAIN_VARIANT',cached:'iar'}]});
+    const auto=document.getElementById('variant-select');
+    check(auto.value==='' && auto.closest('.environment-field').querySelector('code').textContent==='iar','automatic selection still shows the distinct build cache');
+    mount(vendor);
     click(action('path:ARMCLANG_TOOLCHAIN_PATH'));
     const request=window.selectionRequests.at(-1);
     check(request.action==='environment' && request.id.typed && request.id.name==='ARMCLANG_TOOLCHAIN_PATH','typed compiler directory');

@@ -226,7 +226,12 @@ header nav button {padding-inline:clamp(5px,.8vw,16px)}
 .map-page-header small {overflow-wrap:anywhere}
 .map-help {text-align:end;color:var(--muted);line-height:1.3}
 .map-property {padding:4px 0;border-block-end:1px solid var(--line)}
-.environment-caption small {font-size:12px;flex:1 1 10em;overflow-wrap:anywhere}
+.environment-caption {justify-content:space-between}
+.environment-key,.environment-actions {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0;max-width:100%}
+.environment-caption small,.environment-hint {font-size:12px;overflow-wrap:anywhere}
+.environment-actions:has(#variant-select) {flex:1 1 12em;justify-content:flex-end}
+.environment-actions #variant-select {flex:1 1 10em;min-width:0;max-width:min(100%,24em)}
+.environment-field:has(.environment-actions) {gap:5px;padding-block:10px}
 .environment-caption select,.environment-caption button {max-width:100%}
 .environment-caption select,.environment-caption .plain {padding-block:2px}
 
