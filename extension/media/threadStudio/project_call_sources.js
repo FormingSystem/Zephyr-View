@@ -14,6 +14,7 @@ globalThis.ZephyrCallSources=(()=>{
       this.t=nav.t;
       this.action=nav.action.bind(nav);
       this.descriptions=new WeakMap();
+      this.positions=new WeakMap();
       this.cancel();
     }
 
@@ -90,6 +91,98 @@ globalThis.ZephyrCallSources=(()=>{
       const info={expression,guards,key:words(expression,...guards)};
       this.descriptions.set(site,info);
       return info;
+    }
+
+    // A result group has its own source-ordered cursor. Editor jumps and
+    // stepping replace one batch. Only explicit expansion mounts extra rows.
+    occurrences({sites,name,choices,header,activate,makeSite,selected}) {
+      const {nav,t}=this;
+      let indices=this.positions.get(sites);
+      if (!indices) {
+        indices=new Map();
+        sites.forEach((site,i)=>indices.set(site,i));
+        this.positions.set(sites,indices);
+      }
+      let cursor=-1,first=0,end=0;
+      const count=ThreadStudioUI.el('span','call-site-count');
+      count.setAttribute('aria-live','polite');
+      const jump=(index,keyboard=false)=>{
+        const site=sites[index];
+        if (!site) return;
+        const direction=index>cursor?'next':'previous';
+        activate(site);
+        // Selecting an upstream site can rebuild the entire drawer.
+        const item=nav.buttons.get(site);
+        if (!item) return;
+        const key=index===0?'next':index===sites.length-1?'previous':direction;
+        const control=item.closest('.call-group')?.querySelector('.call-site-'+key);
+        (keyboard || !control ? item : control).focus({preventScroll:true});
+      };
+      const arrow=(label,key,delta)=>{
+        const button=this.action(delta<0?'↑':'↓',()=>jump(cursor+delta),'call-site-'+key);
+        button.title=label+' · '+name;
+        button.setAttribute('aria-label',button.title);
+        return button;
+      };
+      const prev=arrow(t('上一处调用','Previous call'),'previous',-1);
+      const next=arrow(t('下一处调用','Next call'),'next',1);
+      const controls=ThreadStudioUI.el('span','call-site-controls');
+      controls.append(prev,count,next);
+      header.append(controls);
+      const earlier=this.action('',()=>extend(true),'call-more-sites');
+      const later=this.action('',()=>extend(false),'call-more-sites');
+      function extend(back) {
+        earlier.remove();
+        later.remove();
+        if (back) {
+          const start=Math.max(0,first-pageSize);
+          while (first>start) {
+            first--;
+            choices.prepend(makeSite(sites[first],first));
+          }
+        } else {
+          const limit=Math.min(sites.length,end+pageSize);
+          while (end<limit) {
+            choices.append(makeSite(sites[end],end));
+            end++;
+          }
+        }
+        if (first) {
+          earlier.textContent=t('更早位置','Earlier sites')+' · '+first;
+          choices.prepend(earlier);
+        }
+        if (end<sites.length) {
+          later.textContent=t('更多位置','More sites')+' · '+(sites.length-end);
+          choices.append(later);
+        }
+      }
+      function follow(site) {
+        const index=indices.get(site) ?? -1;
+        if (end && index===cursor) return;
+        cursor=index;
+        if (!end || (index>=0 && (index<first || index>=end))) {
+          for (let i=first;i<end;i++) nav.buttons.delete(sites[i]);
+          choices.replaceChildren();
+          first=end=Math.floor(Math.max(0,index)/pageSize)*pageSize;
+          extend(false);
+        }
+        prev.disabled=index<=0;
+        next.disabled=index===sites.length-1;
+        count.textContent=(index<0?'–':index+1)+' / '+sites.length;
+      }
+      choices.addEventListener('keydown',event=>{
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+        const item=event.target.closest('.call-site');
+        if (!item) return;
+        const index=Number(item.dataset.index);
+        const to={ArrowUp:index-1,ArrowDown:index+1,Home:0,End:sites.length-1}[event.key];
+        if (to===undefined) return;
+        event.preventDefault();
+        event.stopPropagation();
+        jump(to,true);
+      });
+      follow(selected);
+      return {follow,has:site=>indices.has(site)};
     }
 
     matchingSites(row,tokens) {
@@ -323,6 +416,7 @@ globalThis.ZephyrCallSources=(()=>{
       const body=el('div','call-results');
       const render=()=>{
         nav.buttons.clear();
+        nav.groups.clear();
         body.replaceChildren();
         const query=this.query.trim().toLowerCase();
         const tokens=query.split(/\s+/);
@@ -366,6 +460,13 @@ globalThis.ZephyrCallSources=(()=>{
           : t('筛选函数、路径或行列','Filter by function, path or location');
         search.setAttribute('aria-label',search.placeholder);
         search.value=this.query;
+        search.addEventListener('keydown',event=>{
+          if (event.key!=='Escape' || event.isComposing || !search.value) return;
+          event.stopPropagation();
+          event.preventDefault();
+          search.value=this.query='';
+          render(true);
+        });
         search.addEventListener('input',()=>{
           if (!nav.root.contains(search)) return;
           this.query=search.value;

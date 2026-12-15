@@ -793,11 +793,40 @@ test('a heavily repeated call pages its locations and follows the editor outside
     const sites=()=>[...path.querySelectorAll('.call-site')];
     path.querySelector('.call-down').click();
     check(sites().length<65 && path.querySelector('.call-more-sites'),'limit a single large group');
+    const prev=()=>path.querySelector('.call-site-previous'), next=()=>path.querySelector('.call-site-next');
+    const count=()=>path.querySelector('.call-site-count')?.textContent;
+    const active=()=>path.querySelector('.call-site[aria-pressed=true]');
+    check(prev()?.disabled && !next().disabled && count()==='– / 65','no implicit selection');
+    next().click();
+    check(active()?.dataset.site===String(main.calls[0].id) && count()==='1 / 65','start at first site');
+    const move=key=>active().dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+    move('End');
+    check(count()==='65 / 65' && next().disabled && sites().length<=24 && document.activeElement===active(),
+      'keyboard endpoint skips unmounted pages');
+    prev().click();
+    check(messages.at(-1).op==='reveal' && messages.at(-1).id===main.calls[63].id && count()==='64 / 65',
+      'step to preceding occurrence');
+    move('Home');
+    check(prev().disabled && count()==='1 / 65' && sites().length<=24,'bounded navigation back to start');
+    sites()[23].click();
+    next().click();
+    check(count()==='25 / 65' && active()?.dataset.site===String(main.calls[24].id) && sites().length<=24 && document.activeElement===next(),
+      'next crosses batch without growing the drawer');
     receive({type:'projectLocation',uri:last.uri,line:last.line,column:last.column});
     check(path.querySelector('.call-site[aria-pressed=true]')?.dataset.site===String(last.id),'selected site remains visible');
     for (let i=0;i<3;i++) path.querySelector('.call-more-sites')?.click();
     check(sites().map(item=>item.dataset.site).join()===main.calls.map(call=>call.id).join(),'paging produces no duplicates');
     const filter=path.querySelector('.call-filter');
+    filter.value='emit(6';filter.dispatchEvent(new Event('input'));
+    check(count()==='6 / 6','navigation count is scoped to the filter');
+    prev().click();
+    check(count()==='5 / 6' && messages.at(-1).id===main.calls[63].id && filter.value==='emit(6','same filter when stepping');
+    move('Home');
+    check(count()==='1 / 6' && messages.at(-1).id===main.calls[6].id,'jump over nonmatching calls');
+    move('ArrowDown');
+    check(count()==='2 / 6' && messages.at(-1).id===main.calls[60].id,'only filtered calls are visited');
+    filter.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    check(!filter.value && count()==='61 / 65' && active()?.dataset.site===String(main.calls[60].id),'clear and stay on selection');
     filter.value='L66:3';filter.dispatchEvent(new Event('input'));
     check(sites().length===1 && sites()[0].dataset.site===String(last.id),'filter selects exact location');
     filter.value='emit(62)';filter.dispatchEvent(new Event('input'));

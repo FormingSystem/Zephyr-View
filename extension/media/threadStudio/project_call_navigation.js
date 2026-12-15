@@ -13,6 +13,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.t=view.t;
       this.path=[];
       this.states=new Map();
+      this.groups=new Set();
       this.sources=ZephyrCallSources.mount(this);
       this.work=ZephyrWorkLinks.mount(this);
       this.pins=ZephyrPathPins.mount(this);
@@ -36,6 +37,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         this.model=model;
         this.pins.sync(model);
         this.states.clear();
+        this.groups.clear();
         this.work.crossing=undefined;
         this.sources.cancel();
         this.index=this.pending=this.buttons=this.drawer=undefined;
@@ -225,6 +227,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         cursor.column<site.column+site.name.length);
       this.selectedSite=exact || (sites.includes(this.selectedSite)?this.selectedSite:sites.length===1?sites[0]:undefined);
       if (this.drawer==='down' && this.selectedSite && !this.sources.query && !this.buttons.has(this.selectedSite) &&
+        ![...this.groups].some(group=>group.has(this.selectedSite)) &&
         (this.index.down(this.view.selected).some(group=>group.sites.includes(this.selectedSite)) ||
           this.work.outgoing().some(job=>job.submission.site===this.selectedSite))) {
         this.render();
@@ -236,6 +239,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (!this.drawer || this.drawer==='route') return;
       if (this.drawer==='saved') return this.pins.highlight();
       const active=this.drawer==='up'?this.path.at(-1)?.via:this.selectedSite;
+      for (const group of this.groups) group.follow(active);
       for (const [site,button] of this.buttons) {
         const selected=String(site===active);
         if (button.getAttribute('aria-pressed')!==selected) button.setAttribute('aria-pressed',selected);
@@ -245,7 +249,8 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (!list?.isConnected || list.querySelector('.call-filter:focus')) return;
       // Follow the editor inside the drawer without scrolling the flow canvas.
       const area=list.getBoundingClientRect(),box=item.getBoundingClientRect();
-      const top=area.top+(list.querySelector('.call-summary')?.offsetHeight || 0);
+      const header=item.closest('.call-group')?.querySelector('.call-site-header');
+      const top=area.top+(header?.offsetHeight || list.querySelector('.call-summary')?.offsetHeight || 0);
       if (box.bottom>area.bottom) list.scrollTop+=box.bottom-area.bottom;
       else if (box.top<top) list.scrollTop-=top-box.top;
     }
@@ -303,6 +308,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (this.pins.walk && !this.drawer) this.root.append(this.pins.walk.bar());
       if (this.work.crossing) this.root.append(this.work.context());
       this.buttons=new Map();
+      this.groups.clear();
       if (this.drawer==='route') {
         const list=ZephyrCallWalk.routeList(this);
         this.root.append(list);
@@ -372,7 +378,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         const site=chosen();
         if (site) return callback(site);
         prompt.hidden=false;
-        this.buttons.get(sites[0]).focus();
+        row.querySelector('.call-site')?.focus();
       };
       const origin=site=>{
         this.view.bookmark();
@@ -392,16 +398,22 @@ globalThis.ZephyrCallNavigation=(()=>{
       const label=fn?this.action(name,()=>select(open),'call-name'):el('span','call-name',name);
       const description=recursive?this.t('递归调用','Recursive call'):fn?fn.path:this.reason(reason,sites[0]);
       label.title=fn?this.view.label(fn):description;
-      row.append(label,el('small','call-file',description));
+      const header=sites.length>1 ? el('div','call-site-header') : row;
+      if (header!==row) row.append(header);
+      const file=el('small','call-file',description);
+      file.title=description;
+      header.append(label,file);
       const choices=el('div',detailed?'call-sites call-occurrences':'call-sites');
-      const append=site=>{
-        const item=this.action(detailed?'':position(site),()=>{
-          if (callers) return open(site);
-          prompt.hidden=true;
-          this.openSite(site);
-        },'call-site');
+      const activate=site=>{
+        if (callers) return open(site);
+        prompt.hidden=true;
+        this.openSite(site);
+      };
+      const makeSite=(site,index=0)=>{
+        const item=this.action(detailed?'':position(site),()=>activate(site),'call-site');
         this.buttons.set(site,item);
         item.dataset.site=site.id;
+        item.dataset.index=index;
         item.title=site.path+' · '+position(site);
         if (detailed) {
           const {expression,guards}=this.sources.describe(site);
@@ -415,39 +427,16 @@ globalThis.ZephyrCallNavigation=(()=>{
           }
         }
         this.annotate(item,site);
-        choices.append(item);
+        return item;
       };
-      // A single helper can have hundreds of callers within one dispatcher.
-      // Show the chosen occurrence even when it falls beyond the first batch.
-      let end=0;
-      const next=()=>{
-        const limit=Math.min(end+24,sites.length);
-        while (end<limit) {
-          const site=sites[end++];
-          this.buttons.get(site)?.remove();
-          append(site);
-        }
-        if (end<sites.length) {
-          const more=this.action(this.t('更多位置','More sites')+' · '+(sites.length-end),()=>{
-            more.remove();
-            next();
-            this.highlight();
-          },'call-more-sites');
-          choices.append(more);
-        }
-      };
-      next();
-      const current=chosen();
-      if (current && !this.buttons.has(current)) {
-        append(current);
-        choices.prepend(this.buttons.get(current));
-      }
+      if (sites.length===1) choices.append(makeSite(sites[0]));
+      else this.groups.add(this.sources.occurrences({sites,name,choices,header,activate,makeSite,selected:chosen()}));
       row.append(choices);
-      if (callers && !recursive) row.append(this.action(this.t('上溯','Go to caller'),()=>select(site=>{
+      if (callers && !recursive) header.append(this.action(this.t('上溯','Go to caller'),()=>select(site=>{
         this.leaveSinglePath();
         this.go(this.callerPath(fn),site);
       }),'call-ascend'));
-      row.append(prompt);
+      header.append(prompt);
       return row;
     }
 
