@@ -62,7 +62,12 @@ To see inactive code in the editor, select the application, board and build dire
 
 If neither service is enabled, keep Studio open. Once the selected build is indexed, press F12 on a direct function call in a C or C++ source file. Studio returns a single verified implementation. Wait for pending index updates to finish and use a language service for overloads, indirect calls or unresolved build conditions.
 
-In **Control flow and relationships**, the **Function call relationships** tree appears on the left and **Function flow** on the right. The flowchart focuses on the current function or the application entry. In a narrow pane, the tree sits above the flowchart. Drag the divider to resize the panes, or press Tab to focus it and use the arrow keys. Double-click the divider to restore the default proportions. Pan and zoom each diagram independently.
+In **Project panorama → Control flow and relationships**, the flowchart opens at the current function or the application entry. A single clickable call path sits above it. Long paths automatically collapse the middle levels. Select an earlier function to return to the statement that calls the next function on the path. **Up one level** takes you back to the immediate caller.
+
+- **Next level** lists calls in the current function. Calls to the same implementation share a row. Select a line and column to locate a particular call. When Studio identifies a unique implementation, select the function name to open it. You can also select that call in the flowchart and choose **Enter callee** in the details to append it to the path.
+- **Callers** lists the direct callers. Select a caller’s name to change the path while keeping the current target in view. Select **Go to caller** on that row to open the caller. If the path is unknown and several call sites are possible, choose one first. Even with just one caller, use column numbers to distinguish the two calls in `sample(1) + sample(2)`.
+
+Opening either list closes the other. Select the same button again to close the list. Choose **Hide call relationships** to focus on the flowchart and **Show call relationships** to restore the path. Use **Relationships** to explore connections across modules or **Call graph** to compare incoming and outgoing calls. The path comes from static analysis. To check which calls actually led here, pause the debugger and open **Call stack**.
 
 Follow the true and false arms of `if (value)` to their statements and common successor. Loops show their bodies and return paths, including an empty `while (1);`. A dashed `goto` edge leads to the named label in the same function. Statements unreachable from the entry are marked on the canvas.
 
@@ -78,9 +83,7 @@ Use **Fill editor pane** to enlarge the canvas while reading the source alongsid
 
 Click ▸ on a call to open its callee at that occurrence, including functions defined in other files. Two occurrences of the same function expand independently. Click ▾ on a condition or loop to fold its block, or click the statement count to restore it. A recursive call has a ↩ button leading to its existing entry. Select a library call to see its archive in the details.
 
-Select a call site in the current function’s call tree to highlight its statement in the flowchart. Select the statement to highlight the matching call site in the tree. In the example below, one `printf` prints the board name and the other prints a variable. Select each to inspect its arguments, source location and linked library. To open an implementation, click a function node in the tree, or select a call site with a unique definition and choose **Enter callee** in the details.
-
-Choose **Hide call relationships** to give the flowchart the entire canvas. **Show call relationships** restores the tree. Double-click a statement or label to open its source. “No explicit else” and “No default” describe the branches present in the source. Runtime coverage requires a trace or coverage data.
+The screenshot below uses an earlier layout to illustrate two `printf` calls. The call on line 12 prints the board name and the call on line 14 prints a variable. Double-click a statement or label to open its source. “No explicit else” and “No default” describe the branches present in the source.
 
 ![Two printf calls in the application design, with the second selected beside line 14 in the editor](media/studio-application-design.png)
 
