@@ -42,7 +42,7 @@
   setting.hidden=true;
   setting.setAttribute('role','status');
   const examples = el('div','examples');
-  const kinds = {all:t('全部','All'),doc:t('Zephyr 文档','Zephyr docs'),api:'API',guide:t('插件手册','User guide'),example:t('代码示例','Examples'),error:t('错误码','Error codes'),type:t('类型引用','Type uses'),isr:t('中断标注','ISR tag')};
+  const kinds = {all:t('全部','All'),doc:t('Zephyr 文档','Zephyr docs'),api:'API',guide:t('插件手册','User guide'),example:t('代码示例','Examples'),error:t('错误码','Error codes'),type:t('类型引用','Type uses'),isr:t('中断标注','ISR tag'),dependency:t('依赖接口','Dependent APIs')};
   let kind = 'all', page = 0, timer, current, session, openFirst = false;
   const filters = new Map();
   for (const [key,label] of Object.entries(kinds)) {
@@ -53,6 +53,7 @@
       search();
     });
     if (key==='example') tab.title=t('只查文档和手册中的完整代码块','Search complete code blocks in docs and guides');
+    if (key==='dependency') tab.title=t('仅列出 @kconfig_dep 中明确标注的配置依赖','Only dependencies explicitly listed in @kconfig_dep');
     if (key==='isr') tab.title=t('只看明确标有 @isr_ok 的接口，使用条件见接口文档','APIs tagged @isr_ok. Check each API for conditions.');
     if (key==='type') tab.title=t('在接口签名中查找结构体、枚举、联合体和 _t 名称','Search prototypes for struct, enum, union and _t names');
     if (key==='error') tab.title=t('只看文档明确列出该返回值的接口','Only APIs documenting this exact return code');
@@ -119,7 +120,7 @@
 
   function selectTab() {
     for (const [key,tab] of filters) tab.setAttribute('aria-pressed',String(kind===key));
-    for (const key of ['error','type','isr']) filters.get(key).hidden=kind!==key;
+    for (const key of ['error','type','isr','dependency']) filters.get(key).hidden=kind!==key;
     matches.classList.toggle('file-list',!!within);
     tabs.hidden=!!within;
     examples.hidden=!!within || !!input.value;
@@ -129,6 +130,7 @@
     fileName.title=group ? within+' · '+group : within || '';
     if (!current) fileCount.textContent='';
     input.placeholder=group ? t('在同组接口中查找','Find in this API group') : within ? t('在此文件中查找','Find in this file')
+      : kind==='dependency' ? t('配置名或接口关键词，如 CONFIG_RTC_ALARM','Option or API, e.g. CONFIG_RTC_ALARM')
       : kind==='isr' ? t('筛选带 @isr_ok 标注的接口，如 k_sem','Filter APIs tagged @isr_ok, e.g. k_sem')
       : kind==='type' ? t('类型名，可加关键词，如 k_mutex wait','Type and optional keywords, e.g. k_mutex wait')
       : kind==='error' ? t('输入错误码，可加关键词，如 -EAGAIN mutex','Error code and optional terms, e.g. -EAGAIN mutex')
@@ -386,7 +388,7 @@
   }
 
   // Preserve unsupported blocks, including tagged lines inside code samples.
-  function apiSections(comment,isr) {
+  function apiSections(comment,item) {
     const sections=[{tag:'description',lines:[]}];
     for (const line of comment.split('\n')) {
       const tag=line.match(/^\s*[@\\](\w+)\b(.*)$/);
@@ -396,7 +398,9 @@
         continue;
       }
       const [,name,tail]=tag;
-      if (isr && name==='isr_ok' && !tail.trim()) continue;
+      if (name==='kconfig_dep' && /^\{\s*CONFIG_\w+(?:\s*,\s*CONFIG_\w+)*\s*\}\s*$/.test(tail) &&
+          tail.match(/CONFIG_\w+/g).every(key=>item.dependencies?.some(dep=>dep.name===key))) continue;
+      if (item.isr && name==='isr_ok' && !tail.trim()) continue;
       if (name==='param' || name==='retval') {
         const pair=tail.trim().match(/^(?:\[(in|out|in\s*,\s*out)\]\s*)?(\S+)(.*)$/i);
         if (!pair) return;
@@ -410,7 +414,7 @@
 
   function apiPreview(item) {
     if (!item.declaration || item.clipped) return;
-    const sections=apiSections(item.preview.slice(item.declaration+2),item.isr);
+    const sections=apiSections(item.preview.slice(item.declaration+2),item);
     if (!sections) return;
     const body=el('div','api-body');
     const refs=new Set(item.references);
@@ -670,6 +674,28 @@
     copy.resetTimer=setTimeout(()=>{copy.textContent=t('复制示例','Copy example');},2000);
   }
 
+  function dependencyLinks(item) {
+    const box=el('div','api-dependencies');
+    box.append(el('small','',t('标注依赖','Declared dependencies')));
+    for (const {name,line} of item.dependencies) {
+      const pair=el('span','');
+      const active=kind==='dependency' && input.value.trim().toLowerCase()===name.toLowerCase();
+      const option=active ? el('strong','',name) : button(name,()=>lookup(item,'dependency',name));
+      option.className='api-dependency';
+      if (!active) option.title=t('查当前构建值和依赖此配置的接口','Check the build value and APIs depending on')+' · '+name;
+      const jump=button('L'+line+' ↗',()=>{
+        if (current?.items.includes(item)) host.postMessage({type:'open',id:item.id,session,
+          sequence:current.sequence,annotation:'dependency',name});
+      });
+      jump.className='dependency-line';
+      jump.title=t('打开头文件中的依赖标注','Open dependency in header')+' · '+name+' · L'+line;
+      jump.setAttribute('aria-label',jump.title);
+      pair.append(option,jump);
+      box.append(pair);
+    }
+    return box;
+  }
+
   function previewOf(item,previous) {
     const box=el('div','preview');
     const tools=el('div','preview-tools');
@@ -710,6 +736,7 @@
       tag.setAttribute('aria-label',tag.title+' · '+tag.textContent);
       source.append(tag);
     }
+    if (item.dependencies?.length && !current.loading) box.append(dependencyLinks(item));
     const types=item.signatureTypes?.filter(name=>name!==item.typeRef?.name);
     if (types?.length && !current.loading) {
       const links=el('div','signature-types');
@@ -847,7 +874,7 @@
     }
     progress.hidden = !data.loading;
     const total = data.counts[kind];
-    for (const key of ['error','type','isr']) filters.get(key).hidden=kind!==key && !data.counts[key];
+    for (const key of ['error','type','isr','dependency']) filters.get(key).hidden=kind!==key && !data.counts[key];
     if (group) fileName.textContent=data.groupTitle || group;
     if (within) fileCount.textContent=input.value ? t(total+' 项匹配',total+' matches') : t(total+' 项',total+' entries');
     for (const [key,tab] of filters) {
@@ -860,6 +887,8 @@
       ? t('组内没有匹配的接口。可清空搜索框或返回原来的结果。','No matching APIs in this group. Clear the search or go back.')
       : within
       ? t('本文件内没有匹配项。清空搜索框查看目录，或返回原来的结果。','No matches in this file. Clear the search to browse it, or go back to the results.')
+      : kind==='dependency'
+      ? t('未找到匹配的 @kconfig_dep 标注。切换到「全部」查找正文。','No matching @kconfig_dep annotations. Choose All to search the text.')
       : kind==='isr'
       ? t('没有匹配的 @isr_ok 标注。切换到 API 查看其他接口的说明。','No matching @isr_ok tags. Choose API to read the other declarations.')
       : kind==='type'

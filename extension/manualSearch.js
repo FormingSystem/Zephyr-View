@@ -254,11 +254,11 @@ function createManual(api,context,target) {
     if (!ready || !message) return;
     if (message.type === 'reload') return refresh(true);
     if (message.type === 'search' && typeof message.query === 'string' &&
-        ['all','api','doc','guide','example','error','type','isr'].includes(message.kind)) {
+        ['all','api','doc','guide','example','error','type','isr','dependency'].includes(message.kind)) {
       request = {query:message.query.slice(0,120), kind:message.kind, page:Number.isSafeInteger(message.page) ? message.page : 0,
         group:message.kind==='api' && typeof message.within==='string' && typeof message.group==='string'
           && /^[\w.-]+$/.test(message.group) ? message.group : undefined,
-        within:!['example','error','type','isr'].includes(message.kind) && typeof message.within==='string' ? message.within : undefined,
+        within:!['example','error','type','isr','dependency'].includes(message.kind) && typeof message.within==='string' ? message.within : undefined,
         sequence:request.sequence+1};
       section=undefined;
       items.clear();
@@ -323,6 +323,11 @@ function createManual(api,context,target) {
     const base = row.kind === 'guide' ? context.extensionUri : api.Uri.file(root);
     const uri = api.Uri.joinPath(base,...row.file.split('/'));
     if ((message.at ?? 0)!==(row.point?.at ?? 0)) return;
+    if (message.annotation==='dependency') {
+      const dep=row.dependencies?.find(({name})=>name===message.name);
+      if (dep) return reveal(uri,dep.line,dep.column,dep.name.length);
+      return;
+    }
     if (message.annotation==='isr') {
       if (row.isr) return reveal(uri,row.isr.line,row.isr.column,row.isr.marker.length);
       return;

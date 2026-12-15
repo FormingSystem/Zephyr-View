@@ -254,6 +254,45 @@ test('return-code lookup keeps exact documented labels, reasons and raw header p
   assert.equal(index.search({...scope,query:'EIO'}).items[0].line,2);
 });
 
+test('API dependencies require exact documented options and survive header edits and paging',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-deps-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
+  const index=new ManualIndex();
+  const lines=[
+    '/** @kconfig{CONFIG_BUS} */ int mention(void);',
+    '/** @kconfig_dep{CONFIG_BUS_EXTRA} */ int other(void);',
+    '/** @code',' * @kconfig_dep{CONFIG_BUS}',' * @endcode */ int example(void);',
+    '/** @kconfig_dep{CONFIG_BUS || CONFIG_ALT} */ int expression(void);',
+    '/** @brief Send.','\t * @kconfig_dep{ CONFIG_DEVICE, CONFIG_BUS }',
+    ' * \\kconfig_dep{CONFIG_BUS}',' * @isr_ok',' * @retval -EBUSY Busy. */','int send(void);'
+  ];
+  index.add('api','defs.h',lines.join('\r\n'));
+  const input={kind:'dependency',query:'CONFIG_BUS'};
+  const item=index.search(input).items[0];
+  assert.equal(index.search(input).counts.dependency,1);
+  assert.deepEqual(item.dependencies,['CONFIG_DEVICE','CONFIG_BUS'].map(name=>({
+    name,line:8,column:lines[7].indexOf(name)
+  })));
+  assert.deepEqual(item.settings,['CONFIG_DEVICE','CONFIG_BUS']);
+  assert.equal(item.isr.line,10);
+  assert.equal(item.line,12);
+  assert.equal(index.search({kind:'error',query:'-EBUSY'}).items[0].dependencies.length,2);
+  assert.equal(index.search({kind:'dependency',query:'config_bus send'}).counts.dependency,1);
+  assert.equal(index.search({kind:'dependency',query:'config_bus other'}).counts.dependency,0);
+  assert.equal(index.search({kind:'dependency'}).counts.dependency,2);
+  index.add('api','more.h',Array.from({length:22},(_,i)=>'/** \\kconfig_dep{CONFIG_BUS} */ int read'+i+'(void);').join('\n'));
+  assert.equal(index.search({query:'CONFIG_BUS'}).counts.dependency,23);
+  assert.equal(index.search({...input,page:1}).items.length,3);
+  await fs.writeFile(path.join(root,'defs.h'),lines.join('\n').replaceAll('CONFIG_BUS','CONFIG_UART'));
+  assert.ok(await index.updateFile(root,'defs.h'));
+  assert.equal(index.search(input).counts.dependency,22);
+  assert.equal(index.search({kind:'dependency',query:'CONFIG_UART'}).items[0].title,'send');
+  await fs.writeFile(path.join(root,'defs.h'),'/** Empty. */ int noop(void);');
+  assert.ok(await index.updateFile(root,'defs.h'));
+  assert.equal(index.search({kind:'dependency'}).counts.dependency,22);
+  assert.equal(index.search(input).items[0].id,1);
+});
+
 test('ISR lookup follows only explicit documentation tags, including across page and header edits',async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-isr-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:80}));
@@ -656,7 +695,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
   await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n\n.. code-block:: c\n\n    lock(a);\n');
   await write('doc/releases/old.rst','k_mutex_lock');
-  await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(struct k_mutex *lock);\n/** @retval -EPERM Wrong owner. */ int unlock(void);\n/** @} */\n/** @isr_ok */ int other(void);');
+  await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(struct k_mutex *lock);\n/** @retval -EPERM Wrong owner. */ int unlock(void);\n/** @} */\n/** @isr_ok\n * @kconfig_dep{CONFIG_FAST,CONFIG_OTHER}\n */ int other(void);');
   const opened=[], queue=[], listeners={}, copied=[];
   const event=key=>cb=>{listeners[key]=cb;return {dispose(){delete listeners[key];}};};
   const panel={
@@ -733,6 +772,17 @@ test('the manual worker follows the active checkout and refuses stale result IDs
     sequence:annotated.sequence,annotation:'isr',line:999,column:222});
   const marker=opened.pop().options.selection;
   assert.deepEqual([marker.start.line,marker.start.character,marker.end.character],[4,4,11]);
+  await listeners.receive({type:'search',kind:'dependency',query:'CONFIG_OTHER',page:0});
+  const dependency=await results();
+  assert.equal(dependency.items[0].title,'other');
+  const jumpDependency={type:'open',id:dependency.items[0].id,session:dependency.session,
+    sequence:dependency.sequence,annotation:'dependency',line:999,column:222};
+  const beforeDep=opened.length;
+  await listeners.receive({...jumpDependency,name:'CONFIG_MISSING'});
+  assert.equal(opened.length,beforeDep);
+  await listeners.receive({...jumpDependency,name:'CONFIG_OTHER'});
+  const dep=opened.pop().options.selection;
+  assert.deepEqual([dep.start.line,dep.start.character,dep.end.character],[5,28,40]);
   await listeners.receive({type:'search',query:'k_mutex_lock',kind:'all',page:0});
   await results();
   await write('include/zephyr/kernel.h','/** @brief New declaration */\nint k_mutex_unlock(void);');
@@ -1048,6 +1098,21 @@ function exercise() {
       'return codes keep links');
     check(document.querySelector('.section-warning') && !document.querySelector('bad_tag'),'warning is text only');
     check(document.documentElement.scrollWidth<=innerWidth,'API tables fit the split');
+    const configured={...formatted,dependencies:[{name:'CONFIG_CUSTOM_LONG_OPTION_FOR_THIN_PANELS',line:83,column:5}],
+      preview:formatted.preview+'\n@kconfig_dep{CONFIG_CUSTOM_LONG_OPTION_FOR_THIN_PANELS}'};
+    showApi(configured,10);
+    check(document.querySelector('.declaration') && document.documentElement.scrollWidth<=innerWidth,
+      'dependency annotations keep the structured preview and fit the reader');
+    document.querySelector('.dependency-line').click();
+    const option=configured.dependencies[0].name;
+    check(messages.at(-1).annotation==='dependency' && messages.at(-1).name===option,'jump to dependency declaration');
+    document.querySelector('.api-dependency').click();
+    check(messages.at(-1).kind==='dependency' && input.value===option,'lookup APIs with the same dependency');
+    send({...data,query:option,kind:'dependency',counts:{...data.counts,dependency:1},items:[configured]});
+    check(document.querySelector('strong.api-dependency')?.textContent===option,'current dependency is distinct');
+    document.querySelector('.bar button').click();
+    check(messages.at(-1).query==='k_mutex_lock','return to the API after dependency lookup');
+    showApi(formatted,11);
     const tagged={...formatted,isr:{line:27,column:3,marker:'@isr_ok'},
       preview:formatted.preview+'\n@isr_ok\n@note Use K_NO_WAIT in an ISR.'};
     send({...data,counts:{...data.counts,isr:1},items:[tagged]});

@@ -65,6 +65,11 @@ small,.context,.empty {font-size:.95em;color:var(--vscode-descriptionForeground,
   padding:.4em .7em;
 }
 .source .address {flex:1 1 16em;min-width:0;}
+.api-dependencies {margin:0 .45em .7em;display:flex;flex-wrap:wrap;align-items:center;gap:.25em .8em;}
+.api-dependencies>span {display:flex;align-items:center;gap:.4em;min-width:0;}
+.api-dependency {min-width:0;font-family:var(--vscode-editor-font-family,monospace);overflow-wrap:anywhere;}
+button.api-dependency {padding:.12em 0;text-align:left;text-decoration:underline;text-underline-offset:.18em;}
+.dependency-line {flex:none;font-size:.95em;padding:.12em .25em;}
 .signature-types {display:flex;flex-wrap:wrap;align-items:baseline;gap:.25em .7em;margin:0 .45em .8em;}
 .signature-types button {font-family:var(--vscode-editor-font-family,monospace);overflow-wrap:anywhere;min-width:0;}
 .source button:first-of-type {margin-inline-start:auto;}
