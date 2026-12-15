@@ -1227,6 +1227,61 @@ test('switching registrations and occurrence columns reuses a long route until i
     }});
 });
 
+test('switching handlers restores each side’s own exact choices without scanning the fork again',browser_required,async t=>{
+  const model=view([file('src/signal.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void wait(void) { k_sem_take(&done,K_NO_WAIT); }',
+    'void dispatch(void) { post(); wait(); }',
+    'void process(void) { '+ 'dispatch(); '.repeat(48)+'}',
+    'void interrupt(void) { dispatch(); dispatch(); }',
+    'K_THREAD_DEFINE(worker,1024,process,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,interrupt,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,row)=>sent.push(row)});
+      document.body.append(panel.root);panel.update(model);
+      const q=s=>panel.root.querySelector(s);
+      q('.concurrency-site').click();q('.concurrency-compare').click();
+      const {finder}=panel,{left,right}=finder.comparison,pin=panel.pinned;
+      const pick=(side,kind)=>side.querySelector('.concurrency-site-origin[data-kind='+kind+']').click();
+      const via=side=>side.querySelector('.concurrency-route-call');
+      const at=site=>'L'+site.line+':'+(site.column+1);
+      const calls=model.functions.find(fn=>fn.name==='process').calls;
+      const worker=(side,index)=>{
+        pick(side,'thread');
+        const search=side.querySelector('.concurrency-route input');
+        search.value=at(calls[index]);search.dispatchEvent(new Event('input'));
+        side.querySelector('.concurrency-route-choice').click();
+      };
+      worker(left,0);worker(right,47);
+      const branch=via(left),stale=via(right);
+      pick(right,'irq');
+      check(!via(right),'unvisited handlers still require a choice');
+      right.querySelectorAll('.concurrency-route-choice')[1].click();
+      const irq=via(right).textContent,before=sent.length;
+      const viaKey=finder.via_key.bind(finder);
+      let reads=0;
+      finder.via_key=site=>{reads++;return viaKey(site);};
+      for (let i=0;i<5;i++) {
+        pick(right,'thread');
+        check(via(right).textContent.includes(at(calls[47])) && via(left)===branch &&
+          via(left).textContent.includes(at(calls[0])),'both columns survive independently');
+        pick(right,'irq');
+        check(via(right).textContent===irq,'restore the second IRQ call');
+      }
+      stale.click();
+      check(reads<=10 && sent.length===before && panel.pinned===pin,'large fork uses the cached lookup, no reveal or pin change');
+      pick(right,'thread');
+      via(right).click();check(sent.at(-1).id===calls[47].id,'the restored link still opens the exact call');
+      q('.concurrency-compare').click();q('.concurrency-compare').click();
+      pick(right,'thread');
+      check(!via(right) && right.querySelector('.concurrency-route-choice'),'ending the comparison releases the peer choices');
+    }});
+});
+
 test('returning to a comparison card reuses its filtered entries and selected call column',browser_required,async t=>{
   const model=view([file('src/events.c',[
     'K_SEM_DEFINE(done,0,1);',

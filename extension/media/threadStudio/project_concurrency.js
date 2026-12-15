@@ -693,7 +693,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           const index=fork++;
           const editing=edit?.index===index;
           const key=editing?undefined:this.picks[index];
-          site=key && sites.find(call=>finder.via_key(call)===key);
+          site=key && finder.via_site(sites,key);
           // A different branch can add or skip earlier decisions. Carry only
           // an exact still-reachable call in the same definition, never its rank.
           if (!edit && previous && index===this.picks.length && previous.has(fn)) {
@@ -970,6 +970,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     show(access,saved,row=access?.card.row) {
+      if (this.access!==access || saved) this.byHandler=undefined;
       if (!access) {
         this.access=this.item=undefined;
         this.set_entry();
@@ -996,11 +997,24 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     select(entry,pick,remember=true) {
       const active=this.origin?.entry;
+      const handler=entry?.targets[0],prior=active?.targets[0];
+      let via;
+      if (entry && handler===prior) via=this.path.picks;
+      else if (entry) {
+        // This side only remembers explicit fork decisions. A different
+        // registration of the same handler already shares the current path.
+        via=this.byHandler?.get(handler);
+        this.byHandler?.delete(handler);
+        if (active && this.path.picks.length) {
+          this.byHandler??=new Map();
+          this.byHandler.set(prior,this.path.picks);
+          if (this.byHandler.size>16) this.byHandler.delete(this.byHandler.keys().next().value);
+        }
+      }
       this.set_entry(entry);
-      const sameRoot=entry && active?.targets[0]===entry.targets[0];
       this.locate.hidden=true;
       for (const node of this.list.children) node.setAttribute('aria-pressed',String(node===pick));
-      this.path.show(this.origin,this.item,false,sameRoot?this.path.picks:undefined);
+      this.path.show(this.origin,this.item,false,via);
       if (!remember) return;
       if (entry) this.root.scrollIntoView({block:'nearest'});
       this.panel.bookmark();
@@ -2338,10 +2352,27 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     // source key and searchable text only within this model.
     viaKeys=new WeakMap();
     viaText=new WeakMap();
+    viaSites=new WeakMap();
 
     via_key(site) {
       if (!this.viaKeys.has(site)) this.viaKeys.set(site,location_key(site,'via'));
       return this.viaKeys.get(site);
+    }
+
+    // Index only the portion of a large fork actually searched. Its index
+    // expires with the underlying shortest-path cache, including on rebuild.
+    via_site(sites,key) {
+      if (sites.length<=result_page) return sites.find(site=>this.via_key(site)===key);
+      let index=this.viaSites.get(sites);
+      if (!index) {
+        index={byKey:new Map(),next:0};
+        this.viaSites.set(sites,index);
+      }
+      while (!index.byKey.has(key) && index.next<sites.length) {
+        const site=sites[index.next++],id=this.via_key(site);
+        if (!index.byKey.has(id)) index.byKey.set(id,site);
+      }
+      return index.byKey.get(key);
     }
 
     constructor(panel) {
