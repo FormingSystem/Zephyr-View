@@ -157,6 +157,8 @@ globalThis.ZephyrCallWalk=(()=>{
     field.type='search';
     field.placeholder=t('函数、文件、条件、#层或 L12:3','Function, file, condition, #level or L12:3');
     field.setAttribute('aria-label',field.placeholder);
+    field.title=t('走读匹配的调用','Walk the matched call')+' · Ctrl+Enter / ⌘↵';
+    field.setAttribute('aria-keyshortcuts','Control+Enter Meta+Enter');
     const count=el('output','call-route-count');
     const prev=nav.action('↑',()=>show(index-1),'call-route-prev');
     const next=nav.action('↓',()=>show(index+1),'call-route-next');
@@ -165,7 +167,7 @@ globalThis.ZephyrCallWalk=(()=>{
     for (const button of [prev,next]) button.setAttribute('aria-label',button.title);
     const tools=el('div','call-route-find',field,count,prev,next);
     let matches=[],index,selected,original;
-    const show=at=>{
+    const show=(at,scroll=true)=>{
       selected?.classList.remove('call-route-match');
       selected=undefined;
       const n=matches.length;
@@ -178,12 +180,15 @@ globalThis.ZephyrCallWalk=(()=>{
       selected=matches[index].node;
       selected.classList.add('call-route-match');
       count.textContent=(index+1)+' / '+n;
+      if (!scroll) return;
+      original??=list.scrollTop;
       const box=selected.getBoundingClientRect(),top=tools.getBoundingClientRect().bottom;
       const room=list.clientHeight-tools.offsetHeight;
       list.scrollTop+=box.top-top-Math.max(0,(room-box.height)/2);
     };
     const update=()=>{
       if (!nav.root.contains(list)) return;
+      if (nav.pins.walk) nav.pins.walk.find=undefined;
       const query=field.value.trim().toLowerCase().replaceAll('\\','/');
       if (!query) {
         if (original!==undefined) list.scrollTop=original;
@@ -204,8 +209,11 @@ globalThis.ZephyrCallWalk=(()=>{
     };
     field.oninput=update;
     tools.onkeydown=event=>{
-      if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
-      if (event.key==='Escape' && field.value) {
+      if (event.isComposing || event.altKey) return;
+      if (event.ctrlKey || event.metaKey) {
+        if (event.target!==field || event.key!=='Enter' || event.shiftKey || !selected?.matches('button:enabled')) return;
+        selected.click();
+      } else if (event.key==='Escape' && field.value) {
         field.value='';update();field.focus({preventScroll:true});
       } else if (event.target===field && matches.length && ['Enter','ArrowUp','ArrowDown'].includes(event.key)) {
         const back=event.key==='ArrowUp' || event.key==='Enter' && event.shiftKey;
@@ -213,8 +221,23 @@ globalThis.ZephyrCallWalk=(()=>{
       } else return;
       event.preventDefault();event.stopPropagation();
     };
-    show(0);
+    // Carry the exact matches through a walk, not the old list or its
+    // buttons. A fresh project index always ends the walk.
+    const walk=nav.pins.walk,saved=walk?.find;
+    const cursor=saved && saved.side===walk.side?saved.levels.indexOf(walk.index):-1;
+    if (cursor>=0) {
+      field.value=saved.query;
+      matches=saved.levels.map(level=>rows[level-1]);
+    }
+    // The drawer itself scrolls to the active step after mounting.
+    show(cursor,false);
     list.prepend(tools);
+    return button=>{
+      const current=nav.pins.walk;
+      if (!current) return;
+      current.find=matches.some(row=>row.node===button)
+        ?{query:field.value,side:current.side,levels:matches.map(row=>row.level)}:undefined;
+    };
   }
 
   // Each outgoing call belongs to the function above the next level. Read
@@ -231,10 +254,12 @@ globalThis.ZephyrCallWalk=(()=>{
     const available=current || nav.index.resolve(nav.snapshot(),nav.states);
     if (!available) list.append(el('small','call-warning',t('路径已失效','Path unavailable')));
     const rows=path.length>=8?[]:undefined;
+    let remember;
     const record=(node,fn,via,entry,guards)=>{
       if (!rows) return;
       const source=via || fn;
-      rows.push({node,fn,entry,guards,args:via?.args,file:source.path,line:'l'+source.line,position:at(source).toLowerCase()});
+      rows.push({node,fn,entry,guards,level:rows.length+1,args:via?.args,
+        file:source.path,line:'l'+source.line,position:at(source).toLowerCase()});
     };
     for (const [i,{fn}] of path.entries()) {
       const next=path[i+1],via=next?.via;
@@ -253,6 +278,7 @@ globalThis.ZephyrCallWalk=(()=>{
       const go=()=>{
         if (current) current.move(current.side,i+1);
         else nav.backTo(i);
+        remember?.(button);
       };
       const button=nav.action('',go,'call-route-hop');
       button.disabled=!available;
@@ -270,7 +296,7 @@ globalThis.ZephyrCallWalk=(()=>{
       record(button,fn,via,entry,guards);
       list.append(button);
     }
-    if (rows) findLevel(nav,list,rows);
+    if (rows) remember=findLevel(nav,list,rows);
     return list;
   }
 

@@ -2221,12 +2221,29 @@ test('a collapsed path opens at its start, keeps the inspected caller in view an
     key('Escape');
     check(!match() && field.value==='' && panel().scrollTop===0 && entry===one('.call-route-hop') &&
       kept===step() && all('.call-route-hop').length===31 && messages.length===before,'restore unfiltered context without remounting');
-    step().click();answer();
+    const walkKey=field=>field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true}));
+    filter('#32');walkKey(field);
+    check(messages.length===before && match()===one('.call-route-end'),'the target has no outgoing call to inspect');
+    filter('stage_2');key('ArrowDown');key('ArrowDown');key('ArrowDown');
+    check(match()===kept,'multiple matches include this exact middle call');
+    walkKey(field);answer();
     check(one('.call-level[aria-current]').textContent==='stage_22' && one('.call-walk-count').textContent==='Call 24/31',
       'jump to the exact collapsed middle level');
     click('.call-route');
     check(inside(step()) && step().getAttribute('aria-current')==='step' && panel().scrollTop>0,
       'reopening a long route reveals the walked call');
+    const resumed=one('.call-route-find input');
+    check(match()===step() && resumed.value==='stage_2' && count()==='4 / 11',
+      'reopening the walked match restores its query and occurrence number');
+    one('.call-route-next').click();
+    match().click();answer();click('.call-route');
+    check(match()===one('.call-route-hop[aria-current]') && count()==='5 / 11',
+      'mouse activation follows the updated match in the same walk');
+    one('.call-route-prev').click();match().click();answer();click('.call-route');
+    check(match()===step() && count()==='4 / 11','return to the original matching call');
+    one('.call-route-find input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    click('.call-route');click('.call-route');
+    check(!match() && !one('.call-route-find input').value && inside(step()),'clearing the search stays cleared');
     const stale=step();
     receive({type:'projectFlow',status:'loading'});
     middle.compileState='inactive';
