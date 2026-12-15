@@ -5,6 +5,13 @@ const assert=require('node:assert/strict');
 const {studio_file_search}=require('../extension/studioFileSearch');
 const {matchingTargets,fuzzy}=require('../extension/media/design/fuzzy');
 
+test('prepublish keeps the same file ranking and prefix candidate collection as the workbench',()=>{
+  const {readFileSync}=require('node:fs');
+  const source=path=>readFileSync(require.resolve(path),'utf8').replaceAll('\r\n','\n');
+  // packageDesign copies design/fuzzy.js over the implementation used in development.
+  assert.equal(source('../design/fuzzy'),source('../extension/media/design/fuzzy'));
+});
+
 function picker(paths) {
   let loads=0;
   const scope={roots:['project'],nested:[]};

@@ -3,29 +3,43 @@
 /** Match the search characters in order, allowing gaps in a name or path. */
 function fuzzy(text, query) {
   const term = Array.from(query.trim().toLowerCase().replaceAll('\\', '/'));
-  if (!term.length) return true;
-  let offset = 0;
-  for (const character of text.toLowerCase().replaceAll('\\', '/')) {
-    if (character === term[offset] && ++offset === term.length) return true;
+  return inSequence(text.toLowerCase().replaceAll('\\','/'),term);
+}
+
+function inSequence(text,characters) {
+  let offset=0;
+  for (const character of characters) {
+    const found=text.indexOf(character,offset);
+    if (found<0) return false;
+    offset=found+character.length;
   }
-  return false;
+  return true;
 }
 
 /** Rank exact paths and names ahead of partial or fuzzy matches. Keep catalog order within a rank. */
-function matchingTargets(choices, query) {
+function matchingTargets(choices, query, inCatalogOrder) {
   const term = query.trim().toLowerCase().replaceAll('\\','/');
   const words = term.split(/\s+/);
+  const characters=words.map(word=>Array.from(word));
   const ranks = [[], [], [], [], []];
   for (const choice of choices) {
     const {name, searchable} = choice;
-    if (!term) ranks[choice.current ? 0 : 1].push(choice);
-    else if (searchable === term || name === term) ranks[0].push(choice);
-    else if (name.startsWith(term)) ranks[1].push(choice);
-    else if (searchable.includes(term) || name.includes(term)) ranks[2].push(choice);
-    else if (words.every(word => searchable.includes(word) || name.includes(word))) ranks[3].push(choice);
-    else if (words.every(word => fuzzy(searchable, word) || fuzzy(name, word))) ranks[4].push(choice);
+    let rank;
+    if (!term) rank=choice.current ? 0 : 1;
+    else if (searchable === term || name === term) rank=0;
+    else if (name.startsWith(term)) rank=1;
+    else if (searchable.includes(term) || name.includes(term)) rank=2;
+    else if (words.every(word => searchable.includes(word) || name.includes(word))) rank=3;
+    else {
+      // Both pickers supply lowercase names and normalized searchable paths.
+      const label=name.replaceAll('\\','/');
+      if (!characters.every(part=>inSequence(searchable,part) || inSequence(label,part))) continue;
+      rank=4;
+    }
+    ranks[rank].push(choice);
+    inCatalogOrder?.push(choice);
   }
-  return ranks.flat();
+  return [].concat(...ranks);
 }
 
 if (typeof module !== 'undefined') module.exports = {fuzzy, matchingTargets};
