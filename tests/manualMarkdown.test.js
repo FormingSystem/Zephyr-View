@@ -95,6 +95,56 @@ test('Markdown tables keep distinct matches and literal HTML never becomes a web
   assert.deepEqual(links,['doc.md']);
 });
 
+test('long pipe tables repeat the header while preserving original row offsets and links',()=>{
+  const index=new ManualIndex();
+  const rows=Array.from({length:99},(_,i)=>
+    '| **FLAG_'+i+'** | [doc](ref.md#'+i+') | '+('value '.repeat(12))+' |');
+  const source=['# Options','','| Name | Link | CONFIG_HEADER |','| :--- | --- | ---: |',...rows].join('\n');
+  index.add('doc','doc/options.md',source.replaceAll('\n','\r\n'));
+  const first=index.search({query:'FLAG_'}).items[0];
+  assert.deepEqual(first.tableRows,{first:1,last:32,total:99});
+  const late=index.occurrence(first,76);
+  assert.deepEqual(late.tableRows,{first:65,last:96,total:99});
+  assert.equal(late.line,81);
+  assert.equal(late.point.column,4);
+  assert.equal(late.preview.slice(late.point.offset,late.point.offset+7),'FLAG_76');
+  assert.ok(late.preview.length<8192 && !late.preview.includes('FLAG_63'));
+  assert.equal(late.settings,undefined,'do not add options from a synthetic header');
+  assert.ok(late.markdown.tokens.some(t=>t.text==='CONFIG_HEADER' && t.offset===undefined));
+  assert.equal(late.markdown.tokens.find(t=>t.text==='FLAG_76').offset,late.point.offset);
+  assert.equal(late.markdown.links[12],'ref.md#76');
+  assert.equal(late.markdown,index.occurrence(first,77).markdown);
+  const last=index.occurrence(first,98);
+  assert.deepEqual(last.tableRows,{first:97,last:99,total:99});
+  assert.equal(last.markdown.links.at(-1),'ref.md#98');
+  assert.equal(late.markdown,index.occurrence(first,76).markdown,'reuse a previous group of rows');
+  assert.equal(index.search({within:'doc/options.md'}).items[0].markdown.links.length,32);
+  const full=index.occurrence(first,76,true);
+  assert.equal(full.markdown.links.length,99);
+  assert.equal(full.line,late.line);
+  assert.equal(full.tableRows,undefined);
+});
+
+test('large Markdown tables never present a cut-off row as a formatted result',()=>{
+  const index=new ManualIndex();
+  index.add('doc','doc/wide.md','# Table\n\n| A | B |\n| --- | --- |\n| '+ 'a'.repeat(9000)+' | huge |\n| next | ok |');
+  const huge=index.search({query:'huge'}).items[0];
+  assert.ok(huge.clipped && !huge.markdown && !huge.tableRows);
+  const next=index.search({query:'next'}).items[0];
+  assert.deepEqual(next.tableRows,{first:2,last:2,total:2});
+  assert.equal(next.markdown.tokens.find(t=>t.text==='next').offset,next.point.offset);
+});
+
+test('short dense Markdown tables also respect the rendered token limit',()=>{
+  const index=new ManualIndex();
+  const source='| A | B | C | D |\n|---|---|---|---|\n'+'|a|b|c|d|\n'.repeat(300)+'|last|b|c|d|';
+  index.add('guide','dense.md',source);
+  const hit=index.search({query:'last'}).items[0];
+  assert.ok(source.length<3400 && hit.clipped && !hit.expandable);
+  assert.equal(hit.tableRows.last,301);
+  assert.equal(hit.markdown.tokens.find(t=>t.text==='last').offset,hit.point.offset);
+});
+
 test('both bundled guide editions keep tables, image paths, links and complete code examples searchable',async()=>{
   for (const chinese of [true,false]) {
     const extension=path.resolve(__dirname,'../extension');

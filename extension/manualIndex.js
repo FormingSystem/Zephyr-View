@@ -962,7 +962,8 @@ class ManualIndex {
     }
     if (point) point.column=position?.column ?? found-body.lastIndexOf('\n',found-1)-1;
     // Leave enough room on either side of the entire selected example.
-    const expandable=row.markdown && !block && !focus && body.length>previewLimit && body.length<=sectionLimit;
+    const expandable=row.markdown && !row.markdown.oversized && !block && !focus &&
+      body.length>previewLimit && body.length<=sectionLimit;
     const expanded=whole && expandable;
     const limit=expanded ? body.length : focus ? Math.max(previewLimit,focus.end-focus.start+1200) : previewLimit;
     const formatted = !block && row.markdown && require('./manualMarkdown').markdownWindow(row,found,limit);
@@ -1010,6 +1011,7 @@ class ManualIndex {
       ...(expandable && {expandable:true}),
       ...(expanded && {inSection:true}),
       ...(settings.size && {settings:[...settings]}),
+      ...(formatted?.tableRows && {tableRows:formatted.tableRows}),
       ...(formatted && {markdown:formatted.markdown}),
       ...(examples.length && {examples}),
       ...(focus && {currentExample:examples.findIndex(sample=>sample.start===focus.start-begin)}),

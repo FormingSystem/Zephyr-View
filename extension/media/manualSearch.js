@@ -1371,7 +1371,11 @@
       note.append(el('strong','',item.error.code),' ',item.snippet.slice(item.error.code.length).trim());
       box.append(note);
     }
-    if (item.clipped && !item.expandable) box.append(el('small','address',t('仅显示匹配片段，打开原文查看完整内容。','Excerpt only. Open the file for the full text.')));
+    if (item.tableRows) {
+      const {first,last,total}=item.tableRows;
+      box.append(el('small','address',t('表格第 '+first+'–'+last+' 行，共 '+total+' 行',
+        'Table rows '+first+'–'+last+' of '+total)));
+    } else if (item.clipped && !item.expandable) box.append(el('small','address',t('仅显示匹配片段，打开原文查看完整内容。','Excerpt only. Open the file for the full text.')));
     if (item.settings?.length) box.append(sectionControl(item,previous));
     const formatted=item.kind==='api' && apiPreview(item);
     if (formatted) box.append(formatted);

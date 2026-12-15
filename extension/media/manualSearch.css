@@ -354,7 +354,7 @@ footer {justify-content:center;margin-block:1em;}
     margin-bottom:.72em;
     border-radius:4px;
   }
-  .manual-markdown tbody td {border:none;text-align:start;padding:.35em 0;}
+  .manual-markdown tbody td[data-label] {border:none;text-align:start;padding:.35em 0;}
   .manual-markdown tbody td:first-child {font-weight:600;}
   .manual-markdown tbody td:first-child:not(:only-child) {border-bottom:1px solid var(--rule);}
   .manual-markdown td::before {

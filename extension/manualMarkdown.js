@@ -4,6 +4,7 @@
 const MarkdownIt = require('markdown-it');
 const md = new MarkdownIt({html:false, linkify:false, maxNesting:32});
 const groupLimit=8192;
+const tokenLimit=4096;
 const containers = new Set([
   'p','h1','h2','h3','h4','h5','h6','blockquote','ol','ul','li',
   'table','thead','tbody','tr','th','td','em','strong','s','a'
@@ -13,6 +14,30 @@ function lineOffsets(source) {
   const starts=[0];
   for (let i=source.indexOf('\n');i>=0;i=source.indexOf('\n',i+1)) starts.push(i+1);
   return starts;
+}
+
+// Retain source offsets only. Cut large tables at actual Markdown row
+// boundaries, keeping both the response size and the cell count bounded.
+function tableSlices(tokens,index,starts,base,end) {
+  const header=starts[tokens[index].map[0]]-base;
+  const slices=[];
+  let columns=0,rows=0,first,part,i=index+1;
+  for (;tokens[i].type!=='table_close';i++) {
+    const token=tokens[i];
+    if (token.type==='th_open') columns++;
+    if (token.type!=='tr_open' || token.map[0]<tokens[index].map[0]+2) continue;
+    const start=starts[token.map[0]]-base;
+    const stop=Math.min(end,(starts[token.map[1]] ?? base+end)-base);
+    first ??=start;
+    if (!part || stop-part.start+first-header>groupLimit || rows-part.before>=32 ||
+        (rows-part.before+1)*columns>256) {
+      part={start,before:rows};
+      slices.push(part);
+    }
+    part.end=stop;
+    part.last=++rows;
+  }
+  return {slices,first,rows,oversized:i-index+1>tokenLimit};
 }
 
 // The block pass knows about fences, Setext headings and reference definitions
@@ -26,7 +51,8 @@ function indexMarkdown(text, fallback, emit) {
 
   function flush(end) {
     const body=source.slice(starts[line],end).replace(/\n$/,'');
-    if (body.trim()) emit({title,depth,line:line+1,body,markdown:{ranges,references:env.references}});
+    const oversized=ranges.some(range=>range.table?.oversized);
+    if (body.trim()) emit({title,depth,line:line+1,body,markdown:{ranges,references:env.references,oversized}});
     ranges=[];
   }
 
@@ -57,7 +83,14 @@ function indexMarkdown(text, fallback, emit) {
       // Split only at top-level items. Keep nested steps, code and paragraphs
       // with their parent even if they contain blank lines.
       longList={ordered:token.tag==='ol',next:Number(token.attrGet('start') ?? 1)};
-    } else ranges.push({start,end,grouped:list || token.tag==='table'});
+    } else {
+      const range={start,end,grouped:list || token.tag==='table'};
+      if (token.tag==='table' && (end-start>groupLimit || tokens.length>tokenLimit)) {
+        const table=tableSlices(tokens,i,starts,starts[line],end);
+        if (table.oversized || end-start>groupLimit) range.table=table;
+      }
+      ranges.push(range);
+    }
   }
   flush(source.length);
 }
@@ -66,10 +99,19 @@ function indexMarkdown(text, fallback, emit) {
 // oversized literal must not turn into a partial, copyable code example.
 function windowFor(row, found, limit) {
   const {body,markdown:{ranges}}=row;
-  if (body.length<=limit) return [0,body.length];
+  if (body.length<=limit && !row.markdown.oversized) return {begin:0,end:body.length};
   const i=ranges.findIndex(block=>block.end>found);
   if (i<0 || ranges[i].start>Math.max(found,0)) return;
   let {start:begin,end,number}=ranges[i];
+  // An outline selection may land on the heading immediately above a table.
+  const table=ranges[i].table || (!i && ranges[1]?.table);
+  if (table) {
+    const part=table.slices.find(slice=>slice.end>found);
+    if (!part || part.end-part.start+table.first-begin>groupLimit) return;
+    const header=part.before ? body.slice(begin,table.first) : '';
+    return {begin:part.before ? part.start : begin,end:part.end,header,key:part,
+      tableRows:{first:part.before+1,last:part.last,total:table.rows}};
+  }
   // A bounded expansion keeps long numbered procedures and tables together.
   if (ranges[i].grouped || (!i && ranges[1]?.grouped)) limit=groupLimit;
   if (end-begin>limit) return;
@@ -81,7 +123,7 @@ function windowFor(row, found, limit) {
     end=ranges[j].end;
   // Keep the ordinary excerpt if the only fitting block is a heading.
   if (!begin && end===ranges[0].end && ranges.length>1) return;
-  return [begin,Math.min(end,body.length),number];
+  return {begin,end:Math.min(end,body.length),number};
 }
 
 function renderTokens(source,references) {
@@ -141,7 +183,7 @@ function renderTokens(source,references) {
 
   const parsed=md.parse(source,{references});
   // A wide, sparse pipe table can expand into thousands of empty cells.
-  if (parsed.length>4096) return;
+  if (parsed.length>tokenLimit) return;
   for (const token of parsed) visit(token);
   return {tokens,links,images};
 }
@@ -164,16 +206,23 @@ const recent=new Map();
 function markdownWindow(row,found,limit) {
   const bounds=windowFor(row,found,limit);
   if (!bounds) return;
-  const [begin,end,number]=bounds;
-  const cached=recent.get(row);
+  const {begin,end,number,header='',tableRows,key=row}=bounds;
+  const cached=recent.get(key);
   if (cached?.begin===begin && cached.preview.length===end-begin) return cached;
   const preview=row.body.slice(begin,end);
-  const markdown=renderTokens(preview,row.markdown.references);
+  const markdown=renderTokens(header+preview,row.markdown.references);
   if (!markdown?.tokens.length) return;
+  // The repeated header is for display only. The raw preview, jump offsets
+  // and setting comparison still refer to the original contiguous rows.
+  if (header) for (const token of markdown.tokens) {
+    if (token.offset===undefined) continue;
+    if (token.offset<header.length) delete token.offset;
+    else token.offset-=header.length;
+  }
   if (number!==undefined && markdown.tokens[0].tag==='ol') markdown.tokens[0].start=number;
-  const result={begin,preview,markdown,summary:summaryText(markdown.tokens)};
-  if (recent.size>=20) recent.delete(recent.keys().next().value);
-  recent.set(row,result);
+  const result={begin,preview,markdown,tableRows,summary:summaryText(markdown.tokens)};
+  if (!recent.has(key) && recent.size>=20) recent.delete(recent.keys().next().value);
+  recent.set(key,result);
   return result;
 }
 
