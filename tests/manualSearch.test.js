@@ -179,7 +179,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
     await fs.mkdir(path.dirname(full),{recursive:true});
     await fs.writeFile(full,value);
   }
-  await write('VERSION','VERSION_MAJOR = 4');
+  await write('VERSION','VERSION_MAJOR = 4\r\nVERSION_MINOR = 5\r\nPATCHLEVEL = 0\r\nEXTRAVERSION = rc1\r\nVERSION_TWEAK = 3');
   await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
   await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\n');
   await write('doc/releases/old.rst','k_mutex_lock');
@@ -227,6 +227,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(queue.length,0,'no indexing before the view is ready');
   await listeners.receive({type:'ready'});
   assert.equal(queue.find(row=>row.type==='query').query,'k_mutex_lock');
+  assert.equal(queue.find(row=>row.type==='index').version,'4.5.0-rc1+3');
   const initial=await results();
   assert.equal(initial.counts.doc,1,'archived release notes not mixed into current docs');
   assert.equal(initial.items[0].kind,'api');
@@ -248,8 +249,16 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await fs.cp(source,other,{recursive:true});
   let finish;
   target.targetSnapshot=()=>new Promise(resolve=>{finish=resolve;});
+  const again=manual.open({apiName:'k_mutex_lock'});
+  await new Promise(resolve=>setTimeout(resolve,50));
+  assert.ok(!queue.some(row=>row.type==='results'),'a repeated API lookup waits for checkout resolution');
+  finish({target:{zephyrBase:source}});
+  await again;
+  const confirmed=await results();
+  assert.equal(confirmed.session,saved.session,'the resolved checkout can still reuse its worker');
   const switching=listeners.change();
-  const lateOpen=listeners.receive({type:'open',session:saved.session,sequence:saved.sequence,id:saved.items.find(item=>item.kind==='doc').id});
+  const lateOpen=listeners.receive({type:'open',session:confirmed.session,sequence:confirmed.sequence,
+    id:confirmed.items.find(item=>item.kind==='doc').id});
   await Promise.resolve();
   finish({target:{zephyrBase:other}});
   await Promise.all([switching,lateOpen]);
@@ -258,6 +267,12 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(opened.length,1,'do not jump to the old checkout while resolving the new target');
   await listeners.receive({type:'open',session:switched.session,sequence:switched.sequence,id:switched.items.find(item=>item.kind==='doc').id});
   assert.equal(opened.at(-1).file,path.join(other,'doc/kernel/locks.rst'));
+  target.targetSnapshot=async()=>({target:{zephyrBase:other}});
+  const versionFile=path.join(other,'VERSION');
+  await fs.writeFile(versionFile,'VERSION_MAJOR=3\nVERSION_MINOR=7\nPATCHLEVEL=1\nVERSION_TWEAK=0');
+  await listeners.save({uri:{scheme:'file',fsPath:versionFile}});
+  assert.equal(queue.find(row=>row.type==='index').version,'3.7.1');
+  assert.notEqual((await results()).session,switched.session);
   api.workspace.isTrusted=false;
   await listeners.change();
   const local=await results();
@@ -276,7 +291,8 @@ function exercise() {
   try {
     check(messages[0]?.type==='ready','ready');
     send({type:'query',query:'k_mutex_lock',kind:'all',page:0});
-    send({type:'index',root:'/zephyr',session:4});
+    send({type:'index',root:'/zephyr',version:'4.5.0-rc1',session:4});
+    check(document.querySelector('.context').textContent==='Zephyr 4.5.0-rc1 · /zephyr','show the checkout version');
     const item={id:1,title:'k_mutex_lock',kind:'api',file:'include/zephyr/kernel.h',line:30,
       snippet:'<img src="x"> k_mutex_lock',preview:'int k_mutex_lock(void);'};
     const data={type:'results',sequence:1,query:'k_mutex_lock',kind:'all',session:4,page:0,items:[item],

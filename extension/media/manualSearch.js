@@ -393,7 +393,8 @@
       history.length=0;
       updateBack();
       clearPage();
-      location.textContent=data.root || t('未关联本地 Zephyr 源码树，当前只查插件手册。','No local Zephyr checkout. Searching the bundled guide only.');
+      const version=data.version ? 'Zephyr '+data.version+' · ' : '';
+      location.textContent=data.root ? version+data.root : t('未关联本地 Zephyr 源码树，当前只查插件手册。','No local Zephyr checkout. Searching the bundled guide only.');
       location.title=location.textContent;
       status.textContent=t('正在读取手册…','Reading manuals…');
     } else if (data.type==='updating' && data.session===session) {

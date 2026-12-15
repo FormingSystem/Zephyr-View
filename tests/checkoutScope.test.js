@@ -110,6 +110,14 @@ test('manual queries resolve the local west manifest before opening Build, respe
   assert.equal(await sourceRoot(target,folder,true),b.source,'read the declared project path');
   snapshot.target={zephyrBase:a.source};
   assert.equal(await sourceRoot(target,folder,true),a.source,'a selected build wins over the manifest');
+  snapshot.setup={cacheStatus:'conflict'};
+  assert.equal(await sourceRoot(target,folder,true),b.source,'a different application cache must not override west');
+  snapshot.environment={ZEPHYR_BASE:'alpha'};
+  assert.equal(await sourceRoot(target,folder,true),a.source,'explicit source relative to the workspace');
+  snapshot.setup={cacheStatus:'current'};
+  snapshot.environment.ZEPHYR_BASE='moved';
+  assert.equal(await sourceRoot(target,folder,true),undefined,'do not substitute the old SDK for a missing selection');
+  delete snapshot.environment;
   snapshot.target={zephyrBase:path.join(root,'missing')};
   assert.equal(await sourceRoot(target,folder,true),undefined,'do not switch to an unrelated manifest');
   assert.equal(await sourceRoot({},folder,false),undefined);

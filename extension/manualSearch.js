@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const fs = require('node:fs/promises');
 const {Worker} = require('node:worker_threads');
 const {randomBytes} = require('node:crypto');
 const {isZephyrSource} = require('./checkout');
@@ -22,17 +23,36 @@ async function sourceRoot(target, folder, trusted) {
   if (!trusted || folder?.uri.scheme !== 'file') return;
   const build = await target.buildDir(folder);
   const snapshot = await target.targetSnapshot(folder,build);
-  const sources = [snapshot.environment?.ZEPHYR_BASE,snapshot.target?.zephyrBase,snapshot.checkout];
-  for (const base of new Set(sources.filter(Boolean))) {
-    const root = path.resolve(folder.uri.fsPath,base);
-    if (await isZephyrSource(root)) return root;
+  // Do not silently fall back to the last application's cache if the
+  // chosen SDK disappeared, or import a conflicting build from another app.
+  const buildSource = snapshot.setup?.cacheStatus==='conflict' ? undefined : snapshot.target?.zephyrBase;
+  const source = snapshot.environment?.ZEPHYR_BASE || snapshot.explicit || buildSource || snapshot.checkout;
+  if (source) {
+    const root = path.resolve(folder.uri.fsPath,source);
+    return await isZephyrSource(root) ? root : undefined;
   }
   // A west topdir can be opened before the Build page has resolved its SDK.
   // Reuse the on-disk manifest reader without probing tools or guessing among
   // sibling checkouts. Never silently switch away from a configured SDK.
-  if (sources.some(Boolean)) return;
   const manifest = snapshot.manifest || await require('./workspace').workspaceManifest(folder);
   if (!manifest.invalid && manifest.checkout && await isZephyrSource(manifest.checkout)) return manifest.checkout;
+}
+
+async function sourceVersion(root) {
+  if (!root) return;
+  const file = path.join(root,'VERSION');
+  try {
+    if ((await fs.stat(file)).size > 4096) return;
+    const text = await fs.readFile(file,'utf8');
+    const fields = new Map();
+    for (const [,key,value] of text.matchAll(/^[ \t]*(\w+)[ \t]*=[ \t]*([\w.-]+)[ \t]*\r?$/gm)) {
+      fields.set(key,value);
+    }
+    const version = ['VERSION_MAJOR','VERSION_MINOR','PATCHLEVEL'].map(key=>fields.get(key));
+    if (!version.every(value=>/^\d+$/.test(value))) return;
+    const extra = fields.get('EXTRAVERSION'), tweak = fields.get('VERSION_TWEAK');
+    return version.join('.') + (extra ? '-'+extra : '') + (Number(tweak)>0 ? '+'+tweak : '');
+  } catch { return; } // An incomplete VERSION must not disable guide search.
 }
 
 function markup(api,media,webview,chinese) {
@@ -72,10 +92,12 @@ function createManual(api,context,target) {
     const base = await sourceRoot(target,folder,api.workspace.isTrusted).catch(()=>undefined);
     if (!ready || current !== revision) return;
     if (!force && worker && base === root) return;
+    const version = await sourceVersion(base);
+    if (!ready || current !== revision) return;
     stop();
     root = base;
     request.page = 0;
-    post({type:'index',root,session});
+    post({type:'index',root,version,session});
     const active = worker = new Worker(path.join(__dirname,'manualIndex.js'),{
       workerData:{task:'zephyr-view:manual',root,extension:context.extensionUri.fsPath,chinese,request},execArgv:[]
     });
@@ -83,14 +105,25 @@ function createManual(api,context,target) {
       if (worker !== active) return;
       if (data.rebuild) return refresh(true).catch(fail);
       if (data.error) return fail(new Error(data.error));
-      if (data.sequence !== request.sequence) return;
-      items = new Map(data.items.map(item=>[item.id,item]));
-      post({...data,...request,type:'results',session});
+      publishPage(active,data).catch(fail);
     });
     active.on('error', error => {if (worker === active) fail(error);});
     active.on('exit', () => {
       if (worker === active) fail(new Error(t('索引已停止，请重试。','Index stopped. Try again.')));
     });
+  }
+
+  async function publishPage(active,data) {
+    // A query can finish while the build selection is changing. Only the
+    // worker belonging to the final resolved checkout may publish that page.
+    let pending;
+    do {
+      pending = pendingRefresh;
+      await pending;
+    } while (pending !== pendingRefresh);
+    if (worker !== active || data.sequence !== request.sequence) return;
+    items = new Map(data.items.map(item=>[item.id,item]));
+    post({...data,...request,type:'results',session});
   }
 
   async function receive(message) {
@@ -165,6 +198,7 @@ function createManual(api,context,target) {
         }
         if (!root) return;
         const file = path.relative(root,document.uri.fsPath).split(path.sep).join('/');
+        if (file==='VERSION') return refresh(true).catch(fail);
         if (!/^(doc\/.*\.(rst|md)|include\/zephyr\/.*\.h)$/.test(file) ||
             file.split('/').slice(0,-1).some(dir=>/^[._]|^(build|releases|images)$/.test(dir))) return;
         request = {...request,sequence:request.sequence+1};
