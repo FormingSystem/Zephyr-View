@@ -15,6 +15,8 @@ globalThis.ZephyrCallSources=(()=>{
       this.action=nav.action.bind(nav);
       this.descriptions=new WeakMap();
       this.positions=new WeakMap();
+      this.sequences=new WeakMap();
+      this.sourceOrder=false;
       this.cancel();
     }
 
@@ -115,7 +117,8 @@ globalThis.ZephyrCallSources=(()=>{
         const item=nav.buttons.get(site);
         if (!item) return;
         const key=index===0?'next':index===sites.length-1?'previous':direction;
-        const control=item.closest('.call-group')?.querySelector('.call-site-'+key);
+        const control=item.closest('.call-group')?.querySelector('.call-site-'+key) ||
+          item.closest('.call-ordered')?.querySelector('.call-site-'+key);
         (keyboard || !control ? item : control).focus({preventScroll:true});
       };
       const arrow=(label,key,delta)=>{
@@ -200,6 +203,66 @@ globalThis.ZephyrCallSources=(()=>{
       return tests.length ? row.sites.filter(site=>tests.every(test=>test(site))) : row.sites;
     }
 
+    // Only sort synchronous source locations. The separate work links are
+    // cross-references, and must not turn a submission into a handler call.
+    sequence(groups,rows,header) {
+      const {nav,t}=this,{el}=ThreadStudioUI;
+      let bySite=this.sequences.get(groups);
+      if (!bySite) {
+        const targets=new Map();
+        for (const group of groups) for (const site of group.sites) targets.set(site,group);
+        const sites=[...targets.keys()].sort((a,b)=>a.line-b.line || a.column-b.column);
+        bySite={targets,sites};
+        this.sequences.set(groups,bySite);
+      }
+      const activate=site=>nav.openSite(site);
+      const makeSite=(site,index)=>{
+        const row=el('div','call-ordered-row'),{fn,reason}=bySite.targets.get(site);
+        const item=nav.siteButton(site,index,true,activate);
+        const enter=this.action(fn?'→':'?',()=>{if (fn) nav.enter(fn,site);},'call-enter-site');
+        enter.disabled=!fn;
+        enter.title=fn ? t('进入函数','Enter function')+' · '+nav.view.label(fn) : nav.reason(reason,site);
+        enter.setAttribute('aria-label',enter.title+' · '+at(site));
+        if (!fn) item.title+='\n'+enter.title;
+        row.append(item,enter);
+        return row;
+      };
+      return {
+        sites:bySite.sites, direct:true,
+        match:tokens=>{
+          const matches=new Set();
+          for (const row of rows) for (const site of this.matchingSites(row,tokens)) matches.add(site);
+          return bySite.sites.filter(site=>matches.has(site));
+        },
+        build:sites=>{
+          const choices=el('div','call-sites call-occurrences');
+          nav.groups.add(this.occurrences({sites,name:t('按源码','Source order'),choices,header,
+            activate,makeSite,selected:nav.selectedSite}));
+          return choices;
+        }
+      };
+    }
+
+    orderPicker() {
+      const {t}=this;
+      const picker=ThreadStudioUI.el('div','call-order');
+      const option=(label,source)=>{
+        const cls='call-order-'+(source?'source':'function');
+        const button=this.action(label,()=>{
+          if (source===this.sourceOrder) return;
+          this.sourceOrder=source;
+          this.nav.render();
+          this.nav.root.querySelector('.'+cls)?.focus({preventScroll:true});
+        },cls);
+        button.setAttribute('aria-pressed',String(this.sourceOrder===source));
+        if (source) button.title=t('按源码行列排列，不表示运行时顺序','By line and column, independent of runtime order');
+        picker.append(button);
+      };
+      option(t('按函数','By function'),false);
+      option(t('按源码','Source order'),true);
+      return picker;
+    }
+
     draw(groups,callers,jobs) {
       const {el}=ThreadStudioUI,{t}=this;
       const list=el('section','call-list');
@@ -222,7 +285,10 @@ globalThis.ZephyrCallSources=(()=>{
         return list;
       }
 
-      if (callers || count>=10 || groups.length>=6) {
+      const sortable=!callers && groups.length>1;
+      const ordered=sortable && this.sourceOrder;
+      if (sortable) bar.append(this.orderPicker());
+      if (!ordered && (callers || sortable || count>=10)) {
         const total=t(count+' 处调用',count+(count===1?' call site':' call sites'));
         bar.append(el('span','',total));
         if (callers) {
@@ -232,8 +298,8 @@ globalThis.ZephyrCallSources=(()=>{
             this.redraw();
           },'call-async'));
         }
-        list.append(bar);
       }
+      if (bar.childElementCount) list.append(bar);
       if (!groups.length && !jobs.length) {
         list.append(el('small','call-empty',t('索引中没有直接调用者。','No direct callers in the index.')));
         return list;
@@ -245,12 +311,18 @@ globalThis.ZephyrCallSources=(()=>{
         direct:true,
         build:sites=>this.nav.group(group,callers,sites)
       }));
-      const combined=jobs.map(job=>this.nav.work.destination(job)).concat(rows);
+      const asynchronous=jobs.map(job=>this.nav.work.destination(job));
+      list.classList.add('call-direct-list');
+      if (ordered) {
+        list.classList.add('call-ordered');
+        this.rows(list,[this.sequence(groups,rows,bar),...asynchronous],count+jobs.length);
+        return list;
+      }
+      const combined=asynchronous.concat(rows);
       if (active && combined.length>pageSize) {
         const selected=combined.findIndex(row=>row.sites.includes(active));
         if (selected>=pageSize) combined.unshift(...combined.splice(selected,1));
       }
-      list.classList.add('call-direct-list');
       this.rows(list,combined,count+jobs.length);
       return list;
     }
@@ -418,6 +490,7 @@ globalThis.ZephyrCallSources=(()=>{
         nav.buttons.clear();
         nav.groups.clear();
         body.replaceChildren();
+        if (list.classList.contains('call-ordered')) list.querySelector('.call-site-controls')?.remove();
         const query=this.query.trim().toLowerCase();
         const tokens=query.split(/\s+/);
         let cursor=0,more;
@@ -428,7 +501,7 @@ globalThis.ZephyrCallSources=(()=>{
           while (cursor<rows.length && remaining) {
             const row=rows[cursor++];
             let sites=row.sites;
-            if (query && row.direct) sites=this.matchingSites(row,tokens);
+            if (query && row.direct) sites=row.match ? row.match(tokens) : this.matchingSites(row,tokens);
             else if (query && !row.key.includes(query)) {
               sites=sites?.filter(site=>at(site).toLowerCase().includes(query));
               if (!sites) continue;
@@ -446,8 +519,8 @@ globalThis.ZephyrCallSources=(()=>{
         };
         append();
       };
-      const repeated=rows.some(row=>row.direct && row.sites.length>1);
-      this.results(list,body,repeated || rows.length>=6 || count>=10,render);
+      const detailed=rows.some(row=>row.direct && row.sites.length>1) || list.querySelector('.call-order');
+      this.results(list,body,detailed || rows.length>=6 || count>=10,render);
     }
 
     results(list,body,searchable,render) {

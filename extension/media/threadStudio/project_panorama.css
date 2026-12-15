@@ -304,6 +304,15 @@
 }
 .call-site-header .call-name,.call-site-header .call-file {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
 .call-site-header .call-file {flex:1 3 9em;}
+.call-order {display:inline-flex;align-items:center;gap:2px;}
+.call-summary .call-order {margin-inline-start:0;}
+.call-ordered-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:.25em;}
+.call-ordered-row .call-enter-site {border-color:var(--diagram-border);min-width:2.1em;}
+.call-ordered-row .call-enter-site:disabled {cursor:help;}
+@container (max-width:32em) {
+  .call-order button {padding-inline:.25em;}
+  .call-ordered .call-summary {column-gap:.28em;}
+}
 .call-site-controls {display:flex;align-items:center;margin-inline-start:auto;gap:.25em;flex:none;}
 .call-site-count {color:var(--diagram-muted);font-variant-numeric:tabular-nums;}
 .call-site-controls button {border-color:var(--diagram-border);padding:.18em .45em;}

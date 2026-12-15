@@ -415,26 +415,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         prompt.hidden=true;
         this.openSite(site);
       };
-      const makeSite=(site,index=0)=>{
-        const item=this.action(detailed?'':position(site),()=>activate(site),'call-site');
-        this.buttons.set(site,item);
-        item.dataset.site=site.id;
-        item.dataset.index=index;
-        item.title=site.path+' · '+position(site);
-        if (detailed) {
-          const {expression,guards}=this.sources.describe(site);
-          item.title+='\n'+[expression,...guards].join('\n');
-          item.append(el('span','call-position',position(site)),el('span','call-expression',expression));
-          if (guards.length) {
-            const label=el('span','call-condition',guards.at(-1));
-            const color=this.plot.data?.callSites?.get(site)?.color;
-            if (color!==undefined) label.dataset.flowRoute=color;
-            item.append(label);
-          }
-        }
-        this.annotate(item,site);
-        return item;
-      };
+      const makeSite=(site,index=0)=>this.siteButton(site,index,detailed,activate);
       if (sites.length===1) choices.append(makeSite(sites[0]));
       else this.groups.add(this.sources.occurrences({sites,name,choices,header,activate,makeSite,selected:chosen()}));
       row.append(choices);
@@ -444,6 +425,28 @@ globalThis.ZephyrCallNavigation=(()=>{
       }),'call-ascend'));
       header.append(prompt);
       return row;
+    }
+
+    siteButton(site,index,detailed,activate) {
+      const {el}=ThreadStudioUI;
+      const item=this.action(detailed?'':position(site),()=>activate(site),'call-site');
+      this.buttons.set(site,item);
+      item.dataset.site=site.id;
+      item.dataset.index=index;
+      item.title=site.path+' · '+position(site);
+      if (detailed) {
+        const {expression,guards}=this.sources.describe(site);
+        item.title+='\n'+[expression,...guards].join('\n');
+        item.append(el('span','call-position',position(site)),el('span','call-expression',expression));
+        if (guards.length) {
+          const label=el('span','call-condition',guards.at(-1));
+          const color=this.plot.data?.callSites?.get(site)?.color;
+          if (color!==undefined) label.dataset.flowRoute=color;
+          item.append(label);
+        }
+      }
+      this.annotate(item,site);
+      return item;
     }
 
     openSite(site) {

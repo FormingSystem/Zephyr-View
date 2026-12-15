@@ -821,6 +821,58 @@ test('large caller and entry lists can be filtered beyond the initial page',brow
   });
 });
 
+test('switch between function groups and source order without moving the editor or losing the active call',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(int rc) {','  emit(1); log_state(2); emit(3);','  if (rc) log_state(4);','  else emit(5);',
+      ...Array.from({length:30},(_,i)=>'  emit('+i+'); log_state('+i+');'),'  external_call();','  return rc;','}'],
+    'output.c':['void emit(int i) {}','void log_state(int i) {}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Source order',trusted:true});receive(model);
+    const request=messages.findLast(m=>m.op==='controlFlow');
+    receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    const {calls}=model.functions.find(fn=>fn.id===request.id);
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const q=s=>path.querySelector(s),all=s=>[...path.querySelectorAll(s)];
+    const active=()=>q('.call-site[aria-pressed=true]');
+    const selected=i=>active()?.dataset.site===String(calls[i].id);
+    const filter=value=>{const input=q('.call-filter');input.value=value;input.dispatchEvent(new Event('input'));};
+    q('.call-down').click();
+    check(q('.call-order-function[aria-pressed=true]') && all('.call-group').length===3,'one group for each target');
+    q('.call-site[data-site="'+calls[0].id+'"]').click();
+    const before=messages.length;
+    q('.call-order-source').click();
+    check(messages.length===before && selected(0) && all('.call-site').length===24,'switch in place with bounded rows');
+    const order=()=>all('.call-site').map(button=>button.dataset.site).join();
+    check(order()===calls.slice(0,24).map(c=>c.id).join(),'same-line calls interleaved by source column');
+    q('.call-site-next').click();
+    check(selected(1) && messages.at(-1).id===calls[1].id,'step between functions on the same line');
+    const key=k=>active().dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));
+    key('End');
+    check(selected(65) && q('.call-enter-site:last-child:disabled') && all('.call-site').length<=24,'unresolved external has no entry');
+    const list=q('.call-direct-list');
+    const box=active().getBoundingClientRect();
+    check(box.bottom<=list.getBoundingClientRect().bottom+1 && box.top>=q('.call-summary').getBoundingClientRect().bottom-1,
+      'cross-page selection stays inside the visible list');
+    receive({type:'projectLocation',uri:calls[3].uri,line:calls[3].line,column:calls[3].column});
+    check(selected(3) && active().querySelector('.call-condition').textContent.includes('Yes'),'follow editor back into an earlier branch');
+    filter('rc');
+    check(all('.call-site-controls').length===1 && all('.call-site').length===2,'filter spans call targets and keeps one counter');
+    q('.call-site-next').click();
+    check(selected(4) && active().querySelector('.call-condition').textContent.includes('No'),'navigate filtered arms');
+    q('.call-order-function').click();
+    check(q('.call-filter').value==='rc' && selected(4),'the same site remains selected in grouped view');
+    q('.call-order-source').click();
+    filter('not_in_source');
+    check(!q('.call-site-controls') && !!q('.call-empty'),'clear old controls when no matches remain');
+    filter('L2');
+    check(all('.call-site').length===3,'line-only filter works across callees');
+    all('.call-enter-site')[1].click();
+    check(messages.findLast(m=>m.op==='controlFlow').id===model.functions.find(fn=>fn.name==='log_state').id,
+      'enter the confirmed target without reusing the previous selection');
+  }));
+
 test('a heavily repeated call pages its locations and follows the editor outside the first batch',browser_required,t=>
   runStudio(t,application({
     'main.c':['int main(void) {',...Array.from({length:65},(_,i)=>'  emit('+i+');'),'  return 0;','}'],

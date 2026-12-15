@@ -113,7 +113,8 @@ globalThis.ZephyrWorkLinks=(()=>{
           item.append(el('span','work-tag',t('异步','Async')),el('strong','',work.object.name),
             el('span','call-position',at(site)),el('small','call-file',site.name),el('span','',title));
           nav.sources.badge(item,nav.index.workState(work,nav.states,submission));
-          nav.buttons.set(site,item);
+          // A source-ordered list already owns this submission's cursor.
+          if (!nav.buttons.has(site)) nav.buttons.set(site,item);
           return item;
         }
       };
