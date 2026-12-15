@@ -97,6 +97,91 @@ globalThis.ZephyrSourceUml=(()=>{
     return {rows,types,relations};
   }
 
+  // A focused diagram contains only messages incident to the chosen participant.
+  // Keep the full layout immutable so returning to it needs no second layout pass.
+  function neighborhood(data,full,index,anchor,width) {
+    const peers=new Map(),pairs=new Map(),adjacent=new Map([[anchor,[]]]);
+    for (const {pair,peer,direction} of index.relations.get(anchor)) {
+      if (!peers.has(peer.key)) {
+        peers.set(peer.key,{...full.positions.get(peer.key),key:peer.key,incoming:direction==='in',links:[]});
+        if (peer.key!==anchor) adjacent.set(peer.key,[]);
+      }
+      const lane=peers.get(peer.key);
+      // A reciprocal pair shares one card and uses separate ports.
+      const local={...pair};
+      lane.links.push(local);pairs.set(local.key,local);
+      adjacent.get(pair.from).push([pair.to,1]);adjacent.get(pair.to).push([pair.from,-1]);
+    }
+    const nodes=new Map(),groups=new Map();
+    for (const key of adjacent.keys()) {
+      const node=data.nodes.get(key),uri=node.file.uri;
+      if (!groups.has(uri)) groups.set(uri,{...node.file,nodes:[]});
+      const file=groups.get(uri),copy={...node,file};
+      file.nodes.push(copy);nodes.set(key,copy);
+    }
+    const local={...data,nodes,groups,entry:anchor,edges:[...pairs.values()].flatMap(p=>p.links),handoffs:()=>[]};
+    const center={...full.positions.get(anchor)},positions=new Map([[anchor,center]]);
+    const sides=[[],[]];
+    for (const peer of peers.values()) if (peer.key!==anchor) {
+      sides[peer.incoming?0:1].push(peer);
+      positions.set(peer.key,peer);
+    }
+    const frame=place_neighbors(center,sides,width,peers.has(anchor));
+    for (const peer of peers.values()) peer.links.forEach((pair,i)=>{
+      const offset=(i-(peer.links.length-1)/2)*10;
+      Object.assign(pair,neighbor_wire(center,peer.key===anchor?center:peer,pair.from===anchor,offset,frame));
+    });
+    return {data:local,layout:{positions,pairs,adjacent,...frame}};
+  }
+
+  function place_neighbors(center,sides,width,recursive) {
+    const gap=88,margin=38;
+    const spans=sides.map(side=>side.reduce((w,p)=>Math.max(w,p.w+gap),0));
+    const minWidth=spans[0]+center.w+spans[1]+16;
+    const stacked=width<minWidth;
+    const widest=Math.max(center.w,...spans.map(span=>span-gap));
+    if (stacked) center.w=widest;
+    // Small screens stack cards. Reserve an extra row only for captions.
+    const spacing=peer=>stacked && peer.links.every(p=>p.kind==='call' && p.links.length===1)?12:30;
+    const heights=sides.map(side=>side.reduce((h,p)=>h+p.h+spacing(p),0));
+    if (stacked && recursive) heights[0]+=36;
+    const h=stacked?heights[0]+center.h+heights[1]:Math.max(center.h,heights[0]-30,heights[1]-30);
+    const w=stacked?widest:minWidth-16;
+    center.x=margin+(stacked?0:spans[0]);
+    center.y=margin+(stacked?heights[0]:(h-center.h)/2);
+    sides.forEach((side,i)=>{
+      let y=stacked?(i?center.y+center.h:margin):margin+(h-heights[i]+30)/2;
+      for (const peer of side) {
+        if (stacked && i) y+=spacing(peer);
+        if (stacked) peer.w=widest;
+        peer.x=stacked?margin:i?center.x+center.w+gap:center.x-gap-peer.w;
+        peer.y=y;y+=peer.h;
+        if (!stacked || !i) y+=spacing(peer);
+      }
+    });
+    return {w:w+2*margin,h:h+2*margin,area:{w:stacked?w+48:w,h},stacked,minWidth};
+  }
+
+  function neighbor_wire(center,peer,outgoing,offset,{stacked,w:width}) {
+    if (center===peer) {
+      const {x,y,w}=center,mid=x+w/2,top=y-24;
+      return {d:'M '+(mid-18)+' '+y+' V '+top+' H '+(mid+18)+' V '+y,
+        box:{x,y:top-10,w,h:36},captionPoint:{x:mid,y:top}};
+    }
+    const side=peer.incoming?-1:1;
+    const port=box=>({x:box.x+(side>0?box.w:0),y:box.y+box.h/2+offset});
+    const hub=port(center),end=port(peer);
+    if (!stacked) end.x-=side*peer.w;
+    const a=outgoing?hub:end,b=outgoing?end:hub;
+    const bend=stacked?(side<0?14:width-14):(a.x+b.x)/2;
+    const path=stacked?' H '+bend+' V '+b.y+' H '+b.x:' C '+bend+' '+a.y+' '+bend+' '+b.y+' '+b.x+' '+b.y;
+    const d='M '+a.x+' '+a.y+path;
+    const x=Math.min(a.x,b.x,bend)-6,y=Math.min(a.y,b.y)-8;
+    const captionPoint=stacked?{x:peer.x+peer.w/2,y:peer.incoming?peer.y+peer.h+24:peer.y-4}:
+      {x:end.x-side*38,y:end.y};
+    return {d,captionPoint,box:{x,y,w:Math.max(a.x,b.x,bend)-x+6,h:Math.max(a.y,b.y)-y+8}};
+  }
+
   // Entry, final and choice pseudo-states share the UML activity glyphs. Named states
   // let arbitrary CFG edges (including goto) be emitted even for disconnected regions.
   function activity_text(model,aliases) {
@@ -149,7 +234,7 @@ globalThis.ZephyrSourceUml=(()=>{
     return ['@startuml','title '+literal(model.title),...body,'@enduml',''].join('\n');
   }
 
-  return {activity,communication,plantuml,outline,location};
+  return {activity,communication,plantuml,outline,neighborhood,location};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=globalThis.ZephyrSourceUml;
 
