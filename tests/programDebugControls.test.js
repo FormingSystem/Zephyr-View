@@ -975,8 +975,15 @@ test('paired pins match exact stops across loop iterations, late pins and gaps w
           strip[2].getAttribute('aria-pressed')==='true','count only peers recorded at both ends in token order');
         expect(strip[1].classList.contains('studio-anchor-change') && !strip[0].classList.contains('studio-anchor-change'),
           'distinguish a change to the selected watch from changes to other pins');
+        expect(history.nextChange.disabled && history.previousChange.title.includes('count * 2 · −2 L20 → −1 L20'),
+          'target the selected watch by stop, even when other watches changed on the same line');
+        history.previousChange.focus();history.previousChange.click();
+        expect(document.activeElement===strip[1] && history.previousChange.disabled && history.nextChange.disabled &&
+          readings()['count * 2']==='4→8',
+          'one confirmed change remains reachable despite an unrelated missing peer');
         strip[0].focus();strip[0].click();
         expect(readings().moving==='20→21' && history.older.disabled,'jump straight to the earliest pair');
+        expect(!history.nextChange.disabled && history.previousChange.disabled,'advance to the first change');
         key('ArrowRight');
         expect(document.activeElement===strip[1] && readings().moving==='21→22','follow the active transition');
         key('Home');
@@ -1043,7 +1050,8 @@ test('paired pins match exact stops across loop iterations, late pins and gaps w
         expect(!history.review && readings().moving==='Not recorded→Not recorded','a failed peer cannot leave stale details');
         row('stable').click();
         bar.update(interrupted);stale.click();
-        expect(!jumps().length && !history.aligned,'release the comparison index');
+        history.previousChange.click();history.nextChange.click();
+        expect(!jumps().length && !history.aligned && !history.changedPairs.length,'release the comparison index');
         expect(history.root.hidden && !history.review && !group().length && !sites().length && actions.length===5,'clear on resume');
       }});
   });
@@ -1070,13 +1078,38 @@ test('pinned watch overview retains complete-value changes within the stop limit
         history.together.click();
         if (history.track.offsetWidth) throw Error('one pair needs no navigation strip');
         for (const step of steps.slice(1)) bar.update(step);
-        const jumps=[...history.jumps.children],counts=jumps.map(jump=>jump.textContent).join();
+        let jumps=[...history.jumps.children];
+        const counts=jumps.map(jump=>jump.textContent).join();
         if (counts!=='1,0,0,0,1,0,0,0,1,0,0') throw Error('retained transitions '+counts);
+        if (history.previousChange.offsetWidth || history.nextChange.offsetWidth)
+          throw Error('a stable watch has no change shortcuts even when a peer changes');
         jumps[0].click();
         if (!history.list.innerText.includes('change in omitted text') || actions.length!==1)
           throw Error('use host changes for clipped text');
+        history.back.click();
+        panel.querySelector('.studio-history-button').click();
+        history.together.click();
+        jumps=[...history.jumps.children];
+        const selected=()=>jumps.findIndex(node=>node.getAttribute('aria-pressed')==='true');
+        if (selected()!==10 || !history.nextChange.disabled || !history.previousChange.offsetWidth)
+          throw Error('start on the latest pair even after a plateau');
+        history.previousChange.click();history.previousChange.click();
+        if (selected()!==4 || !history.list.innerText.includes('change in omitted text'))
+          throw Error('skip unchanged pairs in reverse order');
+        const skip=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
+          {key,shiftKey:true,bubbles:true,cancelable:true}));
+        jumps[4].focus();skip('ArrowLeft');skip('ArrowLeft');
+        if (document.activeElement!==jumps[0] || !history.previousChange.disabled)
+          throw Error('stop at the oldest retained pair and preserve marker focus');
+        skip('ArrowRight');history.nextChange.click();
+        if (selected()!==8 || !history.nextChange.disabled || actions.length!==1)
+          throw Error('forward skips stay local and never wrap around');
         if (panel.scrollWidth>panel.clientWidth || jumps.some(jump=>jump.offsetWidth<14))
           throw Error('fit all retained steps at 300px without horizontal overflow');
+        history.stops.lastElementChild.click();
+        if (actions.length!==2 || actions[1].op!=='watchSource' || actions[1].id.stop!==steps[11].token ||
+            actions[1].token!==steps[13].token)
+          throw Error('only an explicit source request may reveal the chosen change, without moving execution');
       }});
   });
 

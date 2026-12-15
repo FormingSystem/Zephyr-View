@@ -222,7 +222,12 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.jumps=el('div','studio-pair-jumps');
       this.jumps.setAttribute('role','group');
       this.jumps.setAttribute('aria-label',t('各步的变化项数，从早到晚','Changed watches per step, oldest to newest'));
-      this.track=el('div','studio-pair-track',el('small','',t('变化项','Changes')),this.jumps);
+      this.previousChange=button('«',()=>this.jumpToChange(this.previousTarget),'studio-pair-change');
+      this.nextChange=button('»',()=>this.jumpToChange(this.nextTarget),'studio-pair-change');
+      this.previousChange.setAttribute('aria-keyshortcuts','Shift+ArrowLeft');
+      this.nextChange.setAttribute('aria-keyshortcuts','Shift+ArrowRight');
+      this.track=el('div','studio-pair-track',el('small','',t('变化项','Changes')),
+        this.previousChange,this.jumps,this.nextChange);
       this.track.title=t('从早到晚。下划线表示当前监视有变化，虚线框表示记录不完整。',
         'Oldest to newest. Underlined counts include this watch. Dashed borders indicate incomplete records.');
       this.stops=el('div','studio-pair-stops');
@@ -233,7 +238,13 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.list.addEventListener('keydown',event=>this.navigate(event));
       this.root.hidden=true;
       this.root.addEventListener('keydown',event=>{
-        if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+        if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+        if (event.shiftKey) {
+          if (this.timeline.hidden || this.track.hidden || !['ArrowLeft','ArrowRight'].includes(event.key)) return;
+          event.stopPropagation();event.preventDefault();
+          (event.key==='ArrowLeft'?this.previousChange:this.nextChange).click();
+          return;
+        }
         if (this.jumps.contains(event.target) && ['Home','End'].includes(event.key)) {
           event.stopPropagation();event.preventDefault();
           this.movePair((event.key==='Home'?this.pin.samples.length-2:0)-this.pair);
@@ -402,6 +413,12 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     clearPairs() {
       this.aligned=undefined;
+      this.changedPairs=[];
+      this.previousTarget=this.nextTarget=undefined;
+      for (const control of [this.previousChange,this.nextChange]) {
+        control.title='';
+        control.removeAttribute('aria-label');
+      }
       this.jumps.replaceChildren();
       this.stops.replaceChildren();
     }
@@ -434,16 +451,37 @@ globalThis.ZephyrStudioToolbar = (() => {
         const jump=button(!changed && missing?'–':String(changed),()=>{
           if (jump.isConnected && i!==this.pair) this.movePair(i-this.pair);
         });
-        jump.title=stop(i+1)+' → '+stop(i)+' · '+t('变化项 ','Changed ')+changed+'/'+recorded+
+        const range=stop(i+1)+' → '+stop(i);
+        jump.title=range+' · '+t('变化项 ','Changed ')+changed+'/'+recorded+
           (missing?' · '+t('未记录 ','Not recorded ')+missing:'')+
           (changed?'\n'+preview.join('\n')+(changed>preview.length?'\n…':''):'');
         jump.setAttribute('aria-label',jump.title);
         if (changed) jump.classList.add('studio-has-changes');
-        if (samples[i].changed) jump.classList.add('studio-anchor-change');
+        if (samples[i].changed) {
+          jump.classList.add('studio-anchor-change');
+          this.changedPairs.push({index:i,range});
+        }
         if (missing) jump.classList.add('studio-incomplete');
         this.jumps.append(jump);
       }
       this.movePair(0);
+    }
+    jumpToChange(target) {
+      if (target) this.movePair(target.index-this.pair);
+    }
+    updateChangeButtons(index) {
+      const {t}=this.inspector;
+      // Markers run left to right in time, but the newest sample has index 0.
+      this.previousTarget=this.changedPairs.findLast(pair=>pair.index>index);
+      this.nextTarget=this.changedPairs.find(pair=>pair.index<index);
+      const update=(control,target,label)=>{
+        control.hidden=!this.changedPairs.length;
+        control.disabled=!target;
+        control.title=label+' · '+this.pin.expression+(target?' · '+target.range:'');
+        control.setAttribute('aria-label',control.title);
+      };
+      update(this.previousChange,this.previousTarget,t('上一次变化','Previous change')+' · Shift+←');
+      update(this.nextChange,this.nextTarget,t('下一次变化','Next change')+' · Shift+→');
     }
     movePair(offset) {
       if (!this.pin || !this.aligned || this.root.hidden || this.timeline.hidden) return;
@@ -460,7 +498,10 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (this.jumps.contains(focused)) active.focus({preventScroll:true});
       this.older.disabled=index+2===samples.length;
       this.newer.disabled=!index;
-      if (this.stops.contains(focused) || (this.timeline.contains(focused) && focused.disabled))
+      this.updateChangeButtons(index);
+      if ((focused===this.previousChange || focused===this.nextChange) && focused.disabled)
+        active.focus({preventScroll:true});
+      else if (this.stops.contains(focused) || (this.timeline.contains(focused) && focused.disabled))
         this.together.focus({preventScroll:true});
       this.stops.replaceChildren(this.site(index+1,false,true),'→',this.site(index,false,true));
       const changed=[],rest=[];

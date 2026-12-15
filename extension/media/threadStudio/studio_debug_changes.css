@@ -81,11 +81,15 @@
 #commands .studio-pair-nav button:enabled {color:var(--vscode-textLink-foreground,LinkText);}
 #commands .studio-pair-nav button[aria-current] {outline:1px solid var(--vscode-focusBorder,Highlight);outline-offset:-2px;}
 .studio-pair-track {
-  display:flex;align-items:center;gap:.45em;padding-inline:.35em;min-width:0;grid-column:1/-1;
+  display:flex;align-items:center;gap:.2em;padding-inline:.35em;min-width:0;grid-column:1/-1;
 }
-.studio-pair-jumps {display:flex;flex:1;min-width:0;gap:2px;font-variant-numeric:tabular-nums;}
+.studio-pair-track small {margin-inline-end:.25em;}
+#commands .studio-pair-track .studio-pair-change {
+  flex:0 0 1.55em;align-items:center;min-height:1.55em;padding:0;font-size:1.15em;font-weight:600;
+}
+.studio-pair-jumps {display:flex;min-width:0;gap:2px;font-variant-numeric:tabular-nums;}
 #commands .studio-pair-jumps button:enabled {
-  flex:1 1 2.3em;min-width:0;max-width:2.5em;min-height:1.7em;padding:0;align-items:center;
+  width:2.3em;min-width:0;min-height:1.7em;padding:0;align-items:center;
   color:var(--vscode-descriptionForeground,inherit);background:var(--vscode-toolbar-hoverBackground,#78888822);
   border:1px solid var(--vscode-panel-border,#64767955);
 }
@@ -104,7 +108,7 @@
   border-radius:0;border-block-end-color:var(--vscode-panel-border,#64767955);
 }
 .studio-pair-watch:enabled > code {color:var(--vscode-textLink-foreground,LinkText);}
-.studio-pair-watch:enabled > code::after {content:' ›';font-weight:bold;}
+.studio-pair-watch:enabled > code::after {content:'\00a0›';font-weight:bold;}
 #commands .studio-stop-list .studio-pair-stop {
   box-shadow:inset 3px 0 var(--vscode-focusBorder,Highlight);
   background:color-mix(in srgb,var(--vscode-focusBorder,#3794ff) 16%,transparent);
@@ -117,11 +121,14 @@
 .studio-pair-watch > code {padding-inline:.5em;}
 .studio-pair-watch:not(.studio-value-change) .studio-pair-values {color:var(--vscode-descriptionForeground);}
 .studio-stop-list .studio-pair-watch.studio-value-change code:first-child {font-weight:normal;}
-@container (width > 33rem) {
+@container (width > 38rem) {
   .studio-pair-nav {grid-template-columns:36% 2em minmax(0,1fr) 2em;}
   .studio-pair-nav > button:first-of-type {grid-column:2;}
-  .studio-pair-track:not(:has(button:nth-child(6))) {grid-column:1;}
   .studio-pair-watch {grid-template-columns:36% minmax(0,1fr);}
+  .studio-pair-track:not(:has(.studio-pair-jumps > :nth-child(5))) {grid-column:1;}
+}
+@container (width < 24rem) {
+  .studio-pair-track:has(.studio-pair-jumps > :nth-child(8)) > small {display:none;}
 }
 @container (width > 58rem) {
   .studio-pair-track {grid-column:1;}
