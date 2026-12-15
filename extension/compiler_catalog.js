@@ -6,7 +6,7 @@ const {hostBinDirectories} = require('./hostExecutables');
 const {readBoards} = require('./boardCatalog');
 const {platformTarget, readPlatformArchitectures} = require('./platformArchitecture');
 const {hasCurrentBuild} = require('./target');
-const {compilerDirectories,compilerImages,toolchainDeclarations,buildArchitectures,sdkTargetRules,toolchainFamilies,probeCompilerPath} = require('./toolchainDiscoveryCache');
+const {compilerDirectories,compilerImages,toolchainDeclarations,buildArchitectures,sdkConstraints,sdkTargetRules,toolchainFamilies,probeCompilerPath} = require('./toolchainDiscoveryCache');
 
 const unavailable = error=>['ENOENT','ENOTDIR','EACCES','EPERM','EISDIR'].includes(error.code);
 
@@ -301,16 +301,48 @@ function compare_versions(left,right) {
   return 0;
 }
 
-/** Honor the checkout's literal find_package constraint and the SDK's backward-compatibility floor. */
+// Read only literal command arguments. Text printed by a vendor installer
+// can contain example find_package() calls for unrelated SDK versions.
+function literal(arg) {
+  if (typeof arg!=='string') return '';
+  return arg.startsWith('"') ? arg.slice(1,-1) : arg;
+}
+
+function sdkRequirements(script) {
+  const rules={};
+  for (const {command,args} of cmakeCommands(script)) {
+    if (command==='find_package' && literal(args[0])==='Zephyr-sdk' && !rules.minimum) {
+      const range=/^(\d+(?:\.\d+)*)(?:\.\.\.(<?)(\d+(?:\.\d+)*))?$/.exec(literal(args[1]));
+      if (!range) continue;
+      rules.minimum=range[1];
+      rules.exclusive=range[2]==='<';
+      rules.maximum=range[3];
+      rules.exact=!rules.maximum && args.slice(2).some(arg=>literal(arg)==='EXACT');
+    } else if (command==='set') {
+      const name=literal(args[0]);
+      if (name==='TOOLCHAIN_VARIANT_COMPILER' && args.length>1) rules.families=true;
+      if (name==='ZEPHYR_SDK_MINIMUM_COMPATIBLE_VERSION' && args.length===2 &&
+          /^\d+(?:\.\d+)*$/.test(literal(args[1]))) rules.floor=literal(args[1]);
+    }
+  }
+  return rules;
+}
+
+function readRequirements(script) {
+  return parsedScript(sdkConstraints,script,sdkRequirements);
+}
+
+function versionMismatch({minimum,maximum,exclusive,exact},{floor},installed) {
+  if (!minimum || !/^\d+(?:\.\d+)*$/.test(installed)) return false;
+  const lower=compare_versions(installed,minimum);
+  if (lower<0 || (exact && lower!==0) || (floor && compare_versions(minimum,floor)<0)) return true;
+  if (!maximum) return false;
+  const upper=compare_versions(installed,maximum);
+  return exclusive ? upper>=0 : upper>0;
+}
+
 function incompatible_sdk(host_tools,version_script,installed) {
-  const request=/\bfind_package\s*\(\s*Zephyr-sdk\s+(\d+(?:\.\d+)*)(?:\.\.\.(<?)(\d+(?:\.\d+)*))?\s*[)\s]/i
-    .exec(cmakeCode(host_tools));
-  if(!request || !/^\d+(?:\.\d+)*$/.test(installed))return false;
-  const [,minimum,exclusive,maximum]=request;
-  const floor=/\bset\s*\(\s*ZEPHYR_SDK_MINIMUM_COMPATIBLE_VERSION\s+(\d+(?:\.\d+)*)\s*\)/i.exec(cmakeCode(version_script))?.[1];
-  const upper=maximum && compare_versions(installed,maximum);
-  return compare_versions(installed,minimum)<0 || Boolean(floor && compare_versions(minimum,floor)<0) ||
-    (maximum!==undefined && (exclusive==='<'?upper>=0:upper>0));
+  return versionMismatch(sdkRequirements(host_tools),sdkRequirements(version_script),installed);
 }
 
 // A negated group is not a positive declaration of a compiler family.
@@ -323,17 +355,29 @@ function* compilerTests(args) {
 
 // The selector can be on either side of STREQUAL. Only positive
 // comparisons with an explicit family name are picker candidates.
-function* compilerFamilies(script) {
+function integrationRules(script) {
+  const families=new Set();
+  let llvm=false,byFamily=false;
   const selector=/^(?:TOOLCHAIN_VARIANT_COMPILER|\$\{TOOLCHAIN_VARIANT_COMPILER\}|"\$\{TOOLCHAIN_VARIANT_COMPILER\}")$/;
   for (const {command,args} of cmakeCommands(script)) {
+    if (command==='include') {
+      const file=literal(args[0]);
+      if (file.endsWith('/llvm/generic.cmake')) llvm=true;
+      if (file.endsWith('/${TOOLCHAIN_VARIANT_COMPILER}/generic.cmake')) byFamily=true;
+    }
     if (command!=='if' && command!=='elseif') continue;
     for (const [left,,right] of compilerTests(args)) {
       if (selector.test(left)===selector.test(right)) continue;
       const family=selector.test(left) ? right : left;
       const literal=/^(?:"([\w.+-]+)"|([\w.+-]+))$/.exec(family);
-      if (literal) yield literal[1] || literal[2];
+      if (literal) families.add(literal[1] || literal[2]);
     }
   }
+  return {families,llvm:families.has('llvm') && (llvm || byFamily)};
+}
+
+function readIntegration(script) {
+  return parsedScript(toolchainFamilies,script,integrationRules);
 }
 
 // Workspace variants describe checkout capabilities. Only the board-specific
@@ -346,7 +390,7 @@ async function toolchain_variants(base,root=base) {
       candidateNames(location,'variants'),base ? declaration(path.join(base,'cmake','modules','FindHostTools.cmake')) : ''
     ]);
     const choices=new Set(root===base?['cross-compile','zephyr']:[]);
-    const families=cmakeCode(host).includes('TOOLCHAIN_VARIANT_COMPILER');
+    const {families}=await readRequirements(host);
     const pending=dirs.values();
     async function worker() {
       for(const name of pending) {
@@ -356,7 +400,7 @@ async function toolchain_variants(base,root=base) {
         if (!families || !integration.includes('TOOLCHAIN_VARIANT_COMPILER')) continue;
         // Only the literal family names are shared. The root, variant name
         // and support in this checkout still come from the current refresh.
-        const names=await parsedScript(toolchainFamilies,integration,script=>[...new Set(compilerFamilies(script))]);
+        const {families:names}=await readIntegration(integration);
         for (const family of names) choices.add(name+'/'+family);
       }
     }
@@ -375,14 +419,15 @@ async function sdk_metadata(sdk, base) {
     declaration(path.join(sdk,'sdk_version')),
     declaration(path.join(sdk,'cmake','Zephyr-sdkConfigVersion.cmake'))
   ]);
-  if (incompatible_sdk(host_tools,version_script,version.trim())) return {reason:'unsupported'};
-  const rules = cmakeCode(integration);
-  const families = cmakeCode(host_tools).includes('TOOLCHAIN_VARIANT_COMPILER') &&
-    rules.includes('TOOLCHAIN_VARIANT_COMPILER');
+  const [host,compatibility,rules]=await Promise.all([
+    readRequirements(host_tools),readRequirements(version_script),readIntegration(integration)
+  ]);
+  if (versionMismatch(host,compatibility,version.trim())) return {reason:'unsupported'};
+  const families=Boolean(host.families && rules.families.size);
   const sdk_cmake = path.join(sdk,'cmake','zephyr');
   const [modern,llvm,arm64] = await Promise.all([
     declaration(path.join(sdk_cmake,'gnu','target.cmake')),
-    families && rules.includes('/llvm/generic.cmake') ? declaration(path.join(sdk_cmake,'llvm','target.cmake')) : '',
+    families && rules.llvm ? declaration(path.join(sdk_cmake,'llvm','target.cmake')) : '',
     declaration(path.join(base,'arch','arm64','Kconfig'))
   ]);
   const script = modern || await declaration(path.join(sdk_cmake,'target.cmake'));

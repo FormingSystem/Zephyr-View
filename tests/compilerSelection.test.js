@@ -909,6 +909,65 @@ test('an LLVM-only SDK can be applied explicitly, with no GNU or architecture su
   assert.equal(plan().conflict,false);
 });
 
+test('SDK compatibility reads literal CMake commands, quoted ranges and exact version requests',()=>{
+  const host=[
+    'message(STATUS "example: find_package(Zephyr-sdk 9.1)")',
+    'message(find_package(Zephyr-sdk 8.0))',
+    'FIND_PACKAGE("Zephyr-sdk" # vendor SDK',
+    '  "1.2...<2.0" REQUIRED)'
+  ].join('\n');
+  const floor='message("set(ZEPHYR_SDK_MINIMUM_COMPATIBLE_VERSION 9.9)")';
+  const mismatch=catalog.incompatible_sdk;
+  assert.equal(mismatch(host,floor,'1.2.0'),false);
+  assert.equal(mismatch(host,floor,'1.1.9'),true);
+  assert.equal(mismatch(host,floor,'2.0.0'),true);
+  assert.equal(mismatch(host.replace('<2.0','2.0'),floor,'2.0.0'),false);
+  assert.equal(mismatch(host,'SET(ZEPHYR_SDK_MINIMUM_COMPATIBLE_VERSION "1.3")','1.4'),true);
+  assert.equal(mismatch('find_package(Zephyr-sdk "1.2" EXACT REQUIRED)','','1.2.0'),false);
+  assert.equal(mismatch('find_package(Zephyr-sdk 1.2 EXACT)','','1.2.1'),true);
+  assert.equal(mismatch('find_package(Zephyr-sdk ${VERSION})','','1.2'),false);
+  assert.equal(mismatch('find_package(Zephyr-sdk "2.0"','','1.2'),false);
+});
+
+test('SDK choices reuse parsed checkout requirements and notice version and family edits',async t=>{
+  const {base,sdk}=await fixture(t);
+  const {sdkConstraints}=require('../extension/toolchainDiscoveryCache');
+  clearToolchainDiscovery();
+  t.after(clearToolchainDiscovery);
+  let parses=0;
+  const read=sdkConstraints.read.bind(sdkConstraints);
+  t.mock.method(sdkConstraints,'read',(key,load)=>read(key,()=>{parses++;return load();}));
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const config=await put(sdk,'cmake/Zephyr-sdkConfigVersion.cmake',
+    'set(ZEPHYR_SDK_MINIMUM_COMPATIBLE_VERSION "1.0")');
+  const host=await put(base,'cmake/modules/FindHostTools.cmake',
+    'find_package(Zephyr-sdk "1.0...<2.0")\nmessage("set(TOOLCHAIN_VARIANT_COMPILER llvm)")');
+  const choose=()=>catalog.sdk_catalog(sdk,base,{arch:'arm',config:new Map()});
+  const variants=async()=> (await choose()).options.map(row=>row.variant);
+  assert.deepEqual(await variants(),['zephyr']);
+  assert.deepEqual(await variants(),['zephyr']);
+  assert.ok(!(await catalog.toolchain_variants(base)).includes('zephyr/llvm'));
+  assert.equal(parses,2);
+  await fs.appendFile(host,'\nset(TOOLCHAIN_VARIANT_COMPILER ${_compiler})');
+  assert.ok((await catalog.toolchain_variants(base)).includes('zephyr/llvm'));
+  assert.deepEqual(await variants(),['zephyr/gnu','zephyr/llvm']);
+  assert.equal(parses,3);
+  const rule='if(TOOLCHAIN_VARIANT_COMPILER STREQUAL llvm)\n';
+  const integration=await put(base,'cmake/toolchain/zephyr/generic.cmake',
+    rule+'message("include(${root}/llvm/generic.cmake)")\nendif()');
+  assert.deepEqual(await variants(),['zephyr/gnu']);
+  await fs.writeFile(integration,rule+'include("${root}/${TOOLCHAIN_VARIANT_COMPILER}/generic.cmake")\nendif()');
+  assert.deepEqual(await variants(),['zephyr/gnu','zephyr/llvm']);
+  await fs.writeFile(config,'set(ZEPHYR_SDK_MINIMUM_COMPATIBLE_VERSION "1.1.0")');
+  assert.equal((await choose()).reason,'unsupported');
+  assert.equal(parses,4);
+  await fs.unlink(config);
+  assert.deepEqual(await variants(),['zephyr/gnu','zephyr/llvm']);
+  clearToolchainDiscovery();
+  await choose();
+  assert.equal(parses,5);
+});
+
 test('variant pickers share parsed families by content but recheck each integration and checkout',async t=>{
   const {base,root}=await fixture(t);
   const {toolchainFamilies}=require('../extension/toolchainDiscoveryCache');
