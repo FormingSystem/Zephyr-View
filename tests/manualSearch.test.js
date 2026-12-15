@@ -391,6 +391,31 @@ test('example picker counts distinct co-occurring blocks, reuses their ranks and
   assert.equal(index.search(filtered).counts.example,0);
 });
 
+test('edit applied filters using original ranks and reuse the posting lists even across pages',()=>{
+  const index=new ManualIndex();
+  index.add('doc','gpio.md','# Calls\n'+Array.from({length:120},(_,i)=>
+    '~~~c\ninit(); '+(i%2 ? ' CONFIG_LOG' : '')+(i%3 ? '' : ' CONFIG_DMA')+'\n~~~\n').join(''));
+  const base={kind:'example',query:'init'};
+  const req={...base,subset:'@CONFIG_LOG',page:2};
+  const before=index.search(req);
+  const original=before.originalRanks[13];
+  assert.equal(original,107);
+  const mapping=index.exampleFilter;
+  const narrow=index.resultPage(req,0,'@CONFIG_LOG @CONFIG_DMA',105,true);
+  assert.equal(narrow.total,20);
+  assert.equal(narrow.retained,17);
+  assert.equal(narrow.edit,true);
+  assert.equal(index.resultPage(req,0,'@CONFIG_DMA',original,true).retained,undefined);
+  const restore=index.resultPage(req,original,'',original,true);
+  assert.equal(restore.rows.at(-1).at,107);
+  assert.equal(restore.retained,original);
+  assert.equal(restore.total,120);
+  assert.equal(index.exampleFilter,mapping);
+  assert.equal(index.search(req),before);
+  assert.equal(index.resultPage(req,0,'',0).total,60);
+  assert.equal(index.resultPage(base,0,'',0,true),undefined);
+});
+
 test('combine exact API names with file and title, keeping block ranks without rescanning example text',()=>{
   const index=new ManualIndex();
   index.add('api','bus.h','/** Lock */ void take_bus(void);\n/** Unlock */ void release_bus(void);');
@@ -1453,6 +1478,14 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   const none=await results();
   assert.equal(none.subset,'nonexistentfile');
   assert.ok(none.originalCount>0 && none.counts.doc===0);
+  const edit={type:'resultPage',edit:true,session:none.session,sequence:none.sequence,at:0,filter:''};
+  await listeners.receive({...edit,sequence:edit.sequence-1});
+  await listeners.receive(edit);
+  for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  const restored=queue.shift();
+  assert.equal(restored.edit,true);
+  assert.equal(restored.sequence,edit.sequence);
+  assert.equal(restored.total,none.originalCount,'edit a filter even after a save removed all its hits');
   await listeners.receive({...linkSearch,subset:'x'.repeat(121)});
   const links=await results(), entry=links.items[0];
   const resourceLink={type:'manualLink',session:links.session,sequence:links.sequence,id:entry.id,index:0,at:0,
@@ -2148,6 +2181,38 @@ function exercise(markdown) {
       originalRanks:[0,1],sequence:36});
     check(locateItem.textContent==='示例 2 / 2','keep the example after narrowing');
     check(document.querySelector('.clear-subset').textContent.includes('@mutex_init'),'show selected name');
+    const editFilter=document.querySelector('.edit-subset');
+    editFilter.click();
+    const editRequest=messages.at(-1);
+    check(editRequest.edit && editRequest.anchor===1 && editRequest.at===1 && lineSearch.value==='@mutex_init',
+      'edit starts at original rank with current terms');
+    const editResults={...editRequest,start:0,total:2,rows:[{...shownExample,at:0},{...another,at:1}],
+      retained:1,companions:[{name:'CONFIG_TEST',count:1,filter:combined,retained:0}]};
+    send({...editResults,edit:undefined});
+    check(!companions.childElementCount,'a regular filtered page is not an edit preview');
+    send(editResults);
+    check(picker.querySelector('.apply-subset').hidden,'unchanged edits should not create new history');
+    companions.querySelector('.companion-choice button:last-child').click();
+    send({...messages.at(-1),start:0,total:1,rows:[{...another,at:1}],retained:0});
+    picker.querySelector('.filter-terms button').click();
+    check(messages.at(-1).filter==='@CONFIG_TEST' && messages.at(-1).edit,'remove only the first term');
+    key(lineSearch,'Escape');
+    send({...messages.at(-1),start:0,total:1,rows:[{...another,at:1}],retained:0});
+    check(!picker.open && locateItem.textContent==='示例 2 / 2','cancel keeps position even after late preview');
+    editFilter.click();
+    send(editResults);
+    companions.querySelector('.companion-choice button:last-child').click();
+    send({...messages.at(-1),start:0,total:1,rows:[{...another,at:1}],retained:0});
+    picker.querySelector('.apply-subset').click();
+    check(messages.at(-1).subset===combined && !picker.open,'apply the edited intersection');
+    send({...examplePage,subset:combined,items:[another],counts:{example:1},originalCount:3,originalRanks:[1],sequence:37});
+    editFilter.click();
+    check(messages.at(-1).at===0 && messages.at(-1).anchor===1,'one result keeps the unfiltered anchor');
+    key(lineSearch,'Escape');
+    back.click();
+    send({...examplePage,subset:'@mutex_init',items:[shownExample,another],counts:{example:2},originalCount:3,
+      originalRanks:[0,1],sequence:38});
+    check(locateItem.textContent==='示例 2 / 2','back restores earlier filter and the exact selected row');
     back.click();
     send({...examplePage,items:[shownExample,another],counts:{...examplePage.counts,example:2}});
     check(!walk.hidden && document.querySelector('.clear-subset').hidden,'restore unfiltered examples');

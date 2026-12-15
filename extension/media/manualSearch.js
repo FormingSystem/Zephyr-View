@@ -130,7 +130,13 @@
   });
   clearSubset.className='clear-subset';
   clearSubset.hidden=true;
-  statusLine.append(status,outline,clearSubset,walk);
+  const editLabel=t('修改筛选','Edit filter');
+  const editSubset=button(editLabel,()=>openList(undefined,true));
+  editSubset.className='edit-subset';
+  editSubset.setAttribute('aria-haspopup','dialog');
+  const subsetBar=el('div','subset-bar');
+  subsetBar.append(clearSubset,editSubset);
+  statusLine.append(status,outline,subsetBar,walk);
   header.append(barContainer,tabs,examples,statusLine,progress);
   selectTab();
   matches.append(results,pages);
@@ -768,6 +774,25 @@
   const matchHeader=el('div','match-header');
   const matchRows=el('div','match-rows');
   const companions=el('div','example-companions');
+  const terms=el('div','filter-terms');
+  function previewFilter(filter) {
+    matchFilter.value=filter;
+    matchFilter.focus({preventScroll:true});
+    requestMatches(0,true);
+  }
+  function showTerms(filter) {
+    terms.replaceChildren();
+    if (listScope.item) return;
+    const words=filter.split(/\s+/);
+    if (words.length<2) return;
+    for (const [index,word] of words.entries()) {
+      const remove=button('',()=>previewFilter(words.filter((_,i)=>i!==index).join(' ')));
+      remove.title=t('移除筛选条件','Remove filter term')+' · '+word;
+      remove.setAttribute('aria-label',remove.title);
+      remove.append(el('code','',word),el('span','','×'));
+      terms.append(remove);
+    }
+  }
   function changeSubset(filter,rank) {
     const previous=rank!==undefined && selectedItem() && bookmark();
     closeMatchList();
@@ -781,8 +806,8 @@
     }
   }
   const applySubset=button('',()=>{
-    if (!listScope || listScope.item || pendingList || !lastMatches?.filter) return;
-    changeSubset(lastMatches.filter,lastMatches.retained);
+    if (!listScope || listScope.item || pendingList || applySubset.hidden) return;
+    changeSubset(lastMatches.filter || undefined,lastMatches.retained);
   });
   applySubset.hidden=true;
   applySubset.className='apply-subset';
@@ -801,22 +826,29 @@
   matchHeading.id='match-heading';
   matchHeader.append(matchHeading,dismiss);
   matchDialog.setAttribute('aria-labelledby',matchHeading.id);
-  matchDialog.append(matchHeader,matchSearch,companions,matchRows,matchPages,applySubset);
+  matchDialog.append(matchHeader,matchSearch,terms,companions,matchRows,matchPages,applySubset);
   main.append(matchDialog);
   let listScope,pendingList,lastMatches,matchTimer;
-  function openList(item) {
-    if (!current || current.loading || pendingPoint) return;
+  function openList(item,edit=false) {
+    if (!current || current.loading || pendingPoint || (edit && (!subset || !current.originalCount))) return;
     const selected=selectedItem();
     const index=selected ? current.start+current.items.indexOf(selected) : undefined;
     listScope=item ? {type:'matchPage',item,total:item.point.total,index:item.point.at}
       : {type:'resultPage',total:current.counts[kind],index};
-    matchHeading.textContent=item?.title ?? (findResult+' · '+kinds[kind]);
+    if (edit) {
+      // The picker needs the rank before filtering, but starts on the
+      // selected page of the existing subset.
+      listScope={type:'resultPage',edit:true,total:current.originalCount,
+        index:selected ? current.originalRanks[current.items.indexOf(selected)] : undefined};
+      matchFilter.value=subset;
+    }
+    matchHeading.textContent=item?.title ?? ((edit ? editLabel : findResult)+' · '+kinds[kind]);
     matchHeading.title=item?.file ?? (group || within || input.value);
     matchFilter.placeholder=item ? t('筛选行内文字或位置，如 L98:41','Line text or location, e.g. L98:41')
       : kind==='example' ? t('标题、文件、#序号或 @接口名','Title, file, #number or @API')
       : t('标题、文件名或 #序号','Title, file or #number');
     matchFilter.setAttribute('aria-label',matchFilter.placeholder);
-    requestMatches(listScope.index ?? current.start,!item);
+    requestMatches((edit ? index : listScope.index) ?? current.start,!item);
     if (!item) matchFilter.focus();
   }
   function filterStart() {
@@ -827,6 +859,7 @@
     clearTimeout(matchTimer);
     matchTimer=undefined;
     pendingList=undefined;
+    terms.replaceChildren();
     companions.replaceChildren();
     matchRows.replaceChildren();
     applySubset.hidden=true;
@@ -877,6 +910,7 @@
     matchDialog.close();
     matchFilter.value='';
     matchCount.textContent='';
+    terms.replaceChildren();
     companions.replaceChildren();
     matchRows.replaceChildren();
     applySubset.hidden=true;
@@ -889,15 +923,24 @@
     const {item,type}=listScope;
     const filter=matchFilter.value.trim();
     pendingList={at,filter,typing,action};
+    showTerms(filter);
+    companions.replaceChildren();
     matchRows.replaceChildren(el('small','',t('正在读取匹配行…','Reading matches…')));
     applySubset.hidden=true;
     matchPages.replaceChildren();
     if (!matchDialog.open) matchDialog.showModal();
     if (lastMatches && displayMatches(lastMatches)) return;
-    host.postMessage({type,session,sequence:current.sequence,id:item?.id,at,filter,anchor:item ? undefined : listScope.index});
+    host.postMessage({type,session,sequence:current.sequence,id:item?.id,at,filter,edit:listScope.edit,anchor:item ? undefined : listScope.index});
   }
-  function resultChoice(row) {
+  function resultChoice(row,rank) {
     const choice=button('',()=>{
+      if (listScope.edit && !/(^|\s)#\d+(\s|$)/.test(lastMatches.filter)) {
+        const next=lastMatches.filter || undefined;
+        if (next!==subset) return changeSubset(next,rank);
+        closeMatchList();
+        return stepResult(0,rank);
+      }
+      if (listScope.edit) return changeSubset(undefined,row.at);
       closeMatchList();
       stepResult(0,row.at);
     });
@@ -909,19 +952,14 @@
   function showCompanions(suggestions) {
     companions.replaceChildren();
     companions.scrollTop=0;
-    if (!suggestions?.length || subset || listScope.item || kind!=='example') return;
+    if (!suggestions?.length || (subset && !listScope.edit) || listScope.item || kind!=='example') return;
     companions.append(el('small','',t('同一示例中还包含','Also in these examples')));
     for (const {name,count,retained,filter='@'+name} of suggestions) {
       const pair=el('div','companion-choice');
       const pick=button('',()=>changeSubset(filter,retained));
       pick.title=t('只看同时包含该名称的示例','Show only examples containing this name')+' · '+name;
       pick.append(el('code','',name),el('span','',String(count)));
-      const add=button('+',()=>{
-        matchFilter.value=filter;
-        matchFilter.focus({preventScroll:true});
-        companions.replaceChildren();
-        requestMatches(0,true);
-      });
+      const add=button('+',()=>previewFilter(filter));
       add.title=t('加入筛选，继续组合条件','Add to filter and keep refining')+' · '+name;
       add.setAttribute('aria-label',add.title);
       pair.append(pick,add);
@@ -944,7 +982,7 @@
     const {at,filter,typing,action}=pendingList;
     const {item,type,index}=listScope;
     if (type!==data.type || (item && (item!==selectedItem() || data.id!==item.id))) return;
-    if (!item && data.anchor!==index) return;
+    if (!item && (data.anchor!==index || Boolean(data.edit)!==Boolean(listScope.edit))) return;
     const {start,rows,total}=data,end=start+rows.length;
     if (filter!==data.filter || at<start || (total && at>=end)) return;
     lastMatches=data;
@@ -958,12 +996,14 @@
         ? t('请选择上方名称或输入完整名称。','Choose a name above or type its full spelling.') : empty));
       return true;
     }
-    if (!item && !subset && filter && total<listScope.total && !/(^|\s)#\d+(\s|$)/.test(filter)) {
-      applySubset.textContent=t('只看这 '+total+' 项','Show only '+total+(total===1?' result':' results'));
+    const changed=listScope.edit ? filter!==subset : !subset && filter && total<listScope.total;
+    if (!item && changed && !/(^|\s)#\d+(\s|$)/.test(filter)) {
+      applySubset.textContent=filter ? t('只看这 '+total+' 项','Show only '+total+(total===1?' result':' results'))
+        : t('清除结果筛选','Clear result filter');
       applySubset.hidden=false;
     }
-    rows.forEach(row=>{
-      const choice=item ? occurrenceChoice(item,row) : resultChoice(row);
+    rows.forEach((row,i)=>{
+      const choice=item ? occurrenceChoice(item,row) : resultChoice(row,start+i);
       if (row.at===index) choice.setAttribute('aria-current','true');
       matchRows.append(choice);
     });
@@ -977,7 +1017,7 @@
     if (action==='Enter') matchRows.firstElementChild.click();
     else if (action==='ArrowDown') matchRows.firstElementChild.focus();
     else if (!typing) matchRows.children[at-start].focus();
-    else if (!item && !filter && index!==undefined) matchRows.children[index-start]?.scrollIntoView({block:'nearest'});
+    else if (!item && index!==undefined) matchRows.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
     else matchRows.scrollTop=0;
     return true;
   }
@@ -1681,6 +1721,7 @@
     progress.hidden = !data.loading;
     const total = data.counts[kind];
     clearSubset.hidden=!subset || data.loading;
+    editSubset.hidden=!data.originalCount;
     if (subset && !data.loading) {
       const label=t('清除结果筛选','Clear result filter')+' · '+subset;
       clearSubset.title=label;

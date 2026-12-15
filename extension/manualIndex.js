@@ -867,16 +867,20 @@ class ManualIndex {
       result.originalRanks=Array.from(restricted.indices.subarray(start,start+items.length));
     }
     if (this.pages.size >= 24) this.pages.delete(this.pages.keys().next().value);
-    this.pageRankings.set(items,ids);
+    this.pageRankings.set(items,{ids,ranked});
     this.pages.set(key,result);
     return result;
   }
 
   // Page objects already own the lifetime of these rankings. Only materialize
   // titles for the visible picker rows; never render all intermediate pages.
-  resultPage(request,at,filter='',anchor) {
+  resultPage(request,at,filter='',anchor,edit=false) {
     if (!Number.isSafeInteger(at) || at<0 || typeof filter!=='string' || filter.length>120) return;
-    const ids=this.pageRankings.get(this.search(request).items);
+    // Editing a filter previews the original list. Keep its positions in
+    // the worker so a new condition can widen the set without a second search.
+    if (edit && !request.subset) return;
+    const ranking=this.pageRankings.get(this.search(request).items);
+    const ids=edit ? ranking.ranked : ranking.ids;
     if (!ids || at>=ids.length) return;
     if (anchor!==undefined && (!Number.isSafeInteger(anchor) || anchor<0 || anchor>=ids.length)) return;
     const indices=filter ? this.resultIndices(ids,filter).indices : undefined;
@@ -890,11 +894,12 @@ class ManualIndex {
       rows.push({at:index,title:title.slice(0,180),file,line,kind});
     }
     const result={start,rows,total,filter};
+    if (edit) result.edit=true;
     if (anchor!==undefined) {
       result.anchor=anchor;
-      result.retained=retainedRank(indices,anchor);
+      result.retained=indices ? retainedRank(indices,anchor) : anchor;
     }
-    if (request.kind==='example' && !request.subset && ids.length>1 &&
+    if (request.kind==='example' && (edit || !request.subset) && ids.length>1 &&
         typeof ids[0]==='string' && !/(^|\s)#\d+(\s|$)/.test(filter))
       result.companions=this.suggestExamples(ids,filter,indices,anchor);
     return result;
@@ -1237,7 +1242,7 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
     if (next.type==='occurrence' || next.type==='matchPage' || next.type==='resultPage') {
       if (scanning || updating || dirty.size || next.sequence!==request.sequence) return;
       if (next.type==='resultPage') {
-        const page=index.resultPage(request,next.at,next.filter,next.anchor);
+        const page=index.resultPage(request,next.at,next.filter,next.anchor,next.edit);
         if (page) parentPort.postMessage({type:'resultPage',sequence:request.sequence,...page});
         return;
       }
