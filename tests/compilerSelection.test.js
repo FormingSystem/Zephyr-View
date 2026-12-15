@@ -685,6 +685,30 @@ test('an LLVM-only SDK can be applied explicitly, with no GNU or architecture su
   assert.equal(plan().conflict,false);
 });
 
+test('vendor families accept reversed and compound checks without offering commented SDKs',async t=>{
+  const {base,root,sdk}=await fixture(t);
+  await put(root,'cmake/toolchain/vendor/generic.cmake',[
+    'if("llvm" STREQUAL "${TOOLCHAIN_VARIANT_COMPILER}" OR',
+    '   TOOLCHAIN_VARIANT_COMPILER STREQUAL "armclang")',
+    'elseif(DEFINED SDK AND dsp-v2 STREQUAL ${TOOLCHAIN_VARIANT_COMPILER})',
+    'elseif(NOT TOOLCHAIN_VARIANT_COMPILER STREQUAL unavailable)',
+    'elseif("${UNKNOWN}" STREQUAL TOOLCHAIN_VARIANT_COMPILER)',
+    'endif()',
+    '#[=[', 'if(TOOLCHAIN_VARIANT_COMPILER STREQUAL "unused")', ']=]',
+    'message([[\nif(TOOLCHAIN_VARIANT_COMPILER STREQUAL sample)\n]])'
+  ].join('\n'));
+  const variants=()=>catalog.toolchain_variants(base,root);
+  assert.deepEqual(await variants(),['vendor','vendor/armclang','vendor/dsp-v2','vendor/llvm']);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  await put(base,'cmake/modules/FindHostTools.cmake',
+    '#[[\nfind_package(Zephyr-sdk 9.0)\nset(TOOLCHAIN_VARIANT_COMPILER llvm)\n]]\nfind_package(Zephyr-sdk 1.0)');
+  assert.deepEqual(await variants(),['vendor']);
+  const choices=await catalog.sdk_catalog(sdk,base,{arch:'arm',config:new Map()});
+  assert.deepEqual(choices.options.map(option=>option.variant),['zephyr']);
+  assert.equal(catalog.incompatible_sdk('find_package(Zephyr-sdk 1.0)',
+    '# set(ZEPHYR_SDK_MINIMUM_COMPATIBLE_VERSION 2.0)','1.0'),false);
+});
+
 test('workspace variant discovery follows checkout rules and verified out-of-tree toolchain roots',async t=>{
   const {s,context,base,root}=await fixture(t);
   const variants=()=>environment.variants(s);

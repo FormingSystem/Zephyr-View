@@ -133,8 +133,15 @@ function nextBranch(taken, matches) {
   return {taken:matches===true ? true : undefined,active:matches===false ? false : undefined};
 }
 
+// Ignore both kinds of CMake comments without treating a quoted # as
+// the end of a command. Bracket arguments are opaque, not declarations.
+function cmakeCode(script='') {
+  return script.replace(/"(?:\\[\s\S]|[^"\\])*"|#?\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*/g,
+    part=>part.startsWith('"') ? part : ' ');
+}
+
 function targetRules(script) {
-  const uncommented=script.replace(/#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*/g,'');
+  const uncommented=cmakeCode(script);
   const statements=uncommented.matchAll(/\b(if|elseif|else|endif|set|unset)\s*\(\s*([^()]*)\)/gi);
   return Array.from(statements,([,keyword,raw])=>({command:keyword.toLowerCase(),value:raw.trim()}));
 }
@@ -191,13 +198,31 @@ function compare_versions(left,right) {
 /** Honor the checkout's literal find_package constraint and the SDK's backward-compatibility floor. */
 function incompatible_sdk(host_tools,version_script,installed) {
   const request=/\bfind_package\s*\(\s*Zephyr-sdk\s+(\d+(?:\.\d+)*)(?:\.\.\.(<?)(\d+(?:\.\d+)*))?\s*[)\s]/i
-    .exec(host_tools.replace(/#[^\n]*/g,''));
+    .exec(cmakeCode(host_tools));
   if(!request || !/^\d+(?:\.\d+)*$/.test(installed))return false;
   const [,minimum,exclusive,maximum]=request;
-  const floor=/\bset\s*\(\s*ZEPHYR_SDK_MINIMUM_COMPATIBLE_VERSION\s+(\d+(?:\.\d+)*)\s*\)/i.exec(version_script)?.[1];
+  const floor=/\bset\s*\(\s*ZEPHYR_SDK_MINIMUM_COMPATIBLE_VERSION\s+(\d+(?:\.\d+)*)\s*\)/i.exec(cmakeCode(version_script))?.[1];
   const upper=maximum && compare_versions(installed,maximum);
   return compare_versions(installed,minimum)<0 || Boolean(floor && compare_versions(minimum,floor)<0) ||
     (maximum!==undefined && (exclusive==='<'?upper>=0:upper>0));
+}
+
+// The selector can be on either side of STREQUAL. Only positive
+// comparisons with an explicit family name are picker candidates.
+function* compilerFamilies(script) {
+  const selector=/^(?:TOOLCHAIN_VARIANT_COMPILER|\$\{TOOLCHAIN_VARIANT_COMPILER\}|"\$\{TOOLCHAIN_VARIANT_COMPILER\}")$/;
+  const branches=cmakeCode(script).matchAll(/^[ \t]*(?:if|elseif)\s*\(\s*([^()]+)(?=[()])/gim);
+  for (const [,expression] of branches) {
+    const terms=expression.match(/"(?:\\.|[^"\\])*"|\S+/g) || [];
+    for (let i=0;i+2<terms.length;i++) {
+      if (i && !['OR','AND'].includes(terms[i-1])) continue;
+      const [left,op,right]=terms.slice(i,i+3);
+      if (op!=='STREQUAL' || selector.test(left)===selector.test(right)) continue;
+      const family=selector.test(left) ? right : left;
+      const literal=/^(?:"([\w.+-]+)"|([\w.+-]+))$/.exec(family);
+      if (literal) yield literal[1] || literal[2];
+    }
+  }
 }
 
 // Workspace variants describe checkout capabilities. Only the board-specific
@@ -210,7 +235,7 @@ async function toolchain_variants(base,root=base) {
       entries(location),base ? declaration(path.join(base,'cmake','modules','FindHostTools.cmake')) : ''
     ]);
     const choices=new Set(root===base?['cross-compile','zephyr']:[]);
-    const families=host.replace(/#[^\n]*/g,'').includes('TOOLCHAIN_VARIANT_COMPILER');
+    const families=cmakeCode(host).includes('TOOLCHAIN_VARIANT_COMPILER');
     const pending=dirs.filter(d=>d.isDirectory() && /^[\w][\w.+-]*$/.test(d.name)).values();
     async function worker() {
       for(const {name} of pending) {
@@ -218,9 +243,7 @@ async function toolchain_variants(base,root=base) {
         if(!integration)continue;
         choices.add(name);
         if(!families)continue;
-        const rules=integration.replace(/#[^\n]*/g,'');
-        const comparisons=/\b(?:if|elseif)\s*\(\s*(?:TOOLCHAIN_VARIANT_COMPILER|"?\$\{TOOLCHAIN_VARIANT_COMPILER\}"?)\s+STREQUAL\s+(?:"([\w.+-]+)"|([\w.+-]+))(?=[\s)])/gi;
-        for(const [,quoted,bare] of rules.matchAll(comparisons))choices.add(name+'/'+(quoted || bare));
+        for (const family of compilerFamilies(integration)) choices.add(name+'/'+family);
       }
     }
     await Promise.all(Array.from({length:Math.min(dirs.length,4)},worker));
@@ -239,8 +262,8 @@ async function sdk_metadata(sdk, base) {
     declaration(path.join(sdk,'cmake','Zephyr-sdkConfigVersion.cmake'))
   ]);
   if (incompatible_sdk(host_tools,version_script,version.trim())) return {reason:'unsupported'};
-  const rules = integration.replace(/#[^\n]*/g,'');
-  const families = host_tools.replace(/#[^\n]*/g,'').includes('TOOLCHAIN_VARIANT_COMPILER') &&
+  const rules = cmakeCode(integration);
+  const families = cmakeCode(host_tools).includes('TOOLCHAIN_VARIANT_COMPILER') &&
     rules.includes('TOOLCHAIN_VARIANT_COMPILER');
   const sdk_cmake = path.join(sdk,'cmake','zephyr');
   const [modern,llvm,arm64] = await Promise.all([
