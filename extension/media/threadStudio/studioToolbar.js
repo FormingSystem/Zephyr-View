@@ -40,6 +40,14 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
   }
 
+  // Scroll the inspector alone, keeping the row below its sticky filters.
+  function revealRow(panel,tools,cell) {
+    const top=tools.getBoundingClientRect().bottom;
+    const bottom=panel.getBoundingClientRect().bottom;
+    const rect=cell.getBoundingClientRect();
+    panel.scrollTop+=rect.top-top-Math.max(0,(bottom-top-rect.height)/2);
+  }
+
   // The filtered rows are already local. Walking them never asks the adapter
   // for more data or rebuilds a possibly large table.
   class ChangeNavigator {
@@ -74,7 +82,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       panel.addEventListener('click',event=>{
         const pair=event.target.closest('.studio-value-pair');
         const row=this.cells.get(pair?.parentElement);
-        if (row && !row.cell.hidden && window.getSelection().isCollapsed) this.select(row,true);
+        if (row && this.visible[row.index]===row && window.getSelection().isCollapsed) this.select(row,true);
       });
     }
     reset() {
@@ -105,12 +113,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       row.cell.setAttribute('aria-current','true');
       if (!reveal) return;
       row.cell.focus({preventScroll:true});
-      // Keep the source editor, canvas and workbench still. The sticky
-      // filters cover the upper part of the inspector's scroll area.
-      const top=this.tools.getBoundingClientRect().bottom;
-      const bottom=this.panel.getBoundingClientRect().bottom;
-      const rect=row.cell.getBoundingClientRect();
-      this.panel.scrollTop+=rect.top-top-Math.max(0,(bottom-top-rect.height)/2);
+      revealRow(this.panel,this.tools,row.cell);
     }
     move(key) {
       const last=this.visible.length-1;
@@ -124,6 +127,16 @@ globalThis.ZephyrStudioToolbar = (() => {
     constructor(t,send) {
       this.t=t;this.send=send;
       this.frameSlot=el('div');this.values=el('div','studio-inspector-values');this.watchRows=el('div');
+      this.watchButtons=new Map();
+      this.watched=new Map();
+      this.back=button(t('返回变量','Back to variable'),()=>this.endWatchVisit(true),'studio-back-variable');
+      this.back.title=this.back.textContent+' · Esc';
+      this.back.setAttribute('aria-keyshortcuts','Escape');
+      this.outside=el('small','',t('筛选外','Outside filter'));
+      this.watchRows.addEventListener('keydown',event=>{
+        if (event.key!=='Escape' || event.isComposing || !this.watchVisit?.item.contains(event.target)) return;
+        event.preventDefault();event.stopPropagation();this.endWatchVisit(true);
+      });
       this.summary=el('span');this.summary.setAttribute('role','status');
       this.filter=button(t('仅看变化','Changes only'),()=>this.filterChanges(!this.onlyChanges));
       this.jump=new ChangeNavigator(t);
@@ -175,9 +188,42 @@ globalThis.ZephyrStudioToolbar = (() => {
     clearFilters() {
       this.search.value='';this.filterChanges(false);this.search.focus();
     }
+    labelWatch(expression,added) {
+      const quick=this.watchButtons.get(expression);
+      if (!quick) return;
+      quick.textContent=added ? this.t('定位监视','Reveal watch') : this.t('监视','Watch');
+      quick.title=quick.textContent+' '+expression;
+      quick.setAttribute('aria-label',quick.title);
+    }
+    revealWatch(expression,quick,prior) {
+      this.endWatchVisit(false);
+      const item=this.watched.get(expression);
+      if (!item || !quick.isConnected) return;
+      this.watchVisit={expression,item,quick,top:prior?.top ?? this.panel.scrollTop,hidden:item.hidden};
+      if (item.hidden) item.prepend(this.outside);
+      item.hidden=false;
+      item.classList.add('studio-located-watch');
+      item.append(this.back);
+      this.back.setAttribute('aria-label',this.back.textContent+' '+expression);
+      if (!prior || prior.focused) {
+        this.back.focus({preventScroll:true});
+        revealRow(this.panel,this.tools,item);
+      }
+    }
+    endWatchVisit(restore) {
+      if (!this.watchVisit) return;
+      const {item,quick,top,hidden}=this.watchVisit;
+      this.watchVisit=undefined;
+      this.back.remove();this.outside.remove();
+      item.classList.remove('studio-located-watch');
+      item.hidden=hidden;
+      if (!restore || !quick.isConnected) return;
+      this.panel.scrollTop=top;
+      quick.focus({preventScroll:true});
+    }
     visit(model,op,index) {
       const key=this.locationKey;
-      if (model.busy) return;
+      if (!this.model || this.model.busy || model.viewId!==this.model.viewId) return;
       if (key) {
         this.locations.delete(key);
         this.locations.set(key,{query:this.search.value,changes:this.onlyChanges,top:this.panel.scrollTop,
@@ -270,6 +316,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.rows.push(item);
     }
     filterChanges(enabled,refocus=false) {
+      this.endWatchVisit(false);
       this.onlyChanges=enabled;
       this.filter.setAttribute('aria-pressed',String(enabled));
       const query=this.search.value.trim().toLowerCase();
@@ -307,18 +354,31 @@ globalThis.ZephyrStudioToolbar = (() => {
       const changedFrame=state.token===this.token && this.frameId!==undefined && model && model.frameId!==this.frameId;
       const reset=!trusted || !state.active || state.sessionId!==this.session || (state.paused && this.panel.hidden) ||
         changedFrame || (thread!==undefined && thread!==this.thread);
-      if (reset || !model || state.token!==this.token || model.viewId!==this.changeView) this.jump.reset();
-      this.changeView=model?.viewId;
+      // The host changes viewId whenever the variable rows or path change.
+      // Watches can arrive later or be edited without replacing that table.
+      const reuse=!reset && state.token===this.token && model?.viewId!==undefined &&
+        model.viewId===this.model?.viewId && model.previousLine===this.model.previousLine &&
+        model.followFrom===this.model.followFrom && this.editable===caps.supportsSetVariable;
+      const visit=reuse && this.watchVisit;
+      if (visit) visit.focused=visit.item.contains(document.activeElement);
+      if (!reuse) {
+        this.jump.reset();
+        this.endWatchVisit(false);
+        this.rows=[];
+        this.values.replaceChildren();this.watchRows.replaceChildren();
+        this.watchButtons.clear();this.watched.clear();
+      } else this.rows.length=model.variables.length;
+      this.model=model;
+      this.editable=caps.supportsSetVariable;
       const refocus=this.jump.current?.cell===document.activeElement;
       if (reset || !model || state.token!==this.token) this.resetPath(reset);
       if (reset) {this.search.value='';this.onlyChanges=false;}
       this.token=state.token;this.frameId=model?.frameId;
       this.session=state.sessionId;
       if (thread!==undefined) this.thread=thread;
-      this.rows=[];
       this.tools.hidden=!model || !trusted;
       this.inputs.disabled=!trusted || !model || model.busy || state.stopping;
-      this.frameSlot.replaceChildren();this.values.replaceChildren();this.watchRows.replaceChildren();
+      this.frameSlot.replaceChildren();
       this.changes.hidden=true;
       this.memory.hidden=!caps.supportsReadMemoryRequest;this.assembly.hidden=!caps.supportsDisassembleRequest;
       this.addressRow.hidden=this.memory.hidden && this.assembly.hidden;
@@ -335,6 +395,26 @@ globalThis.ZephyrStudioToolbar = (() => {
       const frames=(state.frames || []).map((frame,index)=>[frame.id,'#'+index+' '+frame.name]);
       const restore=this.showPath(model);
       this.frameSlot.append(select(t('检查栈帧','Inspect frame'),frames,model.frameId,id=>send('inspect',Number(id))));
+      if (!reuse) this.variableChanges=this.renderVariables(model);
+      const changed=this.variableChanges+this.renderWatches(model.watches);
+      if (model.previousLine===undefined) this.onlyChanges=false;
+      const comparable=model.previousLine!==undefined && (changed || this.onlyChanges);
+      this.changes.hidden=!comparable;
+      this.summary.textContent=comparable ? t('上一步 L','Previous step L')+model.previousLine+' · '+changed+t(' 项变化',' changed') : '';
+      this.tools.hidden=!trusted || (!this.rows.length && model.busy);
+      this.filterChanges(Boolean(this.onlyChanges),refocus);
+      if (visit) this.revealWatch(visit.expression,visit.quick,visit);
+      if (restore) {
+        this.panel.scrollTop=restore.top;
+        this.trail.scrollLeft=this.trail.scrollWidth;
+        if (restore.automatic) return;
+        const expanded=this.rows[restore.expanded]?.nodes[0].querySelector('button');
+        const focus=expanded || this.trail.querySelector('[aria-current]') || this.values.querySelector('[aria-pressed=true]');
+        focus?.focus({preventScroll:true});
+      }
+    }
+    renderVariables(model) {
+      const {t,send,thread}=this;
       const scopes=el('div','studio-inspector-scopes');
       scopes.hidden=model.path.length>1 && model.scopes.length===1;
       for (const [index,item] of model.scopes.entries()) {
@@ -344,7 +424,6 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.values.append(scopes);
       const table=el('dl','studio-debug-values');
       let changed=0;
-      const watched=new Set(model.watches.map(row=>row.expression));
       for (const [index,row] of model.variables.entries()) {
         const name=row.variablesReference>0 ? button('▸ '+row.name,()=>this.visit(model,'expand',index)) : row.name;
         const style=row.previous===undefined ? '' : 'studio-value-change';
@@ -353,15 +432,16 @@ globalThis.ZephyrStudioToolbar = (() => {
         const actions=el('div','studio-variable-actions');
         const expression=model.watchCandidates?.[index];
         if (expression) {
-          const added=watched.has(expression);
-          const quick=button(added ? t('已监视','Watching') : t('监视','Watch'),()=>{
+          const quick=button('',()=>{
+            if (!quick.isConnected) return;
+            if (this.watched.has(expression)) return this.revealWatch(expression,quick);
             send('watchVariable',{frameId:model.frameId,ref:model.path.at(-1).ref,index,expression},thread);
           },'studio-watch-variable');
-          quick.disabled=added;
-          quick.title=quick.textContent+' '+expression;quick.setAttribute('aria-label',quick.title);
+          this.watchButtons.set(expression,quick);
+          this.labelWatch(expression,false);
           actions.append(quick);
         }
-        if (caps.supportsSetVariable) {
+        if (this.editable) {
           const edit=button(t('编辑','Edit'),()=>{
             const value=el('input');value.value=row.value;value.setAttribute('aria-label',row.name);
             const form=el('form','studio-inspector-input',value,el('button','',t('设置','Set')));
@@ -376,27 +456,27 @@ globalThis.ZephyrStudioToolbar = (() => {
         table.append(term,cell);
       }
       this.values.append(table);
-      for (const row of model.watches) {
+      return changed;
+    }
+    renderWatches(watches) {
+      const {t,send}=this;
+      const watched=new Map();
+      let changed=0;
+      for (const row of watches) {
         const item=el('div','studio-watch-row',this.display(row,row.expression+' = '),
-          button(t('移除','Remove'),()=>send('watchRemove',row.expression)));
+          button(t('移除','Remove'),()=>{
+            if (this.watchVisit?.item===item) this.endWatchVisit(true);
+            send('watchRemove',row.expression);
+          }));
+        if (!this.watched.has(row.expression)) this.labelWatch(row.expression,true);
+        watched.set(row.expression,item);
         if (row.previous!==undefined) {item.classList.add('studio-value-change');changed++;}
         this.indexRow(row,item);
-        this.watchRows.append(item);
       }
-      if (model.previousLine===undefined) this.onlyChanges=false;
-      const comparable=model.previousLine!==undefined && (changed || this.onlyChanges);
-      this.changes.hidden=!comparable;
-      this.summary.textContent=comparable ? t('上一步 L','Previous step L')+model.previousLine+' · '+changed+t(' 项变化',' changed') : '';
-      this.tools.hidden=!trusted || (!this.rows.length && model.busy);
-      this.filterChanges(Boolean(this.onlyChanges),refocus);
-      if (restore) {
-        this.panel.scrollTop=restore.top;
-        this.trail.scrollLeft=this.trail.scrollWidth;
-        if (restore.automatic) return;
-        const expanded=this.rows[restore.expanded]?.nodes[0].querySelector('button');
-        const focus=expanded || this.trail.querySelector('[aria-current]') || scopes.querySelector('[aria-pressed=true]');
-        focus?.focus({preventScroll:true});
-      }
+      for (const name of this.watched.keys()) if (!watched.has(name)) this.labelWatch(name,false);
+      this.watched=watched;
+      this.watchRows.replaceChildren(...watched.values());
+      return changed;
     }
   }
 

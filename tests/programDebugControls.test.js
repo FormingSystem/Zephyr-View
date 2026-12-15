@@ -583,6 +583,66 @@ test('quick watch reuses a verified displayed value once, rejects stale rows and
   assert.equal(h.state().inspection.watches.length,1);
 });
 
+async function linkedWatch(t) {
+  const h=await pausedCounter(t);
+  await h.act('watchRemove','count * 2');
+  h.locals=()=>Array.from({length:250},(_,i)=>({
+    name:'sensor_'+i,type:'sensor_t',evaluateName:'sensor_'+i,value:String(h.line+i)
+  }));
+  await h.step();await h.step();
+  const ready=h.state();
+  const {thread,token,inspection:{frameId,path}}=ready;
+  const calls=h.calls('evaluate').length;
+  await h.controls.handle({op:'watchVariable',token,threadId:thread.id,
+    id:{frameId,index:125,expression:'sensor_125',ref:path[0].ref}});
+  const watched=h.state();
+  assert.equal(h.calls('evaluate').length,calls);
+  await h.act('watchRemove','sensor_125');
+  const removed=h.state();
+  await h.step();
+  return {initial:h.initial,ready,watched,removed,next:h.state()};
+}
+
+test('reveal a filtered watch and return to the same variable without rebuilding the table or reading again',
+  browser_required,async t=>{
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header><div style="height:200vh"></div>',input:await linkedWatch(t),
+      exercise:({initial,ready,watched,removed,next})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action.op));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();bar.update(ready);
+        const {panel,search,filter,tools}=bar.inspector;
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(-160));};
+        search.value='sensor_t';search.dispatchEvent(new Event('input'));filter.click();
+        const quick=panel.querySelectorAll('.studio-watch-variable')[125];
+        quick.scrollIntoView({block:'center'});quick.focus({preventScroll:true});
+        const top=panel.scrollTop;
+        const returned=()=>{
+          expect(document.activeElement===quick && top>0 && Math.abs(panel.scrollTop-top)<2,'return to row');
+          expect(search.value==='sensor_t' && filter.getAttribute('aria-pressed')==='true','preserve filters');
+          expect(!panel.hidden && !panel.querySelector('.studio-located-watch'),'end visit');
+        };
+        quick.click();bar.update(watched);returned();
+        expect(quick.title==='Reveal watch sensor_125','reuse button');
+        const located=()=>{
+          const row=panel.querySelector('.studio-located-watch'),rect=row?.getBoundingClientRect();
+          expect(row?.innerText.includes('Outside filter') && row.innerText.includes('sensor_125 = 147'),'watch');
+          expect(rect.top>=tools.getBoundingClientRect().bottom-1 && rect.bottom<=panel.getBoundingClientRect().bottom+1,'visible');
+          expect(panel.scrollWidth<=panel.clientWidth && document.activeElement===row.querySelector('.studio-back-variable'),'focus');
+          return row;
+        };
+        quick.click();located();bar.update(watched);located();
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        returned();expect(panel.querySelector('.studio-watch-row').hidden,'hide again');
+        quick.click();located().querySelector('.studio-back-variable').click();returned();
+        expect(actions.join()==='inspect,watchVariable','local navigation');
+        quick.click();located().querySelector('button').click();bar.update(removed);returned();
+        expect(quick.title==='Watch sensor_125' && actions.at(-1)==='watchRemove','remove and refocus');
+        bar.update(watched);quick.click();located();bar.update(next);
+        expect(!quick.isConnected && !panel.querySelector('.studio-located-watch'),'forget previous pause');
+      }});
+  });
+
 test('quick watch accepts named fields and registers but never guesses shadowed or missing expressions',async t=>{
   const h=inspecting(t);
   h.results.variables=()=>({variables:[
@@ -623,7 +683,7 @@ test('filter variables and watches locally, combine with changes and keep the qu
         watch().click();
         const action=actions.at(-1);
         expect(action.op==='watchVariable' && action.id.expression==='count' && action.threadId===4,'frame bound watch');
-        bar.update(watched);expect(watch().disabled && panel.innerText.includes('count = 3'),'watch state');
+        bar.update(watched);expect(watch().title==='Reveal watch count' && panel.innerText.includes('count = 3'),'watch state');
         filter.click();
         for (const step of steps) bar.update(step);
         expect(search.value==='COUNT' && filter.getAttribute('aria-pressed')==='true','retain during step');
