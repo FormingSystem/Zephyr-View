@@ -5,6 +5,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
   const {el,button}=ThreadStudioUI;
   const pageSize=20;
   const {location,source_order}=ZephyrSourceUml;
+  const sameSite=(a,b)=>a && a.uri===b.uri && a.line===b.line && a.column===b.column && a.id===b.id;
 
   function captureFrame({camera:{x,y,scale},viewport:{clientWidth:w,clientHeight:h}}) {
     return {dx:x-w/2,dy:y-h/2,scale,w,h};
@@ -816,6 +817,20 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.canvas.bookmark();
     }
 
+    showCall(anchor,{pair,link}) {
+      // Save the current local frame without repainting the full application.
+      // The target might be outside a previous direction, filter or peer page.
+      this.path.capture();
+      const current=this.path.current;
+      const previous=current?.anchor===anchor?current.previous:current;
+      this.nav.messages.seek(pair,link);
+      this.open(anchor,pair.key,{anchor,edge:pair.key,scope:'all',previous,
+        depth:(previous?.depth || 0)+1,jump:!!previous &&
+          !this.nav.outline().relations.get(anchor).some(item=>item.peer.key===previous.anchor),
+        message:pair.links.length>1?this.nav.messages.sequence(pair).index:undefined});
+      this.canvas.bookmark();
+    }
+
     search(query) {
       const {current}=this.path;
       if ((current.query || '')===query) return;
@@ -1211,6 +1226,8 @@ globalThis.ZephyrSourceUmlView=(()=>{
       this.communication=button(t('应用通信图','Application communication'),()=>toggle('communication'));
       this.messageBack=button('',()=>this.return_message(),'uml-return-message');
       this.messageBack.hidden=true;
+      this.activityBack=button('',()=>this.return_activity(),'uml-return-activity');
+      this.activityBack.hidden=true;
       this.back=button(t('返回全景选择','Return to panorama selection'),()=>{
         if (this.origin?.restore()===false) {
           this.feedback.textContent=t('原全景位置已失效。','The original panorama location is unavailable.');
@@ -1235,6 +1252,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
     }
     open_from_panorama(target,restore) {
       this.clear_message();
+      this.clear_activity();
       this.origin={model:this.overview.model,restore};this.back.hidden=false;
       this.feedback.textContent='';this.feedback.classList.remove('uml-error');
       this.pendingFocus=target;
@@ -1244,6 +1262,54 @@ globalThis.ZephyrSourceUmlView=(()=>{
     forget_origin() {
       this.origin=this.pendingFocus=undefined;this.back.hidden=true;
       this.clear_message();
+      this.clear_activity();
+    }
+    clear_activity() {
+      if (this.activityOrigin?.issue===this.feedback.textContent) this.feedback.textContent='';
+      this.activityOrigin=undefined;this.activityBack.hidden=true;
+    }
+    call_actions(canvas,row) {
+      const {owner,graph}=canvas,step=canvas.data.nodes.get(row.step);
+      const sites=ZephyrSourceUml.activity_calls(owner,step);
+      return sites.map(site=>{
+        const label=[this.t('定位通信消息','Show in communication'),sites.length>1?site.name+'()':'',location(site)].filter(Boolean).join(' · ');
+        return [label,()=>{
+          if (this.kind!=='activity' || canvas.index!==this.overview.model || canvas.owner!==owner || canvas.graph!==graph) return;
+          if (sameSite(this.messageOrigin?.site,site)) return this.return_message();
+          if (canvas.selected!==row.step) canvas.select(row.step,true);
+          this.open_message(canvas,site,label);
+        }];
+      });
+    }
+    open_message(activity,site,label) {
+      activity.bookmark();
+      const {t}=this,id=activity.owner.id;
+      const origin=this.activityOrigin={id,model:activity.index,graph:activity.graph,site,label,
+        frame:{...captureFrame(activity),anchor:activity.selected},expanded:activity.root.classList.contains('diagram-pane-expanded')};
+      this.activityBack.textContent='↶ '+t('返回活动节点','Return to activity')+' · '+location(site);
+      this.activityBack.title=[activity.owner.name,site.path,location(site)].join(' · ');
+      this.activityBack.hidden=false;
+      this.activate('communication');
+      const canvas=this.canvas(),nav=canvas.navigator;
+      const found=canvas.data && ZephyrSourceUml.call_message(canvas.projectionSource,nav.outline(),id,site);
+      if (found) {
+        nav.focusMode.showCall(id,found);
+      } else {
+        origin.issue=location(site)+' · '+t('此调用不在应用通信图中。','This call is outside the application diagram.');
+        this.feedback.textContent=origin.issue;
+      }
+      this.activityBack.scrollIntoView({block:'nearest'});this.activityBack.focus({preventScroll:true});
+    }
+    return_activity() {
+      const origin=this.activityOrigin;
+      if (!origin || origin.model!==this.overview.model || origin.graph!==this.overview.charts.get(origin.id)) return;
+      this.activityBack.closest('.diagram-pane-expanded')?.querySelector('.diagram-pane-toggle').click();
+      this.activate('activity');
+      const canvas=this.canvas();
+      if (origin.expanded) canvas.root.querySelector('.diagram-pane-toggle').click();
+      restoreFrame(canvas,origin.frame);
+      const trigger=[...canvas.info.querySelectorAll('button')].find(item=>item.textContent===origin.label);
+      trigger?.scrollIntoView({block:'nearest'});trigger?.focus({preventScroll:true});
     }
     clear_message() {
       if (this.pendingFocus===this.messageOrigin) this.pendingFocus=undefined;
@@ -1253,6 +1319,7 @@ globalThis.ZephyrSourceUmlView=(()=>{
     open_activity(fn,site) {
       const {overview,t}=this,canvas=this.canvases.get('communication');
       if (this.kind!=='communication' || canvas.index!==overview.model || !overview.by_id.has(fn.id)) return;
+      if (sameSite(this.activityOrigin?.site,site)) return this.return_activity();
       canvas.bookmark();
       this.pendingFocus=this.messageOrigin={kind:'activity',id:fn.id,site,model:overview.model,
         expanded:canvas.root.classList.contains('diagram-pane-expanded')};
@@ -1316,7 +1383,8 @@ globalThis.ZephyrSourceUmlView=(()=>{
         }:undefined});
       if (canvas.locateSymbol) canvas.locateSymbol.hidden=true;
       const navigator=new diagram_index(canvas,this.t,(fn,site)=>this.open_activity(fn,site));
-      if (canvas.flow) canvas.caption.after(this.messageBack);
+      canvas.caption.after(canvas.flow?this.messageBack:this.activityBack);
+      if (canvas.flow) canvas.stepActions=row=>this.call_actions(canvas,row);
       canvas.selectionInspector=()=>navigator.sync() || navigator.messages?.inspect();
       canvas.navigator=navigator;
       if (!canvas.flow) canvas.camera.controls.append(ZephyrProjectDiagram.paneToggle(canvas.root,canvas.camera,this.t));
@@ -1358,6 +1426,9 @@ globalThis.ZephyrSourceUmlView=(()=>{
     }
     sync() {
       if (this.origin && this.origin.model!==this.overview.model) this.forget_origin();
+      const source=this.activityOrigin;
+      if (source && (this.kind!=='communication' || source.model!==this.overview.model ||
+        source.id!==this.overview.selected || source.graph!==this.overview.charts.get(source.id))) this.clear_activity();
       if (this.messageOrigin && (this.kind!=='activity' || this.messageOrigin.model!==this.overview.model ||
         this.messageOrigin.id!==this.overview.selected)) this.clear_message();
       if (this.root.hidden) return;

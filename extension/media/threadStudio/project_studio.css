@@ -116,6 +116,11 @@
   color:var(--diagram-text);border-block:1px solid var(--diagram-border);container-type:inline-size;
 }
 .source-uml .diagram-pane-expanded>.uml-index {max-height:32%;flex:none;}
+.source-uml .uml-activity .pan-selection>*,.source-uml .uml-return-activity {
+  min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:normal;
+}
+.source-uml .uml-return-activity {color:var(--vscode-textLink-foreground,LinkText);border-color:var(--diagram-border);}
+.source-uml .uml-return-activity:hover {border-color:var(--diagram-accent);}
 .source-uml .uml-communication .pan-caption {
   max-width:min(32ch,100%);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }

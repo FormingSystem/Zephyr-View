@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const {inspect_buffer}=require('../extension/liveSourceGraph');
 const {build_project_flow}=require('../extension/studio_project_flow');
 const {function_flow}=require('../extension/source_control_flow');
-const {outline,directions,peer_pages,neighborhood,message_index,message_owner,activity_step}=require('../extension/media/threadStudio/source_uml_model');
+const {outline,directions,peer_pages,neighborhood,message_index,message_owner,activity_step,activity_calls,call_message}=require('../extension/media/threadStudio/source_uml_model');
 const {exercise_webview,browser_required}=require('./helpers/studioWebview');
 
 function fixture(extraCalls=[],peerCount=32) {
@@ -280,6 +280,66 @@ test('UML messages use the executing function for reads, not the object or a reg
   assert.equal(activity_step(graph,main.calls[1]).kind,'decision');
   assert.equal(activity_step(graph,{line:6,column:0}),undefined);
 });
+
+test('activity call lookup includes nested calls and exact columns, including object reads and registration bindings',()=>{
+  const {main,graph}=fixture(['  update_panel(ready());update_panel(4);']);
+  const statement=graph.nodes.find(n=>n.line===7);
+  const sites=activity_calls(main,statement);
+  assert.deepEqual(sites.map(site=>site.name),['update_panel','ready']);
+  assert.deepEqual(activity_calls(main,activity_step(graph,main.calls.at(-1))),[main.calls.at(-1)]);
+  assert.deepEqual(activity_calls(main,graph.nodes.find(node=>node.kind==='start')),[]);
+  const data={nodes:new Map([[main.id,{kind:'fn',row:main}],[20,{kind:'object'}]])};
+  const callback={kind:'callback',from:main.id,to:20,row:sites[0]};
+  const read={kind:'io',from:20,to:main.id,row:sites[0]};
+  const pair={links:[callback,read]},index={relations:new Map([[main.id,[{pair}]]])};
+  const hit=call_message(data,index,main.id,sites[0]);
+  assert.equal(hit.link,read);
+  assert.equal(call_message(data,index,main.id,{...sites[0]}),hit);
+  assert.equal(call_message(data,index,20,sites[0]),undefined);
+  assert.equal(call_message(data,index,main.id,{...sites[0],column:0}),undefined);
+  assert.equal(call_message(data,index,main.id,{...sites[0],uri:'another.c'}),undefined);
+});
+
+test('UML activity jumps to one call on a busy wire and back to the original statement and camera',
+  browser_required,t=>exercise_uml(t,({model,main,graph})=>{
+    const check=(value,reason)=>{if (!value) throw Error(reason);};
+    const overview={model,selected:main.id,by_id:new Map([[main.id,main]]),charts:new Map([[main.id,graph]]),
+      request_control(){},key:fn=>fn.name,choose(id){this.selected=id;},reveal(){}};
+    const view=ZephyrSourceUmlView.mount({overview,t:(_zh,en)=>en,history:{visit(){}},
+      activate(kind){view.set_kind(kind);view.sync();},onKind:()=>view.sync()});
+    document.querySelector('main').append(view.root);view.sync();
+    const activity=view.canvas(),actions=()=>[...activity.info.querySelectorAll('button')].filter(item=>item.textContent.includes('Show in communication'));
+    activity.root.style.width='320px';
+    check(!actions().length && !view.canvases.has('communication'),'no call on entry or hidden whole-application build');
+    const step=graph.nodes.find(n=>n.line===7);
+    activity.navigator.nodes.click();
+    const input=activity.navigator.query;
+    input.value='update_panel';input.dispatchEvent(new Event('input'));
+    activity.select(step.id,true);
+    const [outer,inner]=actions();
+    check(outer.textContent.includes('update_panel() · L7:3') && inner.textContent.includes('ready() · L7:16'),'nested call choice');
+    activity.camera.zoom(.83);
+    const here=()=>[activity.selected,activity.camera.x,activity.camera.y,activity.camera.scale,input.value].join('|');
+    const before=here();
+    inner.click();
+    const comm=view.canvas(),nav=comm.navigator,layout=nav.focusMode.full.layout;
+    check(nav.focusMode.anchor===main.id && nav.messages.site.column===15 && nav.messages.site.line===7,'exact inner call');
+    check(!view.activityBack.hidden,'return available');
+    nav.messages.activity.click();
+    check(view.canvas()===activity && here()===before && document.activeElement===inner,'same step, filter, focus and camera');
+    activity.select(graph.nodes.find(n=>n.line===7 && n.id!==step.id).id,true);
+    const at=here(),action=actions()[0];
+    check(actions().length===1,'second touching statement only');
+    action.click();
+    check(nav.messages.index===3 && nav.messages.site.args==='4' && nav.focusMode.full.layout===layout,'reuse full diagram and choose the fourth site');
+    view.activityBack.click();
+    check(here()===at && document.activeElement===action,'return restores the exact second statement');
+    activity.select(graph.nodes.find(n=>n.name==='helper_54();').id,true);
+    actions()[0].click();
+    check(nav.focusMode.pager.page>0 && nav.messages.site.name==='helper_54','target wire is on a later page');
+    overview.model={...model,revision:2};view.sync();
+    check(view.activityBack.hidden,'revision change drops stale return');
+  },fixture(['  update_panel(ready());update_panel(4);',...Array.from({length:55},(_,i)=>'  helper_'+i+'();')])));
 
 test('UML communication opens the exact activity statement and returns without changing the message filter or camera',
   browser_required,t=>exercise_uml(t,({model,main,graph})=>{

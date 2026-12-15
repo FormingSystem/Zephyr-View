@@ -91,6 +91,45 @@ globalThis.ZephyrSourceUml=(()=>{
       (line<node.endLine || line===node.endLine && column<node.endColumn));
   }
 
+  // The entry and exit span the function, not its call sites. Keep the
+  // reverse lookup local to this function until the user opens communication.
+  const callsByOwner=new WeakMap();
+  function activity_calls(fn,step) {
+    if (!fn?.calls?.length || !step || step.kind==='start' || step.kind==='end') return [];
+    if (!callsByOwner.has(fn)) {
+      const sites=fn.calls.filter(site=>site.uri===fn.uri && Number.isInteger(site.column));
+      callsByOwner.set(fn,sites.sort((a,b)=>a.line-b.line || a.column-b.column));
+    }
+    const sites=callsByOwner.get(fn);
+    function lowerBound(line,column) {
+      let lo=0,hi=sites.length;
+      while (lo<hi) {
+        const mid=(lo+hi)>>>1,site=sites[mid];
+        if (site.line<line || site.line===line && site.column<column) lo=mid+1;
+        else hi=mid;
+      }
+      return lo;
+    }
+    return sites.slice(lowerBound(step.line,step.column),lowerBound(step.endLine,step.endColumn));
+  }
+
+  // A callback registration can emit both a call and a binding. Prefer
+  // the call itself. For reads the executing function is the destination.
+  function call_message(data,index,owner,site) {
+    const owners=index.callSites??=new Map();
+    if (!owners.has(owner)) {
+      const byId=new Map();
+      for (const {pair} of index.relations.get(owner) || []) for (const link of pair.links) {
+        if (message_owner(data,link)?.id!==owner || !['call','ref','io','irq','callback'].includes(link.kind)) continue;
+        const {id}=link.row;
+        if (!byId.has(id) || link.kind!=='callback') byId.set(id,{pair,link});
+      }
+      owners.set(owner,byId);
+    }
+    const result=owners.get(owner).get(site.id),row=result?.link.row;
+    if (row && row.uri===site.uri && row.line===site.line && row.column===site.column) return result;
+  }
+
   // The same call can contribute several relationships. Index the actual
   // message object, not just its source position or the wire it belongs to.
   function message_index(data,layout,guards) {
@@ -366,7 +405,7 @@ globalThis.ZephyrSourceUml=(()=>{
   }
 
   return {activity,communication,plantuml,outline,directions,peer_pages,neighborhood,location,source_order,message_index,
-    message_owner,activity_step};
+    message_owner,activity_step,activity_calls,call_message};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=globalThis.ZephyrSourceUml;
 
