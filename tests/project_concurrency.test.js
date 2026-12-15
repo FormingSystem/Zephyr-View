@@ -1763,6 +1763,82 @@ test('filter a large direct fork by exact column and align either side without s
     }});
 });
 
+test('retain downstream calls by exact definition when revising an earlier fork or cancelling',browser_required,async t=>{
+  const model=view([file('src/notify.c',[
+    'K_SEM_DEFINE(frame_ready,0,1);',
+    'void publish(void) { k_sem_give(&frame_ready); }',
+    'void flush(void) { publish(); publish(); }',
+    'void commit_frame(void) { flush(); flush(); }',
+    'void direct(void) { commit_frame(); }',
+    'void retry(void) { commit_frame(); commit_frame(); }',
+    'void dispatch(void) { direct(); retry(); '+'direct(); '.repeat(7)+'}',
+    'void writer(void) { dispatch(); }',
+    'void on_frame(void) { dispatch(); }',
+    'K_THREAD_DEFINE(display,1024,writer,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,on_frame,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const history=ZephyrProjectDiagram.history(window);
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?en:zh,send:(op,msg)=>sent.push(msg),history});
+      document.body.append(panel.root);panel.update(model);
+      if (innerWidth<700) panel.root.style.width='260px';
+      const q=s=>panel.root.querySelector(s);
+      const side=i=>panel.root.querySelectorAll('.concurrency-compare-side')[i];
+      const route=(i,kind)=>[...side(i).querySelectorAll('.concurrency-route-'+kind)];
+      const choose=(i,j)=>route(i,'choice')[j].click();
+      const change=()=>route(0,'change')[0];
+      const cancel=()=>route(0,'cancel')[0];
+      const calls=()=>route(0,'call');
+      const fn=name=>model.functions.find(fn=>fn.name===name);
+      const pos=site=>'L'+site.line+':'+(site.column+1);
+      const last=fn('dispatch').calls.at(-1),commit=fn('commit_frame').calls[1],flush=fn('flush').calls[1];
+      const esc=node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      q('.concurrency-site').click();q('.concurrency-compare-entries').click();
+      side(0).querySelector('.concurrency-origin-pages:not([hidden]) button:last-child').click();
+      choose(0,2);choose(0,1);choose(0,1);
+      choose(1,1);choose(1,1);choose(1,0);choose(1,0);
+      const peer=route(1,'call')[0],pin=panel.pinned,before=sent.length;
+      const primary=panel.finder.comparison.current.path,initial=primary.picks;
+      change().click();
+      const input=side(0).querySelector('.concurrency-route input'),stale=cancel();
+      check(document.activeElement===input && route(0,'choice').length===3 &&
+        route(0,'choice')[2].getAttribute('aria-current')==='true' && route(0,'choice')[2].textContent.includes(pos(last)),
+        'reopen the page and column of the original choice');
+      input.value='retry';input.dispatchEvent(new Event('input'));
+      check(route(0,'choice').length===1,'filter by name while changing');
+      esc(input);
+      check(!input.value && stale===cancel() && route(0,'choice').length===3,'clear the query before cancelling');
+      esc(input);
+      check(!cancel() && primary.picks===initial && change()===document.activeElement &&
+        calls()[1].textContent.includes(pos(last)) && sent.length===before,'cancel without revealing source or overwriting decisions');
+      change().click();stale.click();
+      check(!!cancel(),'stale cancel cannot interrupt a later edit');
+      cancel().click();
+      check(!cancel() && sent.length===before,'mouse cancel restores the exact route');
+      change().click();route(0,'align')[0].click();
+      check(route(0,'choice').length===2 && !route(0,'end').length && !cancel() && sent.at(-1).id===fn('dispatch').calls[1].id,
+        'the newly introduced fork needs its own explicit decision');
+      choose(0,0);
+      const kept=side(0).querySelector('.concurrency-route strong small');
+      check(kept?.textContent.endsWith('2') && route(0,'end').length===1 && calls()[3].textContent.includes(pos(commit)) &&
+        calls()[4].textContent.includes(pos(flush)) && primary.picks.length===4 && initial.length===3,
+        'rejoin by exact previous column despite the additional earlier fork');
+      check(sent.length===before+2 && panel.pinned===pin && route(1,'call')[0]===peer,
+        'only explicit decisions jump to source and the other side is not rebuilt');
+      calls()[4].click();check(sent.at(-1).id===flush.id,'precise retained source');
+      change().click();choose(0,0);
+      check(primary.picks.length===3 && route(0,'end').length===1 && calls()[2].textContent.includes(pos(fn('direct').calls[0])) &&
+        calls()[3].textContent.includes(pos(commit)) && calls()[4].textContent.includes(pos(flush)),
+        'skip an obsolete decision rather than reassigning it by order');
+      history.go(-1);
+      check(route(0,'change').length===4 && calls()[2].textContent.includes(pos(fn('retry').calls[0])) &&
+        calls()[4].textContent.includes(pos(flush)) && panel.root.scrollWidth<=panel.root.clientWidth+1,
+        'history restores the complete revised path and the narrow pane stays in bounds');
+    }});
+});
+
 test('fold long shared calls in both paths and keep each split and selected column independent',browser_required,async t=>{
   const model=view([file('src/frame.c',[
     'K_SEM_DEFINE(frame_ready,0,1);',

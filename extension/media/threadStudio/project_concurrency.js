@@ -506,12 +506,18 @@ globalThis.ZephyrProjectConcurrency=(()=>{
   }
 
   class call_choices {
-    constructor(path,fn,sites,choose) {
+    constructor(path,fn,sites,choose,edit) {
       const {t}=path.finder.panel;
-      Object.assign(this,{path,fn,sites,choose});
+      Object.assign(this,{path,fn,sites,choose,edit});
       this.list=el('div','concurrency-route-line');
       this.peer=el('div','concurrency-route-peer');
       this.header=el('div','concurrency-route-line',el('strong','',t('选择调用点','Choose call site')),this.peer);
+      if (edit) {
+        const label=t('原调用点','Previous call')+' · '+this.named(edit.site).name+' · '+position(edit.site);
+        const previous=el('small','concurrency-note',label);
+        previous.title=edit.site.path+' · '+position(edit.site);
+        this.header.append(previous,button(t('取消改选','Cancel change'),edit.cancel,'concurrency-route-cancel'));
+      }
       path.root.append(this.header,this.list);
       if (sites.length>result_page) {
         this.search=el('input','concurrency-entry-search');
@@ -556,7 +562,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         return terms.every(term=>text.includes(term));
       });
       this.exact=exact;this.query=query;
-      this.page(0);
+      const index=!query && this.edit?this.sites.indexOf(this.edit.site):0;
+      this.page(index-index%result_page);
     }
 
     page(start) {
@@ -572,7 +579,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (!end) this.list.append(el('small','concurrency-note',t('没有匹配的调用点。','No matching call sites.')));
       for (const site of matches.slice(start,end)) {
         const child=this.named(site);
-        this.list.append(path.step(child.name,site,this.fn.name+' → '+child.name,'choice',()=>this.choose(site)));
+        const option=path.step(child.name,site,this.fn.name+' → '+child.name,'choice',()=>this.choose(site));
+        if (this.edit?.site===site) option.setAttribute('aria-current','true');
+        this.list.append(option);
       }
     }
 
@@ -593,6 +602,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       Object.assign(this,{finder,open,remember});
       this.root=el('section','concurrency-route');
       this.picks=[];
+      this.root.onkeydown=event=>{
+        if (!this.pending?.edit || event.key!=='Escape' || event.isComposing) return;
+        event.preventDefault();event.stopPropagation();
+        this.pending.edit.cancel();
+      };
     }
 
     show(origin,item,preview=false,picks) {
@@ -637,16 +651,16 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return node;
     }
 
-    render() {
+    render(previous,edit) {
       this.steps=[];
-      this.via=this.onrender?new Map():undefined;
+      this.via=new Map();
       this.pending=undefined;
       this.line=undefined;
-      this.draw();
+      this.draw(previous,edit);
       this.onrender?.();
     }
 
-    draw() {
+    draw(previous,edit) {
       const {origin,item,finder,root}=this,{panel}=finder,{t,data}=panel;
       root.replaceChildren();
       if (!origin || !item) return;
@@ -666,42 +680,69 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (row && this.onrender) this.steps.push({node,row,caller:fn});
       };
       const title=t('最短调用路径','Shortest call path');
-      root.append(el('strong','',this.preview?t('首项预览','First match')+' · '+title:title),line);
+      const heading=el('strong','',this.preview?t('首项预览','First match')+' · '+title:title);
+      root.append(heading,line);
       if (entry.api!=='main') append(this.registration(entry));
       append(this.step(fn.name,fn,t('打开函数定义','Open function definition'),'handler'));
-      let fork=0;
+      let fork=0,kept=0;
       while (fn!==item.fn) {
         const sites=trace.options(fn);
         let site=sites[0];
         let change;
         if (sites.length>1) {
           const index=fork++;
-          const key=this.picks[index];
+          const editing=edit?.index===index;
+          const key=editing?undefined:this.picks[index];
           site=key && sites.find(call=>finder.via_key(call)===key);
+          // A different branch can add or skip earlier decisions. Carry only
+          // an exact still-reachable call in the same definition, never its rank.
+          if (!edit && previous && index===this.picks.length && previous.has(fn)) {
+            const saved=previous.get(fn);
+            if (sites.includes(saved)) {
+              site=saved;
+              this.picks.push(finder.via_key(site));
+              kept++;
+            }
+          }
           if (!site) {
-            this.pending=new call_choices(this,fn,sites,choice=>this.choose(choice,index));
-            return;
+            const retain=editing?edit.choices:previous;
+            this.pending=new call_choices(this,fn,sites,choice=>this.choose(choice,index,retain),editing?edit:undefined);
+            break;
           }
           change=button(t('改选','Change')+' · '+sites.length,()=>{
-            if (!root.contains(change)) return;
-            this.picks=this.picks.slice(0,index);
-            this.render();
+            if (!root.contains(change) || panel.finder!==finder) return;
+            this.revise(index,site,edit?.choices || this.via,previous);
           },'concurrency-route-change');
+          change.title=change.textContent+' · '+fn.name+' → '+data.functions.get(site.targets[0]).name+' · '+position(site);
+          change.setAttribute('aria-label',change.title);
         }
         const next=data.functions.get(site.targets[0]);
-        this.via?.set(fn,site);
+        if (this.onrender || change) this.via.set(fn,site);
         append(this.step(next.name,site,fn.name+' → '+next.name,'call'),site);
         if (change) line.append(change);
         fn=next;
       }
-      append(this.endpoint(item),item.row);
+      if (kept) heading.append(el('small','concurrency-note',' · '+t('已保留后续选择','Later choices kept')+' '+kept));
+      if (!this.pending) append(this.endpoint(item),item.row);
     }
 
-    choose(site,index) {
+    revise(index,site,choices,previous) {
+      const edit={index,site,choices,cancel:()=>{
+        if (this.finder.panel.finder!==this.finder || this.pending?.edit!==edit) return;
+        this.render(previous);
+        const restored=this.root.querySelectorAll('.concurrency-route-change')[index];
+        (restored?.closest('.concurrency-fold-body[hidden]')?.previousElementSibling ||
+          (restored?.getClientRects().length?restored:this.root.querySelector('.concurrency-split')))?.focus();
+      }};
+      this.render(previous,edit);
+      (this.pending.search || this.pending.list.querySelector('[aria-current]'))?.focus();
+    }
+
+    choose(site,index,previous) {
       const depth=this.root.querySelectorAll('.concurrency-route-call').length;
       const focused=this.root.contains(document.activeElement);
       this.picks=[...this.picks.slice(0,index),this.finder.via_key(site)];
-      this.render();
+      this.render(previous);
       const selected=this.root.querySelectorAll('.concurrency-route-call')[depth];
       this.finder.origin.reveal(site,selected);
       if (focused) (this.pending?.search || this.pending?.list.firstElementChild ||
