@@ -908,7 +908,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         if (this.offset) this.read(0);
       });
       action('+16',t('后 16 字节','Next 16 bytes'),()=>this.read(this.offset+16));
-      action(t('刷新','Refresh'),t('清空预览缓存并重新读取','Clear preview cache and reread'),()=>this.read(this.offset,true));
+      action(t('刷新','Refresh'),t('清空预览缓存并对比当前页','Clear preview cache and compare this page'),()=>this.read(this.offset,true));
       this.box=el('div','studio-memory-preview',this.navigation,this.output);
       this.cell.append(this.box);
       toggle.setAttribute('aria-expanded','true');
@@ -926,9 +926,57 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (refresh) id.refresh=true;
       send('memoryVariable',id,thread);
     }
+    showBytes({address,hex,cached,previousHex}) {
+      const {t}=this.inspector;
+      const bytes=hex.match(/../g),before=previousHex?.match(/../g);
+      const relative=this.offset ? ' ('+(this.offset>0?'+':'')+this.offset+')' : '';
+      const source=cached ? t(' · 缓存',' · Cached') : '';
+      this.output.replaceChildren(el('small','',address+relative+' · '+bytes.length+' / 16 '+t('字节','bytes')+source));
+      const changes=[];
+      let line;
+      for (const [i,byte] of bytes.entries()) {
+        if (i%8===0) {
+          line=el('code');
+          this.output.append(line);
+        } else line.append(' ');
+        if (!before?.[i] || before[i]===byte) {
+          line.append(byte);
+          continue;
+        }
+        const offset=this.offset+i;
+        const change=(offset>=0?'+':'')+offset+' · '+before[i]+' → '+byte;
+        const mark=el('mark','',byte);
+        mark.title=change;
+        line.append(mark);
+        changes.push(el('code','',change));
+      }
+      if (!before) return;
+      const n=before.length;
+      if (!changes.length) {
+        this.output.append(el('small','',t('已对比 '+n+' 字节，无变化','No change in '+n+' compared bytes')));
+        return;
+      }
+      const count=changes.length+' / '+n;
+      const summary=el('summary','',t(count+' 字节变化',count+' bytes changed'));
+      const details=el('details','',summary,el('small','',t('相对原址 · 上次 → 本次','Base offset · Previous → Current')),
+        el('div','studio-memory-delta',...changes));
+      details.ontoggle=()=>{
+        if (details.open && details.isConnected) this.reveal(summary);
+      };
+      this.output.append(details);
+    }
+    // Reveal new bytes with minimal movement. In a short split keep the
+    // activated control below the sticky filter even for sixteen changes.
+    reveal(control) {
+      const {panel,tools}=this.inspector;
+      const overflow=this.box.getBoundingClientRect().bottom-panel.getBoundingClientRect().bottom;
+      if (overflow<=0) return;
+      const space=control.getBoundingClientRect().top-tools.getBoundingClientRect().bottom;
+      if (space>0) panel.scrollTop+=Math.min(Math.ceil(overflow)+2,Math.floor(space));
+    }
     update({token,sessionId,threadId,memoryPreview}) {
-      const {token:stop,session,thread,model,t,panel,tools}=this.inspector;
-      const {frameId,viewId,index,request,address,hex,error,stale}=memoryPreview;
+      const {token:stop,session,thread,model,t,panel}=this.inspector;
+      const {frameId,viewId,index,request,hex,error,stale}=memoryPreview;
       if (!this.cell || token!==stop || sessionId!==session || threadId!==thread ||
           frameId!==model?.frameId || viewId!==model.viewId || index!==this.index || request!==this.request) return;
       this.busy=false;
@@ -938,18 +986,11 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.navigation.remove();
         this.output.textContent=t('变量已失效，请重新检查','Variable expired. Inspect again.');
       } else if (!hex) this.output.textContent=error || t('无法读取内存','Memory unavailable');
-      else {
-        const bytes=hex.match(/../g);
-        const relative=this.offset ? ' ('+(this.offset>0?'+':'')+this.offset+')' : '';
-        const cached=memoryPreview.cached ? t(' · 缓存',' · Cached') : '';
-        this.output.replaceChildren(el('small','',address+relative+' · '+bytes.length+' / 16 '+t('字节','bytes')+cached));
-        for (let i=0;i<bytes.length;i+=8)
-          this.output.append(el('code','',bytes.slice(i,i+8).join(' ')));
-      }
+      else this.showBytes(memoryPreview);
       // An adapter may reply after the reader moved to a different row.
-      if (document.activeElement===this.toggle && !panel.hidden && panel.scrollTop===this.top &&
-          this.box.getBoundingClientRect().bottom>panel.getBoundingClientRect().bottom)
-        revealRow(panel,tools,this.toggle);
+      const active=document.activeElement;
+      if (!panel.hidden && panel.scrollTop===this.top && (active===this.toggle || this.navigation.contains(active)))
+        this.reveal(active);
     }
   }
 

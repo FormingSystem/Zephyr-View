@@ -1144,10 +1144,43 @@ test('a variable retains eight visited memory pages until refresh, reopen or wri
   assert.equal((await read(0)).stale,true);
 });
 
+test('refresh compares only readable bytes at the same address in the current variable preview',async t=>{
+  const h=inspecting(t);
+  h.results.variables=()=>({variables:['buffer','alias'].map(name=>({name,value:'ptr',memoryReference:'opaque:buffer'}))});
+  h.event('stopped',{threadId:4});await turn();await h.act('inspect');
+  const {token,inspection:{frameId,viewId}}=h.state();
+  h.event('capabilities',{capabilities:{supportsReadMemoryRequest:true}});
+  let request=0;
+  const read=async(hex,{offset=0,address='0x2040',index=0,refresh=true,open=false}={})=>{
+    const id={frameId,viewId,index,request:++request,offset:open?undefined:offset,refresh};
+    h.results.readMemory=()=>({address,data:Buffer.from(hex,'hex').toString('base64')});
+    await h.controls.handle({op:'memoryVariable',token,threadId:4,id});
+    return h.state().memoryPreview;
+  };
+  assert.equal((await read('01020304',{open:true})).previousHex,undefined);
+  assert.equal((await read('0105')).previousHex,'0102');
+  assert.equal((await read('070809')).previousHex,'0105');
+  const cached=await read('ffffff',{refresh:false});
+  assert.equal(cached.hex,'070809');
+  assert.equal(cached.previousHex,undefined);
+  assert.equal(h.calls('readMemory').length,3);
+  assert.equal((await read('ab',{offset:16})).previousHex,undefined);
+  assert.equal((await read('cd',{offset:16,address:'0x2060'})).previousHex,undefined);
+  assert.equal((await read('ef',{offset:16,address:'0x2060',index:1})).previousHex,undefined);
+  assert.equal((await read('',{offset:16,address:'0x2060',index:1})).previousHex,undefined);
+  assert.equal((await read('42',{offset:16,address:'0x2060',index:1})).previousHex,undefined);
+  assert.equal((await read('11',{index:1})).previousHex,undefined);
+  assert.equal((await read('22',{index:1,open:true})).previousHex,undefined);
+  h.tracker.onDidSendMessage({type:'response',command:'writeMemory',success:true});
+  const afterWrite=await read('ff',{index:1});
+  assert.equal(afterWrite.stale,true);
+  assert.equal(afterWrite.previousHex,undefined);
+});
+
 test('memory stays inline with its filtered variable, rejects late replies and closes without extra reads',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',
-    exercise:()=>{
+    exercise:async()=>{
       const actions=[],host=document.getElementById('commands');
       const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
       const frame={id:4,name:'transform',line:16};
@@ -1194,10 +1227,35 @@ test('memory stays inline with its filtered variable, rejects late replies and c
       next.click();reply(actions.at(-1).id);
       refresh.click();
       expect(actions.at(-1).id.offset===16 && actions.at(-1).id.refresh,'refresh at current offset');
+      const current=actions.at(-1).id;
+      reply(current,{hex:'deadbeef',previousHex:'00adbe01'});
+      const changes=box().querySelector('details');
+      expect(changes.querySelector('summary').textContent==='2 / 4 bytes changed','count changed bytes');
+      expect([...box().querySelectorAll('mark')].map(n=>n.textContent).join(' ')==='de ef','mark only changed bytes');
+      panel.style.width='290px';
+      panel.scrollTop=0;
+      const summary=changes.querySelector('summary');
+      panel.style.maxHeight=(summary.getBoundingClientRect().bottom-panel.getBoundingClientRect().top+6)+'px';
+      summary.focus({preventScroll:true});
+      const opened=new Promise(done=>changes.addEventListener('toggle',done,{once:true}));
+      summary.click();
+      await opened;
+      expect(changes.open && changes.innerText.includes('+16 · 00 → de') && changes.innerText.includes('+19 · 01 → ef'),
+        'old values and exact offsets relative to base');
+      expect(changes.getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom &&
+        summary.getBoundingClientRect().top>=bar.inspector.tools.getBoundingClientRect().bottom,
+        'reveal expanded changes below the sticky filter');
+      expect(panel.scrollWidth<=panel.clientWidth && box().scrollWidth<=box().clientWidth,'wrap narrow preview');
+      refresh.click();
+      reply(actions.at(-1).id,{previousHex:'dead'});
+      reply(current,{previousHex:'00000000'});
+      expect(!box().querySelector('mark,details') && box().textContent.includes('No change in 2 compared bytes'),
+        'partial comparison ignores missing bytes and late replies');
+      refresh.click();
       reply(actions.at(-1).id,{stale:true});
       expect(!box().querySelector('button'),'stale handle has no more actions');
       search.value='number';search.dispatchEvent(new Event('input'));
-      expect(!box() && toggle.getAttribute('aria-expanded')==='false' && actions.length===8,'filter closes without reading');
+      expect(!box() && toggle.getAttribute('aria-expanded')==='false' && actions.length===10,'filter closes without reading');
     }}));
 
 test('narrow variable rows keep the identifier, address and actions readable through filtering and editing',

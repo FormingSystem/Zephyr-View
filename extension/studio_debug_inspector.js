@@ -468,8 +468,10 @@ class StudioDebugInspector {
     const reply={frameId,viewId,index,request};
     if (model.busy || candidateVersion!==this.version()) return {...reply,stale:true};
     const prior=this.memoryPages;
-    if (!prior || id.offset===undefined || id.refresh || prior.viewId!==viewId ||
-        prior.index!==index || prior.memoryReference!==memoryReference)
+    const continuing=prior && id.offset!==undefined && prior.viewId===viewId &&
+      prior.index===index && prior.memoryReference===memoryReference;
+    const previous=continuing && id.refresh && prior.pages.get(offset);
+    if (!continuing || id.refresh)
       this.memoryPages={viewId,index,memoryReference,pages:new Map()};
     const {pages}=this.memoryPages;
     const cached=pages.get(offset);
@@ -489,7 +491,13 @@ class StudioDebugInspector {
     }
     if (!current() || model.viewId!==viewId) return;
     if (candidateVersion!==this.version()) return {...reply,stale:true};
-    if (result.hex) retain(pages,offset,result,()=>1);
+    if (result.hex) {
+      retain(pages,offset,result,()=>1);
+      // A handle can resolve to another address on reread. Compare only
+      // the common prefix at the same address, and never cache a delta.
+      if (previous && result.address && previous.address===result.address)
+        reply.previousHex=previous.hex.slice(0,result.hex.length);
+    }
     return {...reply,...result};
   }
 

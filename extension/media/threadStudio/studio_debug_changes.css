@@ -1,6 +1,6 @@
 .studio-inspector-header,.studio-stack-tools {
   position:sticky;top:-.65rem;z-index:1;display:flex;align-items:center;flex-wrap:wrap;
-  gap:.2rem .8rem;padding:.3rem 0;background:var(--vscode-editorWidget-background,var(--vscode-editor-background));
+  gap:.2rem .8rem;padding:.3rem 0;background:var(--vscode-editorWidget-background,var(--vscode-editor-background,Canvas));
 }
 .studio-inspector-header:not(:has(> :not([hidden]))) {display:none;}
 .studio-value-tools {display:flex;align-items:center;flex-wrap:wrap;gap:.2rem .8rem;flex:1 1 18rem;min-width:0;}
@@ -85,6 +85,12 @@
 }
 .studio-memory-output {min-height:3lh;}
 .studio-memory-preview code {display:block;font-variant-numeric:tabular-nums;}
+.studio-memory-output mark {
+  color:inherit;background:var(--vscode-editor-findMatchHighlightBackground,#e6981938);
+  text-decoration:underline 2px;text-underline-offset:.12em;
+}
+#commands .studio-memory-output summary {padding:.12em 0;color:var(--vscode-textLink-foreground,LinkText);}
+.studio-memory-delta {display:flex;flex-wrap:wrap;gap:.12em 1.25em;}
 #commands .studio-peek-memory[aria-expanded=true] {
   color:var(--vscode-textLink-foreground,LinkText);background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);
 }
