@@ -159,6 +159,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     s.lastFailure=await lastBuildFailure(context,s);
     setup.applyLastConfigureResult(s.setup,s.lastFailure);
     if (!current()) return;
+    // The shared sidebar also needs the board source on non-build pages.
     s.devicetree = await devicetreeReferences(context, s);
     if (!current()) return;
     if (s.folder && vscode.workspace.isTrusted && with_files) {
@@ -170,11 +171,21 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
 
   let requestedReadiness, boardPickerFolder;
   async function refresh() {
-    if (!panel || !ready) return;
+    if (!panel?.visible || !ready) return;
     const version = ++generation;
-    // Reopening Build requests a fresh target. Explicit sidebar tasks prepare their own target.
-    const current = () => version === generation && panel && (page !== 'build' || panel.visible);
+    const current = () => version === generation && panel?.visible;
+    // Workspace, task and settings notifications can arrive together. Let
+    // the newest request win before doing any I/O. Sidebar tasks bypass this.
+    await new Promise(resolve=>setImmediate(resolve));
     if (!current()) return;
+    try {
+      await refreshVisible(version,current);
+    } catch (error) {
+      if (current()) throw error;
+    }
+  }
+
+  async function refreshVisible(version,current) {
     const s = await prepare_target(['build','configuration'].includes(page),current);
     if (!s || !current()) return;
     s.files = page==='build' ? await buildFiles(s) : [];
@@ -183,17 +194,22 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if (s.flashLoaded) s.flash=await flash.describe(s);
     if (!current()) return;
     if(page==='build' && s.folder)s.buildVariables=await setup.variables(context,s,method(s));
+    if (!current()) return;
     if(page==='configuration'&&s.folder)s.inputs=await studio.inputs(s,[...openedInputs(s).values()]);
+    if (!current()) return;
     let symbols, selectedModules, graphProjects;
     if (s.inputs) {
       const env = setup.taskEnvironment(context,s);
       [symbols, s.devicetree.catalog] = await Promise.all([studio.symbols(s, env), readDevicetreeCatalog(s, env)]);
+      if (!current()) return;
       const record = modules.selectedState(context,s,method(s));
       selectedModules = record.selected;
       graphProjects = modules.entries(s,record);
     }
     const moduleBuild = page==='modules' && s.folder ? await modules.moduleBuildRecord(s) : undefined;
+    if (!current()) return;
     const moduleRows = moduleBuild ? await modules.rows(context,s,method(s),moduleBuild.modules) : undefined;
+    if (!current()) return;
     if (moduleBuild?.file) s.files=[Uri.file(moduleBuild.file)];
     const variants=page==='workspace'?await environmentConfig.variants(s):[];
     if (!current()) return;
@@ -673,7 +689,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       if (webviewPanel !== panel) return;
       const revealed = webviewPanel.visible && !wasVisible;
       wasVisible = webviewPanel.visible;
-      if (!webviewPanel.visible && page === 'build') {
+      if (!webviewPanel.visible) {
         ++generation;
         return;
       }

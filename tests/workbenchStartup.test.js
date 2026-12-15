@@ -73,13 +73,14 @@ function setup(t) {
     },buildFiles:async()=>[]},
     './workspaceLocations':{createDiscovery:()=>({apply:async()=>{},reset(){}})},
     './effectiveManifest':{createManifestResolver:()=>({resolve:async manifest=>manifest,clear(){}})},
-    './environment':{resolve:()=>({}),compiler_choices:async()=>[]},
+    './environment':{resolve:()=>({}),compiler_choices:async()=>[],variants:async()=>[]},
     './buildSetup':{
       taskEnvironment:()=>({}),applyLastConfigureResult() {},variables:async()=>[],
       describe:async (_,s)=>({app:s.app,readiness:{configure:[],build:[]},canBuild:true,
         plan:{executable:'cmake',configure:[],build:[]}})
     },
-    './configurationFiles':{describeFiles:async()=>({})}, './modules':{scope:()=>'',clearStatusCache(){}}
+    './configurationFiles':{describeFiles:async()=>({})},
+    './modules':{scope:()=>'',clearStatusCache(){},moduleBuildRecord:async()=>({modules:[]}),rows:async()=>[]}
   };
   const loader = Module._load, source = require.resolve('../extension/workbench');
   try {
@@ -94,6 +95,59 @@ function setup(t) {
   state.resolve();
   return state;
 }
+
+for (const [action,page] of [['goWorkspace','workspace'],['goModules','modules']]) {
+  test(page+' refreshes coalesce and hidden tabs do not repeat environment or board discovery',async t=>{
+    const host=setup(t);
+    await host.send('ready');
+    await host.send(action);
+    const [panel]=host.panels;
+    await panel.send({action:'ready'});
+    assert.equal(panel.messages.at(-1).page,page);
+    assert.equal(panel.messages.at(-1).devicetree.detectionStatus,'selectBoard','sidebar needs board information');
+    host.app='visible';
+    await Promise.all(Array.from({length:10},()=>host.refresh()));
+    assert.deepEqual(host.probes,['watch','visible']);
+    let finish;
+    host.app='pending';
+    host.pending=new Promise(resolve=>{finish=resolve;});
+    const pending=host.refresh();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(host.probes.at(-1),'pending');
+    await panel.show(false);
+    finish();
+    await pending;
+    host.app='hidden';
+    for (let n=0;n<5;n++) await host.refresh();
+    assert.deepEqual(host.probes,['watch','visible','pending']);
+    assert.deepEqual(host.selections,['watch','visible']);
+    host.app='latest';
+    await panel.show(true);
+    assert.deepEqual(host.probes,['watch','visible','pending','latest']);
+    assert.equal(panel.messages.at(-1).app,'latest');
+    await host.send('goBuild');
+    assert.equal(panel.messages.at(-1).devicetree.detectionStatus,'selectBoard');
+  });
+}
+
+test('late failure from a replaced view does not disturb a successful page',async t=>{
+  const host=setup(t);
+  await host.send('ready');
+  await host.send('goBuild');
+  const [panel]=host.panels;
+  let fail;
+  host.pending=new Promise((_,reject)=>{fail=reject;});
+  const pending=panel.send({action:'ready'});
+  await new Promise(resolve=>setImmediate(()=>setImmediate(resolve)));
+  assert.deepEqual(host.probes,['watch']);
+  host.pending=undefined;
+  await host.send('goWorkspace');
+  const current=panel.messages.at(-1);
+  assert.equal(current.page,'workspace');
+  fail(Error('Old target failed'));
+  await pending;
+  assert.equal(panel.messages.at(-1),current);
+});
 
 test('a failed initial target read stops the progress indicator and can be retried',async t=>{
   const host=setup(t);
