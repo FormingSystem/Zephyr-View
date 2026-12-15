@@ -41,6 +41,32 @@
 #commands .studio-variable-path :focus-visible {outline-offset:-2px;}
 .studio-variable-actions {display:flex;align-items:baseline;flex-wrap:wrap;margin-inline-start:auto;}
 #commands :is(.studio-watch-variable:enabled,.studio-back-variable:enabled,.studio-value-tools button:enabled) {color:var(--vscode-textLink-foreground,LinkText);}
+#commands .studio-pin-watch:enabled {color:var(--vscode-textLink-foreground,LinkText);}
+#commands .studio-pin-watch[aria-pressed=true] {background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);}
+/* Preserve space for the table even with long expressions in a narrow split. */
+.studio-pinned-watches {
+  flex:1 1 100%;min-width:0;display:flex;align-items:center;gap:.4rem;
+  overflow-x:auto;scrollbar-width:thin;padding-block:.1rem;
+}
+.studio-pinned-watches:empty {display:none;}
+.studio-watch-chip {
+  display:flex;flex:none;align-items:center;max-width:100%;border-radius:4px;
+  border:1px solid var(--vscode-panel-border,#64767955);
+}
+.studio-watch-chip.studio-value-change {border-color:var(--vscode-editorInfo-foreground,#3794ff);}
+#commands .studio-watch-chip button {padding:.16em .45em;white-space:nowrap;}
+#commands .studio-watch-chip :focus-visible {outline-offset:-2px;}
+#commands .studio-watch-chip .studio-pin-reveal {
+  display:grid;grid-template-columns:minmax(0,max-content) auto minmax(0,max-content);
+  align-items:baseline;gap:.35em;min-width:0;color:var(--vscode-editor-foreground,inherit);
+}
+#commands .studio-watch-chip.studio-value-change .studio-pin-reveal {
+  grid-template-columns:minmax(0,max-content) repeat(2,auto minmax(0,max-content));
+}
+.studio-watch-chip .studio-pin-reveal code {overflow:hidden;text-overflow:ellipsis;max-inline-size:22em;}
+.studio-pin-reveal code:last-child {font-weight:600;color:var(--vscode-debugTokenExpression-value,inherit);}
+.studio-watch-error .studio-pin-reveal code:last-child {color:var(--vscode-errorForeground);}
+.studio-watch-chip .studio-unpin {flex:none;}
 .studio-located-watch {
   border-inline-start:3px solid var(--vscode-focusBorder,Highlight);
   padding:.25rem .5rem;background:color-mix(in srgb,var(--vscode-focusBorder,#3794ff) 15%,transparent);

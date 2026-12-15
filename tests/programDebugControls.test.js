@@ -714,6 +714,67 @@ test('reveal a filtered watch and return to the same variable without rebuilding
       }});
   });
 
+test('pinned watches stay visible across filters and steps, reveal the full row and discard stale values',
+  browser_required,async t=>{
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:await changedRows(t),
+      exercise:({initial,pending,ready,next})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action.op));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        bar.update(ready);
+        const {panel,search,filter,pinBar}=bar.inspector;
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(0,240));};
+        const control=i=>panel.querySelectorAll('.studio-pin-watch')[i];
+        const pin=i=>pinBar.querySelectorAll('.studio-pin-reveal')[i];
+        const table=panel.querySelector('dl');
+        control(1).click();control(0).click();
+        const count=pin(0);
+        expect(count.textContent==='count = 21 → 22' && pin(1).textContent==='count * 2 = 42 → 44','pin order');
+        panel.querySelector('[data-values=variables]').click();
+        search.value='sample_';search.dispatchEvent(new Event('input'));
+        panel.scrollTop=440;
+        const top=panel.scrollTop;
+        expect(top>0 && count.getBoundingClientRect().top>=panel.getBoundingClientRect().top,'sticky');
+        count.click();
+        const visit=panel.querySelector('.studio-located-watch');
+        expect(visit.innerText.includes('Outside filter') && document.activeElement.textContent==='Back to pin','visit');
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        expect(document.activeElement===count && Math.abs(panel.scrollTop-top)<2 && table.isConnected && visit.hidden,'return');
+        filter.click();
+        expect(pinBar.childElementCount===2 && control(1).getAttribute('aria-pressed')==='true','pins outside changes');
+        bar.update({active:true,sessionId:next.sessionId,token:'running'});
+        expect(!pinBar.textContent.includes('22'),'no stale values on resume');
+        bar.update(pending);
+        expect(count.textContent==='count = …' && count.disabled,'pending');
+        bar.update(next);
+        expect(count===pin(0) && count.textContent==='count = 22 → 23' && !count.disabled,'new sample');
+        expect(pinBar.childElementCount===2 && panel.scrollWidth<=panel.clientWidth,'no overflow');
+        const caller={...next,inspection:{...next.inspection,frameId:next.frames[1].id,previousLine:undefined,
+          watches:[{expression:'count',error:'Not in scope'},{expression:'count * 2',value:'4'}]}};
+        bar.update(caller);
+        expect(count.textContent==='count = Not in scope' && !pinBar.textContent.includes('→'),'no stale caller delta');
+        control(1).click();
+        expect(pinBar.childElementCount===1 && count===pin(0),'unpin from row');
+        pinBar.querySelector('.studio-unpin').click();
+        expect(!pinBar.checkVisibility() && control(0).getAttribute('aria-pressed')==='false','unpin from header');
+        control(0).click();
+        bar.update({...caller,inspection:{...caller.inspection,watches:[caller.inspection.watches[1]]}});
+        expect(!pinBar.childElementCount,'removed watch also disappears');
+        control(0).click();bar.update({...next,sessionId:'different'});
+        expect(!pinBar.childElementCount && actions.join()==='inspect','session isolation and no extra DAP requests');
+        panel.style.width='320px';
+        const long={expression:'long_expression'.repeat(8),previous:'previous'.repeat(14),value:'current'.repeat(16)};
+        bar.update({...next,inspection:{...next.inspection,watches:[long,...next.inspection.watches]}});
+        control(0).click();control(1).click();
+        expect(pinBar.scrollLeft>0 && pin(0).title.includes(long.value),'new pin in view and full value in title');
+        const wheel=()=>pinBar.dispatchEvent(new WheelEvent('wheel',{deltaY:-900,cancelable:true}));
+        expect(!wheel() && !pinBar.scrollLeft && wheel(),'horizontal wheel yields at the boundary');
+        expect([...pin(0).querySelectorAll('code')].every(node=>node.clientWidth>20),'reserve text for both values');
+        expect(panel.scrollWidth<=panel.clientWidth,'long values stay inside panel');
+      }});
+  });
+
 test('quick watch accepts named fields and registers but never guesses shadowed or missing expressions',async t=>{
   const h=inspecting(t);
   h.results.variables=()=>({variables:[

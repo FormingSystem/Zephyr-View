@@ -78,6 +78,9 @@ async function followRealMember(h,waitLine,target) {
     assert.equal(variables.find(row=>row.name==='value').value,'20');
     await act('followPath',{viewId,frameId,enabled:true});
     assert.equal(state.inspection.following,true,JSON.stringify(state.inspection.path));
+    const expression='packet.fields[1].value';
+    await act('watchAdd',expression);
+    assert.deepEqual(state.inspection.watches,[{expression,value:'20'}]);
     await act('next');
     await waitLine(target);
     const next=await ready();
@@ -86,12 +89,15 @@ async function followRealMember(h,waitLine,target) {
     assert.deepEqual(next.path.map(item=>item.name),['Locals','packet','fields','1']);
     const field=next.variables.find(row=>row.name==='value');
     assert.deepEqual([field.previous,field.value],['20','21']);
+    assert.deepEqual(next.watches,[{expression,previous:'20',value:'21'}]);
     const caller=state.frames.find(frame=>frame.name==='main');
     assert.ok(caller);
     await act('inspect',caller.id);
     const parent=await ready();
     assert.equal(parent.frameId,caller.id);
     assert.equal(parent.variables.find(row=>row.name==='seed').value,'35');
+    assert.equal(parent.watches[0].previous,undefined);
+    assert.ok(parent.watches[0].error);
     assert.equal(state.frame.name,'transform');
     await act('inspectClose');
     assert.equal(state.inspection,undefined);

@@ -201,8 +201,18 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.frameSlot=el('div');this.values=el('div','studio-inspector-values');this.watchRows=el('div');
       this.watchButtons=new Map();
       this.watched=new Map();
-      this.back=button(t('返回变量','Back to variable'),()=>this.endWatchVisit(true),'studio-back-variable');
-      this.back.title=this.back.textContent+' · Esc';
+      this.pins=new Map();
+      this.pinBar=el('div','studio-pinned-watches');
+      this.pinBar.setAttribute('role','group');
+      this.pinBar.setAttribute('aria-label',t('已固定的监视','Pinned watches'));
+      this.pinBar.addEventListener('wheel',event=>{
+        if (event.deltaX || !event.deltaY || event.ctrlKey || event.shiftKey || event.metaKey) return;
+        const left=this.pinBar.scrollLeft;
+        this.pinBar.scrollLeft+=event.deltaY*(event.deltaMode ? 16 : 1);
+        // Let vertical scrolling resume at either edge or when all pins fit.
+        if (this.pinBar.scrollLeft!==left) event.preventDefault();
+      },{passive:false});
+      this.back=button('',()=>this.endWatchVisit(true),'studio-back-variable');
       this.back.setAttribute('aria-keyshortcuts','Escape');
       this.outside=el('small','',t('筛选外','Outside filter'));
       this.watchRows.addEventListener('keydown',event=>{
@@ -246,7 +256,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       },'studio-follow-path');
       this.pathBar=el('div','studio-path-bar',this.trail,this.follow);
       this.followNotice=el('small');this.followNotice.setAttribute('role','status');
-      this.filters=el('div','studio-value-tools',searchBar,this.groups,this.changes,this.pathBar,this.followNotice);
+      this.filters=el('div','studio-value-tools',searchBar,this.groups,this.changes,this.pathBar,this.followNotice,this.pinBar);
       this.tools=el('div','studio-inspector-header',this.filters);
       this.watch=el('input');this.watch.placeholder=t('监视表达式','Watch expression');this.watch.setAttribute('aria-label',this.watch.placeholder);
       this.watchForm=el('form','studio-inspector-input',this.watch,el('button','',t('添加监视','Add watch')));
@@ -301,6 +311,55 @@ globalThis.ZephyrStudioToolbar = (() => {
       quick.title=quick.textContent+' '+expression;
       quick.setAttribute('aria-label',quick.title);
     }
+    labelPin(control,expression) {
+      const pinned=this.pins.has(expression);
+      control.textContent=pinned ? this.t('已固定','Pinned') : this.t('固定','Pin');
+      control.title=(pinned ? this.t('取消固定','Unpin') : this.t('固定到检查栏','Pin above values'))+' '+expression;
+      control.setAttribute('aria-label',this.t('固定监视 ','Pin watch ')+expression);
+      control.setAttribute('aria-pressed',String(pinned));
+    }
+    togglePin(row,control) {
+      if (!control.isConnected || this.inputs.disabled) return;
+      const {expression}=row;
+      if (this.pins.has(expression)) return this.unpin(expression);
+      const reveal=button('',()=>this.revealWatch(expression,reveal),'studio-pin-reveal');
+      const remove=button('×',()=>this.unpin(expression),'studio-unpin');
+      remove.title=this.t('取消固定 ','Unpin ')+expression;
+      remove.setAttribute('aria-label',remove.title);
+      const item=el('div','studio-watch-chip',reveal,remove);
+      this.pins.set(expression,{item,reveal});
+      this.pinBar.append(item);
+      this.refreshPin(expression,row);
+      this.pinBar.scrollLeft=this.pinBar.scrollWidth;
+      this.labelPin(control,expression);
+    }
+    unpin(expression) {
+      const {item,reveal}=this.pins.get(expression);
+      if (this.watchVisit?.quick===reveal) this.endWatchVisit(true);
+      const focused=item.contains(document.activeElement);
+      const sibling=item.nextElementSibling || item.previousElementSibling;
+      item.remove();
+      this.pins.delete(expression);
+      if (focused) (sibling?.firstChild || this.search).focus({preventScroll:true});
+      const control=this.watched.get(expression)?.querySelector('.studio-pin-watch');
+      if (control) this.labelPin(control,expression);
+    }
+    // A pin names an existing watch in this session. Use only the current
+    // adapter sample and its verified delta; never carry values across stops.
+    refreshPin(expression,row) {
+      const {item,reveal}=this.pins.get(expression);
+      const before=row?.previous;
+      const value=row?.error ?? row?.value ?? '…';
+      const delta=before===undefined ? value : before+' → '+value;
+      reveal.disabled=!row || this.inputs.disabled;
+      reveal.title=this.t('定位监视 ','Reveal watch ')+expression+' = '+delta;
+      reveal.setAttribute('aria-label',reveal.title);
+      reveal.replaceChildren(el('code','',expression), ' = ');
+      if (before!==undefined) reveal.append(el('code','studio-value-before',before),' → ');
+      reveal.append(el('code','',value));
+      item.classList.toggle('studio-value-change',before!==undefined);
+      item.classList.toggle('studio-watch-error',Boolean(row?.error));
+    }
     revealWatch(expression,quick,prior) {
       this.endWatchVisit(false);
       const item=this.watched.get(expression);
@@ -309,7 +368,11 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (item.hidden) item.prepend(this.outside);
       item.hidden=false;
       item.classList.add('studio-located-watch');
-      item.append(this.back);
+      const pinned=quick.classList.contains('studio-pin-reveal');
+      if (pinned) item.prepend(this.back);
+      else item.append(this.back);
+      this.back.textContent=pinned ? this.t('返回固定栏','Back to pin') : this.t('返回变量','Back to variable');
+      this.back.title=this.back.textContent+' · Esc';
       this.back.setAttribute('aria-label',this.back.textContent+' '+expression);
       if (!prior || prior.focused) {
         this.back.focus({preventScroll:true});
@@ -489,6 +552,10 @@ globalThis.ZephyrStudioToolbar = (() => {
     update(state,trusted) {
       const {t,send}=this, model=state.inspection, caps=state.capabilities || {};
       const thread=state.thread?.id;
+      if (!trusted || !state.active || state.sessionId!==this.session) {
+        this.pins.clear();
+        this.pinBar.replaceChildren();
+      }
       const changedFrame=state.token===this.token && this.frameId!==undefined && model && model.frameId!==this.frameId;
       const leavingCaller=state.token!==this.token && this.inspectingCaller;
       const reset=!trusted || !state.active || state.sessionId!==this.session || (state.paused && this.panel.hidden) || leavingCaller ||
@@ -527,6 +594,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.message.textContent=model?.error || (model?.busy ? t('正在读取…','Reading…') :
         model?.unreadableBytes ? t('无法读取的字节数','Unreadable bytes')+' · '+model.unreadableBytes : '');
       if (!model) {
+        for (const expression of this.pins.keys()) this.refreshPin(expression);
         this.frameSlot.replaceChildren();
         this.trail.replaceChildren();
         if (!this.panel.hidden && state.frame && this.waiting!==state.token) {
@@ -606,15 +674,24 @@ globalThis.ZephyrStudioToolbar = (() => {
       const watched=new Map();
       let changed=0;
       for (const row of watches) {
-        const item=el('div','studio-watch-row',this.display(row,row.expression+' = '),
+        const pin=button('',()=>this.togglePin(row,pin),'studio-pin-watch');
+        this.labelPin(pin,row.expression);
+        const actions=el('div','studio-variable-actions',
           button(t('移除','Remove'),()=>{
             if (this.watchVisit?.item===item) this.endWatchVisit(true);
             send('watchRemove',row.expression);
-          }));
+          }),pin);
+        const item=el('div','studio-watch-row',this.display(row,row.expression+' = '),actions);
+        if (this.pins.has(row.expression)) this.refreshPin(row.expression,row);
         if (!this.watched.has(row.expression)) this.labelWatch(row.expression,true);
         watched.set(row.expression,item);
         if (row.previous!==undefined) {item.classList.add('studio-value-change');changed++;}
         this.indexRow(row,item);
+      }
+      for (const expression of this.pins.keys()) {
+        if (watched.has(expression)) continue;
+        if (this.model.busy) this.refreshPin(expression);
+        else this.unpin(expression);
       }
       for (const name of this.watched.keys()) if (!watched.has(name)) this.labelWatch(name,false);
       this.watched=watched;
