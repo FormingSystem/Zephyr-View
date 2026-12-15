@@ -136,7 +136,7 @@
     },
     "menus": {
       "editor/context": [
-        {"command":"zephyrWorkbench.searchManual","when":"!isInDiffEditor && (editorLangId == c || editorLangId == cpp)","group":"navigation@10"},
+        {"command":"zephyrWorkbench.searchManual","when":"!isInDiffEditor && (editorLangId == c || editorLangId == cpp || editorLangId == kconfig || resourceFilename =~ /^(Kconfig(\\..*)?|\\.config|.*_defconfig)$/i || (zephyrWorkbench.available && resourceExtname == .conf))","group":"navigation@10"},
         {"command":"zephyrWorkbench.trackObject","when":"!isInDiffEditor && (editorLangId == c || editorLangId == cpp)","group":"navigation@9"}
       ],
       "editor/title": [

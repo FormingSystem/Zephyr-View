@@ -7,10 +7,38 @@ const {randomBytes} = require('node:crypto');
 const {isZephyrSource} = require('./checkout');
 const {ManualConfiguration,configurationSource,settingName} = require('./manualConfiguration');
 
+function configurationTerm(document,selection) {
+  const file=path.basename(document.fileName || '');
+  const definition=/^Kconfig(\..*)?$/i.test(file);
+  if (!definition && document.languageId!=='kconfig' && !/(\.conf|^\.config|_defconfig)$/i.test(file)) return '';
+  const {line,character}=selection.active;
+  const text=document.lineAt(line).text;
+  // Values may include credentials. Only use the key, even if the click
+  // or the editor selection covers the right hand side of the assignment.
+  const assignment=text.match(/^\s*(?:#\s*(CONFIG_\w+)\s+is not set\b|(CONFIG_\w+)\s*=)/);
+  if (assignment) return assignment[1] || assignment[2];
+  if (!definition && document.languageId!=='kconfig') return '';
+  const declaration=text.match(/^\s*(?:menu)?config\s+([A-Za-z_]\w*)\b/);
+  if (declaration) return 'CONFIG_'+declaration[1];
+  // Recognize identifiers in Kconfig expressions, excluding prompts and comments.
+  if (!/^\s*(?:depends\s+on|visible\s+if|select|imply|default|if|range|def_bool|def_tristate)\s+/.test(text)) return '';
+  const position=selection.isEmpty ? character : selection.start.character;
+  for (const match of text.matchAll(/"(?:\\.|[^"\\])*"?|#.*|\b[A-Z_]\w*\b/g)) {
+    if (position>=match.index && position<=match.index+match[0].length && /^[A-Z_]/.test(match[0]))
+      return 'CONFIG_'+match[0];
+  }
+  return '';
+}
+
 function selectedTerm(editor, resource) {
-  if (!editor || !['c','cpp'].includes(editor.document.languageId)) return '';
+  if (!editor) return '';
   const {document,selection} = editor;
   if (resource && resource.toString() !== document.uri.toString()) return '';
+  if (!['c','cpp'].includes(document.languageId)) {
+    if ((!resource && selection.isEmpty) || (!selection.isEmpty && !selection.isSingleLine)) return '';
+    const symbol=configurationTerm(document,selection);
+    return symbol.length<=120 ? symbol : '';
+  }
   if (!selection.isEmpty && selection.isSingleLine) {
     const text = document.getText(selection).trim();
     return text.match(/^([a-zA-Z_]\w{0,119})\s*\(.*\)\s*;?$/)?.[1] || text.slice(0,120);

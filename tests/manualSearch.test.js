@@ -183,6 +183,30 @@ test('context search only uses the active C/C++ selection or clicked identifier'
   assert.equal(selectedTerm(editor),'');
 });
 
+test('configuration editors look up only symbols, including unset lines and Kconfig dependencies',()=>{
+  const menu=require('../extension/package.json').contributes.menus['editor/context']
+    .find(item=>item.command==='zephyrWorkbench.searchManual');
+  assert.match(menu.when,/Kconfig/);
+  assert.match(menu.when,/zephyrWorkbench\.available && resourceExtname == \.conf/);
+  const lookup=(fileName,text,character=0,selected=false,resource='file',languageId='plaintext')=>{
+    const position={line:0,character};
+    return selectedTerm({document:{uri:'file',fileName,languageId,lineAt:()=>({text})},
+      selection:{isEmpty:!selected,active:position,start:position,isSingleLine:true}},resource);
+  };
+  assert.equal(lookup('prj.conf','CONFIG_WIFI_PASSWORD="private"',23),'CONFIG_WIFI_PASSWORD');
+  assert.equal(lookup('.config','  # CONFIG_LOG is not set',8),'CONFIG_LOG');
+  assert.equal(lookup('board_defconfig','CONFIG_UART=y',3,true,null),'CONFIG_UART');
+  assert.equal(lookup('Kconfig.board','menuconfig SERIAL'),'CONFIG_SERIAL');
+  assert.equal(lookup('Kconfig','   depends on SERIAL && !LOG',26),'CONFIG_LOG');
+  assert.equal(lookup('Kconfig','   default "NOT_A_SYMBOL"',16),'');
+  assert.equal(lookup('Kconfig','   select SERIAL # IGNORE',20),'');
+  assert.equal(lookup('Kconfig','   config SERIAL',7,false,null),'');
+  assert.equal(lookup('Kconfig','   config SERIAL',7,true,'other'),'');
+  assert.equal(lookup('notes.md','CONFIG_LOG=y'),'');
+  assert.equal(lookup('prj.conf','# CONFIG_SERIAL=y'),'');
+  assert.equal(lookup('project','config Test_Item',1,false,'file','kconfig'),'CONFIG_Test_Item');
+});
+
 test('the manual worker follows the active checkout and refuses stale result IDs', {timeout:12000}, async t=>{
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'zv-manual-'));
   const source = path.join(root,'source');
