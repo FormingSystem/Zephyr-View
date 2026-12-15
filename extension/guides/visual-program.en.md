@@ -50,6 +50,8 @@ Select the `host_props` relationship on `sd_card` to read the member declaration
 
 The type picker in the upper left sets the diagram focus. The canvas shows its immediate neighbors in groups of four. Choose **Show remaining members** to expand a type. Drag the background to pan, use Ctrl + wheel to zoom, or use the center button to return to the current type.
 
+In a **Project source** class diagram, choose **Browse members** on a type with more than 96 members. Each page shows up to 12 members. Use the arrows to change pages and click the range between them to collapse the list. Selecting a member in the source, search results or a relationship opens its page directly.
+
 To share the diagram, choose **Export PlantUML…** and save a `.puml` file. It contains the resolved types and relationships for the current file. If PlantUML is installed, choose **Preview with PlantUML** after saving to use its configured local or server renderer. The built-in view and export both work offline. [PlantUML extension guide](https://marketplace.visualstudio.com/items?itemName=jebbs.plantuml)
 
 ## Trace a pipeline, a sequence and a control-flow branch
@@ -157,6 +159,8 @@ Suppose `main` and the work handler `save_work_fn` both reach `save_config` thro
 - Select a file, line and column to start a walkthrough. On a shared section, the walkthrough follows only the known path from that call to the target, leaving the entry unspecified. Choose **Back to position** to resume reading.
 - For equally short paths or multiple call sites, select the entry under **Needs confirmation · Choose call site**, then choose by line and column. Use **Change entry** or **Previous choice** to try another route.
 
+In **Choose call site** or **Compare paths**, filter by function, argument, condition, file and source position together. For example, `emit READY_OFF L3` finds calls to `emit` containing `READY_OFF` on line 3. For multiple calls on that line, use `L3:34` to specify a column.
+
 **Compare paths from one entry.** If `main` can also call `save_config` directly, choose a path on the row for `main` in the entry list.
 
 - Select the entry name `main` to follow the shortest path, `main → save_config`. If several paths tie for shortest, choose the call site.
@@ -257,6 +261,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
    When at least seven other accesses are available, select **Choose comparison site**. Choose an operation, then combine function, API, file, location and entry terms with spaces. For example, `collect IRQ 7 L101` finds line 101 reachable through direct calls from interrupt 7 and excludes interrupt 70. Each page lists six sites. Selecting one updates only the comparison side, keeping the current path and editor position. In the search box, press `↓` to focus the first result or `Enter` to choose it. Press `Esc` to clear the search, then again to close it.
 
    After you select a result, **Previous comparison** and **Next comparison** visit only matching accesses. **Choose comparison site** reopens on the current page. Editing the query and closing without choosing a result keeps the prior filter. **Clear filter** preserves both positions. Changing the operation also clears the filter.
+
+   Choose **Swap accesses** to switch the two access sites and their paths. Swap them back immediately to restore the original filter, page and positions.
 
    To see where the paths first diverge, choose **Shared entries** and select a thread or IRQ to trace its paths to both accesses. Each registration has its own entry even when several threads or IRQs share a handler. If there are several possible calls, select a line and column on each side to highlight the first difference. Selecting an entry under **Current only** or **Comparison only** updates just that side. If either entry is unresolved, Studio cannot tell whether the two sites share an entry.
 
@@ -364,6 +370,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
 4. Open **Inspect state**, select a frame under **Inspect frame**, enter an expression and choose **Add watch**. After stepping or changing frames, locals appear first. A watch showing `…` is still being evaluated. Adding a watch evaluates only the new expression. Choosing **Remove** leaves the other watches unchanged.
 
    **Reading watches 1/2** means one of two evaluations has returned. Its value or error appears immediately in the list and on the pin, while pending rows show `…`. Changes and history update when all evaluations finish. Writing a variable during the read marks affected results as **Value invalidated**.
+
+   **Add watch** reveals the new result. Entering the same expression again locates the existing row, ignoring leading and trailing spaces. A row hidden by the current filter appears temporarily as **Outside filter**. Choose **Back to input** or press `Esc` to restore the original filter and scroll position.
 
    Use **Previous frame** and **Next frame** to move through loaded frames in numerical order. Click the file and line to see the inspected frame in the editor with the inspector open. Choose **Reveal pause location** on the toolbar to see the source for frame `#0`.
 
