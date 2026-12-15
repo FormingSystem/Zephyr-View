@@ -33,7 +33,13 @@ Choose **Search Zephyr manual** in the sidebar or search for **Search Zephyr Man
 
 When space allows, the manual shows results on the left and a preview on the right. In narrow or short panes the preview opens below the selected result. Press `↓` in the search box to enter the list, then use `↑` and `↓` to preview results. Choose **Open file** or press `Enter` on an expanded result to open the matching line beside the manual. Pressing `Enter` in the search box opens the first result on the page.
 
-An API preview shows the declaration separately from the parameters and return values in its Doxygen comment. Unsupported or truncated comments appear as plain text. Follow a linked API name in the preview to look it up. Click the back arrow or press `Alt+←` to return to the previous query and reading position.
+An API preview shows the declaration separately from the parameters and return values in its Doxygen comment. Unsupported or truncated comments appear as plain text. Follow a linked API name in the preview to look it up.
+
+Search for `CONFIG_SERIAL` on its own or select a linked `CONFIG_*` name in a document preview. **Current build** shows the last generated value in the selected target’s matching `zephyr/.config`. Select the line number to open that line. Sysbuild uses the main image. The manual reads only the generated file. It skips draft edits and command-line `-D` flags.
+
+A value of `n` means **Disabled**. **Not listed in this build** means the file has no entry for that setting. If you see **No matching build configuration**, check the application and board, then run **Configure**.
+
+Choose **← Back** or **→ Forward**, or press `Alt+←` or `Alt+→`, to restore a query, category and reading position. The manual keeps up to 24 steps, including lookups from the editor, concurrency diagram and preview links. Typing a query counts as one step.
 
 When you open the manual, Zephyr View indexes the selected local Zephyr checkout. It covers `.rst` and `.md` files in `doc/` and selected API declarations with documentation comments in `include/zephyr/`. It skips directories such as `releases`, `images` and `build`. Without a valid local checkout or in an untrusted workspace, search covers only the bundled user guide.
 
