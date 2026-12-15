@@ -566,7 +566,7 @@ class studio_project_flow {
     this.onObjectFocus?.();
   }
 
-  async object_location({op,revision,key,use,site,trace}) {
+  async object_location({op,revision,key,use,site,trace,preserveFocus}) {
     if (this.disposed || !this.api.workspace.isTrusted || revision!==this.revision || revision!==this.serial) return;
     const object=this.by_object?.get(key);
     if (!object) return;
@@ -605,7 +605,8 @@ class studio_project_flow {
       if (shown && current()) highlight();
       return shown;
     }
-    return this.sources.reveal_document(doc,location.line,false,location.column);
+    return this.sources.reveal_document(doc,location.line,false,location.column,undefined,
+      {preserveFocus:op==='objectLocation' && preserveFocus===true});
   }
 
   async rename_object({op,revision,key,name,request,token}) {
@@ -701,7 +702,7 @@ class studio_project_flow {
     this.send({type:'projectControlFlow',id,revision,request,graph:graph || {issue:'unsupported'}});
   }
 
-  async reveal({revision,id,op}) {
+  async reveal({revision,id,op,preserveFocus}) {
     if (!this.api.workspace.isTrusted || this.disposed || !Number.isSafeInteger(revision) || !Number.isSafeInteger(id)) return;
     const latest=this.navigation=Symbol();
     const source_request=this.sources.request;
@@ -721,7 +722,8 @@ class studio_project_flow {
       }
       row=matches[0];
     }
-    if (op!=='definition') return this.sources.reveal_document(doc,row.line,false,row.column || 0);
+    if (op!=='definition') return this.sources.reveal_document(doc,row.line,false,row.column || 0,undefined,
+      {preserveFocus:op==='reveal' && preserveFocus===true});
     if (row.direction!=='call') return;
     const version=doc.version;
     const opened=await this.sources.reveal_document(doc,row.line,false,row.column);

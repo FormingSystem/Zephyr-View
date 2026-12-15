@@ -287,6 +287,23 @@ test('object navigation resolves exact use handles against the current project r
   assert.equal(opened.length,1);
 });
 
+test('only explicit read-along requests retain focus on call and tracked object jumps',async t=>{
+  const {flow,docs,messages,sources}=host_fixture();t.after(()=>flow.dispose());
+  docs[0].text='static int counter;\nint main(void) { sample(); return counter; }';
+  await flow.refresh();
+  const {trackedObjects,revision,functions}=messages.at(-1);
+  const object=trackedObjects.find(o=>o.name==='counter');
+  const use=object.uses.findIndex(row=>row.role==='read');
+  const {id}=functions.find(fn=>fn.name==='main').calls[0];
+  const opened=[];
+  sources.reveal_document=(doc,line,edit,column,selection,options)=>opened.push([line,column,options.preserveFocus]);
+  for (const preserveFocus of [true,'true',undefined]) {
+    await flow.reveal({revision,id,op:'reveal',preserveFocus});
+    await flow.object_location({revision,key:object.key,use,op:'objectLocation',preserveFocus});
+  }
+  assert.deepEqual(opened,[true,false,false].flatMap(focus=>[[2,17,focus],[2,34,focus]]));
+});
+
 test('unindexed application source participates in rename checks and can be explicitly focused',async t=>{
   const {flow,api,docs}=host_fixture();t.after(()=>flow.dispose());
   const inactive=new uri('/work/app/alternate/driver.c'),assembly=new uri('/work/app/vectors.S');
