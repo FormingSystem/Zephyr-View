@@ -1653,6 +1653,48 @@ function exercise(markdown) {
     check(messages.at(-1).type==='manualLink' && messages.at(-1).inSection,'full section link scope');
     expansion().click();
     check(messages.at(-1).inSection===false && messages.at(-1).at===1,'collapse at same match');
+    send({type:'index',session:6,root:'/history'});
+    const visits=document.querySelector('.history-toggle');
+    const visitPanel=document.querySelector('.history-panel');
+    const filter=document.querySelector('.history-filter');
+    function visit(query,sequence) {
+      send({type:'query',query,kind:'all',page:0});
+      send({...data,session:6,query,sequence,items:[{...item,title:query+' <code>',line:sequence}]});
+      if (!document.querySelector('.hit[open]')) document.querySelector('summary').click();
+    }
+    visit('old',40);
+    visit('middle',41);
+    check(visits.hidden,'one back step needs no history picker');
+    visit('latest',42);
+    visits.click();
+    check(document.activeElement===filter && !visitPanel.hidden,'focus history filter');
+    key(filter,'ArrowDown');
+    check(document.activeElement.textContent.includes('middle'),'nearest first');
+    key(document.activeElement,'Escape');
+    check(visitPanel.hidden && document.activeElement===visits,'escape restores focus');
+    visits.click();
+    filter.value='absent';
+    filter.dispatchEvent(new Event('input'));
+    check(visitPanel.querySelector('.empty') && !visitPanel.querySelector('button'),'empty history filter');
+    filter.value='KERNEL.h OLD L40';
+    filter.dispatchEvent(new Event('input'));
+    check(visitPanel.querySelectorAll('button').length===1 && !visitPanel.querySelector('code'),'match file, title and line as text');
+    const beforeJump=messages.length;
+    key(filter,'Enter');
+    check(visitPanel.hidden && messages.length===beforeJump+1 && messages.at(-1).query==='old','jump directly with one search');
+    visit('old',40);
+    visits.click();
+    const nextVisits=visitPanel.querySelectorAll('button');
+    check(nextVisits.length===2 && nextVisits[0].textContent.includes('middle'),'forward retains skipped steps');
+    nextVisits[1].click();
+    check(messages.at(-1).query==='latest' && visitPanel.hidden,'jump forward by mouse');
+    visit('latest',42);
+    visits.click();
+    field.focus();
+    check(visitPanel.hidden,'outside focus closes history');
+    visits.click();
+    send({type:'index',session:7,root:'/new'});
+    check(visitPanel.hidden && !visitPanel.querySelector('button') && visits.hidden,'index switch discards history');
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
 }

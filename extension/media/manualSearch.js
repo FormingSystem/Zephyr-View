@@ -72,6 +72,32 @@
   const back=button('←',()=>navigate(history,future));
   const forward=button('→',()=>navigate(future,history));
   back.hidden=forward.hidden=true;
+  const historyName=t('阅读记录','Reading history');
+  const historyToggle=button('',toggleHistory);
+  historyToggle.className='history-toggle';
+  historyToggle.hidden=true;
+  historyToggle.title=historyName;
+  historyToggle.setAttribute('aria-label',historyName);
+  historyToggle.setAttribute('aria-haspopup','dialog');
+  historyToggle.setAttribute('aria-expanded','false');
+  const clock=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  clock.setAttribute('viewBox','0 0 20 20');
+  clock.setAttribute('aria-hidden','true');
+  const hand=document.createElementNS(clock.namespaceURI,'path');
+  hand.setAttribute('d','M2 3v5h5 M2.5 8a7.6 7.6 0 1 1 1 6 M10 6v4l3 2');
+  clock.append(hand);
+  historyToggle.append(clock);
+  const barContainer=el('div','bar-container');
+  const historyPanel=el('section','history-panel');
+  historyPanel.hidden=true;
+  historyPanel.setAttribute('role','dialog');
+  historyPanel.setAttribute('aria-label',historyName);
+  const historyFilter=el('input','history-filter');
+  historyFilter.type='search';
+  historyFilter.placeholder=t('按关键词、标题或文件查找','Filter by query, title or file');
+  historyFilter.setAttribute('aria-label',historyFilter.placeholder);
+  const historyList=el('div','history-list');
+  historyPanel.append(historyFilter,historyList);
   const statusLine=el('div','status-line');
   const walk=el('div','result-walk');
   const prior=button('‹',()=>stepResult(-1));
@@ -91,9 +117,10 @@
     else return;
     event.preventDefault();
   });
-  bar.append(back,forward,input,reload);
+  bar.append(back,forward,historyToggle,input,reload);
+  barContainer.append(bar,historyPanel);
   statusLine.append(status,outline,walk);
-  header.append(bar,tabs,examples,statusLine,progress);
+  header.append(barContainer,tabs,examples,statusLine,progress);
   selectTab();
   matches.append(results,pages);
   workspace.append(matches,reader);
@@ -233,6 +260,8 @@
   const history = [], future = [];
   let selected, restore, automatic=true, editing=false;
   function navigationButtons() {
+    closeHistory();
+    historyToggle.hidden=history.length+future.length<2;
     const hidden=!history.length && !future.length;
     for (const [control,stack,label] of [
       [back,history,t('后退','Back')+' (Alt+←)'],[forward,future,t('前进','Forward')+' (Alt+→)']
@@ -249,9 +278,70 @@
   }
   function bookmark() {
     if (restore?.query!==undefined) return restore;
-    return {query:current?.query ?? input.value,kind,page,within,group,fileIndex,selected,section:comparisonView(),at:selectedItem()?.point?.at,inSection:selectedItem()?.inSection,
+    const item=selectedItem();
+    const line=item ? 'L'+item.line+(item.point ? ':'+(item.point.column+1) : '') : undefined;
+    return {query:current?.query ?? input.value,kind,page,within,group,fileIndex,selected,section:comparisonView(),
+      title:item?.title,file:item?.file ?? within,line,at:item?.point?.at,inSection:item?.inSection,
       scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
+  function closeHistory() {
+    if (historyPanel.hidden) return;
+    historyPanel.hidden=true;
+    historyToggle.setAttribute('aria-expanded','false');
+    historyList.replaceChildren();
+    historyFilter.value='';
+  }
+  function toggleHistory() {
+    if (!historyPanel.hidden) return closeHistory();
+    historyPanel.hidden=false;
+    historyToggle.setAttribute('aria-expanded','true');
+    listVisits();
+    historyFilter.focus({preventScroll:true});
+  }
+  function listVisits() {
+    const words=historyFilter.value.toLowerCase().trim().split(/\s+/);
+    historyList.replaceChildren();
+    for (const [from,to,arrow,direction] of [
+      [history,future,'←',t('后退','Back')],[future,history,'→',t('前进','Forward')]
+    ]) {
+      for (let distance=1;distance<=from.length;distance++) {
+        const visit=from.at(-distance);
+        const name=visit.query || t('目录','Contents');
+        const title=visit.title && visit.title!==name ? name+' · '+visit.title : name;
+        const detail=[kinds[visit.kind],visit.line,visit.file?.split(/[\\/]/).pop()].filter(Boolean).join(' · ');
+        const label=[direction+' '+title,kinds[visit.kind],visit.file,visit.line].filter(Boolean).join(' · ');
+        const haystack=label.toLowerCase();
+        if (!words.every(word=>haystack.includes(word))) continue;
+        const choice=button('',()=>{
+          if (from.at(-distance)!==visit) return;
+          navigate(from,to,distance);
+          historyToggle.focus({preventScroll:true});
+        });
+        choice.title=label;
+        choice.setAttribute('aria-label',label);
+        choice.append(el('span','',arrow),el('strong','',title),el('small','',detail));
+        historyList.append(choice);
+      }
+    }
+    if (!historyList.childElementCount) historyList.append(el('small','empty',t('没有匹配的记录','No matching visits')));
+    historyList.scrollTop=0;
+  }
+  historyFilter.addEventListener('input',listVisits);
+  historyPanel.addEventListener('keydown',event=>{
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const row=event.target.closest('button');
+    if (event.key==='Escape') {
+      closeHistory();
+      historyToggle.focus({preventScroll:true});
+    } else if (event.key==='Enter' && !row) historyList.querySelector('button')?.click();
+    else if (event.key==='ArrowDown') (row ? row.nextElementSibling : historyList.querySelector('button'))?.focus();
+    else if (event.key==='ArrowUp') (row?.previousElementSibling || historyFilter).focus();
+    else return;
+    event.preventDefault();
+  });
+  for (const type of ['focusin','pointerdown']) document.addEventListener(type,event=>{
+    if (!historyPanel.hidden && !historyPanel.contains(event.target) && !historyToggle.contains(event.target)) closeHistory();
+  });
   function remember() {
     editing=false;
     if (current && !current.loading) {
@@ -346,10 +436,12 @@
     restore={symbol:term};
     input.focus({preventScroll:true});
   }
-  function navigate(from,to) {
-    if (!from.length) return;
+  function navigate(from,to,distance=1) {
+    if (distance<1 || distance>from.length) return;
     editing=false;
     to.push(bookmark());
+    // Move past intermediate visits without fetching or rendering them.
+    for (let step=1;step<distance;step++) to.push(from.pop());
     const previous=from.pop();
     navigationButtons();
     input.value=previous.query;
