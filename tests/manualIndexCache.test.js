@@ -60,3 +60,34 @@ test('in-file phrase matches precede scattered words without renumbering the out
   index.add('api',within,'/** Locate a shared path. */ int one(void);\n/** Locate shared. */ int two(void);');
   assert.deepEqual(index.search({within,query:'locate shared'}).items.map(row=>row.title),['one','two']);
 });
+
+test('filtered results reuse recent positions across searches without retaining oversized lists',()=>{
+  const index=new ManualIndex();
+  index.add('doc','topics.rst','Topic\n=====\nalpha beta gamma delta epsilon');
+  const visit=query=>{
+    const page=index.resultPage({query,kind:'doc'},0,'topic');
+    assert.equal(page.total,1);
+    return index.resultFilter;
+  };
+  const first=visit('alpha');
+  const second=visit('beta');
+  visit('gamma');
+  visit('delta');
+  assert.equal(index.resultFilters.size,3);
+  assert.equal(visit('alpha'),first);
+  visit('epsilon');
+  assert.equal(index.resultFilters.has(second.ids),false,'drop the oldest idle set');
+  const heavy=Array(22000).fill(0);
+  index.resultIndices(heavy,'topic');
+  assert.equal(visit('alpha'),first);
+  assert.equal(index.resultFilters.has(heavy),false,'an oversized set does not evict smaller ones');
+  const mid=Array(12000).fill(0);
+  index.resultIndices(mid,'topic');
+  index.resultIndices([...mid],'topic');
+  visit('gamma');
+  assert.equal(index.resultFilters.has(mid),false,'bound aggregate position storage');
+  index.add('doc','new.rst','Fresh\n=====\nalpha');
+  assert.equal(index.resultFilters.size,0);
+  assert.equal(index.resultFilter,undefined);
+  assert.notEqual(visit('alpha'),first);
+});

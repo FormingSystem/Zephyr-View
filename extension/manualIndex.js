@@ -626,6 +626,7 @@ class ManualIndex {
     this.annotationHits=new WeakMap();
     this.exampleRankings=new WeakMap();
     this.exampleFilters=new Map();
+    this.resultFilters=new Map();
     this.contents = {all:[], api:[], doc:[], guide:[]};
     this.sources = new Map();
     this.symbols = new Set();
@@ -696,6 +697,7 @@ class ManualIndex {
     this.annotationHits.delete(this.contents);
     this.exampleRankings.delete(this.contents);
     this.exampleFilters.clear();
+    this.resultFilters.clear();
     this.active=this.resultFilter=this.exampleFilter=undefined;
     this.declarations=undefined;
   }
@@ -1209,10 +1211,35 @@ class ManualIndex {
     return {ids,byName,byBlock,cost,suggestions:suggestions.slice(0,5),recent:new Map()};
   }
 
+  // Keep up to three inactive searches beside the current one. Charge both
+  // the filtered positions and possible materialized IDs to the same budget.
+  // Only the active search can exceed it. IDs are stable until clearResults.
+  switchResultFilter(ids) {
+    const parked=this.resultFilters;
+    const next=parked.get(ids);
+    if (next) parked.delete(ids);
+    const previous=this.resultFilter;
+    if (previous) {
+      let cost=previous.ids.length;
+      for (const row of previous.recent.values()) cost+=2*row.indices.length;
+      if (cost<=65536) {
+        previous.cost=cost;
+        for (const entry of parked.values()) cost+=entry.cost;
+        while (parked.size>=3 || cost>65536) {
+          const oldest=parked.keys().next().value;
+          cost-=parked.get(oldest).cost;
+          parked.delete(oldest);
+        }
+        parked.set(previous.ids,previous);
+      }
+    }
+    this.resultFilter=next ?? {ids,recent:new Map()};
+  }
+
   resultIndices(ids,filter) {
     // A short history of typed prefixes makes backspacing and paging cheap.
     // Numeric jumps are absolute, so '#10' cannot narrow the result of '#1'.
-    if (this.resultFilter?.ids!==ids) this.resultFilter={ids,recent:new Map()};
+    if (this.resultFilter?.ids!==ids) this.switchResultFilter(ids);
     const {recent}=this.resultFilter;
     // Keep @symbols case sensitive. A prefix of a symbol does not yield
     // a superset of its exact matches, so never refine from such a prefix.
