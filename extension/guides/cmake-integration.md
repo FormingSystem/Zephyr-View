@@ -50,6 +50,8 @@
 
   如果当前 Zephyr 的 LLVM 分支直接要求载入 SDK 的 `cmake/zephyr/llvm/generic.cmake`，缺少这个文件时，目标编译器列表会跳过该 LLVM 候选。补齐 SDK 后刷新列表即可。可选引入和厂商自定义路径按各自的集成方式处理。
 
+  在 ARM 目标上使用 Zephyr SDK 的 LLVM 编译器时，若构建只记录了通用的 `gdb` 或没有找到 GDB，**自动调试**会优先查找同一套 SDK 的 `arm-zephyr-eabi-gdb`。显式设置的 `CMAKE_GDB`、带工具链前缀的 GDB 以及 `gdb-multiarch` 保留原有选择。
+
   对于在 `target.cmake` 末尾直接追加到 `TOOLCHAIN_C_FLAGS` 的 `--config` 参数，列表还会核对 SDK 的 `cmake/zephyr/llvm/` 下明确指定的配置文件，例如 `clang_compiler_rt.cfg`。缺文件时，补齐后重新检测。条件参数和自定义路径由 CMake 解析。
 
   如果当前映像的 `.config` 中有 `CONFIG_CPP=y`，扩展还会在该 SDK 编译器目录下查找同目标的 `g++` 或 `clang++`。缺少对应驱动时，该工具链不会出现在候选列表里。未启用 C++ 或仅选了开发板时，按 C 编译器检查。

@@ -97,7 +97,7 @@ In a trusted workspace, scroll to Thread States to see the state diagram. Click 
 
 Search for `Preemptive Time Slicing` and open the first scheduling diagram. Use the arrows above the image or the left and right arrow keys to browse local illustrations in the current preview. In a narrow split, choose **Actual size** and drag the image to follow the timeline. Closing the viewer returns you to the image you opened.
 
-Use words from the same source line to filter across all pages. Enter `L98` to restrict results to line 98, or `L98:41 FIFO` to find a match at column 41 of that line when the line contains `FIFO`. Lines and columns start at 1. Clear the filter to show all matches in the section.
+Use words from the same source line to filter across all pages. Enter `L98` to restrict results to line 98, or `L98:41 FIFO` to find a match at column 41 of that line when the line contains `FIFO`. Lines and columns start at 1. Clear the filter to show all matches in the section. While the filter updates, the previous rows are dimmed. Wait for the new results to select a row, or press `Enter` to open the first new match.
 
 Enter `L20-40 FIFO` to find matches on lines that contain `FIFO` between source lines 20 and 40 inclusive. The search stays within this section. Select **×** next to `FIFO` to keep the range and try another word.
 
@@ -110,6 +110,8 @@ If a term occurs both inside and outside a Markdown table, open **Matches in thi
 The same filters work in regular RST `list-table` directives in the Zephyr manual. Search for `sys_clock_idle_enter`, select the match under `something pending` in **Timer Drivers**, then choose **Open file** to see the corresponding call. Long table excerpts repeat the column headings. You can copy code examples directly from cells. Unsupported directives retain their source text.
 
 Search **Network Shell** for `CONFIG_NET_DHCPV4_SERVER` to see `net dhcpv4` and its prerequisites together. Narrow panes show one card per row. Wider panes show columns. Inline RST `csv-table` cells can contain commas, quotes and line breaks. Choose **Open file** to jump to the line containing the setting. Tables that reference external files or URLs keep their original directives.
+
+Search the current Zephyr manual for `synchronization/mutexes.rst` and open **Scheduling, Interrupts, and Synchronization**. Select **Mutexes** in the contents to read that chapter. Choose **←** to return to the original path match. File paths distinguish chapters with identical titles. The contents link only to unambiguous local documents in the index. Wildcards are left unexpanded.
 
 You can also search by column in rectangular grids drawn with `+` and `|`. Search for `command` in **Shell command line execute request** in `smp_group_9.rst`. In **Matches in this section**, enter `arguments @col:2` to find both the argument description and the optional argument. **Open file** takes you to the matched word even if the cell wraps across source lines. If several rows share a label in the first column, you can find each one by that label. Try `nrf5340dk @col:6` in **Hardware support hierarchy** in `board_porting.rst` to locate `cpuapp` and `cpunet` separately. In SMP packets and ZMS storage layouts, selecting a match highlights all bytes in the field. The `@col` filter uses the starting column. On narrow screens, fixed-width permission tables show only nonempty entries. Tables that cannot be reliably parsed keep their source layout.
 

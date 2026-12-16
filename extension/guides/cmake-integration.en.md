@@ -50,6 +50,8 @@ Under **Workspace → Environment setup**, check CMake, Ninja, a Python installa
 
   When the LLVM branch of the current Zephyr checkout directly requires `cmake/zephyr/llvm/generic.cmake` from the SDK, the target compiler picker skips LLVM candidates missing that file. Restore the SDK file and refresh the list. Optional includes and custom vendor paths keep their own integration rules.
 
+  For an ARM target built with LLVM from the Zephyr SDK, **Auto debug** first looks for `arm-zephyr-eabi-gdb` in the same SDK when the build records a generic `gdb` or finds no GDB. Explicit `CMAKE_GDB` settings, prefixed cross debuggers and `gdb-multiarch` keep their existing priority.
+
   The picker also checks literal `--config` files under the SDK’s `cmake/zephyr/llvm/` directory, such as `clang_compiler_rt.cfg`, when `target.cmake` appends them directly to `TOOLCHAIN_C_FLAGS` at the end. Restore missing files and refresh the list. CMake resolves conditional flags and custom paths.
 
   With `CONFIG_CPP=y` in the current image’s `.config`, the picker also checks for the matching `g++` or `clang++` in the same SDK compiler directory. Toolchains missing that driver are omitted. If C++ is disabled or only the board is known, the picker checks the C compiler.

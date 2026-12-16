@@ -66,7 +66,7 @@ Select the `host_props` relationship on `sd_card` to read the member declaration
 
 The type picker in the upper left sets the diagram focus. Each group shows up to four immediate neighbors and up to five links between any two types. Use **Previous relationships** and **Next relationships** to page through the links, or select a field declaration in the editor to open its group. Choose **Show remaining members** to expand a type. When paging between relationships for the same two types, the canvas keeps your place. If the new labels are outside the viewport, it scrolls just enough to bring them into view.
 
-After zooming in, drag the split divider to resize the pane. The diagram keeps the current group in view. If you have scrolled elsewhere, resizing preserves that view. Use the locate button to return to the current relationship.
+After zooming in, drag the split divider to resize the pane. The diagram keeps the current group in view. If you have scrolled elsewhere, resizing preserves that view. Use the locate button to return to the current relationship. With two cards side by side, expand a long member list to see relationship labels next to their declaring fields. Page through the groups to compare each field with its target type.
 
 Drag the background to pan. Hold Ctrl and scroll to zoom around the declaration or connection label under the pointer. Choose **Center selection** to restore 100% and return to the selected declaration, connection or target type. The locator highlights your current position.
 
@@ -189,7 +189,7 @@ When several call groups match and a group has multiple sites, use **⇈** or **
 
 Switch directly between **Callers** and **Next level** for the same function. Each side keeps its filter, expanded groups, current call site and scroll position. Choose × or press `Esc` in the filter to see the full list. Choose **↶ Restore filter** to recover your query, expanded page and position. Switching functions or closing the list releases the saved page.
 
-When grouped by function, use **Previous call group** and **Next call group**. If you broaden or replace the filter, returning groups restore the last call site by line and column. When that call no longer matches, the group opens at its first match. The arrows also work with an empty filter. Hover over an arrow to preview the function, file, line and column of a neighboring group that has already loaded.
+When grouped by function, use **Previous call group** and **Next call group**. If you broaden or replace the filter, returning groups restore the last call site by line and column. When that call no longer matches, the group opens at its first match. The arrows also work with an empty filter. Hover over an arrow to preview the neighboring function and, when available, its file, line and column. At a page boundary, **Next call group** adds just one group. Use **Show more** for a full page.
 
 Try `L20-40 update_led` to narrow calls to a block of code. Use `L8:3-14` within a line or `L8:3-L10:15` across lines. Both ends are inclusive. Only the start of the call counts. Filtering keeps the chart and editor in place.
 
@@ -325,7 +325,7 @@ After taking a branch and moving at least one more step, click **↶ Branch** wi
 
 When at least two steps follow a single path, click **⇥ L28** to go to the line shown on the button. Hover to preview the statement. The shortcut stops at a decision, jump or expanded call. **Previous step** still goes back one statement at a time. This also works in UML activity diagrams.
 
-When the branch or relationship list spans three or more pages, drag the slider to preview a page. Branches show the range of choices. Relationships show source locations. Release to change pages or press `Esc` to cancel. Select a branch on the new page to follow that path.
+When the branch or relationship list spans three or more pages, drag the slider to preview a page. Branches show the range of choices. Relationships show source locations. Release to change pages or press `Esc` to cancel. Select a branch on the new page to follow that path. When you change the filter, the list keeps the branch or relationship you were inspecting in view if it still matches.
 
 To compare `switch` branches, enter `case 3` to exclude `case 30`. Once the filter narrows the list, choose **Nearby** to see the original branch order. With multiple matches, click ↑ or ↓ or press `Shift+F3` or `F3` to cycle through matching paths. Choose **Match only** to return to the result page containing the current match. Click a branch or press `Enter` to follow it. **Match** identifies the search result and **Last path** identifies the branch you took. Both the picker and the relationships below the canvas accept inclusive ranges such as `L20-40`, `L8:3-14` and `L8:3-L10:15`. They use the start of each statement.
 
@@ -428,7 +428,7 @@ If both entries access the same statement, choose **Locate access site** beside 
 
 In the shared path summary, click a function name to open its source or **◎** to locate the call in both paths. You can also do this for the first and last calls of a collapsed segment. Choose **Back to summary** to restore your filter and selection. If the call you just inspected is inside the collapsed section, the `… +N` control shows the function, line and column. Click it to open the page containing that call.
 
-When both paths call the same function, compare the arguments and nearest branch conditions under **Shared callees**. For example, `update(11)` and `update(22)` may occur on opposite sides of a decision. Hover for the full condition or select a call site to open its source.
+When both paths call the same function, compare the arguments and nearest branch conditions under **Shared callees**. For example, `update(11)` and `update(22)` may occur on opposite sides of a decision. Hover for the full condition or select a call site to open its source. For paths with a shared entry, choose **Current** or **Comparison** at the first split to locate that side directly. Returning to the summary restores focus to that side.
 
 With at least three shared callee groups, drag **Jump to shared callee** to preview the definition location and the ends of the segment. Release to switch. Each segment keeps its filter when you return. After using **◎** to locate a filtered call in the paths, select **Back to shared calls** and clear the filter to see that call in context.
 
@@ -557,7 +557,7 @@ While the target is running or waiting during a step, select **Stop Debugging** 
 
    When a search matches at least two values, click ↑ or ↓ or use the up and down arrow keys in the search field to cycle through them. Choose **Variables** or **Watches** to stay within that group. Return to the previous group, filter or stack frame to resume at the last highlighted value. With **Changes only** enabled, the arrows still navigate changed values. After **Clear filters**, choose **↶ Restore filters** in the same spot to recover the query, group, changes setting and current match.
 
-   With at least 24 ordinary search matches, drag **Seek matching value** to preview the position and variable name or watch expression. Release to jump there or press `Esc` to cancel. While you drag in **Variables**, watch results update the counts without interrupting the drag, even when the final batch arrives. A change to the matches in your current group cancels the preview to avoid landing on a different item.
+   With at least 24 ordinary search matches, drag **Seek matching value** to preview the position and variable name or watch expression. Release to jump there or press `Esc` to cancel. While you drag in **Variables**, watch results update the counts without interrupting the drag, even when the final batch arrives. A change to the matches in your current group cancels the preview to avoid landing on a different item. In **Watches** and **All**, the drag also continues as the final batch arrives if the matching items and their order stay the same.
 
    After browsing other variables, click **◎** between the search arrows or press `Enter` in the search box to reveal the current match. If you have yet to select a match, this takes you to the first one. If that value changed, **Changes only** or **Differences only** keeps it selected. Move to another change and clear the checkbox to find it in all matches.
 
