@@ -1321,6 +1321,73 @@ test('memory offset seeks the exact signed byte and reuses the displayed page wi
       expect(next.disabled && !previous.disabled,'page limits prevent an unsafe request');
     }}));
 
+test('memory history restores exact byte and page views, branches locally and expires with the preview',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',
+    exercise:()=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+      const frame={id:4,name:'transform',line:16};
+      const state={phase:'stopped',active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],
+        thread:{id:9},capabilities:{supportsReadMemoryRequest:true},inspection:{frameId:4,viewId:13,
+          variables:['left','right'].map(name=>({name,value:'0x20000000',memoryReference:'ptr:'+name})),
+          scopes:[],path:[{name:'Locals',ref:88}],watches:[]}};
+      bar.trust(true);bar.update(state);host.querySelector('[data-debug-panel=inspector]').click();
+      bar.update(state);
+      const {panel}=bar.inspector;
+      panel.style.width='290px';
+      const [left,right]=panel.querySelectorAll('.studio-peek-memory');
+      left.click();
+      const box=panel.querySelector('.studio-memory-preview');
+      const [previous,base,next,refresh,seek]=box.querySelectorAll('.studio-memory-nav > button');
+      const trail=box.querySelector('.studio-memory-history');
+      const [back,forward]=trail.querySelectorAll('button');
+      const count=()=>trail.querySelector('small').textContent;
+      const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText);};
+      const reply=(change={})=>bar.update({token:state.token,sessionId:'A',threadId:9,
+        memoryPreview:{...actions.at(-1).id,address:'0x20000000',hex:'00112233',...change}});
+      const go=n=>{
+        seek.click();
+        const input=box.querySelector('input');
+        input.value=String(n);input.form.requestSubmit();
+      };
+      reply();
+      const initial=actions.length;
+      expect(trail.hidden,'hide until first move');
+      go(0);go(3);go(3);
+      expect(!trail.hidden && count()==='3 / 3' && back.title==='Back · Byte +0','explicit zero differs from page zero');
+      back.focus();back.click();
+      expect(box.innerText.includes('+0 · 00') && forward.title==='Forward · Byte +3','back locally');
+      back.click();back.click();
+      expect(count()==='1 / 3' && !box.querySelector('.studio-memory-target') && document.activeElement===back &&
+        back.getAttribute('aria-disabled')==='true' && actions.length===initial,'base without target, no read or focus loss');
+      forward.click();refresh.click();forward.click();
+      expect(count()==='2 / 3' && actions.length===initial+1,'busy and refresh retain forward trail');
+      reply({hex:'00112244',previousHex:'00112233'});
+      forward.click();
+      expect(box.querySelector('mark.studio-memory-target')?.textContent==='44' && actions.length===initial+1,
+        'forward uses refreshed bytes and retains changes');
+      previous.click();reply({hex:'',error:'unmapped'});
+      expect(count()==='4 / 4' && box.innerText.includes('unmapped'),'can leave failed page');
+      back.click();back.click();
+      expect(count()==='3 / 4' && forward.title==='Forward · Page -16' && actions.at(-1).id.offset===0,
+        'cross-page travel requests the existing page once');
+      reply({cached:true});
+      expect(box.innerText.includes('+3 · 33') && box.innerText.includes('Cached'),'restore exact byte from host cache');
+      next.click();reply();
+      expect(count()==='4 / 4' && forward.getAttribute('aria-disabled')==='true','fresh navigation replaces forward branch');
+      base.click();reply();
+      const n=actions.length;
+      for (let i=0;i<39;i++) go(i%4);
+      for (let i=0;i<34;i++) back.click();
+      expect(count()==='1 / 32' && actions.length===n && box.scrollWidth<=box.clientWidth,
+        'bounded same-page history with no requests or overflow');
+      right.click();reply();forward.click();
+      expect(panel.querySelector('.studio-memory-history').hidden && actions.length===n+1,'new variable clears history');
+      bar.update({...state,token:'A:3'});
+      expect(!panel.querySelector('.studio-memory-preview'),'next stop clears preview');
+    }}));
+
 test('narrow variable rows keep the identifier, address and actions readable through filtering and editing',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',

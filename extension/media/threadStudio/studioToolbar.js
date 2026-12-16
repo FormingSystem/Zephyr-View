@@ -886,6 +886,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (restore) this.toggle.focus({preventScroll:true});
       this.cell=this.box=this.toggle=this.output=this.navigation=this.origin=undefined;
       this.editor=this.seek=this.target=this.location=this.previous=this.next=undefined;
+      this.trail=undefined;
     }
     open(toggle,index) {
       const {t,inputs}=this.inspector;
@@ -898,25 +899,70 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.output=el('div','studio-memory-output');
       this.output.setAttribute('role','status');
       this.navigation=el('div','studio-memory-nav');
-      const action=(label,title,move)=>{
+      const action=(label,title,move,parent=this.navigation)=>{
         const item=button(label,()=>{if (item.isConnected && !this.busy) move();});
         item.title=title;item.setAttribute('aria-label',title);
-        this.navigation.append(item);
+        parent.append(item);
         return item;
       };
-      this.previous=action('−16',t('前 16 字节','Previous 16 bytes'),()=>this.read(this.offset-16));
+      this.previous=action('−16',t('前 16 字节','Previous 16 bytes'),()=>this.visit(this.offset-16));
       this.origin=action(t('原址','Base'),t('回到变量原址','Return to variable address'),()=>{
-        if (this.offset) this.read(0);
-        else if (this.target!==undefined) this.locate(undefined);
+        if (this.offset || this.target!==undefined) this.visit(0);
       });
-      this.next=action('+16',t('后 16 字节','Next 16 bytes'),()=>this.read(this.offset+16));
+      this.next=action('+16',t('后 16 字节','Next 16 bytes'),()=>this.visit(this.offset+16));
       action(t('刷新','Refresh'),t('清空预览缓存并对比当前页','Clear preview cache and compare this page'),()=>this.read(this.offset,true));
       this.seek=action(t('偏移','Offset'),t('按相对原址的字节偏移定位','Go to byte offset from base'),()=>this.editOffset());
       this.seek.setAttribute('aria-expanded','false');
+      const group=el('div','studio-memory-history');
+      group.hidden=true;
+      group.setAttribute('role','group');
+      group.setAttribute('aria-label',t('内存定位历史','Memory navigation history'));
+      const back=action('← '+t('后退','Back'),'',()=>this.revisit(this.trail.index-1),group);
+      const count=el('small');
+      group.append(count);
+      const forward=action(t('前进','Forward')+' →','',()=>this.revisit(this.trail.index+1),group);
+      this.trail={group,back,count,forward,index:0,places:[{offset:0}]};
+      this.navigation.append(group);
       this.box=el('div','studio-memory-preview',this.navigation,this.output);
       this.cell.append(this.box);
       toggle.setAttribute('aria-expanded','true');
       this.read();
+    }
+    visit(offset,target) {
+      // Remember positions only. Bytes and their lifetime belong to the
+      // inspector's page cache, including invalidation on explicit refresh.
+      const {places,index}=this.trail;
+      if (offset!==this.offset || target!==this.target) {
+        places.length=index+1;
+        places.push({offset,target});
+        if (places.length>32) places.shift();
+        this.revisit(places.length-1);
+      } else if (!this.location) this.read(offset,false,target);
+    }
+    revisit(index) {
+      const {places,group,back,count,forward}=this.trail;
+      if (!places[index]) return;
+      const {t}=this.inspector;
+      const describe=(button,place,label)=>{
+        if (place) {
+          const n=place.target ?? place.offset;
+          const kind=place.target===undefined ? t('页','Page') : t('字节','Byte');
+          label+=' · '+kind+' '+(n>=0?'+':'')+n;
+        }
+        button.title=label;
+        button.setAttribute('aria-label',label);
+        button.setAttribute('aria-disabled',String(!place));
+      };
+      this.trail.index=index;
+      group.hidden=places.length<2;
+      count.textContent=(index+1)+' / '+places.length;
+      describe(back,places[index-1],t('后退','Back'));
+      describe(forward,places[index+1],t('前进','Forward'));
+      const {offset,target}=places[index];
+      if (offset!==this.offset || !this.location) return this.read(offset,false,target);
+      this.cancelOffset();
+      this.locate(target);
+      if (this.navigation.contains(document.activeElement)) this.reveal(document.activeElement);
     }
     cancelOffset(restore=false) {
       if (!this.editor) return;
@@ -956,8 +1002,7 @@ globalThis.ZephyrStudioToolbar = (() => {
           return;
         }
         this.cancelOffset(true);
-        if (page===this.offset && this.location) this.locate(target);
-        else this.read(page,false,target);
+        this.visit(page,target);
       };
       this.editor=form;
       this.output.before(form);

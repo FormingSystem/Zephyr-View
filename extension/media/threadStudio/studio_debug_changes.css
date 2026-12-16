@@ -79,6 +79,11 @@
 }
 .studio-memory-preview small {color:var(--vscode-descriptionForeground);}
 .studio-memory-nav,.studio-memory-offset {display:flex;flex-wrap:wrap;align-items:center;gap:.2em;}
+.studio-memory-history:not([hidden]) {
+  display:inline-flex;align-items:center;flex-wrap:wrap;min-width:0;
+  background:var(--vscode-toolbar-hoverBackground,#78888816);border-radius:.3em;
+}
+.studio-memory-history small {min-width:4.2em;text-align:center;font-variant-numeric:tabular-nums;}
 #commands :is(.studio-memory-nav,.studio-memory-offset) button {padding:.2em .4em;color:var(--vscode-textLink-foreground,LinkText);}
 .studio-memory-offset {margin:.2em 0 .4em;}
 #commands .studio-memory-offset input {min-width:0;flex:1 1 8em;max-width:100%;box-sizing:border-box;}
