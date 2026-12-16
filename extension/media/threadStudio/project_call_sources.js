@@ -55,6 +55,7 @@ globalThis.ZephyrCallSources=(()=>{
       this.positions=new WeakMap();
       this.siteLists=new WeakMap();
       this.promotions=new WeakMap();
+      this.evidenceVersion=0;
       this.sequences=new WeakMap();
       this.filters=new WeakMap();
       this.sourceOrder=false;
@@ -73,6 +74,7 @@ globalThis.ZephyrCallSources=(()=>{
       const prior=states.get(site) || site.compileState || (site.conditional?'unknown':'active');
       states.set(site,state);
       if (prior===state) return;
+      this.evidenceVersion++;
       // A late build result can change a shortest route, even through another caller.
       this.traces.clear();
       if (this.trace) this.cancel();
@@ -653,15 +655,18 @@ globalThis.ZephyrCallSources=(()=>{
       // Keep the ordering seen before descending. Re-promoting the returning
       // site would put a later result first and break stepping to its neighbour.
       const active=this.returning ? this.returning.promoted : callers?this.nav.path.at(-1)?.via:this.nav.selectedSite;
-      if (active && combined.length>pageSize) {
-        const selected=combined.findIndex(row=>row.sites.includes(active));
-        if (selected>=pageSize) {
-          this.promotions.set(list,active);
-          combined.unshift(...combined.splice(selected,1));
-        }
-      }
+      this.promote(list,combined,active);
       this.rows(list,combined,count+jobs.length,this.returning?.limit);
       return list;
+    }
+
+    promote(list,rows,active) {
+      if (!active || rows.length<=pageSize) return;
+      const selected=rows.findIndex(row=>row.sites.includes(active));
+      if (selected>=pageSize) {
+        this.promotions.set(list,active);
+        rows.unshift(...rows.splice(selected,1));
+      }
     }
 
     entryLabel({fn,label}) {
@@ -883,12 +888,45 @@ globalThis.ZephyrCallSources=(()=>{
       const body=el('div','call-results');
       if (list.classList.contains('call-direct-list')) body.addEventListener('keydown',event=>this.moveSite(event));
       const choice=list.classList.contains('call-choice-list') && this.choices.at(-1);
+      const grouped=list.matches('.call-direct-list:not(.call-ordered)');
+      let parked,previous;
       const render=()=>{
+        const query=this.query.trim().toLowerCase();
+        if (grouped) {
+          if (previous===query) return;
+          const active=nav.drawer==='up'?nav.path.at(-1)?.via:nav.selectedSite;
+          // Park just one unfiltered drawer. Its live cursors own expanded
+          // batches and seek controls, so a search need not recreate them.
+          if (previous==='' && nav.buttons.size<=pageSize*pageSize && body.childElementCount<=4*pageSize+1) {
+            parked={active,top:body.scrollTop,children:[...body.children],buttons:nav.buttons,groups:nav.groups,
+              data:nav.plot.data,version:this.evidenceVersion};
+            nav.buttons=new Map();
+            nav.groups=new Set();
+          }
+          const cleared=previous && !query;
+          previous=query;
+          if (cleared) {
+            const saved=parked;
+            parked=undefined;
+            if (saved && saved.data===nav.plot.data && saved.version===this.evidenceVersion &&
+                (active===saved.active || saved.buttons.has(active) || [...saved.groups].some(group=>group.has(active)))) {
+              nav.buttons=saved.buttons;
+              nav.groups=saved.groups;
+              body.replaceChildren(...saved.children);
+              list.querySelector('.call-match-go').hidden=true;
+              body.scrollTop=saved.top;
+              nav.highlight();
+              if (active===saved.active) body.scrollTop=saved.top;
+              return;
+            }
+            // A new selection beyond the parked page must stay reachable.
+            this.promote(list,rows,active);
+          }
+        }
         nav.buttons.clear();
         nav.groups.clear();
         body.replaceChildren();
         if (list.classList.contains('call-ordered')) list.querySelector('.call-site-controls')?.remove();
-        const query=this.query.trim().toLowerCase();
         const tokens=query.split(/\s+/);
         // The most recent filtered batch belongs to this fork. Going back
         // reuses the result without retaining controls from the old list.

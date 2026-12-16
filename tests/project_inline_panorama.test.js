@@ -902,6 +902,22 @@ test('large caller and entry lists can be filtered beyond the initial page',brow
     filter('no-such-file');check(path.querySelector('.call-empty'),'empty results are explicit');
     filter('');path.querySelector('.call-more-results').click();
     check(path.querySelectorAll('.call-group').length===41,'all callers still available');
+    const list=path.querySelector('.call-results'),first=list.firstElementChild,last=list.lastElementChild;
+    list.scrollTop=list.scrollHeight;
+    const top=list.scrollTop;
+    filter('worker_39.c');
+    const match=list.firstElementChild;
+    filter(' WORKER_39.C ');
+    check(match===list.firstElementChild,'equivalent queries retain their controls');
+    filter('');
+    check(top>0 && list.scrollTop===top && list.firstElementChild===first && list.lastElementChild===last,
+      'drawing and clearing a temporary search restores the paged list and reading offset');
+    path.querySelector('.call-up').click();path.querySelector('.call-up').click();
+    filter('worker_39.c');
+    const outside=path.querySelector('.call-site');
+    outside.click();filter('');
+    check(path.querySelector('.call-site[aria-pressed=true]')?.dataset.site===outside.dataset.site &&
+      path.querySelectorAll('.call-group').length===24,'a new caller outside the saved page stays selected');
     path.querySelector('.call-origins').click();filter('thread_worker_39');
     check(path.querySelectorAll('.call-origin').length===1,'filter by thread name');
     path.querySelector('.call-origin').click();
@@ -1476,6 +1492,7 @@ test('a heavily repeated call pages its locations and follows the editor outside
     check(path.querySelector('.call-site[aria-pressed=true]')?.dataset.site===String(last.id),'selected site remains visible');
     for (let i=0;i<3;i++) path.querySelector('.call-more-sites')?.click();
     check(sites().map(item=>item.dataset.site).join()===main.calls.map(call=>call.id).join(),'paging produces no duplicates');
+    const expanded=sites();
     const filter=path.querySelector('.call-filter');
     filter.value='emit(6';filter.dispatchEvent(new Event('input'));
     check(count()==='6 / 6','navigation count is scoped to the filter');
@@ -1485,8 +1502,11 @@ test('a heavily repeated call pages its locations and follows the editor outside
     check(count()==='1 / 6' && messages.at(-1).id===main.calls[6].id,'jump over nonmatching calls');
     move('ArrowDown');
     check(count()==='2 / 6' && messages.at(-1).id===main.calls[60].id,'only filtered calls are visited');
+    filter.focus();
     filter.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
     check(!filter.value && count()==='61 / 65' && active()?.dataset.site===String(main.calls[60].id),'clear and stay on selection');
+    check(sites().length===expanded.length && sites().every((item,i)=>item===expanded[i]) &&
+      document.activeElement===filter,'the original expanded occurrences survive the filtered selection');
     filter.value='L66:3';filter.dispatchEvent(new Event('input'));
     check(sites().length===1 && sites()[0].dataset.site===String(last.id),'filter selects exact location');
     filter.value='emit(62)';filter.dispatchEvent(new Event('input'));
