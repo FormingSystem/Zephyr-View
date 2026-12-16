@@ -2005,18 +2005,37 @@
   }
 
   function tableColumn(cell) {
+    if (cell.dataset.column!==undefined) return Number(cell.dataset.column);
     return cell.cellIndex+(cell.parentElement.hasAttribute('data-group-label') ? 1 : 0);
   }
 
   function selectCell(cell) {
     cell.classList.add('md-active-cell');
-    cell.closest('table').tHead?.rows[0]?.cells[tableColumn(cell)]?.classList.add('md-active-column');
+    const header=cell.closest('table').tHead?.rows[0];
+    if (!header) return;
+    const left=tableColumn(cell),right=left+cell.colSpan;
+    if (cell.dataset.column===undefined) header.cells[left]?.classList.add('md-active-column');
+    else for (const th of header.cells) {
+      const start=tableColumn(th);
+      if (start<right && start+th.colSpan>left) th.classList.add('md-active-column');
+    }
   }
 
   function labelColumns(table) {
     const headers=[...table.querySelectorAll('thead th')];
     const labels=headers.map(cell=>cell.textContent);
     const active=table.querySelector('tbody td .current-hit')?.closest('td');
+    if (table.classList.contains('md-field-grid')) {
+      if (labels.length>=2 && labels.length<=16 && labels.every((label,i)=>label===String(i)))
+        table.classList.add('md-byte-grid');
+      for (const cell of table.querySelectorAll('td')) {
+        const col=tableColumn(cell);
+        const start=labels[col],end=labels[col+cell.colSpan-1];
+        cell.dataset.label=start && end && start!==end ? start+'–'+end : start || '';
+      }
+      if (active) selectCell(active);
+      return;
+    }
     let remaining=0,label;
     for (const row of table.querySelectorAll('tbody tr')) {
       if (remaining) {
@@ -2145,7 +2164,8 @@
     if (before!==after) {
       if (before) {
         before.classList.remove('md-active-cell');
-        before.closest('table').querySelector('.md-active-column')?.classList.remove('md-active-column');
+        for (const th of before.closest('table').querySelectorAll('.md-active-column'))
+          th.classList.remove('md-active-column');
       }
       if (after) selectCell(after);
     }
@@ -2211,6 +2231,12 @@
         if (token.start!==undefined) node.start=token.start;
         if (token.align) node.dataset.align=token.align;
         if (token.rowSpan) node.rowSpan=token.rowSpan;
+        if (token.fieldColumns) {
+          node.className='md-field-grid';
+          if (token.fieldColumns>12) node.classList.add('md-field-wide');
+        }
+        if (token.colSpan) node.colSpan=token.colSpan;
+        if (token.column!==undefined) node.dataset.column=token.column;
         if (token.columnWidth) node.style.setProperty('--manual-column',token.columnWidth+'%');
         parent.append(node);
         parent=node;
@@ -2351,7 +2377,8 @@
       const n=tableColumn(cell)+1;
       const title=cell.dataset.label || '';
       const target=active ? all : '@col:'+n+suffix;
-      const label=active?t('第 '+n+' 列 ×','Column '+n+' ×'):t('仅第 '+n+' 列','Only column '+n);
+      const label=active?t('第 '+n+' 列 ×','Column '+n+' ×'):
+        cell.colSpan>1?t('起始列 '+n,'Start column '+n):t('仅第 '+n+' 列','Only column '+n);
       const toggle=button(label,()=>switchScope(toggle,target));
       toggle.className='match-column-toggle';
       toggle.title=(active?t('恢复全部列','Restore all columns'):toggle.textContent)+(title?' · '+title:'');

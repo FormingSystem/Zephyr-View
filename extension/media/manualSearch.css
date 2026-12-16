@@ -546,7 +546,7 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
 /* Keep field names beside values when a split editor cannot fit five or
    more columns. Preserve the native header if it holds a link or a hit. */
 @container (32em < width <= 58em) {
-  .manual-markdown table:has(th:nth-child(5)):not(:has(thead :is(.current-hit,button))) {
+  .manual-markdown table:not(.md-field-grid):has(th:nth-child(5)):not(:has(thead :is(.current-hit,button))) {
     display:block;
     & caption, & tbody {display:block;}
     & thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
@@ -578,34 +578,62 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
   }
 }
 @container (max-width:32em) {
-  .manual-markdown :is(table,caption,tbody,tr,td) {display:block;}
-  .manual-markdown.rst td {width:auto;}
-  .manual-markdown thead:not(:has(.current-hit,button)) {
-    position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
-  }
-  .manual-markdown tbody tr {
-    padding:.35em .72em;
-    border:1px solid var(--rule);
-    margin-bottom:.72em;
-    border-radius:4px;
-  }
-  .manual-markdown tbody td[data-label] {border:none;text-align:start;padding:.35em 0;}
-  .manual-markdown tr[data-group-label]::before {
-    content:attr(data-group-label);
+  .manual-markdown table:not(.md-field-grid) {
     display:block;
-    font-weight:600;
-    overflow-wrap:anywhere;
-    border-bottom:1px solid var(--rule);
-    padding-block:.35em;
+    & :is(caption,tbody,tr,td) {display:block;}
+    & td {width:auto;}
+    & thead:not(:has(.current-hit,button)) {
+      position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
+    }
+    & tbody tr {
+      padding:.35em .72em;
+      border:1px solid var(--rule);
+      margin-bottom:.72em;
+      border-radius:4px;
+    }
+    & tbody td[data-label] {border:none;text-align:start;padding:.35em 0;}
+    & tr[data-group-label]::before {
+      content:attr(data-group-label);
+      display:block;
+      font-weight:600;
+      overflow-wrap:anywhere;
+      border-bottom:1px solid var(--rule);
+      padding-block:.35em;
+    }
+    & tr:not([data-group-label]) td:first-child {font-weight:600;}
+    & tr:not([data-group-label]) td:first-child:not(:only-child) {border-bottom:1px solid var(--rule);}
+    & td.md-active-cell::before {color:var(--vscode-textLink-foreground,LinkText);}
+    & td::before {
+      display:block;
+      content:attr(data-label);
+      color:var(--vscode-descriptionForeground,GrayText);
+      font-size:.92em;
+      font-weight:600;
+    }
   }
-  .manual-markdown tr:not([data-group-label]) td:first-child {font-weight:600;}
-  .manual-markdown tr:not([data-group-label]) td:first-child:not(:only-child) {border-bottom:1px solid var(--rule);}
-  .manual-markdown td.md-active-cell::before {color:var(--vscode-textLink-foreground,LinkText);}
-  .manual-markdown td::before {
-    display:block;
-    content:attr(data-label);
-    color:var(--vscode-descriptionForeground,GrayText);
-    font-size:.92em;
-    font-weight:600;
+}
+
+/* Preserve the rows and byte positions of packet layouts in a split editor. */
+.manual-markdown .md-field-grid {
+  font-variant-numeric:tabular-nums;
+  & :is(td,th) {text-align:center;vertical-align:middle;padding:.35em .2em;}
+  & td[colspan], & th {background-color:var(--vscode-editorWidget-background,rgba(128,128,128,.07));}
+  & td.md-active-cell, & th.md-active-column {background:var(--vscode-editor-rangeHighlightBackground,rgba(128,128,128,.15));}
+  &:not(.md-field-wide) {table-layout:auto;}
+}
+.manual-markdown .md-field-wide {
+  & :is(td,th) {padding:.4em 0;}
+  /* Byte indices can share space with narrow identifiers. Bit layouts
+     without headers retain equal widths so the flags stay aligned. */
+  @container (min-width:21em) {
+    &.md-byte-grid {
+      table-layout:auto;
+      & th {font-size:clamp(.85em,4cqi,1em);overflow-wrap:normal;}
+      & td[rowspan]:not([colspan]) {min-width:min(22cqi,9ch);}
+      & td[rowspan]:not([colspan]):first-child {min-width:min(12cqi,4.5ch);}
+    }
+  }
+  &:not(:has(thead)) td:not([colspan]), & td[colspan="2"] {
+    font-size:clamp(.83em,3.8cqi,1em);
   }
 }

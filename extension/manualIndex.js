@@ -479,10 +479,17 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
       for (const [index,cell] of row.cells.entries()) {
         // Clip the span at the page boundary. Repeat its label on the next
         // page as context, without assigning it another source position.
+        if (!cell || (table.fields && cell.at!==at)) continue;
         const group=cell.group;
         const carried=group && rows[at-1]?.cells[0]===cell;
         if (carried && at!==first) continue;
         open(tag);
+        if (table.fields) {
+          const token=tokens.at(-1);
+          token.column=index;
+          if (cell.span>1) token.colSpan=cell.span;
+          if (cell.height>1) token.rowSpan=cell.height;
+        }
         if (group) {
           let end=at+1;
           while (end<last && rows[end].cells[0]===cell) end++;
@@ -524,6 +531,7 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
       close('tr');
     }
     open('table');
+    if (table.fields) tokens.at(-1).fieldColumns=headers.length;
     if (caption<captionEnd && caption>=begin) {
       open('caption');
       inline(caption-begin,captionEnd-begin);
@@ -840,7 +848,7 @@ function tableColumns(row,{offsets,starts}) {
         const first=i;
         for (const [index,cell] of (rows[r].segments ?? rows[r].cells).entries()) {
           while (offsets[i]<cell.start) i++;
-          while (offsets[i]<cell.end) assign(i++,(cell.col ?? index)+1,headers);
+          while (offsets[i]<cell.end) assign(i++,(cell.col ?? index)+1,rows[r].headers);
         }
         if (i>first) dataRows.push(rows[r]);
       }
@@ -926,7 +934,7 @@ function pipeLabel(record,cell,raw) {
 }
 
 function companionCell(body,record,column) {
-  const cell=record.cells.find((c,i)=>i!==column-1 && (c.parts ? c.parts.length : c.start<c.end));
+  const cell=record.cells.find((c,i)=>c && i!==column-1 && (c.parts ? c.parts.length : c.start<c.end));
   if (!cell) return;
   const label=cellLabel(body,record,cell);
   // A shared board name alone cannot distinguish application and network cores.

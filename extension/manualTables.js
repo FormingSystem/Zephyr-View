@@ -83,6 +83,78 @@ function gridRows(lines,first,end) {
   return {head,rows};
 }
 
+// A packet or register diagram must fit one preview. Its separators split
+// whole rows or a suffix of a row. Keep the top border's logical columns,
+// even when a later physical line omits some of the interior dividers.
+function fieldGrid(lines,first,end) {
+  const indent=/^ */.exec(lines[first][0])[0];
+  const top=lines[first][0].trimEnd().slice(indent.length);
+  if (!border.test(top)) return;
+  const edges=[...top.matchAll(/\+/g)].map(m=>m.index),width=edges.length-1;
+  if (width>32) return;
+  const rows=[];
+  const headerRule=top.replaceAll('-','=');
+  function appendPart(row,col,line,i,from,to) {
+    const raw=line.slice(from,to),value=raw.trim();
+    if (!value) return;
+    const start=lines[i].index+indent.length+from+raw.indexOf(value);
+    const part={start,end:start+value.length,col,line:i};
+    row.cells[col].parts.push(part);
+    row.segments.push(part);
+  }
+  let head=0,row,carry=0,spanned=false;
+  for (let i=first+1;i<end;i++) {
+    const {0:raw,index}=lines[i],line=raw.trimEnd().slice(indent.length);
+    if (!raw.startsWith(indent) || line.length!==top.length || !/^[ -~]+$/.test(line)) return;
+    const rule=/\+(?:-+\+)+$/.exec(line);
+    const header=line===headerRule;
+    if (rule || header) {
+      if (!row || (header && rows.length)) return;
+      carry=header?0:edges.indexOf(rule.index);
+      if (carry<0 || (carry && !row.cells[carry])) return;
+      if (rule) {
+        for (let x=rule.index;x<line.length;x++) if (line[x]==='+' && top[x]!=='+') return;
+        // A continuing cell can contain text even on the same physical
+        // line as the divider of its right neighbour.
+        for (let col=0;col<carry;col+=row.cells[col].span) {
+          const right=edges[col+row.cells[col].span];
+          if (line[edges[col]]!=='|' || line.slice(edges[col]+1,right).includes('|')) return;
+          appendPart(row,col,line,i,edges[col]+1,right);
+        }
+      }
+      rows.push(row);
+      if (header) head=1;
+      row=undefined;
+      continue;
+    }
+    if (!line.startsWith('|') || !line.endsWith('|')) return;
+    for (let x=1;x<line.length-1;x++) if (line[x]==='|' && top[x]!=='+') return;
+    const dividers=edges.map((x,c)=>line[x]==='|'?c:-1).filter(c=>c>=0);
+    const start=index+indent.length;
+    if (!row) {
+      if (!dividers.includes(carry)) return;
+      row={start,segments:[],cells:Array(width)};
+      for (let k=1;k<dividers.length;k++) {
+        const col=dividers[k-1],span=dividers[k]-col;
+        if (col<carry) {
+          const previous=rows.at(-1).cells[col];
+          if (previous?.span!==span) return;
+          row.cells[col]=previous;
+          previous.height++;
+        } else row.cells[col]={parts:[],at:rows.length,span,height:1};
+        if (span>1) spanned=true;
+      }
+    }
+    for (let k=1;k<dividers.length;k++) {
+      const col=dividers[k-1],next=dividers[k],cell=row.cells[col];
+      if (cell?.span!==next-col) return;
+      appendPart(row,col,line,i,edges[col]+1,edges[next]);
+    }
+  }
+  if (row || carry || !spanned || rows.length-head>Math.min(32,Math.floor(256/width))) return;
+  return {head,rows,fields:true};
+}
+
 function rstLabel(text) {
   return text.replace(/:[\w:.-]+:`([^`]+)`/g,'$1').replace(/``([^`]+)``/g,'$1')
     .replaceAll('|br|',' ').trim().replace(/\s+/g,' ');
@@ -107,25 +179,34 @@ function readTable(body,lines,start,end,bare=false) {
   while (i<end && !lines[i][0].trim()) i++;
   if (i===end) return;
   const grid=!/list-table/i.test(title);
-  const parsed=grid ? gridRows(lines,i,end) : {head,rows:listRows(body,lines,i,end)};
+  let parsed=grid ? gridRows(lines,i,end) : {head,rows:listRows(body,lines,i,end)};
+  if (grid && !parsed && !bare && to-from<=8192) parsed=fieldGrid(lines,i,end);
   if (!parsed?.rows) return;
   const {rows}=parsed;
   head=parsed.head;
   const width=rows[0]?.cells.length;
   if (!width || width>64 || rows.length<=head || rows.some(r=>r.cells.length!==width)) return;
-  const headers=rows[0].cells.map(c=>{
-    if (!head) return '';
+  const headers=Array.from(rows[0].cells,c=>{
+    if (!head || !c || c.span>1) return '';
     const text=c.parts ? c.parts.map(p=>body.slice(p.start,p.end)).join(' ') : body.slice(c.start,c.end);
     return rstLabel(text).slice(0,64);
   });
-  for (const row of rows) row.headers=headers;
+  for (const row of rows) {
+    row.headers=headers;
+    if (!parsed.fields) continue;
+    for (const [col,cell] of row.cells.entries()) {
+      if (!cell || cell.span<2 || !headers[col] || !headers[col+cell.span-1]) continue;
+      if (row.headers===headers) row.headers=headers.slice();
+      row.headers[col]=headers[col]+'–'+headers[col+cell.span-1];
+    }
+  }
   let widths;
   if (weights?.length===width && weights.every(n=>Number.isInteger(n) && n>0 && n<=9999)) {
     const sum=weights.reduce((a,b)=>a+b);
     // Ignore degenerate ratios that squeeze a column down to a few pixels.
     if (weights.every(n=>n*width*3>=sum)) widths=weights.map(n=>100*n/sum);
   }
-  return {from,to,caption:from+title.length,captionEnd:bare ? from : from+heading[0].length,headers,head,rows,widths};
+  return {from,to,caption:from+title.length,captionEnd:bare ? from : from+heading[0].length,headers,head,rows,widths,fields:parsed.fields};
 }
 
 function listRows(body,lines,i,end) {

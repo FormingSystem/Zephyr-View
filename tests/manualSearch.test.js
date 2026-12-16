@@ -1532,6 +1532,36 @@ test('shared board labels follow every target without inventing duplicate source
   }
 });
 
+test('field diagrams preserve byte ranges and the source column of a continuing field on a divider',()=>{
+  const index=new ManualIndex();
+  const rule='   +---+---+---+---+';
+  const lines=['Format','======','','.. table:: Record','',rule,
+    '   | 0 | 1 | 2 | 3 |',rule.replaceAll('-','='),
+    '   |       | data  |',
+    '   | field +-------+',
+    '   |       | field |',
+    '   +-------+-------+'];
+  index.add('doc','doc/packet.rst',lines.join('\r\n'));
+  const [item]=index.search({query:'field'}).items;
+  const page=index.matchPage(item,0,'@table');
+  assert.deepEqual(page.columns,[[1,'0–1'],[3,'2–3']]);
+  assert.deepEqual(page.rows.map(r=>[r.line,r.column,r.heading]),[[10,5,'0–1'],[11,13,'2–3']]);
+  assert.equal(index.matchPage(item,0,'data @col:1').total,1);
+  const tokens=item.markdown.tokens;
+  assert.deepEqual(tokens.filter(t=>t.tag==='td' && t.nesting===1).map(t=>[t.column,t.colSpan,t.rowSpan || 1]),
+    [[0,2,2],[2,2,1],[2,2,1]]);
+  assert.equal(tokens.filter(t=>t.text==='field').length,2);
+  assert.equal(index.occurrence(item,1).markdown,item.markdown);
+  for (const token of tokens) if (Number.isInteger(token.offset))
+    assert.equal(item.preview.slice(token.offset,token.offset+token.text.length),token.text);
+  for (const broken of [lines.slice(0,-1),lines.with(9,'   | field  +------+'),
+      lines.with(10,'   | a | b | field |'),lines.with(8,'   |  |    | data  |')]) {
+    const invalid=new ManualIndex();
+    invalid.add('doc','doc/bad.rst',broken.join('\n'));
+    assert.equal(invalid.search({query:'field'}).items[0].markdown.tokens.some(t=>t.tag==='table'),false);
+  }
+});
+
 test('a shared grid label crossing the page break is context, not a second searchable token',()=>{
   const index=new ManualIndex();
   const rule='+---------+---------+';
