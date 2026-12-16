@@ -1030,6 +1030,23 @@ function check_group_ports(check,t) {
   const step=n=>q('[data-field-step="'+n+'"]');
   check(view.page===0 && !step(-1) && step(1).textContent.includes('tx5'),'offer the first field of the next batch');
   choose(4).click();
+  const findFields=()=>q('.uml-declaration-find').click();
+  check(!view.index.declaration,'no declaration scan while reading one batch');
+  findFields();
+  const input=q('.uml-adjacent-dialog input[type="search"]'),cached=view.index.declaration;
+  check(cached.entries.length===11 && q('.uml-adjacent-dialog [aria-current]').dataset.result==='edge:4',
+    'list only fields of this declaration and mark the current wire');
+  input.value='tx10';input.dispatchEvent(new Event('input'));
+  check(q('.uml-adjacent-dialog output').textContent==='1–1 / 1','find the field without matching its sibling names');
+  q('.uml-adjacent-dialog [data-result="edge:10"]').click();
+  check(view.page===2 && view.selected==='edge:10' && document.activeElement===q('button[data-uml-edge="10"]') &&
+    !jumps.length,'jump directly to a distant wire without opening the source');
+  findFields();
+  check(view.index.declaration===cached && q('.uml-adjacent-dialog [aria-current]').dataset.result==='edge:10',
+    'reopen the current result page without rebuilding the declaration index');
+  q('.uml-adjacent-dialog .uml-find-bar button').click();
+  q('.uml-back').click();
+  check(view.page===0 && view.selected==='edge:4','undo the entire jump in a single step');
   step(1).dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,screenX:80,screenY:200}));
   check(view.page===1 && view.selected==='edge:5' && document.activeElement===q('button[data-uml-edge="5"]') &&
     step(-1).textContent.includes('tx4') && step(1).textContent.includes('tx10'),'track both neighbours of the middle batch');
@@ -1057,8 +1074,13 @@ function check_group_ports(check,t) {
   step(-1).click();
   check(view.page===0 && view.focus==='Queue' && view.selected==='edge:4' && !jumps.length,
     'follow the previous batch from the receiving type without switching focus or opening the editor');
+  findFields();
+  q('.uml-adjacent-dialog .uml-find-bar:last-child button:last-child').click();
+  q('.uml-adjacent-dialog [data-result="edge:10"]').click();
+  check(view.page===2 && view.focus==='Queue' && view.selected==='edge:10' && !jumps.length,
+    'pick a distant field by mouse from the receiving type');
   view.update({nodes:[owner,nodes[2]],edges:batch.slice(0,5).concat(batch[11])},false,'file:///batch.h',4);
-  check(!step(1) && !step(-1),'a break between declarations never creates a cross-page shortcut');
+  check(!step(1) && !step(-1) && !q('.uml-declaration-find'),'a break between declarations never creates a cross-page shortcut');
   view.dispose();view.root.remove();
 }
 

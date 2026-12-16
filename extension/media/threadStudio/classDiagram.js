@@ -340,6 +340,28 @@ globalThis.ZephyrClassDiagram = (() => {
     return result;
   }
 
+  // Follow just the connected batches of this declaration. Searching the
+  // whole member text here would match every sibling for any one field.
+  function declarationRows({index,focus,page,uri},key) {
+    const cached=index.declaration;
+    if (cached?.focus===focus && cached.key===key && page>=cached.first && page<=cached.last) return cached;
+    const pages=relationshipPages(index,focus),entries=[];
+    while (page>0 && fieldKey(pages[page].before?.edge)===key) page--;
+    const first=page;
+    for (;;page++) {
+      for (const {edge,index:id} of pages[page].groups[0][1]) {
+        if (fieldKey(edge)!==key) continue;
+        const owner=index.nodes.get(edge.from),file=owner.file || uri;
+        const start=owner.members[edge.member].line,line=edge.line ?? start ?? owner.line;
+        const name=edge.label || index.labels.get(edge.to);
+        const detail=['#'+(page+1),index.labels.get(edge.to),fileName(file),'L'+line].filter(Boolean).join(' · ');
+        entries.push({page,key:'edge:'+id,id,name,detail,file,line,start,text:(name+' '+detail).toLowerCase()});
+      }
+      if (fieldKey(pages[page].after?.edge)!==key) break;
+    }
+    return index.declaration={focus,key,first,last:page,entries,declaration:true,counts:{}};
+  }
+
   function matchedRows(entries,kind,query,{members,route,adjacent,linked}) {
     let candidates=linked?members.links:entries;
     const words=(query.toLowerCase().match(/\S+/g) || []).map(word=>{
@@ -374,7 +396,8 @@ globalThis.ZephyrClassDiagram = (() => {
     const {t,index}=view;
     const local=members || adjacent;
     const entries=route?Array.from(route.choices.keys(),id=>index.byEdge[id]):local?.entries || findRows(view);
-    const title=adjacent?t('查找相邻关系','Find adjacent relationships')+' · '+index.labels.get(adjacent.focus):
+    const title=adjacent?.declaration?t('查找同声明字段','Find fields in this declaration'):
+      adjacent?t('查找相邻关系','Find adjacent relationships')+' · '+index.labels.get(adjacent.focus):
       members?t('查找成员','Find member')+' · '+index.labels.get(members.node.id):
       route?t('在类型路径中查找','Find in type path'):t('在类图中查找','Find in class diagram');
     function dismiss() {
@@ -520,11 +543,12 @@ globalThis.ZephyrClassDiagram = (() => {
       preview(page);
       const buttons=matches.slice(start,end).map((row,i)=>{
         const name=members?'#'+(row.member+1)+' · '+row.name:route?route.segment(row.edgeIndex):row.name;
-        const choice=button(el('span','',name),()=>{
+        const choice=button(el('span','',name),event=>{
           if (!dialog.open) return;
           if (!local && !route) return choose(()=>view.locate(row,kind));
           dismiss();
           if (route) {view.path.query=search.value;view.showPathLink(row.edgeIndex);}
+          else if (adjacent?.declaration) view.locateFieldWire(row.id,row.page-view.page,event);
           else if (adjacent) view.locateAdjacent(matches,start+i,kind,search.value.trim());
           else if (members) {
             const query=search.value.trim();
@@ -629,7 +653,7 @@ globalThis.ZephyrClassDiagram = (() => {
         currentRank=selectedIndex();
         let top;
         if (adjacent) {
-          const last=view.adjacentFilter;
+          const last=!adjacent.declaration && view.adjacentFilter;
           const resume=last && last.key===view.selected && last.page===view.page;
           search.value=resume?last.query:'';
           markKind(resume?last.kind:'all');
@@ -1752,6 +1776,25 @@ globalThis.ZephyrClassDiagram = (() => {
 
     // A shared row still opens its source. Its choices locate the visible
     // wires or continue across the batch boundary without pivoting types.
+    locateFieldWire(index,step,event) {
+      if (this.stale) return;
+      const key='edge:'+index;
+      const followed=step?this.followAdjacent(key,'wire'):
+        this.followMemberMatch(key,'wire') || this.followAdjacent(key,'wire') || this.followPath(key,'wire');
+      if (!followed && (step || this.selected!==key)) {
+        this.remember(this.back);this.forward=[];
+        this.selected=key;
+        if (step) {this.page+=step;this.render();}
+        else {this.controls();this.highlight();}
+      }
+      // A dismissed picker can also reveal a different wire under the mouse.
+      if (event.detail) this.holdWire={x:event.screenX,y:event.screenY};
+      this.locator.prefer('wire');
+      const label=this.grid.querySelector('button[data-uml-edge="'+index+'"]');
+      label.focus({preventScroll:true});
+      this.revealInCanvas(label,label);
+    }
+
     fieldChoices(links) {
       const row=el('div','uml-field-choices');
       row.setAttribute('role','group');
@@ -1760,20 +1803,7 @@ globalThis.ZephyrClassDiagram = (() => {
         const name=edge.label || this.index.labels.get(edge.to);
         const action=button(step<0?'‹ '+name:step>0?name+' ›':name,event=>{
           if (this.stale || !this.grid.contains(action)) return;
-          const key='edge:'+index;
-          const followed=step?this.followAdjacent(key,'wire'):
-            this.followMemberMatch(key,'wire') || this.followAdjacent(key,'wire') || this.followPath(key,'wire');
-          if (!followed && (step || this.selected!==key)) {
-            this.remember(this.back);this.forward=[];
-            this.selected=key;
-            if (step) {this.page+=step;this.render();}
-            else {this.controls();this.highlight();}
-          }
-          if (step && event.detail) this.holdWire={x:event.screenX,y:event.screenY};
-          this.locator.prefer('wire');
-          const label=this.grid.querySelector('button[data-uml-edge="'+index+'"]');
-          label.focus({preventScroll:true});
-          this.revealInCanvas(label,label);
+          this.locateFieldWire(index,step,event);
         });
         if (step) action.dataset.fieldStep=step;
         else action.dataset.fieldEdge=index;
@@ -1783,6 +1813,17 @@ globalThis.ZephyrClassDiagram = (() => {
         action.setAttribute('aria-label',action.title);
         action.disabled=this.stale;
         row.append(action);
+      }
+      if (links.some(link=>link.step)) {
+        const find=button(this.t('全部…','All…'),()=>{
+          if (this.stale || !this.grid.contains(find)) return;
+          this.openLocal({adjacent:declarationRows(this,fieldKey(links[0].edge))});
+        },'uml-declaration-find');
+        find.title=this.t('查找同声明字段','Find fields in this declaration');
+        find.setAttribute('aria-label',find.title);
+        find.setAttribute('aria-haspopup','dialog');
+        find.disabled=this.stale;
+        row.append(find);
       }
       return row;
     }
