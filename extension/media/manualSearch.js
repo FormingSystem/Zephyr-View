@@ -1558,6 +1558,30 @@
     }
   }
 
+  // Indented code and fences without a verified copy range still have
+  // visible source lines. Count from the right edge of the matching line:
+  // Markdown may have removed quote markers, list prefixes or indentation.
+  function codeMatch(item,{from,end,text}) {
+    const at=item.point?.offset;
+    if (!(at>=from && at<end)) return;
+    const source=item.preview;
+    let raw=from,rendered=0;
+    while (raw<=at) {
+      const stop=source.indexOf('\n',raw);
+      const next=text.indexOf('\n',rendered);
+      const limit=next<0 ? text.length : next;
+      if (stop<0 || stop>=at) {
+        const column=limit-((stop<0 ? source.length : stop)-at);
+        if (column>=rendered && column+item.match.length<=limit &&
+            text.startsWith(source.slice(at,at+item.match.length),column)) return column;
+        return;
+      }
+      if (next<0) return;
+      raw=stop+1;
+      rendered=next+1;
+    }
+  }
+
   function renderMarkdown(box,item) {
     const body=el('div','manual-markdown');
     const refs=new Set(item.references), noRefs=new Set();
@@ -1583,8 +1607,11 @@
       else if (tag==='br' || tag==='hr') parent.append(el(tag,''));
       else if (tag==='pre') {
         const at=examples.get(token.start);
-        if (at===undefined) parent.append(el('pre','',token.text));
-        else parent.append(exampleCard(item,item.examples[at],at,refs));
+        if (at===undefined) {
+          const block=el('pre','');
+          renderPassage(block,item,token.text,codeMatch(item,token),noRefs,true);
+          parent.append(block);
+        } else parent.append(exampleCard(item,item.examples[at],at,refs));
       } else {
         const node=tag==='code' ? el('code','') : parent;
         const offset=item.point?.offset-token.offset;

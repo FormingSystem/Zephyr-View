@@ -292,7 +292,8 @@ function renderTokens(source,references) {
     else if (type==='hardbreak' || type==='hr') tokens.push({tag});
     else if (type==='code_block' || type==='fence') {
       const start=starts[map[0]];
-      tokens.push({tag:'pre',start,text:content});
+      const from=type==='fence' ? starts[map[0]+1] ?? end : start;
+      tokens.push({tag:'pre',start,from,end,text:content});
       cursor=end;
     } else if (type==='image') {
       const index=images.push(token.attrGet('src'))-1;

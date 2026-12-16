@@ -2682,6 +2682,15 @@ function exercise(markdown) {
     check(messages.at(-1).type==='manualLink' && messages.at(-1).inSection,'full section link scope');
     expansion().click();
     check(messages.at(-1).inSection===false && messages.at(-1).at===1,'collapse at same match');
+    send({type:'occurrence',item:markdown.second,session:5,sequence:37});
+    send({type:'occurrence',item:markdown.indented,session:5,sequence:37});
+    const activeCode=()=>document.querySelector('.manual-markdown pre .current-hit');
+    check(activeCode()?.textContent==='CONFIG_LED' && activeCode().parentElement.textContent.includes('again(') &&
+      activeCode().previousSibling.textContent.endsWith('again('),'mark the second indented code line in place');
+    send({type:'occurrence',item:markdown.quoted,session:5,sequence:37});
+    check(activeCode()?.closest('blockquote') && activeCode().textContent==='CONFIG_LED' &&
+      !document.querySelector('.md-source-hit') && document.querySelectorAll('.manual-markdown .manual-example').length===1,
+      'mark quoted non-copyable fences without inventing a second copy action');
     send({type:'index',session:6,root:'/history'});
     const visits=document.querySelector('.history-toggle');
     const visitPanel=document.querySelector('.history-panel');
@@ -2742,12 +2751,14 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     index.add('guide','guide.md',[
       '# Demo','','> **Warning**','','3. Start','   - *Step*','','| Task | Value |','| --- | --- |',
       '| [Open](help.md) | \x60CONFIG_LED\x60 |','','![preview](https://example.org/CONFIG_LED.png)',
-      '<img src="invalid">','','1.  Try the code','','    ~~~c title="test.c"','    if (a < b) print(&a);','    ~~~'
+      '<img src="invalid">','','1.  Try the code','','    ~~~c title="test.c"','    if (a < b) print(&a);','    ~~~',
+      '','Plain sample','','    CONFIG_LED();','    again(CONFIG_LED);','','> ~~~text raw','>   CONFIG_LED();','> ~~~'
     ].join('\n'));
     const first=index.search({kind:'guide',query:'CONFIG_LED'}).items[0];
     const second=index.occurrence(first,1);
     const display=item=>({...item,markdown:{tokens:item.markdown.tokens,images:[null]}});
-    const markdown=JSON.stringify({first:display(first),second:display(second)}).replaceAll('<','\\u003c');
+    const markdown=JSON.stringify({first:display(first),second:display(second),
+      indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));
     for (const width of [360,860]) {
