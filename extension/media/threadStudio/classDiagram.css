@@ -215,6 +215,17 @@
   .uml-lane button[data-uml-edge] {padding-inline:3px;}
   .uml-kind {font-size:.82em;}
 }
+/* A single expanded owner needs the full height. Place its five labels
+   above the peer in the second column and reserve the outer return tracks. */
+@container (400px <= width < 575px) {
+  .uml-layout.uml-field-pair:not(.uml-single,.empty) {
+    --uml-stacked:0; --uml-side-lane:1; grid-template-columns:minmax(0,1fr) minmax(150px,.8fr);
+    padding-right:calc(22px + var(--uml-tracks)); row-gap:12px;
+  }
+  .uml-layout.uml-field-pair .uml-card.uml-focus {grid-area:1 / 1 / 3 / 2; margin:0;}
+  .uml-layout.uml-field-pair .uml-lane {grid-area:1 / 2; align-self:end; padding:0 4px 0 calc(18px + var(--uml-tracks));}
+  .uml-layout.uml-field-pair .uml-card:not(.uml-focus) {grid-area:2 / 2; align-self:start; margin-left:18px;}
+}
 /* Keep the five routing tracks even when a zoomed split has little room.
    Beyond this point allow panning instead of squeezing both labels. */
 @container (width < 260px) {

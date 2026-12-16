@@ -1148,7 +1148,7 @@ function check_parallel_fields(check,t) {
   };
   view.canvas.scrollTop+=laneCenter()-view.canvas.clientHeight/2;
   const laneScroll=view.canvas.scrollTop,laneCalls=jumps.length;
-  const stacked=view.canvas.clientWidth<575;
+  const stacked=view.canvas.clientWidth<400;
   const aligned=()=>view.connections.every(({edge,label,stroke})=>{
     const field=q('[data-owner="hub"] [data-member-index="'+edge.member+'"]').getBoundingClientRect();
     const box=label.getBoundingClientRect(),mid=field.top+field.height/2;
@@ -1156,6 +1156,22 @@ function check_parallel_fields(check,t) {
     return Math.abs(point.y-mid)<1 && Math.abs(box.top+box.height/2-mid)<130;
   });
   check(stacked || aligned(),'place the initial group next to the first five declarations');
+  if (!stacked && view.canvas.clientWidth<575) {
+    const target=q('[data-owner="port"]').getBoundingClientRect();
+    const region=view.canvas.getBoundingClientRect();
+    let lastTrack=Infinity,lastPort=Infinity;
+    check(view.connections.at(-1).label.getBoundingClientRect().bottom<target.top,
+      'place the short peer below the labels in the second column');
+    for (const {stroke} of view.connections) {
+      const at=position=>stroke.getPointAtLength(position).matrixTransform(stroke.getScreenCTM());
+      const points=stroke.getAttribute('d').slice(1).split('L').map(pair=>pair.split(' ').map(Number));
+      const track=points[3][0],end=at(stroke.getTotalLength());
+      check(Math.abs(end.x-target.right)<1 && end.y<lastPort && lastTrack-track>=6 &&
+        track-points[5][0]>=13 && region.left+track<region.right,
+        'nest the right-hand returns with independent pointer tracks and room for arrowheads');
+      lastPort=end.y;lastTrack=track;
+    }
+  }
   q('.uml-footer button:last-of-type').click();
   // Stacked labels stay put. Side-by-side labels follow the new fields.
   const readingGroup=stacked?laneScroll>0 && Math.abs(view.canvas.scrollTop-laneScroll)<3:
@@ -1238,12 +1254,33 @@ function check_parallel_fields(check,t) {
   check(!lane.style.top && !q('[data-owner="port"]').style.top,
     'collapsing the owner resets both card and label offsets');
 
+  view.update({nodes:[{...nodes[0],members:members.slice(0,60)},nodes[1]],edges:edges.slice(0,60)},
+    false,'file:///zoom.h',9);
+  view.canvas.style.maxHeight='689px';
+  q('[data-more="hub"]').click();
+  view.connections[2].label.click();
+  q('.uml-zoom button:last-child').click();
+  const group=view.connections.slice();
+  for (let step=0;step<3;step++) q('.uml-zoom button:nth-of-type(2)').click();
+  const viewport=view.canvas.getBoundingClientRect();
+  const inside=node=>{
+    const rect=node.getBoundingClientRect();
+    return rect.top>=viewport.top && rect.bottom<=viewport.bottom;
+  };
+  check(aligned() && group.every(({label,edge})=>inside(label) && inside(q('[data-member-index="'+edge.member+'"]'))) &&
+    inside(group[0].target) && group[0].target.getBoundingClientRect().top>group.at(-1).label.getBoundingClientRect().bottom &&
+    view.canvas.scrollWidth<=view.canvas.clientWidth+1 && view.selected==='edge:2',
+    'keep the selected field, all five labels and the peer together at 145 percent');
+  q('.uml-zoom button:last-child').click();
+  check(group.every(({label})=>label.isConnected) && aligned() && view.selected==='edge:2',
+    'reset to three columns without rebuilding labels or changing the selection');
+
   // Long field names must wrap inside their lane without blocking the wires.
   const grouped=edges.slice(0,5).map((edge,i)=>({...edge,label:'received_network_frame_queue_'+i}));
   const declarations=grouped.map(({line,label})=>({name:'struct NetworkFrameQueue *'+label,line}));
   Object.assign(view.canvas.style,{width:'575px',boxSizing:'content-box',maxHeight:'none'});
   view.update({nodes:[{...nodes[0],members:declarations},{...nodes[1],name:'NetworkFrameQueue'}],
-    edges:grouped},false,'file:///compact.h',9);
+    edges:grouped},false,'file:///compact.h',10);
   check(!compact() && view.canvas.scrollWidth<=view.canvas.clientWidth+1 &&
     view.connections.length===5 && view.connections.every(({focusCard,label,target})=>{
       const rect=label.getBoundingClientRect();

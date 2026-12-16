@@ -1293,8 +1293,10 @@ globalThis.ZephyrClassDiagram = (() => {
       if (scale===this.scale) return;
       // Keep a visible declaration or label under the reader's eye, even
       // when a split goes from side-by-side cards to a vertical stack.
-      const group=anchor===undefined ? this.locator.group() : undefined;
-      if (anchor===undefined) anchor=this.selection() || group;
+      const toolbar=anchor===undefined;
+      if (toolbar) anchor=this.selection() || this.locator.group();
+      const group=toolbar && anchor?.hasAttribute('data-uml-edge') &&
+        (this.locator.group() || this.grid.classList.contains('uml-field-pair'));
       const atTop=group && this.canvas.scrollTop===0;
       const old=anchor?.getBoundingClientRect(),area=anchor && this.canvas.getBoundingClientRect();
       this.scale=scale;
@@ -1305,7 +1307,7 @@ globalThis.ZephyrClassDiagram = (() => {
       // A group can grow around its middle and push the first label above
       // the viewport. Keep the header at the top until the group needs room.
       this.canvas.scrollBy(next.left-old.left+(next.width-old.width)/2,atTop?0:next.top-old.top+(next.height-old.height)/2);
-      if (group) this.revealGroup();
+      if (group) this.revealGroup(anchor);
       else this.revealInCanvas(anchor,anchor);
     }
 
@@ -1945,11 +1947,11 @@ globalThis.ZephyrClassDiagram = (() => {
       return true;
     }
 
-    revealGroup() {
+    revealGroup(fallback) {
       const first=this.connections[0].label,last=this.connections.at(-1).label;
       const fits=last.getBoundingClientRect().bottom-first.getBoundingClientRect().top<=this.canvas.clientHeight;
       if (fits) this.revealInCanvas(first,last);
-      else this.revealInCanvas(this.connections[Math.floor(this.connections.length/2)].label);
+      else this.revealInCanvas(fallback || this.connections[Math.floor(this.connections.length/2)].label);
     }
 
     // Keep the line label and the declaring field together if they fit. Pan
@@ -2324,10 +2326,22 @@ globalThis.ZephyrClassDiagram = (() => {
     }
 
     drawWires() {
-      if (!this.wires?.isConnected || !this.connections.length) return;
+      const first=this.connections[0];
+      if (!first) {
+        this.grid.classList.remove('uml-field-pair');
+        return;
+      }
+      if (!this.wires?.isConnected) return;
+      const dense=this.fans.size===2 && relationshipPages(this.index,this.focus)[this.page]?.total;
+      const {from,to}=first.edge;
+      const expanded=dense && this.openCards.has(from) &&
+        this.connections.every(({edge})=>edge.from===from && Number.isInteger(edge.member));
+      this.grid.classList.toggle('uml-field-pair',!!expanded && from===this.focus && !this.openCards.has(to));
       const rect=this.grid.getBoundingClientRect(),scale=this.scale;
       if (!rect.width) return;
-      const stacked=getComputedStyle(this.grid).getPropertyValue('--uml-stacked').trim()==='1';
+      const style=getComputedStyle(this.grid);
+      const stacked=style.getPropertyValue('--uml-stacked').trim()==='1';
+      const side=style.getPropertyValue('--uml-side-lane').trim()==='1';
       const sizes=new Map();
       const dims=element=>{
         if (sizes.has(element)) return sizes.get(element);
@@ -2341,31 +2355,34 @@ globalThis.ZephyrClassDiagram = (() => {
       for (const kind of ['composition','inheritance','association']) defs.append(marker(this.diagramId+kind,kind,ink,paper));
       const paths=document.createDocumentFragment();
       const ports=this.fieldPorts(dims);
-      this.alignDeclarations(dims,ports,stacked);
-      this.connections.forEach((connection,i)=>this.wire(connection,dims,i,stacked,paths,ports));
+      if (dense) this.alignDeclarations(dims,ports,expanded,stacked,side);
+      this.connections.forEach((connection,i)=>this.wire(connection,dims,i,stacked,paths,ports,side));
       this.wires.replaceChildren(defs,paths);
     }
 
     // Center a single fan on its declarations, not on the full height of
     // an expanded card. In a stack only the second card shares the lane.
-    alignDeclarations(dims,ports,stacked) {
-      if (this.fans.size!==2 || !relationshipPages(this.index,this.focus)[this.page]?.total) return;
+    alignDeclarations(dims,ports,expanded,stacked,side) {
       const {focusCard,target,edge,label}=this.connections[0];
       const lane=label.parentElement,owner=edge.from===this.focus?focusCard:target;
-      const align=(!stacked || owner===target) && this.openCards.has(edge.from) &&
-        this.connections.every(link=>link.edge.from===edge.from && Number.isInteger(link.edge.member));
+      const align=expanded && (!stacked || owner===target);
       if (!align && !lane.style.top && !focusCard.style.top && !target.style.top) return;
       const shift=node=>Number.parseFloat(node.style.top) || 0;
       const {y,h}=dims(owner),start=y-shift(owner);
       const {positions}=ports.get(owner);
       const center=(positions[0]+positions.at(-1))/2-shift(owner);
+      // Shift the peer with the lane. At the last fields the peer can
+      // extend below the owner instead of pushing the labels away.
+      let laneOffset=0;
       for (const node of [lane,focusCard,target]) {
         const box=dims(node),old=shift(node);
         let offset=0;
-        if (align && node!==owner && (!stacked || node===lane) && h>box.h) {
+        if (side && node===target) offset=laneOffset;
+        else if (align && node!==owner && (!stacked || node===lane) && h>box.h) {
           const top=Math.max(start,Math.min(center-box.h/2,start+h-box.h));
           offset=Math.round(top-(box.y-old));
         }
+        if (node===lane) laneOffset=offset;
         if (offset===old) continue;
         // Use the same shift for the cached geometry so routing does not
         // force another layout between moving the lane and drawing wires.
@@ -2414,7 +2431,7 @@ globalThis.ZephyrClassDiagram = (() => {
       return ports;
     }
 
-    wire({edge,index,label,focusCard,target,self,order,total},dims,slot,stacked,paths,ports) {
+    wire({edge,index,label,focusCard,target,self,order,total},dims,slot,stacked,paths,ports,side) {
       const a=dims(focusCard),b=dims(target),mid=dims(label);
       const forward=edge.from===this.focus;
       const left=ports.get(focusCard),right=ports.get(target);
@@ -2429,7 +2446,15 @@ globalThis.ZephyrClassDiagram = (() => {
       const track=(ey>cy?total-order:order+1)/(total+1);
       const other=self?mid.x+mid.w+16:right.gutter+(rx-right.gutter-(stacked?13:0))*(.2+.6*track);
       let points;
-      if (stacked) {
+      if (side) {
+        // The top label takes the outer track to the bottom port. Keeping
+        // that reverse order nests the returns without crossing one another.
+        const reverse=total-1-order;
+        const elbow=lx+14+(sy<cy?reverse:order)*stackedPitch;
+        const end=b.x+b.w,outer=end+14+reverse*stackedPitch;
+        const port=right.positions[reverse];
+        points=[[lx,sy],[elbow,sy],[elbow,cy],[outer,cy],[outer,port],[end,port]];
+      } else if (stacked) {
         // Fold the fan below the focus card in reverse bend order. The
         // top field takes the outside turn and the nearest label, so
         // parallel links never cross on the way into the label column.
