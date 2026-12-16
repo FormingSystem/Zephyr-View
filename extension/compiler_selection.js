@@ -8,7 +8,7 @@ const {hasCurrentBuild} = require('./target');
 const {boardCatalogBase} = require('./boardCatalog');
 const {hostBinDirectories} = require('./hostExecutables');
 const {registered_sdk} = require('./sdkRegistry');
-const {board_facts,sdk_directories,sdk_catalog,cross_catalog,cross_prefix,executable} = require('./compiler_catalog');
+const {board_facts,sdk_directories,sdk_catalog,cross_catalog,cross_prefix,executable,same_sdk_parent} = require('./compiler_catalog');
 
 const sdk_key = 'ZEPHYR_SDK_INSTALL_DIR';
 const variant_key = 'ZEPHYR_TOOLCHAIN_VARIANT';
@@ -65,7 +65,7 @@ function signature(inputs) {
 function effective_choice(record,inputs,s,defs) {
   // A version pin belongs to the parent directory the user selected.
   // A new root or explicit project definition must take precedence.
-  if (record?.sdkRoot && (defs.has(sdk_key) || record.sdk_hint!==s.environment?.[sdk_key])) return;
+  if (record?.sdkRoot && (defs.has(sdk_key) || !same_sdk_parent(record.sdk_hint,s.environment?.[sdk_key]))) return;
   return record?.variant && (record.signature || '[]')===signature(inputs) ? record : undefined;
 }
 
@@ -227,7 +227,9 @@ function recommendation(options, variant, configured, env_prefix) {
 // Match every compatible package under an explicit parent, but never pick
 // an installation by filesystem order. Bound reads across large SDK stores.
 async function installed_compilers(s,env,base,defs,cache,facts,saved) {
-  const hint=defs.get(sdk_key) || env[sdk_key] || cache?.get(sdk_key);
+  // The versioned ID includes the path. Preserve its original spelling only
+  // after effective_choice confirms this is still the same SDK parent.
+  const hint=defs.get(sdk_key) || (saved?.sdkRoot && saved.sdk_hint) || env[sdk_key] || cache?.get(sdk_key);
   const parent=Boolean(env[sdk_key] && !defs.has(sdk_key));
   let roots=await sdk_directories(hint && path.resolve(s.setup.app,hint),cache?.get('Zephyr-sdk_DIR'),parent);
   if (!roots.length && !hint) roots=await sdk_directories(await registered_sdk(base,s.tools?.cmake,env),undefined,false);

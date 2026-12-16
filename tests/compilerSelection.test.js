@@ -2292,6 +2292,23 @@ test('a shared SDK parent offers independent target pins and honors explicit pro
   assert.equal((await options()).options.find(o=>o.selected).path,clang);
   assert.deepEqual(plan().args,['-DZEPHYR_TOOLCHAIN_VARIANT=zephyr/llvm',
     '-DZEPHYR_SDK_INSTALL_DIR='+selection.cmake_prefix(second),'-DKEEP=1']);
+  const pinned=plan().args;
+  const spellings=[root+path.sep,root+path.sep+'.',sdk+path.sep+'..'];
+  if (process.platform==='win32') {
+    spellings.push(root.replaceAll('\\','/'),root.replace(/^[A-Za-z]:/,drive=>
+      drive===drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase()));
+  }
+  for (const hint of spellings) {
+    s.environment.ZEPHYR_SDK_INSTALL_DIR=hint;
+    await selection.forget_changed_choices(context,s,['-DKEEP=1']);
+    const view=await options();
+    assert.equal(view.recommendedId,llvm.id,'retain the version ID under '+hint);
+    assert.deepEqual(view.options.filter(o=>o.selected).map(o=>o.path),[clang]);
+    assert.deepEqual(plan().args,pinned,'do not silently switch to an unpinned SDK');
+  }
+  s.environment.ZEPHYR_SDK_INSTALL_DIR=path.join(path.dirname(root),path.basename(root).toUpperCase());
+  assert.deepEqual(plan().args,['-DKEEP=1'],'a different directory case can denote a distinct SDK store');
+  s.environment.ZEPHYR_SDK_INSTALL_DIR=root;
   const explicit=['-DZEPHYR_SDK_INSTALL_DIR:PATH='+sdk];
   assert.deepEqual(plan(explicit).args,explicit,'a later project override wins');
   s.environment.ZEPHYR_SDK_INSTALL_DIR=sdk;

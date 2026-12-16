@@ -890,6 +890,13 @@ function probe_path(file) {
   return process.platform === 'win32' ? absolute.replace(/^[a-z]:/,drive=>drive.toUpperCase()) : absolute;
 }
 
+// Pinning changes the build arguments. Treat only the drive letter as
+// case-insensitive so Windows folders that differ by case stay independent.
+function same_sdk_parent(left,right) {
+  return left===right || Boolean(left && right && path.isAbsolute(left) && path.isAbsolute(right) &&
+    probe_path(left)===probe_path(right));
+}
+
 function probe_image(file) {
   return file && executable(file,compilerImages);
 }
@@ -1129,4 +1136,4 @@ async function select_sdk(hint,preferred,all) {
   return matches;
 }
 
-module.exports = {sdk_directories,toolchain_variants,board_facts,platform_architecture,sdk_directory,sdk_catalog,sdk_triplet,incompatible_sdk,cross_catalog,cross_prefix,executable};
+module.exports = {sdk_directories,toolchain_variants,board_facts,platform_architecture,sdk_directory,sdk_catalog,sdk_triplet,incompatible_sdk,cross_catalog,cross_prefix,executable,same_sdk_parent};
