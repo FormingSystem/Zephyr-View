@@ -210,6 +210,8 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       const routes=fn('routes');
       view.choose(routes.id);reply(routes);canvas.select(canvas.main);next.click();
       const from=canvas.selected,issued=events.length;
+      const labels=[...canvas.scene.querySelectorAll('.pan-edge[data-role=case] .diagram-branch-label')];
+      check(labels.length>1 && new Set(labels.map(label=>label.getAttribute('x'))).size===labels.length,'switch labels occupy separate lanes');
       next.click();
       const branches=()=>[...root.querySelectorAll('.pan-step-list button')];
       const field=()=>root.querySelector('.pan-step-search input');

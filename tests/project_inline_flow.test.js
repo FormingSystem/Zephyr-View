@@ -264,6 +264,21 @@ function verify_wires(view) {
   }
 }
 
+test('switch captions follow the destination legs and stacked labels preserve separate paths',()=>{
+  const f=fixture({'main.c':['int main(int n) {',' switch(n) {',' case 1: case 2: return 3;',
+    ' case 4: return 5;', ' case 6: return 7;', ' default: return 8;', ' }','}']});
+  const {layout,data}=f.render();
+  const arms=[...layout.pairs.values()].filter(pair=>data.nodes.get(pair.from).control==='switch');
+  assert.deepEqual(arms.map(pair=>pair.caseCaption),['case 1, 2','','case 4','case 6','default']);
+  assert.equal(arms[0].to,arms[1].to);
+  assert.notEqual(arms[0].key,arms[1].key);
+  for (const arm of arms) {
+    const box=layout.positions.get(arm.to),point=arm.captionPoint;
+    assert.ok(point.x>center(box) && point.x+(arm.captionWidth ?? 0)<=box.x+box.w);
+    assert.ok(point.y<box.y && point.y>=box.y-15);
+  }
+});
+
 test('hello_world has one vertical spine, opposite decision exits, an actual join, and no path out of while (1)',()=>{
   const f=fixture({'main.c':['int main(void) {',' int value = 0;',' printf("hello");',' value = 10;',
     ' printf("%d",value);',' if (value) { printf("true"); } else { printf("false"); }',' while (1);',' return 0;','}']});

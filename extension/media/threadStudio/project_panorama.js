@@ -1085,7 +1085,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const flowEdge=['flow','folded-flow'].includes(pair.kind) && this.data.nodes.get(pair.from).inlineDepth!==undefined;
       const count=this.relationCount(pair,op);
       const evidence=count?[count,this.t('点选查看各处源码','Select to see source locations')]:
-        [branch,[op,link.detail].filter(Boolean).join(' · '),D.guard_text(link.row,this.t),link.row.path+' · '+sourcePosition(link.row)];
+        [branch,[op,pair.caseCaption || link.detail].filter(Boolean).join(' · '),D.guard_text(link.row,this.t),link.row.path+' · '+sourcePosition(link.row)];
       const text=[this.edgeName(pair),buildCaption({compileState:state},this.t),...evidence].filter(Boolean).join('\n');
       const g=D.wire(pane.wires,{d:pair.d,kind:pair.kind,key:pair.key,label:text,classes:'pan-edge',pick:()=>this.selectEdge(pair)});
       const routeColor=pair.routeColor ?? link.routeColor;
@@ -1104,9 +1104,9 @@ globalThis.ZephyrProjectPanorama=(()=>{
         return;
       }
       if (flowEdge) {
-        const short=link.label==='yes'?this.t('是','Yes'):link.label==='no'?this.t('否','No'):
-          link.role==='case' || link.role==='default' || link.role==='unmatched'?link.detail:'';
-        if (short && pair.captionPoint) this.edgeLabel(g,short,pair.captionPoint);
+        const short=pair.caseCaption ?? (link.label==='yes'?this.t('是','Yes'):link.label==='no'?this.t('否','No'):
+          ['case','default','unmatched'].includes(link.role)?link.detail:'');
+        if (short && pair.captionPoint) this.edgeLabel(g,short,pair.captionPoint,false,pair.captionWidth);
         return;
       }
       const message=this.edgeCaption?.(pair,op,count) ?? count;
@@ -1116,9 +1116,20 @@ globalThis.ZephyrProjectPanorama=(()=>{
         this.edgeLabel(g,message || (pair.kind==='callback'?[branch,op].filter(Boolean).join(' · '):branch || link.caption || link.detail),p,!!message);
       }
     }
-    edgeLabel(group,text,point,center=false) {
+    edgeLabel(group,text,point,center=false,width) {
       const label=document.createElementNS('http://www.w3.org/2000/svg','text');
-      if (this.flow || center) label.setAttribute('text-anchor','middle');
+      if (point.anchor) label.setAttribute('text-anchor',point.anchor);
+      else if (this.flow || center) label.setAttribute('text-anchor','middle');
+      if (width) {
+        // Avoid a synchronous SVG measurement on every pan. The wire's
+        // tooltip and the branch picker retain the full expressions.
+        let length=0;
+        for (const char of text) {
+          width-=char.charCodeAt(0)>255?14:8;
+          if (width<0) {text=text.slice(0,length)+'…';break;}
+          length+=char.length;
+        }
+      }
       label.setAttribute('x',point.x);label.setAttribute('y',point.y-5);
       label.setAttribute('class','diagram-branch-label');label.textContent=text;group.append(label);
     }

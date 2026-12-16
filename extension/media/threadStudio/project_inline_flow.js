@@ -729,6 +729,32 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
     return reject;
   }
 
+  // Many switch arms leave the same port. Place each caption on its
+  // destination leg. Stacked cases keep distinct CFG edges and source sites.
+  function switch_captions(pairs,positions,routed) {
+    const arrivals=new Map();
+    for (const pair of pairs.values()) {
+      const link=pair.links[0];
+      if (!['case','default','unmatched'].includes(link.role) || !routed.has(pair.key)) continue;
+      if (!arrivals.has(pair.to)) arrivals.set(pair.to,[]);
+      arrivals.get(pair.to).push(pair);
+    }
+    for (const [key,arms] of arrivals) {
+      // Nested switches may share a continuation but have different selectors.
+      if (arms.some(pair=>pair.from!==arms[0].from)) continue;
+      const box=positions.get(key),labels=[];
+      for (const pair of arms) {
+        const link=pair.links[0];
+        labels.push(labels.length && link.role==='case' && arms[0].links[0].role==='case'?link.label:link.detail);
+        pair.caseCaption='';
+        routed.get(pair.key).caption={x:box.x+box.w/2+9,y:box.y-5,anchor:'start'};
+      }
+      const owner=arms.find(p=>p.links[0].compileState!=='inactive') || arms[0];
+      owner.caseCaption=labels.join(', ');
+      owner.captionWidth=box.w/2-10;
+    }
+  }
+
   function layout(data,excluded=new Set()) {
     const {pairs,adjacent}=connections(data),groups=return_groups(data,pairs,excluded);
     const grid=position_nodes(data,groups),{positions,rows}=grid;
@@ -758,6 +784,7 @@ globalThis.ZephyrProjectInlineFlow=(()=>{
         return layout(data,excluded);
       }
     }
+    switch_captions(pairs,positions,routed);
     const dx=36+14*lanes.left.length;
     for (const box of positions.values()) box.x+=dx;
     let w=grid.width+dx+38,h=(rows.at(-1)?.bottom || 0)+28;
