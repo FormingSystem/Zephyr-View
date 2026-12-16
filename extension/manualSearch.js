@@ -6,7 +6,7 @@ const {Worker} = require('node:worker_threads');
 const {randomBytes} = require('node:crypto');
 const {isZephyrSource,sameCheckout} = require('./checkout');
 const {ManualConfiguration,configurationSource,settingName} = require('./manualConfiguration');
-const {guideImage,openManualLink} = require('./manualMarkdownLinks');
+const {guideImage,openManualLink,documentPicture,pictureReader} = require('./manualMarkdownLinks');
 
 // File associations can make generated .config files open in C/C++ mode.
 // A configuration selection must never pass its value to the C text search.
@@ -123,7 +123,7 @@ function markup(api,media,webview,chinese) {
   const nonce = randomBytes(16).toString('hex');
   return '<!doctype html><html lang="'+(chinese?'zh-CN':'en')+'"><head><meta charset="utf-8">'+
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src '+webview.cspSource+
-    '; img-src '+webview.cspSource+'; script-src \'nonce-'+nonce+'\'"><link rel="stylesheet" href="'+asset('manualSearch.css')+'"></head>'+
+    '; img-src '+webview.cspSource+' data:; script-src \'nonce-'+nonce+'\'"><link rel="stylesheet" href="'+asset('manualSearch.css')+'"></head>'+
     '<body><main></main><script nonce="'+nonce+'" src="'+asset('manualSearch.js')+'"></script></body></html>';
 }
 
@@ -131,7 +131,7 @@ function createManual(api,context,target) {
   const chinese = /^zh\b/i.test(api.env.language);
   const t = (zh,en) => chinese ? zh : en;
   let panel, worker, ready, session = 0, root, items = new Map(), revision = 0;
-  let pendingRefresh, fromDiagram, setting, latestPage, section;
+  let pendingRefresh, fromDiagram, setting, latestPage, section, readPicture;
   const configuration = new ManualConfiguration(api,refreshSetting);
   let request = {query:'',kind:'all',page:0,sequence:0};
   const post = message => panel?.webview.postMessage(message);
@@ -140,7 +140,11 @@ function createManual(api,context,target) {
   function displayItem(item) {
     if (!item.markdown) return item;
     const {tokens,images,ranks}=item.markdown;
-    return {...item,markdown:{tokens,...(ranks && {ranks}),images:images.map(src=>
+    const pictures=[];
+    if (api.workspace.isTrusted && item.kind==='doc') {
+      images.forEach((src,i)=>{if (documentPicture(item,src)) pictures.push(i);});
+    }
+    return {...item,markdown:{tokens,...(ranks && {ranks}),...(pictures.length && {pictures}),images:images.map(src=>
       guideImage(api,panel.webview,context.extensionUri,item,src) ?? null)}};
   }
   function refreshSetting() {
@@ -158,7 +162,7 @@ function createManual(api,context,target) {
     items.clear();
     worker?.terminate();
     worker = undefined;
-    root = undefined;
+    root = readPicture = undefined;
   }
   function fail(error) {
     stop();
@@ -259,6 +263,16 @@ function createManual(api,context,target) {
     if (!item?.markdown || !current()) return;
     await pending;
     if (!current()) return;
+    if (message.type==='manualPicture') {
+      const {ticket}=message;
+      const trusted=()=>current() && api.workspace.isTrusted;
+      if (!trusted() || !Number.isSafeInteger(ticket) || !Number.isSafeInteger(index) ||
+          index<0 || index>=item.markdown.images.length || item.kind!=='doc') return;
+      readPicture ??= pictureReader(root);
+      const src=await readPicture(item,index,trusted);
+      if (trusted()) post({type:'manualPicture',session,sequence,id,index,ticket,src});
+      return;
+    }
     const image=message.type==='manualImage';
     const urls=image ? item.markdown.images : item.markdown.links;
     const href=Number.isSafeInteger(index) && index>=0 ? urls[index] : undefined;
@@ -299,7 +313,7 @@ function createManual(api,context,target) {
       return refresh(true);
     }
     if (!ready || !message) return;
-    if (message.type==='manualLink' || message.type==='manualImage') return openResource(message);
+    if (['manualLink','manualImage','manualPicture'].includes(message.type)) return openResource(message);
     if (message.type === 'reload') return refresh(true);
     if (message.type === 'search' && typeof message.query === 'string' &&
         ['all','api','doc','guide','example','error','type','isr','dependency','backlink'].includes(message.kind)) {

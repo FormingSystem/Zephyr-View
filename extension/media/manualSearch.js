@@ -183,6 +183,7 @@
   }
 
   function clearPage() {
+    clearPictures();
     clearSubset.hidden=true;
     closeMatchList();
     clearPickerPages();
@@ -511,7 +512,7 @@
     restore=previous;
   }
   window.addEventListener('keydown',event=>{
-    if (matchDialog.open || event.isComposing || event.defaultPrevented || event.ctrlKey || event.metaKey) return;
+    if (lightbox.open || matchDialog.open || event.isComposing || event.defaultPrevented || event.ctrlKey || event.metaKey) return;
     if (event.key==='F3' && !event.altKey) {
       const focus=event.target instanceof Element ? event.target : document.activeElement;
       if (!historyPanel.hidden || focus?.isContentEditable || focus?.closest('input,textarea,select,[role="textbox"]')) return;
@@ -1458,6 +1459,7 @@
     const api=position?.api || (kind==='example' && apiPanel?.item.id===item.id
       ? {...apiPanel.position(),index:item.currentExample ?? 0} : undefined);
     apiPanel=undefined;
+    clearPictures();
     const box=previewOf(item,previous,prior);
     document.querySelector('.preview').replaceWith(box);
     restoreApi(item,box,api);
@@ -1762,10 +1764,111 @@
     return control;
   }
 
+  const {lightbox,clearPictures,observePictures,displayPicture}=picturePreview();
+  function picturePreview() {
+    let pictureTicket=0, pictureObserver;
+    const pictures=new Map();
+    const lightbox=el('dialog','manual-picture');
+    const large=el('img','');
+    const caption=el('strong','');
+    const bar=el('div','');
+    const zoom=button('',()=>sizePicture(!large.classList.contains('original')));
+    const dismiss=button(t('关闭','Close'),()=>lightbox.close());
+    bar.append(caption,zoom,dismiss);
+    lightbox.append(bar);
+    lightbox.setAttribute('aria-label',t('查看插图','View illustration'));
+    lightbox.addEventListener('click',event=>{
+      if (event.target===lightbox || event.target===large) lightbox.close();
+    });
+    lightbox.addEventListener('close',()=>{
+      if (lightbox.open) return;
+      large.remove();
+      large.removeAttribute('src');
+    });
+    main.append(lightbox);
+
+    function sizePicture(original) {
+      large.classList.toggle('original',original);
+      zoom.textContent=original ? t('适应窗口','Fit window') : t('原始大小','Actual size');
+      lightbox.scrollTo(0,0);
+    }
+
+    function clearPictures() {
+      pictureObserver?.disconnect();
+      pictureObserver=undefined;
+      pictures.clear();
+      if (lightbox.open) lightbox.close();
+    }
+
+    // Observe only placeholders in the active excerpt. A new cursor can keep
+    // the existing body, including images that have already loaded.
+    function observePictures(box,item) {
+      const pending=box.querySelectorAll('[data-picture]');
+      if (!pending.length || current.loading) return;
+      const observer=pictureObserver=new IntersectionObserver(entries=>{
+        for (const {target,isIntersecting} of entries) {
+          if (!isIntersecting || observer!==pictureObserver || !target.isConnected || selectedItem()!==item) continue;
+          observer.unobserve(target);
+          const ticket=++pictureTicket, index=Number(target.dataset.picture);
+          pictures.set(ticket,{target,index,item});
+          host.postMessage({type:'manualPicture',session,sequence:current.sequence,id:item.id,
+            at:item.point?.at ?? 0,inSection:item.inSection,index,ticket});
+        }
+      });
+      for (const node of pending) observer.observe(node);
+    }
+
+    function displayPicture(data) {
+      const pending=pictures.get(data.ticket);
+      if (!pending || data.session!==session || data.sequence!==current?.sequence ||
+          pending.item!==selectedItem() || pending.index!==data.index || pending.item.id!==data.id) return;
+      pictures.delete(data.ticket);
+      const {target}=pending;
+      delete target.dataset.picture;
+      if (!target.isConnected) return;
+      const alt=target.textContent;
+      const unavailable=()=>{
+        target.className='md-alt';
+        target.textContent=alt+' · '+t('图片不可用','Image unavailable');
+      };
+      if (!data.src) return unavailable();
+      const image=el('img','');
+      image.alt=alt;
+      image.decoding='async';
+      image.addEventListener('error',unavailable,{once:true});
+      image.src=data.src;
+      target.className='md-picture';
+      if (target.closest('.md-link')) return target.replaceChildren(image);
+      const view=button('',()=>{
+        lightbox.append(large);
+        large.src=image.src;
+        caption.textContent=large.alt=alt;
+        sizePicture(false);
+        lightbox.showModal();
+        dismiss.focus();
+      });
+      view.className='md-image';
+      view.title=t('查看大图','Enlarge image')+' · '+alt;
+      view.setAttribute('aria-haspopup','dialog');
+      view.append(image);
+      target.replaceChildren(view);
+    }
+
+    return {lightbox,clearPictures,observePictures,displayPicture};
+  }
+
   function manualImage(item,token,inLink) {
     const src=item.markdown.images[token.index];
     const alt=token.alt || t('插图','Illustration');
-    if (!src) return el('span','md-alt',alt);
+    if (!src) {
+      const label=el('span','md-alt',alt);
+      if (item.markdown.pictures?.includes(token.index)) {
+        label.dataset.picture=token.index;
+        if (token.align) label.dataset.align=token.align;
+        if (token.width) label.style.width=/\d$/.test(token.width) ? token.width+'px' : token.width;
+      }
+      return label;
+    }
     const image=el('img','');
     image.alt=alt;
     image.loading='lazy';
@@ -2206,13 +2309,17 @@
     if (item.settings?.length) box.append(sectionControl(item,previous));
     const formatted=item.kind==='api' && apiPreview(item);
     if (formatted) box.append(formatted);
-    else if (item.markdown) renderMarkdown(box,item,prior);
+    else if (item.markdown) {
+      renderMarkdown(box,item,prior);
+      if (item.markdown.pictures?.length) observePictures(box,item);
+    }
     else renderExamples(box,item);
     if (item.point?.total>1) sectionFilter(tools,item,box.querySelector('td.md-active-cell'));
     return box;
   }
 
   function selectResult(row,scroll=false) {
+    clearPictures();
     const activeApi=apiPanel?.item===selectedItem() ? apiPanel?.position() : undefined;
     apiPanel=undefined;
     closeMatchList();
@@ -2459,6 +2566,7 @@
     } else if (data.type==='matchPage' || data.type==='resultPage') displayMatches(data);
     else if (data.type==='occurrence') displayPoint(data);
     else if (data.type==='exampleApi') apiPanel?.receive(data);
+    else if (data.type==='manualPicture') displayPicture(data);
     else if (data.type==='exampleCopied') copied(data);
     else if (data.type==='sectionSettings') displayComparison(data);
     else if (data.type==='results') display(data);

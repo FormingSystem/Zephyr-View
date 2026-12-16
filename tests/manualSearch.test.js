@@ -1610,6 +1610,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n\n.. code-block:: c\n\n    lock(a);\n');
   await write('doc/releases/old.rst','k_mutex_lock');
   await write('doc/kernel/other.md','# Calls\n\n~~~c\nother(); /* on_demand */\n~~~\n');
+  await write('doc/kernel/other.png','local bytes');
   await write('doc/kernel/links.md','# Resources\n\nzvdoclink [first](https://example.org/one) ![remote](https://example.org/image.png)\n\n'+
     'An ordinary paragraph.\n\n'.repeat(180)+'zvdoclink [second](https://example.org/two) ![local](other.png)\n');
   await write('include/zephyr/kernel.h','/** @defgroup mutex_apis Mutex APIs @{ */\nint k_mutex_lock(struct k_mutex *lock);\n/** @retval -EPERM Wrong owner. */ int unlock(void);\n/** @} */\n/** @isr_ok\n * @kconfig_dep{CONFIG_FAST,CONFIG_OTHER}\n * @see k_mutex_lock()\n */ int other(void);');
@@ -1934,6 +1935,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   const resourceLink={type:'manualLink',session:links.session,sequence:links.sequence,id:entry.id,index:0,at:0,
     href:'https://example.org/forged'};
   assert.deepEqual(entry.markdown.images,[null]);
+  assert.equal(entry.markdown.pictures,undefined,'no remote pictures');
   assert.equal(entry.markdown.links,undefined);
   await listeners.receive(resourceLink);
   await listeners.receive({...resourceLink,type:'manualImage'});
@@ -2007,6 +2009,18 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.ok(fullSection.inSection && !fullSection.clipped);
   assert.equal(fullSection.line,secondLink.line);
   assert.deepEqual(fullSection.markdown.images,[null,null]);
+  assert.deepEqual(fullSection.markdown.pictures,[1]);
+  const photo={...resourceLink,type:'manualPicture',at:1,inSection:true,index:1,ticket:3,src:'../private.svg'};
+  await listeners.receive({...photo,inSection:false});
+  await listeners.receive({...photo,index:2});
+  await listeners.receive({...photo,session:links.session-1});
+  assert.equal(queue.length,0);
+  await listeners.receive(photo);
+  const picture=queue.shift();
+  assert.equal(picture.ticket,3);
+  assert.equal(picture.src,'data:image/png;base64,'+Buffer.from('local bytes').toString('base64'));
+  await listeners.receive({...photo,index:0});
+  assert.equal(queue.shift().src,undefined);
   await listeners.receive({...resourceLink,at:1});
   assert.equal(resources.length,2,'a stale excerpt link cannot open another resource');
   // The earlier excerpt still exists in the worker cache but is no
@@ -2015,6 +2029,8 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
   assert.deepEqual(queue.shift().item,secondLink);
   api.workspace.isTrusted=false;
+  await listeners.receive({...photo,inSection:false,index:0});
+  assert.equal(queue.length,0);
   await listeners.receive({...resourceLink,at:1});
   assert.match(warnings.pop(),/trusted workspace/);
   assert.equal(resources.length,2);
@@ -2025,7 +2041,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   const guide=await results();
   assert.ok(guide.counts.guide>0);
   assert.equal(guide.counts.api,0);
-  assert.match(panel.webview.html,/img-src file:;/);
+  assert.match(panel.webview.html,/img-src file: data:;/);
   const extension=path.resolve(__dirname,'../extension');
   assert.deepEqual(panel.options.localResourceRoots,[path.join(extension,'media'),path.join(extension,'guides/media')]);
   await listeners.receive({type:'search',kind:'guide',query:'',within:'GETTING_STARTED.en.md',page:0});
@@ -2047,15 +2063,20 @@ test('the manual worker follows the active checkout and refuses stale result IDs
 test('RST previews retain original offsets, raw directives and the exact code example',()=>{
   const index=new ManualIndex();
   const lines=['Device','======','','.. contents::','   :local:','','.. warning::','','   A **bus** is busy.',
-    '','.. image:: unknown.png','   :alt: bus','','.. code-block:: c','','   start(bus);','',
+    '','.. image:: unknown.png','   :alt: bus','   :align: center','   :width: 70%','','.. include:: other.rst','','.. code-block:: c','','   start(bus);','',
     'Literal::','','    **bus**','','\\*bus*'];
   index.add('doc','device.rst',lines.join('\r\n'));
   const entry=index.search({query:'bus',kind:'doc'}).items[0];
   const {tokens,images,links}=entry.markdown;
-  assert.deepEqual([images,links],[[],[]]);
+  assert.deepEqual([images,links],[['unknown.png'],[]]);
+  assert.deepEqual(tokens.find(t=>t.tag==='img'),{tag:'img',index:0,alt:'bus',align:'center',width:'70%'});
   const visible=tokens.map(t=>t.text).join('');
   assert.match(visible,/warning\s+A bus is busy\./);
-  assert.match(visible,/image:: unknown\.png/);
+  assert.match(visible,/include:: other\.rst/);
+  assert.ok(!visible.includes('image::'));
+  const location=index.search({query:'unknown.png',kind:'doc'}).items[0];
+  assert.equal(location.line,11);
+  assert.equal(location.preview.slice(location.point.offset,location.point.offset+11),'unknown.png');
   assert.ok(visible.includes('**bus**') && visible.includes('\\*bus*'));
   assert.ok(!visible.includes('contents::'));
   assert.ok(tokens.some(t=>t.tag==='blockquote'));
@@ -2070,6 +2091,20 @@ test('RST previews retain original offsets, raw directives and the exact code ex
   assert.ok(hidden.snippet.includes('contents::'));
   assert.ok(entry.snippet.includes('warning A bus is busy.'));
   assert.equal(hidden.preview.slice(hidden.point.offset,hidden.point.offset+8),'contents');
+});
+
+test('Zephyr thread diagrams following a list render while literal directives stay in code',()=>{
+  const index=new ManualIndex();
+  index.add('doc','doc/threads.rst',['States','======','','* Waiting','* Suspended','',
+    '  .. image:: thread_states.svg','     :align: center','','.. figure:: /images/ready.png','   :width: 320px',
+    '   :alt: Thread ready','','   A thread becomes ready.','','Example::','','   .. image:: sample.svg'].join('\n'));
+  const item=index.search({kind:'doc',query:'States'}).items[0];
+  assert.deepEqual(item.markdown.images,['thread_states.svg','/images/ready.png']);
+  assert.deepEqual(item.markdown.tokens.filter(t=>t.tag==='img'),[
+    {tag:'img',index:0,alt:'thread_states.svg',align:'center'},
+    {tag:'img',index:1,alt:'Thread ready',width:'320px'}
+  ]);
+  assert.ok(item.markdown.tokens.some(t=>t.text?.includes('.. image:: sample.svg')));
 });
 
 test('RST references follow indexed headings across edits without guessing duplicate or external destinations',async t=>{
@@ -3273,6 +3308,38 @@ function exercise(markdown) {
     send({...walkPage,session:12,sequence:56,kind:'doc',items:[markdown.linked[0]]});
     check(messages.at(-1).type==='occurrence' && messages.at(-1).at===1,'back follows updated position');
     document.documentElement.lang=lang;
+    send({type:'index',session:13,root:'/rst'});
+    send({type:'query',query:'bus',kind:'doc',page:0});
+    const observed=[];
+    window.IntersectionObserver=class {
+      constructor(callback) { this.callback=callback; }
+      observe(target) { observed.push(()=>this.callback([{target,isIntersecting:true}])); }
+      unobserve() {}
+      disconnect() {}
+    };
+    const source=markdown.rst[0];
+    const illustrated={...source,markdown:{...source.markdown,pictures:[0],images:[null],
+      tokens:[...source.markdown.tokens,{tag:'img',index:0,alt:'States',align:'center',width:'75%'}]}};
+    send({...walkPage,session:13,sequence:57,kind:'doc',items:[illustrated]});
+    if (!wide) document.querySelector('summary').click();
+    check(observed.length && !messages.some(m=>m.type==='manualPicture'),'wait for visible picture');
+    observed.at(-1)();
+    const pictureRequest=messages.at(-1);
+    check(pictureRequest.type==='manualPicture' && pictureRequest.index===0 && !pictureRequest.src,'picture by index');
+    const response={...pictureRequest,src:'data:image/svg+xml;base64,PHN2Zy8+'};
+    send({...response,session:12});
+    check(!document.querySelector('.preview img'),'stale picture ignored');
+    send(response);
+    const diagram=document.querySelector('.md-picture');
+    check(diagram?.style.width==='75%' && diagram.querySelector('img')?.alt==='States','image and author width');
+    diagram.querySelector('button').focus();
+    diagram.querySelector('button').click();
+    const viewer=document.querySelector('.manual-picture');
+    check(viewer.open && viewer.querySelector('strong').textContent==='States','open local picture');
+    viewer.querySelector('button').click();
+    check(viewer.querySelector('img.original'),'inspect original size');
+    viewer.querySelector('button:last-child').click();
+    check(!viewer.open && document.activeElement===diagram.querySelector('button'),'return focus to illustration');
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
 }

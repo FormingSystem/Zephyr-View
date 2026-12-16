@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {test} = require('node:test');
-const {guideImage,openManualLink} = require('../extension/manualMarkdownLinks');
+const {guideImage,openManualLink,documentPicture,pictureReader} = require('../extension/manualMarkdownLinks');
 
 const extension=path.resolve(__dirname,'../extension');
 const guide={kind:'guide',file:'guides/visual-program.md'};
@@ -136,4 +136,34 @@ test('a checkout alias can open its own docs but nested directory links cannot e
   assert.ok(await openManualLink(api,file(extension),alias,doc,'#hello',current));
   assert.equal(await openManualLink(api,file(extension),alias,doc,'../escape/outside.md',current),false);
   assert.equal(calls.length,1);
+});
+
+test('checkout illustrations stay under doc and only read current regular files within budget',async t=>{
+  const root=await checkout(t);
+  const item={...doc,file:'doc/kernel/overview.rst',markdown:{images:['../a%20b.svg','missing.png','alias/a.png']}};
+  assert.equal(documentPicture(item,'/a%20b.svg'),'doc/a b.svg');
+  assert.equal(documentPicture(doc,'../a%20b.svg'),'doc/a b.svg');
+  for (const name of ['/a.svg','../../outside.svg','%2e%2e/../a.svg','//host/img.jpg','https://host/img.jpg',
+    'data:image/png;base64,AAAA','a.svg?x','a.md','a.svg#fragment','a.svg%00','a%ZZ.png','..\\private.png']) {
+    assert.equal(documentPicture(doc,name),undefined,name);
+  }
+  assert.equal(documentPicture(guide,'other.png'),undefined);
+  const read=pictureReader(root);
+  const file=path.join(root,'doc/a b.svg');
+  await fs.writeFile(file,'<svg/>');
+  const open=t.mock.method(fs,'open');
+  assert.equal(await read(item,0,()=>false),undefined);
+  assert.equal(await read(item,1,current),undefined);
+  assert.equal(open.mock.callCount(),0);
+  const expected='data:image/svg+xml;base64,'+Buffer.from('<svg/>').toString('base64');
+  assert.deepEqual(await Promise.all([read(item,0,current),read(item,0,current)]),[expected,expected]);
+  assert.equal(await read(item,0,current),expected);
+  assert.equal(open.mock.callCount(),1);
+  await fs.writeFile(file,'<svg>updated</svg>');
+  assert.notEqual(await read(item,0,current),expected);
+  await fs.truncate(file,4*1024*1024+1);
+  assert.equal(await read(item,0,current),undefined);
+  await fs.writeFile(path.join(root,'a.png'),'outside doc');
+  await fs.symlink(root,path.join(root,'doc/kernel/alias'),'junction');
+  assert.equal(await read(item,2,current),undefined);
 });

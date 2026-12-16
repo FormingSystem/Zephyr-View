@@ -318,7 +318,7 @@ function codeExamples(blocks,text,begin,offset) {
 // Build only reader-owned elements. Offsets refer to the untouched RST
 // excerpt, including role prefixes, indentation and heading underlines.
 function rstWindow(preview,begin,examples,resolve) {
-  const tokens=[];
+  const tokens=[], images=[];
   const open=tag=>tokens.push({tag,nesting:1});
   const close=tag=>tokens.push({tag,nesting:-1});
   const text=(offset,end)=>{
@@ -367,6 +367,7 @@ function rstWindow(preview,begin,examples,resolve) {
   while (i<lines.length) {
     const line=lines[i][0],start=lines[i].index;
     if (!line.trim()) {i++;continue;}
+    const followsList=list;
     const prefix=bullet.exec(line)?.[0];
     if (list && !prefix) close('ul');
     if (!list && prefix) open('ul');
@@ -381,6 +382,23 @@ function rstWindow(preview,begin,examples,resolve) {
     if (/^\.\.[ \t]+contents::[ \t]*$/i.test(line)) {
       i++;
       while (i<lines.length && /^[ \t]+:[\w-]+:/.test(lines[i][0])) i++;
+      continue;
+    }
+    const picture=/^\.\.[ \t]+(?:image|figure)::[ \t]+(.+?)\s*$/i.exec(followsList ? line.trimStart() : line);
+    if (picture) {
+      const index=images.push(picture[1])-1;
+      const token={tag:'img',index,alt:picture[1].split('/').pop()};
+      i++;
+      while (i<lines.length) {
+        const option=/^[ \t]+:([\w-]+):[ \t]*(.*?)\s*$/.exec(lines[i][0]);
+        if (!option) break;
+        const [,name,value]=option;
+        if (name==='alt' && value) token.alt=value;
+        if (name==='align' && /^(left|center|right)$/.test(value)) token.align=value;
+        if (name==='width' && /^[1-9]\d{0,3}(?:px|%)?$/.test(value)) token.width=value;
+        i++;
+      }
+      tokens.push(token);
       continue;
     }
     const notice=/^\.\.[ \t]+(note|tip|important|warning|caution)::[ \t]*$/i.exec(line);
@@ -421,7 +439,7 @@ function rstWindow(preview,begin,examples,resolve) {
     if (token.text) summary+=token.text;
     else if (token.tag!=='strong' && token.tag!=='em' && token.tag!=='a') summary+='\n';
   }
-  return {begin,preview,summary,markdown:{tokens,images:[],links:[]}};
+  return {begin,preview,summary,markdown:{tokens,images,links:[]}};
 }
 
 function excerpt(body, found) {

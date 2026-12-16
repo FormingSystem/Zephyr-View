@@ -27,7 +27,7 @@ function relativeFile(file,link) {
   return target;
 }
 
-// Render only shipped raster assets. Never read the workspace or fetch a
+// Only bundled raster assets go directly into the result list. Never fetch a
 // remote image while preparing a search page.
 function guideImage(api,webview,extensionUri,item,src) {
   if (item?.kind!=='guide' || !validSource(item) || typeof src!=='string') return;
@@ -36,6 +36,73 @@ function guideImage(api,webview,extensionUri,item,src) {
     if (!guideMedia.test(file) || !image.test(file)) return;
     return webview.asWebviewUri(api.Uri.joinPath(extensionUri,...file.split('/'))).toString();
   } catch {return undefined;}
+}
+
+const pictureTypes=new Map([
+  ['.svg','svg+xml'],['.png','png'],['.gif','gif'],['.jpg','jpeg'],['.jpeg','jpeg'],['.webp','webp']
+]);
+
+function documentPicture(item,src) {
+  if (item?.kind!=='doc' || !validSource(item) || typeof src!=='string' || !src) return;
+  try {
+    // Sphinx interprets a leading slash relative to the documentation root.
+    const absolute=item.file.endsWith('.rst') && src.startsWith('/');
+    const file=absolute ? relativeFile('doc/index.rst',src.slice(1)) : relativeFile(item.file,src);
+    if (file?.startsWith('doc/') && pictureTypes.has(path.posix.extname(file).toLowerCase())) return file;
+  } catch {return undefined;}
+}
+
+// Cache only successful reads, scoped to one checkout. Recheck aliases and
+// file metadata on each visit, even when the chapter's text hasn't changed.
+function pictureReader(root) {
+  const cache=new Map(), pending=new Map();
+  const limit=4*1024*1024;
+  let bytes=0;
+
+  async function load(file,stat,key) {
+    const handle=await fs.open(file,'r');
+    try {
+      const buffer=Buffer.alloc(stat.size+1);
+      let offset=0;
+      while (offset<buffer.length) {
+        const {bytesRead}=await handle.read(buffer,offset,buffer.length-offset,offset);
+        if (!bytesRead) break;
+        offset+=bytesRead;
+      }
+      if (offset!==stat.size) return;
+      const mime=pictureTypes.get(path.extname(file).toLowerCase());
+      const src='data:image/'+mime+';base64,'+buffer.toString('base64',0,offset);
+      cache.set(key,src);
+      bytes+=src.length;
+      while (cache.size>16 || bytes>8*1024*1024) {
+        const oldest=cache.keys().next().value;
+        bytes-=cache.get(oldest).length;
+        cache.delete(oldest);
+      }
+      return src;
+    } finally {await handle.close();}
+  }
+
+  return async (item,index,current)=>{
+    const file=documentPicture(item,item.markdown.images[index]);
+    if (!file || !root || !current()) return;
+    try {
+      const local=file.split('/').join(path.sep);
+      const [directory,resolved]=await Promise.all([fs.realpath(root),fs.realpath(path.join(root,local))]);
+      if (path.relative(directory,resolved)!==local) return;
+      const stat=await fs.stat(resolved);
+      if (!stat.isFile() || !stat.size || stat.size>limit || !current()) return;
+      const key=JSON.stringify([resolved,stat.size,stat.mtimeMs,stat.ctimeMs]);
+      if (cache.has(key)) {
+        const src=cache.get(key);
+        cache.delete(key);
+        cache.set(key,src);
+        return src;
+      }
+      if (!pending.has(key)) pending.set(key,load(resolved,stat,key).finally(()=>pending.delete(key)));
+      return await pending.get(key);
+    } catch {return undefined;}
+  };
 }
 
 function resourceKind(file,bundled) {
@@ -107,4 +174,4 @@ async function openManualLink(api,extensionUri,root,item,href,isCurrent) {
   } catch {return false;}
 }
 
-module.exports={guideImage,openManualLink};
+module.exports={guideImage,openManualLink,documentPicture,pictureReader};
