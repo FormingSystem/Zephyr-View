@@ -2121,6 +2121,25 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
         distinct(links()[2],second,'route → update(22)',innerWidth<700?'假':'False') &&
         !forks()[1].classList.contains('concurrency-call-evidence'),
         'reuse the outgoing split as a rejoin and leave different names compact');
+      const incoming=()=>all('.concurrency-locate-incoming');
+      const peerLink=incoming()[1];
+      check(peerLink.title.includes('update(22)') && peerLink.title.includes(pos(second)) &&
+        peerLink.getAttribute('aria-label')===peerLink.title,'preview which entry to the join will be located');
+      peerLink.click();
+      check(sides[1].contains(document.activeElement) && all('.concurrency-located-call').every((n,i)=>n===marked()[i]) &&
+        q('.concurrency-other-fork').textContent.includes('update(11)'),'jump straight to the incoming peer and compare the other column');
+      q('.concurrency-shared-split').click();
+      check(sides[1].contains(document.activeElement) && q('.concurrency-located-call').textContent.includes('post'),
+        'trace through the join to the next split');
+      key(document.activeElement,'Escape');
+      check(q('.concurrency-located-call').textContent.includes('update(11)'),'step back to the incoming calls');
+      q('.concurrency-return-fork').click();
+      check(document.activeElement===peerLink && panel.pinned===pin && sent.length===messages+3,
+        'return to the exact locator without an editor message');
+      key(peerLink,'ArrowLeft');peerLink.click();
+      check(document.activeElement===incoming()[1] && !q('.concurrency-other-fork'),
+        'keep the same column across joins and ignore detached links');
+      key(document.activeElement,'ArrowRight');
       const direct=q('.concurrency-joins .concurrency-locate-summary');
       direct.click();
       check(all('.concurrency-located-call').length===2 && all('.concurrency-located-call').every(n=>n.textContent.includes('dispatch')) &&
@@ -2236,7 +2255,8 @@ test('shared handlers and calls identify the next distinct access without replac
       right()[1].click();
       const links=all('.concurrency-join-source');
       check(links[1].textContent.includes('writer') && links[2].textContent.includes('entry') &&
-        calls().length===2 && all('.concurrency-join').length===1,'one path can enter the other handler by a direct call');
+        calls().length===2 && all('.concurrency-join').length===1 && !q('.concurrency-locate-incoming'),
+        'a registration on one side cannot be paired with a call on the other');
       links[2].click();
       check(sent.at(-1).id===fn('entry').calls[0].id,'follow the distinct incoming call');
       expand().click();find('stage_6');

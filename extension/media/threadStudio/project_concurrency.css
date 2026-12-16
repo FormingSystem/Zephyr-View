@@ -405,6 +405,12 @@
   background:color-mix(in srgb,var(--diagram-accent) 5%,var(--diagram-paper));
 }
 .concurrency-joins button:disabled {cursor:default;}
+.concurrency-incoming-call {display:inline-flex;min-width:0;max-width:100%;align-self:stretch;}
+.concurrency-incoming-call:has(.concurrency-call-evidence) {flex:1 1 15rem;}
+.concurrency-incoming-call .concurrency-join-source {border-start-end-radius:0;border-end-end-radius:0;}
+.concurrency-incoming-call .concurrency-locate-incoming {
+  flex:none;border-inline-start:0;border-start-start-radius:0;border-end-start-radius:0;
+}
 .concurrency-shared-calls,.concurrency-fork {
   display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;flex-basis:100%;min-width:0;
 }

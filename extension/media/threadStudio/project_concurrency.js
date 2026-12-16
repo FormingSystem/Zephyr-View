@@ -1550,9 +1550,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         event.preventDefault();event.stopPropagation();
         if (!this.matches[at] || at===this.at) return;
         const row=this.fork.contains(event.target)?this.fork:this.links;
-        const column=[...row.children].indexOf(event.target);
+        const columns=()=>row===this.fork?row.children:row.querySelectorAll(
+          event.target.matches('.concurrency-locate-incoming')?'.concurrency-locate-incoming':'.concurrency-join-source');
+        const column=[...columns()].indexOf(event.target);
         this.select(at);
-        (row.children[column] || this.links.firstElementChild).focus();
+        (columns()[column] || this.links.firstElementChild).focus();
       };
     }
 
@@ -1656,6 +1658,24 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return node;
     }
 
+    // Enter the join at the actual caller column on either path. A handler
+    // registration is not a call, so a one-sided join retains source links.
+    incomingLink(match,peer) {
+      const {t}=this.pair.panel;
+      const {current:a,other:b}=match,step=peer?b:a;
+      const side=peer?t('对照调用点','Comparison call site'):t('当前调用点','Current call site');
+      const source=this.comparedSource(side,step.caller.name,step.row,(peer?a:b)?.row,true);
+      if (!a || !b) return source;
+      const locate=button('◎',()=>{
+        this.linkPaths(a,b,locate,this.links,{
+          match,peer,summary:true,size:1,index:0,at:()=>({a,b}),reveal:()=>locate
+        });
+      },'concurrency-locate-incoming');
+      locate.title=t('在路径中定位','Locate in paths')+' · '+source.title;
+      locate.setAttribute('aria-label',locate.title);
+      return el('span','concurrency-incoming-call',source,locate);
+    }
+
     refresh() {
       const match=this.matches[this.at];
       if (!match) return;
@@ -1665,9 +1685,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         this.incoming=[first,second];
         this.links.replaceChildren(
           this.source(t('定义','Definition'),match.fn.name,match.fn,'concurrency-join-source'),
-          current?this.comparedSource(t('当前调用点','Current call site'),current.caller.name,first,other?.row,true):
+          current?this.incomingLink(match,false):
             this.source(t('当前入口','Current entry'),first.name || irq_name(first),first,'concurrency-join-source'),
-          other?this.comparedSource(t('对照调用点','Comparison call site'),other.caller.name,second,current?.row,true):
+          other?this.incomingLink(match,true):
             this.source(t('对照入口','Comparison entry'),second.name || irq_name(second),second,'concurrency-join-source'));
       }
       // Moving to another access column can replace an endpoint without
