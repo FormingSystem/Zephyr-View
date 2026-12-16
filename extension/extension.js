@@ -145,11 +145,31 @@ class DebugTarget {
     return selected;
   }
 
-  async refresh(rescan = false) {
+  invalidateTarget() {
     this.ideTargetCache = undefined;
     this.workbenchSnapshot = undefined;
+    return ++this.refreshNumber;
+  }
+
+  scheduleFileRefresh() {
+    // Invalidate pending probes now. A fixed window batches build writes without
+    // letting a continuous stream of changes postpone detection indefinitely.
+    this.invalidateTarget();
+    if (this.fileRefreshTimer !== undefined) return;
+    this.fileRefreshTimer = setTimeout(() => {
+      void this.refresh().catch(error => vscode.window.showErrorMessage(error.message));
+    }, 75);
+  }
+
+  cancelFileRefresh() {
+    clearTimeout(this.fileRefreshTimer);
+    this.fileRefreshTimer = undefined;
+  }
+
+  async refresh(rescan = false) {
+    this.cancelFileRefresh();
+    const generation = this.invalidateTarget();
     this.rescanPending ||= rescan;
-    const generation = ++this.refreshNumber;
     const folders = vscode.workspace.workspaceFolders || [];
     const detected = this.manual ? [] : await Promise.all(folders.map(async folder =>
       await looksLikeZephyr(folder).catch(() => false) ? folder.uri.toString() : undefined));
@@ -445,8 +465,10 @@ function activate(context) {
     await vscode.commands.executeCommand('zephyrWorkbench.target.focus');
   });
   const refresh = () => target.refresh();
+  const filesChanged = () => target.scheduleFileRefresh();
   const changes = vscode.workspace.createFileSystemWatcher('**/{CMakeCache.txt,build_info.yml,domains.yaml,zephyr.dts,runners.yaml,prj.conf,launch.json}');
-  context.subscriptions.push(changes, changes.onDidCreate(refresh), changes.onDidChange(refresh), changes.onDidDelete(refresh),
+  context.subscriptions.push(changes, changes.onDidCreate(filesChanged), changes.onDidChange(filesChanged), changes.onDidDelete(filesChanged),
+    {dispose: () => target.cancelFileRefresh()},
     vscode.workspace.onDidChangeWorkspaceFolders(refresh),
     vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('launch')) refresh(); }),
     vscode.window.onDidChangeActiveTextEditor(editor => { if (target.followEditor(editor)) refresh(); }),

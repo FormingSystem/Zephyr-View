@@ -106,6 +106,46 @@ async function setup(t) {
   return {a,b,target,row,edit,debug,saved,directory};
 }
 
+test('build metadata bursts invalidate immediately and probe each workspace only once',async t=>{
+  const created=new Emitter(),changed=new Emitter(),deleted=new Emitter();
+  const watch=vscode.workspace.createFileSystemWatcher;
+  t.mock.method(vscode.workspace,'createFileSystemWatcher',pattern=>
+    typeof pattern==='string' && pattern.includes('runners.yaml')
+      ? {onDidCreate:created.event,onDidChange:changed.event,onDidDelete:deleted.event}
+      : watch(pattern));
+  const {target}=await setup(t);
+  await target.refresh();
+  const stats=t.mock.method(vscode.workspace.fs,'stat');
+  const notifications=[];
+  target.onDidRefreshTarget(rescan=>notifications.push(rescan));
+  const detected=new Promise(resolve=>target.onDidRefreshTarget(resolve));
+  target.ideTargetCache={};
+  target.workbenchSnapshot={};
+  for(let i=0;i<4;i++){
+    created.fire();
+    changed.fire();
+    deleted.fire();
+  }
+  assert.equal(target.ideTargetCache,undefined);
+  assert.equal(target.workbenchSnapshot,undefined);
+  await detected;
+  assert.equal(stats.mock.callCount(),2);
+  assert.deepEqual(notifications,[false]);
+
+  const stale=target.refresh(true);
+  changed.fire();
+  await stale;
+  assert.deepEqual(notifications,[false]);
+  await target.refresh();
+  assert.equal(target.fileRefreshTimer,undefined);
+  assert.deepEqual(notifications,[false,true]);
+  deleted.fire();
+  for(const item of target.context.subscriptions) item?.dispose?.();
+  await new Promise(resolve=>setTimeout(resolve,150));
+  assert.equal(stats.mock.callCount(),6);
+  assert.deepEqual(notifications,[false,true]);
+});
+
 test('an editor, explicit root selection, and scoped debug sessions own the target across focus changes',async t=>{
   const {a,b,row,edit,debug,directory}=await setup(t);
   assert.equal((await row('Application')).description,'Current directory');
