@@ -85,6 +85,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.path=[];
       this.states=new Map();
       this.groups=new Set();
+      this.pressed=new WeakMap();
       this.sources=ZephyrCallSources.mount(this);
       this.work=ZephyrWorkLinks.mount(this);
       this.pins=ZephyrPathPins.mount(this);
@@ -145,7 +146,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.work.crossing=undefined;
       this.sources.cancel();
       this.expanded=false;
-      this.drawer=this.selectedSite=undefined;
+      this.drawer=this.selectedSite=this.recursivePreview=undefined;
       this.render();
     }
 
@@ -327,16 +328,29 @@ globalThis.ZephyrCallNavigation=(()=>{
         this.work.outgoing().some(job=>job.submission.site===site);
     }
 
+    get activeCall() {
+      // A recursive caller is a real occurrence in this function. Stepping
+      // through it must advance the cursor without appending a fictitious hop.
+      if (this.drawer!=='up' || (this.recursivePreview && this.recursivePreview===this.selectedSite))
+        return this.selectedSite;
+      return this.path.at(-1)?.via;
+    }
+
     highlight() {
       if (!this.drawer || this.drawer==='route') return;
       if (this.drawer==='saved') return this.pins.highlight();
-      const active=this.drawer==='up'?this.path.at(-1)?.via:this.selectedSite;
+      const active=this.activeCall;
       for (const group of this.groups) group.follow(active);
-      for (const [site,button] of this.buttons) {
-        const selected=String(site===active);
-        if (button.getAttribute('aria-pressed')!==selected) button.setAttribute('aria-pressed',selected);
-      }
       const item=this.buttons.get(active);
+      // Parked drawers keep their own button maps. Only the old and new
+      // selection can change, including after replacing an occurrence page.
+      const previous=this.pressed.get(this.buttons);
+      if (previous!==item) {
+        previous?.setAttribute('aria-pressed','false');
+        item?.setAttribute('aria-pressed','true');
+        this.pressed.set(this.buttons,item);
+      }
+      this.sources.syncMatches(item);
       const back=this.root.querySelector('.call-filter-back');
       if (back && back.dataset.site!==String(active?.id)) back.remove();
       const reveal=this.root.querySelector('.call-find-selected');
@@ -372,6 +386,7 @@ globalThis.ZephyrCallNavigation=(()=>{
 
     toggle(direction) {
       this.pendingList=undefined;
+      this.recursivePreview=undefined;
       this.sources.cancel();
       this.drawer=this.drawer===direction?undefined:direction;
       this.render();
@@ -539,7 +554,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       const {fn,name,reason}=group;
       const detailed=group.sites.length>1 || sites.some(site=>site.guards?.length);
       const row=el('div','call-group');
-      const chosen=()=>sites.length===1?sites[0]:sites.find(s=>s===(callers?this.path.at(-1).via:this.selectedSite));
+      const chosen=()=>sites.length===1?sites[0]:sites.find(s=>s===this.activeCall);
       const prompt=el('small','call-prompt',this.t('请选择调用位置','Choose a call site'));
       prompt.hidden=true;
       const select=callback=>{
@@ -553,6 +568,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         prompt.hidden=true;
         this.view.bookmark();
         this.leaveSinglePath();
+        this.recursivePreview=undefined;
         if (this.path.at(-2)?.fn!==fn) this.expanded=false;
         this.path=[...this.callerPath(fn),{fn:this.view.by_id.get(this.view.selected),via:site}];
         this.render({trailOnly:true});
@@ -561,6 +577,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       };
       const recursive=fn && fn.id===this.view.selected;
       const open=site=>{
+        if (callers && recursive) this.recursivePreview=site;
         if (recursive) return this.openSite(site);
         if (callers) return origin(site);
         this.sources.enter(fn,site);
@@ -599,6 +616,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       const {el}=ThreadStudioUI;
       const item=this.action(detailed?'':position(site),()=>activate(site),'call-site');
       this.buttons.set(site,item);
+      item.setAttribute('aria-pressed','false');
       item.dataset.site=site.id;
       item.dataset.index=index;
       item.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown Home End');

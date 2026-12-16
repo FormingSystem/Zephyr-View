@@ -906,8 +906,19 @@ test('large caller and entry lists can be filtered beyond the initial page',brow
     };
     path.querySelector('.call-up').click();
     check(path.querySelectorAll('.call-group').length<41,'limit the first DOM batch');
+    filter('worker_');
+    const up=path.querySelector('.call-match-previous'),down=path.querySelector('.call-match-next');
+    const sites=()=>[...path.querySelectorAll('.call-site')],pressed=()=>path.querySelector('.call-site[aria-pressed=true]');
+    const count=messages.length,edge=sites().at(-1);
+    edge.click();
+    check(!down.hidden && !down.disabled && sites().length===24,'wait for an explicit step at the page boundary');
+    down.click();
+    check(sites().length===40 && pressed()===sites()[24] && document.activeElement===down,'advance into the next caller page');
+    up.click();
+    check(pressed()===edge && document.activeElement===up && messages.length===count,'return to the same caller without changing source');
     filter('worker_39.c');
-    check(path.querySelectorAll('.call-group').length===1 && path.querySelector('.call-name').textContent==='worker_39',
+    check(up.hidden && down.hidden && !path.querySelector('.call-match-go').hidden &&
+      path.querySelectorAll('.call-group').length===1 && path.querySelector('.call-name').textContent==='worker_39',
       'find a caller from a later page');
     filter('no-such-file');check(path.querySelector('.call-empty'),'empty results are explicit');
     filter('');path.querySelector('.call-more-results').click();
@@ -1465,6 +1476,77 @@ test('call ordering restores expanded groups and source positions while followin
     q('.call-order-source').click();
     check(q('.call-results')!==seq && q('.call-filter').value==='finish' && all('.call-site').length===1,
       'a changed filter always takes precedence over a parked list');
+  }));
+
+test('filtered caller arrows can leave a recursive occurrence without adding it to the trail',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) { read_parent(); return 0; }','void read_parent(void) { read_again(); }',
+      'void read_again(void) { read_again(); read_again(); }']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Read',trusted:true});receive(model);
+    const target=model.functions.find(fn=>fn.name==='read_again');
+    receive({type:'projectLocation',uri:target.uri,line:target.line,column:target.column});
+    const request=messages.findLast(m=>m.op==='controlFlow');
+    receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    const path=document.querySelector('.pan-path .pan-call-path'),q=s=>path.querySelector(s);
+    q('.call-up').click();
+    const field=q('.call-filter');
+    field.value='read_';field.dispatchEvent(new Event('input'));
+    const sites=[...path.querySelectorAll('.call-site')],active=()=>q('.call-site[aria-pressed=true]');
+    const recursion=sites.filter(site=>site.closest('.call-group').querySelector('.call-name').textContent==='read_again');
+    const parent=sites.find(site=>!recursion.includes(site)),prior=q('.call-trail').textContent;
+    const first=parent===sites[0],arrow=q(first?'.call-match-previous':'.call-match-next');
+    recursion[first?1:0].click();
+    arrow.click();
+    check(active()===recursion[first?0:1] && q('.call-trail').textContent===prior,'advance locally across self calls');
+    const count=messages.length;
+    arrow.click();
+    check(active()===parent && messages.length===count && arrow.disabled,'preview the external caller and stop');
+  }));
+
+test('filtered call arrows cross repeated groups, keep the pointer steady and touch only changed selections',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {',...Array(55).fill('  read_sensor();'),'  read_clock();','  return 0;','}'],
+    'device.c':['void read_sensor(void) {}','void read_clock(void) {}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Read',trusted:true});receive(model);
+    const request=messages.findLast(m=>m.op==='controlFlow');
+    receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    const path=document.querySelector('.pan-path .pan-call-path'),q=s=>path.querySelector(s);
+    q('.call-down').click();
+    const field=q('.call-filter'),previous=q('.call-match-previous'),next=q('.call-match-next');
+    const type=value=>{field.value=value;field.dispatchEvent(new Event('input'));};
+    const active=()=>q('.call-site[aria-pressed=true]');
+    type('read_');
+    const first=q('.call-site');
+    first.click();
+    const before=messages.length;
+    let scans=0;
+    for (const site of path.querySelectorAll('.call-site')) {
+      const get=site.getAttribute.bind(site);
+      site.getAttribute=name=>{if (name==='aria-pressed') scans++;return get(name);};
+    }
+    previous.click();next.click();
+    check(active().dataset.index==='1' && document.activeElement===next && !scans &&
+      messages.length===before+1,'stop at the top, reveal once and avoid scanning every button');
+    q('.call-group:last-child .call-site').click();
+    check(next.disabled && !previous.disabled,'stop at the last group');
+    previous.click();
+    check(active().dataset.index==='54' && !previous.disabled && !next.disabled && field.value==='read_',
+      'back into an unmounted occurrence page');
+    previous.click();check(active().dataset.index==='53','continue through the earlier page');
+    type('read_ sensor');
+    check(next.hidden && previous.hidden && !q('.call-match-go').hidden,'one group uses its own controls');
+    type('read_');next.click();
+    check(active().dataset.index==='54' && !previous.disabled && path.querySelectorAll('.call-site[aria-pressed=true]').length===1,
+      'restore the broader drawer and its sole selection');
+    next.click();
+    check(next.disabled && active()===q('.call-group:last-child .call-site') &&
+      messages.slice(before).every(m=>m.op==='reveal'),'no function entry while stepping across results');
   }));
 
 test('direct groups step across single sites, unmounted occurrences and filtered result pages',browser_required,t=>

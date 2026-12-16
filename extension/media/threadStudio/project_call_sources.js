@@ -54,6 +54,7 @@ globalThis.ZephyrCallSources=(()=>{
       this.descriptions=new WeakMap();
       this.positions=new WeakMap();
       this.siteLists=new WeakMap();
+      this.matchControls=new WeakMap();
       this.promotions=new WeakMap();
       this.evidenceVersion=0;
       this.sequences=new WeakMap();
@@ -107,7 +108,7 @@ globalThis.ZephyrCallSources=(()=>{
       const body=list.querySelector('.call-results');
       // A trace has its own filter. Keep a bounded caller page only until
       // the user leaves the trace or applies a different route.
-      const page=body && this.park(body,nav.path.at(-1)?.via);
+      const page=body && this.park(body,nav.activeCall);
       this.callers={file,query,page:page && {...page,list,body,scope}};
       this.scope=undefined;
       this.file='';
@@ -129,7 +130,7 @@ globalThis.ZephyrCallSources=(()=>{
       const {nav,asyncSources,callers}=this;
       // A path walkthrough can also open an entry map directly.
       const {page,file='',query=''}=callers || {};
-      const active=nav.path.at(-1)?.via;
+      const active=nav.activeCall;
       this.cancel();
       this.file=file;
       this.query=query;
@@ -387,17 +388,13 @@ globalThis.ZephyrCallSources=(()=>{
       return {follow,has:site=>indices.has(site)};
     }
 
-    adjacentGroup(item,forward) {
+    adjacentRow(item,forward) {
       let row=item.closest('.call-group');
       if (!row) return; // Source order is already one sequence.
       const sibling=forward?'nextElementSibling':'previousElementSibling';
-      // Reuse the drawer's paging and filter. Async rows have no call sites.
-      while (row[sibling]) {
-        if (row[sibling].matches('.call-more-results')) row[sibling].click();
-        row=row[sibling];
-        if (!row) return;
-        if (row.matches('.call-group')) return this.siteLists.get(row.querySelector('.call-sites'));
-      }
+      // Do not mount a page merely to enable an arrow. Async rows have no call sites.
+      do row=row[sibling]; while (row && !row.matches('.call-group,.call-more-results'));
+      return row;
     }
 
     // Resolve the focused occurrence directly. Selecting then clicking the
@@ -422,22 +419,36 @@ globalThis.ZephyrCallSources=(()=>{
         event.stopPropagation();
         return this.enterSite(item);
       }
+      if (!['ArrowUp','ArrowDown','Home','End'].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.stepSite(item,event.key)?.focus({preventScroll:true});
+    }
+
+    stepSite(item,key) {
       let group=this.siteLists.get(item.closest('.call-sites'));
       if (!group) return;
       const index=Number(item.dataset.index);
-      const to={ArrowUp:index-1,ArrowDown:index+1,Home:0,End:group.sites.length-1}[event.key];
-      if (!Number.isInteger(to)) return;
-      event.preventDefault();
-      event.stopPropagation();
+      const to={ArrowUp:index-1,ArrowDown:index+1,Home:0,End:group.sites.length-1}[key];
       let site=group.sites[to];
       if (!site) {
         const forward=to>=0;
-        group=this.adjacentGroup(item,forward);
+        let row=this.adjacentRow(item,forward);
+        if (row?.matches('.call-more-results')) {
+          row.click();
+          row=this.adjacentRow(item,forward);
+        }
+        group=row && this.siteLists.get(row.querySelector('.call-sites'));
         if (!group) return;
         site=group.sites.at(forward?0:-1);
       }
       group.activate(site);
-      nav.buttons.get(site)?.focus({preventScroll:true});
+      return this.nav.buttons.get(site);
+    }
+
+    syncMatches(item) {
+      const search=this.nav.root.querySelector('.call-direct-search');
+      this.matchControls.get(search)?.(item);
     }
 
     matchingSites(row,tokens) {
@@ -637,7 +648,7 @@ globalThis.ZephyrCallSources=(()=>{
       const {nav,scope,query}=this;
       const {picker,parked}=scope;
       const list=nav.root.querySelector('.call-direct-list');
-      const active=nav.path.at(-1)?.via;
+      const active=nav.activeCall;
       // Keep the all-files page while comparing any number of individual files.
       if (!this.file && key) {
         const body=list.querySelector('.call-results');
@@ -766,7 +777,7 @@ globalThis.ZephyrCallSources=(()=>{
       const combined=asynchronous.concat(rows);
       // Keep the ordering seen before descending. Re-promoting the returning
       // site would put a later result first and break stepping to its neighbour.
-      const active=this.returning ? this.returning.promoted : callers?this.nav.path.at(-1)?.via:this.nav.selectedSite;
+      const active=this.returning ? this.returning.promoted : this.nav.activeCall;
       this.promote(list,combined,active);
       this.rows(list,combined,count+jobs.length,this.returning?.limit);
       return list;
@@ -1002,12 +1013,6 @@ globalThis.ZephyrCallSources=(()=>{
       if (direct) body.addEventListener('keydown',event=>this.moveSite(event));
       const choice=list.classList.contains('call-choice-list') && this.choices.at(-1);
       let parked,broader,previous;
-      const updateGo=query=>{
-        const go=list.querySelector('.call-match-go');
-        if (!go) return;
-        go.hidden=!query;
-        go.disabled=!body.querySelector('.call-site');
-      };
       const render=()=>{
         const terms=this.query.trim().split(/\s+/);
         const query=(direct?terms.join(' '):this.query.trim()).toLowerCase();
@@ -1021,7 +1026,7 @@ globalThis.ZephyrCallSources=(()=>{
             }
           }
           if (previous===query) return;
-          const active=nav.drawer==='up'?nav.path.at(-1)?.via:nav.selectedSite;
+          const active=nav.activeCall;
           // Keep the unfiltered drawer and a single broader query. Typing
           // more characters in the last term must not displace its parent.
           const controls=ordered && list.querySelector('.call-site-controls');
@@ -1040,7 +1045,6 @@ globalThis.ZephyrCallSources=(()=>{
           if (this.canRestore(saved,active)) {
             body.replaceChildren(...saved.children);
             if (saved.controls) list.querySelector('.call-summary').append(saved.controls);
-            updateGo(query);
             this.restoreDrawer(saved,body,active);
             return;
           }
@@ -1081,7 +1085,6 @@ globalThis.ZephyrCallSources=(()=>{
             body.append(more);
           }
           if (!body.childElementCount) body.append(el('small','call-empty',t('没有匹配项','No matches')));
-          if (direct) updateGo(query);
           nav.highlight();
         };
         append();
@@ -1190,7 +1193,36 @@ globalThis.ZephyrCallSources=(()=>{
         search.focus({preventScroll:true});
         search.setSelectionRange(search.value.length,search.value.length);
       },'call-filter-undo');
-      bar.append(undo,go);
+      // A single group already has a local cursor. With several groups,
+      // leave a pair of controls under the pointer while the list scrolls.
+      let current;
+      const move=forward=>{
+        const control=forward ? next : previous;
+        if (control.hidden) return;
+        if (current) this.stepSite(current,forward?'ArrowDown':'ArrowUp');
+        else if (forward) locate(true);
+        const opposite=forward ? previous : next;
+        (control.hidden ? go : control.disabled ? opposite : control).focus({preventScroll:true});
+      };
+      const previous=this.action('↑',()=>move(false),'call-match-previous');
+      const next=this.action('↓',()=>move(true),'call-match-next');
+      previous.title=t('上一处匹配调用','Previous matching call');
+      next.title=t('下一处匹配调用','Next matching call');
+      for (const control of [previous,next]) control.setAttribute('aria-label',control.title);
+      bar.append(undo,go,previous,next);
+      this.matchControls.set(bar,item=>{
+        const query=search.value.trim();
+        const first=query && body.querySelector('.call-site');
+        const multiple=first && this.adjacentRow(first,true);
+        go.hidden=!query || Boolean(multiple);
+        go.disabled=!first;
+        previous.hidden=next.hidden=!multiple;
+        current=multiple && item?.matches('.call-site') ? item : undefined;
+        if (!multiple) return;
+        previous.disabled=!current || (current===first && !Number(current.dataset.index));
+        const group=current && this.siteLists.get(current.closest('.call-sites'));
+        next.disabled=Boolean(group && Number(current.dataset.index)===group.sites.length-1 && !this.adjacentRow(current,true));
+      });
       search.addEventListener('keydown',event=>{
         if (!search.value.trim() || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
         if (event.shiftKey && event.key!=='Enter') return;
@@ -1246,7 +1278,7 @@ globalThis.ZephyrCallSources=(()=>{
         (scope || list).append(direct ? this.directSearch(search,body) : search);
         if (direct) {
           const reveal=this.action('',()=>{
-            const site=nav.drawer==='up' ? nav.path.at(-1)?.via : nav.selectedSite;
+            const site=nav.activeCall;
             if (!site || reveal.hidden) return;
             this.revealDirect(site,list,body,reveal);
           },'call-find-selected');

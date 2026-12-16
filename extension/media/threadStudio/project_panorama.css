@@ -126,7 +126,7 @@
 .call-scope .call-direct-search {flex:2 1 13em;}
 .call-direct-search {display:flex;gap:.25em;min-width:0;}
 .call-direct-search .call-filter {min-width:0;flex:1;}
-.pan-call-path :is(.call-match-go,.call-filter-undo) {min-width:2em;border-color:var(--diagram-border);}
+.pan-call-path .call-direct-search button {min-width:2em;border-color:var(--diagram-border);}
 .call-direct-list .call-site:focus-visible {outline:2px solid var(--diagram-accent);outline-offset:-2px;}
 .call-list .call-filter {
   width:100%;box-sizing:border-box;padding:.32em .5em;border:1px solid var(--vscode-input-border,var(--diagram-border));
