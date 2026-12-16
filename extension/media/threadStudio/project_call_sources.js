@@ -542,6 +542,16 @@ globalThis.ZephyrCallSources=(()=>{
       item.focus({preventScroll:true});
     }
 
+    // Give the row the same exact target as Shift+Enter, independently
+    // of the site currently selected in this group or in the editor.
+    siteRow(item,site,enter,title,callers=false) {
+      const button=this.action(enter?(callers?'↖':'→'):'?',()=>enter?.(site),'call-enter-site');
+      button.disabled=!enter;
+      button.title=title+' · '+at(site);
+      button.setAttribute('aria-label',button.title);
+      return ThreadStudioUI.el('div','call-ordered-row',item,button);
+    }
+
     // Only sort synchronous source locations. The separate work links are
     // cross-references, and must not turn a submission into a handler call.
     sequence(groups,rows,header) {
@@ -563,15 +573,11 @@ globalThis.ZephyrCallSources=(()=>{
         if (fn && fn.id!==nav.view.selected) this.enter(fn,site);
       };
       const makeSite=(site,index)=>{
-        const row=el('div','call-ordered-row'),{fn,reason}=bySite.targets.get(site);
+        const {fn,reason}=bySite.targets.get(site);
         const item=nav.siteButton(site,index,true,activate,fn && fn.id!==nav.view.selected);
-        const enter=this.action(fn?'→':'?',()=>{if (fn) this.enter(fn,site);},'call-enter-site');
-        enter.disabled=!fn;
-        enter.title=fn ? t('进入函数','Enter function')+' · '+nav.view.label(fn) : nav.reason(reason,site);
-        enter.setAttribute('aria-label',enter.title+' · '+at(site));
-        if (!fn) item.title+='\n'+enter.title;
-        row.append(item,enter);
-        return row;
+        const title=fn ? t('进入函数','Enter function')+' · '+nav.view.label(fn) : nav.reason(reason,site);
+        if (!fn) item.title+='\n'+title;
+        return this.siteRow(item,site,fn && (row=>this.enter(fn,row)),title);
       };
       return {
         ...bySite,direct:true,

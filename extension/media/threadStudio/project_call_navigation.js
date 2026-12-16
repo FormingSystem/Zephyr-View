@@ -638,7 +638,12 @@ globalThis.ZephyrCallNavigation=(()=>{
       };
       const ascend=site=>this.ascendFromList(fn,site);
       const enter=fn && !recursive && (callers?ascend:open);
-      const makeSite=(site,index=0)=>this.siteButton(site,index,detailed,activate,enter);
+      const direct=sites.length>1 && enter;
+      const title=direct && (callers?this.t('上溯','Go to caller'):this.t('进入函数','Enter function'))+' · '+label.title;
+      const makeSite=(site,index=0)=>{
+        const item=this.siteButton(site,index,detailed,activate,enter);
+        return direct?this.sources.siteRow(item,site,enter,title,callers):item;
+      };
       this.sources.siteLists.set(choices,{sites,activate,enter});
       if (sites.length===1) choices.append(makeSite(sites[0]));
       else this.groups.add(this.sources.occurrences({sites,name,choices,header,activate,makeSite,selected:chosen()}));

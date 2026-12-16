@@ -1580,6 +1580,47 @@ test('Shift+Enter follows one precise resolved call from the filter or a site wi
     check(messages.at(-1).id===calls[1].id,'go up to the exact focused invocation, independent of the selected call');
   }));
 
+test('repeated calls enter or ascend at the exact row without a preliminary editor jump',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {','  emit(1); emit(2);','  external_call(); external_call();','  return 0;','}'],
+    'out.c':['void emit(int n) { if (n) emit(n-1); else emit(0); }']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const request=messages.findLast(m=>m.op==='controlFlow');
+      receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    };
+    receive({type:'openProjectStudio',application:'Direct',trusted:true});receive(model);answer();
+    const path=document.querySelector('.pan-path .pan-call-path'),q=s=>path.querySelector(s);
+    const {calls}=model.functions.find(fn=>fn.name==='main');
+    const target=model.functions.find(fn=>fn.name==='emit');
+    const action=site=>q('.call-site[data-site="'+site.id+'"] + .call-enter-site');
+    const filter=value=>{
+      const field=q('.call-filter');
+      field.value=value;field.dispatchEvent(new Event('input'));
+    };
+    q('.call-down').click();
+    check(!action(calls[2]),'repeated unresolved calls have no entry shortcut');
+    const stale=action(calls[0]);
+    filter('emit');
+    const before=messages.length;
+    stale.click();
+    const jump=action(calls[1]);
+    check(jump.textContent==='→' && jump.title.includes('L2:'+(calls[1].column+1)) &&
+      path.scrollWidth<=path.clientWidth+1,'a grouped call identifies the exact column and fits the pane');
+    jump.click();
+    const reveals=messages.slice(before).filter(m=>m.op==='reveal');
+    check(reveals.length===1 && reveals[0].id===target.id,'enter directly, ignoring the stale shortcut');
+    answer();
+    q('.call-up').click();
+    check(!action(target.calls[0]) && action(calls[0]).textContent==='↖','do not invent an ascent for recursive calls');
+    action(calls[0]).click();
+    check(messages.at(-1).id===calls[0].id,'ascend to the first column despite reaching the second');
+    q('.call-return-callers').click();
+    check(document.activeElement.dataset.site===String(calls[0].id),'return to the chosen row and preserve keyboard focus');
+  }));
+
 test('returning to expanded call sites retains the local pages, filter and exact source position',browser_required,t=>
   runStudio(t,application({
     'main.c':['int main(void) {',...Array.from({length:130},(_,i)=>'  emit('+i+');'),'  finish();','  return 0;','}'],
