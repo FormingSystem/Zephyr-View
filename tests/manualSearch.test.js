@@ -2254,6 +2254,9 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await write('share/zephyr-package/cmake/ZephyrConfig.cmake','');
   await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n\n.. code-block:: c\n\n    lock(a);\n');
   await write('doc/releases/old.rst','k_mutex_lock');
+  await write('doc/build/cmake-ref/example.rst','Examples\n========\n\nZV_BUILD_MANUAL original');
+  await write('doc/build/cmake-ref/build/generated.md','# ZV_BUILD_MANUAL generated');
+  await write('doc/kernel/build/nested.md','# ZV_BUILD_MANUAL nested');
   await write('doc/kernel/other.md','# Calls\n\n~~~c\nother(); /* on_demand */\n~~~\n');
   await write('doc/kernel/timing.rst','Timing\n======\n\nFirst tick.\n\n.. code-block:: c\n\n   tick();\n\n'+'Clock timing.\n\n'.repeat(290)+'Last tick.\n');
   await write('doc/kernel/blocks.md','# Blocks\n\ncpp\n\n~~~cpp\nother();\n~~~\n\ncpp');
@@ -2427,6 +2430,17 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(queue.length,0,'ignore another checkout with an identical relative file');
   await listeners.save({uri:{scheme:'file',fsPath:path.join(alias,'doc/releases/old.rst')}});
   assert.equal(queue.length,0,'an alias does not change the excluded directories');
+  await listeners.receive({type:'search',query:'ZV_BUILD_MANUAL',kind:'doc',page:0});
+  const buildManual=await results();
+  assert.deepEqual(buildManual.items.map(item=>item.file),['doc/build/cmake-ref/example.rst']);
+  const buildPath=path.join(alias,'doc/build/cmake-ref/example.rst');
+  await fs.appendFile(buildPath,'\nUpdated chapter.');
+  await listeners.save({uri:{scheme:'file',fsPath:buildPath}});
+  const revised=await results();
+  assert.equal(revised.session,buildManual.session);
+  assert.ok(revised.items[0].preview.includes('Updated chapter.'));
+  await listeners.save({uri:{scheme:'file',fsPath:path.join(alias,'doc/build/cmake-ref/build/generated.md')}});
+  assert.equal(queue.length,0,'nested output directories never refresh the worker');
   let finish;
   target.targetSnapshot=()=>new Promise(resolve=>{finish=resolve;});
   const again=manual.open({apiName:'k_mutex_lock'});

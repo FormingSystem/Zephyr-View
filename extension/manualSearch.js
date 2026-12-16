@@ -6,7 +6,7 @@ const {Worker} = require('node:worker_threads');
 const {randomBytes} = require('node:crypto');
 const {isZephyrSource,sameCheckout} = require('./checkout');
 const {ManualConfiguration,configurationSource,settingName} = require('./manualConfiguration');
-const {guideImage,openManualLink,documentPicture,pictureReader} = require('./manualMarkdownLinks');
+const {manualDirectory,guideImage,openManualLink,documentPicture,pictureReader} = require('./manualMarkdownLinks');
 
 // File associations can make generated .config files open in C/C++ mode.
 // A configuration selection must never pass its value to the C text search.
@@ -87,7 +87,7 @@ function manualFile(root,filename) {
   const file=path.relative(root,filename).split(path.sep).join('/');
   if (file==='VERSION') return file;
   if (!/^(doc\/.*\.(rst|md)|include\/zephyr\/.*\.h)$/.test(file) ||
-      file.split('/').slice(0,-1).some(dir=>/^[._]|^(build|releases|images)$/.test(dir))) return;
+      !manualDirectory(path.posix.dirname(file))) return;
   return file;
 }
 

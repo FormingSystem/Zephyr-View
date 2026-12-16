@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {parentPort, workerData} = require('node:worker_threads');
 
+const {manualDirectory}=require('./manualMarkdownLinks');
 const {rstLabel,tablesFor,tablePage,pipeStart,pipeRow}=require('./manualTables');
 
 const aliases = new Map(Object.entries({
@@ -2551,7 +2552,7 @@ async function collect(index, {root, extension, chinese}, progress) {
     } catch { index.partial = true;continue; }
     for (const entry of entries) {
       const file = dir+'/'+entry.name;
-      if (entry.isDirectory() && !/^[._]|^(build|releases|images)$/.test(entry.name)) {
+      if (entry.isDirectory() && manualDirectory(file)) {
         if (dirs.length < 4096) dirs.push(file);
         else index.partial = true;
       }

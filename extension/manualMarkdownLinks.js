@@ -9,6 +9,16 @@ const guideMedia = /^(?:guides\/media|media\/guide)\//;
 const documentFile = /\.(?:md|rst)$/i;
 const source = /(?:\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inc|s|conf|cmake|dts|dtsi|overlay|ya?ml)|_defconfig|\/(?:CMakeLists\.txt|Kconfig(?:\.[\w.-]+)?))$/i;
 
+// doc/build contains the CMake, Kconfig and devicetree manuals.
+// A build directory elsewhere in the tree still contains generated output.
+function manualDirectory(directory) {
+  const parts=directory.split('/');
+  return parts.every((name,i)=>{
+    if (name==='build') return i===1 && parts[0]==='doc';
+    return !/^[._]|^(releases|images)$/.test(name);
+  });
+}
+
 function validSource(item) {
   const file=item?.file;
   if (typeof file!=='string' || path.posix.normalize(file)!==file || /[\\:\0]/.test(file)) return false;
@@ -216,4 +226,4 @@ async function openManualLink(api,extensionUri,root,item,href,isCurrent) {
   } catch {return false;}
 }
 
-module.exports={guideImage,openManualLink,documentPicture,pictureReader,localResource,zephyrFile};
+module.exports={manualDirectory,guideImage,openManualLink,documentPicture,pictureReader,localResource,zephyrFile};
