@@ -12,6 +12,8 @@ function sources(extra={}) {
     'main.c':['int main(int x) {','  if (x) {','    inc();','  } else {','    x--;','  }',
       '  while (x) {','    x--;','  }','  return x;','}'],
     'inc.c':['void inc(void) {','  record();','}'],
+    'routes.c':['int routes(int x) {','  switch (x) {',
+      ...Array.from({length:37},(_,i)=>'  case '+i+': return '+(100+i)+';'),'  default: return -1;','  }','}'],
     'switch.c':['int pick(int x) {','  switch (x) {','  case 1: return 7;','  default: return 0;','  }','}'],
     'macro.c':['int config(int x) {','#if FEATURE','  x = 9;','#else','  x++;','#endif','  return x;','}'],
     'returns.c':['int many(int x) {','  if (x==1) return 1;','  if (x==2) return 2;','  if (x==3) return 3;',
@@ -205,6 +207,27 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       check(previous.disabled,'new function has no previous trail');next.click();at(sw,2);next.click();
       check(options().some(b=>b.textContent.includes('default') || b.textContent.includes('Default')),'switch default shown');choice('case 1');
       check(canvas.data.nodes.get(canvas.selected).row.line===3,'case target');
+      const routes=fn('routes');
+      view.choose(routes.id);reply(routes);canvas.select(canvas.main);next.click();
+      const from=canvas.selected,issued=events.length;
+      next.click();
+      const branches=()=>[...root.querySelectorAll('.pan-step-list button')];
+      const field=()=>root.querySelector('.pan-step-search input');
+      const terms=word=>{field().value=word;field().dispatchEvent(new Event('input'));};
+      const menu=canvas.flowSteps.menu,obsolete=branches()[0];
+      check(branches().length===8 && field()===document.activeElement,'bounded branch picker');
+      press('ArrowDown');press('End');
+      check(document.activeElement.textContent.toLowerCase().includes('default'),'End reaches the final switch arm');
+      press('Home');press('PageDown');
+      check(branches().length===8 && document.activeElement===branches()[0] && menu.start===8,'page by keyboard');
+      obsolete.click();check(canvas.selected===from && events.length===issued,'stale picks cannot navigate');
+      terms('missing');check(!branches().length,'no matching branch');
+      terms('routes.c L33: case 30');
+      check(branches().length===1 && branches()[0].textContent.includes('130'),'filter by file, case and line');
+      field().focus();press('Escape');next.click();
+      check(canvas.flowSteps.menu===menu && field().value.includes('case 30') && events.length===issued,'resume this decision without rebuilding its text');
+      press('Enter');at(routes,33);
+      previous.click();check(canvas.selected===from,'back to the same decision');
       const macro=fn('config');view.choose(macro.id);reply(macro);
       select(macro,2);next.click();at(macro,5);
       const many=fn('many');view.choose(many.id);reply(many);

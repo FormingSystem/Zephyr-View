@@ -114,6 +114,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       visit(level);return result.sort((a,b)=>a.order-b.order);
     };
   }
+  const stepPageSize=8;
   class flow_steps {
     constructor(view,tools) {
       this.view=view;
@@ -134,7 +135,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     reset() {
       this.trail=[];
-      this.at=this.layout=undefined;
+      this.at=this.layout=this.menus=undefined;
       this.controls.hidden=true;
       this.dismiss();
     }
@@ -160,6 +161,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     index(layout) {
       this.layout=layout;
+      this.menus=new WeakMap();
       this.outgoing=new Map();this.incoming=new Map();this.walkable=new Map();
       const {nodes}=this.view.data,calls=[],exits=new Map();
       for (const n of nodes.values()) if ((n.kind==='end' || n.bareReturn) && n.row.inlinePath?.length) {
@@ -227,30 +229,47 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     dismiss() {
       this.preview();
-      this.options=undefined;
+      this.menu=this.filter=this.list=this.options=undefined;
+      this.range=this.left=this.right=undefined;
       this.direction=undefined;
       this.choices.hidden=true;
       this.choices.replaceChildren();
       for (const control of [this.previous,this.next]) control.removeAttribute('aria-expanded');
     }
     navigate(event) {
-      if (!this.options || event.altKey || event.ctrlKey || event.metaKey) return;
-      const current=event.target,first=this.choices.querySelector('button'),last=this.choices.lastElementChild;
-      let target;
+      if (!this.menu || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+      const {rows,start}=this.menu,control=event.target;
+      const option=this.options.get(control),typing=control===this.filter;
+      if (event.key==='Escape') {
+        event.preventDefault();event.stopPropagation();
+        const opener=this.direction>0?this.next:this.previous;
+        this.dismiss();
+        opener.focus({preventScroll:true});
+        return;
+      }
+      if (!rows.length) return;
+      if (typing && event.key==='Enter') {
+        event.preventDefault();event.stopPropagation();
+        this.list.firstElementChild.click();
+        return;
+      }
+      if (!option && !['PageDown','PageUp','ArrowDown','ArrowUp'].includes(event.key)) return;
+      const index=option?.index ?? start;
+      let at;
       switch (event.key) {
-        case 'Escape':
-          target=this.direction>0?this.next:this.previous;
-          this.dismiss();
-          break;
-        case 'Home': target=first;break;
-        case 'End': target=last;break;
-        case 'ArrowLeft': case 'ArrowUp': target=current===first?last:current.previousElementSibling;break;
-        case 'ArrowRight': case 'ArrowDown': target=current===last?first:current.nextElementSibling;break;
+        case 'Home': at=0;break;
+        case 'End': at=rows.length-1;break;
+        case 'PageUp': at=Math.max(0,index-stepPageSize);break;
+        case 'PageDown': at=Math.min(rows.length-1,index+stepPageSize);break;
+        case 'ArrowLeft': case 'ArrowUp': at=(index+rows.length-1)%rows.length;break;
+        case 'ArrowRight': case 'ArrowDown': at=option?(index+1)%rows.length:start;break;
         default: return;
       }
       event.preventDefault();event.stopPropagation();
+      if (at<start || at>=start+stepPageSize) this.showChoices(at);
+      const target=this.list.children[at-this.menu.start];
       target.focus({preventScroll:true});
-      if (this.options) target.scrollIntoView({block:'nearest',inline:'nearest',container:'nearest'});
+      target.scrollIntoView({block:'nearest',inline:'nearest',container:'nearest'});
     }
     // The viewport replaces its visible SVG and cards while panning. Keep only keys.
     paintPreview(active=true) {
@@ -267,38 +286,99 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.highlight=option;
       this.paintPreview();
     }
+    // Each outgoing/incoming array belongs to one layout and direction.
+    // Keep text and reading position, never offscreen buttons or source handles.
+    pathMenu(pairs,forward) {
+      if (this.menus.has(pairs)) return this.menus.get(pairs);
+      const all=pairs.map(pair=>{
+        const target=this.view.data.nodes.get(forward?pair.to:pair.from);
+        const detail=pair.links[0].detail;
+        const step=forward && detail?detail+' → '+target.name:target.name;
+        const label=step+' · '+sourcePosition(target.row);
+        const search=(label+' '+target.row.path).toLowerCase();
+        return {pair,key:target.key,label,search};
+      });
+      const menu={all,rows:all,start:0,query:''};
+      this.menus.set(pairs,menu);
+      return menu;
+    }
     choose(pairs,direction) {
       this.dismiss();
       this.direction=direction;
       this.options=new Map();
-      const {data,t}=this.view,forward=direction>0;
+      const {t}=this.view,forward=direction>0;
       (forward?this.next:this.previous).setAttribute('aria-expanded','true');
       const prompt=forward?t('选择下一条路径','Choose the next path'):t('选择上一步来源','Choose the preceding path');
       this.choices.setAttribute('aria-label',prompt);
-      this.choices.replaceChildren(el('span','',prompt));
-      for (const pair of pairs) {
-        const target=data.nodes.get(forward?pair.to:pair.from);
-        const detail=pair.links[0].detail;
-        const step=forward && detail?detail+' → '+target.name:target.name;
-        const label=step+' · '+sourcePosition(target.row);
+      this.menu=this.pathMenu(pairs,forward);
+      this.list=el('div','pan-step-list');
+      this.choices.append(pairs.length>stepPageSize?this.searchTools(prompt):el('span','',prompt),this.list);
+      this.choices.hidden=false;
+      this.showChoices(this.menu.start);
+      const focus=this.filter || this.list.firstElementChild;
+      focus.focus({preventScroll:true});
+      this.filter?.select();
+    }
+    searchTools(prompt) {
+      const {t}=this.view,menu=this.menu;
+      const input=this.filter=el('input','');
+      input.type='search';
+      input.value=menu.query;
+      input.placeholder=t('筛选分支、语句或行号','Filter branches, statements or lines');
+      input.setAttribute('aria-label',prompt+' · '+input.placeholder);
+      input.addEventListener('input',()=>{
+        if (this.filter!==input) return;
+        menu.query=input.value;
+        const words=input.value.trim().toLowerCase().split(/\s+/);
+        menu.rows=words[0]?menu.all.filter(row=>words.every(word=>row.search.includes(word))):menu.all;
+        this.showChoices(0);
+      });
+      const turn=(sign,label)=>{
+        const control=button(sign<0?'‹':'›',()=>{
+          if (!this.choices.contains(control)) return;
+          this.showChoices(menu.start+sign*stepPageSize);
+          if (control.disabled) input.focus({preventScroll:true});
+        });
+        control.title=label;
+        control.setAttribute('aria-label',label);
+        return control;
+      };
+      this.range=el('span','');
+      this.range.setAttribute('role','status');
+      this.left=turn(-1,t('上一页','Previous page'));
+      this.right=turn(1,t('下一页','Next page'));
+      return el('div','pan-step-search',input,this.left,this.range,this.right);
+    }
+    showChoices(at) {
+      const {rows}=this.menu,{t,data}=this.view;
+      const start=this.menu.start=Math.floor(at/stepPageSize)*stepPageSize;
+      const end=Math.min(start+stepPageSize,rows.length);
+      this.preview();
+      this.options.clear();
+      this.list.replaceChildren();
+      if (this.filter) {
+        this.left.disabled=start===0;
+        this.right.disabled=end===rows.length;
+        this.range.textContent=rows.length?(start+1)+'–'+end+' / '+rows.length:t('无匹配','No matches');
+      }
+      for (let index=start;index<end;index++) {
+        const {pair,key,label}=rows[index],target=data.nodes.get(key);
         const choice=button(label,()=>{
-          if (this.options?.has(choice)) this.move(pair,direction);
+          if (this.options?.has(choice)) this.move(pair,this.direction);
         });
         const route=pair.routeColor ?? pair.links[0].routeColor;
         if (route!==undefined) choice.dataset.flowRoute=route;
-        this.options.set(choice,{pair,key:target.key,choice});
+        this.options.set(choice,{pair,key,choice,index});
         choice.addEventListener('focus',()=>this.preview(choice));
         choice.addEventListener('pointerenter',()=>{
           if (!this.options?.has(choice)) return;
-          if (this.choices.contains(document.activeElement)) choice.focus({preventScroll:true});
+          if (this.options.has(document.activeElement)) choice.focus({preventScroll:true});
           else this.preview(choice);
         });
         choice.title=this.view.edgeName(pair)+' · '+target.row.path+' · '+sourcePosition(target.row);
-        this.choices.append(choice);
+        this.list.append(choice);
       }
-      this.choices.hidden=false;
       this.choices.scrollTop=0;
-      this.choices.querySelector('button').focus({preventScroll:true});
     }
     move(pair,direction) {
       if (direction>0) this.trail.push(pair.key);
