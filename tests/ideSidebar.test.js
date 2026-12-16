@@ -23,7 +23,7 @@ function create_host(read, dispatch, onVisible) {
     visible: true, onDidChangeVisibility: visibility.subscribe, onDidDispose: disposal.subscribe,
     webview: {
       options: {}, cspSource: 'test:', asWebviewUri: file => file,
-      onDidReceiveMessage: receive.subscribe, postMessage: async data => messages.push(data)
+      onDidReceiveMessage: receive.subscribe, postMessage: async data => { messages.push(data); return true; }
     }
   };
   let registered;
@@ -67,6 +67,62 @@ test('returning to the sidebar refreshes the target without replacing the active
   await host.visibility.fire();
   await host.panel.refresh();
   assert.deepEqual([reveals, reads], [1, 3]);
+});
+
+test('unchanged tab notifications skip sidebar posts but navigation and new pause tokens still propagate', async () => {
+  let destination='goBuild', token='arm:1';
+  const host=create_host(async()=>({...project(),destination,motion:{phase:'stopped',token}}),()=>{});
+  await host.send({action:'ready'});
+  for (let i=0;i<24;i++) await host.panel.refresh();
+  assert.equal(host.messages.length,1);
+  destination='goWorkspace';
+  await host.panel.refresh();
+  token='arm:2';
+  await host.panel.refresh();
+  assert.equal(host.messages.length,3);
+  assert.equal(host.messages[1].snapshot.destination,'goWorkspace');
+  assert.equal(host.messages[2].snapshot.motion.token,'arm:2');
+  host.panel.dispose();
+});
+
+test('the sidebar retries undelivered snapshots and resends identical data after an error or hide', async () => {
+  let fail=false;
+  const host=create_host(async()=>{
+    if (fail) throw Error('temporary failure');
+    return project();
+  },()=>{});
+  const post=host.view.webview.postMessage;
+  host.view.webview.postMessage=async()=>false;
+  await host.send({action:'ready'});
+  host.view.webview.postMessage=post;
+  await host.panel.refresh();
+  assert.equal(host.messages.length,1);
+  fail=true;
+  await host.panel.refresh();
+  fail=false;
+  await host.send({action:'retry'});
+  host.view.visible=false;await host.visibility.fire();
+  host.view.visible=true;await host.visibility.fire();
+  assert.deepEqual(host.messages.map(item=>item.type),['state','error','state','state']);
+  host.panel.dispose();
+});
+
+test('a late sidebar delivery acknowledgement cannot confirm a newer failed send', async () => {
+  let folder='file:///first',finish;
+  const host=create_host(async()=>project(folder),()=>{});
+  const post=host.view.webview.postMessage;
+  host.view.webview.postMessage=()=>new Promise(resolve=>{finish=resolve;});
+  const first=host.send({action:'ready'});
+  await new Promise(resolve=>setImmediate(resolve));
+  folder='file:///second';
+  host.view.webview.postMessage=async()=>false;
+  await host.panel.refresh();
+  finish(true);
+  await first;
+  host.view.webview.postMessage=post;
+  await host.panel.refresh();
+  assert.equal(host.messages[0].snapshot.folder,folder);
+  host.panel.dispose();
 });
 
 test('sidebar dispatch resolves actions, folders and file rows only against the last host snapshot', async () => {

@@ -165,6 +165,7 @@ class SidebarSession {
   async visibility() {
     if (!this.view.visible) {
       this.present = false;
+      this.delivery = undefined;
       this.generation++;
       return;
     }
@@ -179,8 +180,15 @@ class SidebarSession {
     try {
       const snapshot = await this.callbacks.read();
       if (generation !== this.generation) return;
+      // Tab and debug events can refresh the same presentation repeatedly.
+      // Match the full JSON payload (including action tokens) only after
+      // delivery. A late acknowledgement belongs to its own attempt.
+      const json = JSON.stringify(snapshot);
+      if (this.delivery?.sent && this.delivery.json === json) return;
+      const delivery = this.delivery = {json};
       this.snapshot = snapshot;
-      await this.view.webview.postMessage({ type: 'state', snapshot });
+      const sent = await this.view.webview.postMessage({ type: 'state', snapshot });
+      delivery.sent = sent === true;
     } catch (error) {
       if (generation === this.generation) await this.show_error(error);
     }
@@ -188,6 +196,7 @@ class SidebarSession {
 
   async show_error(error) {
     if (!this.disposed && this.view.visible) {
+      this.delivery = undefined;
       await this.view.webview.postMessage({ type: 'error', message: error.message || String(error) });
     }
   }
