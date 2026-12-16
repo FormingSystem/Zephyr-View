@@ -317,9 +317,13 @@ function check_class_finder(check,t) {
   check(q('.uml-member-dialog[open]') && choices().length===10 && view.index.memberLists.size===1 && !view.index.rows,
     'index only the requested card and mount one page');
   const cache=view.index.memberLists.get('b');
-  const seek=q('.uml-member-seek');
+  const seek=q('.uml-member-dialog .uml-find-seek');
   check(!seek.hidden && seek.max==='501','count all candidate links for the mouse shortcut');
+  const firstChoice=choices()[0];
   seek.value=seek.max;seek.dispatchEvent(new Event('input'));
+  check(firstChoice===choices()[0] && seek.getAttribute('aria-valuetext').includes('#5000'),
+    'a 5001-row member search previews the last declaration without replacing the active page');
+  seek.dispatchEvent(new Event('change'));
   check(choices().length===1 && choices()[0].textContent.includes('#5000') && member('[data-member-index="0"]'),
     'jump to the last result page without changing the card');
   filterMembers('#5001');check(!choices().length,'out-of-bounds number stays empty');
@@ -446,7 +450,7 @@ function check_adjacent_picker(check,t) {
   check(!view.index.adjacent && q('.uml-adjacent-find').textContent==='1 / 7','relationship index stays lazy');
   open();
   check(dialog().open && rows().length===10 && dialog().scrollWidth<=dialog().clientWidth+1 &&
-    dialog().querySelector('.uml-member-seek').max==='3','page only one bounded group of adjacent hits');
+    dialog().querySelector('.uml-find-seek').max==='3','page only one bounded group of adjacent hits');
   const cached=view.index.adjacent.get('n0');
   select('incoming');check(rows().length===2,'separate reverse links from forward and self links');
   filter('owner24.h L5101 #6');
@@ -595,10 +599,35 @@ function check_parallel_fields(check,t) {
   check(view.page===239 && q('.uml-adjacent-walk output').textContent.endsWith('1 / 5'),'restore the filtered group in history');
   check(view.follow_line(105,uri) && view.page===1 && q('.uml-hit.picked').dataset.umlEdge==='5' &&
     q('.uml-evidence').dataset.memberIndex==='5' && !jumps.length,'the source index and local picker agree on the same page');
-  q('.uml-find').click();q('[data-kind=types]').click();
+  const previewResults=()=>{
+    const dialog=q('.uml-finder[open]'),slider=dialog.querySelector('.uml-find-seek');
+    const hint=dialog.querySelector('.uml-find-preview'),row=()=>dialog.querySelector('[data-result]');
+    const first=row(),selected=view.selected,depth=view.back.length;
+    check(!slider.hidden && slider.max==='120' && slider.clientWidth>80,'offer a usable slider for large result lists');
+    slider.focus();
+    const drag=value=>{slider.value=String(value);slider.dispatchEvent(new Event('input'));};
+    const start=slider.value,width=slider.clientWidth;
+    drag(72);slider.dispatchEvent(new Event('pointercancel'));
+    check(slider.value===start && hint.hidden && row()===first,'cancel a drag without changing the selection');
+    for (let i=2;i<=120;i++) drag(i);
+    check(!hint.hidden && hint.textContent.includes('rx_1191') && hint.textContent.includes('L1299') &&
+      slider.getAttribute('aria-valuetext').includes('1191–1200') && dialog.scrollWidth<=dialog.clientWidth+1 &&
+      first===row() && width===slider.clientWidth,'preview boundary fields and locations without mounting intermediate pages');
+    drag(start);
+    check(hint.hidden && row()===first,'return to the original rank without a change event');
+    drag(120);slider.dispatchEvent(new Event('change'));
+    check(row().dataset.result==='edge:1190' && hint.hidden && slider===document.activeElement &&
+      dialog.querySelectorAll('[data-result]').length===10 && view.selected===selected &&
+      view.back.length===depth && !jumps.length,'commit only the desired result page, leaving the diagram alone');
+  };
+  q('.uml-find').click();q('[data-kind=relations]').click();
+  previewResults();
+  q('[data-kind=types]').click();
+  check(q('.uml-finder[open] .uml-find-seek').hidden,'short categories stay compact');
   const path=q('[data-result="type:port"]').nextElementSibling;
   check(path.textContent.endsWith(' · 1'),'a paged pair is still a single semantic hop');
   path.click();q('.uml-path-open').click();
+  previewResults();
   const filter=q('.uml-path-dialog input');
   filter.value='L1299';filter.dispatchEvent(new Event('input'));
   q('.uml-path-dialog [data-result="edge:1199"]').click();

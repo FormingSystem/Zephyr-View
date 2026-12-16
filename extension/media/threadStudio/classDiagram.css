@@ -57,10 +57,16 @@
 :is(.uml-path-dialog,.uml-member-dialog) .uml-find-bar {flex-wrap:wrap;}
 .uml-member-dialog strong {overflow-wrap:anywhere;}
 .uml-member-dialog > .uml-find-bar:first-child {display:grid; grid-template-columns:minmax(0,1fr) auto auto;}
-.uml-member-dialog.uml-member-paged {height:min(85vh,39rem);}
-.uml-member-paged .uml-find-results {flex:1;}
-.uml-member-dialog input.uml-member-seek {flex:1; width:0; padding:0; border:0; background:none; accent-color:var(--uml-action); cursor:pointer;}
-.uml-member-dialog output {font-variant-numeric:tabular-nums;}
+.uml-finder.uml-find-paged {height:min(85vh,39rem);}
+.uml-find-paged .uml-find-results {flex:1;}
+.uml-finder input.uml-find-seek {flex:1; width:0; padding:0; border:0; background:none; accent-color:var(--uml-action); cursor:pointer;}
+.uml-finder output {font-variant-numeric:tabular-nums; text-align:center;}
+.uml-find-paged > .uml-find-bar:last-child {position:relative;}
+.uml-find-preview {position:absolute; inset-inline:0; bottom:calc(100% + .45rem); pointer-events:none;
+  color:var(--vscode-editorHoverWidget-foreground,var(--uml-ink)); background:var(--vscode-editorHoverWidget-background,var(--vscode-editor-background,Canvas));
+  border:1px solid var(--uml-border); border-radius:3px; padding:.35em .55em;
+  font:.95em/1.4 var(--vscode-editor-font-family,monospace);}
+.uml-find-preview span {display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;}
 .uml-path-choice:focus-within {outline:1px solid var(--vscode-focusBorder,currentColor); outline-offset:-1px;}
 .uml-path button {flex:none; padding:.35em .45em; color:var(--uml-action);}
 .uml-path button:disabled {opacity:.45;}

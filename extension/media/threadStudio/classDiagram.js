@@ -377,10 +377,18 @@ globalThis.ZephyrClassDiagram = (() => {
     const prev=view.action('chevron-left',t('上一页','Previous page'),()=>show(page-1));
     const next=view.action('chevron-right',t('下一页','Next page'),()=>show(page+1));
     const header=el('div','uml-find-bar',el('strong','',title),close);
-    const footer=el('div','uml-find-bar',prev,count,next);
+    const seek=el('input','uml-find-seek');
+    seek.type='range';seek.min='1';
+    seek.title=adjacent?t('跳到关系页','Jump to relationship page'):members?t('跳到成员页','Jump to member page'):
+      route?t('跳到路径结果页','Jump to path result page'):t('跳到查找结果页','Jump to search result page');
+    seek.setAttribute('aria-label',seek.title);
+    const firstHint=el('span',''),lastHint=el('span','');
+    const hint=el('span','uml-find-preview',firstHint,lastHint);
+    hint.setAttribute('aria-hidden','true');
+    const footer=el('div','uml-find-bar',prev,seek,count,hint,next);
     const dialog=el('dialog','uml-finder',header,search,kinds,results,footer);
     const saved=members && view.memberMatch?.id===members.node.id?view.memberMatch:undefined;
-    let seek,linkToggle,linked=Boolean(saved?.linked);
+    let linkToggle,linked=Boolean(saved?.linked);
     dialog.setAttribute('aria-label',title);
     if (route) dialog.classList.add('uml-path-dialog');
     if (local) dialog.classList.add('uml-member-dialog');
@@ -400,18 +408,47 @@ globalThis.ZephyrClassDiagram = (() => {
       path.setAttribute('aria-label',path.title);
       return el('div','uml-type-result',choice,path);
     }
+    // A drag reads just the two boundary rows. Build the ten result buttons
+    // once on release, without moving the diagram or the source cursor.
+    function boundary(row) {
+      const ordinal=members?row.member+1:route?route.choices.get(row.edgeIndex)+1:adjacent?row.page+1:undefined;
+      const name=row.label || row.name;
+      return [ordinal && '#'+ordinal,'L'+row.line,name,fileName(row.file)].filter(Boolean).join(' · ');
+    }
+    function preview(number) {
+      const start=number*resultPage,end=Math.min(matches.length,start+resultPage);
+      const range=matches.length?(start+1)+'–'+end+' / '+matches.length:'0';
+      hint.hidden=number===page;
+      count.textContent=range;
+      if (seek.hidden) return;
+      const first=boundary(matches[start]),last=end>start+1?boundary(matches[end-1]):'';
+      const text=last?first+' … '+last:first;
+      seek.setAttribute('aria-valuetext',range+' · '+text);
+      if (!hint.hidden) {
+        firstHint.textContent=first;
+        lastHint.textContent=last;
+      }
+    }
+    seek.oninput=()=>preview(seek.valueAsNumber-1);
+    seek.onpointercancel=()=>{
+      seek.value=String(page+1);
+      preview(page);
+    };
+    seek.onchange=()=>{
+      const number=seek.valueAsNumber-1;
+      if (!view.stale && dialog.open && number!==page) show(number);
+    };
     function show(number) {
       page=number;
       const start=page*resultPage,end=Math.min(matches.length,start+resultPage);
       prev.disabled=!page;next.disabled=end===matches.length;
-      count.textContent=matches.length?(start+1)+'–'+end+' / '+matches.length:'0';
-      if (seek) {
-        const pages=Math.ceil(matches.length/resultPage);
-        seek.hidden=pages<=2;
-        seek.max=String(Math.max(1,pages));seek.value=String(page+1);
-        seek.setAttribute('aria-valuetext',count.textContent);
-        dialog.classList.toggle('uml-member-paged',!seek.hidden);
-      }
+      const pages=Math.ceil(matches.length/resultPage);
+      seek.hidden=pages<=2;
+      seek.max=String(Math.max(1,pages));seek.value=String(page+1);
+      dialog.classList.toggle('uml-find-paged',!seek.hidden);
+      // Keep the thumb under the pointer when the page gains another digit.
+      count.style.width=seek.hidden?'':'min(48%, '+(String(matches.length).length*3+4)+'ch)';
+      preview(page);
       const buttons=matches.slice(start,end).map((row,i)=>{
         const name=members?'#'+(row.member+1)+' · '+row.name:route?route.segment(row.edgeIndex):row.name;
         const choice=button(el('span','',name),()=>{
@@ -502,14 +539,6 @@ globalThis.ZephyrClassDiagram = (() => {
         tab.dataset.kind=id;tab.setAttribute('aria-pressed',String(id===kind));kinds.append(tab);
       }
       if (adjacent && kinds.childElementCount<=2) kinds.remove();
-    }
-    if (local) {
-      seek=el('input','uml-member-seek');
-      seek.type='range';seek.min='1';
-      seek.title=adjacent?t('跳到关系页','Jump to relationship page'):t('跳到成员页','Jump to member page');
-      seek.setAttribute('aria-label',seek.title);
-      seek.oninput=()=>show(seek.valueAsNumber-1);
-      count.before(seek);
     }
     search.oninput=()=>{scope=undefined;previous=undefined;filter();};
     search.onkeydown=event=>{
