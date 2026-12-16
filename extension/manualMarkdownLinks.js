@@ -117,11 +117,35 @@ function resourceKind(file,bundled) {
   if (bundled && !path.posix.extname(file)) return 'folder';
 }
 
+// Zephyr's file role names a checkout-relative path. Keep its namespace
+// distinct from ordinary Markdown links and from other west modules.
+const zephyrPrefix='zephyr-file:';
+function zephyrResource(target) {
+  const match=/^([\w./+-]+?)(?:#(L([1-9]\d*)(?:-L([1-9]\d*))?))?$/.exec(target);
+  if (!match || (match[4] && Number(match[4])<Number(match[3]))) return;
+  const file=match[1].replace(/\/$/,''),fragment=match[2] || '';
+  if (file.split('/').some(part=>!part || part.startsWith('.') || part.endsWith('.'))) return;
+  if (match[1].endsWith('/') && (fragment || path.posix.extname(file))) return;
+  if (documentFile.test(file) && file.startsWith('doc/')) return {file,fragment,kind:fragment?'source':'document'};
+  if (source.test('/'+file) || /\.(?:cc|cxx|hh|hxx|inc|s|py|sh|toml|txt|defconfig|in|tmpl)$/i.test(file) ||
+      /^(?:VERSION|LICENSE)$/.test(file)) return {file,fragment,kind:'source'};
+  if (!fragment && !path.posix.extname(file)) return {file,fragment,kind:'folder'};
+}
+
+function zephyrFile(content) {
+  const named=/^([^<>]+?)\s*<([^<>]+)>$/.exec(content);
+  const target=named?.[2] ?? content;
+  const resource=zephyrResource(target);
+  if (resource) return {href:zephyrPrefix+target,caption:named?.[1] ?? content,target,folder:resource.kind==='folder'};
+}
+
 // Both the worker and the host interpret local links the same way.
 // This step does not read the filesystem or grant access to a path.
 function localResource(item,href) {
   if (!validSource(item) || !href || /[\\\x00-\x1f\x7f]/.test(href)) return;
   try {
+    if (item.kind==='doc' && item.file.endsWith('.rst') && href.startsWith(zephyrPrefix))
+      return zephyrResource(href.slice(zephyrPrefix.length));
     const hash=href.indexOf('#');
     const file=relativeFile(item.file,hash<0 ? href : href.slice(0,hash));
     const kind=file && resourceKind(file,item.kind==='guide');
@@ -171,16 +195,19 @@ async function openManualLink(api,extensionUri,root,item,href,isCurrent) {
     const uri=bundled ? api.Uri.joinPath(extensionUri,...file.split('/')) : api.Uri.file(target);
     if (kind==='image' || kind==='folder') {
       if (fragment) return false;
-      await api.commands.executeCommand(kind==='image'?'vscode.open':'revealFileInOS',uri);
-    } else if (/\.md$/i.test(file)) {
+      const command=kind==='image'?'vscode.open':bundled?'revealFileInOS':'revealInExplorer';
+      await api.commands.executeCommand(command,uri);
+    } else if (kind==='document' && /\.md$/i.test(file)) {
       await api.commands.executeCommand('markdown.showPreview',fragment ? uri.with({fragment}) : uri);
     } else {
       const options={viewColumn:api.ViewColumn.Beside,preview:true};
       if (fragment) {
         const text=await api.workspace.openTextDocument(uri);
-        const line=lineOf(text,fragment);
-        if (line<0 || !current()) return false;
-        options.selection=new api.Range(line,0,line,0);
+        const range=href.startsWith(zephyrPrefix) && /^L(\d+)-L(\d+)$/.exec(fragment);
+        const line=range ? Number(range[1])-1 : lineOf(text,fragment);
+        const end=range ? Number(range[2])-1 : line;
+        if (line<0 || end>=text.lineCount || !current()) return false;
+        options.selection=new api.Range(line,0,end,range?text.lineAt(end).text.length:0);
       }
       await api.window.showTextDocument(uri,options);
     }
@@ -188,4 +215,4 @@ async function openManualLink(api,extensionUri,root,item,href,isCurrent) {
   } catch {return false;}
 }
 
-module.exports={guideImage,openManualLink,documentPicture,pictureReader,localResource};
+module.exports={guideImage,openManualLink,documentPicture,pictureReader,localResource,zephyrFile};

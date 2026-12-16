@@ -1782,7 +1782,7 @@
 
   // A link belongs to its excerpt. Resolve the cursor at click time so
   // stepping through the same prose never reuses an old match position.
-  function manualAction({id,markdown},type,{index,chapter}) {
+  function manualAction({id,markdown},type,{index,chapter,target,folder}) {
     const local=chapter && Number.isInteger(index);
     const control=button('',event=>{
       const item=selectedItem();
@@ -1791,6 +1791,7 @@
       host.postMessage({type,index,id,inSection:item.inSection,
         session,sequence:current.sequence,at:item.point?.at ?? 0});
     });
+    if (target) control.title=(folder?t('在资源管理器中定位','Reveal in Explorer'):t('在编辑器中打开','Open in Editor'))+' · '+target;
     if (chapter) control.title=chapter.title+' · '+chapter.file+' · L'+chapter.line;
     if (local) control.title+='\n'+t('在手册内阅读，Ctrl / ⌘ 点击在编辑器打开',
       'Read here, Ctrl / ⌘ click to open in the editor');

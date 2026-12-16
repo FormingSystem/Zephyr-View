@@ -17,7 +17,7 @@ function harness() {
   const api={
     Uri:{file,joinPath:(base,...parts)=>file(path.join(base.fsPath,...parts)),parse:url=>new URL(url)},
     ViewColumn:{Beside:2},
-    Range:class {constructor(line) {this.line=line;}},
+    Range:class {constructor(line,column,end,last) {Object.assign(this,{line,column,end,last});}},
     commands:{executeCommand:async(name,uri)=>calls.push({name,uri})},
     workspace:{
       isTrusted:true,
@@ -129,6 +129,32 @@ test('reject invalid targets, external paths and changed workspace or selection 
   assert.equal(await open('#hello'),false);
   api.env.openExternal=async()=>false;
   assert.equal(await open('http://example.org'),false);
+});
+
+test('Zephyr file roles open only the active checkout with bounded lines or reveal a directory',async t=>{
+  const root=await checkout(t),{api,calls}=harness();
+  const item={kind:'doc',file:'doc/notes.rst'};
+  const open=(target,row=item)=>openManualLink(api,file(extension),root,row,'zephyr-file:'+target,current);
+  const target='include/zephyr/kernel.h';
+  assert.ok(await open(target+'#L2'));
+  assert.equal(calls[0].options.selection.line,1);
+  assert.ok(await open(target+'#L1-L2'));
+  assert.deepEqual({...calls[1].options.selection},{line:0,column:0,end:1,last:6});
+  assert.equal(calls[1].options.viewColumn,2);
+  assert.ok(await open('include/zephyr/'));
+  assert.equal(calls[2].name,'revealInExplorer');
+  assert.equal(calls[2].uri.fsPath,path.join(root,'include','zephyr'));
+  for (const bad of [target+'#L2-L1',target+'#L1-L3',target+'#L0','../outside.md','/doc/notes.rst',
+    'doc//notes.rst','doc/../doc/notes.rst','doc/%2e%2e','doc/.env','C:/doc/notes.rst',
+    'other:'+target,'https://example.org','doc/notes.rst/','drivers/missing.c','include/zephyr#L2'])
+    assert.equal(await open(bad),false,bad);
+  assert.equal(await open(target,doc),false);
+  assert.equal(await open(target,guide),false);
+  await fs.symlink(path.join(root,'include'),path.join(root,'alias'),process.platform==='win32'?'junction':'dir');
+  assert.equal(await open('alias/zephyr/kernel.h'),false);
+  api.workspace.isTrusted=false;
+  assert.equal(await open(target),false);
+  assert.equal(calls.length,3);
 });
 
 test('a checkout alias can open its own docs but nested directory links cannot escape the checkout',async t=>{

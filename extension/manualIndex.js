@@ -339,7 +339,7 @@ function rstPictureLines(body) {
 // Build only reader-owned elements. Offsets refer to the untouched RST
 // excerpt, including role prefixes, indentation and heading underlines.
 function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
-  const tokens=[], images=[];
+  const tokens=[], images=[], links=[];
   const open=tag=>tokens.push({tag,nesting:1});
   const close=tag=>tokens.push({tag,nesting:-1});
   const text=(offset,end)=>{
@@ -363,7 +363,12 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
       const content=value ?? literal ?? strong ?? emphasis;
       const from=start+(role ? role.length+3 : emphasis ? 1 : 2);
       const link=role==='ref' || role==='doc' ? resolve(role,content) : undefined;
-      if (link) {
+      const file=role==='zephyr_file' ? require('./manualMarkdownLinks').zephyrFile(content) : undefined;
+      if (file) {
+        tokens.push({tag:'a',nesting:1,index:links.push(file.href)-1,target:file.target,folder:file.folder});
+        emit(from,from+file.caption.length);
+        close('a');
+      } else if (link) {
         const {chapter,caption}=link;
         tokens.push({tag:'a',nesting:1,chapter});
         if (caption) emit(from,from+caption.length);
@@ -690,7 +695,7 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
     if (token.text) summary+=token.text;
     else if (token.tag!=='strong' && token.tag!=='em' && token.tag!=='a') summary+='\n';
   }
-  const result={begin,preview,summary,markdown:{tokens,images,links:[]}};
+  const result={begin,preview,summary,markdown:{tokens,images,links}};
   if (page && (page.first>page.table.head || page.last<page.table.rows.length)) {
     const {head,rows}=page.table;
     result.tableRows={first:page.first-head+1,last:page.last-head,total:rows.length-head};

@@ -11,6 +11,29 @@ const {promisify} = require('node:util');
 const {ManualIndex} = require('../extension/manualIndex');
 const {createManual,selectedTerm,markup} = require('../extension/manualSearch');
 
+test('Zephyr file roles retain captions, offsets, chapter navigation and literal code',()=>{
+  const index=new ManualIndex();
+  const source=['Device samples','==============','','See :zephyr_file:\x60kernel/timer.c#L2-L4\x60 and :zephyr_file:\x60API<include/zephyr/kernel.h>\x60.',
+    'Read :zephyr_file:\x60guide <doc/start.rst>\x60 and :zephyr_file:\x60tests/kernel/\x60.',
+    'Ignore :zephyr_file:\x60../private.c\x60 and :zephyr_file:\x60other:src/user.c\x60.',
+    '','.. code-block:: rst','','   :zephyr_file:\x60kernel/ignore.c\x60'].join('\n');
+  index.add('doc','doc/driver/samples.rst',source);
+  index.add('doc','doc/start.rst','Start\n=====\n\nHello');
+  const read=()=>index.search({kind:'doc',query:'samples'}).items[0];
+  const item=read(),{tokens,links}=item.markdown;
+  assert.deepEqual(links,['zephyr-file:kernel/timer.c#L2-L4','zephyr-file:include/zephyr/kernel.h',
+    'zephyr-file:doc/start.rst','zephyr-file:tests/kernel/']);
+  const anchors=tokens.filter(t=>t.tag==='a' && t.nesting===1);
+  assert.deepEqual(anchors.map(t=>t.index),[0,1,2,3]);
+  assert.equal(anchors[2].chapter.title,'Start');
+  assert.equal(anchors[3].folder,true);
+  const caption=tokens[tokens.indexOf(anchors[1])+1];
+  assert.equal(caption.text,'API');
+  assert.equal(item.preview.slice(caption.offset,caption.offset+3),'API');
+  assert.equal(item.examples[0].code,':zephyr_file:\x60kernel/ignore.c\x60');
+  assert.equal(read().markdown,item.markdown);
+});
+
 test('guide search keeps code fences, native line numbers and stable API ranking', () => {
   const index = new ManualIndex();
   index.add('guide','guide.md','# Welcome\n## Reading\n~~~c\n# not a heading\nk_mutex_lock();\n~~~\n## Another chapter\n');
