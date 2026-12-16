@@ -2388,6 +2388,19 @@ test('entry map pages bound entries before drawing and unfolds long private runs
       check(box.top>=area.top && box.bottom<=area.bottom+1,'the original link is visible');
     };
     click('.call-map-fold');
+    const upstream=one('.call-map-entry');
+    const junction=one('.call-map-count');
+    junction.click();
+    check(!upstream.isConnected && one('.call-map-target') && !one('.call-map-site') &&
+      junction.getAttribute('aria-expanded')==='false' && document.activeElement===junction,'fold only upstream callers');
+    upstream.click();
+    check(messages.length===start && junction.isConnected,'a parked caller cannot move the chart');
+    junction.click();
+    check(upstream.isConnected && one('.call-map-fold[aria-expanded=true]'),'restore the same mounted calls');
+    junction.click();
+    click('.call-map-turn:enabled');click('.call-map-turn:enabled');
+    check(one('.call-map-count[aria-expanded=false]') && !one('.call-map-entry'),'keep junction state on this page');
+    click('.call-map-count');
     const staleHop=one('.call-map-site[data-site="'+fn('phase4').calls[0].id+'"]');
     check(one('.call-map-fold[aria-expanded=true]').textContent==='Collapse 6 calls','one button toggles the chain');
     click('.call-map-turn:enabled');click('.call-map-turn:enabled');
@@ -2457,6 +2470,12 @@ test('entry map pages bound entries before drawing and unfolds long private runs
     check(one('.call-map-index').textContent==='1 / 24','wrap from last page to first');
     click('.call-map-step');
     check(one('.call-map-index').textContent==='2 / 2','wrap from first page to last without using an old cursor');
+    click('.call-map-count');
+    check(one('.call-map-index').textContent.endsWith('/ 1') && !one('.call-map-entry'),'one reachable group for hidden hits');
+    click('.call-map-index');
+    check(document.activeElement===one('.call-map-count'),'jump to the collapsed matching group');
+    click('.call-map-count');
+    check(one('.call-map-index').textContent==='1 / 2','unfolding restores the represented match');
     search('phase');
     check(one('.call-map-position').hidden && messages.length===beforeFind,'single page hides page number, editor untouched');
     step();

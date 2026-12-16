@@ -34,7 +34,55 @@ globalThis.ZephyrEntryMap=(()=>{
     return item;
   }
 
-  function row(sources,link) {
+  // Keep a collapsed group reachable by F3 without counting invisible rows.
+  function firstHit(children,hits) {
+    for (const child of children) {
+      if (hits.has(child.fn)) return child.fn;
+      const hit=firstHit(child.children,hits);
+      if (hit) return hit;
+    }
+  }
+
+  // Park an upstream fork on its own page. The shared call and everything
+  // downstream remain mounted. Never put a DOM element in the page cache.
+  function junction(sources,link,label,block) {
+    const {node,page}=link;
+    const {t,action}=sources;
+    const folded=page.folded??=new Set();
+    let fork;
+    const toggle=action(label,()=>{
+      const list=toggle.closest('.call-map-view');
+      const top=toggle.getBoundingClientRect().top;
+      if (folded.has(node)) folded.delete(node);
+      else folded.add(node);
+      draw();
+      // Callers are above this row. Keep the junction under the pointer.
+      list.scrollTop+=toggle.getBoundingClientRect().top-top;
+      toggle.focus({preventScroll:true});
+    },'call-map-count');
+    function draw() {
+      const closed=folded.has(node);
+      if (closed) {
+        fork?.remove();
+        const hit=page.hits && firstHit(node.children,page.hits);
+        if (hit) toggle.dataset.fn=hit.id;
+      } else {
+        delete toggle.dataset.fn;
+        if (!fork) {
+          fork=el('div','call-map-fork');
+          for (const child of node.children) fork.append(branch(sources,child,page,link));
+        }
+        block.prepend(fork);
+      }
+      toggle.setAttribute('aria-expanded',String(!closed));
+      toggle.title=(closed?t('展开上游调用','Show callers'):t('收起上游调用','Collapse callers'))+' · '+node.fn.name;
+      toggle.setAttribute('aria-label',toggle.title+' · '+label);
+    }
+    draw();
+    return toggle;
+  }
+
+  function row(sources,link,block) {
     const {nav,t,action,trace}=sources;
     const {fn,site,entry,count}=link.node;
     const label=entry?entryButton(sources,entry,link):el('strong','call-map-name',fn.name);
@@ -44,7 +92,8 @@ globalThis.ZephyrEntryMap=(()=>{
     if (link.page.hits?.has(fn)) item.classList.add('call-map-hit');
     if (!entry) label.title=nav.view.label(fn);
     if (count>1 && (entry || link.node.children.length>1)) {
-      title.append(el('small','call-map-count',t(count+' 个入口',count+' entries')));
+      const caption=t(count+' 个入口',count+' entries');
+      title.append(link.node.children.length>1 ? junction(sources,link,caption,block) : el('small','call-map-count',caption));
     }
     if (!site) {
       item.classList.add('call-map-target');
@@ -110,11 +159,7 @@ globalThis.ZephyrEntryMap=(()=>{
   function branch(sources,node,page,next) {
     const link={node,next,page};
     const block=el('div','call-map-node');
-    if (node.children.length>1) {
-      const fork=el('div','call-map-fork');
-      for (const caller of node.children) fork.append(branch(sources,caller,page,link));
-      block.append(fork);
-    } else if (node.children.length) {
+    if (node.children.length===1) {
       const chain=[];
       let child=node.children[0],tail=link;
       while (!child.entry && child.children.length===1) {
@@ -125,7 +170,7 @@ globalThis.ZephyrEntryMap=(()=>{
       block.append(branch(sources,child,page,tail));
       if (chain.length) addChain(block,chain.reverse(),sources,page);
     }
-    block.append(row(sources,link));
+    block.append(row(sources,link,block));
     return block;
   }
 
@@ -168,7 +213,7 @@ globalThis.ZephyrEntryMap=(()=>{
         position.textContent=t('页 '+range,'Page '+range);
       }
       targets=page?.hits ? [...body.querySelectorAll(
-        '.call-map-hit,.call-map-choice,.call-map-fold[data-fn][aria-expanded=false]')] : [];
+        '.call-map-hit,.call-map-choice,.call-map-fold[data-fn][aria-expanded=false],.call-map-count[data-fn]')] : [];
       tools.hidden=!targets.length;
       select(targets.findIndex(row=>row.dataset.fn===page.current));
     }
@@ -191,10 +236,11 @@ globalThis.ZephyrEntryMap=(()=>{
       if (focus) button.focus({preventScroll:true});
     }
     body.addEventListener('click',event=>{
-      if (event.target.closest('.call-map-fold')) collect(page);
+      if (event.target.closest('.call-map-fold,button.call-map-count')) collect(page);
     });
     body.addEventListener('focusin',event=>{
-      const index=targets.findIndex(row=>row.contains(event.target));
+      const index=targets.includes(event.target) ? targets.indexOf(event.target) :
+        targets.findIndex(row=>row.contains(event.target));
       if (index>=0 && index!==current) select(index);
     });
     list.addEventListener('keydown',event=>{

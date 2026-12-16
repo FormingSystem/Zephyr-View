@@ -151,6 +151,15 @@
   position:relative;min-height:2.35em;box-sizing:border-box;border-radius:4px;
 }
 .call-map-count {color:var(--diagram-muted);font-weight:500;}
+.pan-call-path button.call-map-count {
+  font-size:.9em;padding:.1em .32em;white-space:normal;border-color:var(--diagram-border);
+  font-variant-numeric:tabular-nums;
+}
+.call-map-count[aria-expanded]::before {content:'▸';margin-inline-end:.35em;}
+.call-map-count[aria-expanded=true]::before {content:'▾';}
+.call-map-row:has(.call-map-count[aria-expanded=false]) .call-map-mark {
+  box-shadow:0 0 0 2px var(--diagram-paper),0 0 0 3px var(--rail);
+}
 .call-map-label {min-width:0;}
 .call-map-name {padding:.24em .35em;}
 .call-map-hit .call-map-label,.call-via {
