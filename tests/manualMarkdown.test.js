@@ -5,6 +5,35 @@ const assert=require('node:assert/strict');
 const path=require('node:path');
 const {ManualIndex,collect}=require('../extension/manualIndex');
 
+test('relative Markdown links target indexed headings, reusing anchors until the target is edited',async t=>{
+  const fs=require('node:fs/promises');
+  const root=await fs.mkdtemp(path.join(require('node:os').tmpdir(),'manual-anchors-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const index=new ManualIndex();
+  const from='doc/read.md',file='doc/pages/two words.md';
+  const targets=page=>page.markdown.tokens.filter(t=>t.tag==='a' && t.nesting>0).map(t=>t.chapter);
+  const get=()=>index.search({query:'probe',within:from}).items[0];
+  index.add('doc',from,['# Read','probe probe [local](#read) [header][one] [repeat](pages/two%20words.md#接收-rx-1)',
+    '[missing](pages/two%20words.md#not-here) [other](https://example.org/read.md) [absent](missing.md)',
+    '[escape](../guides/a.md) [bad](#%E2%84)','','[one]: pages/two%20words.md'].join('\n'));
+  const first=get();
+  assert.equal(targets(first).filter(Boolean).length,1);
+  index.add('doc',file,'preamble\n\n# First\n## 接收 **RX**!\n## 接收 RX');
+  const hit=get();
+  assert.deepEqual(targets(hit),[{file:from,index:0,line:1,title:'Read'},{file,index:1,line:3,title:'First'},
+    {file,index:3,line:5,title:'接收 RX'},undefined,undefined,undefined,undefined,undefined]);
+  assert.equal(index.occurrence(hit,1).markdown,hit.markdown);
+  assert.equal(targets(first)[1],undefined,'previous excerpts remain immutable');
+  const anchors=index.sources.get(file).headings;
+  assert.ok(anchors);
+  await fs.mkdir(path.dirname(path.join(root,file)),{recursive:true});
+  await fs.writeFile(path.join(root,file),'# New\n## 接收 RX\n');
+  assert.ok(await index.updateFile(root,file));
+  assert.deepEqual(targets(get())[1],{file,index:0,line:1,title:'New'});
+  assert.equal(targets(get())[2],undefined,'removed heading cannot open the old section number');
+  assert.notEqual(index.sources.get(file).headings,anchors);
+});
+
 test('Markdown outlines follow real headings and retain file-level link references',()=>{
   const index=new ManualIndex();
   const file='doc/read.md';
@@ -372,6 +401,9 @@ test('both bundled guide editions keep tables, image paths, links and complete c
     const task=index.search({kind:'guide',query}).items.find(row=>row.file.startsWith('GETTING_STARTED'));
     assert.ok(task.markdown.tokens.some(t=>t.tag==='table'));
     assert.ok(task.markdown.links.some(href=>href.includes('threads.')));
+    const thread=task.markdown.tokens.find(t=>t.chapter?.file.includes('threads.'));
+    assert.equal(thread.chapter.file,chinese?'guides/threads.md':'guides/threads.en.md');
+    assert.equal(thread.chapter.line,1);
     const sample=index.search({kind:'guide',query:'sequence_errors'}).items.find(row=>row.file.includes('threads.'));
     assert.ok(sample.examples.some(block=>block.code.includes('sequence_errors')));
     const animation=index.search({kind:'guide',query:'program-authoring'}).items[0];

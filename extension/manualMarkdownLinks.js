@@ -117,6 +117,20 @@ function resourceKind(file,bundled) {
   if (bundled && !path.posix.extname(file)) return 'folder';
 }
 
+// Both the worker and the host interpret local links the same way.
+// This step does not read the filesystem or grant access to a path.
+function localResource(item,href) {
+  if (!validSource(item) || !href || /[\\\x00-\x1f\x7f]/.test(href)) return;
+  try {
+    const hash=href.indexOf('#');
+    const file=relativeFile(item.file,hash<0 ? href : href.slice(0,hash));
+    const kind=file && resourceKind(file,item.kind==='guide');
+    if (!kind) return;
+    const fragment=hash<0 ? '' : decodeURIComponent(href.slice(hash+1));
+    if (!/[\x00-\x1f\x7f]/.test(fragment)) return {file,fragment,kind};
+  } catch { /* An invalid percent escape cannot name a chapter. */ }
+}
+
 function lineOf(text,fragment) {
   const line=/^L([1-9]\d*)$/i.exec(fragment);
   if (line) return Number(line[1])<=text.lineCount ? Number(line[1])-1 : -1;
@@ -139,12 +153,9 @@ async function openManualLink(api,extensionUri,root,item,href,isCurrent) {
       if (url.username || url.password) return false;
       return Boolean(await api.env.openExternal(api.Uri.parse(url.href,true)));
     }
-    const hash=href.indexOf('#');
-    const fragment=hash<0 ? '' : decodeURIComponent(href.slice(hash+1));
-    if (/[\x00-\x1f\x7f]/.test(fragment)) return false;
-    const file=relativeFile(item.file,hash<0?href:href.slice(0,hash));
-    const kind=file && resourceKind(file,bundled);
-    if (!kind) return false;
+    const resource=localResource(item,href);
+    if (!resource) return false;
+    const {file,kind,fragment}=resource;
     const base=bundled ? extensionUri.fsPath : root;
     if (!path.isAbsolute(base)) return false;
     const target=path.join(base,...file.split('/'));
@@ -174,4 +185,4 @@ async function openManualLink(api,extensionUri,root,item,href,isCurrent) {
   } catch {return false;}
 }
 
-module.exports={guideImage,openManualLink,documentPicture,pictureReader};
+module.exports={guideImage,openManualLink,documentPicture,pictureReader,localResource};

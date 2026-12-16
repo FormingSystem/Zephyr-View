@@ -3446,6 +3446,21 @@ function exercise(markdown) {
     send({type:'query',query:'bus',kind:'doc',page:0,within:'doc/bus.rst'});
     send({...walkPage,session:14,sequence:2,kind:'doc',within:'doc/bus.rst',items:[markdown.linked[0]],counts:{doc:1}});
     check(outline.querySelector('span').textContent===(wide?'1 match':'1 项匹配'),'single file match');
+    send({type:'index',session:15,root:'/links'});
+    send({type:'query',query:'jump',kind:'guide',page:0});
+    send({...walkPage,session:15,sequence:1,query:'jump',kind:'guide',items:[markdown.internal]});
+    if (!wide) document.querySelector('summary').click();
+    const guideLink=document.querySelector('.preview .md-link');
+    check(guideLink.title.includes('Section 22'),'identify Markdown destination');
+    for (const modifier of ['ctrlKey','metaKey']) {
+      guideLink.dispatchEvent(new MouseEvent('click',{[modifier]:true,bubbles:true}));
+      const action=messages.at(-1);
+      check(action.type==='manualLink' && action.index===0 && !action.href,'modified click keeps editor preview');
+    }
+    guideLink.click();
+    const destination=messages.at(-1);
+    check(destination.within==='guides/b.md' && destination.kind==='guide' && destination.page===1,
+      'normal click opens linked Markdown section within the manual');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -3508,7 +3523,11 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     const nested=docs.search({kind:'doc',within:'doc/bus.rst'});
     const bus=docs.search({query:'bus',kind:'doc',within:'doc/bus.rst'}).items[0];
     const linked=[{...bus,windowId:31,markdown:{...bus.markdown,ranks:docs.markdownMatches(bus)}},docs.occurrence(bus,1)];
-    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,
+    const guides=new ManualIndex();
+    guides.add('guide','guides/a.md','# Start\n\n[jump](b.md#section-22)');
+    guides.add('guide','guides/b.md',Array.from({length:23},(_,i)=>'# Section '+i).join('\n'));
+    const internal=display(guides.search({query:'jump'}).items[0]);
+    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));

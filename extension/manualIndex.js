@@ -1071,7 +1071,7 @@ class ManualIndex {
     this.bytes += update.bytes - source.bytes;
     source.bytes = update.bytes;
     const {groups,anchors,firstHeading}=update.sources.get(file);
-    Object.assign(source,{groups,anchors,firstHeading});
+    Object.assign(source,{groups,anchors,firstHeading,headings:undefined});
     if (source.count === update.rows.length) {
       update.rows.forEach((row,i)=>{
         const id=source.start+i;
@@ -1798,9 +1798,59 @@ class ManualIndex {
     return {chapter:{file,index,title:row.title.slice(0,180),line:row.line},caption:named?.[1]};
   }
 
-  previewLinks({body,title},formatted,preview,begin) {
+  // Build headings only for files targeted by a fragment. The map holds
+  // file-relative row numbers, so edits before this file do not shift them.
+  markdownHeadings(source) {
+    if (source.headings) return source.headings;
+    const headings=new Map(), suffixes=new Map();
+    for (let i=0;i<source.count;i++) {
+      const row=this.rows[source.start+i];
+      if (!row.markdown?.ranges[0]?.heading) continue;
+      const slug=row.title.trim().toLowerCase().replace(/[^\p{L}\p{N}\p{M}_\s-]/gu,'').replace(/\s/g,'-');
+      let key=slug, n=suffixes.get(slug) ?? 0;
+      while (headings.has(key)) key=slug+'-'+(++n);
+      suffixes.set(slug,n);
+      headings.set(key,i);
+    }
+    source.headings=headings;
+    return headings;
+  }
+
+  chapterLinks(row,markdown) {
+    if (!markdown?.links.length) return markdown;
+    const {localResource}=require('./manualMarkdownLinks');
+    const targets=new Map();
+    for (const href of markdown.links) {
+      if (targets.has(href)) continue;
+      const target=localResource(row,href);
+      if (target?.kind!=='document') continue;
+      const source=this.sources.get(target.file);
+      if (source?.kind!==row.kind || !source.count) continue;
+      const {file,fragment}=target;
+      let index=source.firstHeading ?? 0;
+      if (fragment) {
+        if (!file.endsWith('.md')) continue;
+        index=this.markdownHeadings(source).get(fragment.toLowerCase());
+        if (index===undefined) continue;
+      }
+      const {title,line}=this.rows[source.start+index];
+      targets.set(href,{file,index,title:title.slice(0,180),line});
+    }
+    if (!targets.size) return markdown;
+    // Parsed windows may survive a save to the link target. Decorate only
+    // the current index snapshot, never the parser's shared token objects.
+    const tokens=markdown.tokens.map(token=>{
+      if (token.tag!=='a' || token.nesting!==1) return token;
+      const chapter=targets.get(markdown.links[token.index]);
+      return chapter ? {...token,chapter} : token;
+    });
+    return {...markdown,tokens};
+  }
+
+  previewLinks(row,formatted,preview,begin) {
     const cached=formatted && this.windowLinks.get(formatted);
     if (cached) return cached;
+    const {body,title}=row;
     const references = new Set(), settings = new Set();
     for (const token of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
       const name=token[0], at=begin+token.index;
@@ -1811,7 +1861,10 @@ class ManualIndex {
       if (references.size<16 && name!==title && (config || this.symbols.has(name))) references.add(name);
     }
     const result={references:[...references],settings:[...settings],apis:formatted ? new Map() : undefined};
-    if (formatted) this.windowLinks.set(formatted,result);
+    if (formatted) {
+      result.markdown=this.chapterLinks(row,formatted.markdown);
+      this.windowLinks.set(formatted,result);
+    }
     return result;
   }
 
@@ -1857,7 +1910,7 @@ class ManualIndex {
           return this.rstPictures.get(row).has(start);
         }));
     }
-    const {references,settings,apis}=this.previewLinks(row,formatted,preview,begin);
+    const {references,settings,apis,markdown}=this.previewLinks(row,formatted,preview,begin);
     for (const sample of examples) {
       let links=apis?.get(sample.start);
       if (!links) {
@@ -1890,7 +1943,7 @@ class ManualIndex {
       ...(expanded && {inSection:true}),
       ...(settings.length && {settings}),
       ...(formatted?.tableRows && {tableRows:formatted.tableRows}),
-      ...(formatted && {markdown:formatted.markdown}),
+      ...(markdown && {markdown}),
       ...(examples.length && {examples}),
       ...(focus && {currentExample:examples.findIndex(sample=>sample.start===focus.start-begin)}),
       ...(declaration>0 && {declaration}),...(!complete && {clipped:true})};

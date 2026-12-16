@@ -1752,14 +1752,17 @@
   // A link belongs to its excerpt. Resolve the cursor at click time so
   // stepping through the same prose never reuses an old match position.
   function manualAction({id,markdown},type,{index,chapter}) {
-    const control=button('',()=>{
+    const local=chapter && Number.isInteger(index);
+    const control=button('',event=>{
       const item=selectedItem();
       if (!control.isConnected || !item || item.id!==id || item.markdown!==markdown) return;
-      if (chapter) return browse(item,undefined,chapter);
+      if (chapter && !(local && (event.ctrlKey || event.metaKey))) return browse(item,undefined,chapter);
       host.postMessage({type,index,id,inSection:item.inSection,
         session,sequence:current.sequence,at:item.point?.at ?? 0});
     });
     if (chapter) control.title=chapter.title+' · '+chapter.file+' · L'+chapter.line;
+    if (local) control.title+='\n'+t('在手册内阅读，Ctrl / ⌘ 点击在编辑器打开',
+      'Read here, Ctrl / ⌘ click to open in the editor');
     control.disabled=current.loading;
     return control;
   }
