@@ -14,7 +14,8 @@ globalThis.ZephyrCallWalk=(()=>{
       this.original=original;
       this.route=original.route;
       this.pin=pin;
-      this.display=display;
+      this.display=pin && display;
+      this.find=display?.find;
       this.crossing=this.nav.work.crossing;
     }
 
@@ -83,6 +84,28 @@ globalThis.ZephyrCallWalk=(()=>{
       });
     }
 
+    // The terminal row can match the search but has no outgoing call.
+    // Keep the complete path for ordinary stepping and skip only on request.
+    matchControls(path,move) {
+      if (this.find?.side!==this.side) return;
+      const {levels,query}=this.find;
+      const count=levels.length-Number(levels.at(-1)===path.length);
+      const cursor=levels.indexOf(this.index);
+      if (count<2 || cursor<0 || cursor>=count) return;
+      const {t,side}=this;
+      const previous=move('↑','match-prev',side,levels[cursor-1]);
+      const next=move('↓','match-next',side,cursor+1<count ? levels[cursor+1] : undefined);
+      for (const [button,label] of [[previous,t('上一处匹配调用','Previous matching call')],
+        [next,t('下一处匹配调用','Next matching call')]]) {
+        button.title=[label,query,button.title].filter(Boolean).join(' · ');
+        button.setAttribute('aria-label',button.title);
+      }
+      const position=el('span','call-walk-rank',t('匹配','Match')+' '+(cursor+1)+'/'+count);
+      position.title=query;
+      position.setAttribute('aria-live','polite');
+      return el('span','call-walk-matches',previous,position,next);
+    }
+
     bar() {
       const {nav,t,side,index}=this;
       const routes=this.routes();
@@ -119,6 +142,8 @@ globalThis.ZephyrCallWalk=(()=>{
       restore.title=this.original.detail;
       bar.append(restore,
         el('span','call-walk-count',origin+' '+index+'/'+(path.length-1)),point);
+      const matches=this.matchControls(path,move);
+      if (matches) controls.append(matches);
       controls.append(move(t('上一处','Previous call'),'prev',side,steps.previous),
         move(t('下一处','Next call'),'next',side,steps.next));
       if (steps.alternate!==undefined)
@@ -236,12 +261,9 @@ globalThis.ZephyrCallWalk=(()=>{
     // The drawer itself scrolls to the active step after mounting.
     show(cursor,false);
     list.prepend(tools);
-    return button=>{
-      const current=nav.pins.walk;
-      if (!current) return;
-      current.find=matches.some(row=>row.node===button)
-        ?{query:field.value,side:current.side,levels:matches.map(row=>row.level)}:undefined;
-    };
+    return button=>matches.some(row=>row.node===button)
+      ? {query:field.value,side:walk?.side || 'left',levels:matches.map(row=>row.level)}
+      : undefined;
   }
 
   // Each outgoing call belongs to the function above the next level. Read
@@ -258,7 +280,7 @@ globalThis.ZephyrCallWalk=(()=>{
     const available=current || nav.index.resolve(nav.snapshot(),nav.states);
     if (!available) list.append(el('small','call-warning',t('路径已失效','Path unavailable')));
     const rows=path.length>=8?[]:undefined;
-    let remember;
+    let matchingLevels;
     const record=(node,fn,via,entry,guards)=>{
       if (!rows) return;
       const source=via || fn;
@@ -280,9 +302,11 @@ globalThis.ZephyrCallWalk=(()=>{
         break;
       }
       const go=()=>{
-        if (current) current.move(current.side,i+1);
-        else nav.backTo(i);
-        remember?.(button);
+        // A cached graph can mount the walk bar synchronously inside move().
+        const find=matchingLevels?.(button);
+        if (!current) return nav.backTo(i,find);
+        current.find=find;
+        current.move(current.side,i+1);
       };
       const button=nav.action('',go,'call-route-hop');
       button.disabled=!available;
@@ -300,7 +324,7 @@ globalThis.ZephyrCallWalk=(()=>{
       record(button,fn,via,entry,guards);
       list.append(button);
     }
-    if (rows) remember=findLevel(nav,list,rows);
+    if (rows) matchingLevels=findLevel(nav,list,rows);
     return list;
   }
 

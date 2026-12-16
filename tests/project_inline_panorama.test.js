@@ -3025,6 +3025,23 @@ test('a collapsed path opens at its start, keeps the inspected caller in view an
     walkKey(field);answer();
     check(one('.call-level[aria-current]').textContent==='stage_22' && one('.call-walk-count').textContent==='Call 24/31',
       'jump to the exact collapsed middle level');
+    const rank=()=>one('.call-walk-rank');
+    check(rank().textContent==='Match 4/11' && rank().title==='stage_2','walk offers the same matching calls');
+    const earlier=one('.call-walk-match-prev');
+    const requests=()=>messages.filter(message=>message.op==='controlFlow');
+    const reads=requests().length;
+    click('.call-walk-match-prev');answer();
+    click('.call-walk-match-prev');answer();
+    check(rank().textContent==='Match 2/11' && one('.call-walk-match-prev').title.includes('stage_2 → stage_3'),
+      'the next jump previews the destination with its original caller');
+    click('.call-walk-match-prev');answer();
+    check(one('.call-walk-match-prev').disabled && !one('.call-walk-prev').disabled &&
+      one('.call-level[aria-current]').textContent==='stage_2' && requests().length===reads+3,
+      'skip straight to the first matching call without opening intervening functions');
+    earlier.click();
+    check(rank().textContent==='Match 1/11','detached controls cannot repeat navigation');
+    for(let i=0;i<3;i++){click('.call-walk-match-next');answer();}
+    check(rank().textContent==='Match 4/11' && requests().length===reads+3,'reuse cached graphs in reverse');
     click('.call-route');
     check(inside(step()) && step().getAttribute('aria-current')==='step' && panel().scrollTop>0,
       'reopening a long route reveals the walked call');
@@ -3040,6 +3057,11 @@ test('a collapsed path opens at its start, keeps the inspected caller in view an
     one('.call-route-find input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
     click('.call-route');click('.call-route');
     check(!match() && !one('.call-route-find input').value && inside(step()),'clearing the search stays cleared');
+    const filterAll=one('.call-route-find input');
+    filterAll.value='main.c';filterAll.dispatchEvent(new Event('input'));
+    match().click();answer();
+    check(rank().textContent==='Match 1/31','the target with no outgoing call is excluded from walk matches');
+    click('.call-route');
     const stale=step();
     receive({type:'projectFlow',status:'loading'});
     middle.compileState='inactive';

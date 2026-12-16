@@ -233,12 +233,12 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.go([...path,{fn:target,via:site,reading}]);
     }
 
-    backTo(index) {
+    backTo(index,find) {
       const via=this.path[index+1]?.via;
       if (via) {
         // Capture before shortening the trail. If the source cannot be matched
         // yet, ordinary upstream navigation must still work.
-        if (!this.pins.walk && ZephyrCallWalk.start(this.pins,undefined,'left',index+1)) return;
+        if (!this.pins.walk && ZephyrCallWalk.start(this.pins,undefined,'left',index+1,{find})) return;
         this.go(this.path.slice(0,index+1),via);
       } else {
         this.plot.readFromEntry();
