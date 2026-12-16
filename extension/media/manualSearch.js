@@ -185,7 +185,7 @@
   function clearPage() {
     clearSubset.hidden=true;
     closeMatchList();
-    lastMatches=undefined;
+    clearPickerPages();
     walk.hidden=true;
     displaySetting();
     comparison=selected=restore=pendingPoint=apiPanel=undefined;
@@ -785,6 +785,7 @@
   const companions=el('div','example-companions');
   const terms=el('div','filter-terms');
   function previewFilter(filter) {
+    if (!listScope) return;
     listScope.peek=undefined;
     matchFilter.value=filter;
     matchFilter.focus({preventScroll:true});
@@ -902,7 +903,6 @@
         index:selected ? current.originalRanks[current.items.indexOf(selected)] : undefined};
       matchFilter.value=subset;
     }
-    listScope.recent=new Map();
     matchHeading.textContent=item?.title ?? ((edit ? editLabel : findResult)+' · '+kinds[kind]);
     matchHeading.title=item?.file ?? (group || within || input.value);
     matchFilter.placeholder=item ? t('行内文字、L98:41 或 L20-40','Line text, L98:41 or L20-40')
@@ -997,11 +997,20 @@
     applySubset.hidden=true;
     matchPages.replaceChildren();
   }
-  // Both worker pickers return 12 rows per page. Cache only a few visited
-  // pages inside this dialog, never the whole list or rendered DOM.
+  // The two pickers share a bounded cache for the current search. Keep
+  // page data across close/reopen, never controls or the draft itself.
   const rowsPerPage=12;
+  const recentPages=new Map();
+  function clearPickerPages() {
+    recentPages.clear();
+    lastMatches=undefined;
+  }
   function pageKey(at,filter) {
-    return Math.floor(at/rowsPerPage)+'/'+filter;
+    const {type,item,edit,index}=listScope;
+    // A filtered page also carries the rank of the original reading item.
+    // Plain section excerpts, in contrast, are independent of the cursor.
+    return JSON.stringify([type,item?.id,!!item?.inSection,!!edit,item && !filter ? null : index,
+      Math.floor(at/rowsPerPage),filter]);
   }
   function requestMatches(at,typing=false,action) {
     clearTimeout(matchTimer);
@@ -1017,8 +1026,7 @@
     applySubset.hidden=true;
     matchPages.replaceChildren();
     if (!matchDialog.open) matchDialog.showModal();
-    if (lastMatches && displayMatches(lastMatches)) return;
-    const cached=listScope.recent.get(pageKey(at,filter));
+    const cached=recentPages.get(pageKey(at,filter));
     if (cached && displayMatches(cached)) return;
     const anchor=item && !filter ? undefined : listScope.index;
     host.postMessage({type,session,sequence:current.sequence,id:item?.id,at,filter,edit:listScope.edit,anchor});
@@ -1163,11 +1171,10 @@
     const {start,rows,total}=data,end=start+rows.length;
     if (filter!==data.filter || at<start || (total && at>=end)) return;
     lastMatches=data;
-    const {recent}=listScope;
     const key=pageKey(start,filter);
-    recent.delete(key);
-    recent.set(key,data);
-    if (recent.size>8) recent.delete(recent.keys().next().value);
+    recentPages.delete(key);
+    recentPages.set(key,data);
+    if (recentPages.size>8) recentPages.delete(recentPages.keys().next().value);
     pendingList=undefined;
     scopes.hidden=!item || !data.exampleCount;
     if (!scopes.hidden) {
@@ -1993,6 +2000,7 @@
 
   function display(data) {
     if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within || data.group!==group || data.subset!==subset) return;
+    if (current?.sequence!==data.sequence) clearPickerPages();
     current = data;
     displaySetting(data);
     if (openFirst && !data.loading) {
@@ -2084,7 +2092,7 @@
     } else if (data.type==='updating' && data.session===session) {
       signatures.clear();
       closeMatchList();
-      lastMatches=undefined;
+      clearPickerPages();
       walk.hidden=true;
       clearSubset.hidden=true;
       if (current) restore=bookmark();

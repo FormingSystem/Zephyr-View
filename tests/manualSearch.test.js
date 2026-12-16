@@ -2405,6 +2405,15 @@ function exercise(markdown) {
     const pickerFirst={...messages.at(-1),total:21,start:0,rows:initialPage.items.slice(0,12).map((row,at)=>({...row,at}))};
     send(pickerFirst);
     check(document.activeElement.matches('.match-seek') && picker.querySelector('.match-return'),'continue seeking with the keyboard');
+    picker.dispatchEvent(new Event('cancel',{cancelable:true}));
+    resultToggle.click();
+    check(!lineSearch.value && picker.querySelector('[aria-current]') && messages.length===requestsBeforeDrag+1,
+      'reopening the result list reuses the reading page even after visiting another page');
+    const again=picker.querySelector('.match-seek');
+    again.value='1';
+    again.dispatchEvent(new Event('change'));
+    check(picker.querySelector('.match-rows').children.length===12 && messages.length===requestsBeforeDrag+1,
+      'revisiting the other page stays local');
     picker.querySelector('.match-return').click();
     check(document.activeElement.matches('[aria-current]') && messages.length===requestsBeforeDrag+1,'return to cached reading position');
     key(document.activeElement,'PageUp');
