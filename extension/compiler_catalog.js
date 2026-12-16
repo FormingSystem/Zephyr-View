@@ -418,8 +418,10 @@ function targetRules(script) {
     else if (command==='if' || command==='elseif') {
       const test=targetCondition(args,lists);
       steps.push({command,guard:requiresArchitecture(test),...test});
-    } else if (command==='string' && ['APPEND','PREPEND'].includes(literal(args[0]))) {
-      steps.push({command:literal(args[0]),args:args.slice(1),indirect:indirect!==0});
+    } else if (command==='string' && ['APPEND','PREPEND','CONCAT'].includes(literal(args[0]))) {
+      const operation=literal(args[0]);
+      if (operation==='CONCAT' && literal(args[1])==='CMAKE_C_COMPILER_TARGET') direct=true;
+      steps.push({command:operation,args:args.slice(1),indirect:indirect!==0});
     } else if (command==='set' || command==='unset') {
       if (literal(args[0])==='CMAKE_C_COMPILER_TARGET') direct=true;
       steps.push({command,args,indirect:indirect!==0});
@@ -453,9 +455,9 @@ function targetValue(word,facts,triple,shadowed) {
   if (token.length<=255 && /^[\w.-]+$/.test(token) && token!=='.' && token!=='..') return token;
 }
 
-// string(PREPEND) preserves the order of its arguments. Resolve each
-// fragment independently so separate words cannot form a new expansion.
-function extendTarget(current,step,facts,triple,shadowed) {
+// PREPEND preserves word order. CONCAT starts fresh, but its arguments
+// can still read the previous triple. Never expand across word boundaries.
+function assembleTarget(current,step,facts,triple,shadowed) {
   if (current===undefined || step.indirect) return;
   let text='';
   for (const word of step.args.slice(1)) {
@@ -516,7 +518,7 @@ function targetSelection(rules, facts, variable) {
       if (!helper && name!==variable) continue;
       if (command==='APPEND' || command==='PREPEND') {
         const prior=helper ? triple : candidates.size===1 ? candidates.values().next().value : undefined;
-        const updated=branches.every(branch=>branch.active) ? extendTarget(prior,step,facts,triple,shadowed) : undefined;
+        const updated=branches.every(branch=>branch.active) ? assembleTarget(prior,step,facts,triple,shadowed) : undefined;
         if (helper) triple=updated;
         else {
           candidates.clear();
@@ -526,19 +528,25 @@ function targetSelection(rules, facts, variable) {
       }
       // An architecture check around flags alone is not evidence of a
       // compiler target. A nested CPU choice may still await the first build.
-      const writes=command==='set' && Boolean(triplet);
+      const concat=command==='CONCAT';
+      const writes=concat || command==='set' && Boolean(triplet);
       if (writes && branches.some(item=>item.guarded)) guarded=true;
-      const known=command==='set' && typeof triplet==='string' && !extra.length && branches.every(branch=>branch.active);
-      const resolved=known ? targetValue(triplet,facts,triple,shadowed) : undefined;
+      const known=(concat || command==='set' && typeof triplet==='string' && !extra.length) && branches.every(branch=>branch.active);
+      let resolved;
+      if (known) resolved=concat ? assembleTarget('',step,facts,triple,shadowed) : targetValue(triplet,facts,triple,shadowed);
       if (helper) {
         // An explicitly empty helper is defined but false. An unknown
         // expansion or unset can still expose another value from the cache.
-        triple=known && triplet==='""' ? '' : resolved;
+        triple=known && !concat && triplet==='""' ? '' : resolved;
         continue;
       }
       // A guarded helper alone is not sufficient when the SDK explicitly
       // assigns the C target. Its assignment can have a separate board gate.
-      const empty=triplet==='""' || (triple==='' && literal(triplet)==='${triple}');
+      const empty=concat ? resolved==='' : triplet==='""' || (triple==='' && literal(triplet)==='${triple}');
+      if (concat && known && !step.indirect) {
+        candidates.clear();
+        assigned=false;
+      }
       if (writes && !empty) assigned=true;
       candidates.add(resolved);
     }

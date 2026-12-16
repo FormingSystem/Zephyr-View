@@ -619,6 +619,31 @@ test('LLVM targets follow ordered string edits to an initialized triple',async t
   assert.equal(catalog.sdk_triplet(gnu,{arch:'arm'}),'arm-zephyr-eabi');
 });
 
+test('LLVM CONCAT assembles a fresh target without reusing a stale prefix',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const label=async(commands,direct=false)=>{
+    const lines=['if(ARCH STREQUAL riscv)',...commands,'endif()'];
+    if (!direct) lines.push('if(DEFINED triple)','set(CMAKE_C_COMPILER_TARGET ${triple})','endif()');
+    await put(sdk,'cmake/zephyr/llvm/target.cmake',lines.join('\n'));
+    return (await catalog.sdk_catalog(sdk,base,{arch:'riscv',config:new Map()})).options.find(o=>o.family==='llvm')?.label;
+  };
+  const rv64='LLVM · Clang · riscv64-none-elf';
+  assert.equal(await label(['set(triple obsolete)','string(CONCAT triple "${ARCH}" 64 -none -elf)']),rv64);
+  assert.equal(await label(['set(triple 64)','string(CONCAT triple riscv ${triple} -none-elf)']),rv64);
+  assert.equal(await label(['string(CONCAT triple riscv 64)','string(APPEND triple -none-elf)']),rv64);
+  const direct='string(CONCAT CMAKE_C_COMPILER_TARGET "" riscv64 -none -elf)';
+  assert.equal(await label([direct],true),rv64);
+  assert.equal(await label(['set(CMAKE_C_COMPILER_TARGET obsolete)',direct],true),rv64);
+  assert.equal(await label([direct,'string(CONCAT CMAKE_C_COMPILER_TARGET "")'],true),undefined);
+  assert.equal(await label(['set(triple obsolete)','string(CONCAT triple "" "")']),undefined);
+  for (const value of ['${SDK_CPU}','../bad','"a;b"','x'.repeat(256)])
+    assert.equal(await label(['set(triple obsolete)','string(CONCAT triple riscv '+value+')']),'LLVM · Clang',value);
+  assert.equal(await label(['set(triple good)','if(VENDOR)','string(CONCAT triple riscv 32)','endif()']),'LLVM · Clang');
+  const gnu='string(CONCAT CROSS_COMPILE_TARGET_arm "${ARCH}" -zephyr -eabi)';
+  assert.equal(catalog.sdk_triplet(gnu,{arch:'arm'}),'arm-zephyr-eabi');
+});
+
 async function llvmFlagLabels(t) {
   const {sdk,base}=await fixture(t);
   await put(sdk,'llvm/bin/clang'+exe,host_image);
