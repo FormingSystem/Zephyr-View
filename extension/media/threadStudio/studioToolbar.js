@@ -1738,12 +1738,15 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.reveal.title=target+' · '+this.label(rank ?? 0)+' · Enter';
       this.reveal.setAttribute('aria-label',this.reveal.title);
       if (rank===undefined) return;
-      this.row=this.inspector.rows[this.index(rank)];
-      for (const node of this.row.nodes) node.classList.add('studio-current-value');
       this.showPosition();
     }
     showPosition() {
-      const {matches,broaden}=this.inspector;
+      const {rows,matches,broaden}=this.inspector;
+      const row=rows[this.index(this.rank)];
+      if (this.row!==row) {
+        this.row=row;
+        for (const node of row.nodes) node.classList.add('studio-current-value');
+      }
       const label=(this.rank+1)+' / '+this.count;
       if (broaden.parentNode) {
         broaden.textContent='↶ '+label;
@@ -1754,7 +1757,7 @@ globalThis.ZephyrStudioToolbar = (() => {
     reset() {
       this.root.hidden=true;
       this.select();
-      this.result=this.locals=this.watches=undefined;
+      this.result=this.locals=this.watches=this.watchOrder=undefined;
     }
     get selection() {
       return this.result?.picks?.get(this.group);
@@ -1776,18 +1779,20 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.select(rank);
     }
     update(result,watches,count) {
-      const {group,onlyChanges}=this.inspector;
+      const {group,onlyChanges,rows}=this.inspector;
       if (!result.query || onlyChanges || count<2) return this.reset();
-      // A final inspection can replace all watch rows during a local drag.
-      // Only the exact cached local result guarantees stable rows and ranks.
-      if (result===this.result && group===this.group && group!=='watches' &&
-          count===result.count && count===this.count) {
+      // Watch values and source indices can change while the same expressions
+      // remain visible in the same order. A count alone cannot prove this.
+      if (result===this.result && group===this.group && count===this.count &&
+          this.watchOrder.every((name,i)=>rows[watches[i]].expression===name)) {
+        this.watches=watches;
         if (this.rank!==undefined) this.showPosition();
         return;
       }
       this.result=result;this.group=group;this.count=count;
       this.locals=group==='watches'?[]:result.indices;
       this.watches=watches;
+      this.watchOrder=group==='variables'?[]:watches.map(index=>rows[index].expression);
       this.root.hidden=false;
       this.restore(this.selection);
     }
@@ -2271,6 +2276,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.jump.index(item,row);
       }
       this.rows.push(item);
+      return item;
     }
     matchesWatch(terms,changed,text) {
       return (!this.onlyChanges || changed) && terms.every(term=>text.includes(term));
@@ -2784,7 +2790,12 @@ globalThis.ZephyrStudioToolbar = (() => {
         if (!existing) this.labelWatch(row.expression,true);
         watched.set(row.expression,entry);
         if (row.previous!==undefined) changed++;
-        this.indexRow(row,entry.item);
+        // A completed batch already updated the search text in this row.
+        // Keep the index with its live DOM entry, including across reorders.
+        if (unchanged) {
+          if (entry.index.changed) entry.index.sourceIndex=this.rows.length;
+          this.rows.push(entry.index);
+        } else entry.index=this.indexRow(row,entry.item);
       }
       for (const expression of this.pins.keys()) {
         if (watched.has(expression)) continue;

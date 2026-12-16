@@ -1386,6 +1386,45 @@ test('final watch delivery preserves both kinds of local seek only in the same i
         'the same names in a different view do not inherit a drag or start a request');
     }}));
 
+test('watch seeks survive value refreshes and hidden insertions, but never inherit a reordered match',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],bar=ZephyrStudioToolbar.mount(document.getElementById('commands'),(_,en)=>en,(_,a)=>actions.push(a.op));
+      const frame={id:5,name:'process',line:10,path:'src/main.c'};
+      const state={active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],thread:{id:9}};
+      const variables=[{name:'sensor',value:'ok'}];
+      const rows=Array.from({length:40},(_,i)=>({expression:'sensor_watch'+i,value:String(i)}));
+      const show=watches=>bar.update({...state,inspection:{frameId:5,viewId:1,variables,watches,scopes:[],path:[]}});
+      bar.trust(true);bar.update(state);bar.panelButtons.inspector.click();show(rows);
+      const db=bar.inspector,{panel,search,valueMatches:nav}=db;
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      const drag=value=>{
+        nav.seek.dispatchEvent(new PointerEvent('pointerdown'));
+        nav.seek.value=value;
+        nav.seek.dispatchEvent(new Event('input'));
+      };
+      const release=()=>nav.seek.dispatchEvent(new Event('change'));
+      search.value='sensor';search.dispatchEvent(new Event('input'));
+      let rebuilt=0;
+      const text=db.rowText.bind(db);
+      db.rowText=row=>{rebuilt++;return text(row);};
+      drag(31);
+      rows[29]={...rows[29],value:'ready'};
+      show([{expression:'other',value:'0'},...rows]);
+      check(rebuilt===2 && nav.seeking && nav.preview.textContent.includes('sensor_watch29'),
+        'only index new or updated rows while preserving the mixed preview');
+      release();check(nav.row===db.rows[31] && nav.row.text.includes('ready'),'use the updated index');
+      panel.querySelector('[data-values="watches"]').click();
+      drag(38);show(rows);release();
+      check(nav.rank===37 && nav.row===db.rows[38],'watch group follows the same visible expression');
+      drag(8);rows[37]={...rows[37],value:'new'};show(rows);
+      check(nav.seeking && nav.row===db.rows[38] && nav.row.nodes[0].classList.contains('studio-current-value'),
+        'the selected watch keeps its highlight after repaint');
+      show([...rows].reverse());release();
+      check(!nav.seeking && nav.rank===2 && nav.row.expression==='sensor_watch37' && actions.join()==='inspect',
+        'reject a release over the reordered list and keep the earlier selection');
+    }}));
+
 test('fast watches have no progress traffic and obsolete batches cannot overwrite a new stop or a write',async t=>{
   const h=inspecting(t);
   h.event('stopped',{threadId:4});await turn();
