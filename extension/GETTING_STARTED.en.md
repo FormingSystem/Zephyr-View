@@ -117,7 +117,9 @@ For CMake variables, search for `variable/*` and open **Variables**. A directory
 
 To compare two variables, open **BOARD_REVISION** and select **Previous** to read **ACTIVE_BOARD_REVISION**. The **Contents** controls follow the filtered list. Press **←** in the search bar once to return to the last link you read. With focus on either chapter button, use the left and right arrow keys to switch chapters.
 
-Chapter navigation is available for directories with 2 to 128 entries. A filter appears above directories with more than 12 entries. Ordered and unordered Markdown lists work when each item links to one local chapter. Lists with additional commentary keep their original formatting.
+Chapter navigation is available for directories with 2 to 128 entries. A filter appears above directories with more than 12 entries. Ordered and unordered Markdown lists work when each leaf item links to one local chapter. Lists with additional commentary keep their original formatting.
+
+A group name can have a nested list beneath it. If two chapters are called `Setup`, enter `USB Setup` above the directory to narrow the list. When you open a chapter, **Contents** lists only the matches and shows their group paths, such as `Drivers › USB`. Going back restores the filter and focuses the last link you read.
 
 To jump directly between chapters, select the number in **Contents**. Enter part of a title or path, or type `#3` to find the third entry in the filtered list. The current chapter is highlighted. Press `Esc` to dismiss the list without losing your place.
 

@@ -56,6 +56,8 @@
 
   对外部 ARM 工具链，自动调试会先检查镜像里明确指定的 GDB。缺少交叉调试器记录时，`gnuarmemb` 从 `GNUARMEMB_TOOLCHAIN_PATH/bin` 查找 `arm-none-eabi-gdb`，`cross-compile` 按绝对前缀 `CROSS_COMPILE` 查找。若只有前缀名，可在前缀匹配的 GCC 所在目录查找。切换工具链后，请先重新配置当前镜像。
 
+  同时安装多版 Zephyr SDK 时，自动调试优先采用当前镜像记录的 `Zephyr-sdk_DIR`。如果缺少这项记录，且 SDK 安装路径为空或指向多版本的父目录，`zephyr` 和 `iar` 构建还能从本镜像的 `arm-zephyr-eabi-objcopy` 或 `arm-zephyr-eabi-gcc` 绝对路径推断 SDK 位置，供查找 GDB 和 QEMU 使用。
+
   在 ARM QEMU 目标上，**自动调试**优先使用该镜像记录的模拟器。如果显式传入的 `-DQEMU` 路径不可用，请改正路径并重新配置。没有可用记录时，若设置了 `QEMU_BIN_PATH`，只在指定目录查找 `qemu-system-arm`。否则优先查找当前镜像所用 SDK 的主机工具，再检查系统搜索路径。
 
   对于在 `target.cmake` 末尾直接追加到 `TOOLCHAIN_C_FLAGS` 的 `--config` 参数，列表还会核对 SDK 的 `cmake/zephyr/llvm/` 下明确指定的配置文件，例如 `clang_compiler_rt.cfg`。缺文件时，补齐后重新检测。条件参数和自定义路径由 CMake 解析。
