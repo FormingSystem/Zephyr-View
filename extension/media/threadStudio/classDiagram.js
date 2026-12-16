@@ -983,7 +983,7 @@ globalThis.ZephyrClassDiagram = (() => {
     bindCanvas() {
       const view=this.canvas;
       const preview=target=>{
-        const item=target?.closest?.('[data-uml-edge],[data-member-index],[data-port-edge]');
+        const item=target?.closest?.('[data-uml-edge],[data-member-index],[data-port-edge],[data-field-edge]');
         const next=this.grid.contains(item)?item:undefined;
         if (next!==this.preview) this.traceRelationship(next);
       };
@@ -1531,7 +1531,7 @@ globalThis.ZephyrClassDiagram = (() => {
     traceRelationship(item) {
       this.preview=item;
       const links=item && !this.stale ? this.connections.filter(link=>
-        link.label.dataset.pick===item.dataset.pick || item.dataset.portEdge===String(link.index) ||
+        link.label.dataset.pick===item.dataset.pick || (item.dataset.portEdge ?? item.dataset.fieldEdge)===String(link.index) ||
         declares(item,link.edge)) : [];
       this.grid.classList.toggle('uml-previewing',links.length>0);
       if (!links.length) {
@@ -1545,7 +1545,8 @@ globalThis.ZephyrClassDiagram = (() => {
         const owner=edge.from===this.focus?focusCard:target;
         const field=edge.member!==undefined?declarationPort(owner,link):
           [...owner.querySelectorAll('[data-uml-member]')].find(node=>declares(node,edge));
-        for (const node of [focusCard,target,label,field,stroke]) if (node) this.traced.add(node);
+        const choice=owner.querySelector('[data-field-edge="'+link.index+'"]');
+        for (const node of [focusCard,target,label,field,stroke,choice]) if (node) this.traced.add(node);
       }
       for (const node of this.traced) node.classList.add('uml-traced');
     }
@@ -1567,6 +1568,9 @@ globalThis.ZephyrClassDiagram = (() => {
           const match=this.adjacentWalk?.position(item.dataset.pick) ?? this.pathBar?.edgeFor(item.dataset.pick);
           item.classList.toggle('uml-link-hit',match>=0);
         }
+      }
+      for (const choice of this.grid.querySelectorAll('[data-field-edge]')) {
+        choice.setAttribute('aria-pressed',String(key==='edge:'+choice.dataset.fieldEdge));
       }
       this.traceRelationship();this.locator.update();
     }
@@ -1706,12 +1710,7 @@ globalThis.ZephyrClassDiagram = (() => {
     // Relation batches and member pages have different boundaries. Keep
     // off-page declarations in source order, without pretending their wires
     // end at unrelated members. Only inspect the current batch (at most six).
-    offPageFields(fields,node,start,end) {
-      const page=relationshipPages(this.index,this.focus)[this.page];
-      if (!page) return;
-      const links=page.groups.flatMap(([,batch])=>batch).filter(({edge})=>
-        edge.from===node.id && edge.to!==node.id && Number.isInteger(edge.member) && node.members[edge.member])
-        .sort((a,b)=>a.edge.member-b.edge.member || a.index-b.index);
+    offPageFields(fields,node,start,end,links) {
       const earlier=[];
       for (const {edge,index} of links) {
         const {member}=edge;
@@ -1731,6 +1730,37 @@ globalThis.ZephyrClassDiagram = (() => {
       fields.prepend(...earlier);
     }
 
+    // A shared row still opens its source. Only the visible declarators
+    // below it choose individual wires, even if the owner is a neighbour.
+    fieldChoices(links) {
+      const row=el('div','uml-field-choices');
+      row.setAttribute('role','group');
+      row.setAttribute('aria-label',this.t('此声明的关系','Links from this declaration'));
+      for (const {edge,index} of links) {
+        const name=edge.label || this.index.labels.get(edge.to);
+        const action=button(name,()=>{
+          if (this.stale || !this.grid.contains(action)) return;
+          const key='edge:'+index;
+          if (!this.followMemberMatch(key,'wire') && !this.followAdjacent(key,'wire') && !this.followPath(key,'wire')) {
+            if (this.selected!==key) {
+              this.remember(this.back);this.forward=[];
+              this.selected=key;this.controls();this.highlight();
+            }
+          }
+          this.locator.prefer('wire');
+          const label=this.grid.querySelector('button[data-uml-edge="'+index+'"]');
+          label.focus({preventScroll:true});
+          this.revealInCanvas(label,label);
+        });
+        action.dataset.fieldEdge=index;
+        action.title=this.t('定位连线','Locate connection')+' · '+name+' → '+this.index.labels.get(edge.to);
+        action.setAttribute('aria-label',action.title);
+        action.disabled=this.stale;
+        row.append(action);
+      }
+      return row;
+    }
+
     // Only replace this card's fields. Keep its heading, the neighboring
     // cards, path and relationship labels mounted while the reader pages.
     members(card,node) {
@@ -1742,13 +1772,21 @@ globalThis.ZephyrClassDiagram = (() => {
       const end=Math.min(start+size,members.length);
       const range=(start+1)+'–'+end+' / '+members.length;
       const fields=document.createDocumentFragment();
+      const links=this.pageLinks.filter(({edge})=>edge.from===node.id && members[edge.member]);
+      const shared=new Map();
+      for (const link of links) {
+        const id=link.edge.member;
+        if (!shared.has(id)) shared.set(id,[]);
+        shared.get(id).push(link);
+      }
       for (let i=start;i<end;i++) {
         const member=members[i];
         const field=this.link(member.name,'Member',member.name,member.line,node.id+':member:'+i,member.conditional,node.file);
         field.dataset.memberIndex=String(i);
         fields.append(field);
+        if (shared.get(i)?.length>1) fields.append(this.fieldChoices(shared.get(i)));
       }
-      if (start || end<members.length) this.offPageFields(fields,node,start,end);
+      if (start || end<members.length) this.offPageFields(fields,node,start,end,links);
       if (start && !expanded) fields.prepend(el('small','uml-range',range));
       if (members.length>compactMembers) {
         const collapse=this.t('收起成员','Collapse members');
@@ -1816,9 +1854,12 @@ globalThis.ZephyrClassDiagram = (() => {
       const {nodes}=this.index;
       this.controls();
       this.grid.replaceChildren();this.connections=[];
-      const focus=this.card(nodes.get(this.focus));this.grid.append(focus);
       const page=relationshipPages(this.index,this.focus)[this.page];
       const visible=page?.groups || [];
+      this.pageLinks=visible.flatMap(([,batch])=>batch)
+        .filter(({edge})=>edge.to!==edge.from && Number.isInteger(edge.member))
+        .sort((a,b)=>a.edge.member-b.edge.member || a.index-b.index);
+      const focus=this.card(nodes.get(this.focus));this.grid.append(focus);
       this.grid.style.setProperty('--uml-tracks',Math.max(0,(page?.count || 0)-1)*stackedPitch+'px');
       this.fans=new Map([[focus,this.connections]]);
       focus.style.setProperty('--uml-rows',String(Math.max(1,visible.length)));

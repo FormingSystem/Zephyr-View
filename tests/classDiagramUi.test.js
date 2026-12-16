@@ -999,6 +999,27 @@ function check_group_ports(check,t) {
   const field=q('.uml-evidence').getBoundingClientRect();
   check(port(2).y>=field.top && port(5).y<=field.bottom && port(2).y<port(5).y,
     'distinct ordered connectors stay inside the same declaration row');
+  const choose=i=>q('[data-field-edge="'+i+'"]');
+  const retained=wire(2);
+  check(view.grid.querySelectorAll('.uml-field-choices button').length===2 &&
+    choose(5).textContent==='retry' && choose(5).getAttribute('aria-pressed')==='true',
+    'offer only the two visible declarators on the shared row');
+  choose(2).dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
+  check(q('.uml-wire.uml-traced').nextElementSibling===retained &&
+    view.grid.querySelectorAll('.uml-wire.uml-traced').length===1 && view.selected==='edge:5',
+    'preview just the named relationship without changing selection');
+  choose(2).click();
+  check(view.selected==='edge:2' && document.activeElement===q('button[data-uml-edge="2"]') &&
+    choose(2).getAttribute('aria-pressed')==='true' && retained===wire(2) && !jumps.length,
+    'focus the exact wire in place without moving the source editor');
+  q('.uml-back').click();
+  check(view.selected==='edge:5' && choose(5).getAttribute('aria-pressed')==='true','return to the original declarator');
+  q('[data-uml-pivot="Queue"]').click();
+  choose(2).click();
+  check(view.focus==='Queue' && view.selected==='edge:2' && !jumps.length,
+    'choose the reverse link while reading from the referenced type');
+  view.update({nodes:[driver,...nodes.slice(1)],edges:next},true,'file:///driver.h',2);
+  check(choose(2).disabled,'disable shared field choices on stale diagrams');
   view.dispose();view.root.remove();
 }
 
