@@ -116,6 +116,21 @@ globalThis.ZephyrProjectPanorama=(()=>{
   }
   const stepPageSize=8;
 
+  // Both relationship lists and branch choices use the editor's 1-based
+  // location. A bare L3 matches every column on that line, never L30.
+  function pathFilters(query) {
+    const words=query.trim().toLowerCase().replaceAll('\\','/').split(/\s+/);
+    if (!words[0]) return [];
+    return words.map(word=>{
+      if (/^l\d+:?$/.test(word)) {
+        const prefix=word.endsWith(':')?word:word+':';
+        return ({line})=>line===word || line.startsWith(prefix);
+      }
+      if (/^l\d+:\d+$/.test(word)) return ({line})=>line===word;
+      return ({text,line})=>text.includes(word) || line.includes(word);
+    });
+  }
+
   // Use the displayed pairs (including folds and loops), not the raw CFG.
   // Index once per immutable layout, preserving edge order at both ends.
   const incident=new WeakMap();
@@ -184,15 +199,12 @@ globalThis.ZephyrProjectPanorama=(()=>{
     function filter() {
       if (!info.contains(bar)) return;
       state.query=input.value;
-      const terms=state.query.trim().toLowerCase().replaceAll('\\','/').split(/\s+/);
-      if (terms[0]) {
+      const matches=pathFilters(state.query);
+      if (matches.length) {
         state.keys??=items.map(item=>{
           const [row,...fields]=describe(item);
           return {line:sourcePosition(row).toLowerCase(),text:[row.path,...fields].join(' ').toLowerCase().replaceAll('\\','/')};
         });
-        const matches=terms.map(word=>/^l\d+(?::\d+)?$/.test(word)
-          ? ({line})=>line===word || line.startsWith(word+':')
-          : ({text,line})=>text.includes(word) || line.includes(word));
         state.matches=items.filter((_,index)=>matches.every(test=>test(state.keys[index])));
       } else state.matches=undefined;
       rows=state.matches || items;
@@ -349,7 +361,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (!rows.length) return;
       if (typing && event.key==='Enter') {
         event.preventDefault();event.stopPropagation();
-        this.list.firstElementChild.click();
+        (this.list.querySelector('.step-recent') || this.list.firstElementChild).click();
         return;
       }
       if (!option && !['PageDown','PageUp','ArrowDown','ArrowUp'].includes(event.key)) return;
@@ -361,7 +373,9 @@ globalThis.ZephyrProjectPanorama=(()=>{
         case 'PageUp': at=Math.max(0,index-stepPageSize);break;
         case 'PageDown': at=Math.min(rows.length-1,index+stepPageSize);break;
         case 'ArrowLeft': case 'ArrowUp': at=(index+rows.length-1)%rows.length;break;
-        case 'ArrowRight': case 'ArrowDown': at=option?(index+1)%rows.length:start;break;
+        case 'ArrowRight': case 'ArrowDown':
+          at=option?(index+1)%rows.length:this.options.get(this.list.querySelector('.step-recent'))?.index ?? start;
+          break;
         default: return;
       }
       event.preventDefault();event.stopPropagation();
@@ -393,9 +407,10 @@ globalThis.ZephyrProjectPanorama=(()=>{
         const target=this.view.data.nodes.get(forward?pair.to:pair.from);
         const detail=pair.links[0].detail;
         const step=forward && detail?detail+' → '+target.name:target.name;
-        const label=step+' · '+sourcePosition(target.row);
-        const search=(label+' '+target.row.path).toLowerCase();
-        return {pair,key:target.key,label,search};
+        const position=sourcePosition(target.row);
+        const label=step+' · '+position;
+        const text=(label+' '+target.row.path).toLowerCase().replaceAll('\\','/');
+        return {pair,key:target.key,label,text,line:position.toLowerCase()};
       });
       const menu={all,rows:all,start:0,query:''};
       this.menus.set(pairs,menu);
@@ -414,9 +429,20 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.choices.append(pairs.length>stepPageSize?this.searchTools(prompt):el('span','',prompt),this.list);
       this.choices.hidden=false;
       this.showChoices(this.menu.start);
-      const focus=this.filter || this.list.firstElementChild;
+      const focus=this.filter || this.list.querySelector('.step-recent') || this.list.firstElementChild;
       focus.focus({preventScroll:true});
       this.filter?.select();
+      this.revealRecent();
+    }
+    revealRecent() {
+      const last=this.list.querySelector('.step-recent');
+      if (!last || this.choices.scrollHeight<=this.choices.clientHeight) return;
+      // Keep the arm and nearby alternatives below the sticky filter, even
+      // if the button wraps. Only scroll this picker, never the outer view.
+      const bounds=this.choices.getBoundingClientRect();
+      const top=this.filter?.parentElement.getBoundingClientRect().bottom ?? bounds.top;
+      const box=last.getBoundingClientRect();
+      this.choices.scrollTop+=Math.min(box.top-top,(box.top+box.bottom-top-bounds.bottom)/2);
     }
     searchTools(prompt) {
       const {t}=this.view,menu=this.menu;
@@ -428,9 +454,10 @@ globalThis.ZephyrProjectPanorama=(()=>{
       input.addEventListener('input',()=>{
         if (this.filter!==input) return;
         menu.query=input.value;
-        const words=input.value.trim().toLowerCase().split(/\s+/);
-        menu.rows=words[0]?menu.all.filter(row=>words.every(word=>row.search.includes(word))):menu.all;
-        this.showChoices(0);
+        const tests=pathFilters(menu.query);
+        menu.rows=tests.length?menu.all.filter(row=>tests.every(test=>test(row))):menu.all;
+        this.showChoices(!tests.length && menu.recent ? menu.recent.index : 0);
+        if (!tests.length) this.revealRecent();
       });
       const turn=(sign,label)=>{
         const control=button(sign<0?'‹':'›',()=>{
@@ -465,6 +492,10 @@ globalThis.ZephyrProjectPanorama=(()=>{
         const choice=button(label,()=>{
           if (this.options?.has(choice)) this.move(pair,this.direction);
         });
+        if (pair===this.menu.recent?.pair) {
+          choice.classList.add('step-recent');
+          choice.prepend(el('small','',t('上次路径','Last path')),' ');
+        }
         const route=pair.routeColor ?? pair.links[0].routeColor;
         if (route!==undefined) choice.dataset.flowRoute=route;
         this.options.set(choice,{pair,key,choice,index});
@@ -480,6 +511,20 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.choices.scrollTop=0;
     }
     move(pair,direction) {
+      // Remember the exact arm (two cases can share a destination). Reading
+      // backwards over a loop restores the arm taken on that iteration.
+      const branches=this.outgoing.get(pair.from);
+      if (branches?.length>1) {
+        const menu=this.pathMenu(branches,true);
+        if (menu.recent?.pair!==pair) {
+          menu.indices??=new Map(branches.map((branch,i)=>[branch,i]));
+          const index=menu.indices.get(pair);
+          if (index!==undefined) {
+            menu.recent={pair,index};
+            if (menu.rows===menu.all) menu.start=Math.floor(index/stepPageSize)*stepPageSize;
+          }
+        }
+      }
       if (direction>0) this.trail.push(pair.key);
       else if (this.trail.at(-1)===pair.key) this.trail.pop();
       else this.trail=[];

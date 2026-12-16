@@ -180,7 +180,13 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       next.click();choice('else');at(main,5);
       check([canvas.camera.x,canvas.camera.y].join()===camera,'nearby step leaves viewport stable');
       next.click();at(main,7);previous.click();at(main,5);previous.click();at(main,2);
-      next.click();choice('if · true');at(main,3);
+      next.click();
+      const priorArm=root.querySelector('.pan-step-list .step-recent');
+      check(priorArm?.textContent.includes('else') && priorArm.textContent.includes('Last path') &&
+        document.activeElement===priorArm && preview().dataset.arm==='no','retrace highlights the exact last arm');
+      press('ArrowUp');press('Escape');next.click();
+      check(document.activeElement.textContent.includes('else'),'a preview is not a choice');
+      choice('if · true');at(main,3);
       const tool=[...canvas.scene.querySelectorAll('.pan-disclosure')].find(b=>b.title.includes('Expand inc'));
       check(tool,'expand child');tool.click();reply(inc);
       next.click();at(inc,1,'start');next.click();at(inc,2);next.click();at(inc,3,'end');
@@ -236,6 +242,12 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       const terms=word=>{field().value=word;field().dispatchEvent(new Event('input'));};
       const menu=canvas.flowSteps.menu,obsolete=branches()[0];
       check(branches().length===8 && field()===document.activeElement,'bounded branch picker');
+      check(!root.querySelector('.step-recent'),'new function forgets the old decision');
+      terms('routes.c L3');
+      check(branches().length===1 && branches()[0].textContent.includes('case 0'),'L3 excludes L30 through L39');
+      terms('L33:1');
+      check(!branches().length,'a column prefix cannot select a different statement');
+      terms('');
       press('ArrowDown');press('End');
       check(document.activeElement.textContent.toLowerCase().includes('default'),'End reaches the final switch arm');
       press('Home');press('PageDown');
@@ -248,6 +260,14 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       check(canvas.flowSteps.menu===menu && field().value.includes('case 30') && events.length===issued,'resume this decision without rebuilding its text');
       press('Enter');at(routes,33);
       previous.click();check(canvas.selected===from,'back to the same decision');
+      next.click();
+      check(field().value.includes('case 30') && branches()[0].classList.contains('step-recent'),'remember filtered path');
+      terms('');
+      check(menu.start===24 && branches()[6].classList.contains('step-recent'),'clear the filter at the original case');
+      press('ArrowDown');
+      check(document.activeElement===branches()[6],'enter the list at the previous choice on a later page');
+      press('Escape');next.click();press('Enter');at(routes,33);
+      previous.click();
       narrow('routes.c L33 case 30');press('Enter');
       check(canvas.data.nodes.get(canvas.selected).row.line===33,'one result opens the matching step');
       select(routes,42,'end');
