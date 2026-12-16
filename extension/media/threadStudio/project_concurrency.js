@@ -307,9 +307,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.first.textContent=first.label;
       this.last.textContent=last?.label || '';
       const page=input.value+' / '+input.max;
-      this.count.textContent=page;
+      this.count.textContent=first.unit?first.unit+' '+page:page;
       const range=first.detail+(last?' – '+last.detail:'');
-      const label=this.stride===1?t('调用 '+page,'Call '+page):t('第 '+page+' 页','Page '+page);
+      const label=this.stride===1?(first.unit || t('调用','Call'))+' '+page:t('第 '+page+' 页','Page '+page);
       input.title=label+' · '+range;
       input.setAttribute('aria-valuetext',input.title);
       this.root.classList.toggle('concurrency-preview-page',input.value!==input.defaultValue);
@@ -4116,6 +4116,118 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
   }
 
+  // A grouped card and its wire share one pin. Browsing a remote column
+  // changes only this strip until the reader opens or compares the site.
+  class occurrence_strip {
+    constructor(panel,item) {
+      const {t}=panel,{calls,index}=item.access;
+      Object.assign(this,{panel,item,calls,index});
+      const label=calls.length>site_page?t('当前访问','Current access'):t('访问位置','Access sites');
+      this.root=el('section','concurrency-occurrences');
+      this.root.setAttribute('aria-label',label);
+      this.choices=el('div','concurrency-occurrence-list');
+      this.pages=new Map();
+      this.root.append(el('div','concurrency-steps',el('strong','',label+' · '+(index+1)+'/'+calls.length),
+        this.jump(t('上一处','Previous'),index-1,'prev'),this.jump(t('下一处','Next'),index+1,'next')));
+      if (calls.length>site_page) this.add_preview();
+      this.root.append(this.choices);
+      this.page(index);
+    }
+
+    open(at) {
+      const {panel,calls,item}=this;
+      if (!panel.info.contains(this.root) || !calls[at] || !panel.inspect(item.key,true,at)) return;
+      panel.reveal(calls[at]);
+      panel.info.querySelector('.concurrency-occurrences [aria-current]')?.focus({preventScroll:true});
+    }
+
+    jump(text,at,kind) {
+      const row=this.calls[at];
+      const control=button(text,()=>{
+        if (this.root.contains(control)) this.open(at);
+      },'concurrency-'+kind);
+      control.disabled=!row;
+      if (row) control.title=this.describe(row).detail;
+      if (kind==='occurrence') control.dataset.index=at;
+      if (at===this.index) control.setAttribute('aria-current','location');
+      return control;
+    }
+
+    describe(row) {
+      const {panel}=this,{expression,branch,title}=panel.evidence(row);
+      return {unit:panel.t('预览','Preview'),label:[position(row),expression,branch].filter(Boolean).join(' · '),
+        detail:[row.path+' · '+position(row),expression,title].filter(Boolean).join('\n')};
+    }
+
+    add_preview() {
+      const {panel,calls}=this,{t}=panel;
+      const seek=this.seek=new page_seek(t,t('预览本组访问位置','Preview accesses in this group'),()=>calls,
+        at=>this.page(at),row=>this.describe(row),1);
+      const reset=()=>{
+        if (!panel.info.contains(this.root)) return;
+        this.page(this.index);
+        seek.input.focus({preventScroll:true});
+      };
+      const compare=button(t('与当前对照','Compare with current'),()=>{
+        if (this.at===this.index || !panel.info.contains(this.root)) return;
+        const pair=panel.finder.comparison;
+        if (pair.peer?.row===calls[this.at]) pair.root.scrollIntoView({block:'nearest'});
+        else pair.open(calls[this.at]);
+      },'concurrency-preview-compare');
+      this.openSite=button('',()=>this.open(this.at));
+      this.actions=el('div','concurrency-steps concurrency-preview-actions',this.openSite,
+        compare,button(t('回到当前','Back to current'),reset));
+      this.root.append(seek.root,this.actions);
+      this.root.onkeydown=event=>{
+        if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        if (event.key==='Escape' && this.at!==this.index) reset();
+        else if (event.key==='Enter' && event.target===seek.input) this.open(this.at);
+        else return;
+        event.preventDefault();event.stopPropagation();
+      };
+    }
+
+    // Keep the pinned page plus the last two visited pages. A drag across
+    // thousands of sites still paints just one group of buttons on release.
+    buttons(start) {
+      const {panel,calls}=this,{t}=panel;
+      const cached=this.pages.get(start);
+      if (cached) {
+        this.pages.delete(start);this.pages.set(start,cached);
+        return cached;
+      }
+      const buttons=[],end=Math.min(calls.length,start+site_page);
+      if (start) buttons.push(this.jump('‹ '+t('上页','Previous page'),start-site_page,'page'));
+      for (let i=start;i<end;i++) buttons.push(this.jump(position(calls[i]),i,'occurrence'));
+      if (end<calls.length) buttons.push(this.jump(t('下页','Next page')+' ›',end,'page'));
+      if (this.pages.size===3) {
+        const oldest=[...this.pages.keys()].find(i=>i!==this.index-this.index%site_page);
+        this.pages.delete(oldest);
+      }
+      this.pages.set(start,buttons);
+      return buttons;
+    }
+
+    page(at) {
+      const start=at-at%site_page;
+      if (this.start!==start) {
+        this.start=start;
+        this.choices.replaceChildren(...this.buttons(start));
+        const peer=this.panel.finder.comparison.peer;
+        this.choices.querySelector('.concurrency-compared')?.classList.remove('concurrency-compared');
+        if (peer?.access===this.item.access)
+          this.choices.querySelector('[data-index="'+peer.index+'"]')?.classList.add('concurrency-compared');
+      }
+      if (!this.seek) return;
+      this.at=at;
+      this.seek.show(at);
+      this.actions.hidden=at===this.index;
+      this.openSite.textContent=this.panel.t('打开 ','Open ')+position(this.calls[at]);
+      this.choices.querySelector('.concurrency-preview-site')?.classList.remove('concurrency-preview-site');
+      if (at!==this.index) this.choices.querySelector('[data-index="'+at+'"]').classList.add('concurrency-preview-site');
+    }
+  }
+
   class project_concurrency {
     constructor({t,send,onReport,history,activate,onTrack}) {
       Object.assign(this,{t,send,history,activate,onTrack});
@@ -4748,34 +4860,6 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return true;
     }
 
-    access_list(item) {
-      const {t}=this,{calls,index}=item.access;
-      const list=el('section','concurrency-occurrences');
-      const label=t('访问位置','Access sites');
-      list.setAttribute('aria-label',label);
-      const jump=(text,i,kind)=>{
-        const row=calls[i];
-        const control=button(text,()=>{
-          if (!this.info.contains(list) || !row || !this.inspect(item.key,true,i)) return;
-          this.reveal(row);
-          this.info.querySelector('.concurrency-occurrences [aria-current]')?.focus({preventScroll:true});
-        },'concurrency-'+kind);
-        control.disabled=!row;
-        if (row) control.title=row.name+' · '+row.path+' · '+position(row);
-        if (kind==='occurrence') control.dataset.index=i;
-        if (i===index) control.setAttribute('aria-current','location');
-        return control;
-      };
-      const start=Math.floor(index/site_page)*site_page,end=Math.min(calls.length,start+site_page);
-      const choices=el('div','concurrency-occurrence-list');
-      if (start) choices.append(jump('‹ '+t('上页','Previous page'),start-site_page,'page'));
-      for (let i=start;i<end;i++) choices.append(jump(position(calls[i]),i,'occurrence'));
-      if (end<calls.length) choices.append(jump(t('下页','Next page')+' ›',end,'page'));
-      list.append(el('div','concurrency-steps',el('strong','',label+' · '+(index+1)+'/'+calls.length),
-        jump(t('上一处','Previous'),index-1,'prev'),jump(t('下一处','Next'),index+1,'next')),choices);
-      return list;
-    }
-
     inspect(key,remember=true,place,site) {
       const item=this.cards.get(key) || this.links.get(key);
       if (!item) return false;
@@ -4798,7 +4882,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.info.replaceChildren(el('strong','',item.label),el('span','',item.detail),el('small','',item.row.path+' · '+position(item.row)),...controls);
       if (item.access && this.siteIndex.size>1) this.info.append(comparison.toggle);
       if (item.access?.entries.length>=2) this.info.append(comparison.entries.toggle);
-      if (item.access?.calls.length>1) this.info.append(this.access_list(item));
+      if (item.access?.calls.length>1) this.info.append(new occurrence_strip(this,item).root);
       comparison.show(item.access,site);
       this.finder.highlight();
       this.mark_accesses();

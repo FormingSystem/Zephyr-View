@@ -429,6 +429,77 @@ test('grouped calls walk by source order and share the exact occurrence with wir
     }});
 });
 
+test('preview repeated access columns from a wire and compare the remote site without moving the pin',browser_required,async t=>{
+  const model=view([file('src/gate.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void wait(void){',
+    ...Array(49).fill('  if (ready) k_sem_take(&done, K_NO_WAIT); else k_sem_take(&done, K_FOREVER);'),
+    '}',
+    'K_THREAD_DEFINE(worker,512,wait,0,0,0,5,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const sent=[],history=ZephyrProjectDiagram.history(window);
+      const panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,history,send:(op,x)=>sent.push({op,...x})});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const calls=model.functions[0].calls,peer=calls.at(-1);
+      const pos=row=>'L'+row.line+':'+(row.column+1);
+      const choose=value=>{slider.value=value;slider.dispatchEvent(new Event('change'));};
+      const key=(node,name)=>node.dispatchEvent(new KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true}));
+      const edge=q('.diagram-edge');
+      edge.querySelector('.diagram-hit').dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+      const panelRange=()=>q('.concurrency-occurrences input[type=range]');
+      const slider=panelRange(),pin=panel.pinned,card=q('.concurrency-site');
+      const current=()=>q('.concurrency-occurrence[aria-current]'),first=current();
+      const active=()=>q('.concurrency-preview-site');
+      const compare=q('.concurrency-preview-compare');
+      const pair=panel.finder.comparison,actions=q('.concurrency-preview-actions');
+      check(slider.max==='98' && slider.value==='1' && actions.hidden,'one position for each source column');
+      for (const value of [15,27,98]) {
+        slider.value=value;slider.dispatchEvent(new Event('input'));
+      }
+      check(current()===first && !active() && !pair.peer && !sent.length && slider.title.includes(pos(peer)) &&
+        slider.title.includes('K_FOREVER') && slider.title.includes('False'),'drag previews exact arguments and branch without painting pages');
+      slider.dispatchEvent(new Event('pointercancel'));
+      check(slider.value==='1' && current()===first,'pointer cancellation restores initial preview');
+      choose('98');
+      const last=active();
+      check(!actions.hidden && last.textContent===pos(peer) && !current() &&
+        all('.concurrency-occurrence').length===2 && !pair.byRow,'release renders the destination group only');
+      choose('97');
+      check(active().textContent===pos(calls.at(-2)) && last.isConnected,'same page reuses both columns');
+      choose('65');last.click();choose('98');
+      check(active()===last && !sent.length,'recent pages retain their controls but detached rows are inert');
+      compare.click();
+      check(pair.peer.row===peer && pair.primary.row===calls[0] && last.classList.contains('concurrency-compared') &&
+        card===q('.concurrency-site') && panel.pinned===pin && !sent.length,'compare in place without an intermediate source jump');
+      const side=q('.concurrency-compare-side:last-child .concurrency-site-origin');
+      choose('41');choose('25');choose('98');
+      check(active()!==last && active().classList.contains('concurrency-compared'),'evicted pages refresh the exact comparison mark');
+      compare.click();
+      check(side===q('.concurrency-compare-side:last-child .concurrency-site-origin'),'revisiting the same peer keeps its route');
+      key(slider,'Escape');
+      check(actions.hidden && current()===first && slider.value==='1' && document.activeElement===slider &&
+        panel.root.scrollWidth<=panel.root.clientWidth+1,'Escape restores the cached pinned page, retaining the peer');
+      choose('97');
+      key(slider,'Enter');
+      check(sent.length===1 && sent[0].id===calls.at(-2).id && current().textContent===pos(calls.at(-2)) &&
+        pair.peer.row===peer && edge.getAttribute('aria-pressed')==='true','commit one exact source occurrence on the selected wire');
+      history.go(-1);
+      check(panel.pinned===pin && current().textContent===pos(calls[0]) && pair.peer.row===peer && panelRange().value==='1',
+        'Back restores the pinned occurrence and peer without interim preview visits');
+      history.go(1);
+      check(panelRange().value==='97' && panel.root.scrollWidth<=panel.root.clientWidth+1,'restore the exact page on Forward');
+      const stale=panelRange(),old=q('.concurrency-preview-compare');
+      panel.update({...model,revision:8});old.click();key(stale,'Enter');
+      check(sent.length===1 && !panel.finder.comparison.peer,'ignore a stale selection after a revision change');
+    }});
+});
+
 test('a tracked read-modify-write retains both lanes and the selected operation on editor echo',browser_required,async t=>{
   const source='int count;\nint main(void) { count++; count++; return 0; }';
   const row=file('main.c',source);
