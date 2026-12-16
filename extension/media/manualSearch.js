@@ -136,7 +136,23 @@
   editSubset.setAttribute('aria-haspopup','dialog');
   const subsetBar=el('div','subset-bar');
   subsetBar.append(clearSubset,editSubset);
-  statusLine.append(status,outline,subsetBar,walk);
+  const directory=el('div','directory-walk');
+  const previousChapter=button(t('上一篇','Previous'),()=>stepChapter(-1));
+  const nextChapter=button(t('下一篇','Next'),()=>stepChapter(1));
+  const directoryPosition=el('span','');
+  directoryPosition.setAttribute('aria-live','polite');
+  directory.hidden=true;
+  directory.setAttribute('role','group');
+  directory.setAttribute('aria-label',t('浏览同一目录','Browse this directory'));
+  directory.append(previousChapter,directoryPosition,nextChapter);
+  directory.addEventListener('keydown',event=>{
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key==='ArrowLeft') previousChapter.click();
+    else if (event.key==='ArrowRight') nextChapter.click();
+    else return;
+    event.preventDefault();
+  });
+  statusLine.append(status,outline,directory,subsetBar,walk);
   header.append(barContainer,tabs,examples,statusLine,progress);
   selectTab();
   matches.append(results,pages);
@@ -184,7 +200,7 @@
 
   function clearPage() {
     clearPictures();
-    clearSubset.hidden=true;
+    clearSubset.hidden=directory.hidden=true;
     closeMatchList();
     clearPickerPages();
     walk.hidden=true;
@@ -326,7 +342,7 @@
     const line=item ? 'L'+item.line+(point ? ':'+(point.column+1) : '') : undefined;
     const rank=item ? (current.start || 0)+current.items.indexOf(item)+1 : undefined;
     const parents=item?.parents?.map(parent=>parent.title).join(' › ');
-    return {query:current?.query ?? input.value,kind,page,within,group,subset,fileIndex,selected,section:comparisonView(),
+    return {origin:current?.origin,query:current?.query ?? input.value,kind,page,within,group,subset,fileIndex,selected,section:comparisonView(),
       title:item?.title,file:item?.file ?? within,line,rank,parents,at:item?.point?.at,narrow:item?.narrow,inSection:item?.inSection,api:apiPanel?.position(),
       scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
@@ -1520,7 +1536,6 @@
     const box=previewOf(item,previous,prior);
     document.querySelector('.preview').replaceWith(box);
     restoreApi(item,box,api);
-    restoreChapter(box,position?.origin);
     row.querySelector('.where').textContent=(within ? '' : item.file+' · ')+'L'+item.line;
     if (toggleFocused) box.querySelector('.example-context')?.focus({preventScroll:true});
     if (listFocused) {
@@ -1535,6 +1550,7 @@
       if (wide.matches) reader.scrollTop=position.offset;
       else window.scrollTo(0,position.offset);
     } else revealPoint();
+    restoreChapter(box,position?.origin);
   }
 
   // Signatures are independent of the example, page and search. They are
@@ -1830,6 +1846,7 @@
         session,sequence:current.sequence,at:item.point?.at ?? 0});
     });
     if (target) control.title=(folder?t('在资源管理器中定位','Reveal in Explorer'):t('在编辑器中打开','Open in Editor'))+' · '+target;
+    if (chapter) linkChapters.set(control,chapter);
     if (chapter) control.title=chapter.title+' · '+chapter.file+' · L'+chapter.line;
     if (local) control.title+='\n'+t('在手册内阅读，Ctrl / ⌘ 点击在编辑器打开',
       'Read here, Ctrl / ⌘ click to open in the editor');
@@ -2222,10 +2239,62 @@
     return bar?.matches('.contents-filter') ? bar.querySelector('input') : undefined;
   }
 
+  // The parent bookmark owns the small, filtered directory in reading order.
+  // Never retain an excerpt or DOM nodes in the history.
+  const linkChapters=new WeakMap();
   function chapterOrigin(control) {
     const links=control.closest('.manual-markdown').querySelectorAll('.md-link');
-    const query=contentsField(control)?.value;
-    return {index:Array.prototype.indexOf.call(links,control),title:control.title,query};
+    const index=Array.prototype.indexOf.call(links,control);
+    const origin={index,title:control.title,query:contentsField(control)?.value};
+    const list=control.closest('li')?.parentElement;
+    if (!list || list.children.length>128) return origin;
+    // In Markdown only a plain list of local chapter links is a directory.
+    // RST also emits unlinked pattern captions and unresolved paths.
+    if (!list.classList.contains('md-contents') && !Array.from(list.children).every(row=>{
+      const link=row.querySelector('.md-link');
+      return linkChapters.has(link) && row.textContent.trim()===link.textContent.trim();
+    })) return origin;
+    const entries=[];
+    links.forEach((link,i)=>{
+      const row=link.closest('li'),chapter=linkChapters.get(link);
+      if (row?.parentElement===list && !row.hidden && chapter)
+        entries.push({index:i,title:link.title,chapter});
+    });
+    const at=entries.findIndex(entry=>entry.index===index);
+    if (entries.length>1 && at>=0) Object.assign(origin,{entries,at});
+    return origin;
+  }
+
+  function currentDirectory() {
+    const origin=history.at(-1)?.origin;
+    if (within && origin?.entries?.[origin.at].chapter.file===within) return origin;
+  }
+
+  function showDirectory() {
+    const origin=currentDirectory();
+    directory.hidden=!origin || current.loading || !!input.value || !!subset;
+    if (directory.hidden) return;
+    const {entries,at}=origin;
+    directoryPosition.textContent=t('同目录','Contents')+' '+(at+1)+' / '+entries.length;
+    for (const [control,entry] of [[previousChapter,entries[at-1]],[nextChapter,entries[at+1]]]) {
+      control.disabled=!entry;
+      control.title=control.textContent+(entry ? ' · '+entry.title : '');
+      control.setAttribute('aria-label',control.title);
+    }
+  }
+
+  function stepChapter(delta) {
+    const origin=currentDirectory();
+    if (!origin || directory.hidden || !current || current.loading) return;
+    const at=origin.at+delta;
+    const next=origin.entries[at];
+    if (!next) return;
+    // Siblings share one Back step. Return to the last link read.
+    history.at(-1).origin={...origin,at,index:next.index,title:next.title,moved:true};
+    rememberSearch();
+    within=next.chapter.file;
+    showIndex(next.chapter.index);
+    restore.chapterStep=delta;
   }
 
   function restoreChapter(box,origin) {
@@ -2240,6 +2309,7 @@
       }
     }
     link.focus({preventScroll:true});
+    if (origin.moved) link.scrollIntoView({block:'nearest'});
   }
 
   function contentsFilter(list) {
@@ -2725,19 +2795,23 @@
     results.replaceChildren(...rows);
     selectResult(row,!!target);
     if (target && previous.focus) target.querySelector('summary').focus({preventScroll:true});
+    if (target && previous.chapterStep && !directory.hidden) {
+      const control=previous.chapterStep>0 ? nextChapter : previousChapter;
+      (control.disabled ? directory.querySelector('button:enabled') : control).focus({preventScroll:true});
+    }
     if (target && previous.walk && !data.loading) finishWalk(previous.walk.control,previous.walk.inSection);
     if (key && key===selected) {
       if ((previous?.at || previous?.inSection || previous?.narrow) && !data.loading)
         requestPoint(data.items[Number(row.dataset.index)],previous.narrow?.at ?? previous.at ?? 0,
           previous,previous.inSection,previous.narrow?.filter);
-      if (!data.loading && !previous?.at && !previous?.inSection && !previous?.narrow)
-        restoreChapter(document.querySelector('.preview'),previous?.origin);
       if (previous?.wide===wide.matches) {
         matches.scrollTop=previous.scroll;
         if (!wide.matches) window.scrollTo(0,previous.offset);
         else reader.scrollTop=previous.offset;
       } else if (previous) row.querySelector('summary').scrollIntoView({block:'nearest'});
       else reader.scrollTop=offset;
+      if (!data.loading && !previous?.at && !previous?.inSection && !previous?.narrow)
+        restoreChapter(document.querySelector('.preview'),previous?.origin);
       restore=undefined;
       if (reading) {
         const buttons=[...document.querySelectorAll('.preview button')];
@@ -2780,6 +2854,8 @@
     if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within || data.group!==group || data.subset!==subset) return;
     if (current?.sequence!==data.sequence) clearPickerPages();
     current = data;
+    if (restore?.origin) data.origin=restore.origin;
+    showDirectory();
     displaySetting(data);
     if (openFirst && !data.loading) {
       openFirst = false;
@@ -2869,7 +2945,11 @@
       clearSubset.hidden=true;
       if (current) restore=bookmark();
       // Rankings refer to the old text. Only absolute matches survive edits.
-      for (const visit of [...history,...future,restore]) if (visit) visit.narrow=undefined;
+      directory.hidden=true;
+      for (const visit of [...history,...future,restore]) if (visit) {
+        visit.narrow=undefined;
+        if (visit.origin) visit.origin.entries=undefined;
+      }
       if (comparison) {
         comparison.body.textContent=t('正在读取配置…','Reading settings…');
       }

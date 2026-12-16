@@ -4322,6 +4322,43 @@ function exercise(markdown) {
     check(returnedField.value==='item v18' && document.activeElement.title.includes('v18.md'),'return to exact filtered entry');
     key(returnedField,'Escape');
     check(!returnedField.value && document.querySelector('.contents-filter small').textContent==='20 / 20','clear only the directory filter');
+    const siblings=document.querySelector('.directory-walk'),[earlier,later]=siblings.querySelectorAll('button');
+    const readSibling=(payload,sequence)=>send({...data,...messages.at(-1),...payload,type:'results',session:22,sequence});
+    returnedField.value='item v1';
+    returnedField.dispatchEvent(new Event('input'));
+    document.querySelector('.md-link[title*="v18.md"]').click();
+    readSibling(markdown.picked,4);
+    check(!siblings.hidden && siblings.textContent.includes('10 / 11') && later.title.includes('v19.md'),
+      'skip filtered directory entries, preserving the authored order');
+    const beforeStep=messages.length;
+    later.click();
+    earlier.click();
+    check(messages.length===beforeStep+1 && messages.at(-1).within==='doc/build/variable/v19.md',
+      'one sibling request, with no intermediate directory visit or pending double step');
+    readSibling(markdown.companion,5);
+    check(later.disabled && document.activeElement===earlier && siblings.textContent.includes('11 / 11'),
+      'the edge of a directory keeps the available control reachable');
+    key(earlier,'ArrowLeft');
+    readSibling(markdown.picked,6);
+    later.click();
+    readSibling(markdown.companion,7);
+    key(window,'ArrowLeft',{altKey:true});
+    send({...directoryPage,sequence:8});
+    check(siblings.hidden && document.activeElement.title.includes('v19.md') &&
+      document.querySelector('.contents-filter input').value==='item v1','one Back returns to last read link in filtered contents');
+    key(window,'ArrowRight',{altKey:true});
+    readSibling(markdown.companion,9);
+    check(!siblings.hidden && earlier.title.includes('v18.md'),'restore sibling navigation on Forward');
+    send({type:'updating',session:22});
+    readSibling(markdown.companion,10);
+    check(siblings.hidden,'do not follow a stale chapter list after an edit');
+    send({type:'index',session:23,root:'/catalog'});
+    send({type:'query',query:'Compare',kind:'doc',page:0});
+    send({...walkPage,...markdown.pages,session:23,sequence:1,kind:'doc',query:'Compare'});
+    if (!wide) document.querySelector('summary').click();
+    document.querySelector('.manual-markdown li .md-link').click();
+    send({...data,...messages.at(-1),...markdown.picked,type:'results',session:23,sequence:2});
+    check(!siblings.hidden && earlier.disabled && later.title.includes('v19.md'),'link-only Markdown lists support sibling reading');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -4393,6 +4430,9 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     for (let i=0;i<20;i++) catalog.add('doc','doc/build/variable/v'+i+'.md','# Item '+i);
     const directory=catalog.search({kind:'doc',query:'variable/*'});
     const picked=catalog.search({kind:'doc',within:'doc/build/variable/v18.md'});
+    const companion=catalog.search({kind:'doc',within:'doc/build/variable/v19.md'});
+    catalog.add('doc','doc/build/pages.md','# Pages\n\n- [Compare](variable/v18.md)\n- [More](variable/v19.md)');
+    const pages=catalog.search({kind:'doc',query:'Compare'});
     const guideTarget=guides.search({kind:'guide',within:'guides/b.md',page:1});
     const mixedIndex=new ManualIndex();
     mixedIndex.add('api','include/zephyr/controller.h','/** Read a value. */ int port_read(void);');
@@ -4412,7 +4452,7 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
       '   |'+Array.from({length:16},(_,i)=>String(i).padEnd(3)+'|').join(''),rule.replaceAll('-','='),
       '   |'+'value'.padEnd(31)+'|'+'bus'.padEnd(15)+'|'+'flag'.padEnd(15)+'|',rule].join('\n'));
     const bytes=display(packet.search({query:'bus'}).items[0]);
-    const markdown=JSON.stringify({bytes,shared,first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,guideTarget,directory,picked,mixed,
+    const markdown=JSON.stringify({bytes,shared,first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,guideTarget,directory,picked,companion,pages,mixed,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));
