@@ -104,7 +104,16 @@ test('ARM automatic debug resolves LLVM host gdb against the configured SDK and 
   assert.equal(await debuggerPath(),sdk);
   target.commandDefinitions=['CMAKE_GDB'];
   assert.equal(await debuggerPath(),host,'an explicit -D definition wins');
+  const python=await binary('current/gnu/'+cross+'-py');
+  cache.set('CMAKE_GDB',python);
+  assert.equal(await debuggerPath(),python,'a stale runner cannot override -DCMAKE_GDB');
+  target.runnerData.config.gdb=python;
+  assert.equal(await debuggerPath(),python,'an explicit Python GDB must not be replaced by plain GDB');
+  await fs.unlink(python);
+  await assert.rejects(debuggerPath,/CMAKE_GDB is unavailable/);
+  cache.set('CMAKE_GDB',host);
   target.commandDefinitions=[];
+  assert.equal(await debuggerPath(),sdk,'automatic discovery can still prefer the plain sibling');
   const multi=await binary('host/gdb-multiarch');
   target.runnerData.config.gdb=multi;
   assert.equal(await debuggerPath(),multi);

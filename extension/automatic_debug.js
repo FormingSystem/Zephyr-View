@@ -17,16 +17,24 @@ async function recorded_program(file) {
   if (typeof file === 'string' && path.isAbsolute(file) && await usableProgram(file,path.basename(file))) return file;
 }
 
-async function arm_debugger(target) {
+async function arm_debugger(target,tr) {
   const {cache,commandDefinitions}=target;
+  // An explicit CMake definition applies to this image, even if runners.yaml
+  // still names an earlier debugger or a non-Python sibling is installed.
+  if (commandDefinitions?.includes('CMAKE_GDB')) {
+    const chosen=await recorded_program(cache.get('CMAKE_GDB'));
+    if (!chosen) throw Error(tr(
+      'CMAKE_GDB is unavailable. Specify an absolute path to an executable ARM GDB and reconfigure.',
+      '指定的 CMAKE_GDB 不可用。请填写 ARM GDB 可执行文件的绝对路径，然后重新配置。'));
+    return chosen;
+  }
   const recorded=target.runnerData?.config?.gdb || cache.get('CMAKE_GDB');
   // LLVM can record the host's native gdb (for example, MinGW on Windows).
   // Prefer the ARM debugger in this image's SDK, never an unrelated PATH
   // entry. Explicit definitions and named cross/multiarch drivers win.
   const generic=!recorded || recorded==='CMAKE_GDB-NOTFOUND' ||
     (typeof recorded==='string' && /^gdb(?:\.exe)?$/i.test(path.basename(recorded)));
-  if (generic && !commandDefinitions?.includes('CMAKE_GDB') &&
-      cache.get('ZEPHYR_TOOLCHAIN_VARIANT')==='zephyr' && cache.get('TOOLCHAIN_VARIANT_COMPILER')==='llvm') {
+  if (generic && cache.get('ZEPHYR_TOOLCHAIN_VARIANT')==='zephyr' && cache.get('TOOLCHAIN_VARIANT_COMPILER')==='llvm') {
     const config=cache.get('Zephyr-sdk_DIR');
     const root=config && path.basename(config)==='cmake' ? path.dirname(config) : cache.get('ZEPHYR_SDK_INSTALL_DIR');
     if (root && path.isAbsolute(root)) {
@@ -81,7 +89,7 @@ async function automatic_configuration(vscode, context, snapshot) {
   if (hc32 && !vscode.extensions.getExtension(cortex_debug)) throw Error(tr(
     'Install and enable Cortex-Debug (marus25.cortex-debug) in this workspace, then start debugging again.',
     '请在当前工作区安装并启用 Cortex-Debug（marus25.cortex-debug），然后重新启动调试。'));
-  const gdbPath = await arm_debugger(target);
+  const gdbPath = await arm_debugger(target,tr);
   if (!gdbPath) throw Error(tr('Repair the ARM GDB recorded in runners.yaml and reconfigure the build.','请检查 runners.yaml 记录的 ARM GDB 路径，然后重新配置构建。'));
   const config = {type:'cortex-debug',name:`Zephyr · ${board} · ${path.basename(setup.app)}`,cwd:setup.app,
     executable,gdbPath,toolchainPath:path.dirname(gdbPath),toolchainPrefix:path.basename(gdbPath).replace(/-gdb(?:-py)?(?:\.exe)?$/i,'')};
