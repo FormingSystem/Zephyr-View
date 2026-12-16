@@ -458,7 +458,7 @@
   function browse(item,peers,parent) {
     if (!current?.items.includes(item) || current.loading) return;
     remember();
-    within=item.file;
+    within=parent?.file ?? item.file;
     group=peers?.id;
     kind=item.kind;
     input.value='';
@@ -1921,7 +1921,13 @@
         parent=parent.parentElement;
       } else if (nesting>0) {
         if (tag==='table') table={start:i,marks:new Map()};
-        const node=tag==='a' ? manualAction(item,'manualLink',index) : el(tag,'');
+        const {chapter}=token;
+        const node=chapter ? button('',()=>browse(item,undefined,chapter)) :
+          tag==='a' ? manualAction(item,'manualLink',index) : el(tag,'');
+        if (chapter) {
+          node.disabled=current.loading;
+          node.title=chapter.title+' · '+chapter.file+' · L'+chapter.line;
+        }
         if (tag==='a') {
           node.className='md-link';
           inLink=true;

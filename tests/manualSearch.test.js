@@ -2072,6 +2072,54 @@ test('RST previews retain original offsets, raw directives and the exact code ex
   assert.equal(hidden.preview.slice(hidden.point.offset,hidden.point.offset+8),'contents');
 });
 
+test('RST references follow indexed headings across edits without guessing duplicate or external destinations',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'rst-chapters-'));
+  const index=new ManualIndex();
+  const target='doc/kernel/threads.rst';
+  const pathToTarget=path.join(root,target);
+  await fs.mkdir(path.dirname(pathToTarget),{recursive:true});
+  t.after(async()=>{
+    await fs.rm(pathToTarget,{force:true});
+    await fs.rmdir(path.dirname(pathToTarget));
+    await fs.rmdir(path.join(root,'doc'));
+    await fs.rmdir(root);
+  });
+  index.add('doc','doc/kernel/queue.rst',['Queue','=====','','Read :ref:\x60states <Thread_States>\x60 and :ref:\x60alias\x60.',
+    'See :doc:\x60threads\x60 and :doc:\x60start here </start>\x60.',
+    'Skip :ref:\x60missing\x60, :doc:\x60https://other\x60, :doc:\x60../../other\x60 and :doc:\x60ambiguous\x60.',
+    '','.. code-block:: rst','','    :ref:\x60alias\x60'].join('\n'));
+  index.add('doc','doc/kernel/ambiguous.rst','A\n===');
+  index.add('doc','doc/kernel/ambiguous.md','# Another');
+  index.add('doc','doc/start.md','# Introduction');
+  const heading='.. _thread_states:\n.. _alias:\n\nThread States\n=============\n';
+  index.add('doc',target,'Threads\n=======\n\n'+heading);
+  const read=()=>index.search({kind:'doc',query:'Queue'}).items[0];
+  const links=entry=>entry.markdown.tokens.filter(t=>t.chapter).map(t=>t.chapter);
+  const first=read();
+  const [states,alias,threads,start]=links(first);
+  assert.equal(links(first).length,4);
+  assert.deepEqual(states,{file:target,title:'Thread States',index:1,line:7});
+  assert.deepEqual(alias,states);
+  assert.equal(threads.index,0);
+  assert.equal(start.file,'doc/start.md');
+  assert.match(first.snippet,/Read states and Thread States\. See Threads and start here\./);
+  assert.deepEqual(first.markdown.links,[]);
+  assert.deepEqual(first.markdown.images,[]);
+  assert.equal(first.examples[0].code,':ref:\x60alias\x60');
+  const toc=index.rstTargets;
+  assert.equal(index.search({kind:'doc',query:'states'}).items.find(it=>it.title==='Queue').markdown,first.markdown);
+  assert.equal(index.rstTargets,toc);
+  await fs.writeFile(pathToTarget,'.. _other:\n\nNew\n===\n\n.. _thread_states:\n\nUpdated\n=======\n');
+  assert.equal(await index.updateFile(root,target),true);
+  assert.notEqual(index.rstTargets,toc);
+  assert.deepEqual(links(read()).map(t=>t.title),['Updated','New','Introduction']);
+  await fs.writeFile(pathToTarget,heading);
+  assert.equal(await index.updateFile(root,target),true);
+  assert.equal(links(read())[0].index,0);
+  index.add('doc','doc/other.rst','.. _THREAD_STATES:\n\nCollision\n=========');
+  assert.deepEqual(links(read()).map(t=>t.title),['Thread States','Thread States','Introduction']);
+});
+
 function exercise(markdown) {
   const check=(ok,msg)=>{if (!ok) throw Error(msg);};
   const send=data=>dispatchEvent(new MessageEvent('message',{data}));
@@ -3168,7 +3216,7 @@ function exercise(markdown) {
     send({type:'query',query:'bus',kind:'doc',page:0});
     send({...walkPage,session:11,sequence:49,kind:'doc',items:[markdown.rst[0]]});
     if (!wide) document.querySelector('summary').click();
-    check(document.querySelector('.hit summary .excerpt')?.textContent==='A bus is ready. bus or bus and probe_device',
+    check(document.querySelector('.hit summary .excerpt')?.textContent==='A bus is ready. bus or bus and probe_device See detail.',
       'leave result space for the passage below the RST heading');
     for (const [at,selector,column] of [[3,'li code',15],[1,'p em',8],[2,'li strong',4],[0,'.preview-title',0]]) {
       document.querySelector('.preview '+selector+' mark[data-rank]').click();
@@ -3180,6 +3228,18 @@ function exercise(markdown) {
       check(document.querySelector('.manual-markdown li button')?.textContent==='probe_device' &&
         document.querySelector('.manual-markdown .example-tools button'),'keep RST example and API actions');
     }
+    const chapterLink=document.querySelector('.preview .md-link');
+    check(chapterLink.textContent==='detail' && chapterLink.title.includes('Destination'),'show the author caption and target');
+    chapterLink.click();
+    const browse=messages.at(-1);
+    check(browse.type==='search' && browse.within==='doc/next.rst' && browse.query==='' && browse.page===1,
+      'open an off-page RST chapter inside the handbook');
+    send({...data,...browse,...markdown.target,type:'results',session:11,sequence:50});
+    check(document.querySelector('.preview-title')?.textContent==='Destination','select the referenced chapter');
+    key(window,'ArrowLeft',{altKey:true});
+    check(messages.at(-1).query==='bus' && !messages.at(-1).within,'back restores global RST result');
+    send({...walkPage,session:11,sequence:51,kind:'doc',items:[markdown.rst[0]]});
+    check(document.querySelector('.preview-title .current-hit')?.textContent==='Bus','back restores RST heading');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -3230,12 +3290,15 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     plain[0]={...plain[0],windowId:29,markdown:{...note.markdown,ranks:notes.markdownMatches(note)}};
     const docs=new ManualIndex();
     docs.add('doc','device.rst',['Bus','===','','A :dfn:\x60bus\x60 is ready.','','* **bus** or \x60\x60bus\x60\x60',
-      '  and :c:func:\x60probe_device\x60','','.. code-block:: c','','   enable(bus);'].join('\r\n'));
+      '  and :c:func:\x60probe_device\x60','','.. code-block:: c','','   enable(bus);','','See :ref:\x60detail <next_target>\x60.'].join('\r\n'));
+    docs.add('doc','doc/next.rst',Array.from({length:22},(_,i)=>'Chapter '+i+'\n=========\n\n').join('')+
+      '.. _next_target:\n\nDestination\n===========\n\nMore.');
+    const target=docs.search({kind:'doc',within:'doc/next.rst',page:1});
     docs.add('api','device.h','/** Probe. */ void probe_device(void);');
     const device=docs.search({query:'bus',kind:'doc'}).items[0];
     const rst=[0,1,2,3,4].map(i=>docs.occurrence(device,i));
     rst[0]={...rst[0],windowId:30,markdown:{...device.markdown,ranks:docs.markdownMatches(device)}};
-    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,rst,
+    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,rst,target,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));

@@ -16,12 +16,13 @@ function parseGuide(file, text, emit) {
 
   const lines = text.split(/\r?\n/);
   const levels = new Map();
+  let labels;
   let title = fallback, start = 0, depth = 0;
   function flush(end) {
     if (end <= start) return;
     const body = lines.slice(start, end).join('\n');
     if (!body.trim() || (!start && !body.replace(/^\s*\.\. _.*:\s*$/gm, '').trim())) return;
-    emit({title, body, line:start + 1, depth, heading:levels.size>0});
+    emit({title, body, line:start + 1, depth, heading:levels.size>0,labels});
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -30,6 +31,15 @@ function parseGuide(file, text, emit) {
     // RST assigns levels in order of first use of each underline style.
     const style=lines[i+1][0];
     if (!levels.has(style)) levels.set(style,levels.size);
+    // A Sphinx label immediately before a heading belongs to the new
+    // section, even though the indexed source lines precede it.
+    labels=undefined;
+    for (let j=i-1;j>=0;j--) {
+      if (!lines[j].trim()) continue;
+      const label=/^\.\.[ \t]+_([\w.+:/-]{1,256}):[ \t]*$/.exec(lines[j]);
+      if (!label) break;
+      (labels ??= []).push(label[1].toLowerCase());
+    }
     depth=levels.get(style);
     title = line.trim();
     start = i;
@@ -307,7 +317,7 @@ function codeExamples(blocks,text,begin,offset) {
 
 // Build only reader-owned elements. Offsets refer to the untouched RST
 // excerpt, including role prefixes, indentation and heading underlines.
-function rstWindow(preview,begin,examples) {
+function rstWindow(preview,begin,examples,resolve) {
   const tokens=[];
   const open=tag=>tokens.push({tag,nesting:1});
   const close=tag=>tokens.push({tag,nesting:-1});
@@ -325,7 +335,14 @@ function rstWindow(preview,begin,examples) {
       text(at,start);
       const content=value ?? literal ?? strong ?? emphasis;
       const from=start+(role ? role.length+3 : emphasis ? 1 : 2);
-      if (strong || emphasis || role==='dfn') {
+      const link=role==='ref' || role==='doc' ? resolve(role,content) : undefined;
+      if (link) {
+        const {chapter,caption}=link;
+        tokens.push({tag:'a',nesting:1,chapter});
+        if (caption) text(from,from+caption.length);
+        else tokens.push({text:chapter.title});
+        close('a');
+      } else if (strong || emphasis || role==='dfn') {
         const tag=strong ? 'strong' : 'em';
         open(tag);
         text(from,from+content.length);
@@ -402,7 +419,7 @@ function rstWindow(preview,begin,examples) {
   let summary='';
   for (const token of tokens) {
     if (token.text) summary+=token.text;
-    else if (token.tag!=='strong' && token.tag!=='em') summary+='\n';
+    else if (token.tag!=='strong' && token.tag!=='em' && token.tag!=='a') summary+='\n';
   }
   return {begin,preview,summary,markdown:{tokens,images:[],links:[]}};
 }
@@ -905,6 +922,7 @@ class ManualIndex {
     this.positionTables.clear();
     this.contexts.clear();
     this.rstWindows.clear();
+    this.rstTargets=undefined;
     this.windowLinks = new WeakMap();
     this.annotationHits.delete(this.contents);
     this.exampleRankings.delete(this.contents);
@@ -946,7 +964,8 @@ class ManualIndex {
     // Siblings share one file-relative path. Inserting sections in an
     // earlier file cannot invalidate it. Preambles are not headings.
     const headings=[];
-    const emit = ({title, line, body, depth, heading, markdown, errors, types, isr, dependencies, links, signatureLength}) => {
+    let anchors,firstHeading;
+    const emit = ({title, line, body, depth, heading, labels, markdown, errors, types, isr, dependencies, links, signatureLength}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
       if (kind === 'api') this.addSymbol(title,links);
       const name = normalize(title);
@@ -956,6 +975,8 @@ class ManualIndex {
       this.rows.push({kind, file, title, line, body, depth, name, chapter, markdown, errors, types, isr, dependencies, links, signatureLength, search:(file+'\n'+body).toLowerCase()});
       const index=this.rows.length-start-1;
       if (heading) {
+        firstHeading ??= index;
+        if (labels) (anchors ??= []).push({labels,index});
         while (headings.length && headings.at(-1).depth>=depth) headings.pop();
         const parents=headings.at(-1)?.path ?? [];
         if (parents.length) this.rows.at(-1).parents=parents;
@@ -973,7 +994,7 @@ class ManualIndex {
         });
       }
     } else parseGuide(file, text, emit);
-    this.sources.set(file,{kind,pathKey:file.toLowerCase(),start,count:this.rows.length-start,bytes,groups});
+    this.sources.set(file,{kind,pathKey:file.toLowerCase(),start,count:this.rows.length-start,bytes,groups,anchors,firstHeading});
   }
 
   // Preserve the original file order and reuse the other parsed rows. A
@@ -998,7 +1019,8 @@ class ManualIndex {
     }
     this.bytes += update.bytes - source.bytes;
     source.bytes = update.bytes;
-    source.groups = update.sources.get(file).groups;
+    const {groups,anchors,firstHeading}=update.sources.get(file);
+    Object.assign(source,{groups,anchors,firstHeading});
     if (source.count === update.rows.length) {
       update.rows.forEach((row,i)=>{
         const id=source.start+i;
@@ -1686,6 +1708,45 @@ class ManualIndex {
 
   // Only immutable properties belong to a Markdown window. The current
   // code offset and even the set of shown examples can change on each hit.
+  // Resolve only destinations present in the current documentation index.
+  // File-relative section numbers survive edits to unrelated chapters.
+  rstChapter(file,role,content) {
+    const named=/^([^<>]+?)\s+<([^<>]+)>$/.exec(content);
+    const target=(named?.[2] ?? content).trim();
+    let index;
+    if (role==='ref') {
+      if (!this.rstTargets) {
+        const targets=new Map();
+        for (const [path,source] of this.sources) {
+          if (source.kind!=='doc' || !source.anchors) continue;
+          for (const anchor of source.anchors) {
+            for (const label of anchor.labels) {
+              // Duplicate labels must never resolve by scan order.
+              targets.set(label,targets.has(label) ? null : {file:path,index:anchor.index});
+            }
+          }
+        }
+        this.rstTargets=targets;
+      }
+      const entry=this.rstTargets.get(target.toLowerCase());
+      if (!entry) return;
+      file=entry.file;
+      index=entry.index;
+    } else {
+      if (!target || /[:\\?#%<>]/.test(target) || target.startsWith('//')) return;
+      const base=target.startsWith('/') ? 'doc' : path.posix.dirname(file);
+      const name=path.posix.join(base,target);
+      if (!name.startsWith('doc/')) return;
+      const files=/\.(?:rst|md)$/.test(name) ? [name] : [name+'.rst',name+'.md'];
+      const matches=files.filter(f=>this.sources.get(f)?.kind==='doc' && this.sources.get(f).count);
+      if (matches.length!==1) return;
+      file=matches[0];
+      index=this.sources.get(file).firstHeading ?? 0;
+    }
+    const row=this.rows[this.sources.get(file).start+index];
+    return {chapter:{file,index,title:row.title.slice(0,180),line:row.line},caption:named?.[1]};
+  }
+
   previewLinks({body,title},formatted,preview,begin) {
     const cached=formatted && this.windowLinks.get(formatted);
     if (cached) return cached;
@@ -1736,7 +1797,8 @@ class ManualIndex {
       // A hit on an example directive exposes its source instead of a
       // card. Reuse only the same fragment with the same visible cards.
       const key=[id,begin,...examples.map(sample=>sample.start)].join(':');
-      formatted=reuseReading(this.rstWindows,key,()=>rstWindow(preview,begin,examples));
+      formatted=reuseReading(this.rstWindows,key,()=>rstWindow(preview,begin,examples,
+        (role,content)=>this.rstChapter(file,role,content)));
     }
     const {references,settings,apis}=this.previewLinks(row,formatted,preview,begin);
     for (const sample of examples) {
