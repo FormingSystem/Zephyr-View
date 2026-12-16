@@ -206,7 +206,13 @@ function fieldComparison([left,operator,right],lists) {
       return compare(reversed ? compare_versions(version,text) : compare_versions(text,version));
     }};
   }
-  if (operator==='STREQUAL' && targetField(right)) [left,right]=[right,left];
+  if (operator==='STREQUAL') {
+    // The local LLVM helper can be compared before assigning the C target.
+    // Only quoted constants are literals. A bare name may be a CMake variable.
+    const helper=word=>word==='triple' || word==='"${triple}"';
+    if (helper(right) || targetField(right)) [left,right]=[right,left];
+    if (helper(left) && /^"[\w.-]*"$/.test(right)) return {field:'triple',equals:[literal(right)]};
+  }
   const field=targetField(left);
   if (!field || typeof right!=='string') return;
   if (operator==='IN_LIST') return listTest(field,right,lists);
@@ -279,7 +285,7 @@ function condition({names,terms,expression,negative,field,revision,members,equal
   if (names) {
     if (!shadowed.has('ARCH')) value=names.includes(facts.arch);
   } else if (field) {
-    const text=identityValue(field,facts,shadowed);
+    const text=field==='triple' ? triple : identityValue(field,facts,shadowed);
     if (text!==undefined) {
       if (revision) value=revision(text);
       else if (members) value=members.has(text);
@@ -306,7 +312,10 @@ function enabledValue(value) {
 }
 
 function flagValue(expression,facts,triple,shadowed) {
-  if (triple && /^DEFINED\s+triple$/.test(expression)) return true;
+  if (triple!==undefined) {
+    if (expression==='DEFINED triple') return true;
+    if (expression==='triple') return enabledValue(triple);
+  }
   const test=/^(DEFINED\s+)?((?:CONFIG|SOC)_\w+)$/.exec(expression);
   if (!test) return;
   const [,defined,flag]=test;
@@ -460,7 +469,9 @@ function targetSelection(rules, facts, variable) {
       const known=command==='set' && typeof triplet==='string' && !extra.length && branches.every(branch=>branch.active);
       const resolved=known ? targetValue(triplet,facts,triple,shadowed) : undefined;
       if (helper) {
-        triple=resolved;
+        // An explicitly empty helper is defined but false. An unknown
+        // expansion or unset can still expose another value from the cache.
+        triple=known && triplet==='""' ? '' : resolved;
         continue;
       }
       candidates.add(resolved);

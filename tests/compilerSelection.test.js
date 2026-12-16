@@ -401,6 +401,38 @@ test('LLVM picker respects the actual C compiler target, including reversed ARCH
   }
 });
 
+test('LLVM helper guards distinguish a known target, false constants and an unresolved triple',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const label=async(value,guard)=>{
+    await put(sdk,'cmake/zephyr/llvm/target.cmake',[
+      'if(ARCH STREQUAL arm)','set(triple '+value+')','endif()',
+      'if('+guard+')','set(CMAKE_C_COMPILER_TARGET selected-${ARCH})','else()',
+      'set(CMAKE_C_COMPILER_TARGET fallback-${ARCH})','endif()'
+    ].join('\n'));
+    return (await catalog.sdk_catalog(sdk,base,{arch:'arm',config:new Map()})).options.find(o=>o.family==='llvm')?.label;
+  };
+  await put(sdk,'cmake/zephyr/llvm/target.cmake',[
+    'if(ARCH STREQUAL arm)','set(triple armv8m.main-none-eabi)','endif()',
+    'if(triple)','set(CMAKE_C_COMPILER_TARGET ${triple})','unset(triple)','endif()'
+  ].join('\n'));
+  const arm=await catalog.sdk_catalog(sdk,base,{arch:'arm'});
+  assert.equal(arm.options.find(o=>o.family==='llvm')?.label,'LLVM · Clang · armv8m.main-none-eabi');
+  const yes='LLVM · Clang · selected-arm',no='LLVM · Clang · fallback-arm';
+  assert.equal(await label('armv8m.main-none-eabi','triple'),yes);
+  assert.equal(await label('armv8m.main-none-eabi','NOT "${triple}" STREQUAL ""'),yes);
+  assert.equal(await label('arm-none-eabi','"arm-none-eabi" STREQUAL triple'),yes);
+  assert.equal(await label('arm-none-eabi','triple STREQUAL "armv7m-none-eabi"'),no);
+  assert.equal(await label('OFF','triple'),no);
+  assert.equal(await label('OFF','NOT triple STREQUAL ""'),yes);
+  assert.equal(await label('""','DEFINED triple AND NOT triple'),yes);
+  assert.equal(await label('""','triple STREQUAL ""'),yes);
+  for (const guard of ['triple','NOT triple STREQUAL ""','"${triple}" STREQUAL "arm"'])
+    assert.equal(await label('${UNKNOWN}',guard),'LLVM · Clang');
+  for (const guard of ['"triple"','triple STREQUAL "${DYNAMIC}"','triple STREQUAL vendor_value'])
+    assert.equal(await label('arm-none-eabi',guard),'LLVM · Clang');
+});
+
 test('LLVM targets shared by multiple architectures honor compound flag tests and unknown inputs',async t=>{
   const {sdk,base}=await fixture(t);
   await put(sdk,'llvm/bin/clang'+exe,host_image);
