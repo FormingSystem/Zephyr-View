@@ -210,6 +210,24 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       const routes=fn('routes');
       view.choose(routes.id);reply(routes);canvas.select(canvas.main);next.click();
       const from=canvas.selected,issued=events.length;
+      const relations=()=>canvas.info.querySelectorAll('.pan-relation-list .pan-link');
+      const lookup=()=>canvas.info.querySelector('.pan-relation-search input');
+      const narrow=text=>{lookup().focus();lookup().value=text;lookup().dispatchEvent(new Event('input'));};
+      check(relations().length===8,'only the first inspector page is mounted');
+      narrow('routes.c L3');
+      check(relations().length===1 && relations()[0].textContent.includes('case 0'),'line 3 does not match 30');
+      narrow('L33:1');
+      check(!relations().length,'wrong column does not match');
+      narrow('case');press('PageDown');
+      const second=relations()[0].textContent,staleSearch=lookup();
+      check(second.includes('case 8') && events.length===issued,'paging leaves the source alone');
+      canvas.select(canvas.main,false,false);
+      staleSearch.value='stale';staleSearch.dispatchEvent(new Event('input'));
+      canvas.select(from,false,false);
+      check(lookup().value==='case' && relations()[0].textContent===second,'return to saved page and filter');
+      lookup().focus();press('Escape');
+      check(!lookup().value && relations().length===8,'clear the detail filter');
+
       const labels=[...canvas.scene.querySelectorAll('.pan-edge[data-role=case] .diagram-branch-label')];
       check(labels.length>1 && new Set(labels.map(label=>label.getAttribute('x'))).size===labels.length,'switch labels occupy separate lanes');
       next.click();
@@ -230,6 +248,15 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       check(canvas.flowSteps.menu===menu && field().value.includes('case 30') && events.length===issued,'resume this decision without rebuilding its text');
       press('Enter');at(routes,33);
       previous.click();check(canvas.selected===from,'back to the same decision');
+      narrow('routes.c L33 case 30');press('Enter');
+      check(canvas.data.nodes.get(canvas.selected).row.line===33,'one result opens the matching step');
+      select(routes,42,'end');
+      check(relations().length===8,'bounded return list');
+      narrow('return L33');
+      check(relations().length===1 && relations()[0].textContent.includes('130'),'even local terminals retain their exit site');
+      relations()[0].querySelector('button').click();
+      check(canvas.data.nodes.get(canvas.selected).row.line===33,'exit link returns to original code');
+
       const macro=fn('config');view.choose(macro.id);reply(macro);
       select(macro,2);next.click();at(macro,5);
       const many=fn('many');view.choose(many.id);reply(many);

@@ -27,18 +27,18 @@
 .pan-step-choices {flex-basis:100%;max-height:22vh;overflow:auto;align-content:start;}
 .pan-step-choices span {color:var(--diagram-muted);margin-inline-end:.3rem;}
 .pan-step-list {display:contents;}
-.pan-step-search {
+.pan-step-search,.pan-relation-search {
   position:sticky;top:0;flex:1 0 100%;min-width:0;display:flex;align-items:center;gap:.28em;
   background:var(--diagram-paper);padding-block:.15em;font-variant-numeric:tabular-nums;
 }
-.pan-step-search input {
+.pan-step-search input,.pan-relation-search input {
   min-width:0;flex:1;font:inherit;padding:.3em .45em;border-radius:3px;
   background:var(--vscode-input-background,var(--diagram-paper));color:var(--vscode-input-foreground,var(--diagram-text));
   border:1px solid var(--vscode-input-border,var(--diagram-border));
 }
-.pan-step-search input:focus {outline:1px solid var(--diagram-accent);outline-offset:-1px;}
+.pan-step-search input:focus,.pan-relation-search input:focus {outline:1px solid var(--diagram-accent);outline-offset:-1px;}
 .pan-step-choices:has(.pan-step-search) {scroll-padding-top:2.5em;}
-.pan-tools .pan-step-search button {min-width:2em;border:1px solid var(--diagram-border);}
+.pan-tools .pan-step-search button,.pan-inspector .pan-relation-search button {min-width:2em;border:1px solid var(--diagram-border);}
 .pan-tools .pan-step-list button {
   border-color:var(--diagram-border);border-inline-start:3px solid var(--flow-route-color,var(--diagram-border));
   overflow-wrap:anywhere;max-width:100%;text-align:start;
@@ -540,6 +540,13 @@
 .pan-node:is(.start,.end) {border-radius:24px;}
 .pan-node.decision .pan-tag {font-size:1.25em;}
 .pan-inspector {margin-top:.4rem;max-height:24vh;overflow:auto;}
+.pan-inspector:has(.pan-relation-search) {position:relative;scroll-padding-top:2.6em;overscroll-behavior:contain;}
+.pan-relation-search {z-index:1;}
+.pan-relation-search span {color:var(--diagram-muted);white-space:nowrap;}
+.pan-inspector .pan-relation-search button:disabled {color:var(--vscode-disabledForeground,GrayText);cursor:default;background:transparent;}
+.pan-relation-list .pan-link {border-inline-start:3px solid var(--flow-route-color,transparent);padding-inline-start:.3em;}
+.pan-relation-list .pan-link>* {max-width:100%;min-width:0;overflow-wrap:anywhere;text-align:start;}
+.pan-relation-list .pan-link small:last-child {margin-inline-start:auto;font-variant-numeric:tabular-nums;}
 .pan-selection {padding:.3rem 0;border-bottom:1px solid var(--diagram-border);}
 .pan-link {padding:.12rem 0;}
 .pan-route {display:flex;align-items:center;gap:.2rem;flex-wrap:wrap;border-inline-start:2px solid var(--diagram-io);margin:.25rem 0;padding-inline-start:.4rem;}

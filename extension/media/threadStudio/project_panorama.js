@@ -115,6 +115,105 @@ globalThis.ZephyrProjectPanorama=(()=>{
     };
   }
   const stepPageSize=8;
+
+  // Use the displayed pairs (including folds and loops), not the raw CFG.
+  // Index once per immutable layout, preserving edge order at both ends.
+  const incident=new WeakMap();
+  function incidentPairs(layout,key) {
+    let index=incident.get(layout);
+    if (!index) {
+      index=new Map();
+      const add=(id,pair)=>{
+        if (!index.has(id)) index.set(id,[]);
+        index.get(id).push(pair);
+      };
+      for (const pair of layout.pairs.values()) {
+        add(pair.from,pair);
+        if (pair.to!==pair.from) add(pair.to,pair);
+      }
+      incident.set(layout,index);
+    }
+    return index.get(key) || [];
+  }
+
+  // Retain a reading position and lazily computed search keys, never DOM or
+  // action callbacks. A replacement layout cannot reuse stale source handles.
+  const readings=new WeakMap(),exitLists=new WeakMap();
+  function inspectRows({info,t,layout},owner,items,render,describe) {
+    if (items.length<=stepPageSize) {
+      for (const item of items) info.append(render(item));
+      return;
+    }
+    if (!readings.has(layout)) readings.set(layout,new Map());
+    const recent=readings.get(layout);
+    const state=recent.get(owner) || {query:'',start:0};
+    recent.delete(owner);
+    recent.set(owner,state);
+    if (recent.size>8) recent.delete(recent.keys().next().value);
+
+    const input=el('input'),range=el('span'),list=el('div','pan-relation-list');
+    input.type='search';
+    input.value=state.query;
+    input.placeholder=t('筛选关系、文件或行号','Filter relationships, files or lines');
+    input.setAttribute('aria-label',input.placeholder);
+    range.setAttribute('role','status');
+    const pageButton=(label,icon,delta)=>{
+      const control=button(icon,()=>turn(delta,control));
+      control.title=label;
+      control.setAttribute('aria-label',label);
+      return control;
+    };
+    const left=pageButton(t('上一页关系','Previous relationships'),'‹',-1);
+    const right=pageButton(t('下一页关系','Next relationships'),'›',1);
+    const bar=el('div','pan-relation-search',input,left,range,right);
+    info.append(bar,list);
+    let rows=state.matches || items;
+    function show(at) {
+      const start=state.start=at,end=Math.min(start+stepPageSize,rows.length);
+      left.disabled=!start;
+      right.disabled=end===rows.length;
+      range.textContent=rows.length?(start+1)+'–'+end+' / '+rows.length:t('无匹配','No matches');
+      list.replaceChildren(...rows.slice(start,end).map(item=>render(item,true)));
+    }
+    function turn(delta,control) {
+      if (!info.contains(bar) || (delta<0?left:right).disabled) return;
+      show(state.start+delta*stepPageSize);
+      if (control.disabled) input.focus({preventScroll:true});
+      info.scrollTop=list.offsetTop-bar.offsetHeight;
+    }
+    function filter() {
+      if (!info.contains(bar)) return;
+      state.query=input.value;
+      const terms=state.query.trim().toLowerCase().replaceAll('\\','/').split(/\s+/);
+      if (terms[0]) {
+        state.keys??=items.map(item=>{
+          const [row,...fields]=describe(item);
+          return {line:sourcePosition(row).toLowerCase(),text:[row.path,...fields].join(' ').toLowerCase().replaceAll('\\','/')};
+        });
+        const matches=terms.map(word=>/^l\d+(?::\d+)?$/.test(word)
+          ? ({line})=>line===word || line.startsWith(word+':')
+          : ({text,line})=>text.includes(word) || line.includes(word));
+        state.matches=items.filter((_,index)=>matches.every(test=>test(state.keys[index])));
+      } else state.matches=undefined;
+      rows=state.matches || items;
+      show(0);
+      info.scrollTop=Math.min(info.scrollTop,list.offsetTop-bar.offsetHeight);
+    }
+    input.addEventListener('input',filter);
+    bar.addEventListener('keydown',event=>{
+      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || !info.contains(bar)) return;
+      if (event.key==='PageDown' || event.key==='PageUp') turn(event.key==='PageDown'?1:-1,event.target);
+      else if (event.target!==input) return;
+      else if (event.key==='Escape' && input.value) {input.value='';filter();}
+      else if (event.key==='ArrowDown') list.querySelector('button')?.focus();
+      else if (event.key==='Enter' && rows.length===1) list.querySelector('button')?.click();
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    show(state.start);
+  }
+
   class flow_steps {
     constructor(view,tools) {
       this.view=view;
@@ -1172,9 +1271,17 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.markPause?.();
     }
     inspectExits(exit) {
-      const incoming=[...(exit.exitRoutes || this.data.edges.filter(e=>e.to===exit.key && (e.kind==='flow' || e.kind==='folded-flow')))];
-      incoming.sort((a,b)=>a.row.line-b.row.line || a.row.column-b.row.column);
-      for (const edge of incoming) {
+      // Local return terminals may have no drawn edge. Read the underlying
+      // routes once and share their order across all bare returns of this body.
+      const key=exit.exitRoutes || exit;
+      let incoming=exitLists.get(key);
+      if (!incoming) {
+        incoming=exit.exitRoutes ? [...exit.exitRoutes] :
+          this.data.edges.filter(e=>e.to===exit.key && (e.kind==='flow' || e.kind==='folded-flow'));
+        incoming.sort((a,b)=>a.row.line-b.row.line || a.row.column-b.row.column);
+        exitLists.set(key,incoming);
+      }
+      inspectRows(this,key,incoming,edge=>{
         const step=this.data.nodes.get(edge.from);
         const name=edge.originalName ?? step.name;
         const note=[];
@@ -1193,11 +1300,11 @@ globalThis.ZephyrProjectPanorama=(()=>{
           }
           this.select(step.key,true);
         };
-        this.info.append(el('div','pan-link','←',
+        return el('div','pan-link','←',
           button(name+' · '+sourcePosition(edge.row),locate),
           note.length?el('small','',note.join(' · ')):undefined,
-          button(this.t('打开源码','Open source'),()=>this.reveal(edge.row))));
-      }
+          button(this.t('打开源码','Open source'),()=>this.reveal(edge.row)));
+      },edge=>[edge.row,edge.originalName ?? this.data.nodes.get(edge.from).name,edge.detail,buildCaption(edge,this.t)]);
     }
     messageRow(link) {
       return el('div','pan-link',el('span','',[D.branch_label(link.branch,this.t),link.detail,buildCaption(link,this.t)].filter(Boolean).join(' · ')),
@@ -1213,7 +1320,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (this.selectionInspector?.(this.info,pair || n)) return;
       if (pair) {
         this.info.append(el('div','pan-selection',el('strong','',this.edgeName(pair))));
-        for (const link of pair.links) this.info.append(this.messageRow(link));
+        inspectRows(this,pair,pair.links,link=>this.messageRow(link),link=>
+          [link.row,link.row.name,D.branch_label(link.branch,this.t),link.detail,buildCaption(link,this.t)]);
         return;
       }
       if (!n) {
@@ -1254,16 +1362,28 @@ globalThis.ZephyrProjectPanorama=(()=>{
       }
       const exit=n.kind==='end' && Number.isInteger(n.row.step);
       if (exit || n.bareReturn) this.inspectExits(n);
-      for (const p of this.layout.pairs.values()) if (p.from===n.key || p.to===n.key) {
-        const peer=p.from===n.key?p.to:p.from;
-        if (exit && p.to===n.key && (p.kind==='flow' || p.kind==='folded-flow')) continue;
+      const pairs=incidentPairs(this.layout,n.key);
+      const related=pairs.filter(p=>{
         if (p.returnBus && p.from===n.key) {
           heading.append(button(this.t('函数出口','Function exit'),()=>this.select(p.to,true)));
-          continue;
+          return false;
         }
-        this.info.append(el('div','pan-link',el('span','',p.kind==='overlap'?'—':p.kind==='readwrite'?'↔':p.from===n.key?'→':'←'),button(this.data.nodes.get(peer).name,()=>this.select(peer,true)),
-          button([D.branch_label(p.links[0].branch,this.t),p.links[0].detail].filter(Boolean).join(' · ') || this.t('查看关系','Inspect relationship'),()=>this.selectEdge(p))));
-      }
+        return !(exit && p.to===n.key && (p.kind==='flow' || p.kind==='folded-flow'));
+      });
+      const peer=p=>this.data.nodes.get(p.from===n.key?p.to:p.from);
+      const label=p=>[D.branch_label(p.links[0].branch,this.t),p.links[0].detail].filter(Boolean).join(' · ');
+      inspectRows(this,pairs,related,(p,paged)=>{
+        const target=peer(p),arrow=p.kind==='overlap'?'—':p.kind==='readwrite'?'↔':p.from===n.key?'→':'←';
+        const row=el('div','pan-link',el('span','',arrow),button(target.name,()=>this.select(target.key,true)),
+          button(label(p) || this.t('查看关系','Inspect relationship'),()=>this.selectEdge(p)));
+        if (paged) {
+          const location=el('small','',sourcePosition(target.row));
+          location.title=target.row.path;
+          row.append(location);
+          if (p.routeColor!==undefined) row.dataset.flowRoute=p.routeColor;
+        }
+        return row;
+      },p=>[peer(p).row,peer(p).name,label(p)]);
     }
   }
   return {mount:options=>new panorama(options)};
