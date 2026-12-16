@@ -478,6 +478,28 @@ test('preview repeated access columns from a wire and compare the remote site wi
       check(pair.peer.row===peer && pair.primary.row===calls[0] && last.classList.contains('concurrency-compared') &&
         card===q('.concurrency-site') && panel.pinned===pin && !sent.length,'compare in place without an intermediate source jump');
       const side=q('.concurrency-compare-side:last-child .concurrency-site-origin');
+      const tools=q('.concurrency-access-tools');
+      const visible=node=>node.getClientRects().length>0;
+      if (innerWidth<700) {
+        check(visible(tools) && !visible(slider) && visible(side) && tools.title.includes(pos(peer)) &&
+          tools.title.includes(pos(calls[0])),'a narrow comparison starts with both columns and the entry, not a second inspector');
+        tools.focus();
+        key(tools,'ArrowLeft');
+        check(pair.peer.row===calls.at(-2) && tools.title.includes(pos(calls.at(-2))) && document.activeElement===tools &&
+          !sent.length && panel.pinned===pin,'step the comparison column from the compact header');
+        key(tools,'ArrowRight');
+        tools.click();
+        check(visible(slider) && slider.value==='98' && last===active() && side.isConnected &&
+          pair.peer.row===peer && !sent.length,'reopen the existing preview without changing the peer');
+        key(tools,'Escape');
+        check(!visible(slider) && visible(side) && document.activeElement===tools,'escape closes just the tools');
+        panel.root.style.width='740px';
+        check(!visible(tools) && visible(slider) && slider.value==='98','wide resize reveals the same preview');
+        panel.root.style.width='260px';
+        check(!visible(slider) && tools.getAttribute('aria-expanded')==='false' &&
+          [...tools.children].every(label=>label.scrollWidth<=label.clientWidth+1),'compact header returns without clipping the source columns');
+        tools.click();
+      } else check(!visible(tools) && visible(slider),'a wide comparison keeps all actions available');
       choose('41');choose('25');choose('98');
       check(active()!==last && active().classList.contains('concurrency-compared'),'evicted pages refresh the exact comparison mark');
       compare.click();

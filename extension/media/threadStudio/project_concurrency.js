@@ -2991,10 +2991,32 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         this.close();panel.bookmark();
       },'concurrency-compare');
       this.toggle.setAttribute('aria-expanded','false');
+      this.from=el('span');
+      this.to=el('span');
+      this.tools=button(el('span','',t('访问','Sites')),()=>{
+        if (this.live() && this.peer) this.expandTools(this.tools.getAttribute('aria-expanded')!=='true');
+      },'concurrency-access-tools');
+      this.tools.append(this.from,this.to);
+      this.tools.setAttribute('aria-expanded','false');
+      this.tools.setAttribute('aria-keyshortcuts','ArrowLeft ArrowRight');
+      this.tools.onkeydown=event=>{
+        if (!this.peer || !this.live() || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key==='ArrowLeft') this.prev.click();
+        else if (event.key==='ArrowRight') this.next.click();
+        else if (event.key==='Escape' && this.tools.getAttribute('aria-expanded')==='true') this.expandTools(false);
+        else return;
+        event.preventDefault();event.stopPropagation();
+      };
       this.tags=el('div','concurrency-directions');
       this.counter=el('output','concurrency-match-count');
-      this.prev=button(t('上一处对照','Previous comparison'),()=>this.move(this.at-1));
-      this.next=button(t('下一处对照','Next comparison'),()=>this.move(this.at+1));
+      const step=(label,delta)=>{
+        const control=button(el('span','',label),()=>this.move(this.at+delta));
+        control.title=label;
+        control.setAttribute('aria-label',label);
+        return control;
+      };
+      this.prev=step(t('上一处对照','Previous comparison'),-1);
+      this.next=step(t('下一处对照','Next comparison'),1);
       this.choose=button(t('选择对照点','Choose comparison site'),()=>{
         if (!this.live() || !this.peer || this.choose.hidden) return;
         this.picker??=new comparison_picker(this);
@@ -3017,7 +3039,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.origins=new origin_comparison(this,finder);
       this.current.path.onrender=()=>this.entries.active?this.entries.compare():this.origins.compare();
       this.root=el('section','concurrency-comparison',
-        el('div','concurrency-footer',this.tags,this.swap,this.choose,this.clear,el('div','concurrency-walk',this.prev,this.counter,this.next)),
+        el('div','concurrency-footer',this.tags,el('div','concurrency-peer-tools',this.swap,this.choose,this.clear),
+          el('div','concurrency-walk',this.prev,this.counter,this.next)),
         this.origins.root,
         el('div','concurrency-pair',this.left,this.right));
       this.root.onkeydown=event=>{
@@ -3031,6 +3054,24 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return this.panel.info.contains(this.toggle) && this.panel.finder?.comparison===this;
     }
 
+    // The compact header only changes visibility. The preview, its cached
+    // pages and the selected entry paths never leave the live inspector.
+    expandTools(expanded) {
+      this.tools.setAttribute('aria-expanded',String(expanded));
+      this.describeTools();
+    }
+
+    describeTools() {
+      const {t}=this.panel,a=this.primary.row,b=this.peer.row;
+      this.from.textContent=position(a);
+      this.to.textContent=position(b);
+      const label=this.tools.getAttribute('aria-expanded')==='true'?
+        t('收起访问操作','Collapse access controls'):t('展开访问操作','Expand access controls');
+      this.tools.title=[label+' · '+t('← → 切换对照点','← → Change comparison site'),t('当前','Current')+' · '+a.path+' · '+position(a),
+        t('对照','Comparison')+' · '+b.path+' · '+position(b)].join('\n');
+      this.tools.setAttribute('aria-label',this.tools.title);
+    }
+
     open(row) {
       if (!this.live()) return;
       this.entries.close();
@@ -3042,7 +3083,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const candidate=row?this.byRow.get(row):items.find(item=>opposite(item) && available(item.row)) ||
         items.find(opposite) || items.find(item=>item!==primary && !this.combined(item)) || items.find(item=>item!==primary);
       if (!candidate || candidate===primary) return;
+      const preview=document.activeElement?.closest('.concurrency-preview-actions');
       this.build(candidate,'all');
+      if (preview && !preview.getClientRects().length) this.tools.focus({preventScroll:true});
       this.root.scrollIntoView({block:'nearest'});
       this.panel.bookmark();
     }
@@ -3143,6 +3186,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         return;
       }
       this.unmark();
+      this.tools.remove();
+      this.tools.setAttribute('aria-expanded','false');
       this.primary=this.peer=undefined;
       this.origins.reset();
       this.other.show();
@@ -3185,6 +3230,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         index=this.picker.restore(query,peer);
       }
       this.display(peer,saved,index);
+      panel.info.prepend(this.tools);
       panel.info.append(this.root);
     }
 
@@ -3266,6 +3312,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     display(peer,saved,index) {
       this.unmark();
       this.peer=peer;
+      this.describeTools();
       this.position(index);
       this.other.show(peer.access,saved,peer.row);
       this.right.replaceChildren(this.title(peer),this.other.root);
@@ -4879,7 +4926,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
       this.wires?.root.classList.add('has-selection');
       const controls=this.actions(item,false).map(([caption,action])=>button(caption,action));
-      this.info.replaceChildren(el('strong','',item.label),el('span','',item.detail),el('small','',item.row.path+' · '+position(item.row)),...controls);
+      this.info.replaceChildren(el('div','concurrency-selection',el('strong','',item.label),el('span','',item.detail),
+        el('small','',item.row.path+' · '+position(item.row)),...controls));
       if (item.access && this.siteIndex.size>1) this.info.append(comparison.toggle);
       if (item.access?.entries.length>=2) this.info.append(comparison.entries.toggle);
       if (item.access?.calls.length>1) this.info.append(new occurrence_strip(this,item).root);
