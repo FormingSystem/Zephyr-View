@@ -777,7 +777,8 @@
     const {id}=item;
     if (pendingList?.action==='column') closeMatchList();
     pendingPoint={id,at,position,inSection,filter};
-    host.postMessage({type:'occurrence',session,sequence:current.sequence,id,at,inSection,filter,windowId:item.windowId});
+    const keepScope=!!item.tableScope && item.narrow?.filter===filter;
+    host.postMessage({type:'occurrence',session,sequence:current.sequence,id,at,inSection,filter,windowId:item.windowId,keepScope});
   }
 
   function revealPoint() {
@@ -1114,7 +1115,7 @@
     // A filtered page also carries the rank of the original reading item.
     // Plain section excerpts, in contrast, are independent of the cursor.
     return JSON.stringify([type,item?.id,!!item?.inSection,!!edit,item && !filter ? null : index,
-      Math.floor(at/rowsPerPage),filter]);
+      Math.floor(at/rowsPerPage),filter,listScope.columnFilter && item?.windowId]);
   }
   function requestMatches(at,typing=false,action) {
     clearTimeout(matchTimer);
@@ -1135,7 +1136,8 @@
     const cached=recentPages.get(pageKey(at,filter));
     if (cached && displayMatches(cached)) return;
     const anchor=item && !filter ? undefined : listScope.index;
-    host.postMessage({type,session,sequence:current.sequence,id:item?.id,at,filter,edit:listScope.edit,anchor});
+    const windowId=action==='column' ? item.windowId : undefined;
+    host.postMessage({type,session,sequence:current.sequence,id:item?.id,at,filter,edit:listScope.edit,anchor,windowId});
   }
   function sectionPath(label) {
     const path=el('small','section-path');
@@ -1293,7 +1295,7 @@
     if (action==='column') {
       const {control,applyRank}=listScope;
       listScope=undefined;
-      if (control.isConnected && retained!==undefined) applyRank({filter,at:retained,total});
+      if (control.isConnected && retained!==undefined) applyRank({filter,at:retained,total},data.tableScope);
       else if (control.isConnected) openList(item,false,filter);
       return true;
     }
@@ -1420,6 +1422,8 @@
     const prior=current.items[index];
     if (item.windowId && !item.markdown) {
       if (prior.windowId!==item.windowId) return;
+      if (!item.tableScope && item.narrow && item.narrow.filter===prior.narrow?.filter)
+        item.tableScope=prior.tableScope;
       item.markdown=prior.markdown;
       item.preview=prior.preview;
     }
@@ -1819,9 +1823,24 @@
       const mark=event.target.closest('mark[data-rank]:not(.current-hit)');
       if (!mark || event.defaultPrevented || !window.getSelection().isCollapsed) return;
       const item=selectedItem();
-      if (!table.isConnected || !item || item.narrow || !item.markdown?.ranks) return;
-      requestPoint(item,Number(mark.dataset.rank));
+      if (!table.isConnected || !item?.markdown?.ranks) return;
+      const rank=item.narrow ? mark.dataset.filteredRank : mark.dataset.rank;
+      if (rank!==undefined) requestPoint(item,Number(rank),undefined,item.inSection,item.narrow?.filter);
     });
+  }
+
+  // Stepping within a filtered table reuses its DOM and rank map. Only
+  // re-label hits on a scope change or when a new table enters the window.
+  const markedScopes=new WeakMap();
+  function showTableScope(table,scope) {
+    if (markedScopes.get(table)===scope) return;
+    const ranks=new Map(scope?.ids.map((id,index)=>[id,index+scope.first]));
+    for (const mark of table.querySelectorAll('mark[data-rank]')) {
+      const rank=ranks.get(Number(mark.dataset.rank));
+      if (rank===undefined) delete mark.dataset.filteredRank;
+      else mark.dataset.filteredRank=rank;
+    }
+    markedScopes.set(table,scope);
   }
 
   function reusableTable(prior,item) {
@@ -1838,6 +1857,7 @@
     table.querySelector('.md-active-column')?.classList.remove('md-active-column');
     to.classList.add('current-hit');
     selectCell(to.closest('td'));
+    showTableScope(table,item.tableScope);
     state.item=item;
     return {table,start:state.start,end:state.end};
   }
@@ -1866,6 +1886,7 @@
           if (ranks && table.marks.size) {
             sourceRanks ??= new Map(ranks.matches.map((offset,i)=>[offset,ranks.first+i]));
             enableTableHits(parent,table.marks,sourceRanks);
+            showTableScope(parent,item.tableScope);
           }
           if (table.marks.has(item.point?.offset) && !parent.querySelector('button,img')) {
             tableHits.set(parent,{...table,end:i,item});
@@ -1991,8 +2012,11 @@
       listScope={type:'matchPage',item,index:item.point.at,control,columnFilter:target,applyRank};
       requestMatches(0,false,'column');
     }
-    function applyRank(narrow) {
+    function applyRank(narrow,scope) {
       item.narrow=narrow;
+      item.tableScope=scope;
+      for (const table of tools.closest('.preview').querySelectorAll('.manual-markdown table'))
+        showTableScope(table,scope);
       tools.querySelector('.match-walk').replaceWith(matchTools(item));
       tools.querySelector('.match-column-toggle').remove();
       tools.querySelector('.clear-section')?.remove();

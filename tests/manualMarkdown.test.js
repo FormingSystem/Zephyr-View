@@ -395,6 +395,10 @@ test('table click ranks follow source matches across hidden links, escaped cells
     const hit=index.occurrence(item,at);
     const {first,matches}=index.tableMatches(hit);
     assert.equal(matches[at-first],hit.point.offset);
+    const scope=index.tableScope(hit,{first,matches},'@col:2');
+    assert.ok(scope.ids.length && scope.ids.every(id=>id>=first && id<first+matches.length));
+    assert.ok(scope.ids.every((id,i)=>id===3*(scope.first+i+1)),
+      'the hidden URL and earlier rows count only in the absolute source rank');
     assert.ok(matches.every(offset=>hit.preview.slice(offset,offset+3)==='bus'));
     if (at>10) assert.ok(first>0);
   }

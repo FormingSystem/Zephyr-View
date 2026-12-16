@@ -3064,7 +3064,24 @@ function exercise(markdown) {
     visitCell(1);
     check(originalTable.isConnected && originalTable.querySelector('.md-active-column').textContent==='Right' &&
       originalTable.querySelector('.md-active-cell strong .current-hit'),'reuse table across formatted cells');
-    visitCell(2);visitCell(3,true);
+    visitCell(2,true);
+    columnToggle().click();
+    const requestLeft=messages.at(-1);
+    check(requestLeft.filter==='@col:1' && requestLeft.windowId===27,'request column ranks for this table');
+    send({...requestLeft,start:0,total:3,rows:[{},{},{}],retained:1,tableScope:{first:0,ids:[0,2,3]}});
+    const afterFilter=messages.length;
+    originalTable.querySelector('mark[data-rank="1"]').click();
+    check(messages.length===afterFilter,'ignore hits outside the selected column');
+    originalTable.querySelector('mark[data-rank="3"]').click();
+    check(messages.at(-1).at===2 && messages.at(-1).keepScope && messages.at(-1).filter==='@col:1',
+      'navigate by filtered rank and reuse its offsets');
+    const {preview:cellText,markdown:cellMarkup,...leftCell}=markdown.cells[3];
+    send({type:'occurrence',session:8,sequence:46,item:{...leftCell,windowId:27,narrow:{at:2,total:3,filter:'@col:1'}}});
+    check(originalTable.querySelectorAll('mark[data-filtered-rank]').length===3 &&
+      nav().children[1].textContent==='3 / 3','keep other matches in scope visible');
+    columnToggle().click();
+    check(!originalTable.querySelector('mark[data-filtered-rank]') && nav().children[1].textContent==='4 / 5',
+      'restore absolute ranks without moving the highlight');
     check(originalTable.isConnected && originalTable.querySelector('.md-active-column').textContent==='Left' &&
       originalTable.querySelectorAll('.md-active-cell').length===1 &&
       originalTable.querySelector('.md-active-cell mark:last-of-type.current-hit'),'move within a cell');

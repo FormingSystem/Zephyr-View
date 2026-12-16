@@ -330,12 +330,12 @@ function createManual(api,context,target) {
           at<0 || at>=(item.point?.total ?? (canExpand ? 1 : 0))) return;
       const {filter=''}=message;
       if (typeof filter!=='string' || filter.length>120 || (filter && !item.point)) return;
+      const windowId=message.windowId===item.windowId ? item.windowId : undefined;
       if (message.type==='matchPage') {
         if (item.point?.total>1)
-          worker?.postMessage({type:'matchPage',id,at,sequence,filter,anchor:message.anchor});
+          worker?.postMessage({type:'matchPage',id,at,sequence,filter,anchor:message.anchor,windowId});
       } else {
-        const windowId=message.windowId===item.windowId ? item.windowId : undefined;
-        worker?.postMessage({type:'occurrence',id,at,sequence,filter,windowId,
+        worker?.postMessage({type:'occurrence',id,at,sequence,filter,windowId,keepScope:message.keepScope===true,
           inSection:Boolean(canExpand && message.inSection===true)});
       }
       return;

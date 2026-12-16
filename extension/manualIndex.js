@@ -1485,6 +1485,18 @@ class ManualIndex {
     return {first,matches};
   }
 
+  // Ranks are absolute within the section. Transfer only the slice of
+  // filtered ranks that can be clicked in this Markdown window.
+  tableScope(item,ranks,filter) {
+    if (!ranks || !filter) return;
+    const row=this.rowFor(item.id);
+    const ids=row && this.positions(item,row,filter)?.filtered.ids;
+    if (!ids) return;
+    const first=occurrencesBefore(ids,ranks.first);
+    const end=occurrencesBefore(ids,ranks.first+ranks.matches.length);
+    return {first,ids:Array.from(ids.subarray(first,end))};
+  }
+
   matchPage(item,at,filter='',anchor) {
     if (!item?.point || !Number.isSafeInteger(at) || at<0 || at>=item.point.total) return;
     if (typeof filter!=='string' || filter.length>120) return;
@@ -1701,17 +1713,21 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
   // must still have the window (rapid F3 can overtake an earlier reply).
   const windows=new WeakMap(), delivered=new Map();
   let serial=0;
-  function readingItem(item,shown) {
+  function readingItem(item,shown,keepScope) {
     if (!item.markdown) {
       delivered.delete(item.id);
       return item;
     }
     if (!windows.has(item.markdown)) windows.set(item.markdown,++serial);
     const windowId=windows.get(item.markdown);
-    const reuse=shown===windowId && delivered.get(item.id)===windowId;
-    delivered.set(item.id,windowId);
+    const prior=delivered.get(item.id);
+    const reuse=shown===windowId && prior?.windowId===windowId;
+    const ranks=reuse ? prior.ranks : !scanning && index.tableMatches(item);
+    delivered.set(item.id,{windowId,ranks});
+    if (ranks && item.narrow && !(reuse && keepScope)) {
+      item={...item,tableScope:index.tableScope(item,ranks,item.narrow.filter)};
+    }
     if (!reuse) {
-      const ranks=!scanning && index.tableMatches(item);
       if (ranks) return {...item,windowId,markdown:{...item.markdown,ranks}};
       return {...item,windowId};
     }
@@ -1758,11 +1774,15 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
       const original=index.search(request).items.find(item=>item.id===next.id);
       if (next.type==='matchPage') {
         const page=index.matchPage(original,next.at,next.filter,next.anchor);
+        const prior=delivered.get(next.id);
+        if (page && prior?.ranks && next.windowId===prior.windowId) {
+          page.tableScope=index.tableScope(original,prior.ranks,next.filter);
+        }
         if (page) parentPort.postMessage({type:'matchPage',sequence:request.sequence,id:next.id,...page});
         return;
       }
       const item=index.occurrence(original,next.at,next.inSection===true,next.filter);
-      if (item) parentPort.postMessage({type:'occurrence',sequence:request.sequence,item:readingItem(item,next.windowId)});
+      if (item) parentPort.postMessage({type:'occurrence',sequence:request.sequence,item:readingItem(item,next.windowId,next.keepScope)});
       return;
     }
     request = next;

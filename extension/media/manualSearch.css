@@ -160,7 +160,7 @@ details[open] .where {display:none;}
   background:var(--vscode-badge-background,ButtonFace);color:var(--vscode-badge-foreground,ButtonText);
 }
 .clear-section span:first-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.preview:has(.clear-section,.match-column-toggle[aria-pressed=true]) mark:not(.current-hit) {background:transparent;}
+.preview:has(.clear-section,.match-column-toggle[aria-pressed=true]) mark:not(.current-hit,[data-filtered-rank]) {background:transparent;}
 .result-walk .result-list-toggle {border-inline-start:1px solid var(--rule);border-radius:0 4px 4px 0;}
 .result-location {display:grid;grid-template-columns:minmax(0,1fr);gap:.15em;min-width:0;text-align:start;overflow-wrap:anywhere;}
 .section-path {display:flex;min-width:0;color:var(--vscode-descriptionForeground,GrayText);}
@@ -437,7 +437,8 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
   border-radius:4px;
 }
 .md-alt {color:var(--vscode-descriptionForeground,GrayText);font-style:italic;}
-.preview:not(:has(.clear-section,.match-column-toggle[aria-pressed=true])) mark[data-rank]:not(.current-hit):hover {
+.preview:not(:has(.clear-section,.match-column-toggle[aria-pressed=true])) mark[data-rank]:not(.current-hit):hover,
+.preview mark[data-filtered-rank]:not(.current-hit):hover {
   cursor:pointer;
   outline:1px solid var(--vscode-focusBorder,Highlight);
   text-decoration:underline;
