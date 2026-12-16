@@ -561,6 +561,38 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
     i=2;
   }
   const bullet=/^[-+*][ \t]+/;
+  // Only descend from a known list item. A clipped excerpt, directive or
+  // literal block can contain identical indented bullets as raw examples.
+  function sublist(first,minIndent,depth=0) {
+    if (depth>=8 || first>=lines.length) return false;
+    const indent=rstIndent(lines[first][0]).width;
+    if (indent<minIndent) return false;
+    let opened=false;
+    while (first<lines.length) {
+      const {0:line,index}=lines[first],{width,length}=rstIndent(line);
+      const prefix=bullet.exec(line.slice(length))?.[0];
+      if (!prefix || width!==indent || blocks.has(index)) break;
+      if (!opened) open('ul');
+      opened=true;
+      const content=length+prefix.length;
+      const continuation=rstIndent(line.slice(0,length)+' '+prefix.slice(1)).width;
+      i=first+1;
+      while (i<lines.length && lines[i][0].trim() && !blocks.has(lines[i].index) &&
+          rstIndent(lines[i][0]).width===continuation && !bullet.test(lines[i][0].trimStart())) i++;
+      const last=lines[i-1];
+      open('li');
+      inline(index+content,last.index+last[0].length);
+      first=nextParagraph(i);
+      if (!/::\s*$/.test(last[0]) && sublist(first,continuation,depth+1)) first=nextParagraph(i);
+      close('li');
+    }
+    if (opened) close('ul');
+    return opened;
+  }
+  function nextParagraph(at) {
+    while (at<lines.length && !lines[at][0].trim()) at++;
+    return at;
+  }
   // The body may start on the directive line. Never dedent the source
   // string itself. Links, marks and copyable code use its original offsets.
   function renderNotice([prefix,label]) {
@@ -675,8 +707,8 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
       const indent=rstIndent(' '+prefix.slice(1)).width;
       const continuation=line=>rstIndent(line).width===indent && !/^(?:\.\.|[|+*-]\s)/.test(line.trimStart());
       while (i<lines.length && !/::\s*$/.test(lines[i-1][0])) {
-        let first=i;
-        while (first<lines.length && !lines[first][0].trim()) first++;
+        const first=nextParagraph(i);
+        if (sublist(first,indent)) continue;
         if (first===lines.length || !continuation(lines[first][0])) break;
         i=first+1;
         while (i<lines.length && lines[i][0].trim() && continuation(lines[i][0])) i++;

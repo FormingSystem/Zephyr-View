@@ -34,6 +34,22 @@ test('Zephyr file roles retain captions, offsets, chapter navigation and literal
   assert.equal(read().markdown,item.markdown);
 });
 
+test('RST sublists preserve linked prose at the original offsets without activating literal bullets',()=>{
+  const index=new ManualIndex();
+  index.add('doc','doc/contribute/rules.rst',['Rules','=====','','- Parent','','    - :zephyr_file:\x60Kernel timer tests <tests/kernel/timer>\x60',
+    '      cover :zephyr_file:\x60kernel/timer.c\x60.','    - Another example','','      * **Drivers**','',
+    '  Continue here.','','- Last example::','','    - :zephyr_file:\x60kernel/raw.c\x60','',
+    'Separate paragraph.'].join('\n'));
+  const item=index.search({kind:'doc',query:'cover'}).items[0];
+  const {tokens,links}=item.markdown;
+  assert.deepEqual(links,['zephyr-file:tests/kernel/timer','zephyr-file:kernel/timer.c']);
+  assert.deepEqual(tokens.filter(t=>t.tag==='li' || t.tag==='ul').map(t=>(t.nesting<0?'/':'')+t.tag),
+    ['ul','li','ul','li','/li','li','ul','li','/li','/ul','/li','/ul','/li','li','/li','/ul']);
+  for (const t of tokens.filter(t=>t.text && t.offset!==undefined))
+    assert.equal(item.preview.slice(t.offset,t.offset+t.text.length),t.text);
+  assert.match(item.snippet,/Kernel timer tests\s+cover kernel\/timer.c/);
+});
+
 test('guide search keeps code fences, native line numbers and stable API ranking', () => {
   const index = new ManualIndex();
   index.add('guide','guide.md','# Welcome\n## Reading\n~~~c\n# not a heading\nk_mutex_lock();\n~~~\n## Another chapter\n');
