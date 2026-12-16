@@ -2268,9 +2268,9 @@
 
   // History keeps the exact link, including repeated mentions of one chapter.
   // Validate the target on return because the indexed file may have changed.
-  function contentsField(link) {
+  function contentsFilter(link) {
     const bar=link.closest('.md-directory,.md-contents')?.previousElementSibling;
-    return bar?.matches('.contents-filter') ? bar.querySelector('input') : undefined;
+    return bar?.matches('.contents-filter') ? bar : undefined;
   }
 
   // The parent bookmark owns the small, filtered directory in reading order.
@@ -2283,7 +2283,9 @@
       links.forEach((link,i)=>chapterIndices.set(link,i));
     }
     const index=chapterIndices.get(control);
-    const origin={index,title:control.title,query:contentsField(control)?.value};
+    const bar=contentsFilter(control);
+    const origin={index,title:control.title,query:bar?.querySelector('input').value,
+      scope:bar?.querySelector('select')?.value};
     const rows=chapterDirectories.get(control.closest('.md-directory,.md-contents'));
     if (!rows) return origin;
     const entries=[];
@@ -2414,12 +2416,15 @@
     if (!origin || !box) return;
     const link=box.querySelectorAll('.manual-markdown .md-link')[origin.index];
     if (!link || link.title!==origin.title) return;
-    if (origin.query) {
-      const field=contentsField(link);
-      if (field) {
-        field.value=origin.query;
-        field.dispatchEvent(new Event('input'));
+    const bar=contentsFilter(link);
+    if (bar && (origin.query || origin.scope)) {
+      const field=bar.querySelector('input'),scope=bar.querySelector('select');
+      if (scope && origin.scope) {
+        scope.value=origin.scope;
+        if (scope.selectedIndex<0) scope.selectedIndex=0;
       }
+      field.value=origin.query || '';
+      field.dispatchEvent(new Event('input'));
     }
     link.focus({preventScroll:true});
     if (origin.moved) link.scrollIntoView({block:'nearest'});
@@ -2439,8 +2444,10 @@
           parts.push(part.textContent);
         }
         const name=parts.join('').trim();
-        if (!name || !collectChapters(nested,rows,groups,group ? group+' › '+name : name)) return false;
-        groups.push({row,children:[...nested.children]});
+        const path=group ? group+' › '+name : name;
+        const start=rows.length;
+        if (!name || !collectChapters(nested,rows,groups,path)) return false;
+        groups.push({row,children:[...nested.children],path,start,end:rows.length});
       } else {
         const links=row.querySelectorAll('.md-link');
         const link=links[0],chapter=linkChapters.get(link);
@@ -2450,6 +2457,22 @@
       }
     }
     return true;
+  }
+
+  // Capture each subtree as a contiguous interval of chapter links. A
+  // nested group includes its children even if headings share a name.
+  function directoryScope(groups,total) {
+    const branches=groups.filter(group=>group.end-group.start<total);
+    if (!branches.length) return;
+    branches.sort((a,b)=>a.start-b.start || b.end-a.end);
+    const label=t('全部分组','All groups');
+    const select=el('select','contents-scope');
+    select.setAttribute('aria-label',t('按目录分组筛选','Filter by directory group'));
+    select.add(new Option(label,''));
+    for (const {path,start,end} of branches) {
+      select.add(new Option(path+' · '+(end-start),JSON.stringify([path,start,end])));
+    }
+    return {select,selected:()=>branches[select.selectedIndex-1]};
   }
 
   function prepareDirectory(list) {
@@ -2477,14 +2500,21 @@
     const count=el('small','');
     count.setAttribute('role','status');
     const bar=el('div','contents-filter');
+    const scope=directoryScope(groups,rows.length);
+    if (scope) {
+      bar.append(scope.select);
+      scope.select.onchange=apply;
+    }
     bar.append(field,count);
     list.before(bar);
     let visible;
     function apply() {
       const words=field.value.trim().toLowerCase().split(/\s+/);
+      const branch=scope?.selected();
+      if (scope) scope.select.title=branch?.path || scope.select.options[0].text;
       visible=[];
-      for (const entry of rows) {
-        const hidden=words.some(word=>!entry.text.includes(word));
+      for (const [i,entry] of rows.entries()) {
+        const hidden=(branch && (i<branch.start || i>=branch.end)) || words.some(word=>!entry.text.includes(word));
         if (!hidden) visible.push(entry);
         if (entry.row.hidden!==hidden) entry.row.hidden=hidden;
       }
@@ -2500,6 +2530,9 @@
       if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key==='Escape' && field.value) {
         field.value='';
+        apply();
+      } else if (event.key==='Escape' && scope?.selected()) {
+        scope.select.selectedIndex=0;
         apply();
       } else if (event.key==='Enter') visible[0]?.link.click();
       else if (event.key==='ArrowDown') visible[0]?.link.focus();

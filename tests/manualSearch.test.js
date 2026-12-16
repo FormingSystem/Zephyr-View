@@ -4448,12 +4448,22 @@ function exercise(markdown) {
     check(groupedFilter && document.querySelectorAll('.contents-filter').length===1 &&
       visibleGroups()===4,'one shared filter for nested Markdown lists');
     const groupedReads=messages.length;
+    const scopePicker=()=>document.querySelector('.contents-scope');
+    const chooseGroup=at=>{
+      scopePicker().selectedIndex=at;
+      scopePicker().dispatchEvent(new Event('change'));
+    };
+    check([...scopePicker().options].slice(1).map(option=>option.text).join('/')===
+      'Kernel · 18/Drivers · 2/Drivers › SPI · 1/Drivers › USB · 1','directory group selector follows source order');
+    chooseGroup(2);
+    check(visibleGroups()===3 && document.querySelector('.contents-filter small').textContent==='2 / 20',
+      'scope includes both child groups and counts chapter links only');
     groupedFilter.value='drivers usb';
     groupedFilter.dispatchEvent(new Event('input'));
     key(groupedFilter,'ArrowDown');
     check(visibleGroups()===2 && document.activeElement.title.includes('v19.md') &&
       messages.length===groupedReads,'keep only the matching hierarchy without querying the host');
-    groupedFilter.value='drivers setup';
+    groupedFilter.value='setup';
     groupedFilter.dispatchEvent(new Event('input'));
     key(groupedFilter,'Enter');
     check(messages.at(-1).within==='doc/build/variable/v18.md','pick the first visible local link in source order');
@@ -4469,7 +4479,13 @@ function exercise(markdown) {
     key(window,'ArrowLeft',{altKey:true});
     send({...groupedPage,sequence:4});
     check(document.activeElement.title.includes('v19.md') && visibleGroups()===3 &&
-      document.querySelector('.contents-filter input').value==='drivers setup','restore the filtered tree with exact focus');
+      document.querySelector('.contents-filter input').value==='setup' && scopePicker().selectedIndex===2,
+      'restore the filtered tree and selected branch with exact focus');
+    const returnedSearch=document.querySelector('.contents-filter input');
+    key(returnedSearch,'Escape');
+    check(visibleGroups()===3 && !returnedSearch.value,'clear the words first');
+    key(returnedSearch,'Escape');
+    check(visibleGroups()===4 && scopePicker().selectedIndex===0,'clear the scope without leaving the directory');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}

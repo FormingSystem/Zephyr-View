@@ -455,6 +455,18 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
 .chapter-picker .section-path {color:var(--vscode-descriptionForeground,GrayText);}
 .contents-filter {display:flex;align-items:center;gap:.6em;margin-block:.6em .25em;}
 .contents-filter input {min-width:0;}
+.contents-filter:has(.contents-scope) {flex-wrap:wrap;gap:.35em .6em;}
+.contents-filter .contents-scope {
+  min-width:0;max-width:100%;flex:0 1 16em;text-overflow:ellipsis;
+  font:inherit;padding:.34em .45em;border-radius:4px;
+  color:var(--vscode-dropdown-foreground,FieldText);background:var(--vscode-dropdown-background,Field);
+  border:1px solid var(--vscode-dropdown-border,var(--rule));
+}
+.contents-filter .contents-scope+input {flex-basis:14em;}
+@container (max-width:36em) {
+  .contents-filter .contents-scope {flex-basis:100%;}
+  .contents-filter .contents-scope+input {flex-basis:0;}
+}
 .contents-filter small {white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--vscode-descriptionForeground,GrayText);}
 .manual-markdown .contents-pattern {font-family:var(--vscode-editor-font-family,monospace);padding:.3em .45em;}
 .manual-markdown .contents-filter + .md-contents {margin-block-start:0;}
