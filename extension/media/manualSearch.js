@@ -2269,26 +2269,29 @@
   // History keeps the exact link, including repeated mentions of one chapter.
   // Validate the target on return because the indexed file may have changed.
   function contentsField(link) {
-    const bar=link.closest('li')?.parentElement?.previousElementSibling;
+    const bar=link.closest('.md-directory,.md-contents')?.previousElementSibling;
     return bar?.matches('.contents-filter') ? bar.querySelector('input') : undefined;
   }
 
   // The parent bookmark owns the small, filtered directory in reading order.
   // Never retain an excerpt or DOM nodes in the history.
   const linkChapters=new WeakMap();
+  const chapterDirectories=new WeakMap(),chapterIndices=new WeakMap();
   function chapterOrigin(control) {
-    const links=control.closest('.manual-markdown').querySelectorAll('.md-link');
-    const index=Array.prototype.indexOf.call(links,control);
+    if (!chapterIndices.has(control)) {
+      const links=control.closest('.manual-markdown').querySelectorAll('.md-link');
+      links.forEach((link,i)=>chapterIndices.set(link,i));
+    }
+    const index=chapterIndices.get(control);
     const origin={index,title:control.title,query:contentsField(control)?.value};
-    const list=control.closest('li')?.parentElement;
-    if (!list || list.children.length>128) return origin;
-    if (!list.matches('.md-contents,.md-directory')) return origin;
+    const rows=chapterDirectories.get(control.closest('.md-directory,.md-contents'));
+    if (!rows) return origin;
     const entries=[];
-    links.forEach((link,i)=>{
-      const row=link.closest('li'),chapter=linkChapters.get(link);
-      if (row?.parentElement===list && !row.hidden && chapter)
-        entries.push({index:i,title:link.title,caption:link.querySelector('small') ? link.firstChild.textContent : link.textContent.trim(),chapter});
-    });
+    for (const {row,link,group,chapter} of rows) {
+      if (row.hidden || !chapter) continue;
+      const caption=link.querySelector('small') ? link.firstChild.textContent : link.textContent.trim();
+      entries.push({index:chapterIndices.get(link),title:link.title,caption,group,chapter});
+    }
     const at=entries.findIndex(entry=>entry.index===index);
     if (entries.length>1 && at>=0) Object.assign(origin,{entries,at});
     return origin;
@@ -2336,7 +2339,12 @@
       else stepChapter(at-origin.at,directoryPosition);
     });
     choice.title=[rank,label,detail].join(' · ');
-    choice.append(el('span','',rank),el('strong','',label),el('small','',detail));
+    choice.append(el('span','',rank),el('strong','',label));
+    if (entry.group) {
+      choice.title=entry.group+' › '+choice.title;
+      choice.append(el('small','section-path',entry.group));
+    }
+    choice.append(el('small','',detail));
     return {choice,rank,search:(choice.title+' '+title).toLowerCase()};
   }
   function pickChapter() {
@@ -2349,7 +2357,9 @@
       if (i===at) choice.setAttribute('aria-current','page');
       else choice.removeAttribute('aria-current');
     }
-    openPicker(directoryPosition,directoryName,t('查标题、路径或 #序号','Filter by title, path or #rank'),()=>rows);
+    const prompt=entries.some(entry=>entry.group) ? t('查分组、标题、路径或 #序号','Filter by group, title, path or #rank')
+      : t('查标题、路径或 #序号','Filter by title, path or #rank');
+    openPicker(directoryPosition,directoryName,prompt,()=>rows);
     if (pickerToggle===directoryPosition) {
       const active=rows[at].choice;
       historyList.scrollTop=active.offsetTop-(historyList.clientHeight-active.offsetHeight)/2;
@@ -2415,26 +2425,54 @@
     if (origin.moved) link.scrollIntoView({block:'nearest'});
   }
 
-  function prepareDirectory(list) {
-    if (!list.classList.contains('md-contents')) {
-      // A Markdown directory has exactly one local chapter per item.
-      // Loose lists wrap their links in paragraphs. Keep numbering intact.
-      if (list.children.length<2 || list.children.length>128 || list.querySelector('ul,ol,img,pre')) return;
-      for (const row of list.children) {
+  // Only a heading followed by one sublist, or a standalone local link,
+  // can be part of a directory. Never hide surrounding prose while filtering.
+  function collectChapters(list,rows,groups,group='') {
+    for (const row of list.children) {
+      const nested=row.lastElementChild;
+      if (nested?.matches('ul,ol')) {
+        if (row.lastChild!==nested || row.querySelectorAll(':scope > ul,:scope > ol').length!==1) return false;
+        const parts=[];
+        for (const part of row.childNodes) {
+          if (part===nested) break;
+          if (part.nodeType===1 && (part.matches('button') || part.querySelector('button'))) return false;
+          parts.push(part.textContent);
+        }
+        const name=parts.join('').trim();
+        if (!name || !collectChapters(nested,rows,groups,group ? group+' › '+name : name)) return false;
+        groups.push({row,children:[...nested.children]});
+      } else {
         const links=row.querySelectorAll('.md-link');
-        if (links.length!==1 || !linkChapters.has(links[0]) ||
-          row.textContent.trim()!==links[0].textContent.trim()) return;
+        const link=links[0],chapter=linkChapters.get(link);
+        if (links.length!==1 || !chapter || row.querySelector('ul,ol') ||
+          row.textContent.trim()!==link.textContent.trim()) return false;
+        rows.push({link,row,chapter,group});
       }
-      list.classList.add('md-directory');
     }
+    return true;
+  }
+
+  function prepareDirectory(list) {
+    const rows=[],groups=[];
     const links=list.querySelectorAll('.md-link');
-    if (links.length<=12) return;
-    const rows=Array.from(links,link=>({
-      link,row:link.closest('li'),text:[link.textContent,linkChapters.get(link)?.title,linkChapters.get(link)?.file].join(' ').toLowerCase()
-    }));
+    if (list.classList.contains('md-contents')) {
+      for (const link of links) rows.push({link,row:link.closest('li'),chapter:linkChapters.get(link)});
+    } else {
+      if (links.length<2 || links.length>128 || list.querySelector('img,pre,hr,.md-contents,[data-picture]') ||
+        !collectChapters(list,rows,groups)) return;
+      list.classList.add('md-directory');
+      for (const {row} of groups) row.classList.add('md-directory-group');
+    }
+    if (rows.length<=128) chapterDirectories.set(list,rows);
+    if (rows.length<=12) return;
+    for (const entry of rows) {
+      const {link,chapter,group}=entry;
+      entry.text=[group,link.textContent,chapter?.title,chapter?.file].join(' ').toLowerCase();
+    }
     const field=el('input','');
     field.type='search';
-    field.placeholder=t('筛选目录标题或路径','Filter titles or paths');
+    field.placeholder=groups.length ? t('筛选分组、标题或路径','Filter groups, titles or paths')
+      : t('筛选目录标题或路径','Filter titles or paths');
     field.setAttribute('aria-label',field.placeholder);
     const count=el('small','');
     count.setAttribute('role','status');
@@ -2449,6 +2487,11 @@
         const hidden=words.some(word=>!entry.text.includes(word));
         if (!hidden) visible.push(entry);
         if (entry.row.hidden!==hidden) entry.row.hidden=hidden;
+      }
+      // Child groups are registered first, so empty ancestors disappear too.
+      for (const {row,children} of groups) {
+        const hidden=children.every(child=>child.hidden);
+        if (row.hidden!==hidden) row.hidden=hidden;
       }
       count.textContent=visible.length+' / '+rows.length;
     }
@@ -2500,7 +2543,6 @@
       const {tag,nesting}=token;
       if (nesting<0) {
         if (tag==='a') inLink=false;
-        if (tag==='ul' || tag==='ol') prepareDirectory(parent);
         if (tag==='table') {
           labelColumns(parent);
           if (!together) {
@@ -2565,6 +2607,9 @@
         }
         if (node!==parent) parent.append(node);
       }
+    }
+    for (const list of body.querySelectorAll('ul,ol')) {
+      if (!list.parentElement.closest('.md-directory,.md-contents')) prepareDirectory(list);
     }
     register(body,passage);
     // The search runs on source, including image paths, link destinations,

@@ -450,6 +450,9 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
 .manual-markdown :is(ul,ol) {padding-inline-start:1.65em;margin:.5em 0;}
 .manual-markdown li+li {margin-top:.34em;}
 .manual-markdown ul.md-contents {list-style:none;padding:0;}
+.manual-markdown .md-directory-group>ul {list-style:none;padding-inline-start:.85em;}
+.manual-markdown .md-directory-group>:is(ul,ol) {border-inline-start:2px solid var(--rule);}
+.chapter-picker .section-path {color:var(--vscode-descriptionForeground,GrayText);}
 .contents-filter {display:flex;align-items:center;gap:.6em;margin-block:.6em .25em;}
 .contents-filter input {min-width:0;}
 .contents-filter small {white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--vscode-descriptionForeground,GrayText);}

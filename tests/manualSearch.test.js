@@ -4438,6 +4438,38 @@ function exercise(markdown) {
     send({...chaptersPage,sequence:4});
     check(document.activeElement.title.includes('v19.md') && document.querySelector('.contents-filter input').value==='Port v1',
       'restore original filtered Markdown directory at the last chosen link');
+    send({type:'index',session:25,root:'/catalog'});
+    send({type:'query',query:'Grouped',kind:'doc',page:0});
+    const groupedPage={...walkPage,...markdown.grouped,session:25,sequence:1,kind:'doc',query:'Grouped'};
+    send(groupedPage);
+    if (!wide) document.querySelector('summary').click();
+    const groupedFilter=document.querySelector('.contents-filter input');
+    const visibleGroups=()=>document.querySelectorAll('.md-directory-group:not([hidden])').length;
+    check(groupedFilter && document.querySelectorAll('.contents-filter').length===1 &&
+      visibleGroups()===4,'one shared filter for nested Markdown lists');
+    const groupedReads=messages.length;
+    groupedFilter.value='drivers usb';
+    groupedFilter.dispatchEvent(new Event('input'));
+    key(groupedFilter,'ArrowDown');
+    check(visibleGroups()===2 && document.activeElement.title.includes('v19.md') &&
+      messages.length===groupedReads,'keep only the matching hierarchy without querying the host');
+    groupedFilter.value='drivers setup';
+    groupedFilter.dispatchEvent(new Event('input'));
+    key(groupedFilter,'Enter');
+    check(messages.at(-1).within==='doc/build/variable/v18.md','pick the first visible local link in source order');
+    send({...data,...messages.at(-1),...markdown.picked,type:'results',session:25,sequence:2});
+    chooseChapter.click();
+    check(chapterPanel.querySelectorAll('button').length===2 &&
+      chapterPanel.querySelector('.section-path')?.textContent==='Drivers › SPI','same captions retain parent paths');
+    chapterFilter.value='USB';
+    chapterFilter.dispatchEvent(new Event('input'));
+    key(chapterFilter,'Enter');
+    check(messages.at(-1).within==='doc/build/variable/v19.md','picker finds a section by its ancestor');
+    send({...data,...messages.at(-1),...markdown.companion,type:'results',session:25,sequence:3});
+    key(window,'ArrowLeft',{altKey:true});
+    send({...groupedPage,sequence:4});
+    check(document.activeElement.title.includes('v19.md') && visibleGroups()===3 &&
+      document.querySelector('.contents-filter input').value==='drivers setup','restore the filtered tree with exact focus');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -4517,6 +4549,10 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     catalog.add('doc','doc/build/links.md',['# Chapters','',links.map(link=>'1. '+link).join('\n\n'),'',
       links.map(link=>'- '+link+' notes').join('\n')].join('\n'));
     const chapters=catalog.search({kind:'doc',query:'Chapters'});
+    catalog.add('doc','doc/build/groups.md',['# Grouped','','- **Kernel**',
+      ...links.slice(0,18).map(link=>'  - '+link),'- **Drivers**','  - SPI','    1. [Setup](variable/v18.md)',
+      '  - USB','    1. [Setup](variable/v19.md)'].join('\n'));
+    const grouped=catalog.search({kind:'doc',query:'Grouped'});
     const startChapter=catalog.search({kind:'doc',within:'doc/build/variable/v1.md'});
     const guideTarget=guides.search({kind:'guide',within:'guides/b.md',page:1});
     const mixedIndex=new ManualIndex();
@@ -4537,7 +4573,7 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
       '   |'+Array.from({length:16},(_,i)=>String(i).padEnd(3)+'|').join(''),rule.replaceAll('-','='),
       '   |'+'value'.padEnd(31)+'|'+'bus'.padEnd(15)+'|'+'flag'.padEnd(15)+'|',rule].join('\n'));
     const bytes=display(packet.search({query:'bus'}).items[0]);
-    const markdown=JSON.stringify({bytes,shared,first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,guideTarget,directory,picked,companion,pages,chapters,startChapter,mixed,
+    const markdown=JSON.stringify({bytes,shared,first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,guideTarget,directory,picked,companion,pages,chapters,startChapter,grouped,mixed,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));
