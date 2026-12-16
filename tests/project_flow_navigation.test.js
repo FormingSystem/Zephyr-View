@@ -95,6 +95,9 @@ test('bare returns end their own branches, link exact source lines and resume th
           check(card?.classList.contains('function-final') && card.textContent.includes('Function exit') && card.textContent.includes('L'+line+':'),'terminal at '+line);
           check(canvas.root.querySelector('.pan-step-next').disabled,'stop on the return itself');
           check(canvas.info.querySelectorAll('.pan-link').length>=4,'all exits stay navigable');
+          const here=canvas.info.querySelector('.relation-recent');
+          check(here?.textContent.includes('Current exit') && here.textContent.includes('L'+line+':'),
+            'the active bare return is distinguished from other exits');
           canvas.info.querySelector('.pan-selection button').click();
           check(events.at(-1).id===stop.id && events.at(-1).step===n.row.step,'source location on '+line);
         }
@@ -184,6 +187,8 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       peer.click();
       check(canvas.data.nodes.get(canvas.selected).row.line===7 && events.length===requestCount,
         'inspector follows a merge without opening the editor');
+      check(canvas.info.querySelector('.relation-recent')?.textContent.includes('Previous step'),
+        'merge marks the edge actually taken');
       previous.click();at(main,5);
       peer.click();
       check(canvas.data.nodes.get(canvas.selected).row.line===5,'detached inspector cannot change the trail');
@@ -381,6 +386,21 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       check(events.length===issued && branches().length===1 && field()===document.activeElement,'stale toggle cannot affect a reopened picker');
       check(canvas.flowSteps.menu===menu && field().value.includes('case 30') && events.length===issued,'resume this decision without rebuilding its text');
       press('Enter');at(routes,33);
+      next.click();at(routes,42,'end');
+      const fromExit=()=>canvas.info.querySelector('.relation-recent');
+      check(fromExit()?.textContent.includes('Previous step') && fromExit().textContent.includes('L33:'),
+        'exit list opens the page containing the exact previous return');
+      narrow('L5-9');
+      check(!fromExit(),'independent exit search hides the previous return');
+      canvas.info.querySelector('.pan-relation-locate').click();
+      check(fromExit().contains(document.activeElement),'preview exact source');
+      restoreRelations().click();
+      check(lookup().value==='L5-9','restore the unrelated exit search');
+      canvas.info.querySelector('.pan-relation-locate').click();
+      const beforeExitJump=events.length;
+      fromExit().querySelector('button').click();
+      check(canvas.data.nodes.get(canvas.selected).row.line===33 && events.length===beforeExitJump,
+        'return to the previous statement locally and preserve its branch history');
       previous.click();check(canvas.selected===from,'back to the same decision');
       const lastRelation=()=>canvas.info.querySelector('.relation-recent');
       const locateRelation=()=>canvas.info.querySelector('.pan-relation-locate');
@@ -440,6 +460,7 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       check(canvas.selected===from && !options().length,'detached locate button is inert');
       select(routes,42,'end');
       check(relations().length===8,'bounded return list');
+      check(!fromExit(),'manual exit selection never guesses a previous return');
       lookup().focus();press('ArrowDown');press('End');
       check(canvas.relation?.key && canvas.data.nodes.get(canvas.relation.key).row.line===40,
         'preview actual return site from the exit list');

@@ -205,13 +205,13 @@ globalThis.ZephyrProjectPanorama=(()=>{
   // Retain a reading position and lazily computed search keys, never DOM or
   // action callbacks. A replacement layout cannot reuse stale source handles.
   const readings=new WeakMap(),exitLists=new WeakMap();
-  function inspectRows(view,owner,items,render,describe,lastPath) {
+  function inspectRows(view,owner,items,render,describe,marker) {
     const {info,t,layout}=view;
     function rowFor(item,paged=false) {
       const row=render(item,paged);
-      if (item===lastPath?.pair) {
+      if (item===marker?.item) {
         row.classList.add('relation-recent');
-        row.prepend(el('small','',t('上次路径','Last path')));
+        row.prepend(el('small','',marker.label));
       }
       return row;
     }
@@ -243,11 +243,11 @@ globalThis.ZephyrProjectPanorama=(()=>{
     const left=pageButton(t('上一页关系','Previous relationships'),'‹',-1);
     const right=pageButton(t('下一页关系','Next relationships'),'›',1);
     const bookmark=filterBookmark(t,state,input,filter);
-    const locate=lastPath && button('↩',()=>{
+    const locate=marker && button('↩',()=>{
       if (!info.contains(bar)) return;
-      let at=rows.indexOf(lastPath.pair);
+      let at=locateRank();
       if (at<0) {
-        at=items.indexOf(lastPath.pair);
+        at=marker.rank ?? items.indexOf(marker.item);
         if (at<0) return;
         input.value='';
         filter(undefined,at);
@@ -255,8 +255,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       reveal(at);
     },'pan-relation-locate');
     if (locate) {
-      locate.title=t('定位上次路径','Locate last path')+' · '+(lastPath.pair.links[0].detail ||
-        view.data.nodes.get(lastPath.pair.to).name);
+      locate.title=marker.title;
       locate.setAttribute('aria-label',locate.title);
     }
     const bar=el('div','pan-relation-search',input,bookmark.restore,locate,left,range,right);
@@ -264,9 +263,13 @@ globalThis.ZephyrProjectPanorama=(()=>{
     let rows=state.matches || items;
     // The relationship list includes callers and links that cannot be stepped.
     // Match by edge identity, never by an ordinal or a shared destination.
-    if (lastPath && lastPath!==state.lastPath) {
-      state.lastPath=lastPath;
-      const at=rows.indexOf(lastPath.pair);
+    function locateRank() {
+      return rows===items && marker.rank!==undefined ? marker.rank : rows.indexOf(marker.item);
+    }
+    const changed=state.marked!==marker?.item;
+    state.marked=marker?.item;
+    if (marker && changed) {
+      const at=locateRank();
       if (at>=0) {
         state.start=at-at%stepPageSize;
         state.cursor=at;
@@ -279,7 +282,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       right.disabled=end===rows.length;
       range.textContent=rows.length?(start+1)+'–'+end+' / '+rows.length:t('无匹配','No matches');
       const page=rows.slice(start,end);
-      if (locate) locate.hidden=page.includes(lastPath.pair);
+      if (locate) locate.hidden=page.includes(marker.item);
       list.replaceChildren(...page.map(item=>rowFor(item,true)));
       if (state.cursor!==undefined) list.children[state.cursor-start]?.classList.add('relation-anchor');
     }
@@ -454,10 +457,21 @@ globalThis.ZephyrProjectPanorama=(()=>{
         this.add({from:exit.key,to:resume,key:JSON.stringify(['resume',exit.key,resume]),links:[{detail:this.view.t('返回调用方','Return to caller')}]});
       }
     }
-    lastPath(key) {
-      const recent=this.menus?.get(this.outgoing.get(key))?.recent;
-      const pair=recent?.pair;
-      if (pair && !pair.returnBus && this.layout.pairs.get(pair.key)===pair) return recent;
+    arrivedBy(key) {
+      const pair=this.walkable?.get(this.trail.at(-1));
+      if (pair?.to===key && pair.links.length===1) return pair;
+    }
+    pathMarker(key) {
+      const {t,data}=this.view;
+      const pair=this.menus?.get(this.outgoing.get(key))?.recent?.pair;
+      if (pair && !pair.returnBus && this.layout.pairs.get(pair.key)===pair) {
+        const title=t('定位上次路径','Locate last path')+' · '+(pair.links[0].detail || data.nodes.get(pair.to).name);
+        return {item:pair,label:t('上次路径','Last path'),title};
+      }
+      if (!(this.incoming?.get(key)?.length>1)) return;
+      const item=this.arrivedBy(key);
+      if (item && this.layout.pairs.get(item.key)===item)
+        return {item,label:t('上一步','Previous step'),title:t('定位上一步','Locate previous step')+' · '+data.nodes.get(item.from).name};
     }
     selectedEdge() {
       const {edge,layout}=this.view,pair=layout?.pairs.get(edge);
@@ -1639,13 +1653,27 @@ globalThis.ZephyrProjectPanorama=(()=>{
       // Local return terminals may have no drawn edge. Read the underlying
       // routes once and share their order across all bare returns of this body.
       const key=exit.exitRoutes || exit;
-      let incoming=exitLists.get(key);
-      if (!incoming) {
-        incoming=exit.exitRoutes ? [...exit.exitRoutes] :
+      let index=exitLists.get(key);
+      if (!index) {
+        const incoming=exit.exitRoutes ? [...exit.exitRoutes] :
           this.data.edges.filter(e=>e.to===exit.key && (e.kind==='flow' || e.kind==='folded-flow'));
         incoming.sort((a,b)=>a.row.line-b.row.line || a.row.column-b.row.column);
-        exitLists.set(key,incoming);
+        // A bare return is its own terminal. Only mark a preceding step
+        // at a common exit if the trail identifies one exact source edge.
+        const bySite=new Map();
+        for (const edge of incoming) if (this.data.nodes.get(edge.from)?.bareReturn) bySite.set(edge.from,edge);
+        index={incoming,bySite,rank:new Map(incoming.map((edge,i)=>[edge,i]))};
+        exitLists.set(key,index);
       }
+      const {incoming,bySite}=index;
+      const previous=exit.bareReturn ? undefined : this.flowSteps?.arrivedBy(exit.key);
+      const item=exit.bareReturn ? bySite.get(exit.key) : previous?.links[0];
+      const marker=incoming.length>1 && index.rank.has(item) && {
+        rank:index.rank.get(item),
+        item,label:exit.bareReturn?this.t('当前出口','Current exit'):this.t('上一步','Previous step'),
+        title:(exit.bareReturn?this.t('定位当前出口','Locate current exit'):this.t('定位上一步','Locate previous step'))+
+          ' · '+sourcePosition(item.row)
+      };
       inspectRows(this,key,incoming,edge=>{
         const step=this.data.nodes.get(edge.from);
         const name=edge.originalName ?? step.name;
@@ -1658,6 +1686,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
         if (edge.originalUnreachable ?? step.unreachable) note.push(this.t('不可达','Unreachable'));
         const build=buildCaption(edge,this.t);if (build) note.push(build);
         const locate=()=>{
+          if (!this.info.contains(row)) return;
+          if (previous && item===edge) this.flowSteps.followLink(previous,exit.key);
           if (step.kind==='decision' && edge.kind==='flow') {
             const key=JSON.stringify([edge.from,edge.to,edge.kind,edge.label || '']);
             const pair=this.layout.pairs.get(key);
@@ -1670,7 +1700,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
           note.length?el('small','',note.join(' · ')):undefined,
           button(this.t('打开源码','Open source'),()=>this.reveal(edge.row)));
         return this.traceRow(row,step.key);
-      },edge=>[edge.row,edge.originalName ?? this.data.nodes.get(edge.from).name,edge.detail,buildCaption(edge,this.t)]);
+      },edge=>[edge.row,edge.originalName ?? this.data.nodes.get(edge.from).name,edge.detail,buildCaption(edge,this.t)],marker);
     }
     messageRow(link) {
       return el('div','pan-link',el('span','',[D.branch_label(link.branch,this.t),link.detail,buildCaption(link,this.t)].filter(Boolean).join(' · ')),
@@ -1732,7 +1762,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const {rows:related,exits}=relationshipList(this.layout,n.key,exit);
       for (const to of exits)
         heading.append(button(this.t('函数出口','Function exit'),()=>this.select(to,true)));
-      const recent=this.flowSteps?.lastPath(n.key);
+      const recent=exit ? undefined : this.flowSteps?.pathMarker(n.key);
       const peer=p=>this.data.nodes.get(p.from===n.key?p.to:p.from);
       const label=p=>[D.branch_label(p.links[0].branch,this.t),p.links[0].detail].filter(Boolean).join(' · ');
       inspectRows(this,related,related,(p,paged)=>{
