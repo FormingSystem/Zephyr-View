@@ -2231,6 +2231,7 @@
         if (token.start!==undefined) node.start=token.start;
         if (token.align) node.dataset.align=token.align;
         if (token.rowSpan) node.rowSpan=token.rowSpan;
+        if (token.notice) node.dataset.notice=token.notice;
         if (token.simple) node.classList.add('md-simple-grid');
         if (token.fieldColumns) {
           node.className='md-field-grid';

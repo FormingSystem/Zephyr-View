@@ -439,10 +439,29 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
   border-inline-start:3px solid var(--vscode-textBlockQuote-border,var(--rule));
   background:var(--vscode-textBlockQuote-background,rgba(128,128,128,.08));
 }
-.manual-markdown.rst blockquote > strong:first-child {
-  color:var(--vscode-descriptionForeground,GrayText);
-  text-transform:capitalize;
+.manual-markdown [data-notice] {
+  --notice:var(--vscode-editorInfo-foreground,var(--vscode-textLink-foreground,LinkText));
+  border-inline-start-color:var(--notice);
+  padding:.42em .85em;
 }
+.manual-markdown :is([data-notice="tip"],[data-notice="hint"]) {
+  --notice:var(--vscode-testing-iconPassed,var(--vscode-textLink-foreground,LinkText));
+}
+.manual-markdown [data-notice="important"] {
+  --notice:var(--vscode-symbolIcon-classForeground,var(--vscode-textLink-foreground,LinkText));
+}
+.manual-markdown :is([data-notice="warning"],[data-notice="attention"]) {
+  --notice:var(--vscode-editorWarning-foreground,currentColor);
+}
+.manual-markdown :is([data-notice="caution"],[data-notice="danger"],[data-notice="error"]) {
+  --notice:var(--vscode-editorError-foreground,currentColor);
+}
+.manual-markdown [data-notice] > strong:first-child {
+  display:block;
+  color:color-mix(in srgb,var(--notice) 68%,var(--vscode-editor-foreground,CanvasText));
+}
+.manual-markdown [data-notice]:not([data-notice="admonition"]) > strong:first-child {text-transform:capitalize;}
+.manual-markdown [data-notice] > p {margin:.25em 0 0;}
 .manual-markdown hr {border:none;border-top:1px solid var(--rule);margin:1em 0;}
 .manual-markdown code,.md-source-hit {
   font: .96em/1.55 var(--vscode-editor-font-family,monospace);

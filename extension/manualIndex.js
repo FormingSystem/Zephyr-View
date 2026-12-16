@@ -556,6 +556,57 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
     i=2;
   }
   const bullet=/^[-+*][ \t]+/;
+  // The body may start on the directive line. Never dedent the source
+  // string itself. Links, marks and copyable code use its original offsets.
+  function renderNotice([prefix,label]) {
+    const kind=label.toLowerCase(),line=lines[i],start=line.index;
+    const bodyStart=start+prefix.length;
+    const titled=kind==='admonition';
+    tokens.push({tag:'blockquote',nesting:1,notice:kind});
+    open('strong');
+    if (titled) inline(bodyStart,start+line[0].length);
+    else {
+      const at=start+line[0].indexOf(label);
+      text(at,at+label.length);
+    }
+    close('strong');
+    i++;
+    let sameLine=!titled && line[0].slice(prefix.length).trim();
+    let list=false,literal=false;
+    const indented=at=>at<lines.length && /^[ \t]/.test(lines[at][0]) && lines[at][0].trim();
+    while (true) {
+      let from=bodyStart,raw=false,item;
+      if (!sameLine) {
+        while (i<lines.length && !lines[i][0].trim()) i++;
+        if (!indented(i)) break;
+        const start=lines[i].index;
+        if (blocks.has(start)) {
+          if (list) {close('ul');list=false;}
+          tokens.push({tag:'pre',start});
+          while (i<lines.length && lines[i].index<blocks.get(start)) i++;
+          literal=false;
+          continue;
+        }
+        const value=lines[i++][0],content=value.trimStart();
+        raw=literal || content.startsWith('.. ');
+        item=!raw && bullet.exec(content);
+        from=item ? start+value.length-content.length+item[0].length : start;
+      }
+      if (list && !item) close('ul');
+      if (!list && item) open('ul');
+      list=!!item;
+      while (indented(i) && !blocks.has(lines[i].index) &&
+        (raw || !bullet.test(lines[i][0].trimStart()))) i++;
+      const last=lines[i-1],tag=raw?'pre':list?'li':'p';
+      open(tag);
+      (raw?text:inline)(from,last.index+last[0].length);
+      close(tag);
+      literal=!raw && /::\s*$/.test(last[0]);
+      sameLine=false;
+    }
+    if (list) close('ul');
+    close('blockquote');
+  }
   let list=false;
   while (i<lines.length) {
     const line=lines[i][0],start=lines[i].index;
@@ -599,23 +650,9 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
       tokens.push(token);
       continue;
     }
-    const notice=/^\.\.[ \t]+(note|tip|important|warning|caution)::[ \t]*$/i.exec(line);
-    if (notice) {
-      open('blockquote');
-      open('strong');
-      const at=start+line.indexOf(notice[1]);
-      text(at,at+notice[1].length);
-      close('strong');
-      i++;
-      while (i<lines.length && !lines[i][0].trim()) i++;
-      if (i<lines.length && /^[ \t]/.test(lines[i][0]) && !blocks.has(lines[i].index)) {
-        const from=lines[i].index;
-        do {i++;} while (i<lines.length && /^[ \t]+\S/.test(lines[i][0]) && !blocks.has(lines[i].index));
-        open('p');
-        inline(from,lines[i-1].index+lines[i-1][0].length);
-        close('p');
-      }
-      close('blockquote');
+    const notice=/^\.\.[ \t]+(note|tip|important|warning|caution|hint|attention|danger|error|admonition)::(?=[ \t]|$)/i.exec(line);
+    if (notice && (notice[1].toLowerCase()!=='admonition' || line.slice(notice[0].length).trim())) {
+      renderNotice(notice);
       continue;
     }
     // Keep unsupported directives and indented literals as source.

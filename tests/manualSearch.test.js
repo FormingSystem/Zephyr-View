@@ -2627,6 +2627,32 @@ test('RST previews retain original offsets, raw directives and the exact code ex
   assert.equal(hidden.preview.slice(hidden.point.offset,hidden.point.offset+8),'contents');
 });
 
+test('RST notices keep same-line text, paragraphs, lists and code together at their source positions',()=>{
+  const index=new ManualIndex(),file='doc/zms.rst';
+  const source=['Storage','=======','','.. note:: Read the **CRC** first.',
+    '   Then read the ``CRC`` again.','','   - Full read','   - Partial read','','   .. code-block:: c','',
+    '      inspect(CRC);','','   Use this value::','','      **literal**','','Outside the block.',
+    '','.. warning:: Do not overwrite CRC.','','.. admonition:: Custom title','','   More details.',
+    '','.. hint::','','   A final hint.','', 'End.'].join('\n');
+  index.add('doc',file,source);
+  const first=index.search({kind:'doc',query:'CRC'}).items[0];
+  const {tokens}=first.markdown;
+  assert.deepEqual(tokens.filter(t=>t.notice).map(t=>t.notice),['note','warning','admonition','hint']);
+  const end=tokens.findIndex(t=>t.tag==='blockquote' && t.nesting<0);
+  const note=tokens.slice(0,end);
+  assert.equal(note.filter(t=>t.tag==='li' && t.nesting>0).length,2);
+  assert.equal(note.find(t=>t.tag==='pre' && !t.nesting).start,first.examples[0].start);
+  assert.ok(note.some(t=>t.text?.includes('**literal**')));
+  assert.ok(tokens[end+2].text.includes('Outside'));
+  assert.ok(tokens.some(t=>t.text?.trim()==='Custom title'));
+  for (const {text,offset} of tokens) if (text) assert.equal(source.slice(offset,offset+text.length),text);
+  for (const [i,line] of [4,5,12,20].entries()) {
+    const hit=index.occurrence(first,i);
+    assert.equal(hit.line,line);
+    assert.equal(hit.point.column,source.split('\n')[line-1].indexOf('CRC'));
+  }
+});
+
 test('Zephyr thread diagrams following a list render while literal directives stay in code',()=>{
   const index=new ManualIndex();
   index.add('doc','doc/threads.rst',['States','======','','* Waiting','* Suspended','',
