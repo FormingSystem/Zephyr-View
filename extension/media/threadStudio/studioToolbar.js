@@ -52,7 +52,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.tools=el('div','studio-stack-tools',this.threadSlot,
         el('div','studio-inspector-input',this.search,this.matches,this.navigation,this.broaden,this.clear));
       this.list=el('ol','studio-stack-frames');
-      this.more=button(t('更多栈帧','More frames'),()=>send('moreFrames',undefined,this.threadId));
+      this.more=button('',()=>{
+        if (!this.panel.hidden && !this.more.hidden) send('moreFrames',this.filtered.depth,this.threadId);
+      });
       this.notice=el('small');this.notice.setAttribute('role','status');
       this.panel=el('section','studio-stack studio-stack-content',this.tools,this.list,this.notice,this.more);
       this.panel.addEventListener('keydown',event=>{
@@ -163,7 +165,10 @@ globalThis.ZephyrStudioToolbar = (() => {
         if (/^l\d+$/.test(term)) return row=>row.line===term;
         return row=>row.text.includes(term);
       });
-      const result={query,checks,items:terms.length ? [] : undefined,excluded:[],length:0};
+      const depths=terms.filter(term=>/^#(?:0|[1-9]\d*)$/.test(term));
+      const target=depths.length===1 ? Number(depths[0].slice(1)) : undefined;
+      const result={query,checks,items:terms.length ? [] : undefined,excluded:[],length:0,
+        depth:Number.isSafeInteger(target)?target:undefined};
       if (terms.length) {
         this.recent.set(query,result);
         if (this.recent.size>6) this.recent.delete(this.recent.keys().next().value);
@@ -204,7 +209,16 @@ globalThis.ZephyrStudioToolbar = (() => {
       const count=this.updateCount();
       this.navigation.hidden=!result.items || count<2;
       this.clear.hidden=!this.search.value;
-      this.notice.textContent=this.status || (count ? '' : this.rows.length ?
+      const {depth}=result;
+      const outside=depth!==undefined && this.total!==undefined && depth>=this.total;
+      this.more.hidden=!this.hasMore || this.loading || outside || (depth!==undefined && depth<this.rows.length);
+      if (!this.more.hidden) {
+        this.more.textContent=depth===undefined ? this.t('更多栈帧','More frames') :
+          this.t('继续加载 · #','Load toward #')+depth;
+        this.more.title=depth===undefined ? '' : this.t('每次最多加载四页，保留当前筛选','Load up to four pages at a time and keep this filter');
+      }
+      this.notice.textContent=this.status || (outside ? this.t('栈帧总数','Total frames')+' · '+this.total :
+        count ? '' : this.rows.length ?
         this.t('已加载的栈帧中没有匹配项','No match in loaded frames') : this.t('没有可用栈帧','No frames available'));
       this.notice.hidden=!this.notice.textContent;
       if (anchor && (!result.items || anchor.rank!==undefined)) this.select(anchor,true);
@@ -284,7 +298,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       }
       for (let i=this.rows.length;i<frames.length;i++) this.addFrame(frames[i],i);
       this.hasMore=state.hasMore;
-      this.more.hidden=!this.hasMore || state.loadingStack;
+      this.loading=state.loadingStack;
+      this.total=state.stackTotal;
       this.more.disabled=!enabled;
       this.status=state.stackError || (state.loadingStack ? t('读取调用栈…','Reading stack…') : '');
       this.filter(false);

@@ -110,6 +110,35 @@ test('the runtime stack distinguishes recursive frames, selected threads, contin
   h.controls.dispose();
 });
 
+test('explicit depth requests coalesce stack pages, respect adapter limits and reject obsolete depths',async t=>{
+  const h=fixture(),a=h.connect('gdb'),reads=[];
+  t.after(()=>h.controls.dispose());
+  a.results.stackTrace=({startFrame,levels})=>{
+    reads.push([startFrame,levels]);
+    const count=startFrame===160 ? 32 : levels;
+    return {totalFrames:400,stackFrames:Array.from({length:count},(_,i)=>({id:1000+startFrame+i,name:'recur'}))};
+  };
+  a.event('stopped',{threadId:4});await turn();
+  const token=h.state().token;
+  const load=(id,threadId=4)=>h.controls.handle({op:'moreFrames',id,threadId,token});
+  for (const invalid of [-1,31,400,1.5,'100',null]) await load(invalid);
+  await load(155,7);
+  assert.deepEqual(reads,[[0,32]]);
+  await Promise.all([load(155),load(155)]);
+  assert.deepEqual(reads,[[0,32],[32,128]]);
+  assert.equal(h.state().frames[155].id,1155);
+  await load(155);await load(399);
+  assert.equal(h.state().frames.length,192);
+  assert.equal(h.state().hasMore,true);
+  await load(229);await load();
+  assert.deepEqual(reads.slice(2),[[160,128],[192,64],[256,32]]);
+  assert.equal(h.state().frames[229].id,1229);
+  assert.equal(h.state().stackTotal,400);
+  a.event('continued',{allThreadsContinued:true});
+  await load(300);
+  assert.equal(reads.length,5);
+});
+
 test('switching two halted threads restores loaded stack pages until a write, new stop or invalidation',async t=>{
   const h=fixture(),a=h.connect('gdb'),requests=[];
   t.after(()=>h.controls.dispose());
@@ -191,7 +220,7 @@ test('filter loaded frames, inspect an exact recursion depth and return to its r
       const frames=Array.from({length:34},(_,index)=>({id:100+index,name:'recursive_read',line:index+1,
         path:index===33 ? undefined : 'D:\\project\\src\\sample.cpp'}));
       const first={active:true,paused:true,token:'s1',sessionId:'A',thread:{id:7,name:'sensor'},frame:frames[0],
-        frames:frames.slice(0,32),hasMore:true};
+        frames:frames.slice(0,32),stackTotal:34,hasMore:true};
       const next={...first,frames,hasMore:false};
       const check=(ok,why)=>{if (!ok) throw Error(why);};
       const q=s=>root.querySelector(s),stack=q('.studio-stack'),search=q('.studio-stack input');
@@ -205,9 +234,13 @@ test('filter loaded frames, inspect an exact recursion depth and return to its r
       query('READ src/sample #12 L13');
       check(visible().length===1 && visible()[0].contains(source),'function, path, absolute depth and line');
       query('L1');check(visible().length===1 && visible()[0].contains(q('[data-frame="100"]')),'exact line');
+      const more=bar.stack.more;
+      query('read #34');more.click();
+      check(more.hidden && !actions.length && stack.innerText.includes('Total frames · 34'),'avoid out of range reads');
       query('#32');check(!visible().length && stack.innerText.includes('0 / 32+') && !actions.length,'loaded rows only');
+      check(more.textContent==='Load toward #32' && more.title.includes('four pages'),'explain bounded paging');
       stack.querySelector(':scope > button').click();
-      check(actions.at(-1).op==='moreFrames' && actions.at(-1).threadId===7,'explicit page request');
+      check(actions.at(-1).op==='moreFrames' && actions.at(-1).threadId===7 && actions.at(-1).id===32,'explicit page request');
       bar.update({...first,loadingStack:true});bar.update(next);
       check(visible().length===1 && source.isConnected && search.value==='#32','appended rows inherit query');
       query('#33');check(q('[data-frame="133"]').disabled && !visible()[0].querySelector('.studio-inspect-frame').disabled,

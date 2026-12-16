@@ -18,11 +18,11 @@ function swapStoppedStack(record,lookup,next) {
     ids.add(id);
   }
   const saved=lookup.previousStack;
-  next.previousStack={threadId:thread.id,frames,hasMore};
+  next.previousStack={threadId:thread.id,frames,hasMore,stackTotal:lookup.data.stackTotal};
   // Some adapters recycle frame handles across threads even at one stop.
   // Ask the adapter again before allowing a handle to address a scope.
   if (saved?.threadId!==next.data.thread.id || saved.frames.some(frame=>ids.has(frame.id))) return;
-  Object.assign(next.data,{frames:saved.frames,frame:saved.frames[0],hasMore:saved.hasMore});
+  Object.assign(next.data,{frames:saved.frames,frame:saved.frames[0],hasMore:saved.hasMore,stackTotal:saved.stackTotal});
   return true;
 }
 
@@ -125,15 +125,20 @@ class ProgramDebugControls {
     return this.read_stack(record,selected).catch(error=>this.failed(selected,error));
   }
 
-  async read_stack(record,lookup) {
+  async read_stack(record,lookup,depth) {
     if (lookup.loading) return;
-    lookup.loading=true;
     const data=lookup.data, previous=data.frames || [];
+    if (depth!==undefined && (!Number.isSafeInteger(depth) || depth<previous.length ||
+      (data.stackTotal!==undefined && depth>=data.stackTotal))) return;
+    // Keep a contiguous stack so array offsets remain absolute depths even
+    // for adapters that cap a request. Never loop while the user is typing.
+    const pages=depth===undefined ? 1 : Math.min(4,1+Math.floor((depth-previous.length)/stack_page_size));
+    lookup.loading=true;
     delete data.stackError;
     this.send({...this.state(),...data,loadingStack:true});
     try {
       const response=await record.session.customRequest('stackTrace',{
-        threadId:data.thread.id,startFrame:previous.length,levels:stack_page_size});
+        threadId:data.thread.id,startFrame:previous.length,levels:pages*stack_page_size});
       if (this.closed || this.location!==lookup || this.current(lookup.token)!==record) return;
       const seen=new Set(previous.map(frame=>frame.id));
       const page=(response?.stackFrames || []).filter(frame=>!seen.has(frame.id)).map(frame=>({
@@ -142,8 +147,10 @@ class ProgramDebugControls {
       }));
       data.frames=previous.concat(page);
       data.frame=data.frames[0];
-      data.hasMore=page.length>0 && (Number.isSafeInteger(response?.totalFrames)
-        ? data.frames.length<response.totalFrames : page.length===stack_page_size);
+      if (Number.isSafeInteger(response?.totalFrames) && response.totalFrames>=data.frames.length)
+        data.stackTotal=response.totalFrames;
+      data.hasMore=page.length>0 && (data.stackTotal!==undefined
+        ? data.frames.length<data.stackTotal : page.length>=stack_page_size && page.length<=pages*stack_page_size);
       // The first inspector update includes the stack. Sending a bare frame
       // first would ask the open webview to request the same inspection again.
       if (this.inspecting && !previous.length && data.frame && !record.stopping)
@@ -235,7 +242,7 @@ class ProgramDebugControls {
     if (this.inspecting && ['watchAdd','watchRemove','memory','assembly'].includes(op))
       return this.inspector.act(op,id,record.capabilities);
     if (op==='moreFrames' && threadId===thread.id && location.data.hasMore)
-      return this.read_stack(record,location).catch(error=>this.failed(location,error));
+      return this.read_stack(record,location,id).catch(error=>this.failed(location,error));
     if (op==='frame' || op==='watchSource' || op==='comparisonSource') {
       let frame,validate;
       if (op==='comparisonSource') {
