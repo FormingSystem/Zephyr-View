@@ -761,6 +761,34 @@ test('vendor target templates use the current image for each parallel SDK lookup
   assert.deepEqual(rows,names.map(name=>['GNU · xtensa-'+name+'_zephyr-elf','LLVM · Clang · xtensa-s1-'+name+'-elf']));
 });
 
+test('legacy SoC selectors and target templates use the same per-image alias values',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const guard='DEFINED SOC_NAME AND SOC_TOOLCHAIN_NAME AND SOC_SERIES IN_LIST series AND "dsp" STREQUAL "${SOC_FAMILY}"';
+  const script=['set(series s1 s2)','if(ARCH STREQUAL xtensa AND ('+guard+'))',
+    '  set(triple "${SOC_NAME}-${SOC_SERIES}-${SOC_TOOLCHAIN_NAME}")',
+    '  set(CMAKE_C_COMPILER_TARGET "${triple}-elf")','endif()'].join('\n');
+  await put(sdk,'cmake/zephyr/llvm/target.cmake',script);
+  const facts=name=>({arch:'xtensa',config:new Map([['CONFIG_SOC',name],['CONFIG_SOC_FAMILY','dsp'],
+    ['CONFIG_SOC_SERIES','s2'],['CONFIG_SOC_TOOLCHAIN_NAME','audio']])});
+  const labels=await Promise.all(['m1','m2'].map(async name=>{
+    const result=await catalog.sdk_catalog(sdk,base,facts(name));
+    return result.options.find(row=>row.family==='llvm').label;
+  }));
+  assert.deepEqual(labels,['LLVM · Clang · m1-s2-audio-elf','LLVM · Clang · m2-s2-audio-elf']);
+
+  const pick=(prefix,guard='SOC_NAME MATCHES "^m1$"')=>catalog.sdk_triplet([prefix,'if('+guard+')',
+    'set(CROSS_COMPILE_TARGET_xtensa "${SOC_FAMILY}-${SOC_NAME}")','else()',
+    'set(CROSS_COMPILE_TARGET_xtensa other)','endif()'].join('\n'),facts('m1'));
+  assert.equal(pick(''),'dsp-m1');
+  assert.equal(pick('','SOC_NAME STREQUAL "m2"'),'other');
+  assert.equal(pick('set(SOC_NAME other)\nset(SOC_NAME ${CONFIG_SOC})'),'dsp-m1');
+  for (const prefix of ['unset(SOC_NAME)','set(SOC_NAME ${CONFIG_BOARD})','set(CONFIG_SOC other)',
+    'unset(SOC_FAMILY)','if(VENDOR)\nset(SOC_NAME changed)\nendif()'])
+    assert.equal(pick(prefix),undefined,prefix);
+  assert.equal(pick('','NOT SOC_UNKNOWN'),undefined);
+});
+
 test('target substitutions reject missing, shadowed, computed and non-identity fields',()=>{
   const facts={arch:'arm',config:new Map([['CONFIG_SOC','mcu'],['CONFIG_SOC_TOOLCHAIN_NAME','v2'],
     ['CONFIG_APP_TEXT','private'],['CONFIG_BOARD_TARGET','example/soc/cpu']])};

@@ -81,6 +81,26 @@ const boardFields=new Set(['CONFIG_BOARD','CONFIG_BOARD_REVISION']);
 const targetFields=new Set(['CONFIG_ARCH',...boardFields,'CONFIG_BOARD_TARGET',
   'CONFIG_SOC_TOOLCHAIN_NAME','CONFIG_SOC','CONFIG_SOC_SERIES','CONFIG_SOC_FAMILY']);
 
+// Zephyr's soc.cmake and its legacy soc_vars component publish these
+// aliases before SDK selection. Keep the cached program image-independent.
+const socAliases=new Map([
+  ['SOC_TOOLCHAIN_NAME','CONFIG_SOC_TOOLCHAIN_NAME'],
+  ['SOC_NAME','CONFIG_SOC'],
+  ['SOC_SERIES','CONFIG_SOC_SERIES'],
+  ['SOC_FAMILY','CONFIG_SOC_FAMILY']
+]);
+
+function identityValue(name,facts,shadowed) {
+  if (shadowed.has(name)) return;
+  if (name==='ARCH') return facts.arch;
+  const field=socAliases.get(name) ?? name;
+  if (!targetFields.has(field) || shadowed.has(field)) return;
+  const value=facts.config?.get(field);
+  // An empty unquoted expansion in set(SOC_NAME ${CONFIG_SOC}) unsets
+  // the alias. Do not infer a target from missing image information.
+  if (value || field===name) return value;
+}
+
 async function buildFacts(file) {
   const version=await metadataVersion(file);
   if (!version?.size) return;
@@ -142,8 +162,8 @@ function fixedMatches(word) {
 }
 
 function targetField(word) {
-  const name=/^"\$\{(CONFIG_\w+)\}"$/.exec(word)?.[1] ?? word;
-  if (targetFields.has(name)) return name;
+  const name=/^"\$\{(\w+)\}"$/.exec(word)?.[1] ?? word;
+  if (targetFields.has(name) || socAliases.has(name)) return name;
 }
 
 // Limit version ordering to dotted numeric revisions. A vendor's named
@@ -256,7 +276,7 @@ function condition({names,terms,expression,negative,field,revision,equals,contai
   if (names) {
     if (!shadowed.has('ARCH')) value=names.includes(facts.arch);
   } else if (field) {
-    const text=shadowed.has(field) ? undefined : facts.config?.get(field);
+    const text=identityValue(field,facts,shadowed);
     if (text!==undefined) {
       if (revision) value=revision(text);
       else if (equals) value=equals.includes(text);
@@ -277,17 +297,26 @@ function condition({names,terms,expression,negative,field,revision,equals,contai
   return value===undefined || !negative ? value : !value;
 }
 
+function enabledValue(value) {
+  return Boolean(value) && !/^(?:0|off|no|false|n|ignore|notfound|.*-notfound)$/i.test(value);
+}
+
 function flagValue(expression,facts,triple,shadowed) {
   if (triple && /^DEFINED\s+triple$/.test(expression)) return true;
-  const test=/^(DEFINED\s+)?(CONFIG_\w+)$/.exec(expression);
+  const test=/^(DEFINED\s+)?((?:CONFIG|SOC)_\w+)$/.exec(expression);
   if (!test) return;
   const [,defined,flag]=test;
-  if (shadowed.has(flag)) return;
+  if (socAliases.has(flag)) {
+    const value=identityValue(flag,facts,shadowed);
+    if (value!==undefined) return !!defined || enabledValue(value);
+    return;
+  }
+  if (!flag.startsWith('CONFIG_') || shadowed.has(flag)) return;
   if (facts.config) {
     if (defined) return facts.config.has(flag);
     const value=facts.config.get(flag);
     if (value===undefined && boardFields.has(flag)) return;
-    if (targetFields.has(flag)) return Boolean(value) && !/^(?:0|off|no|false|n|ignore|notfound|.*-notfound)$/i.test(value);
+    if (targetFields.has(flag)) return enabledValue(value);
     return value==='y';
   }
   if (!defined && facts.split_arm && flag==='CONFIG_ARM64') return facts.arch==='arm64';
@@ -380,12 +409,7 @@ function targetValue(word,facts,triple,shadowed) {
   if (pattern.length>512) return;
   const token=pattern.replace(/\$\{(\w+)\}/g,(_,key)=>{
     if (key==='triple') return triple || '?';
-    if (shadowed.has(key)) return '?';
-    if (key==='SOC_TOOLCHAIN_NAME') {
-      key='CONFIG_SOC_TOOLCHAIN_NAME';
-      if (shadowed.has(key)) return '?';
-    }
-    const value=key==='ARCH' ? facts.arch : targetFields.has(key) && facts.config?.get(key);
+    const value=identityValue(key,facts,shadowed);
     return typeof value==='string' && value.length<=255 && /^[\w.-]+$/.test(value) ? value : '?';
   });
   if (token.length<=255 && /^[\w.-]+$/.test(token) && token!=='.' && token!=='..') return token;
@@ -413,9 +437,10 @@ function targetSelection(rules, facts, variable) {
     } else if (!branches.some(branch=>branch.active===false)) {
       const [key,triplet,...extra]=step.args;
       let name=literal(key);
-      if (name==='ARCH' || name==='SOC_TOOLCHAIN_NAME' || targetFields.has(name)) {
-        const alias=name==='SOC_TOOLCHAIN_NAME' && command==='set' && !extra.length &&
-          literal(triplet)==='${CONFIG_SOC_TOOLCHAIN_NAME}' && branches.every(branch=>branch.active);
+      const source=socAliases.get(name);
+      if (name==='ARCH' || source || targetFields.has(name)) {
+        const alias=source && command==='set' && !extra.length &&
+          literal(triplet)==='${'+source+'}' && branches.every(branch=>branch.active);
         if (alias) shadowed.delete(name);
         else shadowed.add(name);
         continue;
