@@ -137,6 +137,32 @@ test('LLVM requires the final local clang config even with a working driver and 
   assert.deepEqual(await families(),['gnu','llvm']);
 });
 
+test('C++ builds require a host-compatible driver from the same SDK family and image',async t=>{
+  const {sdk,s,context,root,gcc}=await fixture(t);
+  const clang=await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const choices=()=>selection.compiler_choices(context,s);
+  const families=async()=>(await choices()).options.filter(o=>o.source==='sdk').map(o=>o.family);
+  const both=['gnu','llvm'];
+  assert.deepEqual(await families(),both,'board metadata alone has no C++ requirement');
+  s.setup.cacheStatus='current';
+  s.target.generated=true;
+  s.target.buildDir=uri(path.join(root,'image'));
+  const config=await put(s.target.buildDir.fsPath,'zephyr/.config','CONFIG_ARCH="arm"\nCONFIG_CPP=y\n');
+  await put(root,'external tool/bin/clang++'+exe,host_image);
+  assert.deepEqual(await families(),[],'a PATH tool is not a driver from the selected SDK');
+  const clangxx=await put(path.dirname(clang),'clang++'+exe,host_image);
+  assert.deepEqual(await families(),['llvm']);
+  assert.equal((await choices()).recommendedId,'sdk:llvm');
+  const gxx=await put(path.dirname(gcc),'arm-zephyr-eabi-g++'+exe,host_image);
+  assert.deepEqual(await families(),both,'a repair is visible even if CMake and Kconfig files are unchanged');
+  await fs.writeFile(clangxx,'unsupported');
+  assert.deepEqual(await families(),['gnu']);
+  await fs.unlink(gxx);
+  assert.deepEqual(await families(),[]);
+  await fs.writeFile(config,'CONFIG_ARCH="arm"\n# CONFIG_CPP is not set\n');
+  assert.deepEqual(await families(),both,'C-only image still accepts both C drivers');
+});
+
 test('qualified board metadata recommends only the installed SDK architecture and distinguishes external tools',async t=>{
   const {s,context,gcc,other,sdk}=await fixture(t);
   const choices=await selection.compiler_choices(context,s);

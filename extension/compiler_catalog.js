@@ -909,14 +909,20 @@ async function sdk_catalog(sdk, base, facts) {
   const options = [];
   const gcc = triplet && path.join(sdk,modern?'gnu':'',triplet,'bin',triplet+'-gcc'+extension);
   const clang = supported && path.join(sdk,'llvm','bin','clang'+extension);
+  // Match Zephyr's C++ driver lookup inside this exact package. A board
+  // hint alone says nothing about the selected application's languages.
+  const cpp=facts.config?.get('CONFIG_CPP')==='y';
+  const gxx=cpp && gcc && path.join(path.dirname(gcc),triplet+'-g++'+extension);
+  const clangxx=cpp && clang && path.join(path.dirname(clang),'clang++'+extension);
   // Check the files with the compiler image on each discovery so repairing
   // a package takes effect even when its target script did not change.
   const configs=clang && llvmRules.configs ? [...llvmRules.configs] : [];
-  const [gnu,llvm,...available] = await Promise.all([probe_image(gcc),probe_image(clang),
+  const [gnu,llvm,gnuCpp,llvmCpp,...available] = await Promise.all([
+    probe_image(gcc),probe_image(clang),probe_image(gxx),probe_image(clangxx),
     ...configs.map(name=>metadataVersion(path.join(sdk,'cmake','zephyr','llvm',name)))]);
-  if (gnu) options.push({id:'sdk:gnu',family:'gnu',label:'GNU · '+triplet,path:gcc,
+  if (gnu && (!cpp || gnuCpp)) options.push({id:'sdk:gnu',family:'gnu',label:'GNU · '+triplet,path:gcc,
     source:'sdk',compatibility:'sdk',variant:families?'zephyr/gnu':'zephyr'});
-  if (llvm && available.every(Boolean)) {
+  if (llvm && (!cpp || llvmCpp) && available.every(Boolean)) {
     const label=target ? 'LLVM · Clang · '+target : 'LLVM · Clang';
     options.push({id:'sdk:llvm',family:'llvm',label,path:clang,
       source:'sdk',compatibility:'sdk',variant:'zephyr/llvm'});
