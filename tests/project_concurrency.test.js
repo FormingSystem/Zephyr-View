@@ -1752,7 +1752,10 @@ test('shared registrations align both access paths and expose the first differen
       q('.concurrency-common-toggle').click();
       check(all('.concurrency-route-change').every(node=>node.getClientRects().length),'both branches remain independently editable');
       q('.concurrency-common-toggle').click();
-      group('shared').click();options()[0].click();
+      group('shared').click();
+      check(options().length===2 && options()[1].textContent.includes('Both'),'return to the page of the shared IRQ');
+      q('.concurrency-entry-options .concurrency-origin-pages button').click();
+      options()[0].click();
       check(!picks().length && selected().includes('worker_0') && split().length===2,
         'a new registration of the same handler retains both choices');
       group('current').click();options()[0].click();
@@ -2706,6 +2709,81 @@ test('large site and comparison entry lists filter by registration while keeping
       query(origins,'reader k_sem_give');check(!q('.concurrency-origin'),'do not include another API on the object');
       query(origins,'reader k_sem_take');check(q('.concurrency-origin').title.includes('k_sem_take'),'lookup an API and its caller');
       query(origins,'k_sem_give IRQ 7');check(all('.concurrency-origin').length===1,'object and site share exact IRQ matching');
+    }});
+});
+
+test('revisit comparison groups and locate either registration without aligning the two paths',browser_required,async t=>{
+  const model=view([file('src/gates.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void wait(void) { k_sem_take(&done,K_NO_WAIT); }',
+    'void dispatch(void) { post(); wait(); }',
+    'void poll(void) { post(); wait(); }',
+    ...Array.from({length:84},(_,i)=>'K_THREAD_DEFINE(worker_'+i+',1024,dispatch,0,0,0,5,0,0);'),
+    ...Array.from({length:16},(_,i)=>'K_THREAD_DEFINE(sender_'+i+',1024,post,0,0,0,5,0,0);'),
+    ...Array.from({length:16},(_,i)=>'K_THREAD_DEFINE(reader_'+i+',1024,wait,0,0,0,5,0,0);'),
+    'IRQ_CONNECT(7,1,poll,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,row)=>sent.push(row)});
+      document.body.append(panel.root);panel.update(model);
+      if (innerWidth<700) panel.root.style.width='260px';
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const group=kind=>q('[data-group='+kind+']').click();
+      const field=()=>q('.concurrency-entry-comparison input');
+      const search=(node,text)=>{node.value=text;node.dispatchEvent(new Event('input'));};
+      const filter=text=>search(field(),text);
+      const first=()=>q('.concurrency-entry-option');
+      const selected=()=>all('.concurrency-entry-selected');
+      const locators=()=>all('.concurrency-locate-entry');
+      const next=()=>q('.concurrency-entry-options .concurrency-origin-pages button:last-child').click();
+      all('.concurrency-site').find(node=>node.textContent.includes('post')).click();
+      q('.concurrency-compare').click();
+      const sides=all('.concurrency-compare-side');
+      const select=(i,name)=>{
+        search(sides[i].querySelector('input'),name);
+        sides[i].querySelector('.concurrency-site-origin').click();
+      };
+      select(0,'worker_76');select(1,'worker_0');
+      const pin=panel.pinned,chain=all('.concurrency-route-end');
+      const picker=panel.finder.comparison.origins;
+      group('shared');
+      q('.concurrency-entry-comparison [data-entry-kind=thread]').click();
+      q('.concurrency-entry-comparison .concurrency-handler-choice').click();
+      filter('Worker_');
+      for (let i=0;i<5;i++) next();
+      const matches=picker.filter.matches;
+      check(first().textContent.includes('worker_30') && locators().length===2,'two distinct registrations on other pages');
+      const stale=locators()[0],page=q('.concurrency-entry-options .concurrency-origin-pages button');
+      group('current');filter('sender');next();
+      group('peer');filter('not found');
+      check(!first() && !locators().length,'no shortcuts for a different group');
+      group('shared');stale.click();page.click();
+      check(field().value==='Worker_' && picker.filter.matches===matches && first().textContent.includes('worker_30') &&
+        q('.concurrency-entry-comparison [data-entry-kind=thread][aria-pressed=true]') &&
+        q('.concurrency-entry-comparison .concurrency-handler-choice[aria-pressed=true]'),
+        'recover text, exact page, type, handler and cached matches, ignoring detached shortcuts');
+      group('current');
+      check(field().value==='sender' && first().textContent.includes('sender_6'),'independent current page');
+      group('peer');group('peer');group('peer');
+      check(field().value==='not found' && !first(),'closing and reopening keeps an empty result');
+      group('shared');locators()[0].click();
+      check(field().value==='Worker_' && selected().length===1 && document.activeElement===selected()[0] &&
+        selected()[0].textContent.includes('worker_76'),'keep a compatible filter and focus the current registration');
+      filter('IRQ 7');locators()[1].click();
+      check(!field().value && selected()[0].textContent.includes('worker_0') && document.activeElement===selected()[0] &&
+        locators().length===1 && !sent.length && panel.pinned===pin && chain.length===2 &&
+        chain.every((node,i)=>node===all('.concurrency-route-end')[i]),'unmask the other side without changing either path');
+      select(0,'worker_1');
+      check(selected().length===2 && !locators().length,'badges follow local path changes while the group is open');
+      first().click();group('shared');
+      check(selected().length===1 && selected()[0].textContent.includes(innerWidth<700?'两侧':'Both'),'coalesce a shared selection');
+      filter('missing');
+      check(locators().length===1 && panel.root.scrollWidth<=panel.root.clientWidth+1,'one narrow locator when both sides agree');
+      q('.concurrency-compare').click();q('.concurrency-compare').click();group('shared');
+      check(field().value==='' && first() && !sent.length,'ending the comparison releases its group filters');
     }});
 });
 

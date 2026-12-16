@@ -1575,12 +1575,15 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.pair=pair;
       this.tabs=el('div','concurrency-origin-types');
       this.list=el('div','concurrency-entry-options');
+      this.visits=new Map();
+      this.options=new Map();
+      this.locations=el('div','concurrency-origin-types');
       this.filter=new entry_query(finder,this.list,()=>this.page(0),finder.panel.t('筛选本组入口','Filter this group'));
       this.note=el('output','concurrency-note');
       this.shortcuts=el('div','concurrency-origin-types');
       this.common=el('section','concurrency-common');
       this.joins=new shared_callees(pair);
-      this.root=el('section','concurrency-entry-comparison',this.tabs,this.shortcuts,this.filter.root,this.list,this.note,this.common,this.joins.root);
+      this.root=el('section','concurrency-entry-comparison',this.tabs,this.shortcuts,this.filter.root,this.list,this.locations,this.note,this.common,this.joins.root);
       this.root.onkeydown=event=>{
         if (event.key!=='Escape' || !this.active || event.isComposing) return;
         event.preventDefault();event.stopPropagation();
@@ -1614,6 +1617,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.joins.show();
       this.filter.show();
       this.active=this.left=this.right=this.shared=undefined;
+      this.visits.clear();this.options.clear();this.locations.replaceChildren();
+      this.markedEntries=this.sides=undefined;
       this.expanded=false;
       this.tabs.replaceChildren();this.list.replaceChildren();
     }
@@ -1622,28 +1627,82 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const tab=button(label+' '+entries.length,()=>{
         if (!this.pair.live() || !this.tabs.contains(tab)) return;
         if (this.active===tab) return this.collapse();
-        this.active?.setAttribute('aria-expanded','false');
+        this.remember();
         this.active=tab;
         tab.setAttribute('aria-expanded','true');
         this.sides=sides;
-        this.filter.show(entries);
-        this.page(0);
+        const saved=this.visits.get(tab);
+        this.filter.show(entries,saved);
+        this.page(saved?.start || 0);
       });
       tab.dataset.group=kind;tab.disabled=!entries.length;
       tab.setAttribute('aria-expanded','false');
       this.tabs.append(tab);
     }
 
+    // At most three groups, all tied to the same registration lists.
+    // Switching tabs can reuse both the filtered rows and their exact page.
+    remember() {
+      if (!this.active) return;
+      this.active.setAttribute('aria-expanded','false');
+      if (!this.filter.root.hidden) this.visits.set(this.active,{
+        ...this.filter.snapshot(),matches:this.filter.matches,start:this.start
+      });
+    }
+
     collapse() {
+      this.remember();
       this.filter.show();
       this.list.replaceChildren();
-      this.active.setAttribute('aria-expanded','false');
+      this.options.clear();this.locations.replaceChildren();
       this.active.focus();this.active=undefined;
+    }
+
+    locate(entry) {
+      let index=this.filter.matches.indexOf(entry);
+      if (index<0) {
+        index=this.filter.entries.indexOf(entry);
+        if (index<0) return;
+        this.filter.show(this.filter.entries);
+      }
+      this.page(index-index%result_page);
+      this.options.get(entry)?.focus();
+    }
+
+    // A registration can be selected on one side or both. A locator only
+    // previews its row. Choosing that row explicitly applies it to the paths.
+    mark_entries() {
+      if (!this.active) return;
+      const {current,other,panel}=this.pair,{t}=panel;
+      const a=current.origin?.entry,b=other.origin?.entry;
+      if (this.markedEntries && this.markedEntries.current===a && this.markedEntries.other===b) return;
+      this.markedEntries={current:a,other:b};
+      this.locations.replaceChildren();
+      for (const [entry,node] of this.options) {
+        let side='';
+        if (entry===a) side=a===b?t('两侧','Both'):t('当前','Current');
+        else if (entry===b) side=t('对照','Comparison');
+        node.classList.toggle('concurrency-entry-selected',!!side);
+        node.lastElementChild.textContent=(side?side+' · ':'')+entry.path+' · '+position(entry);
+      }
+      for (const entry of new Set(this.sides.map(side=>side.origin?.entry))) {
+        if (!entry || this.options.has(entry) || this.shared.has(entry)!==(this.sides.length===2)) continue;
+        const label=a===b?t('定位共用入口','Locate shared entry'):
+          entry===a?t('定位当前入口','Locate current entry'):t('定位对照入口','Locate comparison entry');
+        const jump=button(label+' · '+position(entry),()=>{
+          if (this.pair.live() && this.locations.contains(jump)) this.locate(entry);
+        },'concurrency-locate-entry');
+        jump.title=label+' · '+panel.finder.origin.label({entry})+' · '+entry.path+' · '+position(entry);
+        this.locations.append(jump);
+      }
     }
 
     page(start) {
       const {panel}=this.pair,{t}=panel;
       const entries=this.filter.matches;
+      this.start=start;
+      this.markedEntries=undefined;
+      this.options.clear();
       this.list.replaceChildren();
       if (!entries.length) this.list.append(el('small','concurrency-note',t('没有匹配的入口。','No matching entries.')));
       const end=Math.min(start+result_page,entries.length);
@@ -1656,11 +1715,14 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           this.collapse();panel.bookmark();
         },'concurrency-entry-option');
         pick.dataset.origin=origin_kind(entry);
-        pick.append(el('small','',entry.path+' · '+position(entry)));
+        pick.append(el('small'));
         this.list.append(pick);
+        this.options.set(entry,pick);
       }
+      this.mark_entries();
       if (entries.length<=result_page) return;
       const move=offset=>{
+        if (!this.pair.live() || !this.list.contains(prev)) return;
         this.page(offset);
         this.list.firstElementChild.focus();
       };
@@ -1740,6 +1802,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     compare() {
       if (!this.tabs.childElementCount) return;
+      this.mark_entries();
       this.clear_marks();
       const {current,other,panel}=this.pair,{t}=panel;
       current.path.pending?.align(other.path.via,t('沿用对照调用点','Use comparison call'));
