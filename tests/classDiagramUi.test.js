@@ -1029,9 +1029,25 @@ function check_group_ports(check,t) {
   view.update({nodes:[owner,nodes[2]],edges:batch},false,'file:///batch.h',3);
   const step=n=>q('[data-field-step="'+n+'"]');
   check(view.page===0 && !step(-1) && step(1).textContent.includes('tx5'),'offer the first field of the next batch');
-  choose(4).click();step(1).click();
+  choose(4).click();
+  step(1).dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,screenX:80,screenY:200}));
   check(view.page===1 && view.selected==='edge:5' && document.activeElement===q('button[data-uml-edge="5"]') &&
     step(-1).textContent.includes('tx4') && step(1).textContent.includes('tx10'),'track both neighbours of the middle batch');
+  const hover=(node,type,x,relatedTarget)=>node.dispatchEvent(new PointerEvent(type,{bubbles:true,screenX:x,screenY:200.4,relatedTarget}));
+  const traces=()=>[...view.grid.querySelectorAll('.uml-wire.uml-traced')].map(n=>n.nextElementSibling.dataset.umlEdge).join(',');
+  const declaration=q('.uml-evidence');
+  hover(choose(9),'pointerout',80.4,declaration);
+  hover(declaration,'pointerover',80.4);
+  hover(declaration,'pointermove',80.4);
+  check(traces()==='5','a stationary pointer above the replacement declaration keeps its single wire');
+  hover(declaration,'pointermove',83);
+  check(traces()==='5,6,7,8,9','moving within the same declaration resumes its full preview');
+  step(-1).dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,screenX:80,screenY:200}));
+  choose(4).dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Tab'}));
+  hover(choose(2),'pointerover',80);
+  check(traces()==='2','keyboard navigation releases the previous pointer position');
+  q('.uml-back').click();
+  check(view.page===1 && traces()==='5','history restores only the remembered wire');
   step(1).click();
   check(view.page===2 && view.selected==='edge:10' && !step(1) && step(-1).textContent.includes('tx9') &&
     choose(10) && !choose(11),'keep the last singleton visible and exclude the unrelated declaration on that line');
@@ -1335,7 +1351,7 @@ test('UML canvas links declarations and directional edges to source at narrow an
     const uri=name=>pathToFileURL(path.resolve(__dirname,'../extension/media/threadStudio',name)).href;
     const scripts=['ui','classDiagram','call_paths','projectCallTree','sourceRelations','programDesk','studioToolbar','resultList','sourceWorkspace','sourceBuffer','studioProjectSource'].map(n=>'<script src="'+uri(n+'.js')+'"></script>').join('');
     const styles=['liveSource','sourceRelations','classDiagram'].map(n=>'<link rel="stylesheet" href="'+uri(n+'.css')+'">').join('');
-    const widths=[360,720,1640],themes=['dark','light'];
+    const widths=[360,447,720,1640],themes=['dark','light'];
     for (const theme of themes) {
       const page='<!doctype html><html data-theme="'+theme+'"><meta charset="utf-8">'+styles+
         '<style>html{--vscode-font-size:14px;--vscode-font-family:sans-serif;--vscode-editor-background:'+(theme==='dark'?'#222':'#fff')+'}</style>'+

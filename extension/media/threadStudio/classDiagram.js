@@ -995,11 +995,20 @@ globalThis.ZephyrClassDiagram = (() => {
         const next=this.grid.contains(item)?item:undefined;
         if (next!==this.preview) this.traceRelationship(next);
       };
-      this.grid.addEventListener('pointerover',event=>{
-        if (!this.holdWire) preview(event.target);
-      });
-      this.grid.addEventListener('pointerout',event=>preview(event.relatedTarget));
-      this.grid.addEventListener('pointercancel',()=>preview());
+      // Chromium can synthesize out, over and move when the next batch
+      // wraps under a stationary mouse. Click coordinates are integral,
+      // while pointer events can carry fractional display pixels.
+      const release=()=>{this.holdWire=undefined;};
+      const pointerPreview=(event,target)=>{
+        const at=this.holdWire;
+        if (at && Math.abs(event.screenX-at.x)<1 && Math.abs(event.screenY-at.y)<1) return;
+        release();preview(target);
+      };
+      this.root.addEventListener('pointerdown',release,true);
+      this.root.addEventListener('keydown',release,true);
+      this.grid.addEventListener('pointerover',e=>pointerPreview(e,e.target));
+      this.grid.addEventListener('pointerout',e=>pointerPreview(e,e.relatedTarget));
+      this.grid.addEventListener('pointercancel',()=>{release();preview();});
       this.grid.addEventListener('focusin',event=>{
         if (event.target.matches(':focus-visible')) preview(event.target);
       });
@@ -1011,7 +1020,7 @@ globalThis.ZephyrClassDiagram = (() => {
         view.setPointerCapture(e.pointerId);view.classList.add('dragging');
       });
       view.addEventListener('pointermove',e=>{
-        if (this.holdWire) {this.holdWire=false;preview(e.target);}
+        if (this.holdWire) pointerPreview(e,e.target);
         if (drag) view.scrollTo(drag.left+drag.x-e.clientX,drag.top+drag.y-e.clientY);
       });
       view.addEventListener('lostpointercapture',()=>{drag=undefined;view.classList.remove('dragging');});
@@ -1751,9 +1760,6 @@ globalThis.ZephyrClassDiagram = (() => {
         const name=edge.label || this.index.labels.get(edge.to);
         const action=button(step<0?'‹ '+name:step>0?name+' ›':name,event=>{
           if (this.stale || !this.grid.contains(action)) return;
-          // Paging places a different field under the stationary pointer.
-          // Keep the requested wire traced until the reader actually moves.
-          this.holdWire=Boolean(step && event.detail);
           const key='edge:'+index;
           const followed=step?this.followAdjacent(key,'wire'):
             this.followMemberMatch(key,'wire') || this.followAdjacent(key,'wire') || this.followPath(key,'wire');
@@ -1763,6 +1769,7 @@ globalThis.ZephyrClassDiagram = (() => {
             if (step) {this.page+=step;this.render();}
             else {this.controls();this.highlight();}
           }
+          if (step && event.detail) this.holdWire={x:event.screenX,y:event.screenY};
           this.locator.prefer('wire');
           const label=this.grid.querySelector('button[data-uml-edge="'+index+'"]');
           label.focus({preventScroll:true});
@@ -1876,6 +1883,7 @@ globalThis.ZephyrClassDiagram = (() => {
     }
 
     render() {
+      this.holdWire=undefined;
       const active=this.grid.contains(document.activeElement) && document.activeElement.dataset.pick;
       const {nodes}=this.index;
       this.controls();
