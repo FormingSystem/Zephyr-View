@@ -365,9 +365,12 @@
 .concurrency-entry-comparison :is(.concurrency-origin-types,.concurrency-entry-options):empty {display:none;}
 .concurrency-entry-options {display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;flex-basis:100%;min-width:0;}
 .concurrency-entry-comparison button {padding:.24em .48em;border-color:var(--concurrency-border);}
-.concurrency-entry-comparison .concurrency-first-split {
-  font-variant-numeric:tabular-nums;max-width:100%;white-space:normal;overflow-wrap:anywhere;
+.concurrency-entry-comparison>.concurrency-note:has(.concurrency-first-split) {
+  display:flex;flex-wrap:wrap;align-items:center;flex:1 1 100%;gap:.4em;min-width:0;
+  font-variant-numeric:tabular-nums;overflow-wrap:anywhere;
 }
+.concurrency-entry-comparison .concurrency-first-split {border-inline-start:3px solid var(--diagram-accent);}
+.concurrency-entry-comparison .concurrency-first-peer {border-inline-start:3px dashed var(--diagram-irq);}
 .concurrency-entry-comparison button:disabled {cursor:default;opacity:.6;text-decoration:none;}
 .concurrency-entry-comparison button[aria-expanded=true] {
   border-color:var(--diagram-accent);color:var(--diagram-text);
@@ -426,7 +429,7 @@
 .concurrency-joins small {font-variant-numeric:tabular-nums;}
 .concurrency-joins .concurrency-fork-source {border-inline-start:3px solid var(--diagram-accent);}
 .concurrency-joins .concurrency-fork-source:nth-child(3) {border-inline-start:3px dashed var(--diagram-irq);}
-.concurrency-joins button.concurrency-call-evidence {
+.concurrency-entry-comparison button.concurrency-call-evidence {
   display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.12em .45em;
   padding:.2em .45em;flex:1 1 14rem;align-self:stretch;
 }

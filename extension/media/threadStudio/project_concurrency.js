@@ -1747,10 +1747,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     // From the split or common access, walk the preceding calls even
     // when the summary filter excludes them. Reuse the indexed pair.
-    fromBoundary(match,locate,owner=this.fork) {
+    fromBoundary(match,locate,owner=this.fork,peer=false) {
       const {a,b,size}=match;
       const route={
-        match,size,index:size-1,fromBoundary:true,atBoundary:true,
+        match,size,index:size-1,fromBoundary:true,atBoundary:true,peer,
         at:i=>this.callAt(match,i),
         reveal:()=>locate
       };
@@ -1843,7 +1843,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         else if (!!route.atBoundary!==!!route.fromBoundary) route.toggle.click();
         else back.click();
       };
-      move(a,b);
+      if (route.peer) move(b,a);
+      else move(a,b);
     }
 
     routeControls(route,context,show) {
@@ -2484,6 +2485,24 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (browser) this.common.append(browser.root);
     }
 
+    // Each side owns a separate return anchor, even when the same caller
+    // invokes one function twice on a single line.
+    firstSplit(match,peer) {
+      const {t}=this.pair.panel,{row}=peer?match.b:match.a;
+      const side=peer?t('对照','Comparison'):t('当前','Current');
+      const {expression,branch,title}=this.joins.evidence(row);
+      const locate=button(el('small','',side),()=>this.joins.fromBoundary(match,locate,this.note,peer),
+        peer?'concurrency-first-peer':'concurrency-first-split');
+      locate.classList.add('concurrency-call-evidence');
+      locate.append(el('code','',expression),el('small','',position(row)));
+      if (branch) locate.append(el('small','concurrency-route-guard',branch));
+      const label=t('在路径中定位首处分歧','Locate first split in path');
+      locate.title=[label,side,match.split+' → '+expression,row.path,position(row)].join(' · ');
+      if (title) locate.title+='\n'+title;
+      locate.setAttribute('aria-label',locate.title);
+      return locate;
+    }
+
     compare() {
       if (!this.tabs.childElementCount) return;
       this.mark_entries();
@@ -2511,12 +2530,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         }
         // The first split need not lead to any shared callee. Use the
         // original call anchors even if the common segment is folded.
-        const locate=button(position(a.row)+' / '+position(b.row),
-          ()=>this.joins.fromBoundary({a,b,start:0,peerStart:0,size:complete && i===this.joins.prefix?i:0,
-            prefix:true,split:a.caller.name,diverges:true},locate,this.note),'concurrency-first-split');
-        locate.title=t('在两侧路径中定位首处分歧','Locate the first split in both paths');
-        locate.setAttribute('aria-label',locate.title+' · '+a.caller.name+' · '+locate.textContent);
-        this.note.replaceChildren(t('静态路径分歧','Selected static paths diverge at')+' · '+a.caller.name+' · ',locate);
+        const match={a,b,start:0,peerStart:0,size:complete && i===this.joins.prefix?i:0,
+          prefix:true,split:a.caller.name,diverges:true};
+        this.note.replaceChildren(el('strong','',t('静态路径分歧','Selected static paths diverge at')+' · '+match.split),
+          this.firstSplit(match,false),this.firstSplit(match,true));
         if (i) this.prefix(current.origin.entry,left,i);
         return;
       }

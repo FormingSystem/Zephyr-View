@@ -1892,9 +1892,18 @@ test('shared registrations align both access paths and expose the first differen
         split()[0].textContent!==split()[1].textContent && note().includes('process') &&
         !q('.concurrency-common-step'),'same callee but distinct columns');
       const first=()=>q('.concurrency-first-split'),move=()=>q('.concurrency-other-fork');
-      const old=first();
+      const old=first(),peer=q('.concurrency-first-peer'),beforePeer=sent.length;
+      const column=i=>split()[i].textContent.match(/L\d+:\d+/)[0];
+      check(old.textContent.includes(column(0)) && peer.textContent.includes(column(1)) &&
+        peer.title.includes('process → route') && peer.title===peer.getAttribute('aria-label'),'label each side with its exact call');
+      peer.click();
+      check(q('.concurrency-compare-side:last-child').contains(move()) && move().textContent.includes(column(0)),
+        'start directly in the comparison path, with a preview of the current column');
+      q('.concurrency-return-fork').click();
+      check(document.activeElement===peer && sent.length===beforePeer && panel.pinned===pin,
+        'return to the same side without an editor reveal or pin change');
       old.click();
-      check(document.activeElement===move() && move().textContent.includes(old.textContent.split(' / ')[1]),
+      check(document.activeElement===move() && move().textContent.includes(column(1)),
         'the first split previews the opposite call column, independent of later shared callees');
       const previous=q('.concurrency-route-prev'),next=q('.concurrency-route-next');
       next.click();
@@ -1909,8 +1918,8 @@ test('shared registrations align both access paths and expose the first differen
       check(note().includes('process') && move(),'a different call column replaces the common prefix');
       q('.concurrency-route-change').click();picks()[1].click();
       q('.concurrency-common-toggle').click();
-      old.click();
-      check(!move() && !old.isConnected,'a changed call invalidates the previous pair and both shortcuts');
+      old.click();peer.click();
+      check(!move() && !old.isConnected && !peer.isConnected,'a changed call invalidates the previous pair and both shortcuts');
       check(split().length===2 && note().includes('route') && split().every(el=>el.textContent.includes('L4:')),
         'changing a branch moves the first divergence');
       check(all('.concurrency-common-step').length===3 && all('.concurrency-route-change').every(node=>!node.getClientRects().length),
@@ -1939,7 +1948,7 @@ test('shared registrations align both access paths and expose the first differen
       follow.click();
       check(!q('.concurrency-located-call') && sides[0].contains(move()),'go back to the first split on this side');
       move().click();
-      check(sides[1].contains(move()) && move().textContent.includes(first().textContent.split(' / ')[0]) &&
+      check(sides[1].contains(move()) && move().textContent.includes(column(0)) &&
         points.every((node,i)=>node===split()[i] && node.getClientRects().length),'reuse both anchors after the merged prefix');
       move().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
       check(document.activeElement===first() && !move() && sent.length===beforeLocate && panel.pinned===pin &&
@@ -2133,6 +2142,8 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
       all('.concurrency-route-choice').at(-1).click();
       check(links()[0].textContent.includes('update') && joins.querySelector('.concurrency-walk').hidden &&
         marked().every(node=>node.classList.contains('concurrency-split')),'the same definition can also be the first fork');
+      check(distinct(q('.concurrency-first-peer'),second,'update(22)',innerWidth<700?'假':'False') &&
+        panel.root.scrollWidth<=panel.root.clientWidth+1,'the first split shows the same arguments and branch on a narrow pane');
       q('.concurrency-common-toggle').click();
       right('route-change').click();right('route-choice').click();
       check(joins.hidden && !marked().length && all('.concurrency-split').length===2,'identical incoming calls belong only in the prefix');
