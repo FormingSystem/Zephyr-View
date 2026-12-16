@@ -2400,7 +2400,24 @@ test('entry map pages bound entries before drawing and unfolds long private runs
       !one('.call-map-site[data-site="'+fn('phase4').calls[0].id+'"]'),'collapse in place and retain keyboard focus');
     search('thread_25');search('');click('.call-map-turn:enabled');
     check(one('.call-map-fold[aria-expanded=false]'),'revisit the collapsed page after filtering');
-    click('.call-map-fold');visit();
+    click('.call-map-fold');
+    const moveToEnd=()=>{
+      const list=one('.call-entries');
+      list.scrollTop=list.scrollHeight;
+      return list.scrollTop;
+    };
+    const mapTop=moveToEnd();
+    click('.call-origin-map');click('.call-more-results');
+    const listTop=moveToEnd();
+    click('.call-origin-map');
+    check(one('.call-map-pages').textContent.includes('25–27') && one('.call-map-fold[aria-expanded=true]') &&
+      one('.call-map-view').scrollTop===mapTop,'return to the same page, scroll offset and open chain');
+    click('.call-origin-map');
+    check(all('.call-origin').length===27 && one('.call-entries').scrollTop===listTop,'keep list batch and independent scroll');
+    search('thread_25');
+    click('.call-origin-map');
+    check(!one('.call-map-pages') && all('.call-map-entry').length===1,'a changed list query starts a new map');
+    search('');click('.call-map-turn:enabled');click('.call-map-fold');visit();
     check(one('.call-map-pages').textContent.includes('25–27 / 27'),'reopen the second page of the unfiltered map');
     const returned=messages.length;
     search('no such reader');
@@ -2465,6 +2482,8 @@ test('entry map pages bound entries before drawing and unfolds long private runs
     click('.call-origin-map');
     check(all('.call-origin').length===1 && one('.call-via').textContent==='via phase4','list shows the same route and reason');
     click('.call-origin-map');
+    check(one('.call-map-fold[aria-expanded=false]'),'keep a manually collapsed matching chain');
+    click('.call-map-fold');
     visit();
     check(one('.call-filter').value==='phase4 helpers.c' && one('.call-map-hit .call-map-site')===document.activeElement,
       'return to the exact filtered hit');

@@ -236,6 +236,7 @@ globalThis.ZephyrEntryMap=(()=>{
         matches=routes ? rows.filter(entry=>routes.via.has(entry)) : rows;
       }
       if (!matches.length) {
+        sources.activeMap=undefined;
         controls.collect();
         body.append(el('small','call-empty',t('没有匹配项','No matches')));
         return;
@@ -244,6 +245,7 @@ globalThis.ZephyrEntryMap=(()=>{
       const slot=page+'/'+sources.query;
       const result=sources.resumeMap || pages.get(slot) || {trace,hits,query:sources.query,index:page,open:new Set(),closed:new Set(),
         ...trace.entryMap(matches.slice(start,start+size))};
+      sources.activeMap=result;
       pages.delete(slot);
       pages.set(slot,result);
       if (pages.size>4) pages.delete(pages.keys().next().value);

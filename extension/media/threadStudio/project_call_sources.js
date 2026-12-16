@@ -44,6 +44,8 @@ globalThis.ZephyrCallSources=(()=>{
       this.trace=undefined;
       this.entryRows=undefined;
       this.mapPage=undefined;
+      this.activeMap=undefined;
+      this.entryReading=undefined;
       this.choices=[];
       this.scope=undefined;
       this.file='';
@@ -495,6 +497,27 @@ globalThis.ZephyrCallSources=(()=>{
       return {work,caption};
     }
 
+    // Park just the other view's reading point. The two views share a filter,
+    // but list batches, map folds and scroll offsets have different meanings.
+    switchEntries(list,mapped) {
+      const {trace,query,entryReading:prior}=this;
+      const saved=prior?.trace===trace && prior.query===query ? prior : undefined;
+      const body=list.querySelector('.call-results');
+      this.entryReading={trace,query,top:Number(body.dataset.returnTop ?? list.scrollTop),
+        page:mapped?this.activeMap:undefined,
+        limit:mapped?undefined:Number(body.dataset.batch ?? this.shown(body))};
+      this.mapPage=mapped?undefined:saved?.page?.index ?? 0;
+      this.resumeMap=saved?.page;
+      this.restoreCount=saved?.limit;
+      try {this.redraw(query);} finally {
+        this.resumeMap=undefined;
+        this.restoreCount=undefined;
+      }
+      const next=this.nav.root.querySelector('.call-entries');
+      next.scrollTop=saved?.top ?? 0;
+      next.querySelector('.call-origin-map').focus({preventScroll:true});
+    }
+
     drawRoots(list,bar) {
       const {el}=ThreadStudioUI,{t,trace,nav}=this;
       const n=trace.roots.length;
@@ -507,9 +530,7 @@ globalThis.ZephyrCallSources=(()=>{
       const mapped=this.mapPage!==undefined;
       if (n>1) {
         const toggle=this.action(mapped?t('入口列表','Entry list'):t('入口汇合图','Entry map'),()=>{
-          this.mapPage=mapped?undefined:0;
-          this.redraw(this.query);
-          nav.root.querySelector('.call-origin-map')?.focus({preventScroll:true});
+          this.switchEntries(list,mapped);
         },'call-origin-map');
         toggle.title=mapped?t('返回入口列表','Return to entry list'):
           t('查看多条最短路径在哪里汇合','Show where shortest paths converge');
