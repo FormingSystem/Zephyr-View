@@ -3461,6 +3461,27 @@ function exercise(markdown) {
     const destination=messages.at(-1);
     check(destination.within==='guides/b.md' && destination.kind==='guide' && destination.page===1,
       'normal click opens linked Markdown section within the manual');
+    send({type:'index',session:16,root:'/mixed'});
+    send({type:'query',query:'bus',kind:'doc',page:0});
+    send({...walkPage,session:16,sequence:1,kind:'doc',items:[markdown.mixed[0]]});
+    if (!wide) document.querySelector('summary').click();
+    const passage=document.querySelector('.manual-markdown');
+    const grids=[...passage.querySelectorAll('table')];
+    check(grids.length===2,'mixed prose and tables');
+    for (const [at,tableIndex,column] of [[1,0,'Board'],[2,-1],[3,1,'Mode'],[1,0,'Board'],[0,-1]]) {
+      passage.querySelector('mark[data-rank="'+at+'"]').click();
+      check(messages.at(-1).type==='occurrence' && messages.at(-1).at===at,'follow source ranks across tables');
+      const {preview,markdown:tokens,...location}=markdown.mixed[at];
+      send({type:'occurrence',session:16,sequence:1,item:{...location,windowId:51}});
+      check(passage.isConnected && grids.every(grid=>grid.isConnected),'keep both original tables');
+      const marked=passage.querySelectorAll('td.md-active-cell');
+      check(marked.length===Number(tableIndex>=0) && passage.querySelectorAll('th.md-active-column').length===marked.length,
+        'no highlights left in the previous table');
+      if (tableIndex>=0) check(grids[tableIndex].querySelector('th.md-active-column')?.textContent===column &&
+        marked[0].querySelector('.current-hit'),'update row and column in the destination table');
+      passage.querySelector('.md-link').click();
+      check(messages.at(-1).type==='manualLink' && messages.at(-1).at===at,'retained link follows new cursor');
+    }
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -3527,7 +3548,13 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     guides.add('guide','guides/a.md','# Start\n\n[jump](b.md#section-22)');
     guides.add('guide','guides/b.md',Array.from({length:23},(_,i)=>'# Section '+i).join('\n'));
     const internal=display(guides.search({query:'jump'}).items[0]);
-    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,
+    const mixedIndex=new ManualIndex();
+    mixedIndex.add('doc','doc/test.md',['# I/O','bus [help](https://example.org)','','Board | Value','--- | ---',
+      'bus | tx','','another bus','','Device | Mode','--- | ---','rx | **bus**'].join('\n'));
+    const start=mixedIndex.search({query:'bus',kind:'doc'}).items[0];
+    const mixed=[0,1,2,3].map(i=>mixedIndex.occurrence(start,i));
+    mixed[0]={...start,windowId:51,markdown:{...start.markdown,ranks:mixedIndex.markdownMatches(start)}};
+    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,mixed,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));

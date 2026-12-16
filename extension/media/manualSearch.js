@@ -2074,12 +2074,14 @@
     const from=state.marks.get(prior.point.offset), to=state.marks.get(item.point.offset);
     if (!from?.classList.contains('current-hit') || !to ||
         to.textContent!==item.preview.slice(item.point.offset,item.point.offset+item.match.length)) return;
-    if (owner===body) {
-      if (prior.markdown!==item.markdown || Number(to.dataset.rank)!==item.point.at) return;
-    } else {
-      from.closest('td').classList.remove('md-active-cell');
-      owner.querySelector('.md-active-column')?.classList.remove('md-active-column');
-      selectCell(to.closest('td'));
+    if (owner===body && (prior.markdown!==item.markdown || Number(to.dataset.rank)!==item.point.at)) return;
+    const before=from.closest('td'),after=to.closest('td');
+    if (before!==after) {
+      if (before) {
+        before.classList.remove('md-active-cell');
+        before.closest('table').querySelector('.md-active-column')?.classList.remove('md-active-column');
+      }
+      if (after) selectCell(after);
     }
     from.classList.remove('current-hit');
     to.classList.add('current-hit');
@@ -2101,7 +2103,10 @@
     if (item.file.endsWith('.rst')) body.classList.add('rst');
     const refs=new Set(item.references), noRefs=new Set();
     const examples=new Map(item.examples?.map((sample,i)=>[sample.start,i]));
-    const prose=new Map();
+    // With no example controls tied to a particular cursor, all visible
+    // tables and prose can share the same bounded source-offset index.
+    const together=ranks && !examples.size;
+    const passage=new Map();
     let sourceRanks;
     function register(owner,marks) {
       if (!ranks || !marks.size) return;
@@ -2122,15 +2127,17 @@
         if (tag==='a') inLink=false;
         if (tag==='table') {
           labelColumns(parent);
-          register(parent,table.marks);
-          if (table.marks.has(item.point?.offset) && !parent.querySelector('button,img')) {
-            previewHits.set(parent,{...table,table:parent,end:i,item});
+          if (!together) {
+            register(parent,table.marks);
+            if (table.marks.has(item.point?.offset) && !parent.querySelector('button,img')) {
+              previewHits.set(parent,{...table,table:parent,end:i,item});
+            }
           }
           table=undefined;
         }
         parent=parent.parentElement;
       } else if (nesting>0) {
-        if (tag==='table') table={start:i,marks:new Map()};
+        if (tag==='table') table={start:i,marks:together ? passage : new Map()};
         const node=tag==='a' ? manualAction(item,'manualLink',token) : el(tag,'');
         if (tag==='a') {
           node.className='md-link';
@@ -2157,12 +2164,12 @@
         renderPassage(node,item,token.text,active,inLink ? noRefs : refs,true);
         if (Number.isInteger(token.offset)) {
           if (table && parent.closest('td')) indexMarks(table.marks,node,previous,token.offset);
-          else if (!table && ranks && !inLink) indexMarks(prose,node,previous,token.offset);
+          else if (!table && ranks && !inLink) indexMarks(passage,node,previous,token.offset);
         }
         if (node!==parent) parent.append(node);
       }
     }
-    register(body,prose);
+    register(body,passage);
     // The search runs on source, including image paths, link destinations,
     // markup and escaped text which have no visible rendered equivalent.
     const heading=body.firstElementChild;
@@ -2177,8 +2184,8 @@
     // API references capture only a name. Example actions capture the
     // current hit and must be rebuilt when the user steps through a section.
     const title=heading?.matches('h1,h2,h3,h4,h5,h6') ? heading : undefined;
-    if (prose.has(item.point?.offset) && !body.querySelector('table,button:not(.md-link,.api-reference,.md-image),.md-source-hit')) {
-      previewHits.set(body,{item,body,heading:title,marks:prose});
+    if (together && passage.has(item.point?.offset) && !body.querySelector('.md-source-hit')) {
+      previewHits.set(body,{item,body,heading:title,marks:passage});
     }
     if (title) {
       heading.className='preview-title';
