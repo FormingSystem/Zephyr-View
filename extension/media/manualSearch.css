@@ -178,6 +178,12 @@ details[open] .where {display:none;}
 .match-search {display:flex;align-items:center;gap:.6em;margin:.4em .25em;}
 .match-search small {white-space:nowrap;font-variant-numeric:tabular-nums;}
 .match-search input {min-width:0;}
+.match-search:has(.match-column:not([hidden])) {flex-wrap:wrap;}
+.match-search .match-column {
+  width:100%;min-width:0;max-width:100%;font:inherit;padding:.2em .35em;
+  color:var(--vscode-dropdown-foreground,CanvasText);background:var(--vscode-dropdown-background,Canvas);
+  border:1px solid var(--vscode-dropdown-border,var(--rule));border-radius:3px;
+}
 .match-current-line {flex:none;padding-inline:.45em;border-color:var(--rule);font-variant-numeric:tabular-nums;}
 .match-scopes {display:flex;flex-wrap:wrap;gap:.25em;padding:0 .25em .35em;}
 .match-scopes button {padding:.15em .5em;border-color:var(--rule);font-variant-numeric:tabular-nums;}
@@ -219,7 +225,7 @@ details[open] .where {display:none;}
   background:var(--vscode-list-inactiveSelectionBackground,rgba(90,140,210,.15));
   box-shadow:inset 3px 0 var(--vscode-focusBorder,Highlight);
 }
-.match-rows code {font:inherit;color:var(--vscode-editor-foreground,CanvasText);word-break:break-all;}
+.match-rows code {font:inherit;color:var(--vscode-editor-foreground,CanvasText);overflow-wrap:anywhere;}
 .match-rows button+button {border-top-color:var(--rule);}
 .match-rows mark {background:var(--vscode-editor-findMatchHighlightBackground,rgba(210,160,0,.3));color:inherit;font-weight:600;}
 mark.current-hit {

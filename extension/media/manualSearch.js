@@ -883,10 +883,38 @@
   scopeButton('@example',t('示例内','In examples'));
   scopeButton('@outside',t('示例外','Outside examples'));
   scopeButton('@table',t('表格内','In tables'));
+  const columnSelect=el('select','match-column');
+  columnSelect.hidden=true;
+  columnSelect.setAttribute('aria-label',t('筛选表格列','Filter table column'));
+  function columnFilter(value) {
+    const words=matchFilter.value.trim().split(/\s+/).filter(word=>word && !/^@col:\d+$/i.test(word));
+    return [value,...words.filter(word=>!value || word.toLowerCase()!=='@example')].filter(Boolean).join(' ');
+  }
+  columnSelect.addEventListener('change',()=>{
+    const filter=columnFilter(columnSelect.value);
+    if (filter.length<=matchFilter.maxLength) previewFilter(filter);
+  });
+  function showColumns(columns,filter) {
+    columnSelect.hidden=!columns;
+    if (!columns) return;
+    const key=JSON.stringify(columns);
+    if (columnSelect.dataset.key!==key) {
+      columnSelect.dataset.key=key;
+      columnSelect.replaceChildren(new Option(t('全部列','All columns'),''));
+      for (const [number,name] of columns) {
+        const label=t('第 '+number+' 列','Column '+number);
+        columnSelect.add(new Option(name?label+' · '+name:label,'@col:'+number));
+      }
+    }
+    const active=filter.toLowerCase().split(/\s+/).find(term=>/^@col:\d+$/.test(term));
+    columnSelect.value=active || '';
+    if (columnSelect.selectedIndex<0) columnSelect.selectedIndex=0;
+    for (const option of columnSelect.options) option.disabled=columnFilter(option.value).length>matchFilter.maxLength;
+  }
   function syncScopes(counts) {
     if (scopes.hidden) return;
     const words=matchFilter.value.trim().split(/\s+/).filter(Boolean);
-    const kept=words.filter(word=>!/^@(example|outside|table)$/i.test(word));
+    const kept=words.filter(word=>!/^@(example|outside|table|col:\d+)$/i.test(word));
     for (const control of scopes.children) {
       const key=control.dataset.scope;
       const pressed=words.some(word=>word.toLowerCase()===key);
@@ -904,6 +932,7 @@
   matchHeading.id='match-heading';
   matchHeader.append(matchHeading,dismiss);
   matchDialog.setAttribute('aria-labelledby',matchHeading.id);
+  matchSearch.append(columnSelect);
   matchDialog.append(matchHeader,matchSearch,scopes,terms,companions,matchRows,matchPages,applySubset);
   main.append(matchDialog);
   let listScope,pendingList,lastMatches,matchTimer;
@@ -1006,7 +1035,7 @@
     if (!matchDialog.open) return;
     matchDialog.close();
     matchFilter.value='';
-    scopes.hidden=true;
+    scopes.hidden=columnSelect.hidden=true;
     matchCount.textContent='';
     terms.replaceChildren();
     companions.replaceChildren();
@@ -1200,6 +1229,7 @@
     recentPages.set(key,data);
     if (recentPages.size>8) recentPages.delete(recentPages.keys().next().value);
     pendingList=undefined;
+    showColumns(data.columns,filter);
     scopes.hidden=!item || !(data.exampleCount || data.tableCount);
     if (!scopes.hidden) {
       for (const control of scopes.children)

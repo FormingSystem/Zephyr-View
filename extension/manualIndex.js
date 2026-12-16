@@ -461,6 +461,46 @@ function markScopes(blocks,tables,offsets) {
   return {exampleCount,tableCount,inside};
 }
 
+// Index only hits in actual Markdown data rows. A cell ordinal is
+// different from the source column, especially after a literal \| or a
+// block quote. Walk each matching row once, even on dense repeated hits.
+function tableColumns(row,{offsets,starts}) {
+  const columns=new Uint16Array(offsets.length),names=new Map();
+  const {body}=row;
+  for (const {bodyFrom,to,headers,quotes} of row.markdown.tables) {
+    let start,stop=0,column;
+    for (let i=occurrencesBefore(offsets,bodyFrom);i<offsets.length && offsets[i]<to;i++) {
+      const hit=offsets[i];
+      if (hit>=stop) {
+        const line=rankAtOrBefore(starts,hit);
+        start=starts[line];
+        stop=starts[line+1] ?? body.length;
+        for (let n=0;n<=quotes;n++) {
+          while (body[start]===' ' || body[start]==='\t') start++;
+          if (n<quotes && body[start]==='>') start++;
+        }
+        if (body[start]==='|') start++;
+        column=1;
+      }
+      if (hit<start) continue;
+      while (start<hit) {
+        if (body[start]==='|' && body[start-1]!=='\\') column++;
+        start++;
+      }
+      if (column>headers.length || column>65535 || (body[hit]==='|' && body[hit-1]!=='\\')) continue;
+      columns[i]=column;
+      const title=headers[column-1];
+      if (!names.has(column)) names.set(column,title);
+      else if (names.get(column)!==title) names.set(column,'');
+    }
+  }
+  // Keep the message small for wide tables. Exact @col:N filters still work.
+  const options=[...names].sort(([a],[b])=>a-b).slice(0,64);
+  return {columns,options};
+}
+
+const columnTerm=/^@col:(\d+)$/;
+
 // Count each destination against the same words and source range. Reuse
 // the base indices so switching scope does not scan the same lines again.
 function textPositions(row,positions,filter) {
@@ -480,6 +520,22 @@ function textPositions(row,positions,filter) {
 
 function scopedPositions(row,positions,filter) {
   const terms=filter.split(' ');
+  const column=row.markdown && terms.find(term=>columnTerm.test(term));
+  if (column) {
+    const key=terms.filter(term=>!columnTerm.test(term)).join(' ');
+    const base=key ? reuseReading(positions.recent,key,()=>scopedPositions(row,positions,key)) : undefined;
+    const target=Number(column.slice(5));
+    const {columns}=positions;
+    const ids=[];
+    if (target && columns && terms.every(term=>!columnTerm.test(term) || term===column)) {
+      const length=base?.ids.length ?? columns.length;
+      for (let i=0;i<length;i++) {
+        const index=base ? base.ids[i] : i;
+        if (columns[index]===target) ids.push(index);
+      }
+    }
+    return {filter,ids:Uint32Array.from(ids),counts:base?.counts};
+  }
   const example=terms.includes('@example'),outside=terms.includes('@outside');
   const table=!!row.markdown && terms.includes('@table');
   if (!example && !outside && !table) return textPositions(row,positions,filter);
@@ -575,7 +631,7 @@ function filterPositions(row,positions,filter) {
   // Only an all-text prefix can be narrowed. L1 can become L10 or L1x.
   let candidates;
   for (const [prefix,entry] of positions.recent) {
-    if (filter.startsWith(prefix) && !prefix.split(' ').some(term=>sectionAddress.test(term) || term==='@example' || term==='@outside' || term==='@table') &&
+    if (filter.startsWith(prefix) && !prefix.split(' ').some(term=>sectionAddress.test(term) || columnTerm.test(term) || term==='@example' || term==='@outside' || term==='@table') &&
         (!candidates || entry.ids.length<candidates.length)) candidates=entry.ids;
   }
   positions.lines ??= matchLines(offsets,starts);
@@ -1327,7 +1383,11 @@ class ManualIndex {
     const key=JSON.stringify([item.id,item.match,item.point.exact,item.point.total]);
     const tables=this.positionTables;
     let current=tables.get(key);
-    if (current===this.active && current && (!filter || current.filtered?.filter===filter)) return current;
+    // Ordinary stepping has no need for the column picker. Only requests
+    // with a filter (including the empty match-page filter) need this map.
+    const needsColumns=filter!==undefined && row.markdown?.tables;
+    if (current===this.active && current && (!filter || current.filtered?.filter===filter) &&
+        !(needsColumns && current.tableCount && !current.columns)) return current;
     if (current) tables.delete(key);
     else {
       const offsets=new Uint32Array(item.point.total);
@@ -1338,9 +1398,10 @@ class ManualIndex {
       const scopes=row.block ? {exampleCount:offsets.length} : markScopes(this.examplesFor(row),row.markdown?.tables,offsets);
       current={offsets,starts:lineStarts(row.body),...scopes};
     }
+    if (needsColumns && current.tableCount && !current.columns) Object.assign(current,tableColumns(row,current));
     if (filter) matchingPositions(row,current,filter);
     current.bytes=current.offsets.byteLength+current.starts.byteLength+
-      (current.lines?.byteLength || 0)+(current.inside?.byteLength || 0);
+      (current.lines?.byteLength || 0)+(current.inside?.byteLength || 0)+(current.columns?.byteLength || 0);
     if (current.recent) for (const {ids} of current.recent.values()) current.bytes+=ids.byteLength;
     let bytes=current.bytes;
     for (const table of tables.values()) bytes+=table.bytes;
@@ -1380,6 +1441,7 @@ class ManualIndex {
       });
     }
     const result={start,rows,total,filter};
+    if (positions.options?.length>1) result.columns=positions.options;
     if (positions.inside) {
       if (positions.exampleCount) result.exampleCount=positions.exampleCount;
       if (positions.tableCount) result.tableCount=positions.tableCount;

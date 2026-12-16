@@ -169,7 +169,12 @@ function indexMarkdown(text, fallback, emit, exampleLimit) {
     // block quotes. Pipes in a fenced example never produce a table token.
     if (token.type==='table_open') {
       const [first,last]=token.map;
-      tables.push({from:starts[first]-starts[line],to:(starts[last] ?? source.length)-starts[line]});
+      const headers=[];
+      for (let j=i+1;j<tokens.length && tokens[j].type!=='thead_close';j++) {
+        if (tokens[j].type==='inline') headers.push(tokens[j].content.slice(0,64));
+      }
+      tables.push({from:starts[first]-starts[line],to:(starts[last] ?? source.length)-starts[line],
+        bodyFrom:(starts[first+2] ?? source.length)-starts[line],headers,quotes});
     }
     if (token.level || !token.map) continue;
     const [first,last]=token.map;

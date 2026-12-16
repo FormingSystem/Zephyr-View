@@ -1331,6 +1331,37 @@ test('Markdown table matches follow parsed rows, retain exact columns and share 
   assert.equal(only.active.inside,undefined);
 });
 
+test('table column selection skips prose and code, follows quoted and escaped pipes, and retains exact offsets',()=>{
+  const index=new ManualIndex();
+  index.add('guide','io.md',['# Ports','FLAG','','> | RX | TX |','> | --- | --- |',
+    '> | RX \\| FLAG | FLAG FLAG |','> | two | FLAG |','','RX | TX','--- | ---',
+    'FLAG | FLAG','','~~~','x | FLAG','~~~'].join('\n'));
+  const [item]=index.search({query:'FLAG'}).items;
+  const page=filter=>index.matchPage(item,0,filter,3);
+  assert.equal(index.occurrence(item,2).point.at,2);
+  assert.equal(index.active.columns,undefined,'stepping skips the column index');
+  assert.deepEqual(page('').columns,[[1,'RX'],[2,'TX']]);
+  const columns=index.active.columns;
+  assert.equal(columns.byteLength,2*item.point.total);
+  assert.deepEqual(page('@col:1').rows.map(r=>r.at),[1,5]);
+  assert.deepEqual(page('@col:2').rows.map(r=>r.at),[2,3,4,6]);
+  const filtered=page('@COL:2 @table L6-7');
+  assert.equal(filtered.retained,1);
+  assert.deepEqual(filtered.rows.map(r=>r.column),[17,22,10]);
+  assert.equal(index.occurrence(item,1,false,'@col:2 L6-7').point.at,3);
+  assert.equal(page('@col:2 two').total,1);
+  assert.equal(page('@col:2 @example').total,0);
+  assert.equal(page('@col:1 @col:2').total,0);
+  assert.equal(page('@col:0').total,0);
+  assert.equal(page('@col:9').total,0);
+  assert.equal(index.active.columns,columns);
+  assert.equal(page('two').total,1);
+  index.add('doc','matrix.md',['# Matrix','| RX | Mode |','| --- | --- |','| FLAG | FLAG |',
+    '','| RX | TX |','| --- | --- |','| FLAG | FLAG |'].join('\n'));
+  const matrix=index.search({kind:'doc',query:'FLAG'}).items[0];
+  assert.deepEqual(index.matchPage(matrix,0,'@col:2').columns,[[1,'RX'],[2,'']]);
+});
+
 test('scoped matches keep ranks across pages, edits and filters that find only prose',()=>{
   const index=new ManualIndex();
   const code=Array.from({length:40},(_,i)=>'  fifo('+(i%2?'RX':'TX')+');');
@@ -2800,12 +2831,24 @@ function exercise(markdown) {
     check(body.querySelector('td.md-active-cell code .current-hit')?.textContent==='CONFIG_LED' &&
       body.querySelector('th.md-active-column')?.textContent==='Value','pair the current cell with its column header');
     pickMatches();
-    send({...messages.at(-1),start:0,total:5,tableCount:1,rows:matchPage.rows});
+    const columns=[[1,'Task'],[2,'Value']];
+    send({...messages.at(-1),start:0,total:5,tableCount:2,columns,rows:matchPage.rows});
     const tableOnly=scopes.querySelector('[data-scope="@table"]');
-    check(!scopes.hidden && !tableOnly.hidden && codeOnly.hidden && tableOnly.textContent.endsWith('1'),'only table filter applies');
+    check(!scopes.hidden && !tableOnly.hidden && codeOnly.hidden && tableOnly.textContent.endsWith('2'),'only table filter applies');
     tableOnly.click();
     check(messages.at(-1).filter==='@table','filter to real table rows');
-    send({...messages.at(-1),start:0,total:1,tableCount:1,scopeCounts:{table:1},rows:[matchPage.rows[0]]});
+    send({...messages.at(-1),start:0,total:2,tableCount:2,columns,scopeCounts:{table:2},rows:matchPage.rows});
+    const column=picker.querySelector('.match-column');
+    const valueColumn=column.options[2];
+    check(!column.hidden && valueColumn.text.endsWith('Value'),'table columns are named');
+    column.value='@col:2';
+    column.dispatchEvent(new Event('change'));
+    check(messages.at(-1).filter==='@col:2 @table','refine by column without losing table scope');
+    send({...messages.at(-1),start:0,total:1,tableCount:2,columns,scopeCounts:{table:2},rows:[matchPage.rows[0]]});
+    check(column.options[2]===valueColumn && column.value==='@col:2','keep the same options when filtering');
+    column.value='';
+    column.dispatchEvent(new Event('change'));
+    check(picker.querySelector('.match-filter').value==='@table','restore prior filter');
     check(tableOnly.getAttribute('aria-pressed')==='true' && !picker.querySelector('.apply-subset').hidden,'apply table hits as selection');
     picker.dispatchEvent(new Event('cancel',{cancelable:true}));
     check(!body.querySelector('img,script,iframe') && body.querySelector('.md-alt')?.textContent==='preview',
