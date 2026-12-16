@@ -2170,6 +2170,7 @@
         }
         if (token.start!==undefined) node.start=token.start;
         if (token.align) node.dataset.align=token.align;
+        if (token.columnWidth) node.style.setProperty('--manual-column',token.columnWidth+'%');
         parent.append(node);
         parent=node;
       } else if (tag==='img') parent.append(manualImage(item,token,inLink));

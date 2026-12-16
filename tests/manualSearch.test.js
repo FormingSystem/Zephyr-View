@@ -1376,6 +1376,7 @@ test('Zephyr list-tables use original lines and selectable columns across prose,
   assert.equal(tokens.filter(t=>t.nesting===1 && t.tag==='li').length,2);
   assert.equal(tokens.find(t=>t.chapter).chapter.title,'Read');
   assert.ok(tokens.some(t=>t.tag==='caption'));
+  assert.deepEqual(tokens.filter(t=>t.columnWidth).map(t=>Math.round(t.columnWidth)),[33,67]);
   assert.equal(index.matchPage(item,0).tableCount,4);
   assert.deepEqual(index.matchPage(item,0).columns,[[1,'Port'],[2,'Action']]);
   assert.deepEqual(index.matchPage(item,0,'@table').rows.map(r=>r.at),[1,2,3,4]);
@@ -1419,6 +1420,56 @@ test('RST table text filters span sibling cells without changing hit coordinates
   assert.equal(next.point.at,3);
   assert.equal(next.point.column,13);
   assert.equal(index.matchPage(item,0,'cursor @col:1').rows[1].context,matched.rows[1].context);
+});
+
+test('list-table code keeps both scopes, exact column ranks and literal nested syntax',()=>{
+  const index=new ManualIndex();
+  const lines=['West','====','','flag outside','','.. code-block:: none','','   flag separate','',
+    '.. list-table::','   :header-rows: 1','','   * - Option','     - Description',
+    '   * - flag mode','     - flag details','','       .. code-block:: none','',
+    '          - flag','          + flag','','       flag continued','','       .. code-block:: c','',
+    '          flag();','','   * - other','     - Different flag','',
+    '       .. _`TSC meeting`: https://example.org/test','','   * - last','     - end'];
+  index.add('doc','doc/west.rst',lines.join('\r\n'));
+  const [item]=index.search({query:'flag'}).items;
+  assert.deepEqual(item.examples.map(c=>c.code),['flag separate','- flag\n+ flag','flag();']);
+  assert.equal(item.markdown.tokens.filter(t=>t.tag==='pre').length,3);
+  assert.ok(item.markdown.tokens.some(t=>t.tag==='p' && t.nesting===1));
+  assert.ok(item.markdown.tokens.some(t=>t.text?.includes('https://example.org/test')));
+  assert.ok(!item.markdown.tokens.some(t=>t.tag==='a' || t.tag==='ul'));
+  const page=filter=>index.matchPage(item,0,filter);
+  const hits=filter=>page(filter).rows.map(r=>r.line);
+  assert.deepEqual(hits('@table'),[15,16,20,21,23,27,30]);
+  assert.deepEqual(hits('@example'),[8,20,21,27]);
+  assert.deepEqual(hits('@outside @table'),[15,16,23,30]);
+  assert.deepEqual(hits('@col:2 @outside'),[16,23,30]);
+  assert.deepEqual(hits('@col:2 @example'),[20,21,27]);
+  assert.deepEqual(hits('@col:2 @outside @example'),[]);
+  assert.deepEqual(hits('@table @example L21-27 mode'),[21,27]);
+  assert.deepEqual(page('mode').scopeCounts,{example:3,outside:3,table:6});
+  assert.deepEqual(page('@outside mode').columnCounts,[1,2]);
+  assert.deepEqual(page('@col:1 @example').rows,[]);
+  const next=index.occurrence(item,1,false,'@table @example');
+  assert.equal(next.line,21);
+  assert.equal(next.point.column,12);
+  assert.equal(next.examples[1].active,9);
+  const [directive]=index.search({query:'code-block'}).items;
+  const token=index.occurrence(directive,1);
+  assert.ok(token.markdown.tokens.some(t=>t.text?.includes('.. code-block:: none')));
+  assert.deepEqual(token.examples.map(c=>c.code),['flag separate','flag();']);
+});
+
+test('a clipped last table cell keeps the complete code and its overlapping scope',()=>{
+  const index=new ManualIndex();
+  index.add('doc','doc/west.rst',['West','====','','.. list-table::','',
+    '   * - Manifest','     - Options','','       .. code-block:: none','','          foo foo',
+    '','After the table.','preamble '.repeat(550)].join('\n'));
+  const [item]=index.search({query:'foo'}).items;
+  assert.equal(item.examples[0].code,'foo foo');
+  assert.equal(index.matchPage(item,0,'@table @example').total,2);
+  assert.equal(index.matchPage(item,0,'@outside @table').total,0);
+  assert.equal(index.matchPage(item,0,'@example @col:2 manifest').total,2);
+  assert.equal(index.active.inside,undefined);
 });
 
 test('a short RST table near the end keeps the worker window shared with surrounding prose',()=>{

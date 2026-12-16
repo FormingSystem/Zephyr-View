@@ -10,10 +10,12 @@ function readTable(body,lines,start,end) {
   const heading=lines[start], title=heading[0].match(directive)[0];
   const from=heading.index,to=lines[end-1].index+lines[end-1][0].length;
   if (to-from>65536) return;
-  let i=start+1,head=0;
+  let i=start+1,head=0,weights;
   while (i<end && lines[i][0].trim()) {
     const option=/^[ \t]+:(header-rows|widths|width|align|name|class|stub-columns):[ \t]*(.*?)\s*$/i.exec(lines[i][0]);
     if (!option) return;
+    if (option[1].toLowerCase()==='widths' && option[2].length<=384)
+      weights=option[2].split(/[, \t]+/).map(Number);
     if (option[1].toLowerCase()==='header-rows') {
       if (!/^[01]$/.test(option[2])) return;
       head=Number(option[2]);
@@ -44,7 +46,29 @@ function readTable(body,lines,start,end) {
       if (!cell || !line.startsWith(prefix) || line.search(/\S/)<cell.margin) return;
       // Standalone labels between two rows are not part of either cell.
       if (/^\s+\.\. _[\w.:-]+:\s*$/.test(line) && lines[i+1]?.[0].startsWith(outer)) continue;
-      if (/^\s*\.\.(?:\s|$)/.test(line)) return;
+      if (/^\s*\.\.(?:\s|$)/.test(line)) {
+        // Keep external target definitions as searchable text only. A
+        // table must never turn a documentation URL into a reader action.
+        if (/^\s+\.\. _(?:`[^`]+`|[\w.:-]+):\s+https?:\/\/[^\s<>]+\s*$/i.test(line)) {
+          cell.end=index+line.length;
+          continue;
+        }
+        if (cell.items || line.search(/\S/)!==cell.margin ||
+            !/^\s+\.\.\s+(?:code-block|code|sourcecode)::\s+[\w.+-]+\s*$/i.test(line)) return;
+        // Skip the entire literal region. The regular example parser
+        // decides whether its exact source range is safe to copy.
+        let last=i;
+        while (i+1<end) {
+          const next=lines[i+1][0];
+          if (next.trim() && next.search(/\S/)<=cell.margin) break;
+          i++;
+          if (next.trim()) last=i;
+        }
+        cell.end=lines[last].index+lines[last][0].length;
+        (cell.blocks??=[]).push({start:index,end:cell.end});
+        continue;
+      }
+      if (cell.blocks && marker) return;
       cell.end=index+line.length;
       if (marker) bullet(index+marker[1].length);
       continue;
@@ -60,7 +84,13 @@ function readTable(body,lines,start,end) {
   const width=rows[0]?.cells.length;
   if (!width || width>64 || rows.length<=head || rows.some(r=>r.cells.length!==width)) return;
   const headers=rows[0].cells.map(c=>head ? body.slice(c.start,c.end).trim().replace(/\s+/g,' ').slice(0,64) : '');
-  return {from,to,caption:from+title.length,captionEnd:from+heading[0].length,headers,head,rows};
+  let widths;
+  if (weights?.length===width && weights.every(n=>Number.isInteger(n) && n>0 && n<=9999)) {
+    const sum=weights.reduce((a,b)=>a+b);
+    // Ignore degenerate ratios that squeeze a column down to a few pixels.
+    if (weights.every(n=>n*width*3>=sum)) widths=weights.map(n=>100*n/sum);
+  }
+  return {from,to,caption:from+title.length,captionEnd:from+heading[0].length,headers,head,rows,widths};
 }
 
 function tablesFor(row) {

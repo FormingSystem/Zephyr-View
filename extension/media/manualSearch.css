@@ -516,6 +516,9 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
   font-weight:600;
   padding-block-end:.4em;
 }
+.manual-markdown.rst :is(th,td) {width:var(--manual-column,auto);}
+.manual-markdown td > p:first-child {margin-top:0;}
+.manual-markdown td > p:last-child {margin-bottom:0;}
 .manual-markdown td > ul {margin:0;padding-inline-start:1.25em;}
 .manual-markdown :is(th,td) {
   text-align:start;
@@ -529,6 +532,7 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
 .manual-markdown tbody tr:hover {background:var(--vscode-list-hoverBackground,rgba(128,128,128,.06));}
 @container (max-width:32em) {
   .manual-markdown :is(table,caption,tbody,tr,td) {display:block;}
+  .manual-markdown.rst td {width:auto;}
   .manual-markdown thead:not(:has(.current-hit,button)) {
     position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
   }

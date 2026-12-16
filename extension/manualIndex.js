@@ -301,12 +301,14 @@ function blockPreview(body,{language,indent,prefixes,padding,caption},offset) {
   return {start:0,end:body.length,language,active,code,...(caption && {caption})};
 }
 
-function codeExamples(blocks,text,begin,offset) {
+function codeExamples(blocks,text,begin,offset,rst) {
   const examples=[];
   for (const block of blocks) {
     if (block.start<begin) continue;
-    if (block.end>begin+text.length) break;
-    const start=block.start-begin,end=block.end-begin;
+    // RST boundaries include the trailing blank lines. A table page
+    // can end at the last code character, before those separators.
+    if ((rst ? block.to : block.end)>begin+text.length) break;
+    const start=block.start-begin,end=Math.min(block.end-begin,text.length);
     const from=block.from-begin,to=block.to-begin;
     const inside=offset>=start && offset<end;
     // Preserve a match on the directive or the closing fence itself.
@@ -381,14 +383,49 @@ function rstWindow(preview,begin,examples,tables,page,resolve,isPicture) {
       visible.set(table.from-begin,{table,first:table.head,last:table.rows.length,end:table.to});
   }
   function renderTable({table,first,last}) {
-    const {rows,head,headers,caption,captionEnd}=table;
+    const {rows,head,headers,caption,captionEnd,widths}=table;
+    function paragraphs(start,end) {
+      const content=preview.slice(start,end);
+      if (!content.trim()) return;
+      let at=start;
+      for (const gap of content.matchAll(/\n[ \t]*\n(?:[ \t]*\n)*/g)) {
+        if (start+gap.index>at) {
+          open('p');
+          inline(at,start+gap.index);
+          close('p');
+        }
+        at=start+gap.index+gap[0].length;
+      }
+      if (at===start) inline(start,end);
+      else if (at<end) {
+        open('p');
+        inline(at,end);
+        close('p');
+      }
+    }
     function renderRow(row,tag,repeat=false) {
       open('tr');
       for (const [index,cell] of row.cells.entries()) {
         open(tag);
+        if (widths && (tag==='th' || (!head && row===rows[first]))) tokens.at(-1).columnWidth=widths[index];
         // A repeated header is context only. Its original line is off-page.
         if (repeat) tokens.push({text:headers[index]});
-        else if (cell.items) {
+        else if (cell.blocks) {
+          let at=cell.start-begin;
+          for (const block of cell.blocks) {
+            const start=block.start-begin;
+            paragraphs(at,start);
+            at=block.end-begin;
+            if (blocks.has(start)) tokens.push({tag:'pre',start});
+            else {
+              // Unsupported options and hits in the directive stay literal.
+              open('pre');
+              text(start,at);
+              close('pre');
+            }
+          }
+          paragraphs(at,cell.end-begin);
+        } else if (cell.items) {
           inline(cell.start-begin,cell.items[0].at-begin);
           open('ul');
           for (const [i,item] of cell.items.entries()) {
@@ -397,7 +434,7 @@ function rstWindow(preview,begin,examples,tables,page,resolve,isPicture) {
             close('li');
           }
           close('ul');
-        } else inline(cell.start-begin,cell.end-begin);
+        } else paragraphs(cell.start-begin,cell.end-begin);
         close(tag);
       }
       close('tr');
@@ -667,24 +704,35 @@ function occurrencesBefore(offsets,position) {
 // editor coordinates. The end column includes a hit starting there.
 const sectionAddress=/^l(\d+)(?::(\d+)(?:-(?:l?(\d+):)?(\d+))?|-l?(\d+))?$/;
 
-// Copyable examples and supported tables are disjoint parser ranges. Share
-// one byte per occurrence across scopes, and none for homogeneous results.
+// RST examples can be embedded in table cells. Keep both scope bits on
+// the same source rank. Uniform searches need no per-hit scope buffer.
 const exampleHit=1,tableHit=2;
 function markScopes(blocks,tables,offsets) {
-  let inside;
+  let inside,uniform=0,overlap=0;
   function mark(ranges,kind) {
     let count=0;
     for (const {from,to} of ranges) {
       const first=occurrencesBefore(offsets,from),end=occurrencesBefore(offsets,to);
       if (first===end) continue;
       count+=end-first;
-      if (count!==offsets.length) (inside??=new Uint8Array(offsets.length)).fill(kind,first,end);
+      if (end-first===offsets.length && !inside) {
+        uniform|=kind;
+        if (uniform===(exampleHit|tableHit)) overlap=count;
+        continue;
+      }
+      inside??=new Uint8Array(offsets.length).fill(uniform);
+      if (kind===exampleHit) inside.fill(kind,first,end);
+      else for (let id=first;id<end;id++) {
+        if (inside[id]&exampleHit) overlap++;
+        inside[id]|=tableHit;
+      }
     }
     return count;
   }
   const exampleCount=mark(blocks,exampleHit),tableCount=mark(tables || [],tableHit);
-  if (exampleCount===offsets.length || tableCount===offsets.length) inside=undefined;
-  return {exampleCount,tableCount,inside};
+  const homogeneous=n=>!n || n===offsets.length;
+  if (homogeneous(exampleCount) && homogeneous(tableCount)) inside=undefined;
+  return {exampleCount,tableCount,inside,overlap};
 }
 
 // Index only hits in actual data rows. A cell ordinal is
@@ -770,29 +818,31 @@ function textPositions(row,positions,filter) {
   const entry={filter,ids};
   if (positions.inside || positions.options?.length>1) {
     const counts=positions.options?.length>1 ? new Map(positions.options.map(([n])=>[n,0])) : undefined;
-    let example=0,table=0;
+    let example=0,table=0,overlap=0;
     for (const id of ids) {
       const kind=positions.inside?.[id];
-      if (kind===exampleHit) example++;
-      else if (kind===tableHit) table++;
+      if (kind&exampleHit) example++;
+      if (kind&tableHit) table++;
+      if (kind===(exampleHit|tableHit)) overlap++;
       if (counts) {
         const column=positions.columns[id];
         if (counts.has(column)) counts.set(column,counts.get(column)+1);
       }
     }
     if (counts) entry.columnCounts=counts;
+    if (positions.inside) entry.overlap=overlap;
     if (positions.inside) entry.counts={example,outside:ids.length-example,...(positions.tableCount && {table})};
   }
   return entry;
 }
 
-// Table cells never overlap code samples. @table and @outside therefore
-// share the same counts and source ranks for a given line/text filter.
+// Partition a scope only with its own counts. A table containing code
+// can have fewer candidates when restricted to hits outside examples.
 // Partition only on first selection, keeping at most one 256 KiB partition.
 function columnIds(positions,base,target) {
   const {columns}=positions;
   const counts=base?.columnCounts ?? positions.columnCounts;
-  if (!columns || !target || counts.get(target)===0) return new Uint32Array();
+  if (!columns || !target || base?.ids.length===0 || counts.get(target)===0) return new Uint32Array();
   const candidates=base?.ids;
   const length=candidates?.length ?? columns.length;
   if (counts.size>1 && counts.has(target) && length<=65536) {
@@ -827,8 +877,9 @@ function scopedPositions(row,positions,filter) {
     const key=terms.filter(term=>!columnTerm.test(term)).join(' ');
     const base=key ? reuseReading(positions.recent,key,()=>scopedPositions(row,positions,key)) : undefined;
     const target=Number(column.slice(5));
-    const valid=!terms.includes('@example') && terms.every(term=>!columnTerm.test(term) || term===column);
-    const ids=valid ? columnIds(positions,base,target) : new Uint32Array();
+    const valid=terms.every(term=>!columnTerm.test(term) || term===column);
+    const source=base?.scopedColumns ? {ids:base.ids,columnCounts:base.scopedColumns} : base;
+    const ids=valid ? columnIds(positions,source,target) : new Uint32Array();
     return {filter,ids,counts:base?.counts,columnCounts:base?.columnCounts};
   }
   const example=terms.includes('@example'),outside=terms.includes('@outside');
@@ -843,16 +894,30 @@ function scopedPositions(row,positions,filter) {
   const scopedCount=total=>inside ? total : total && length;
   const code=scopedCount(exampleCount);
   const counts=base?.counts ?? {example:code,outside:length-code,...(tableCount && {table:scopedCount(tableCount)})};
+  const overlap=base?.overlap ?? (inside ? positions.overlap : positions.overlap && length);
   const columnCounts=base?.columnCounts;
-  if (example && (outside || table)) return {filter,ids:new Uint32Array(),counts,columnCounts};
-  const count=table ? counts.table ?? 0 : example ? counts.example : counts.outside;
+  if (example && outside) return {filter,ids:new Uint32Array(),counts,columnCounts};
+  let count=example ? counts.example : counts.outside;
+  if (table) count=example ? overlap : (counts.table ?? 0)-(outside ? overlap : 0);
   const ids=new Uint32Array(count);
   if (ids.length) {
     for (let i=0,j=0;i<length;i++) {
       const index=candidates ? candidates[i] : i;
       const hit=inside?.[index];
-      if (!inside || (table ? hit===tableHit : (hit===exampleHit)===example)) ids[j++]=index;
+      if (inside && ((table && !(hit&tableHit)) || (example && !(hit&exampleHit)) ||
+          (outside && (hit&exampleHit)))) continue;
+      ids[j++]=index;
     }
+  }
+  if (positions.options?.length>1 && (example || (outside && overlap))) {
+    // Selecting a column in the UI clears @example. Explicit typed
+    // intersections still need their own, smaller source-rank lists.
+    const scopedColumns=new Map(positions.options.map(([n])=>[n,0]));
+    for (const id of ids) {
+      const col=positions.columns[id];
+      if (scopedColumns.has(col)) scopedColumns.set(col,scopedColumns.get(col)+1);
+    }
+    return {filter,ids,counts,scopedColumns,columnCounts:outside ? scopedColumns : columnCounts};
   }
   return {filter,ids,counts,columnCounts};
 }
@@ -2040,7 +2105,7 @@ class ManualIndex {
     const preview=formatted?.preview ?? sourceBody.slice(begin,page?.end ?? begin+limit);
     const complete = !begin && body.length === preview.length;
     const examples=kind==='api' ? [] : block ? [blockPreview(body,block,point ? found : undefined)]
-      : codeExamples(this.examplesFor(row),preview,begin,point ? found-begin : -1);
+      : codeExamples(this.examplesFor(row),preview,begin,point ? found-begin : -1,rst);
     if (rst) {
       // A hit on an example directive exposes its source instead of a
       // card. Reuse only the same fragment with the same visible cards.
