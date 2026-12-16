@@ -343,8 +343,11 @@ globalThis.ZephyrClassDiagram = (() => {
   // Follow just the connected batches of this declaration. Searching the
   // whole member text here would match every sibling for any one field.
   function declarationRows({index,focus,page,uri},key) {
-    const cached=index.declaration;
-    if (cached?.focus===focus && cached.declaration===key && page>=cached.first && page<=cached.last) return cached;
+    // Keep just the two directions of this declaration. Their page numbers
+    // can differ, but returning to the other end needs no new index.
+    for (const cached of [index.declaration,index.peerDeclaration]) {
+      if (cached?.focus===focus && cached.declaration===key && page>=cached.first && page<=cached.last) return cached;
+    }
     const pages=relationshipPages(index,focus),entries=[];
     while (page>0 && fieldKey(pages[page].before?.edge)===key) page--;
     const first=page;
@@ -354,16 +357,15 @@ globalThis.ZephyrClassDiagram = (() => {
         const owner=index.nodes.get(edge.from),file=owner.file || uri;
         const start=owner.members[edge.member].line,line=edge.line ?? start ?? owner.line;
         const name=edge.label || index.labels.get(edge.to);
-        const detail=['#'+(page+1),index.labels.get(edge.to),fileName(file),'L'+line].filter(Boolean).join(' · ');
-        entries.push({focus,page,key:'edge:'+id,edge,declaration:key,name,detail,file,line,start,text:(name+' '+detail).toLowerCase()});
+        // Only an explicit #group filter should depend on the reading side.
+        const source=[index.labels.get(edge.to),fileName(file),'L'+line].filter(Boolean).join(' · ');
+        const detail='#'+(page+1)+' · '+source;
+        entries.push({focus,page,key:'edge:'+id,edge,declaration:key,name,detail,file,line,start,text:(name+' '+source).toLowerCase()});
       }
       if (fieldKey(pages[page].after?.edge)!==key) break;
     }
+    index.peerDeclaration=index.declaration?.declaration===key?index.declaration:undefined;
     return index.declaration={focus,declaration:key,first,last:page,entries,counts:{}};
-  }
-
-  function walkScope(view,declaration) {
-    return declaration?declarationRows(view,declaration):adjacentRows(view);
   }
 
   function matchedRows(entries,kind,query,{members,route,adjacent,linked}) {
@@ -553,8 +555,8 @@ globalThis.ZephyrClassDiagram = (() => {
           dismiss();
           if (route) {view.path.query=search.value;view.showPathLink(row.edgeIndex);}
           else if (adjacent) {
-            if (adjacent.declaration && event.detail) view.holdWire={x:event.screenX,y:event.screenY};
             view.locateAdjacent(matches,start+i,kind,search.value.trim());
+            if (adjacent.declaration) view.holdSelection(event);
           }
           else if (members) {
             const query=search.value.trim();
@@ -750,36 +752,44 @@ globalThis.ZephyrClassDiagram = (() => {
 
   // Reuse the footer for the active list. The controls stay in the same
   // position as labels change, even when the next edge is on another page.
-  function adjacentWalk(view,rows) {
+  function adjacentWalk(view,chosen) {
     const {t}=view;
-    const {declaration,kind}=view.adjacentFilter;
+    const {declaration,kind,query}=view.adjacentFilter;
+    const scope=declaration && declarationRows(view,declaration);
+    let match=scope?.match;
+    if (!match || match.query!==query || (chosen && chosen!==match.rows)) {
+      const rows=chosen || matchedRows((scope || adjacentRows(view)).entries,kind,query,{adjacent:true});
+      match={query,rows};
+      if (scope) scope.match=match;
+    }
+    const {rows}=match;
     const direction=declaration?t('同声明字段','Fields'):directionLabels(t)[kind] || t('关系','Links');
-    let positions;
     function position(key) {
       if (!key) return -1;
       const {at}=view.adjacentFilter;
       if (rows[at].key===key || fieldKey(rows[at].edge)===key) return at;
       // A click on a field with two declarators must not guess a wire.
       // The active walk shares this reverse index across pages and source picks.
-      if (!positions) {
-        positions=new Map();
+      if (!match.positions) {
+        const positions=match.positions=new Map();
         rows.forEach((row,i)=>{
           positions.set(row.key,i);
           indexField(positions,row.edge,i);
         });
       }
-      return positions.get(key) ?? -1;
+      return match.positions.get(key) ?? -1;
     }
     const step=(by,title)=>{
-      const action=view.action(by<0?'chevron-left':'chevron-right',title,()=>{
+      const action=view.action(by<0?'chevron-left':'chevron-right',title,event=>{
         const {kind,query,at}=view.adjacentFilter;
         view.locateAdjacent(rows,(at+by+rows.length)%rows.length,kind,query,by);
+        if (declaration) view.holdSelection(event);
       });
       action.dataset.linkStep=String(by);
       return action;
     };
     const count=el('output',''),name=el('span','');
-    const find=button(count,()=>view.openLocal({adjacent:walkScope(view,declaration)}),'uml-adjacent-find');
+    const find=button(count,()=>view.openLocal({adjacent:scope || adjacentRows(view)}),'uml-adjacent-find');
     find.append(name);find.setAttribute('aria-haspopup','dialog');
     count.setAttribute('aria-live','polite');
     const close=button('×',()=>{
@@ -1023,6 +1033,12 @@ globalThis.ZephyrClassDiagram = (() => {
       this.historyDialog=undefined;
     }
 
+    // Set this after rendering. Replacing cards clears any previous pointer
+    // position and can put another wire under the mouse without a real move.
+    holdSelection(event) {
+      if (event.detail) this.holdWire={x:event.screenX,y:event.screenY};
+    }
+
     bindCanvas() {
       const view=this.canvas;
       const preview=target=>{
@@ -1200,6 +1216,7 @@ globalThis.ZephyrClassDiagram = (() => {
 
     visit(id,viaCard=false) {
       if (id===this.focus || !this.index.nodes.has(id)) return;
+      const filter=this.adjacentFilter;
       this.remember(this.back);this.forward=[];
       let selected,keepLink;
       if (viaCard) {
@@ -1216,6 +1233,14 @@ globalThis.ZephyrClassDiagram = (() => {
       } else this.page=0;
       this.focus=id;
       this.selected=selected?'edge:'+selected.index:undefined;
+      if (keepLink && filter?.declaration && filter.key===this.selected) {
+        // The same five-field batches follow a different number of groups
+        // on the reverse side. Remap #group without changing the old visit.
+        const shift=this.page-filter.page;
+        const query=shift?filter.query.replace(/(^|\s)#(\d+)(?=\s|$)/g,(_,space,n)=>space+'#'+(Number(n)+shift)):filter.query;
+        this.adjacentFilter={...filter,query,page:this.page};
+        if (filter.total>1) this.adjacentWalk=adjacentWalk(this);
+      }
       if (selected?.edge.member!==undefined) this.followMemberPage(selected.edge.from,selected.edge.member);
       this.render();this.canvas.scrollTo(0,0);
       const anchor=keepLink && this.selection();
@@ -1237,11 +1262,7 @@ globalThis.ZephyrClassDiagram = (() => {
       this.finder?.restore(search);
       // Keep only the small query and ordinal in each history snapshot.
       // Recreate the active list once when this location is revisited.
-      if (this.adjacentFilter?.total>1) {
-        const {kind,query,declaration}=this.adjacentFilter;
-        const rows=matchedRows(walkScope(this,declaration).entries,kind,query,{adjacent:true});
-        this.adjacentWalk=adjacentWalk(this,rows);
-      }
+      if (this.adjacentFilter?.total>1) this.adjacentWalk=adjacentWalk(this);
       if (!this.back.length) this.endPath();
       this.render();this.canvas.scrollTo(left,top);
       this.locator.restore(position);
@@ -1753,8 +1774,10 @@ globalThis.ZephyrClassDiagram = (() => {
       title.prepend(sub);
       const heading=el('div','uml-heading',title);
       if (node.id!==this.focus) {
-        const pivot=this.action('type-hierarchy',this.t('聚焦此类型','Focus this type')+' · '+this.index.labels.get(node.id),
-          ()=>this.visit(node.id,true));
+        const pivot=this.action('type-hierarchy',this.t('聚焦此类型','Focus this type')+' · '+this.index.labels.get(node.id),event=>{
+          this.visit(node.id,true);
+          if (this.adjacentFilter?.declaration) this.holdSelection(event);
+        });
         pivot.dataset.umlPivot=node.id;
         heading.append(pivot);
       }
@@ -1801,7 +1824,7 @@ globalThis.ZephyrClassDiagram = (() => {
         if (step) {this.page+=step;this.render();}
         else {this.controls();this.highlight();}
       }
-      if (event.detail) this.holdWire={x:event.screenX,y:event.screenY};
+      this.holdSelection(event);
       this.locator.prefer('wire');
       const label=this.grid.querySelector('button[data-uml-edge="'+index+'"]');
       label.focus({preventScroll:true});

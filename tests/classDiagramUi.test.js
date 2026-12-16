@@ -1113,6 +1113,54 @@ function check_group_ports(check,t) {
     q('.uml-adjacent-walk output').textContent.endsWith('1 / 11'),'wrap only inside the selected incoming declaration');
   view.update({nodes:[owner,nodes[2]],edges:batch.slice(0,5).concat(batch[11])},false,'file:///batch.h',4);
   check(!step(1) && !step(-1) && !q('.uml-declaration-find'),'a break between declarations never creates a cross-page shortcut');
+
+  // The Timer occupies group #1 on Driver only. Both sides must follow
+  // the same filtered field names even when absolute group numbers differ.
+  const sender={...owner,members:owner.members.concat({name:'struct Timer *clock;',line:21})};
+  const shifted={nodes:[sender,nodes[1],nodes[2]],edges:[{...edges[0],member:2},...batch]};
+  view.update(shifted,false,'file:///offset.h',5);
+  q('.uml-footer button:last-child').click();
+  const mouseClick=button=>button.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,screenX:80,screenY:200}));
+  const selectField=(query,index)=>{
+    findFields();
+    const box=q('.uml-adjacent-dialog input');
+    box.value=query;box.dispatchEvent(new Event('input'));
+    mouseClick(q('.uml-adjacent-dialog [data-result="edge:'+index+'"]'));
+  };
+  const pivot=id=>mouseClick(q('[data-uml-pivot="'+id+'"]'));
+  selectField('1',11);
+  hover(q('button[data-uml-edge="12"]'),'pointerover',80.3);
+  check(traces()==='11','a wire exposed by dismissing the picker cannot steal the chosen field');
+  const original=view.adjacentWalk.rows;
+  pivot('Queue');
+  hover(q('button[data-uml-edge="12"]'),'pointermove',80.3);
+  check(traces()==='11','the reverse layout keeps the selection under a stationary pointer');
+  const incoming=view.adjacentWalk.rows;
+  check(view.page===2 && view.selected==='edge:11' && incoming.length===2 && view.adjacentFilter.at===1,
+    'pivot from tx10 to its incoming wire without matching all fields in group #1');
+  q('[data-link-step="1"]').click();
+  check(view.page===0 && view.selected==='edge:2' && view.adjacentFilter.at===0,'continue from tx10 to tx1 at the new end');
+  q('.uml-back').click();
+  check(view.focus==='Driver' && view.page===3 && view.selected==='edge:11' && view.adjacentWalk.rows===original,
+    'restore the outgoing filtered cursor and reuse its row index');
+  q('.uml-forward').click();
+  check(view.focus==='Queue' && view.page===0 && view.selected==='edge:2' && view.adjacentWalk.rows===incoming,
+    'keep independently advanced incoming state and its cached matches');
+  pivot('Driver');
+  selectField('tx #3',9);
+  pivot('Queue');
+  q('.uml-adjacent-find').click();
+  check(q('.uml-adjacent-dialog input').value==='tx #2' && view.page===1 && view.selected==='edge:9' &&
+    q('.uml-adjacent-dialog output').textContent.endsWith('/ 5'),'translate an explicit group token for the target end');
+  q('.uml-adjacent-dialog .uml-find-bar button').click();
+  q('.uml-back').click();
+  check(view.page===2 && view.adjacentFilter.query==='tx #3' && view.adjacentFilter.at===3 &&
+    !view.index.adjacent && !jumps.length,'preserve the source query without indexing other neighbours or opening source');
+  selectField('tx10',11);
+  pivot('Queue');
+  findFields();
+  check(q('.uml-adjacent-dialog input').value==='tx10' && !view.adjacentWalk,
+    'even a single matching field keeps its query after switching ends');
   view.dispose();view.root.remove();
 }
 
