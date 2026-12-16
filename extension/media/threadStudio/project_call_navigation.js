@@ -546,7 +546,9 @@ globalThis.ZephyrCallNavigation=(()=>{
         this.expanded=!this.expanded;
         const next=this.trail();
         trail.replaceWith(next);
-        next.querySelector('.call-more,.call-less').focus({preventScroll:true});
+        const toggle=[...next.querySelectorAll('.call-more,.call-less,.call-ancestors')]
+          .find(button=>button.getClientRects().length);
+        (toggle || next.querySelector('[aria-current]')).focus({preventScroll:true});
       };
       const compact=last>3 && !this.expanded;
       for (let i=0;i<=last;i=compact && i===0?last-1:i+1) {
@@ -565,7 +567,14 @@ globalThis.ZephyrCallNavigation=(()=>{
         if (entry && entry!==fn.name) level.prepend(el('small','call-entry',entry));
         if (i===last) level.setAttribute('aria-current','step');
         trail.append(level);
-        if (!i && last>3) {
+        if (!i && last>1 && !this.expanded && this.pins.walk && !this.drawer) {
+          const ancestors=this.action('… '+(last-1),fold,'call-ancestors');
+          ancestors.title=this.t('展开上游调用层级','Expand earlier calls')+' · '+(last-1);
+          ancestors.setAttribute('aria-label',ancestors.title);
+          ancestors.setAttribute('aria-expanded','false');
+          trail.append(ancestors);
+        }
+        if (!i && (last>3 || this.expanded && last>1)) {
           const label=this.expanded?this.t('收起层级','Collapse levels'):'… '+(last-2)+this.t(' 层',' levels');
           const toggle=this.action(label,fold,this.expanded?'call-less':'call-more');
           toggle.setAttribute('aria-expanded',String(this.expanded));

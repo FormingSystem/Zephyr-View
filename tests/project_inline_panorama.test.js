@@ -3030,6 +3030,19 @@ test('a collapsed path opens at its start, keeps the inspected caller in view an
     const earlier=one('.call-walk-match-prev');
     const requests=()=>messages.filter(message=>message.op==='controlFlow');
     const reads=requests().length;
+    const walk=one('.call-walk');
+    const visible=selector=>all(selector).filter(el=>el.getClientRects().length);
+    path.style.width='345px';
+    const pair=visible('.call-level');
+    check(pair.map(el=>el.textContent).join('/')==='stage_21/stage_22' &&
+      pair[0].offsetTop===pair[1].offsetTop && visible('.call-link').length===1 &&
+      one('.call-ancestors').textContent==='… 22','narrow walk keeps one exact source and its destination on one line');
+    click('.call-ancestors');
+    check(visible('.call-level').length===24 && document.activeElement===one('.call-less'),'inspect all upstream levels');
+    one('.call-less').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(document.activeElement===one('.call-ancestors') && visible('.call-level').length===2 &&
+      walk===one('.call-walk') && requests().length===reads,'collapse restores focus without disturbing the walk');
+    path.style.width='';
     click('.call-walk-match-prev');answer();
     click('.call-walk-match-prev');answer();
     check(rank().textContent==='Match 2/11' && one('.call-walk-match-prev').title.includes('stage_2 → stage_3'),

@@ -153,6 +153,7 @@
 .call-bar {padding:2px 0;}
 .call-trail {flex:1;overflow-x:auto;scrollbar-width:thin;padding:2px;gap:0;}
 .call-trail>* {flex:none;}
+.call-trail .call-ancestors {display:none;}
 .call-trail:not(.expanded) .call-level {flex:0 1 auto;min-width:0;}
 .call-trail:not(.expanded) .call-level:first-child {min-width:min(6.5ch,20%);}
 .call-trail:not(.expanded) .call-level[aria-current]:not(:first-child) {min-width:min(18ch,38%);}
@@ -575,6 +576,13 @@
   .call-trail:has(.call-more,.call-less) .call-level:first-child {grid-column:1/3;}
   .call-trail :is(.call-more,.call-less) {grid-column:3;padding-block:.15em;margin-inline-start:.4em;}
   .call-trail .call-link {grid-column:1;}
+  /* While walking, keep the immediate caller, its site and the current
+     function together. Opening the trail restores the full source grid. */
+  .call-bar:has(+ .call-walk) .call-trail:not(.expanded):has(.call-link) {display:flex;}
+  .call-bar:has(+ .call-walk) .call-trail:not(.expanded)>:nth-last-child(n+4) {display:none;}
+  .call-bar:has(+ .call-walk) .call-trail:not(.expanded)>.call-ancestors {display:block;}
+  .call-bar:has(+ .call-walk) .call-trail:not(.expanded):has(.call-link) .call-level {flex:1 1 0;}
+  .pan-call-path .call-bar:has(+ .call-walk)>button {padding-inline:.23em;}
   .call-level .call-entry {display:inline-block;max-width:40%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;}
 }
 .call-divider,.pan-call-path .call-layout {display:none;}
