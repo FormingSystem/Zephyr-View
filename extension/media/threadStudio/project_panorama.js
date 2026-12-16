@@ -166,7 +166,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
 
   // Use the displayed pairs (including folds and loops), not the raw CFG.
   // Index once per immutable layout, preserving edge order at both ends.
-  const incident=new WeakMap();
+  const incident=new WeakMap(),relationshipLists=new WeakMap();
   function incidentPairs(layout,key) {
     let index=incident.get(layout);
     if (!index) {
@@ -184,13 +184,39 @@ globalThis.ZephyrProjectPanorama=(()=>{
     return index.get(key) || [];
   }
 
+  // Filtering out the return bus used to scan every arm on every revisit.
+  // The layout owns both the pair identities and this inspector projection.
+  function relationshipList(layout,key,exit) {
+    const pairs=incidentPairs(layout,key);
+    if (relationshipLists.has(pairs)) return relationshipLists.get(pairs);
+    const exits=[];
+    const rows=pairs.filter(p=>{
+      if (p.returnBus && p.from===key) {
+        exits.push(p.to);
+        return false;
+      }
+      return !(exit && p.to===key && (p.kind==='flow' || p.kind==='folded-flow'));
+    });
+    const result={rows,exits};
+    relationshipLists.set(pairs,result);
+    return result;
+  }
+
   // Retain a reading position and lazily computed search keys, never DOM or
   // action callbacks. A replacement layout cannot reuse stale source handles.
   const readings=new WeakMap(),exitLists=new WeakMap();
-  function inspectRows(view,owner,items,render,describe) {
+  function inspectRows(view,owner,items,render,describe,lastPath) {
     const {info,t,layout}=view;
+    function rowFor(item,paged=false) {
+      const row=render(item,paged);
+      if (item===lastPath?.pair) {
+        row.classList.add('relation-recent');
+        row.prepend(el('small','',t('上次路径','Last path')));
+      }
+      return row;
+    }
     if (items.length<=stepPageSize) {
-      for (const item of items) info.append(render(item));
+      for (const item of items) info.append(rowFor(item));
       return;
     }
     if (!readings.has(layout)) readings.set(layout,new Map());
@@ -217,16 +243,44 @@ globalThis.ZephyrProjectPanorama=(()=>{
     const left=pageButton(t('上一页关系','Previous relationships'),'‹',-1);
     const right=pageButton(t('下一页关系','Next relationships'),'›',1);
     const bookmark=filterBookmark(t,state,input,filter);
-    const bar=el('div','pan-relation-search',input,bookmark.restore,left,range,right);
+    const locate=lastPath && button('↩',()=>{
+      if (!info.contains(bar)) return;
+      let at=rows.indexOf(lastPath.pair);
+      if (at<0) {
+        at=items.indexOf(lastPath.pair);
+        if (at<0) return;
+        input.value='';
+        filter(undefined,at);
+      }
+      reveal(at);
+    },'pan-relation-locate');
+    if (locate) {
+      locate.title=t('定位上次路径','Locate last path')+' · '+(lastPath.pair.links[0].detail ||
+        view.data.nodes.get(lastPath.pair.to).name);
+      locate.setAttribute('aria-label',locate.title);
+    }
+    const bar=el('div','pan-relation-search',input,bookmark.restore,locate,left,range,right);
     info.append(bar,list);
     let rows=state.matches || items;
+    // The relationship list includes callers and links that cannot be stepped.
+    // Match by edge identity, never by an ordinal or a shared destination.
+    if (lastPath && lastPath!==state.lastPath) {
+      state.lastPath=lastPath;
+      const at=rows.indexOf(lastPath.pair);
+      if (at>=0) {
+        state.start=at-at%stepPageSize;
+        state.cursor=at;
+      }
+    }
     function show(at) {
       if (list.contains(view.relation?.row)) view.previewRelation();
       const start=state.start=at,end=Math.min(start+stepPageSize,rows.length);
       left.disabled=!start;
       right.disabled=end===rows.length;
       range.textContent=rows.length?(start+1)+'–'+end+' / '+rows.length:t('无匹配','No matches');
-      list.replaceChildren(...rows.slice(start,end).map(item=>render(item,true)));
+      const page=rows.slice(start,end);
+      if (locate) locate.hidden=page.includes(lastPath.pair);
+      list.replaceChildren(...page.map(item=>rowFor(item,true)));
       if (state.cursor!==undefined) list.children[state.cursor-start]?.classList.add('relation-anchor');
     }
     function turn(delta,control) {
@@ -236,7 +290,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (control.disabled) input.focus({preventScroll:true});
       info.scrollTop=list.offsetTop-bar.offsetHeight;
     }
-    function filter(saved) {
+    function filter(saved,locateAt) {
       if (!info.contains(bar)) return;
       if (!saved) bookmark.remember({cursor:state.cursor,start:state.start,scroll:info.scrollTop});
       const anchor=rows[state.cursor];
@@ -264,7 +318,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         return;
       }
       // Clearing a search should reveal the inspected item among its peers.
-      state.cursor=!query && anchor ? items.indexOf(anchor) : undefined;
+      state.cursor=locateAt ?? (!query && anchor ? items.indexOf(anchor) : undefined);
       show(state.cursor===undefined ? 0 : state.cursor-state.cursor%stepPageSize);
       if (state.cursor!==undefined) reveal(state.cursor,false);
       else info.scrollTop=Math.min(info.scrollTop,list.offsetTop-bar.offsetHeight);
@@ -399,6 +453,11 @@ globalThis.ZephyrProjectPanorama=(()=>{
         if (exit.unreachable || exit.compileState==='inactive' || !this.incoming.get(exit.key)?.length) continue;
         this.add({from:exit.key,to:resume,key:JSON.stringify(['resume',exit.key,resume]),links:[{detail:this.view.t('返回调用方','Return to caller')}]});
       }
+    }
+    lastPath(key) {
+      const recent=this.menus?.get(this.outgoing.get(key))?.recent;
+      const pair=recent?.pair;
+      if (pair && !pair.returnBus && this.layout.pairs.get(pair.key)===pair) return recent;
     }
     selectedEdge() {
       const {edge,layout}=this.view,pair=layout?.pairs.get(edge);
@@ -1670,17 +1729,13 @@ globalThis.ZephyrProjectPanorama=(()=>{
       }
       const exit=n.kind==='end' && Number.isInteger(n.row.step);
       if (exit || n.bareReturn) this.inspectExits(n);
-      const pairs=incidentPairs(this.layout,n.key);
-      const related=pairs.filter(p=>{
-        if (p.returnBus && p.from===n.key) {
-          heading.append(button(this.t('函数出口','Function exit'),()=>this.select(p.to,true)));
-          return false;
-        }
-        return !(exit && p.to===n.key && (p.kind==='flow' || p.kind==='folded-flow'));
-      });
+      const {rows:related,exits}=relationshipList(this.layout,n.key,exit);
+      for (const to of exits)
+        heading.append(button(this.t('函数出口','Function exit'),()=>this.select(to,true)));
+      const recent=this.flowSteps?.lastPath(n.key);
       const peer=p=>this.data.nodes.get(p.from===n.key?p.to:p.from);
       const label=p=>[D.branch_label(p.links[0].branch,this.t),p.links[0].detail].filter(Boolean).join(' · ');
-      inspectRows(this,pairs,related,(p,paged)=>{
+      inspectRows(this,related,related,(p,paged)=>{
         const target=peer(p),arrow=p.kind==='overlap'?'—':p.kind==='readwrite'?'↔':p.from===n.key?'→':'←';
         const row=el('div','pan-link',el('span','',arrow),button(target.name,()=>{
           if (!this.info.contains(row)) return;
@@ -1695,7 +1750,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
           if (p.routeColor!==undefined) row.dataset.flowRoute=p.routeColor;
         }
         return this.traceRow(row,target.key,p);
-      },p=>[peer(p).row,peer(p).name,label(p)]);
+      },p=>[peer(p).row,peer(p).name,label(p)],recent);
     }
   }
   return {mount:options=>new panorama(options)};

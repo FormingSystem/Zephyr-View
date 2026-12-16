@@ -382,6 +382,23 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       check(canvas.flowSteps.menu===menu && field().value.includes('case 30') && events.length===issued,'resume this decision without rebuilding its text');
       press('Enter');at(routes,33);
       previous.click();check(canvas.selected===from,'back to the same decision');
+      const lastRelation=()=>canvas.info.querySelector('.relation-recent');
+      const locateRelation=()=>canvas.info.querySelector('.pan-relation-locate');
+      check(lastRelation()?.textContent.includes('case 30') && locateRelation().hidden,
+        'the inspector opens the actual branch page despite an extra incoming edge');
+      const priorView=[canvas.camera.x,canvas.camera.y,events.length].join();
+      narrow('L3-5');press('ArrowDown');press('ArrowDown');
+      check(!lastRelation() && !locateRelation().hidden,'last path outside the inspector filter');
+      const staleLocate=locateRelation();
+      staleLocate.click();
+      check(!lookup().value && lastRelation()?.contains(document.activeElement) &&
+        locateRelation().hidden && !restoreRelations().hidden,'locate the actual row and bookmark the old query');
+      restoreRelations().click();
+      check(lookup().value==='L3-5' && relations()[1].classList.contains('relation-anchor'),
+        'restore the independent relationship cursor');
+      narrow('case');locateRelation().click();
+      check(lookup().value==='case' && lastRelation()?.contains(document.activeElement) &&
+        [canvas.camera.x,canvas.camera.y,events.length].join()===priorView,'locate inside the filter without opening code');
       next.click();
       check(field().value.includes('case 30') && branches()[0].classList.contains('step-recent'),'remember filtered path');
       terms('');
@@ -389,7 +406,9 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       press('ArrowDown');
       check(document.activeElement===branches()[6],'enter the list at the previous choice on a later page');
       press('Escape');next.click();press('Enter');at(routes,33);
-      previous.click();next.click();terms('case 30');
+      previous.click();narrow('case 4');staleLocate.click();
+      check(lookup().value==='case 4','detached last path button leaves current inspection alone');
+      next.click();terms('case 30');
       root.querySelector('.pan-step-nearby').click();
       branches()[7].click();at(routes,34);
       previous.click();next.click();

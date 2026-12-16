@@ -622,6 +622,16 @@
 .pan-inspector {margin-top:.4rem;max-height:24vh;overflow:auto;}
 .pan-inspector:has(.pan-relation-search) {position:relative;scroll-padding-top:2.6em;overscroll-behavior:contain;}
 .pan-relation-search {z-index:1;}
+.pan-inspector .pan-relation-locate[hidden] {display:none;}
+.pan-inspector .relation-recent {column-gap:.24em;row-gap:.12em;}
+.pan-inspector .relation-recent > small:first-child {
+  padding:.05em .4em;
+  color:var(--vscode-badge-foreground,HighlightText);
+  background:var(--vscode-badge-background,Highlight);
+  border-radius:3px;
+  font-size:.86em;
+  white-space:nowrap;
+}
 .pan-relation-search span {color:var(--diagram-muted);white-space:nowrap;}
 .pan-inspector .pan-relation-search button:disabled {color:var(--vscode-disabledForeground,GrayText);cursor:default;background:transparent;}
 .pan-relation-list .pan-link {border-inline-start:3px solid var(--flow-route-color,transparent);padding-inline-start:.3em;}
