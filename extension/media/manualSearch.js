@@ -74,7 +74,7 @@
   const forward=button('→',()=>navigate(future,history));
   back.hidden=forward.hidden=true;
   const historyName=t('阅读记录','Reading history');
-  const historyToggle=button('',toggleHistory);
+  const historyToggle=button('',()=>openPicker(historyToggle,historyName,historyPrompt,listVisits));
   historyToggle.className='history-toggle';
   historyToggle.hidden=true;
   historyToggle.title=historyName;
@@ -95,8 +95,8 @@
   historyPanel.setAttribute('aria-label',historyName);
   const historyFilter=el('input','history-filter');
   historyFilter.type='search';
-  historyFilter.placeholder=t('查关键词、章节、文件或 #序号','Filter by query, section, file or #rank');
-  historyFilter.setAttribute('aria-label',historyFilter.placeholder);
+  const historyPrompt=t('查关键词、章节、文件或 #序号','Filter by query, section, file or #rank');
+  let pickerToggle;
   const historyList=el('div','history-list');
   historyPanel.append(historyFilter,historyList);
   const statusLine=el('div','status-line');
@@ -139,7 +139,12 @@
   const directory=el('div','directory-walk');
   const previousChapter=button(t('上一篇','Previous'),()=>stepChapter(-1));
   const nextChapter=button(t('下一篇','Next'),()=>stepChapter(1));
-  const directoryPosition=el('span','');
+  const directoryName=t('跳到同目录中的文章','Jump to a chapter in this directory');
+  const directoryPosition=button('',pickChapter);
+  directoryPosition.className='directory-position';
+  directoryPosition.title=directoryName;
+  directoryPosition.setAttribute('aria-haspopup','dialog');
+  directoryPosition.setAttribute('aria-expanded','false');
   directoryPosition.setAttribute('aria-live','polite');
   directory.hidden=true;
   directory.setAttribute('role','group');
@@ -199,6 +204,7 @@
   }
 
   function clearPage() {
+    closePicker();
     clearPictures();
     clearSubset.hidden=directory.hidden=true;
     closeMatchList();
@@ -313,10 +319,11 @@
   });
   // Keep the source position stable when a header edit shifts result IDs.
   const identity = item => JSON.stringify([item.kind,item.file,item.title,item.point?.firstLine ?? item.line]);
-  const history = [], future = [], visits=[];
+  const history = [], future = [];
+  let choices=[];
   let selected, restore, automatic=true, editing=false;
   function navigationButtons() {
-    closeHistory();
+    closePicker();
     historyToggle.hidden=history.length+future.length<2;
     const hidden=!history.length && !future.length;
     for (const [control,stack,label] of [
@@ -346,22 +353,34 @@
       title:item?.title,file:item?.file ?? within,line,rank,parents,at:item?.point?.at,narrow:item?.narrow,inSection:item?.inSection,api:apiPanel?.position(),
       scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
-  function closeHistory() {
-    if (historyPanel.hidden) return;
+  // Both pickers are local. Only the final choice needs a worker request.
+  function closePicker() {
+    if (!pickerToggle) return;
     historyPanel.hidden=true;
-    historyToggle.setAttribute('aria-expanded','false');
+    pickerToggle.setAttribute('aria-expanded','false');
+    pickerToggle=undefined;
     historyList.replaceChildren();
-    visits.length=0;
+    choices=[];
     historyFilter.value='';
   }
-  function toggleHistory() {
-    if (!historyPanel.hidden) return closeHistory();
+  function openPicker(toggle,name,prompt,rows) {
+    if (pickerToggle===toggle) return closePicker();
+    closePicker();
+    pickerToggle=toggle;
+    toggle.setAttribute('aria-expanded','true');
+    const chapters=toggle===directoryPosition;
+    (chapters ? statusLine : barContainer).append(historyPanel);
+    historyPanel.classList.toggle('chapter-picker',chapters);
+    historyPanel.setAttribute('aria-label',name);
+    historyFilter.placeholder=prompt;
+    historyFilter.setAttribute('aria-label',prompt);
     historyPanel.hidden=false;
-    historyToggle.setAttribute('aria-expanded','true');
-    listVisits();
+    choices=rows();
+    filterChoices();
     historyFilter.focus({preventScroll:true});
   }
   function listVisits() {
+    const visits=[];
     // A visit is immutable while the picker is open. Prepare labels and
     // buttons once. Filtering reuses these without querying the worker.
     for (const [from,to,arrow,direction] of [
@@ -388,24 +407,26 @@
         visits.push({choice,rank,search:label.toLowerCase()});
       }
     }
-    filterVisits();
+    return visits;
   }
-  function filterVisits() {
+  function filterChoices() {
     if (historyPanel.hidden) return;
     const words=historyFilter.value.trim().toLowerCase().split(/\s+/);
-    const visible=visits.filter(({search,rank})=>words.every(word=>
+    const visible=choices.filter(({search,rank})=>words.every(word=>
       /^#\d+$/.test(word) ? rank===word : search.includes(word)));
     historyList.replaceChildren(...visible.map(row=>row.choice));
-    if (!historyList.childElementCount) historyList.append(el('small','empty',t('没有匹配的记录','No matching visits')));
+    if (!historyList.childElementCount) historyList.append(el('small','empty',pickerToggle===directoryPosition
+      ? t('没有匹配的文章','No matching chapters') : t('没有匹配的记录','No matching visits')));
     historyList.scrollTop=0;
   }
-  historyFilter.addEventListener('input',filterVisits);
+  historyFilter.addEventListener('input',filterChoices);
   historyPanel.addEventListener('keydown',event=>{
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const row=event.target.closest('button');
     if (event.key==='Escape') {
-      closeHistory();
-      historyToggle.focus({preventScroll:true});
+      const toggle=pickerToggle;
+      closePicker();
+      toggle?.focus({preventScroll:true});
     } else if (event.key==='Enter' && !row) historyList.querySelector('button')?.click();
     else if (row && event.key==='Home') historyList.firstElementChild.focus();
     else if (row && event.key==='End') historyList.lastElementChild.focus();
@@ -415,7 +436,7 @@
     event.preventDefault();
   });
   for (const type of ['focusin','pointerdown']) document.addEventListener(type,event=>{
-    if (!historyPanel.hidden && !historyPanel.contains(event.target) && !historyToggle.contains(event.target)) closeHistory();
+    if (pickerToggle && !historyPanel.contains(event.target) && !pickerToggle.contains(event.target)) closePicker();
   });
   function remember(origin) {
     editing=false;
@@ -2235,7 +2256,7 @@
   // History keeps the exact link, including repeated mentions of one chapter.
   // Validate the target on return because the indexed file may have changed.
   function contentsField(link) {
-    const bar=link.closest('.md-contents')?.previousElementSibling;
+    const bar=link.closest('li')?.parentElement?.previousElementSibling;
     return bar?.matches('.contents-filter') ? bar.querySelector('input') : undefined;
   }
 
@@ -2248,17 +2269,12 @@
     const origin={index,title:control.title,query:contentsField(control)?.value};
     const list=control.closest('li')?.parentElement;
     if (!list || list.children.length>128) return origin;
-    // In Markdown only a plain list of local chapter links is a directory.
-    // RST also emits unlinked pattern captions and unresolved paths.
-    if (!list.classList.contains('md-contents') && !Array.from(list.children).every(row=>{
-      const link=row.querySelector('.md-link');
-      return linkChapters.has(link) && row.textContent.trim()===link.textContent.trim();
-    })) return origin;
+    if (!list.matches('.md-contents,.md-directory')) return origin;
     const entries=[];
     links.forEach((link,i)=>{
       const row=link.closest('li'),chapter=linkChapters.get(link);
       if (row?.parentElement===list && !row.hidden && chapter)
-        entries.push({index:i,title:link.title,chapter});
+        entries.push({index:i,title:link.title,caption:link.querySelector('small') ? link.firstChild.textContent : link.textContent.trim(),chapter});
     });
     const at=entries.findIndex(entry=>entry.index===index);
     if (entries.length>1 && at>=0) Object.assign(origin,{entries,at});
@@ -2267,15 +2283,19 @@
 
   function currentDirectory() {
     const origin=history.at(-1)?.origin;
-    if (within && origin?.entries?.[origin.at].chapter.file===within) return origin;
+    if (within && origin?.entries?.[origin.at]?.chapter.file===within) return origin;
   }
 
   function showDirectory() {
     const origin=currentDirectory();
     directory.hidden=!origin || current.loading || !!input.value || !!subset;
-    if (directory.hidden) return;
+    if (directory.hidden) {
+      if (pickerToggle===directoryPosition) closePicker();
+      return;
+    }
     const {entries,at}=origin;
     directoryPosition.textContent=t('同目录','Contents')+' '+(at+1)+' / '+entries.length;
+    directoryPosition.setAttribute('aria-label',directoryName+' · '+directoryPosition.textContent);
     for (const [control,entry] of [[previousChapter,entries[at-1]],[nextChapter,entries[at+1]]]) {
       control.disabled=!entry;
       control.title=control.textContent+(entry ? ' · '+entry.title : '');
@@ -2283,7 +2303,42 @@
     }
   }
 
-  function stepChapter(delta) {
+  // Retain only the last directory (at most 128 rows), outside history.
+  let chapterRows;
+  function chapterChoice(entry,at) {
+    const {file,line,title}=entry.chapter;
+    const rank='#'+(at+1);
+    const label=entry.caption || title;
+    const detail=file+' · L'+line;
+    const choice=button('',()=>{
+      const origin=currentDirectory();
+      if (!historyList.contains(choice) || origin?.entries[at]!==entry) return;
+      closePicker();
+      if (at===origin.at) directoryPosition.focus({preventScroll:true});
+      else stepChapter(at-origin.at,directoryPosition);
+    });
+    choice.title=[rank,label,detail].join(' · ');
+    choice.append(el('span','',rank),el('strong','',label),el('small','',detail));
+    return {choice,rank,search:(choice.title+' '+title).toLowerCase()};
+  }
+  function pickChapter() {
+    const origin=currentDirectory();
+    if (!origin || directory.hidden || !current || current.loading) return;
+    const {entries,at}=origin;
+    if (chapterRows?.entries!==entries) chapterRows={entries,rows:entries.map(chapterChoice)};
+    const {rows}=chapterRows;
+    for (const [i,{choice}] of rows.entries()) {
+      if (i===at) choice.setAttribute('aria-current','page');
+      else choice.removeAttribute('aria-current');
+    }
+    openPicker(directoryPosition,directoryName,t('查标题、路径或 #序号','Filter by title, path or #rank'),()=>rows);
+    if (pickerToggle===directoryPosition) {
+      const active=rows[at].choice;
+      historyList.scrollTop=active.offsetTop-(historyList.clientHeight-active.offsetHeight)/2;
+    }
+  }
+
+  function stepChapter(delta,control) {
     const origin=currentDirectory();
     if (!origin || directory.hidden || !current || current.loading) return;
     const at=origin.at+delta;
@@ -2294,7 +2349,7 @@
     rememberSearch();
     within=next.chapter.file;
     showIndex(next.chapter.index);
-    restore.chapterStep=delta;
+    restore.chapterControl=control || (delta>0 ? nextChapter : previousChapter);
   }
 
   function restoreChapter(box,origin) {
@@ -2312,11 +2367,22 @@
     if (origin.moved) link.scrollIntoView({block:'nearest'});
   }
 
-  function contentsFilter(list) {
+  function prepareDirectory(list) {
+    if (!list.classList.contains('md-contents')) {
+      // A Markdown directory has exactly one local chapter per item.
+      // Loose lists wrap their links in paragraphs. Keep numbering intact.
+      if (list.children.length<2 || list.children.length>128 || list.querySelector('ul,ol,img,pre')) return;
+      for (const row of list.children) {
+        const links=row.querySelectorAll('.md-link');
+        if (links.length!==1 || !linkChapters.has(links[0]) ||
+          row.textContent.trim()!==links[0].textContent.trim()) return;
+      }
+      list.classList.add('md-directory');
+    }
     const links=list.querySelectorAll('.md-link');
     if (links.length<=12) return;
     const rows=Array.from(links,link=>({
-      link,row:link.parentElement,text:(link.textContent+' '+link.title).toLowerCase()
+      link,row:link.closest('li'),text:[link.textContent,linkChapters.get(link)?.title,linkChapters.get(link)?.file].join(' ').toLowerCase()
     }));
     const field=el('input','');
     field.type='search';
@@ -2386,7 +2452,7 @@
       const {tag,nesting}=token;
       if (nesting<0) {
         if (tag==='a') inLink=false;
-        if (tag==='ul' && parent.classList.contains('md-contents')) contentsFilter(parent);
+        if (tag==='ul' || tag==='ol') prepareDirectory(parent);
         if (tag==='table') {
           labelColumns(parent);
           if (!together) {
@@ -2795,9 +2861,10 @@
     results.replaceChildren(...rows);
     selectResult(row,!!target);
     if (target && previous.focus) target.querySelector('summary').focus({preventScroll:true});
-    if (target && previous.chapterStep && !directory.hidden) {
-      const control=previous.chapterStep>0 ? nextChapter : previousChapter;
-      (control.disabled ? directory.querySelector('button:enabled') : control).focus({preventScroll:true});
+    if (target && previous.chapterControl && !directory.hidden) {
+      const control=previous.chapterControl;
+      const fallback=control===nextChapter ? previousChapter : nextChapter;
+      (control.disabled ? fallback : control).focus({preventScroll:true});
     }
     if (target && previous.walk && !data.loading) finishWalk(previous.walk.control,previous.walk.inSection);
     if (key && key===selected) {
@@ -2922,6 +2989,7 @@
       selectTab();
     } else if (data.type==='index') {
       signatures.clear();
+      chapterRows=undefined;
       if (session!==undefined) openFirst=false;
       session=data.session;
       page=0;
@@ -2939,6 +3007,8 @@
       status.textContent=t('正在读取手册…','Reading manuals…');
     } else if (data.type==='updating' && data.session===session) {
       signatures.clear();
+      chapterRows=undefined;
+      closePicker();
       closeMatchList();
       clearPickerPages();
       walk.hidden=true;

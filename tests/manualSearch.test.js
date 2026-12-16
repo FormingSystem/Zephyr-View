@@ -4322,7 +4322,7 @@ function exercise(markdown) {
     check(returnedField.value==='item v18' && document.activeElement.title.includes('v18.md'),'return to exact filtered entry');
     key(returnedField,'Escape');
     check(!returnedField.value && document.querySelector('.contents-filter small').textContent==='20 / 20','clear only the directory filter');
-    const siblings=document.querySelector('.directory-walk'),[earlier,later]=siblings.querySelectorAll('button');
+    const siblings=document.querySelector('.directory-walk'),[earlier,chooseChapter,later]=siblings.querySelectorAll('button');
     const readSibling=(payload,sequence)=>send({...data,...messages.at(-1),...payload,type:'results',session:22,sequence});
     returnedField.value='item v1';
     returnedField.dispatchEvent(new Event('input'));
@@ -4349,8 +4349,37 @@ function exercise(markdown) {
     key(window,'ArrowRight',{altKey:true});
     readSibling(markdown.companion,9);
     check(!siblings.hidden && earlier.title.includes('v18.md'),'restore sibling navigation on Forward');
+    chooseChapter.click();
+    const chapterPanel=document.querySelector('.chapter-picker');
+    const chapterFilter=chapterPanel.querySelector('input');
+    const siblingChoices=chapterPanel.querySelectorAll('button');
+    const priorCount=messages.length;
+    const bounds=chapterPanel.getBoundingClientRect();
+    check(bounds.bottom<=innerHeight && bounds.left>=0 && bounds.right<=innerWidth,
+      'the chapter picker stays in the viewport on both header layouts');
+    check(siblingChoices.length===11 && siblingChoices[10].getAttribute('aria-current')==='page' &&
+      siblingChoices[10].querySelector('strong').textContent==='Item 19','show the filtered directory at the current chapter');
+    chapterFilter.value='v18 #1';
+    chapterFilter.dispatchEvent(new Event('input'));
+    siblingChoices[9].click();
+    check(!chapterPanel.querySelector('button') && messages.length===priorCount,'ignore hidden chapters and match exact rank');
+    chapterFilter.value='v18 #10';
+    chapterFilter.dispatchEvent(new Event('input'));
+    check(chapterPanel.querySelector('button')===siblingChoices[9],'local filtering retains chapter buttons');
+    key(chapterFilter,'Escape');
+    check(chapterPanel.hidden && document.activeElement===chooseChapter && messages.length===priorCount,'cancel directory without navigating');
+    chooseChapter.click();
+    check(chapterPanel.querySelectorAll('button')[9]===siblingChoices[9] && !chapterFilter.value,'reuse the active directory without a stale filter');
+    siblingChoices[9].click();
+    check(messages.at(-1).within==='doc/build/variable/v18.md' && messages.length===priorCount+1,'direct choice requests only the selected chapter');
+    readSibling(markdown.picked,10);
+    check(document.activeElement===chooseChapter,'direct navigation returns focus to the menu button');
+    chooseChapter.click();
+    check(chapterPanel.querySelector('[aria-current]')===siblingChoices[9] && !siblingChoices[10].hasAttribute('aria-current'),'update selection in place');
     send({type:'updating',session:22});
-    readSibling(markdown.companion,10);
+    siblingChoices[10].click();
+    check(chapterPanel.hidden && messages.length===priorCount+1,'discard the picker on document updates');
+    readSibling(markdown.picked,11);
     check(siblings.hidden,'do not follow a stale chapter list after an edit');
     send({type:'index',session:23,root:'/catalog'});
     send({type:'query',query:'Compare',kind:'doc',page:0});
@@ -4359,6 +4388,29 @@ function exercise(markdown) {
     document.querySelector('.manual-markdown li .md-link').click();
     send({...data,...messages.at(-1),...markdown.picked,type:'results',session:23,sequence:2});
     check(!siblings.hidden && earlier.disabled && later.title.includes('v19.md'),'link-only Markdown lists support sibling reading');
+    send({type:'index',session:24,root:'/catalog'});
+    send({type:'query',query:'Chapters',kind:'doc',page:0});
+    const chaptersPage={...walkPage,...markdown.chapters,session:24,sequence:1,kind:'doc',query:'Chapters'};
+    send(chaptersPage);
+    if (!wide) document.querySelector('summary').click();
+    const localFilter=document.querySelector('.contents-filter input');
+    check(localFilter && document.querySelectorAll('.contents-filter').length===1 &&
+      document.querySelector('ol.md-directory'),'loose Markdown links keep numbering, mixed lists stay unchanged');
+    localFilter.value='Port v1';
+    localFilter.dispatchEvent(new Event('input'));
+    check(document.querySelectorAll('ol.md-directory li:not([hidden])').length===11,'filter whole Markdown rows, including loose paragraphs');
+    key(localFilter,'Enter');
+    send({...data,...messages.at(-1),...markdown.startChapter,type:'results',session:24,sequence:2});
+    chooseChapter.click();
+    chapterFilter.value='port #11';
+    chapterFilter.dispatchEvent(new Event('input'));
+    key(chapterFilter,'Enter');
+    check(messages.at(-1).within==='doc/build/variable/v19.md','jump directly to a distant Markdown entry by caption and rank');
+    send({...data,...messages.at(-1),...markdown.companion,type:'results',session:24,sequence:3});
+    key(window,'ArrowLeft',{altKey:true});
+    send({...chaptersPage,sequence:4});
+    check(document.activeElement.title.includes('v19.md') && document.querySelector('.contents-filter input').value==='Port v1',
+      'restore original filtered Markdown directory at the last chosen link');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -4433,6 +4485,11 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     const companion=catalog.search({kind:'doc',within:'doc/build/variable/v19.md'});
     catalog.add('doc','doc/build/pages.md','# Pages\n\n- [Compare](variable/v18.md)\n- [More](variable/v19.md)');
     const pages=catalog.search({kind:'doc',query:'Compare'});
+    const links=Array.from({length:20},(_,i)=>'[Port '+i+'](variable/v'+i+'.md)');
+    catalog.add('doc','doc/build/links.md',['# Chapters','',links.map(link=>'1. '+link).join('\n\n'),'',
+      links.map(link=>'- '+link+' notes').join('\n')].join('\n'));
+    const chapters=catalog.search({kind:'doc',query:'Chapters'});
+    const startChapter=catalog.search({kind:'doc',within:'doc/build/variable/v1.md'});
     const guideTarget=guides.search({kind:'guide',within:'guides/b.md',page:1});
     const mixedIndex=new ManualIndex();
     mixedIndex.add('api','include/zephyr/controller.h','/** Read a value. */ int port_read(void);');
@@ -4452,7 +4509,7 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
       '   |'+Array.from({length:16},(_,i)=>String(i).padEnd(3)+'|').join(''),rule.replaceAll('-','='),
       '   |'+'value'.padEnd(31)+'|'+'bus'.padEnd(15)+'|'+'flag'.padEnd(15)+'|',rule].join('\n'));
     const bytes=display(packet.search({query:'bus'}).items[0]);
-    const markdown=JSON.stringify({bytes,shared,first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,guideTarget,directory,picked,companion,pages,mixed,
+    const markdown=JSON.stringify({bytes,shared,first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,guideTarget,directory,picked,companion,pages,chapters,startChapter,mixed,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));

@@ -72,7 +72,7 @@ small,.context,.empty {font-size:.95em;color:var(--vscode-descriptionForeground,
 }
 .examples button,.source button,.outline button {border-color:var(--rule);padding:.16em .48em;}
 .outline,.source {display:flex;align-items:center;gap:.35em .7em;}
-.status-line {display:flex;align-items:center;flex-wrap:wrap;gap:.25em .6em;}
+.status-line {position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:.25em .6em;}
 .subset-bar {display:flex;align-items:center;max-width:100%;min-width:0;gap:.2em;}
 .subset-bar:has(.clear-subset[hidden]) {display:none;}
 .edit-subset {flex:none;}
@@ -89,7 +89,16 @@ small,.context,.empty {font-size:.95em;color:var(--vscode-descriptionForeground,
   border-radius:5px;font-variant-numeric:tabular-nums;
 }
 .directory-walk {align-items:center;gap:.35em;white-space:nowrap;}
-.directory-walk span {font-size:.94em;}
+.directory-walk .directory-position {font-size:.94em;color:inherit;}
+.directory-position::after {content:'▾';margin-inline-start:.35em;}
+.directory-position[aria-expanded=true],.chapter-picker button[aria-current=page] {
+  background:var(--vscode-list-inactiveSelectionBackground,rgba(128,128,128,.2));
+}
+.chapter-picker {
+  inset-inline:auto 0;max-height:clamp(9em,calc(100vh - var(--header-height,12em) - 1em),26em);
+}
+.chapter-picker .history-list {position:relative;}
+.chapter-picker button>span {font-variant-numeric:tabular-nums;color:var(--vscode-descriptionForeground,GrayText);}
 .directory-walk button,.result-walk button {padding:.12em .45em;line-height:1.4;min-width:1.9em;}
 .result-walk button:nth-child(2) {padding-inline:.25em;color:inherit;font-size:.94em;white-space:nowrap;}
 .result-walk button:not(:nth-child(2)) {font-weight:600;}
