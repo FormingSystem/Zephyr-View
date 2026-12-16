@@ -56,7 +56,7 @@ const vscode = {
   }
 };
 
-let activate,automatic_configuration;
+let activate,automatic_configuration,qemu_directories;
 const loader=Module._load;
 try {
   Module._load=function(name,parent,...rest) {
@@ -73,10 +73,10 @@ try {
     return loader.call(this,name,parent,...rest);
   };
   ({activate}=require('../extension/extension'));
-  ({automatic_configuration}=require('../extension/automatic_debug'));
+  ({automatic_configuration,qemu_directories}=require('../extension/automatic_debug'));
 } finally {Module._load=loader;}
 
-test('ARM automatic debug resolves LLVM host gdb against the configured SDK and respects explicit tools',async t=>{
+async function automaticTarget(t) {
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'zephyr-arm-debug-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
   const binary=async name=>{
@@ -98,9 +98,15 @@ test('ARM automatic debug resolves LLVM host gdb against the configured SDK and 
     ['CMAKE_GDB',host],['QEMU',qemu],['Zephyr-sdk_DIR',path.join(root,'current','cmake')],
     ['ZEPHYR_SDK_INSTALL_DIR',path.join(root,'other')]]);
   const target={buildDir,cache,generated:true,board:'mps2/an386',runnerData:{config:{gdb:host}}};
-  const debuggerPath=async()=> (await automatic_configuration(vscode,{},{
-    target,setup:{app:root,cacheStatus:'current'}
-  })).gdbPath;
+  const configure=environment=>automatic_configuration(vscode,{},{
+    target,environment,setup:{app:root,cacheStatus:'current'}
+  });
+  return {root,target,cache,configure,binary,host,qemu,sdk,cross};
+}
+
+test('ARM automatic debug resolves LLVM host gdb against the configured SDK and respects explicit tools',async t=>{
+  const {target,cache,configure,binary,host,sdk,cross}=await automaticTarget(t);
+  const debuggerPath=async()=> (await configure()).gdbPath;
   assert.equal(await debuggerPath(),sdk);
   target.commandDefinitions=['CMAKE_GDB'];
   assert.equal(await debuggerPath(),host,'an explicit -D definition wins');
@@ -126,6 +132,37 @@ test('ARM automatic debug resolves LLVM host gdb against the configured SDK and 
   cache.set('CMAKE_GDB','CMAKE_GDB-NOTFOUND');
   const legacy=await binary('current/'+cross);
   assert.equal(await debuggerPath(),legacy);
+});
+
+test('ARM emulator discovery matches current and legacy host tool directories',()=>{
+  const sdk=path.resolve('sdk');
+  assert.deepEqual(qemu_directories(sdk,'win32'),[path.join(sdk,'hosttools/qemu')]);
+  assert.deepEqual(qemu_directories(sdk,'darwin'),[path.join(sdk,'hosttools/usr/bin')]);
+  for (const machine of ['x86_64','aarch64']) {
+    const folder='sysroots/'+machine+'-pokysdk-linux/usr/bin';
+    assert.deepEqual(qemu_directories(sdk,'linux',machine),[path.join(sdk,'hosttools',folder),path.join(sdk,folder)]);
+  }
+});
+
+test('automatic debug respects QEMU overrides and recovers from a stale probe in the configured SDK',async t=>{
+  const {root,target,cache,configure,binary,qemu}=await automaticTarget(t);
+  const environment={PATH:path.dirname(qemu),QEMU_BIN_PATH:path.join(root,'missing')};
+  const server=async()=> (await configure(environment)).serverpath;
+  const relative=path.relative(root,qemu_directories(path.join(root,'current'))[0]);
+  const installed=await binary(path.join(relative,'qemu-system-arm'));
+  assert.equal(await server(),qemu,'a valid recorded program wins before discovery');
+  cache.set('QEMU',path.join(root,'missing','qemu-system-arm'));
+  target.commandDefinitions=['QEMU'];
+  await assert.rejects(server,/-DQEMU/);
+  target.commandDefinitions=[];
+  await assert.rejects(server,/QEMU_BIN_PATH/);
+  const alternate=await binary('chosen tools/qemu-system-arm');
+  environment.QEMU_BIN_PATH+=';'+path.dirname(alternate);
+  assert.equal(await server(),alternate,'an explicit directory overrides the SDK and PATH');
+  delete environment.QEMU_BIN_PATH;
+  assert.equal(await server(),installed,'recover in the package that supplied the target');
+  await fs.unlink(installed);
+  assert.equal(await server(),qemu,'a later probe sees a removal and searches the supplied PATH');
 });
 
 async function makeFolder(root,name) {

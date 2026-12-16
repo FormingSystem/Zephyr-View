@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const os = require('node:os');
 const fs = require('node:fs/promises');
 const {findProgram, usableProgram} = require('./hostExecutables');
 const {hasCurrentBuild} = require('./target');
@@ -15,6 +16,39 @@ function debug_text(vscode, en, zh) {
 
 async function recorded_program(file) {
   if (typeof file === 'string' && path.isAbsolute(file) && await usableProgram(file,path.basename(file))) return file;
+}
+
+function image_sdk(cache) {
+  // ZEPHYR_SDK_INSTALL_DIR can be a parent containing several installations.
+  const config=cache.get('Zephyr-sdk_DIR');
+  const sdk=config && path.basename(config)==='cmake' ? path.dirname(config) : cache.get('ZEPHYR_SDK_INSTALL_DIR');
+  return sdk && path.isAbsolute(sdk) ? sdk : undefined;
+}
+
+function qemu_directories(sdk,platform=process.platform,machine=os.machine()) {
+  if (!sdk) return [];
+  if (platform==='win32') return [path.join(sdk,'hosttools','qemu')];
+  if (platform==='darwin') return [path.join(sdk,'hosttools','usr','bin')];
+  // Linux SDK 1.x nests the host Poky sysroot under hosttools.
+  const bin=path.join('sysroots',machine+'-pokysdk-linux','usr','bin');
+  return [path.join(sdk,'hosttools',bin),path.join(sdk,bin)];
+}
+
+async function arm_emulator(target,env,tr) {
+  const recorded=await recorded_program(target.cache.get('QEMU'));
+  if (recorded) return recorded;
+  if (target.commandDefinitions?.includes('QEMU')) throw Error(tr(
+    'QEMU is unavailable. Set -DQEMU to an executable qemu-system-arm path and reconfigure.',
+    '指定的 QEMU 不可用。请将 -DQEMU 设为 qemu-system-arm 可执行文件的路径，然后重新配置。'));
+  // Match Zephyr's exclusive QEMU_BIN_PATH search on a cache miss.
+  const alternate=env.QEMU_BIN_PATH;
+  const directories=alternate ? alternate.split(';') : qemu_directories(image_sdk(target.cache));
+  const emulator=await findProgram('qemu-system-arm',{directories,env,includeHostPath:!alternate});
+  if (emulator) return emulator;
+  if (alternate) throw Error(tr(
+    'Check QEMU_BIN_PATH for qemu-system-arm and reconfigure.',
+    '请检查 QEMU_BIN_PATH 目录中是否有 qemu-system-arm，然后重新配置。'));
+  throw Error(tr('Install qemu-system-arm or the Zephyr SDK QEMU host tools and reconfigure.','请安装 qemu-system-arm 或 Zephyr SDK 的 QEMU 主机工具，然后重新配置。'));
 }
 
 async function arm_debugger(target,tr) {
@@ -35,9 +69,8 @@ async function arm_debugger(target,tr) {
   const generic=!recorded || recorded==='CMAKE_GDB-NOTFOUND' ||
     (typeof recorded==='string' && /^gdb(?:\.exe)?$/i.test(path.basename(recorded)));
   if (generic && cache.get('ZEPHYR_TOOLCHAIN_VARIANT')==='zephyr' && cache.get('TOOLCHAIN_VARIANT_COMPILER')==='llvm') {
-    const config=cache.get('Zephyr-sdk_DIR');
-    const root=config && path.basename(config)==='cmake' ? path.dirname(config) : cache.get('ZEPHYR_SDK_INSTALL_DIR');
-    if (root && path.isAbsolute(root)) {
+    const root=image_sdk(cache);
+    if (root) {
       const bin=path.join('arm-zephyr-eabi','bin');
       const driver=await findProgram('arm-zephyr-eabi-gdb',{
         directories:[path.join(root,'gnu',bin),path.join(root,bin)],includeHostPath:false
@@ -97,12 +130,9 @@ async function automatic_configuration(vscode, context, snapshot) {
     const connection = await hc32_debug_connection(vscode,context,snapshot,executable,tr);
     return connection && {...config,...connection};
   }
-  const sdk = target.cache.get('ZEPHYR_SDK_INSTALL_DIR');
-  const serverpath = await recorded_program(target.cache.get('QEMU')) ||
-    await findProgram('qemu-system-arm',{directories:sdk ? [path.join(sdk,'hosttools','qemu'),path.join(sdk,'sysroots','x86_64-pokysdk-linux','usr','bin')] : []});
-  if (!serverpath) throw Error(tr('Install qemu-system-arm or the Zephyr SDK QEMU host tools and reconfigure.','请安装 qemu-system-arm 或 Zephyr SDK 的 QEMU 主机工具，然后重新配置。'));
+  const serverpath=await arm_emulator(target,snapshot.environment || process.env,tr);
   return {type:'zephyr-gdb',request:'launch',name:config.name,cwd:config.cwd,executable,gdbPath,
     serverpath,...qemu,runToEntryPoint:'main'};
 }
 
-module.exports = {automatic_configuration, debug_text, image_file};
+module.exports = {automatic_configuration, debug_text, image_file, qemu_directories};
