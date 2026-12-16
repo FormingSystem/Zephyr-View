@@ -107,9 +107,11 @@ When a keyword occurs both in copyable examples and elsewhere, choose **In examp
 
 If a term occurs both inside and outside a Markdown table, open **Matches in this section** and choose **In tables**. For example, enter `@table RX` to keep only table rows containing `RX`. Select a match to highlight its cell and column heading. On narrow screens the heading appears above the cell.
 
-The same filters work in regular RST `list-table` directives in the Zephyr manual. Search for `sys_clock_idle_enter`, select the match under `something pending` in **Timer Drivers**, then choose **Open file** to see the corresponding call. Long table excerpts repeat the column headings. Complex tables containing code blocks or other unsupported directives retain their source text.
+The same filters work in regular RST `list-table` directives in the Zephyr manual. Search for `sys_clock_idle_enter`, select the match under `something pending` in **Timer Drivers**, then choose **Open file** to see the corresponding call. Long table excerpts repeat the column headings. You can copy code examples directly from cells. Unsupported directives retain their source text.
 
 In the Shell manual, search for `Ctrl+` in **Meta Keys Feature**. Open **Matches in this section** and type `cursor`. The filter checks other cells in the same table row even when the action spans several source lines. Choose `Ctrl+b` and open the source to go to the shortcut itself. A line filter such as `L702` applies to the original match location.
+
+In the West manual, search for `foo` in **Built-in Configuration Options**. Choose **In examples** to see configuration snippets. In **Matches in this section**, enter `@table @example manifest.project-filter` to limit hits to examples in that option’s row. In Markdown and RST code blocks, click a highlight to jump to the match. API links still open their declarations.
 
 In Markdown tables, `<br>` and `<br />` start a new line inside a cell. Inline code and escaped text remain literal.
 

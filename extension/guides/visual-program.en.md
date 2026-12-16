@@ -90,7 +90,7 @@ In a **Project source** class diagram, choose **Browse members** on a type with 
 
 Click the underlined member range to open **Find member**. Search this type by name, ordinal such as `#123`, source line such as `L42`, or a combination. For more than two pages, drag **Jump to member page** to move through the list. Choose **Current member** or **Current page** to return to your place.
 
-For example, center the diagram on `Port` to see which types reference it. Search the neighboring `Controller` card for fields that refer to `Port`. Moving between groups keeps `Port` in the center. Back and forward restore the direction and group number. Selecting a field that refers to a different type centers the diagram on the declaring type.
+For example, center the diagram on `Port` to see which types reference it. Search the neighboring `Controller` card for fields that refer to `Port`. Moving between groups keeps `Port` in the center. Selecting the field in the source editor keeps the same perspective. If several fields share a line, click a field name to select it by column. Back and forward restore the direction and group number. Selecting a field that refers to a different type centers the diagram on the declaring type.
 
 If the type has both linked and unlinked fields, choose **Linked only** to hide unlinked fields in the results. You can still filter by name or position. Select a result, then use **Previous match** and **Next match** on the card to follow matching fields and their connections across pages. Choose **×** to finish and keep the current highlight.
 
@@ -177,7 +177,7 @@ When the call list and flowchart sit side by side, drag the divider to resize th
 
 For repeated calls, **Callers** and **Next level** show the location, expression and innermost condition together. Hover to see outer conditions. Try `update_led DONE` to find calls with `DONE` in the arguments. Add `L4:10` for an exact line and column.
 
-Switch directly between **Callers** and **Next level** for the same function. Each side keeps its filter, expanded groups, current call site and scroll position. Switching functions or closing the list releases the saved page.
+Switch directly between **Callers** and **Next level** for the same function. Each side keeps its filter, expanded groups, current call site and scroll position. Choose × or press `Esc` in the filter to see the full list. Choose **↶ Restore filter** to recover your query, expanded page and position. Switching functions or closing the list releases the saved page.
 
 Try `L20-40 update_led` to narrow calls to a block of code. Use `L8:3-14` within a line or `L8:3-L10:15` across lines. Both ends are inclusive. Only the start of the call counts. Filtering keeps the chart and editor in place.
 
@@ -311,6 +311,8 @@ When the details below the canvas show more than eight relationships or exits, e
 
 Hover over a relationship to highlight its visible wire and adjacent node. In a long list, preview with `↑` and `↓` or cycle across pages with `F3` and `Shift+F3`. The canvas and editor stay in place. Press `Enter` to open the focused item. Press `Esc` to return to the filter and again to clear it. The row stays highlighted in the full list.
 
+After clearing the search in the branch picker or relationship details, choose **↶ Restore filter** to return to the previous results page and scroll position. This also restores **Nearby** mode and its highlighted match. Each list remembers one cleared filter. Typing a new query removes that restore option.
+
 Use **Fill editor pane** to enlarge the canvas while reading the source alongside it. Select **Restore canvas** or press Esc to return to the original layout. The **Center current selection** icon restores 100% zoom and centers the selected node or edge. With no selection it returns to the entry. **Reading size** goes directly to the entry.
 
 Click ▸ on a call to open its callee at that occurrence, including functions defined in other files. Two occurrences of the same function expand independently. Click ▾ on a condition or loop to fold its block, or click the statement count to restore it. A recursive call has a ↩ button leading to its existing entry. Select a library call to see its archive in the details.
@@ -397,6 +399,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
    For an expanded segment with more than six calls, combine a callee, argument, file or location, such as `stage_1 L7:22`. With three or more pages, drag **Jump to shared call page** to preview a page and release to go there.
 
    In **Shared callees**, use **Previous** and **Next** or `←` and `→` to revisit a segment with its expansion state, filter and page restored. The comparison keeps the last 4 paged segments for that pair of paths.
+
+   When a shared segment has more than 12 calls to navigate, drag **Jump to shared call** to preview a function name and its position. Release to move both sides together or press `Esc` to cancel the preview. If you started from filtered results, positions count only matching calls.
 
    Click ◎ **Locate in paths** to highlight the call on both sides. Switch sides with **Show comparison** and **Show current**. Choose **Back to shared calls** or press `Esc` to restore the collapsed paths and filtered page.
 
@@ -521,7 +525,7 @@ While the target is running or waiting during a step, select **Stop Debugging** 
    Choose **Context** to see the loaded frames around a match. The arrow keys still move between matches. Choose **Matches** to restore your filtered list and position. With no filter, click the frame number to locate the frame under inspection or the top of the stack.
 4. Open **Inspect state**, select a frame under **Inspect frame**, enter an expression and choose **Add watch**. After stepping or changing frames, locals appear first. A watch showing `…` is still being evaluated. Adding a watch evaluates only the new expression. Choosing **Remove** leaves the other watches unchanged.
 
-   When a search matches at least two values, click ↑ or ↓ or use the up and down arrow keys in the search field to cycle through them. Choose **Variables** or **Watches** to stay within that group. Return to the previous group, filter or stack frame to resume at the last highlighted value. With **Changes only** enabled, the arrows still navigate changed values.
+   When a search matches at least two values, click ↑ or ↓ or use the up and down arrow keys in the search field to cycle through them. Choose **Variables** or **Watches** to stay within that group. Return to the previous group, filter or stack frame to resume at the last highlighted value. With **Changes only** enabled, the arrows still navigate changed values. After **Clear filters**, choose **↶ Restore filters** in the same spot to recover the query, group, changes setting and current match.
 
    **Reading watches 1/2** means one of two evaluations has returned. Its value or error appears immediately in the list and on the pin, while pending rows show `…`. Changes and history update when all evaluations finish. Writing a variable during the read marks affected results as **Value invalidated**.
 

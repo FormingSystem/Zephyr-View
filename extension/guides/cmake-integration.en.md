@@ -52,6 +52,8 @@ Under **Workspace → Environment setup**, check CMake, Ninja, a Python installa
 
   The picker also checks literal `--config` files under the SDK’s `cmake/zephyr/llvm/` directory, such as `clang_compiler_rt.cfg`, when `target.cmake` appends them directly to `TOOLCHAIN_C_FLAGS` at the end. Restore missing files and refresh the list. CMake resolves conditional flags and custom paths.
 
+  With `CONFIG_CPP=y` in the current image’s `.config`, the picker also checks for the matching `g++` or `clang++` in the same SDK compiler directory. Toolchains missing that driver are omitted. If C++ is disabled or only the board is known, the picker checks the C compiler.
+
   The toolchain picker also reads literal compiler lists declared with `set()` in a vendor’s `generic.cmake` and tested with `TOOLCHAIN_VARIANT_COMPILER IN_LIST`. It recognizes fixed names added with `list(APPEND …)` or `list(PREPEND …)`. CMake resolves dynamic values and conditional edits at configure time. The list describes supported families. Check the configure result for the compiler actually used.
 
   For SDKs that select a target using `ARCH IN_LIST`, the extension checks the architecture list at each condition along with the current build’s Kconfig flags. Appending an architecture affects only later checks. If the list depends on dynamic variables, configure the project and verify the resulting target.

@@ -52,6 +52,8 @@
 
   对于在 `target.cmake` 末尾直接追加到 `TOOLCHAIN_C_FLAGS` 的 `--config` 参数，列表还会核对 SDK 的 `cmake/zephyr/llvm/` 下明确指定的配置文件，例如 `clang_compiler_rt.cfg`。缺文件时，补齐后重新检测。条件参数和自定义路径由 CMake 解析。
 
+  如果当前映像的 `.config` 中有 `CONFIG_CPP=y`，扩展还会在该 SDK 编译器目录下查找同目标的 `g++` 或 `clang++`。缺少对应驱动时，该工具链不会出现在候选列表里。未启用 C++ 或仅选了开发板时，按 C 编译器检查。
+
   如果厂商在 `generic.cmake` 中用 `set()` 声明编译器列表，再用 `TOOLCHAIN_VARIANT_COMPILER IN_LIST` 判断，工具链选择器也会列出这些家族。可以用 `list(APPEND …)` 或 `list(PREPEND …)` 加入固定名称。动态值或条件修改过的列表需要由 CMake 在配置时确认。候选名称只说明工程声明了支持，实际编译器以配置结果为准。
 
   对于用 `ARCH IN_LIST` 选择目标的 SDK，扩展按每个判断位置的架构列表和当前构建的 Kconfig 条件解析目标。后面追加的架构只影响后续判断。若列表依赖动态变量，请先配置工程，再核对实际目标。

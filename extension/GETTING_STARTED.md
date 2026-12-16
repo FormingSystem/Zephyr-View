@@ -107,9 +107,11 @@ RST 正文中的章节链接可在手册内打开。比如在调度章节中点�
 
 如果同一个词在 Markdown 表格内外都有出现，打开**本节匹配**，点**表格内**。例如输入 `@table RX`，只看含 `RX` 的表格行。选一处匹配，预览会标出单元格和对应的列名，窄屏下列名显示在单元格上方。
 
-同样的筛选也适用于 Zephyr 手册中结构规整的 RST `list-table`。例如，搜 `sys_clock_idle_enter`，在 **Timer Drivers** 的表格里点 `something pending` 列中的匹配，再点**打开原文**查看对应调用。长表分段展示时会重复列名。内嵌代码块等复杂表格保留原文。
+同样的筛选也适用于 Zephyr 手册中结构规整的 RST `list-table`。例如，搜 `sys_clock_idle_enter`，在 **Timer Drivers** 的表格里点 `something pending` 列中的匹配，再点**打开原文**查看对应调用。长表分段展示时会重复列名。单元格内的代码示例可以直接复制。无法识别的指令保留原文。
 
 例如，在 Shell 手册的 **Meta Keys Feature** 中查找 `Ctrl+`，打开**本节匹配**，输入 `cursor`。即使动作说明写在下一行，也能按同一表格行筛出快捷键。点 `Ctrl+b` 后打开原文，定位到快捷键本身。加上 `L702` 这样的行号时，只按命中词所在的源码行筛选。
+
+在 West 的 **Built-in Configuration Options** 中搜 `foo`，用**示例内**查看配置片段，或在**本节匹配**中输入 `@table @example manifest.project-filter`，只看该选项所在表格行的示例命中。Markdown 和 RST 的代码块中，点高亮文字可以跳到该处。带有独立链接的接口名仍打开接口声明。
 
 Markdown 表格中，`<br>` 和 `<br />` 可在单元格内换行。行内代码和转义文本保留原样。
 
