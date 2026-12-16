@@ -1518,6 +1518,34 @@ test('SDK membership survives vendor pruning, order changes and later appends wi
   }
 });
 
+test('explicitly empty SDK lists mask stale members and support later appends',async t=>{
+  const {base,root,sdk}=await fixture(t);
+  const variants=async assignment=>{
+    await put(root,'cmake/toolchain/vendor/generic.cmake',[
+      'set(drivers stale)',assignment,'list(APPEND drivers llvm)','list(PREPEND drivers iar armclang)',
+      'if(TOOLCHAIN_VARIANT_COMPILER IN_LIST drivers)','endif()'
+    ].join('\n'));
+    return catalog.toolchain_variants(base,root);
+  };
+  assert.deepEqual(await variants('set(drivers "")'),['vendor','vendor/armclang','vendor/iar','vendor/llvm']);
+  for (const unknown of ['set(drivers)','unset(drivers)','set(drivers "${DYNAMIC}")','set(drivers "" PARENT_SCOPE)',
+    'set(drivers "" CACHE STRING "toolchains")','if(UNKNOWN)\nset(drivers "")\nendif()'])
+    assert.deepEqual(await variants(unknown),['vendor'],unknown);
+  const program=[
+    'set(cores arm x86)','if(ARCH IN_LIST cores)','set(triple before)','endif()',
+    'set(cores "")','if(ARCH IN_LIST cores)','set(triple stale)','endif()',
+    'list(APPEND cores xtensa)','list(PREPEND cores arm64)','if(CONFIG_ARCH IN_LIST cores)','set(triple after)','endif()'
+  ].join('\n');
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  await put(sdk,'cmake/zephyr/llvm/target.cmake',program);
+  for (const [arch,expected] of [['arm','before'],['arm64','after'],['xtensa','after'],['riscv',undefined]]) {
+    const facts={arch,config:new Map([['CONFIG_ARCH',arch]])};
+    const {options}=await catalog.sdk_catalog(sdk,base,facts);
+    assert.equal(options.find(row=>row.family==='llvm')?.label,expected && 'LLVM · Clang · '+expected);
+    assert.equal(catalog.sdk_triplet(program.replaceAll('set(triple','set(CROSS_COMPILE_TARGET_'+arch),facts),expected);
+  }
+});
+
 test('literal list filters retain exact vendor families and independent LLVM target guards',async t=>{
   const {base,root,sdk}=await fixture(t);
   const variants=async command=>{

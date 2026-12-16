@@ -553,6 +553,11 @@ function updateLiteralList(lists,command,args,nested) {
   if (list && args.length===2 && ['REMOVE_DUPLICATES','REVERSE','SORT'].includes(operation)) return;
   lists.delete(name);
   if (nested || command==='unset') return;
+  // set(name "") defines an empty local list. set(name) may expose a cache entry.
+  if (command==='set' && args.length===2 && args[1]==='""') {
+    lists.set(name,new Set());
+    return;
+  }
   if (operation==='FILTER') {
     const [,,mode,syntax,pattern]=args;
     if (args.length!==5 || syntax!=='REGEX' || !['INCLUDE','EXCLUDE'].includes(mode)) return;
