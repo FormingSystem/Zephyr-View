@@ -1642,7 +1642,8 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n\n.. code-block:: c\n\n    lock(a);\n');
   await write('doc/releases/old.rst','k_mutex_lock');
   await write('doc/kernel/other.md','# Calls\n\n~~~c\nother(); /* on_demand */\n~~~\n');
-  await write('doc/kernel/timing.rst','Timing\n======\n\nFirst tick.\n\n'+'Clock timing.\n\n'.repeat(290)+'Last tick.\n');
+  await write('doc/kernel/timing.rst','Timing\n======\n\nFirst tick.\n\n.. code-block:: c\n\n   tick();\n\n'+'Clock timing.\n\n'.repeat(290)+'Last tick.\n');
+  await write('doc/kernel/blocks.md','# Blocks\n\ncpp\n\n~~~cpp\nother();\n~~~\n\ncpp');
   await write('doc/kernel/other.png','local bytes');
   await write('doc/kernel/links.md','# Resources\n\nzvdoclink [first](https://example.org/one) ![remote](https://example.org/image.png)\n\n'+
     'An ordinary paragraph.\n\n'.repeat(180)+'zvdoclink [second](https://example.org/two) ![local](other.png)\n');
@@ -1961,12 +1962,38 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   const entire=await expandTick(0,true,firstTick.windowId);
   assert.ok(entire.inSection && entire.preview.endsWith('Last tick.\n'));
   assert.notEqual(entire.windowId,firstTick.windowId);
-  const finalTick=await expandTick(1,true,entire.windowId);
+  assert.equal(entire.examples[0].code,'tick();');
+  const inside=await expandTick(1,true,entire.windowId);
+  assert.deepEqual(inside.exampleOffsets,[0]);
+  assert.equal(inside.examples,undefined,'do not resend code or API lists');
+  const finalTick=await expandTick(2,true,entire.windowId);
+  assert.deepEqual(finalTick.exampleOffsets,[null]);
+  const clip={type:'copyExample',session:timing.session,sequence:timing.sequence,id:firstTick.id,index:0,inSection:true};
+  const beforeClip=copied.length;
+  await listeners.receive({...clip,at:1});
+  assert.equal(copied.length,beforeClip,'reject a stale hit after reusing its code');
+  await listeners.receive({...clip,at:2});
+  assert.equal(copied.at(-1),'tick();');
+  queue.length=0;
   assert.equal(finalTick.windowId,entire.windowId);
   assert.ok(!finalTick.preview && !finalTick.markdown,'stepping sends only the new location');
-  const reduced=await expandTick(1,false,entire.windowId);
+  const reduced=await expandTick(2,false,entire.windowId);
   assert.ok(reduced.clipped && !reduced.inSection && reduced.preview.includes('Last tick.'));
   assert.equal(reduced.line,finalTick.line);
+  await listeners.receive({type:'search',kind:'doc',within:'doc/kernel/blocks.md',query:'cpp',page:0});
+  const blocks=await results(),article=blocks.items[0];
+  const moveInArticle=async (at,windowId)=>{
+    await listeners.receive({type:'occurrence',session:blocks.session,sequence:blocks.sequence,id:article.id,at,windowId});
+    for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+    return queue.shift().item;
+  };
+  const literal=await moveInArticle(1,article.windowId);
+  assert.notEqual(literal.windowId,article.windowId);
+  assert.ok(literal.markdown && !literal.examples,'matching the fence shows the literal block');
+  const visible=await moveInArticle(2,literal.windowId);
+  assert.notEqual(visible.windowId,literal.windowId);
+  assert.equal(visible.examples[0].code,'other();');
+  assert.equal((await moveInArticle(0,article.windowId)).examples[0].code,'other();','resend to a lagging reader');
   const linkSearch={type:'search',query:'zvdoclink',kind:'doc',page:0};
   await listeners.receive({...linkSearch,subset:' nonexistentfile '});
   const none=await results();
@@ -3467,13 +3494,19 @@ function exercise(markdown) {
     if (!wide) document.querySelector('summary').click();
     const passage=document.querySelector('.manual-markdown');
     const grids=[...passage.querySelectorAll('table')];
-    check(grids.length===2,'mixed prose and tables');
+    const cards=[...passage.querySelectorAll('.manual-example')];
+    check(grids.length===2 && cards.length===2,'mixed prose, tables and examples');
     for (const [at,tableIndex,column] of [[1,0,'Board'],[2,-1],[3,1,'Mode'],[1,0,'Board'],[0,-1]]) {
       passage.querySelector('mark[data-rank="'+at+'"]').click();
       check(messages.at(-1).type==='occurrence' && messages.at(-1).at===at,'follow source ranks across tables');
-      const {preview,markdown:tokens,...location}=markdown.mixed[at];
-      send({type:'occurrence',session:16,sequence:1,item:{...location,windowId:51}});
-      check(passage.isConnected && grids.every(grid=>grid.isConnected),'keep both original tables');
+      const {preview,markdown:tokens,examples,...location}=markdown.mixed[at];
+      send({type:'occurrence',session:16,sequence:1,item:{...location,windowId:51,exampleOffsets:[null,null]}});
+      check(passage.isConnected && [...grids,...cards].every(node=>node.isConnected),'retain tables and code cards');
+      check(!passage.querySelector('.example-signature,.is-inspected'),'close the previous declaration');
+      cards[1].querySelector('.example-tools button').click();
+      check(messages.at(-1).type==='copyExample' && messages.at(-1).at===at && messages.at(-1).index===1,'copy at new cursor');
+      cards[0].querySelector(at===1?'.example-apis':'.example-name').click();
+      check(messages.at(-1).type==='exampleApi' && messages.at(-1).at===at && messages.at(-1).index===0,'inspect at new cursor');
       const marked=passage.querySelectorAll('td.md-active-cell');
       check(marked.length===Number(tableIndex>=0) && passage.querySelectorAll('th.md-active-column').length===marked.length,
         'no highlights left in the previous table');
@@ -3482,6 +3515,13 @@ function exercise(markdown) {
       passage.querySelector('.md-link').click();
       check(messages.at(-1).type==='manualLink' && messages.at(-1).at===at,'retained link follows new cursor');
     }
+    const {preview:mixedRaw,markdown:mixedTree,examples:mixedBlocks,...mixedPoint}=markdown.mixed[4];
+    send({type:'occurrence',session:16,sequence:1,item:{...mixedPoint,windowId:51,exampleOffsets:mixedBlocks.map(card=>card.active ?? null)}});
+    check(document.querySelector('.manual-example pre .current-hit')?.textContent==='bus','code uses its own offset');
+    const beforeDetached=messages.length;
+    cards[1].querySelector('.example-tools button').click();
+    cards[0].querySelector('.example-apis').click();
+    check(messages.length===beforeDetached,'detached cards cannot act on a later match');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -3549,10 +3589,12 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     guides.add('guide','guides/b.md',Array.from({length:23},(_,i)=>'# Section '+i).join('\n'));
     const internal=display(guides.search({query:'jump'}).items[0]);
     const mixedIndex=new ManualIndex();
+    mixedIndex.add('api','include/zephyr/controller.h','/** Read a value. */ int port_read(void);');
     mixedIndex.add('doc','doc/test.md',['# I/O','bus [help](https://example.org)','','Board | Value','--- | ---',
-      'bus | tx','','another bus','','Device | Mode','--- | ---','rx | **bus**'].join('\n'));
+      'bus | tx','','~~~c','port_read();','~~~','','another bus','','Device | Mode','--- | ---','rx | **bus**',
+      '','~~~c','port_read(bus);','~~~'].join('\n'));
     const start=mixedIndex.search({query:'bus',kind:'doc'}).items[0];
-    const mixed=[0,1,2,3].map(i=>mixedIndex.occurrence(start,i));
+    const mixed=[0,1,2,3,4].map(i=>mixedIndex.occurrence(start,i));
     mixed[0]={...start,windowId:51,markdown:{...start.markdown,ranks:mixedIndex.markdownMatches(start)}};
     const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,mixed,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');

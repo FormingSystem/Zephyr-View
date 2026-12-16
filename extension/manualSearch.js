@@ -218,7 +218,9 @@ function createManual(api,context,target) {
         if (item.windowId && !item.markdown) {
           const prior=items.get(item.id);
           if (prior.windowId!==item.windowId) return;
-          items.set(item.id,{...item,markdown:prior.markdown,preview:prior.preview});
+          // Copy and API requests only need the original code and its names.
+          items.set(item.id,{...item,markdown:prior.markdown,preview:prior.preview,
+            examples:item.exampleOffsets ? prior.examples : item.examples});
           post({...data,session});
         } else {
           items.set(item.id,item);

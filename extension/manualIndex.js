@@ -2039,8 +2039,12 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
       delivered.delete(item.id);
       return item;
     }
-    if (!windows.has(item.markdown)) windows.set(item.markdown,++serial);
-    const windowId=windows.get(item.markdown);
+    // Matching a fence can expose raw text in place of a card. Give the
+    // changed set of visible examples a fresh ID, even on rapid F3 presses.
+    const cards=item.examples?.map(sample=>sample.start).join(',');
+    const cached=windows.get(item.markdown);
+    if (!cached || cached.cards!==cards) windows.set(item.markdown,{cards,windowId:++serial});
+    const {windowId}=windows.get(item.markdown);
     const prior=delivered.get(item.id);
     const reuse=shown===windowId && prior?.windowId===windowId;
     const ranks=reuse ? prior.ranks : !scanning && index.markdownMatches(item);
@@ -2052,7 +2056,8 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
       if (ranks) return {...item,windowId,markdown:{...item.markdown,ranks}};
       return {...item,windowId};
     }
-    const {markdown,preview,...location}=item;
+    const {markdown,preview,examples,...location}=item;
+    if (examples) location.exampleOffsets=examples.map(sample=>sample.active ?? null);
     return {...location,windowId};
   }
   const reply = () => {

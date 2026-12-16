@@ -1440,6 +1440,13 @@
       if (prior.windowId!==item.windowId) return;
       if (!item.markScope && item.narrow && item.narrow.filter===prior.narrow?.filter)
         item.markScope=prior.markScope;
+      if (item.exampleOffsets) {
+        if (item.exampleOffsets.length!==prior.examples?.length) return;
+        item.examples=prior.examples.map((card,i)=>{
+          const active=item.exampleOffsets[i] ?? undefined;
+          return card.active===active ? card : {...card,active};
+        });
+      }
       item.markdown=prior.markdown;
       item.preview=prior.preview;
     }
@@ -1458,7 +1465,7 @@
     comparison=undefined;
     const api=position?.api || (kind==='example' && apiPanel?.item.id===item.id
       ? {...apiPanel.position(),index:item.currentExample ?? 0} : undefined);
-    apiPanel=undefined;
+    apiPanel?.close();
     clearPictures();
     const box=previewOf(item,previous,prior);
     document.querySelector('.preview').replaceWith(box);
@@ -1687,10 +1694,18 @@
       group.classList.add('is-current-example');
       group.setAttribute('aria-current','true');
     }
+    // A visible card can survive a move between two prose or table hits.
+    // Never copy from a detached card or inspect the cursor it was born at.
+    const cursor=()=>{
+      if (!group.isConnected) return;
+      const selected=selectedItem();
+      if (selected?.id===item.id && selected.markdown===item.markdown) return selected;
+    };
     const head=el('div','example-tools');
     const copy=button(t('复制示例','Copy example'),()=>{
-      if (!current?.items.includes(item)) return;
-      host.postMessage({type:'copyExample',id:item.id,index,at:item.point?.at ?? 0,inSection:item.inSection,
+      const hit=cursor();
+      if (!hit) return;
+      host.postMessage({type:'copyExample',id:hit.id,index,at:hit.point?.at ?? 0,inSection:hit.inSection,
         session,sequence:current.sequence});
     });
     copy.dataset.index=index;
@@ -1700,9 +1715,11 @@
     const inline=new Map();
     if (!current.loading && example.apis?.length) {
       const toggle=button('API · '+example.apis.length,()=>{
+        const hit=cursor();
+        if (!hit) return;
         const opened=apiPanel?.toggle===toggle;
         apiPanel?.close();
-        if (!opened) openApis(item,index,toggle,group);
+        if (!opened) openApis(hit,index,toggle,group);
       });
       toggle.title=t('查看示例中的接口声明','Show API declarations in this example');
       toggle.className='example-apis';
@@ -1719,10 +1736,11 @@
         let first=true;
         inline.set(name,()=>{
           const link=button('',()=>{
-            if (!current?.items.includes(item)) return;
+            const hit=cursor();
+            if (!hit) return;
             if (apiPanel?.toggle!==toggle) {
               apiPanel?.close();
-              openApis(item,index,toggle,group,{name,choice:0});
+              openApis(hit,index,toggle,group,{name,choice:0});
             }
             apiPanel.inspect(name,link);
           });
@@ -2103,9 +2121,9 @@
     if (item.file.endsWith('.rst')) body.classList.add('rst');
     const refs=new Set(item.references), noRefs=new Set();
     const examples=new Map(item.examples?.map((sample,i)=>[sample.start,i]));
-    // With no example controls tied to a particular cursor, all visible
-    // tables and prose can share the same bounded source-offset index.
-    const together=ranks && !examples.size;
+    // Prose and tables share one bounded source-offset index. Hits in
+    // code use block-relative offsets and fall back to rendering the card.
+    const together=Boolean(ranks);
     const passage=new Map();
     let sourceRanks;
     function register(owner,marks) {
@@ -2181,8 +2199,6 @@
       renderPassage(context,item,raw,at-start,noRefs,true);
       body.prepend(context);
     }
-    // API references capture only a name. Example actions capture the
-    // current hit and must be rebuilt when the user steps through a section.
     const title=heading?.matches('h1,h2,h3,h4,h5,h6') ? heading : undefined;
     if (together && passage.has(item.point?.offset) && !body.querySelector('.md-source-hit')) {
       previewHits.set(body,{item,body,heading:title,marks:passage});
