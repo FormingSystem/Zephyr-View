@@ -343,6 +343,39 @@ test('stack keyboard inspection keeps its column and reuses loaded matches, incl
       key('End');check(document.activeElement===rows[63].inspect && actions.length===2,'last match without another request');
     }}));
 
+test('restoring a cleared stack search reuses its exact depth, context and scroll without reading old frames',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],bar=ZephyrStudioToolbar.mount(document.querySelector('#commands'),(_,en)=>en,(_,a)=>actions.push(a));
+      const frames=Array.from({length:512},(_,i)=>({id:i,name:i%2?'reader':'relay',path:'src/io.c',line:i+1}));
+      const show=(n,token='one')=>bar.update({active:true,paused:true,sessionId:'A',token,thread:{id:8,name:'queue'},
+        frames:frames.slice(0,n),hasMore:n<frames.length});
+      bar.trust(true);show(480);bar.panelButtons.stack.click();
+      const stack=bar.stack,{panel,search,rows,restore}=stack;
+      panel.style.width='min(100%,280px)';
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      const type=value=>{search.value=value;search.dispatchEvent(new Event('input'));};
+      type('Reader  io.c');stack.navigation.firstChild.click();stack.context.click();
+      const match=stack.selected,original=stack.filtered,scroll=panel.scrollTop;
+      check(match.node.value===479 && scroll>0 && restore.hidden,'deep match in context');
+      let reads=0;
+      for (const row of rows) {
+        const text=row.text;
+        Object.defineProperty(row,'text',{get(){reads++;return text;}});
+      }
+      stack.clear.click();
+      check(!restore.hidden && restore.title.endsWith('Reader  io.c') && stack.selected===match &&
+        panel.scrollWidth<=panel.clientWidth,'clear retains the selected frame and offers a compact return');
+      show(512);panel.scrollTop=0;restore.click();
+      check(search.value==='Reader  io.c' && document.activeElement===search && stack.expanded && stack.selected===match &&
+        stack.filtered===original && panel.scrollTop===scroll && rows.every(row=>!row.node.hidden) && !reads,'restore the same view');
+      stack.context.click();type('');restore.click();stack.navigation.lastChild.click();
+      check(!stack.expanded && rows[480].node.hidden && stack.selected===rows[481] && !reads && !actions.length,
+        'native clear and restore preserve match ranks and append new pages locally');
+      stack.clear.click();show(16,'two');restore.click();
+      check(restore.hidden && !search.value && !stack.selected && !stack.recent.size,'another stop invalidates the return action');
+    }}));
+
 test('removing a stack search term restores the matching depth and scans only newly loaded frames',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',exercise:()=>{

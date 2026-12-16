@@ -35,6 +35,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       }
       this.clear=button(t('清除','Clear'),()=>this.clearFilter());
       this.clear.title=t('清除筛选','Clear filter')+' · Esc';
+      this.restore=button(t('↶ 恢复筛选','↶ Restore filter'),()=>this.restoreFilter(),'studio-stack-restore');
+      this.restore.hidden=true;
       this.recent=new Map();
       this.broaden=button('↶',()=>{
         if (this.panel.hidden || this.broaden.hidden) return;
@@ -50,7 +52,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         }
       });
       this.tools=el('div','studio-stack-tools',this.threadSlot,
-        el('div','studio-inspector-input',this.search,this.matches,this.navigation,this.broaden,this.clear));
+        el('div','studio-inspector-input',this.search,this.matches,this.navigation,this.broaden,this.clear,this.restore));
       this.list=el('ol','studio-stack-frames');
       this.more=button('',()=>{
         if (!this.panel.hidden && !this.more.hidden) send('moreFrames',this.filtered.depth,this.threadId);
@@ -105,6 +107,17 @@ globalThis.ZephyrStudioToolbar = (() => {
     clearFilter() {
       this.search.value='';this.filter(true);this.search.focus();
     }
+    restoreFilter() {
+      const saved=this.cleared;
+      if (!saved || this.panel.hidden || this.restore.hidden) return;
+      this.search.value=saved.value;
+      this.expanded=saved.expanded;
+      this.filter(false);
+      this.select(this.rows[saved.selected]);
+      this.panel.scrollTop=saved.scroll;
+      this.search.focus({preventScroll:true});
+      this.search.setSelectionRange(saved.value.length,saved.value.length);
+    }
     toggleContext() {
       if (this.panel.hidden || !this.rows.length) return;
       const {items,excluded}=this.filtered;
@@ -144,11 +157,21 @@ globalThis.ZephyrStudioToolbar = (() => {
       context.setAttribute('aria-label',title+' · '+text);
       return count;
     }
-    matchingFrames(query,terms) {
+    matchingFrames(query,terms,prior) {
+      // Clearing a search only reveals previously hidden rows. The unfiltered
+      // stack navigates by depth, so its last match ranks can stay intact.
+      if (!terms.length) {
+        for (const row of prior?.excluded || []) if (row.node.hidden) row.node.hidden=false;
+        return {query,excluded:[],checks:[],length:prior ? this.rows.length : 0,previous:prior?.items && prior};
+      }
       const hit=this.recent.get(query);
       if (hit) {
         this.recent.delete(query);
         this.recent.set(query,hit);
+        if (prior?.previous===hit) {
+          if (!this.expanded) for (const row of hit.excluded) row.node.hidden=true;
+          return hit;
+        }
         // Ranks belong to the current filter, not to a stack frame.
         hit.items.forEach((row,i)=>{
           row.rank=i;
@@ -167,12 +190,10 @@ globalThis.ZephyrStudioToolbar = (() => {
       });
       const depths=terms.filter(term=>/^#(?:0|[1-9]\d*)$/.test(term));
       const target=depths.length===1 ? Number(depths[0].slice(1)) : undefined;
-      const result={query,checks,items:terms.length ? [] : undefined,excluded:[],length:0,
+      const result={query,checks,items:[],excluded:[],length:0,
         depth:Number.isSafeInteger(target)?target:undefined};
-      if (terms.length) {
-        this.recent.set(query,result);
-        if (this.recent.size>6) this.recent.delete(this.recent.keys().next().value);
-      }
+      this.recent.set(query,result);
+      if (this.recent.size>6) this.recent.delete(this.recent.keys().next().value);
       return result;
     }
     filter(resetScroll) {
@@ -186,10 +207,16 @@ globalThis.ZephyrStudioToolbar = (() => {
         if (resetScroll && prior?.items) {
           prior.anchor=this.selected;
           anchor=this.selected;
+          if (!query) {
+            this.cleared={value:prior.value,selected:this.selected?.node.value,
+              expanded:this.expanded,scroll:this.panel.scrollTop};
+            this.restore.title=this.t('恢复筛选','Restore filter')+' · '+prior.value;
+            this.restore.setAttribute('aria-label',this.restore.title);
+          }
         }
         if (resetScroll) this.expanded=false;
         this.select();
-        this.filtered=this.matchingFrames(query,terms);
+        this.filtered=this.matchingFrames(query,terms,prior);
         if (resetScroll && prior?.items && prior.query.startsWith(query+' ')) anchor??=this.filtered.anchor;
         this.broaden.hidden=terms.length<2;
         if (!this.broaden.hidden) {
@@ -198,6 +225,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         }
       }
       const result=this.filtered;
+      result.value=this.search.value;
       while (result.length<this.rows.length) {
         const row=this.rows[result.length++];
         const matched=result.checks.every(matches=>matches(row));
@@ -209,6 +237,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const count=this.updateCount();
       this.navigation.hidden=!result.items || count<2;
       this.clear.hidden=!this.search.value;
+      this.restore.hidden=!this.clear.hidden || !this.cleared;
       const {depth}=result;
       const outside=depth!==undefined && this.total!==undefined && depth>=this.total;
       this.more.hidden=!this.hasMore || this.loading || outside || (depth!==undefined && depth<this.rows.length);
@@ -281,6 +310,8 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.select();
         this.token=state.token;this.session=state.sessionId;this.threadId=threadId;this.enabled=enabled;
         this.search.value=restore?.query || '';
+        this.cleared=undefined;
+        this.restore.hidden=true;
         this.expanded=Boolean(restore?.expanded);
         this.list.replaceChildren();this.rows=[];this.filtered=undefined;this.recent.clear();
         this.threadSlot.replaceChildren();
