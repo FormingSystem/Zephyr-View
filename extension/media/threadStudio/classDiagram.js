@@ -9,6 +9,7 @@ globalThis.ZephyrClassDiagram = (() => {
   const compactMembers=5;
   const autoExpandLimit=96;
   const memberPageSize=12;
+  const regularMemberStart=index=>Math.floor(index/memberPageSize)*memberPageSize;
   const historyLimit=32;
   const resultPage=10;
   const adjacentCacheSize=6;
@@ -670,7 +671,7 @@ globalThis.ZephyrClassDiagram = (() => {
       } else if (members && follow) {
         const {node,offsets}=members,start=view.openCards.get(node.id) || 0;
         const selected=view.memberIndex(node);
-        const anchor=selected!==undefined && (preferSelection || view.memberPage(selected)===start)?selected:start;
+        const anchor=selected!==undefined && (preferSelection || view.memberPage(selected,node.id).start===start)?selected:start;
         let offset=offsets[anchor];
         if (anchor===selected) {
           for (let i=offset;i<offsets[anchor+1];i++) {
@@ -754,7 +755,7 @@ globalThis.ZephyrClassDiagram = (() => {
             show(Math.floor(last.at/resultPage));
           } else filter(0,true);
         } else if (saved && saved.rows[saved.at].key===view.selected &&
-            view.openCards.get(saved.id)===view.memberPage(saved.rows[saved.at].member)) {
+            view.openCards.get(saved.id)===view.memberPage(saved.rows[saved.at].member,saved.id).start) {
           search.value=saved.query;
           matches=saved.rows;
           show(Math.floor(saved.at/resultPage));
@@ -1134,7 +1135,8 @@ globalThis.ZephyrClassDiagram = (() => {
     constructor({t,onLine,onExportClassDiagram}) {
       this.t=t;this.onLine=onLine;this.export=onExportClassDiagram;this.scale=1;this.page=0;
       this.terms={association:t('关联','Association'),composition:t('组合','Composition'),inheritance:t('继承','Inheritance')};
-      this.openCards=new Map();this.connections=[];this.traced=new Set();
+      this.openCards=new Map();this.memberWindows=new Map();
+      this.connections=[];this.traced=new Set();
       this.back=[];this.forward=[];
       this.toolbar=el('div','uml-tools');this.grid=el('div','uml-layout');
       this.canvas=el('div','uml-canvas',this.grid);this.canvas.tabIndex=0;
@@ -1263,7 +1265,8 @@ globalThis.ZephyrClassDiagram = (() => {
         for (const item of [...this.back,...this.forward]) item.path=item.memberMatch=item.adjacentFilter=item.search=item.position=undefined;
       }
       if (!diagram.nodes.length) {
-        this.diagram=diagram;this.focus=undefined;this.connections=[];this.fans=undefined;this.selected=undefined;this.openCards.clear();
+        this.diagram=diagram;this.focus=undefined;this.connections=[];this.fans=undefined;this.selected=undefined;
+        this.openCards.clear();this.memberWindows.clear();
         this.traceRelationship();this.locator.update();
         this.index=undefined;this.picker=undefined;this.back=[];this.forward=[];
         this.toolbar.replaceChildren();this.foot.replaceChildren();
@@ -1289,7 +1292,7 @@ globalThis.ZephyrClassDiagram = (() => {
           this.focus=this.index.initial;this.page=0;this.scale=1;
           this.canvas.scrollTo(0,0);
         }
-        this.selected=undefined;this.openCards.clear();
+        this.selected=undefined;this.openCards.clear();this.memberWindows.clear();
       }
       this.uri=uri;this.version=version;this.diagram=diagram;this.stale=stale;this.render();
     }
@@ -1298,7 +1301,8 @@ globalThis.ZephyrClassDiagram = (() => {
       this.closeHistory();
       const {focus,page,selected,scale,canvas,path,memberMatch,adjacentFilter}=this;
       stack.push({focus,page,selected,scale,path,memberMatch,adjacentFilter,search:this.finder?.position,
-        openCards:new Map(this.openCards),left:canvas.scrollLeft,top:canvas.scrollTop,position:this.locator.capture()});
+        openCards:new Map(this.openCards),memberWindows:new Map(this.memberWindows),
+        left:canvas.scrollLeft,top:canvas.scrollTop,position:this.locator.capture()});
       if (stack.length>historyLimit) stack.shift();
       this.adjacentFilter=this.adjacentWalk=undefined;
       this.clearMemberMatch();
@@ -1583,7 +1587,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const owner='[data-owner="'+CSS.escape(node.id)+'"]';
       let card=this.grid.querySelector(owner);
       const visible=row.edgeIndex===undefined || this.grid.querySelector('button[data-uml-edge="'+row.edgeIndex+'"]');
-      const start=this.memberPage(row.member);
+      const start=this.memberPage(row.member,node.id).start;
       const moved=this.openCards.get(node.id)!==start;
       // One history entry per search, regardless of the number of matches
       // visited. Reusing rows also preserves same-line parallel relations.
@@ -1892,8 +1896,16 @@ globalThis.ZephyrClassDiagram = (() => {
         edge?.from===node.id?edge.member:undefined;
     }
 
-    memberPage(index) {
-      return Math.floor(index/memberPageSize)*memberPageSize;
+    // A dense group crossing a page break borrows space from the two
+    // neighbouring pages. Keep all other boundaries fixed, with no gaps
+    // or duplicate rows when paging back and forth across the window.
+    memberPage(index,id) {
+      const start=regularMemberStart(index),end=start+memberPageSize;
+      const offset=this.memberWindows.get(id);
+      if (offset===undefined) return {start,end};
+      if (index<offset) return {start,end:Math.min(end,offset)};
+      if (index>=offset+memberPageSize) return {start:Math.max(start,offset+memberPageSize),end};
+      return {start:offset,end:offset+memberPageSize};
     }
 
     // Only a committed group jump moves an expanded card. Count the current
@@ -1906,12 +1918,24 @@ globalThis.ZephyrClassDiagram = (() => {
         const members=this.index.nodes.get(id).members;
         if (!this.openCards.has(id) || !(members?.length>autoExpandLimit)) continue;
         const counts=new Map();
+        let first=Infinity,last=-1;
         for (const {edge} of links) {
           if (edge.from!==id || !members[edge.member]) continue;
-          const start=this.memberPage(edge.member);
+          first=Math.min(first,edge.member);
+          last=Math.max(last,edge.member);
+          const start=regularMemberStart(edge.member);
           counts.set(start,(counts.get(start) || 0)+1);
         }
-        let best=this.openCards.get(id);
+        if (!counts.size) continue;
+        this.memberWindows.delete(id);
+        if (counts.size>1 && last-first<memberPageSize) {
+          const middle=Math.floor((first+last+1-memberPageSize)/2);
+          const start=Math.max(0,Math.min(middle,members.length-memberPageSize));
+          this.memberWindows.set(id,start);
+          this.openCards.set(id,start);
+          continue;
+        }
+        let best=regularMemberStart(this.openCards.get(id));
         for (const [start,count] of counts) {
           if (count>(counts.get(best) || 0)) best=start;
         }
@@ -1921,7 +1945,7 @@ globalThis.ZephyrClassDiagram = (() => {
 
     followMemberPage(id,index,autoExpand=false) {
       if (this.index.nodes.get(id).members?.length>autoExpandLimit) {
-        if (this.openCards.has(id)) this.openCards.set(id,this.memberPage(index));
+        if (this.openCards.has(id)) this.openCards.set(id,this.memberPage(index,id).start);
       } else if (autoExpand && index>=compactMembers) {
         // A dense pair already moves the compact member window with the
         // selected wire. Only expand the whole card on explicit request.
@@ -2051,10 +2075,15 @@ globalThis.ZephyrClassDiagram = (() => {
     members(card,node) {
       const members=node.members||[], expanded=this.openCards.has(node.id);
       const large=members.length>autoExpandLimit;
-      const start=expanded?(large?Math.min(this.openCards.get(node.id),this.memberPage(members.length-1)):0):
-        members.length>compactMembers?this.memberStart(node):0;
-      const size=expanded?(large?memberPageSize:members.length):compactMembers;
-      const end=Math.min(start+size,members.length);
+      let start=0,end=members.length;
+      if (expanded && large) {
+        const bounds=this.memberPage(Math.min(this.openCards.get(node.id),members.length-1),node.id);
+        start=bounds.start;
+        end=Math.min(bounds.end,members.length);
+      } else if (!expanded && members.length>compactMembers) {
+        start=this.memberStart(node);
+        end=start+compactMembers;
+      }
       const range=(start+1)+'–'+end+' / '+members.length;
       const fields=document.createDocumentFragment();
       const links=this.pageLinks.filter(({edge})=>edge.from===node.id && members[edge.member]);
@@ -2087,12 +2116,13 @@ globalThis.ZephyrClassDiagram = (() => {
         const expand=large?this.t('分段查看','Browse members')+' · '+members.length:
           this.t('展开其余成员','Show remaining members')+' · '+(members.length-compactMembers);
         const more=button(expanded?collapse:expand,()=>{
-          const page=large?this.memberPage(this.memberIndex(node) ?? start):0;
+          const page=large?this.memberPage(this.memberIndex(node) ?? start,node.id).start:0;
           this.changeMembers(card,node,expanded?undefined:page);
         });
         more.dataset.more=node.id;more.setAttribute('aria-expanded',String(expanded));
         if (expanded && large) {
-          const prev=this.action('chevron-left',this.t('上一页成员','Previous members'),()=>this.changeMembers(card,node,start-size,'prev'));
+          const prev=this.action('chevron-left',this.t('上一页成员','Previous members'),()=>
+            this.changeMembers(card,node,this.memberPage(start-1,node.id).start,'prev'));
           const next=this.action('chevron-right',this.t('下一页成员','Next members'),()=>this.changeMembers(card,node,end,'next'));
           prev.disabled=!start;next.disabled=end===members.length;
           prev.dataset.memberPage='prev';next.dataset.memberPage='next';
@@ -2110,7 +2140,7 @@ globalThis.ZephyrClassDiagram = (() => {
 
     changeMembers(card,node,start,direction) {
       const top=card.getBoundingClientRect().top;
-      if (start===undefined) this.openCards.delete(node.id);
+      if (start===undefined) {this.openCards.delete(node.id);this.memberWindows.delete(node.id);}
       else this.openCards.set(node.id,start);
       this.members(card,node);this.drawWires();this.highlight();
       this.canvas.scrollBy(0,card.getBoundingClientRect().top-top);

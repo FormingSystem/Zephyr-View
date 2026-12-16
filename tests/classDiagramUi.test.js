@@ -997,15 +997,39 @@ function check_parallel_fields(check,t) {
   preview(3);commit();
   check(view.openCards.get('hub')===0 && !ports(),'return to a group inside the first member page');
   q('.uml-footer button:last-child').click();
-  check(view.openCards.get('hub')===12 && ports()==='10,11','prefer three visible fields to two across a page break');
-  q('[data-member-page=prev]').click();
-  check(view.openCards.get('hub')===0 && ports()==='12,13,14','manual member browsing can still override the current group');
-  q('.uml-footer button:last-child').click();q('.uml-footer button:first-of-type').click();
-  check(view.openCards.get('hub')===12 && ports()==='10,11' && view.back.length===groupDepth && jumps.length===beforeSearch,
+  const range=()=>q('.uml-member-find').textContent;
+  const pageMembers=direction=>q('[data-member-page="'+direction+'"]').click();
+  check(view.openCards.get('hub')===6 && !ports() && range()==='7–18 / 1200',
+    'show the whole group across a standard page break without adding extra field rows');
+  pageMembers('prev');
+  check(range()==='1–6 / 1200' && q('[data-member-page=prev]').disabled,'clip the preceding page without overlap');
+  pageMembers('next');pageMembers('next');
+  check(range()==='19–24 / 1200','resume the remaining rows immediately after the shifted group');
+  pageMembers('next');
+  check(range()==='25–36 / 1200','leave unrelated member pages on their standard boundaries');
+  pageMembers('prev');pageMembers('prev');
+  check(range()==='7–18 / 1200' && !ports(),'return to the same full group after manual paging');
+  q('.uml-footer button:last-child').click();
+  check(range()==='13–24 / 1200','a group within one ordinary page no longer needs the shifted window');
+  q('.uml-footer button:first-of-type').click();
+  check(view.openCards.get('hub')===6 && !ports() && view.back.length===groupDepth && jumps.length===beforeSearch,
     'both group buttons use the same member alignment without adding source jumps or history');
+  const sameField=q('[data-member-index="11"]');
+  check(view.follow_line(111,uri) && q('.uml-evidence')===sameField && range()==='7–18 / 1200',
+    'following source reuses the aligned window');
+  q('.uml-member-find').click();
+  const box=q('.uml-member-dialog input');
+  box.value='#15';box.dispatchEvent(new Event('input'));q('.uml-member-dialog [data-result]').click();
+  check(range()==='7–18 / 1200' && q('.uml-evidence').dataset.memberIndex==='14','local search stays in this window');
+  q('.uml-member-find').click();
+  check(q('.uml-member-dialog input').value==='#15','reopen the exact query on an aligned page');
+  q('.uml-member-dialog .uml-find-bar button:last-child').click();
+  q('[data-uml-pivot="hub"]').click();preview(1);commit();q('.uml-back').click();
+  check(view.focus==='port' && range()==='7–18 / 1200' && !ports(),'history restores the aligned page and its boundaries');
+  pageMembers('prev');check(range()==='1–6 / 1200','restored windows retain the preceding short page');
 
   const peer={...nodes[1],members:members.slice(0,120).map((_,i)=>({name:'struct Controller *tx_'+i,line:i+1400}))};
-  const mixed=edges.slice(0,5).concat(edges[11],edges[13],[17,26,27].map(member=>({
+  const mixed=edges.slice(0,5).concat(edges[5],edges[22],[8,26,27].map(member=>({
     from:'port',to:'hub',member,line:member+1400,label:'tx_'+member,kind:'association'
   })));
   view.update({nodes:[nodes[0],peer],edges:mixed},false,uri,6);view.visit('hub');
