@@ -1738,10 +1738,13 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.reveal.title=target+' · '+this.label(rank ?? 0)+' · Enter';
       this.reveal.setAttribute('aria-label',this.reveal.title);
       if (rank===undefined) return;
-      const {rows,matches,broaden}=this.inspector;
-      this.row=rows[this.index(rank)];
+      this.row=this.inspector.rows[this.index(rank)];
       for (const node of this.row.nodes) node.classList.add('studio-current-value');
-      const label=(rank+1)+' / '+this.count;
+      this.showPosition();
+    }
+    showPosition() {
+      const {matches,broaden}=this.inspector;
+      const label=(this.rank+1)+' / '+this.count;
       if (broaden.parentNode) {
         broaden.textContent='↶ '+label;
         broaden.setAttribute('aria-label',broaden.title+' · '+label);
@@ -1775,6 +1778,13 @@ globalThis.ZephyrStudioToolbar = (() => {
     update(result,watches,count) {
       const {group,onlyChanges}=this.inspector;
       if (!result.query || onlyChanges || count<2) return this.reset();
+      // A final inspection can replace all watch rows during a local drag.
+      // Only the exact cached local result guarantees stable rows and ranks.
+      if (result===this.result && group===this.group && group!=='watches' &&
+          count===result.count && count===this.count) {
+        if (this.rank!==undefined) this.showPosition();
+        return;
+      }
       this.result=result;this.group=group;this.count=count;
       this.locals=group==='watches'?[]:result.indices;
       this.watches=watches;
@@ -2344,7 +2354,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (this.values.hidden || this.preview.cell?.hidden) this.preview.close();
       const variables=this.group==='watches' ? [] : locals.changed;
       for (const row of watches.changed) row.index+=variables.length;
-      this.jump.visible=variables.concat(watches.changed);
+      // Keep the cached local change order, including any in-flight preview.
+      if (!watches.changed.length && this.jump.visible===variables && !refocus) return;
+      this.jump.visible=watches.changed.length ? variables.concat(watches.changed) : variables;
       const {current,visible}=this.jump;
       const selected=current && visible[current.index]!==current ?
         watches.changed.find(row=>row.key===current.key) : current;

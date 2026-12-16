@@ -1351,6 +1351,41 @@ test('watch progress preserves a local seek and invalidates a mixed seek only if
         actions.join()==='inspect','a changed order invalidates the pending release');
     }}));
 
+test('final watch delivery preserves both kinds of local seek only in the same inspection',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],bar=ZephyrStudioToolbar.mount(document.getElementById('commands'),(_,en)=>en,(_,a)=>actions.push(a.op));
+      const frame={id:5,name:'process',line:10,path:'src/main.c'};
+      const state={active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],thread:{id:9}};
+      const variables=Array.from({length:80},(_,i)=>({name:'sensor_'+i,type:'int',value:'ok',previous:'wait'}));
+      const show=(viewId,busy=false)=>bar.update({...state,inspection:{frameId:5,viewId,busy,previousLine:8,
+        variables,watches:[{expression:'sensor_watch',value:busy?'…':'int 1'}],scopes:[],path:[],
+        watchProgress:busy?0:undefined}});
+      bar.trust(true);bar.update(state);bar.panelButtons.inspector.click();show(1,true);
+      const {panel,search,jump,valueMatches:nav,broaden}=bar.inspector;
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      const drag=(target,value)=>{
+        target.seek.dispatchEvent(new PointerEvent('pointerdown'));
+        target.seek.value=value;
+        target.seek.dispatchEvent(new Event('input'));
+      };
+      const release=target=>target.seek.dispatchEvent(new Event('change'));
+      search.value='sensor int';search.dispatchEvent(new Event('input'));
+      panel.querySelector('[data-values="variables"]').click();
+      drag(nav,72);show(1);
+      check(nav.seeking && nav.preview.textContent.includes('sensor_71'),'final watches must not cancel local seek');
+      release(nav);check(nav.rank===71,'release selects the previewed local');
+      const changes=jump.visible;
+      drag(jump,61);show(1);
+      check(jump.visible===changes && jump.seeking && jump.preview.textContent.includes('sensor_60'),
+        'reuse the same ordered changes while dragging');
+      check(broaden.textContent==='↶ 72 / 80','preserve the previous match counter');
+      release(jump);check(jump.current===changes[60],'release selects the previewed change');
+      drag(nav,38);show(2);release(nav);
+      check(!nav.seeking && !nav.row && !jump.current && actions.join()==='inspect',
+        'the same names in a different view do not inherit a drag or start a request');
+    }}));
+
 test('fast watches have no progress traffic and obsolete batches cannot overwrite a new stop or a write',async t=>{
   const h=inspecting(t);
   h.event('stopped',{threadId:4});await turn();
