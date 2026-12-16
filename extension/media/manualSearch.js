@@ -785,6 +785,7 @@
   const companions=el('div','example-companions');
   const terms=el('div','filter-terms');
   function previewFilter(filter) {
+    listScope.peek=undefined;
     matchFilter.value=filter;
     matchFilter.focus({preventScroll:true});
     requestMatches(0,true);
@@ -924,6 +925,7 @@
   }
   function filterMatches(event) {
     if (!matchDialog.open) return;
+    listScope.peek=undefined;
     syncLineFilter();
     clearTimeout(matchTimer);
     matchTimer=undefined;
@@ -941,7 +943,7 @@
   matchFilter.addEventListener('compositionend',filterMatches);
   matchFilter.addEventListener('keydown',event=>{
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-    if (event.key==='Escape') closeMatchList();
+    if (event.key==='Escape') cancelPreview();
     else if (event.key==='Enter' || event.key==='ArrowDown') {
       const first=matchRows.querySelector('button');
       if (first) event.key==='Enter' ? first.click() : first.focus();
@@ -952,7 +954,7 @@
   });
   matchDialog.addEventListener('cancel',event=>{
     event.preventDefault();
-    closeMatchList();
+    cancelPreview();
   });
   matchDialog.addEventListener('click',event=>{
     if (event.target!==matchDialog) return;
@@ -1078,6 +1080,31 @@
     choice.append(el('span','','L'+row.line+':'+(row.column+1)),snippet);
     return choice;
   }
+  // Temporarily reveal a hit outside the draft filter. Keep only the
+  // coordinates here. The regular eight-page cache holds the actual rows.
+  function cancelPreview() {
+    const saved=listScope?.peek;
+    if (!saved) return closeMatchList();
+    listScope.peek=undefined;
+    matchFilter.value=saved.filter;
+    matchFilter.focus({preventScroll:true});
+    requestMatches(saved.start,true,{top:saved.top});
+  }
+  function offerPreview({filter,retained,start}) {
+    const {index,peek}=listScope;
+    if (!peek && (!filter || retained!==undefined || index===undefined)) return;
+    const label=peek ? t('返回结果','Back to results') : t('定位当前项','Show current item')+' · #'+(index+1);
+    const control=button(label,()=>{
+      if (!matchPages.contains(control)) return;
+      if (peek) return cancelPreview();
+      listScope.peek={filter,start,top:matchRows.scrollTop};
+      matchFilter.value='';
+      requestMatches(index);
+    });
+    control.className='match-peek';
+    control.title=peek ? label+' · Esc · '+peek.filter : t('暂时移除筛选，查看当前阅读项','Temporarily show the current item outside this filter');
+    matchPages.append(control);
+  }
   function pageControls({start,total,retained},end) {
     if (!start && end===total) return;
     function arrow(icon,label,at) {
@@ -1105,8 +1132,14 @@
     range.style.minWidth=(2*String(total).length+2)+'ch';
     preview();
     seek.addEventListener('input',preview);
+    seek.addEventListener('keydown',event=>{
+      if (event.key!=='Escape' || event.isComposing || offset()===start) return;
+      event.preventDefault();
+      seek.value=String(1+start/rowsPerPage);
+      preview();
+    });
     seek.addEventListener('change',()=>{
-      if (offset()!==start) requestMatches(offset(),false,'seek');
+      if (matchPages.contains(seek) && offset()!==start) requestMatches(offset(),false,'seek');
     });
     matchPages.append(prev,seek,next,range);
     if (retained!==undefined) {
@@ -1144,6 +1177,7 @@
     matchRows.replaceChildren();
     matchCount.textContent=filter ? total+' / '+listScope.total : String(total);
     if (!total) {
+      offerPreview(data);
       const empty=item ? t('没有匹配的行','No matching lines') : t('没有匹配的结果','No matching results');
       matchRows.append(el('small','empty',companions.childElementCount
         ? t('请选择上方名称或输入完整名称。','Choose a name above or type its full spelling.') : empty));
@@ -1165,7 +1199,9 @@
       matchRows.append(choice);
     });
     pageControls({...data,retained:filter ? data.retained : index},end);
-    if (action==='seek') {
+    offerPreview(data);
+    if (action?.top!==undefined) matchRows.scrollTop=action.top;
+    else if (action==='seek') {
       matchRows.scrollTop=0;
       matchPages.querySelector('.match-seek')?.focus();
     } else if (action==='Enter') matchRows.firstElementChild.click();

@@ -204,7 +204,8 @@ details[open] .where {display:none;}
 .example-companions span {font-size:.9em;font-variant-numeric:tabular-nums;}
 .match-pages:not(:empty) {padding-top:.25em;border-top:1px solid var(--rule);flex:none;flex-wrap:wrap;}
 .match-pages button {padding:.1em .35em;min-width:1.75em;min-height:1.75em;}
-.match-pages button:not(.match-return) {font-size:1.25em;line-height:1;}
+.match-pages button:not(.match-return,.match-peek) {font-size:1.25em;line-height:1;}
+.match-pages .match-peek {margin-inline:auto;border-color:var(--rule);font-variant-numeric:tabular-nums;}
 .match-pages small,.match-return {font-variant-numeric:tabular-nums;white-space:nowrap;text-align:center;}
 .match-seek {min-width:4em;padding:0;margin:0;cursor:pointer;accent-color:var(--vscode-focusBorder,Highlight);}
 .match-rows {overflow:auto;overscroll-behavior:contain;padding:2px;}

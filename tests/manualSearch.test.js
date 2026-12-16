@@ -2239,6 +2239,17 @@ function exercise(markdown) {
     send({...matchPage,...messages.at(-1),filter:'@example L7 then',total:0,scopeCounts:{example:0,outside:1},rows:[]});
     check(!codeOnly.disabled && codeOnly.textContent.endsWith('0') && outsideOnly.textContent.endsWith('1'),
       'an empty selected scope can be cleared or changed');
+    const previewCount=messages.length;
+    const peekButton=()=>picker.querySelector('.match-peek');
+    const stale=peekButton();
+    check(stale.textContent.includes('#1'),'empty filters still expose the current match');
+    stale.click();
+    check(!lineSearch.value && document.activeElement.matches('[aria-current]') && peekButton().title.includes('Esc'),
+      'temporarily reveal the hidden match from the cached section');
+    stale.click();
+    picker.dispatchEvent(new Event('cancel',{cancelable:true}));
+    check(picker.open && lineSearch.value==='@example L7 then' && messages.length===previewCount &&
+      document.activeElement===lineSearch && !picker.querySelector('mark'),'cancel restores the empty draft without a worker request');
     outsideOnly.click();
     check(messages.at(-1).filter==='@outside L7 then' && codeOnly.getAttribute('aria-pressed')==='false','switch scopes');
     send({...matchPage,...messages.at(-1),filter:'@outside L7 then',total:1,scopeCounts:{example:0,outside:1},rows:[matchPage.rows[1]]});
@@ -2409,6 +2420,15 @@ function exercise(markdown) {
       lineSearch.dispatchEvent(new Event('input'));
       key(lineSearch,'ArrowDown');
       send({...messages.at(-1),start:0,total:1,rows:[pickerFirst.rows[n]]});
+      if (n===0) {
+        const before=messages.length;
+        check(peekButton().textContent.includes('#21'),'hidden reading rank is independent of the filter');
+        peekButton().click();
+        check(!lineSearch.value && document.activeElement.matches('[aria-current]'),'reveal the result on the original page');
+        peekButton().click();
+        check(lineSearch.value==='topic 0' && messages.length===before &&
+          picker.querySelector('.result-location strong').textContent==='Topic 0','return to the same draft from the cache');
+      }
     }
     lineSearch.value='';
     lineSearch.dispatchEvent(new Event('input'));
