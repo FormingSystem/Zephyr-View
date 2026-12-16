@@ -38,3 +38,25 @@ test('hot manual rankings survive churn within the 24-query budget',()=>{
   assert.equal(index.rank('send'),hot);
   assert.notEqual(index.rank('busy'),cold);
 });
+
+test('in-file phrase matches precede scattered words without renumbering the outline or APIs',()=>{
+  const index=new ManualIndex();
+  for (const kind of ['guide','doc']) {
+    const within=kind+'.md';
+    index.add(kind,within,[
+      '# First','Locate a shared path to the entry.',
+      '# Next','Click **Locate shared entry**.',
+      '# Last','Locate shared entry again.',
+      '# More','An entry was shared. Locate the thread.'
+    ].join('\n'));
+    const request={within,query:'locate shared entry'};
+    const result=index.search(request);
+    assert.deepEqual(result.items.map(row=>row.outline.index),[1,2,0,3]);
+    assert.deepEqual(result.items.map(row=>row.line),[4,6,2,8]);
+    assert.deepEqual(index.resultPage(request,0).rows.map(row=>row.line),[3,5,1,7]);
+    assert.deepEqual(index.search({within}).items.map(row=>row.outline.index),[0,1,2,3]);
+  }
+  const within='calls.h';
+  index.add('api',within,'/** Locate a shared path. */ int one(void);\n/** Locate shared. */ int two(void);');
+  assert.deepEqual(index.search({within,query:'locate shared'}).items.map(row=>row.title),['one','two']);
+});

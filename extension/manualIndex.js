@@ -871,7 +871,7 @@ class ManualIndex {
   }
 
   // A file key only selects an existing range in the parsed index. Keep the
-  // source order, ignore path-only hits and never fall back to a global scan.
+  // outline and declarations in source order. Ignore path-only hits.
   inFile(file,words,group) {
     const source=this.sources.get(file);
     const hits={all:[], api:[], doc:[], guide:[]};
@@ -879,11 +879,22 @@ class ManualIndex {
     const {start,count,kind}=source;
     const ids=group===undefined ? this.contents.all.slice(start,start+count)
       : (source.groups?.get(group)?.indices || []).map(offset=>start+offset);
-    hits.all=hits[kind]=words.length ? ids.filter(id=>{
+    // A multiword label can also occur as scattered words in an earlier
+    // chapter. Keep those matches, after chapters containing the phrase.
+    const phrase=kind!=='api' && words.length>1 ? words.join(' ') : undefined;
+    if (!words.length) {
+      hits.all=hits[kind]=ids;
+      return hits;
+    }
+    const matches=[],related=[];
+    for (const id of ids) {
       const {name,search}=this.rows[id];
       const body=search.indexOf('\n')+1;
-      return words.every(word=>name.includes(word) || search.includes(word,body));
-    }) : ids;
+      if (!words.every(word=>name.includes(word) || search.includes(word,body))) continue;
+      if (phrase && !name.includes(phrase) && !search.includes(phrase,body)) related.push(id);
+      else matches.push(id);
+    }
+    hits.all=hits[kind]=related.length ? matches.concat(related) : matches;
     return hits;
   }
 
