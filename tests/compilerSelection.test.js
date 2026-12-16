@@ -905,6 +905,40 @@ test('SDK image guards distinguish board qualifiers, prefixes and exact names wi
   assert.equal(pick('CONFIG_BOARD_TARGET MATCHES "^kit"','if(CONFIG_OFF)\nunset(CONFIG_BOARD_TARGET)\nendif()'),'qualified');
 });
 
+test('SDK target selectors match literal revision dots in qualified board targets per image',async t=>{
+  const {root,sdk,base,s}=await fixture(t);
+  s.setup.cacheStatus='current';
+  s.target.generated=true;
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const pattern='^(kit@1[.]2[.]0/soc/cpu|kit@2[.]1/soc/radio)$';
+  const rule=pattern=>[
+    'if(ARCH STREQUAL "arm")','if(CONFIG_BOARD_TARGET MATCHES "'+pattern+'")',
+    'set(triple arm-qualified)','else()','set(triple arm-default)','endif()','endif()'
+  ].join('\n');
+  const gnu=pattern=>rule(pattern).replaceAll('set(triple','set(CROSS_COMPILE_TARGET_arm');
+  await put(sdk,'cmake/zephyr/llvm/target.cmake',rule(pattern));
+  await put(sdk,'cmake/zephyr/gnu/target.cmake',gnu(pattern));
+  const cases=[
+    ['"kit@1.2.0/soc/cpu"','arm-qualified'],['"kit@2.1/soc/radio"','arm-qualified'],
+    ['"kit@1.2.01/soc/cpu"','arm-default'],['"kit@1x2x0/soc/cpu"','arm-default'],
+    ['"kit/soc/cpu"','arm-default'],['"kit@1.2.0/soc/cpu'],['kit@1.2.0/soc/cpu']
+  ];
+  await Promise.all(cases.map(async([raw,expected],i)=>{
+    const buildDir=uri(path.join(root,'qualified-'+i));
+    await put(buildDir.fsPath,'zephyr/.config','CONFIG_ARCH="arm"\nCONFIG_BOARD_TARGET='+raw);
+    const facts=await catalog.board_facts({...s,target:{...s.target,buildDir}},s.environment);
+    const {triplet,options}=await catalog.sdk_catalog(sdk,base,facts);
+    assert.equal(triplet,expected,raw);
+    assert.equal(options.find(row=>row.family==='llvm')?.label,expected?'LLVM · Clang · '+expected:'LLVM · Clang');
+  }));
+  const facts={arch:'arm',config:new Map([['CONFIG_BOARD_TARGET','kit@1.2.0/soc/cpu']])};
+  const escaped=gnu('^kit@1\\\\.2\\\\.0/');
+  assert.equal(catalog.sdk_triplet(escaped,facts),'arm-qualified');
+  assert.equal(catalog.sdk_triplet('set(CONFIG_BOARD_TARGET other)\n'+escaped,facts),undefined);
+  for (const unsafe of ['^kit@1.2.0/','^kit@1[.]2.0/','^kit@[0-9][.]2/','^kit@1[.].*'])
+    assert.equal(catalog.sdk_triplet(gnu(unsafe),facts),undefined,unsafe);
+});
+
 test('exact CONFIG_ARCH guards can select LLVM only for the configured image',async t=>{
   const {sdk,base}=await fixture(t);
   await put(sdk,'llvm/bin/clang'+exe,host_image);

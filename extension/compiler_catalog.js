@@ -80,8 +80,8 @@ async function platform_architecture(record, board) {
 
 // Keep only target identity strings and flag states. Never retain arbitrary
 // application strings just because a toolchain script names a Kconfig key.
-const boardFields=new Set(['CONFIG_BOARD','CONFIG_BOARD_REVISION']);
-const targetFields=new Set(['CONFIG_ARCH',...boardFields,'CONFIG_BOARD_TARGET',
+const boardFields=new Set(['CONFIG_BOARD','CONFIG_BOARD_REVISION','CONFIG_BOARD_TARGET']);
+const targetFields=new Set(['CONFIG_ARCH',...boardFields,
   'CONFIG_SOC_TOOLCHAIN_NAME','CONFIG_SOC','CONFIG_SOC_SERIES','CONFIG_SOC_FAMILY']);
 
 // Zephyr's soc.cmake and its legacy soc_vars component publish these
@@ -113,8 +113,8 @@ async function buildFacts(file) {
     const selected=new Map();
     for (const [,name,raw] of output.matchAll(/^(CONFIG_\w+)=(.*)$/gm)) {
       const value=raw.trim();
-      // Only an explicit string is evidence of an empty board revision.
-      // A missing key or a partial write must not select the unversioned SDK.
+      // These Kconfig strings can include an empty revision. An incomplete
+      // write must not select a default SDK or match a target prefix.
       if (boardFields.has(name) && !/^"[^"]*"$/.test(value)) continue;
       if (targetFields.has(name))
         selected.set(name,value.replace(/^"(.*)"$/,'$1'));
@@ -237,7 +237,9 @@ function fieldComparison([left,operator,right],lists) {
   // arms, so only accept alternatives inside a single literal group.
   // A quoted revision pattern can spell a literal dot as [.] or \\.
   // Bare dots are wildcards. Keep ARCH and compiler-family patterns strict.
-  const parts=field==='CONFIG_BOARD_REVISION' ? value.split(/\\\\\.|\[\.\]/) : [value];
+  // boards/Kconfig also embeds the revision in board@revision/qualifiers.
+  const dotted=field==='CONFIG_BOARD_REVISION' || field==='CONFIG_BOARD_TARGET';
+  const parts=dotted ? value.split(/\\\\\.|\[\.\]/) : [value];
   if (parts.some(part=>part.includes('.'))) return;
   const fragment=/^(\^)?(?:([\w./@-]+)|\(([\w./@-]+(?:\|[\w./@-]+)+)\))(\$)?$/.exec(parts.join('.'));
   if (!fragment) return;
