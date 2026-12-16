@@ -777,7 +777,7 @@
     const {id}=item;
     if (pendingList?.action==='column') closeMatchList();
     pendingPoint={id,at,position,inSection,filter};
-    const keepScope=!!item.tableScope && item.narrow?.filter===filter;
+    const keepScope=!!item.markScope && item.narrow?.filter===filter;
     host.postMessage({type:'occurrence',session,sequence:current.sequence,id,at,inSection,filter,windowId:item.windowId,keepScope});
   }
 
@@ -1295,7 +1295,7 @@
     if (action==='column') {
       const {control,applyRank}=listScope;
       listScope=undefined;
-      if (control.isConnected && retained!==undefined) applyRank({filter,at:retained,total},data.tableScope);
+      if (control.isConnected && retained!==undefined) applyRank({filter,at:retained,total},data.markScope);
       else if (control.isConnected) openList(item,false,filter);
       return true;
     }
@@ -1422,8 +1422,8 @@
     const prior=current.items[index];
     if (item.windowId && !item.markdown) {
       if (prior.windowId!==item.windowId) return;
-      if (!item.tableScope && item.narrow && item.narrow.filter===prior.narrow?.filter)
-        item.tableScope=prior.tableScope;
+      if (!item.markScope && item.narrow && item.narrow.filter===prior.narrow?.filter)
+        item.markScope=prior.markScope;
       item.markdown=prior.markdown;
       item.preview=prior.preview;
     }
@@ -1809,38 +1809,44 @@
     }
   }
 
-  function enableTableHits(table,marks,ranks) {
-    if (!ranks || !marks.size) return;
-    let available=false;
+  // A heading moves into the toolbar after rendering. Keep its marks in
+  // the same group as the body. Tables can be reused independently.
+  const rankedGroups=new WeakMap();
+  const filteredRanks=new WeakMap();
+  function registerMarks(owner,marks,ranks,scope) {
+    const targets=[];
     for (const [offset,mark] of marks) {
       const rank=ranks.get(offset);
       if (rank===undefined || mark.closest('button')) continue;
       mark.dataset.rank=rank;
-      available=true;
+      targets.push(mark);
     }
-    if (!available) return;
-    table.addEventListener('click',event=>{
-      const mark=event.target.closest('mark[data-rank]:not(.current-hit)');
-      if (!mark || event.defaultPrevented || !window.getSelection().isCollapsed) return;
-      const item=selectedItem();
-      if (!table.isConnected || !item?.markdown?.ranks) return;
-      const rank=item.narrow ? mark.dataset.filteredRank : mark.dataset.rank;
-      if (rank!==undefined) requestPoint(item,Number(rank),undefined,item.inSection,item.narrow?.filter);
-    });
+    if (!targets.length) return;
+    rankedGroups.set(owner,{targets});
+    showMarkScope(owner,scope);
   }
 
-  // Stepping within a filtered table reuses its DOM and rank map. Only
-  // re-label hits on a scope change or when a new table enters the window.
-  const markedScopes=new WeakMap();
-  function showTableScope(table,scope) {
-    if (markedScopes.get(table)===scope) return;
-    const ranks=new Map(scope?.ids.map((id,index)=>[id,index+scope.first]));
-    for (const mark of table.querySelectorAll('mark[data-rank]')) {
-      const rank=ranks.get(Number(mark.dataset.rank));
+  function showMarkScope(owner,scope) {
+    const group=rankedGroups.get(owner);
+    if (!group || group.scope===scope) return;
+    if (scope && !filteredRanks.has(scope))
+      filteredRanks.set(scope,new Map(scope.ids.map((id,i)=>[id,scope.first+i])));
+    const ranks=filteredRanks.get(scope);
+    for (const mark of group.targets) {
+      const rank=ranks?.get(Number(mark.dataset.rank));
       if (rank===undefined) delete mark.dataset.filteredRank;
       else mark.dataset.filteredRank=rank;
     }
-    markedScopes.set(table,scope);
+    group.scope=scope;
+  }
+
+  function chooseMark(event) {
+    const mark=event.target.closest('mark[data-rank]:not(.current-hit)');
+    if (!mark || event.defaultPrevented || !window.getSelection().isCollapsed) return;
+    const item=selectedItem();
+    if (!event.currentTarget.isConnected || !item?.markdown?.ranks) return;
+    const rank=item.narrow ? mark.dataset.filteredRank : mark.dataset.rank;
+    if (rank!==undefined) requestPoint(item,Number(rank),undefined,item.inSection,item.narrow?.filter);
   }
 
   function reusableTable(prior,item) {
@@ -1857,7 +1863,7 @@
     table.querySelector('.md-active-column')?.classList.remove('md-active-column');
     to.classList.add('current-hit');
     selectCell(to.closest('td'));
-    showTableScope(table,item.tableScope);
+    showMarkScope(table,item.markScope);
     state.item=item;
     return {table,start:state.start,end:state.end};
   }
@@ -1868,7 +1874,13 @@
     const examples=new Map(item.examples?.map((sample,i)=>[sample.start,i]));
     const reuse=reusableTable(prior,item);
     const {ranks}=item.markdown;
+    const prose=new Map();
     let sourceRanks;
+    function register(owner,marks) {
+      if (!ranks || !marks.size) return;
+      sourceRanks ??= new Map(ranks.matches.map((offset,i)=>[offset,ranks.first+i]));
+      registerMarks(owner,marks,sourceRanks,item.markScope);
+    }
     let parent=body, inLink=false, table;
     const {tokens}=item.markdown;
     for (let i=0;i<tokens.length;i++) {
@@ -1883,11 +1895,7 @@
         if (tag==='a') inLink=false;
         if (tag==='table') {
           labelColumns(parent);
-          if (ranks && table.marks.size) {
-            sourceRanks ??= new Map(ranks.matches.map((offset,i)=>[offset,ranks.first+i]));
-            enableTableHits(parent,table.marks,sourceRanks);
-            showTableScope(parent,item.tableScope);
-          }
+          register(parent,table.marks);
           if (table.marks.has(item.point?.offset) && !parent.querySelector('button,img')) {
             tableHits.set(parent,{...table,end:i,item});
           }
@@ -1920,12 +1928,15 @@
         const active=offset+item.match.length<=token.text.length ? offset : undefined;
         const previous=node.lastChild;
         renderPassage(node,item,token.text,active,inLink ? noRefs : refs,true);
-        if (table && Number.isInteger(token.offset) && parent.closest('td')) {
-          indexMarks(table.marks,node,previous,token.offset);
+        if (Number.isInteger(token.offset)) {
+          if (table && parent.closest('td')) indexMarks(table.marks,node,previous,token.offset);
+          else if (!table && ranks && !inLink) indexMarks(prose,node,previous,token.offset);
         }
         if (node!==parent) parent.append(node);
       }
     }
+    register(body,prose);
+    if (ranks) box.addEventListener('click',chooseMark);
     // The search runs on source, including image paths, link destinations,
     // markup and escaped text which have no visible rendered equivalent.
     const heading=body.firstElementChild;
@@ -2014,9 +2025,9 @@
     }
     function applyRank(narrow,scope) {
       item.narrow=narrow;
-      item.tableScope=scope;
-      for (const table of tools.closest('.preview').querySelectorAll('.manual-markdown table'))
-        showTableScope(table,scope);
+      item.markScope=scope;
+      for (const group of tools.closest('.preview').querySelectorAll('.manual-markdown,.manual-markdown table'))
+        showMarkScope(group,scope);
       tools.querySelector('.match-walk').replaceWith(matchTools(item));
       tools.querySelector('.match-column-toggle').remove();
       tools.querySelector('.clear-section')?.remove();

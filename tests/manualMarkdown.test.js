@@ -379,6 +379,17 @@ test('both bundled guide editions keep tables, image paths, links and complete c
   }
 });
 
+test('Markdown text ranks include repeated terms and hidden URLs without indexing the chapter',()=>{
+  const index=new ManualIndex();
+  index.add('guide','path.md','# Next\n[via](bus.md)\n\n> use bus\n\n- use **bus**\n- skip bus');
+  const item=index.search({query:'bus',kind:'guide'}).items[0];
+  const ranks=index.markdownMatches(item);
+  assert.deepEqual(ranks,{first:0,matches:[...item.preview.matchAll(/bus/g)].map(m=>m.index)});
+  assert.equal(index.positionTables.size,0);
+  assert.deepEqual(index.markScope(item,ranks,'use'),{first:0,ids:[1,2]});
+  assert.equal(index.occurrence(item,1,false,'use').line,6);
+});
+
 test('table click ranks follow source matches across hidden links, escaped cells and clipped windows',()=>{
   const index=new ManualIndex();
   const lines=['# Status','[label](bus.md)','', 'Left | Right','--- | ---',
@@ -389,18 +400,18 @@ test('table click ranks follow source matches across hidden links, escaped cells
   const small=new ManualIndex();
   small.add('doc','board.md','# Bus status\nLeft | Right\n--- | ---\nflag | flag');
   const hit=small.search({query:'flag'}).items[0];
-  assert.deepEqual(small.tableMatches(hit),{first:0,matches:[hit.point.offset,hit.point.offset+7]});
+  assert.deepEqual(small.markdownMatches(hit),{first:0,matches:[hit.point.offset,hit.point.offset+7]});
   assert.equal(small.positionTables.size,0,'a preview does not index the whole chapter');
   for (const at of [1,2,3,743,1440]) {
     const hit=index.occurrence(item,at);
-    const {first,matches}=index.tableMatches(hit);
+    const {first,matches}=index.markdownMatches(hit);
     assert.equal(matches[at-first],hit.point.offset);
-    const scope=index.tableScope(hit,{first,matches},'@col:2');
+    const scope=index.markScope(hit,{first,matches},'@col:2');
     assert.ok(scope.ids.length && scope.ids.every(id=>id>=first && id<first+matches.length));
     assert.ok(scope.ids.every((id,i)=>id===3*(scope.first+i+1)),
       'the hidden URL and earlier rows count only in the absolute source rank');
     assert.ok(matches.every(offset=>hit.preview.slice(offset,offset+3)==='bus'));
     if (at>10) assert.ok(first>0);
   }
-  assert.equal(index.tableMatches({...item,id:'0:0'}),undefined);
+  assert.equal(index.markdownMatches({...item,id:'0:0'}),undefined);
 });

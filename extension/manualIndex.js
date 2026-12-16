@@ -1457,12 +1457,12 @@ class ManualIndex {
     return current;
   }
 
-  // A rendered cell can omit Markdown punctuation, URLs and other hits.
+  // Rendered Markdown can omit punctuation, URLs and other hits.
   // Send source ranks for the visible window once, never infer them from
   // the order of marks in the DOM. Example hits are block-relative.
-  tableMatches(item) {
+  markdownMatches(item) {
     if (!(item.point?.total>1) || typeof item.id!=='number' ||
-        !item.markdown?.tokens.some(token=>token.tag==='table')) return;
+        !item.markdown?.tokens.some(token=>Number.isInteger(token.offset))) return;
     const row=this.rowFor(item.id);
     if (!row?.markdown) return;
     // Search sends up to twenty first hits. Scan only their small excerpts
@@ -1489,7 +1489,7 @@ class ManualIndex {
 
   // Ranks are absolute within the section. Transfer only the slice of
   // filtered ranks that can be clicked in this Markdown window.
-  tableScope(item,ranks,filter) {
+  markScope(item,ranks,filter) {
     if (!ranks || !filter) return;
     const row=this.rowFor(item.id);
     const ids=row && this.positions(item,row,filter)?.filtered.ids;
@@ -1743,10 +1743,10 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
     const windowId=windows.get(item.markdown);
     const prior=delivered.get(item.id);
     const reuse=shown===windowId && prior?.windowId===windowId;
-    const ranks=reuse ? prior.ranks : !scanning && index.tableMatches(item);
+    const ranks=reuse ? prior.ranks : !scanning && index.markdownMatches(item);
     delivered.set(item.id,{windowId,ranks});
     if (ranks && item.narrow && !(reuse && keepScope)) {
-      item={...item,tableScope:index.tableScope(item,ranks,item.narrow.filter)};
+      item={...item,markScope:index.markScope(item,ranks,item.narrow.filter)};
     }
     if (!reuse) {
       if (ranks) return {...item,windowId,markdown:{...item.markdown,ranks}};
@@ -1797,7 +1797,7 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
         const page=index.matchPage(original,next.at,next.filter,next.anchor);
         const prior=delivered.get(next.id);
         if (page && prior?.ranks && next.windowId===prior.windowId) {
-          page.tableScope=index.tableScope(original,prior.ranks,next.filter);
+          page.markScope=index.markScope(original,prior.ranks,next.filter);
         }
         if (page) parentPort.postMessage({type:'matchPage',sequence:request.sequence,id:next.id,...page});
         return;

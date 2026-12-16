@@ -3068,7 +3068,7 @@ function exercise(markdown) {
     columnToggle().click();
     const requestLeft=messages.at(-1);
     check(requestLeft.filter==='@col:1' && requestLeft.windowId===27,'request column ranks for this table');
-    send({...requestLeft,start:0,total:3,rows:[{},{},{}],retained:1,tableScope:{first:0,ids:[0,2,3]}});
+    send({...requestLeft,start:0,total:3,rows:[{},{},{}],retained:1,markScope:{first:0,ids:[0,2,3]}});
     const afterFilter=messages.length;
     originalTable.querySelector('mark[data-rank="1"]').click();
     check(messages.length===afterFilter,'ignore hits outside the selected column');
@@ -3092,6 +3092,26 @@ function exercise(markdown) {
       'render a new table for linked hits');
     document.querySelector('.current-hit').click();
     check(messages.at(-1).at===4 && messages.at(-1).type==='manualLink','open the new linked hit');
+    // Hidden URL hits affect source ranks, but can never own a clickable mark.
+    send({type:'index',session:9,root:'/prose'});
+    send({type:'query',query:'bus',kind:'guide',page:0});
+    send({...walkPage,session:9,sequence:47,kind:'guide',items:[markdown.list[0]]});
+    if (!wide) document.querySelector('summary').click();
+    check(document.querySelector('.preview-title mark').dataset.rank==='0' &&
+      document.querySelector('li code mark.current-hit').dataset.rank==='4','use source offsets for prose');
+    const priorMessages=messages.length;
+    document.querySelector('li strong mark').click();
+    check(messages.length===priorMessages,'skip matches outside the active filter');
+    document.querySelector('blockquote mark').click();
+    check(messages.at(-1).type==='occurrence' && messages.at(-1).at===1 &&
+      messages.at(-1).filter==='use' && messages.at(-1).keepScope,'follow the filtered quote');
+    const {markdown:tree,preview:rawText,...quote}=markdown.list[1];
+    send({type:'occurrence',session:9,sequence:47,item:{...quote,windowId:28}});
+    check(document.querySelector('blockquote mark.current-hit')?.dataset.filteredRank==='1','select quote');
+    document.querySelector('.preview-tools > button').click();
+    check(messages.at(-1).type==='open' && messages.at(-1).at===5,'open the absolute quote position');
+    document.querySelector('.md-link mark').click();
+    check(messages.at(-1).type==='manualLink' && messages.at(-1).at===5,'links retain their own action');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -3127,8 +3147,15 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
       'bus | **bus**','bus bus | x','','Step | Link','--- | ---','1 | [bus](api.md)'].join('\n'));
     const cell=grid.search({query:'bus',kind:'guide'}).items[0];
     const cells=[0,1,2,3,4].map(at=>grid.occurrence(cell,at));
-    cells[0]={...cells[0],markdown:{...cells[0].markdown,ranks:grid.tableMatches(cell)}};
-    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,
+    cells[0]={...cells[0],markdown:{...cells[0].markdown,ranks:grid.markdownMatches(cell)}};
+    const prose=new ManualIndex();
+    prose.add('guide','path.md',['# bus','[bus](bus.md)','','- raw **bus**','- use `bus`','','> use bus.'].join('\n'));
+    const hit=prose.search({query:'bus',kind:'guide'}).items[0];
+    const ranks=prose.markdownMatches(hit);
+    const scope=prose.markScope(hit,ranks,'use');
+    const list=[0,1].map(i=>prose.occurrence(hit,i,false,'use'));
+    list[0]={...list[0],windowId:28,markScope:scope,markdown:{...hit.markdown,ranks}};
+    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));
