@@ -1113,6 +1113,33 @@
     control.title=peek ? label+' · Esc · '+peek.filter : t('暂时移除筛选，查看当前阅读项','Temporarily show the current item outside this filter');
     matchPages.append(control);
   }
+  // Dragging only updates the local range. Commit one request on release.
+  function pageSlider(cls,range,start,total,size,commit) {
+    const seek=el('input',cls);
+    seek.type='range';
+    seek.min='1';
+    seek.max=String(Math.ceil(total/size));
+    seek.value=String(1+start/size);
+    seek.setAttribute('aria-label',t('跳到结果页','Go to result page'));
+    const offset=()=> (seek.valueAsNumber-1)*size;
+    function preview() {
+      const from=offset();
+      range.textContent=(from+1)+'–'+Math.min(from+size,total);
+      seek.setAttribute('aria-valuetext',range.textContent+' / '+total);
+    }
+    preview();
+    seek.addEventListener('input',preview);
+    seek.addEventListener('keydown',event=>{
+      if (event.key!=='Escape' || event.isComposing || offset()===start) return;
+      event.preventDefault();
+      seek.value=String(1+start/size);
+      preview();
+    });
+    seek.addEventListener('change',()=>{
+      if (offset()!==start) commit(offset());
+    });
+    return seek;
+  }
   function pageControls({start,total,retained},end) {
     if (!start && end===total) return;
     function arrow(icon,label,at) {
@@ -1124,30 +1151,10 @@
     }
     const prev=arrow('‹',t('上一页','Previous page'),start-1);
     const next=arrow('›',t('下一页','Next page'),end);
-    const seek=el('input','match-seek');
-    seek.type='range';
-    seek.min='1';
-    seek.max=String(Math.ceil(total/rowsPerPage));
-    seek.value=String(1+start/rowsPerPage);
-    seek.setAttribute('aria-label',t('跳到结果页','Go to result page'));
     const range=el('small','');
-    const offset=()=> (seek.valueAsNumber-1)*rowsPerPage;
-    function preview() {
-      const from=offset();
-      range.textContent=(from+1)+'–'+Math.min(from+rowsPerPage,total);
-      seek.setAttribute('aria-valuetext',range.textContent+' / '+total);
-    }
     range.style.minWidth=(2*String(total).length+2)+'ch';
-    preview();
-    seek.addEventListener('input',preview);
-    seek.addEventListener('keydown',event=>{
-      if (event.key!=='Escape' || event.isComposing || offset()===start) return;
-      event.preventDefault();
-      seek.value=String(1+start/rowsPerPage);
-      preview();
-    });
-    seek.addEventListener('change',()=>{
-      if (matchPages.contains(seek) && offset()!==start) requestMatches(offset(),false,'seek');
+    const seek=pageSlider('match-seek',range,start,total,rowsPerPage,offset=>{
+      if (matchPages.contains(seek)) requestMatches(offset,false,'seek');
     });
     matchPages.append(prev,seek,next,range);
     if (retained!==undefined) {
@@ -1998,6 +2005,30 @@
     if (focus && !reading) rows.find(row=>row.dataset.key===focus)?.querySelector('summary')?.focus({preventScroll:true});
   }
 
+  function resultPages(data,total) {
+    pages.replaceChildren();
+    if (!(total>pageSize)) return;
+    const {start}=data;
+    function go(offset) {
+      if (current!==data || offset<0 || offset>=total || offset===start) return;
+      rememberSearch();
+      showIndex(offset,true,subset);
+    }
+    const prev=button(t('上一页','Previous'),()=>go(start-pageSize));
+    const next=button(t('下一页','Next'),()=>go(start+pageSize));
+    prev.disabled=!start;
+    next.disabled=start+data.items.length>=total;
+    const range=el('span','',(start+1)+'–'+(start+data.items.length));
+    const label=el('span','page-range');
+    label.append(range,' / '+total);
+    pages.append(prev);
+    if (total>2*pageSize && !data.loading) {
+      label.style.minWidth=(3*String(total).length+3)+'ch';
+      const seek=pageSlider('result-seek',range,start,total,pageSize,go);
+      pages.append(seek);
+    }
+    pages.append(label,next);
+  }
   function display(data) {
     if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within || data.group!==group || data.subset!==subset) return;
     if (current?.sequence!==data.sequence) clearPickerPages();
@@ -2048,15 +2079,7 @@
       : data.setting
       ? t('该分类没有匹配的手册条目。','No manual entries in this category.')
       : t('未找到结果，试试更短的词或切换分类。','No matches. Try a shorter term or another category.')));
-    pages.replaceChildren();
-    if (total>pageSize) {
-      const currentPage = data.start/pageSize;
-      const prev = button(t('上一页','Previous'),()=>{rememberSearch();search(currentPage-1,subset);});
-      const next = button(t('下一页','Next'),()=>{rememberSearch();search(currentPage+1,subset);});
-      prev.disabled = !data.start;
-      next.disabled = data.start+data.items.length>=total;
-      pages.append(prev,el('span','',(data.start+1)+'–'+(data.start+data.items.length)+' / '+total),next);
-    }
+    resultPages(data,total);
   }
   window.addEventListener('message',({data})=>{
     if (data.type==='query') {

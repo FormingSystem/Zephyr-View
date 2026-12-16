@@ -207,7 +207,7 @@ details[open] .where {display:none;}
 .match-pages button:not(.match-return,.match-peek) {font-size:1.25em;line-height:1;}
 .match-pages .match-peek {margin-inline:auto;border-color:var(--rule);font-variant-numeric:tabular-nums;}
 .match-pages small,.match-return {font-variant-numeric:tabular-nums;white-space:nowrap;text-align:center;}
-.match-seek {min-width:4em;padding:0;margin:0;cursor:pointer;accent-color:var(--vscode-focusBorder,Highlight);}
+.match-seek,.result-seek {min-width:4em;padding:0;margin:0;cursor:pointer;accent-color:var(--vscode-focusBorder,Highlight);}
 .match-rows {overflow:auto;overscroll-behavior:contain;padding:2px;}
 .match-rows button {
   display:grid;grid-template-columns:auto minmax(0,1fr);gap:.6em;
@@ -333,6 +333,17 @@ pre.manual-prose {
   .example-signature {scroll-margin-block-start:5em;}
 }
 footer {justify-content:center;margin-block:1em;}
+footer:empty {display:none;}
+footer .page-range {font-variant-numeric:tabular-nums;white-space:nowrap;}
+footer .result-seek {max-width:16em;}
+footer:has(.result-seek) button {padding:.3em;flex:none;}
+@media (min-width:820px) and (min-height:450px) {
+  .matches:has(.result-seek) {scroll-padding-bottom:3em;}
+  footer:has(.result-seek) {
+    position:sticky;bottom:0;margin:0;padding-block:.25em;border-top:1px solid var(--rule);
+    background:var(--vscode-editor-background,Canvas);
+  }
+}
 @media (max-width:480px) {
   body {padding-inline:.6em;}
   nav,.examples {gap:.14em;}
