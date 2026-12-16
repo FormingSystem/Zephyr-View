@@ -160,3 +160,30 @@ test('filtered results reuse recent positions across searches without retaining 
   assert.equal(index.resultFilter,undefined);
   assert.notEqual(visit('alpha'),first);
 });
+
+test('a shared Markdown window reuses symbol lookups without caching the active example',()=>{
+  const index=new ManualIndex();
+  index.add('guide','bus.md',['# Bus','CONFIG_BUS transfer','~~~c','transfer(); transfer();',
+    '~~~','','~~~c','transfer(); reset_bus();','~~~'].join('\n'));
+  index.add('api','tx.h','/** Send. */ void transfer(void);');
+  let lookups=0;
+  const has=index.symbols.has.bind(index.symbols);
+  index.symbols.has=name=>{lookups++;return has(name)};
+  const req={kind:'guide',query:'transfer'};
+  const first=index.search(req).items[0];
+  const initial=lookups;
+  assert.ok(initial>0);
+  const last=index.occurrence(first,3);
+  assert.equal(last.markdown,first.markdown);
+  assert.equal(last.examples[0].active,undefined);
+  assert.equal(last.examples[1].active,0);
+  assert.equal(index.occurrence(first,2).examples[0].active,12);
+  assert.equal(lookups,initial);
+  assert.deepEqual(last.settings,['CONFIG_BUS']);
+  assert.deepEqual(last.examples[1].apis,[{name:'transfer',total:1}]);
+  index.add('api','more.h','/** More. */ void transfer(int n);\n/** Reset. */ void reset_bus(void);');
+  const updated=index.search(req).items[0];
+  assert.ok(lookups>initial);
+  assert.deepEqual(updated.examples[1].apis,[{name:'transfer',total:2},{name:'reset_bus',total:1}]);
+  assert.ok(updated.references.includes('reset_bus'));
+});

@@ -727,6 +727,7 @@ class ManualIndex {
     this.fileHits = new Map();
     this.positionTables=new Map();
     this.contexts = new Map();
+    this.windowLinks = new WeakMap();
     this.blocks = new WeakMap();
     this.signatureHits=new WeakMap();
     this.annotationHits=new WeakMap();
@@ -800,6 +801,7 @@ class ManualIndex {
     this.fileHits.clear();
     this.positionTables.clear();
     this.contexts.clear();
+    this.windowLinks = new WeakMap();
     this.annotationHits.delete(this.contents);
     this.exampleRankings.delete(this.contents);
     this.exampleFilters.clear();
@@ -1578,6 +1580,33 @@ class ManualIndex {
     });
   }
 
+  // Only immutable properties belong to a Markdown window. The current
+  // code offset and even the set of shown examples can change on each hit.
+  previewLinks({body,title},formatted,preview,begin) {
+    const cached=formatted && this.windowLinks.get(formatted);
+    if (cached) return cached;
+    const references = new Set(), settings = new Set();
+    for (const token of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
+      const name=token[0], at=begin+token.index;
+      // An excerpt may start or end in the middle of a longer identifier.
+      if ((at && /\w/.test(body[at-1])) || /\w/.test(body[at+name.length] || '')) continue;
+      const config=/^CONFIG_\w+$/.test(name);
+      if (config) settings.add(name);
+      if (references.size<16 && name!==title && (config || this.symbols.has(name))) references.add(name);
+    }
+    const result={references:[...references],settings:[...settings],apis:formatted ? new Map() : undefined};
+    if (formatted) this.windowLinks.set(formatted,result);
+    return result;
+  }
+
+  // The example is not restricted to the first sixteen links in the prose.
+  exampleLinks(code) {
+    const names=new Set();
+    for (const [name] of code.matchAll(/\b[A-Za-z_]\w{1,119}\b/g))
+      if (this.symbols.has(name)) names.add(name);
+    return [...names].map(name=>({name,total:this.duplicates.get(name) || 1}));
+  }
+
   preview(id,match,found,point,position,{focus,whole=false}={}) {
     const row=this.rowFor(id);
     const {kind,file,title,line,body,depth,block,section,group,errors,types,isr,dependencies}=row;
@@ -1595,25 +1624,17 @@ class ManualIndex {
     // markers. A standalone example already has section-relative offsets.
     const sourceBody=block ? body : row.markdown?.original ?? body;
     const preview=formatted?.preview ?? sourceBody.slice(begin,begin+limit);
-    const references = new Set(), settings = new Set();
-    for (const token of preview.matchAll(/\b[A-Za-z_]\w{1,119}\b/g)) {
-      const name=token[0], at=begin+token.index;
-      // An excerpt may start or end in the middle of a longer identifier.
-      if ((at && /\w/.test(body[at-1])) || /\w/.test(body[at+name.length] || '')) continue;
-      const config=/^CONFIG_\w+$/.test(name);
-      if (config) settings.add(name);
-      if (references.size<16 && name!==title && (config || this.symbols.has(name))) references.add(name);
-    }
+    const {references,settings,apis}=this.previewLinks(row,formatted,preview,begin);
     const complete = !begin && body.length === preview.length;
     const examples=kind==='api' ? [] : block ? [blockPreview(body,block,point ? found : undefined)]
       : codeExamples(this.examplesFor(row),preview,begin,point ? found-begin : -1);
-    // Use the code itself, not the prose's capped list of links. Include
-    // the query and keep distinct spellings in first-mention order.
     for (const sample of examples) {
-      const names=new Set();
-      for (const [name] of sample.code.matchAll(/\b[A-Za-z_]\w{1,119}\b/g))
-        if (this.symbols.has(name)) names.add(name);
-      if (names.size) sample.apis=[...names].map(name=>({name,total:this.duplicates.get(name) || 1}));
+      let links=apis?.get(sample.start);
+      if (!links) {
+        links=this.exampleLinks(sample.code);
+        apis?.set(sample.start,links);
+      }
+      if (links.length) sample.apis=links;
     }
     const declaration = kind === 'api' && complete ? row.signatureLength : -1;
     // A cut-off parameter or return-code list must not look authoritative.
@@ -1632,10 +1653,10 @@ class ManualIndex {
       ...(row.parents && {parents:row.parents}),
       ...(source.count>1 && {outline:{index:(section ?? id)-source.start,total:source.count,depth}}),
       ...(point && {point:{firstLine:location,...point,offset:found-begin}}),
-      snippet,preview,references:[...references],
+      snippet,preview,references,
       ...(expandable && {expandable:true}),
       ...(expanded && {inSection:true}),
-      ...(settings.size && {settings:[...settings]}),
+      ...(settings.length && {settings}),
       ...(formatted?.tableRows && {tableRows:formatted.tableRows}),
       ...(formatted && {markdown:formatted.markdown}),
       ...(examples.length && {examples}),
