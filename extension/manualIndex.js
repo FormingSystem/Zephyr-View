@@ -4,6 +4,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {parentPort, workerData} = require('node:worker_threads');
 
+const {tablesFor,tablePage}=require('./manualTables');
+
 const aliases = new Map(Object.entries({
   互斥锁:'mutex', 信号量:'semaphore', 消息队列:'message queue', 工作队列:'workqueue',
   定时器:'timer', 中断:'interrupt', 线程:'thread', 调度:'scheduling', 设备树:'devicetree',
@@ -334,7 +336,7 @@ function rstPictureLines(body) {
 
 // Build only reader-owned elements. Offsets refer to the untouched RST
 // excerpt, including role prefixes, indentation and heading underlines.
-function rstWindow(preview,begin,examples,resolve,isPicture) {
+function rstWindow(preview,begin,examples,tables,page,resolve,isPicture) {
   const tokens=[], images=[];
   const open=tag=>tokens.push({tag,nesting:1});
   const close=tag=>tokens.push({tag,nesting:-1});
@@ -372,6 +374,50 @@ function rstWindow(preview,begin,examples,resolve,isPicture) {
 
   const lines=[...preview.matchAll(/^.*$/gm)];
   const blocks=new Map(examples.map(sample=>[sample.start,sample.end]));
+  const visible=new Map();
+  if (page) visible.set(0,page);
+  else for (const table of tables) {
+    if (table.from>=begin && table.to<=begin+preview.length)
+      visible.set(table.from-begin,{table,first:table.head,last:table.rows.length,end:table.to});
+  }
+  function renderTable({table,first,last}) {
+    const {rows,head,headers,caption,captionEnd}=table;
+    function renderRow(row,tag,repeat=false) {
+      open('tr');
+      for (const [index,cell] of row.cells.entries()) {
+        open(tag);
+        // A repeated header is context only. Its original line is off-page.
+        if (repeat) tokens.push({text:headers[index]});
+        else if (cell.items) {
+          inline(cell.start-begin,cell.items[0].at-begin);
+          open('ul');
+          for (const [i,item] of cell.items.entries()) {
+            open('li');
+            inline(item.start-begin,(cell.items[i+1]?.at ?? cell.end)-begin);
+            close('li');
+          }
+          close('ul');
+        } else inline(cell.start-begin,cell.end-begin);
+        close(tag);
+      }
+      close('tr');
+    }
+    open('table');
+    if (caption<captionEnd && caption>=begin) {
+      open('caption');
+      inline(caption-begin,captionEnd-begin);
+      close('caption');
+    }
+    if (head) {
+      open('thead');
+      renderRow(rows[0],'th',first>head);
+      close('thead');
+    }
+    open('tbody');
+    for (let at=first;at<last;at++) renderRow(rows[at],'td');
+    close('tbody');
+    close('table');
+  }
   let i=0;
   if (!begin && /^[^\n]+\n([=~^*#"+_-])\1{2,}[ \t]*(?:\n|$)/.test(preview)) {
     open('h2');
@@ -388,6 +434,12 @@ function rstWindow(preview,begin,examples,resolve,isPicture) {
     if (list && !prefix) close('ul');
     if (!list && prefix) open('ul');
     list=!!prefix;
+    const section=visible.get(start);
+    if (section) {
+      renderTable(section);
+      while (i<lines.length && lines[i].index<section.end-begin) i++;
+      continue;
+    }
     if (blocks.has(start)) {
       tokens.push({tag:'pre',start});
       while (i<lines.length && lines[i].index<blocks.get(start)) i++;
@@ -471,7 +523,12 @@ function rstWindow(preview,begin,examples,resolve,isPicture) {
     if (token.text) summary+=token.text;
     else if (token.tag!=='strong' && token.tag!=='em' && token.tag!=='a') summary+='\n';
   }
-  return {begin,preview,summary,markdown:{tokens,images,links:[]}};
+  const result={begin,preview,summary,markdown:{tokens,images,links:[]}};
+  if (page && (page.first>page.table.head || page.last<page.table.rows.length)) {
+    const {head,rows}=page.table;
+    result.tableRows={first:page.first-head+1,last:page.last-head,total:rows.length-head};
+  }
+  return result;
 }
 
 function excerpt(body, found) {
@@ -610,7 +667,7 @@ function occurrencesBefore(offsets,position) {
 // editor coordinates. The end column includes a hit starting there.
 const sectionAddress=/^l(\d+)(?::(\d+)(?:-(?:l?(\d+):)?(\d+))?|-l?(\d+))?$/;
 
-// Copyable examples and Markdown tables are disjoint parser ranges. Share
+// Copyable examples and supported tables are disjoint parser ranges. Share
 // one byte per occurrence across scopes, and none for homogeneous results.
 const exampleHit=1,tableHit=2;
 function markScopes(blocks,tables,offsets) {
@@ -630,13 +687,30 @@ function markScopes(blocks,tables,offsets) {
   return {exampleCount,tableCount,inside};
 }
 
-// Index only hits in actual Markdown data rows. A cell ordinal is
+// Index only hits in actual data rows. A cell ordinal is
 // different from the source column, especially after a literal \| or a
 // block quote. Walk each matching row once, even on dense repeated hits.
 function tableColumns(row,{offsets,starts}) {
   const columns=new Uint16Array(offsets.length),names=new Map(),totals=new Map();
   const {body}=row;
-  for (const {bodyFrom,to,headers,quotes} of row.markdown.tables) {
+  function assign(i,column,headers) {
+    columns[i]=column;
+    totals.set(column,(totals.get(column) || 0)+1);
+    const title=headers[column-1];
+    if (!names.has(column)) names.set(column,title);
+    else if (names.get(column)!==title) names.set(column,'');
+  }
+  for (const {bodyFrom,to,headers,quotes,rows,head} of tablesFor(row)) {
+    if (rows) {
+      let i=occurrencesBefore(offsets,rows[head].start);
+      for (let r=head;r<rows.length && offsets[i]<to;r++) {
+        for (const [index,cell] of rows[r].cells.entries()) {
+          while (offsets[i]<cell.start) i++;
+          while (offsets[i]<cell.end) assign(i++,index+1,headers);
+        }
+      }
+      continue;
+    }
     let start,stop=0,column;
     for (let i=occurrencesBefore(offsets,bodyFrom);i<offsets.length && offsets[i]<to;i++) {
       const hit=offsets[i];
@@ -657,11 +731,7 @@ function tableColumns(row,{offsets,starts}) {
         start++;
       }
       if (column>headers.length || column>65535 || (body[hit]==='|' && body[hit-1]!=='\\')) continue;
-      columns[i]=column;
-      totals.set(column,(totals.get(column) || 0)+1);
-      const title=headers[column-1];
-      if (!names.has(column)) names.set(column,title);
-      else if (names.get(column)!==title) names.set(column,'');
+      assign(i,column,headers);
     }
   }
   // Keep the message small for wide tables. Exact @col:N filters still work.
@@ -730,7 +800,8 @@ function columnIds(positions,base,target) {
 
 function scopedPositions(row,positions,filter) {
   const terms=filter.split(' ');
-  const column=row.markdown && terms.find(term=>columnTerm.test(term));
+  const tabular=!!row.markdown || tablesFor(row).length>0;
+  const column=tabular && terms.find(term=>columnTerm.test(term));
   if (column) {
     const key=terms.filter(term=>!columnTerm.test(term)).join(' ');
     const base=key ? reuseReading(positions.recent,key,()=>scopedPositions(row,positions,key)) : undefined;
@@ -740,7 +811,7 @@ function scopedPositions(row,positions,filter) {
     return {filter,ids,counts:base?.counts,columnCounts:base?.columnCounts};
   }
   const example=terms.includes('@example'),outside=terms.includes('@outside');
-  const table=!!row.markdown && terms.includes('@table');
+  const table=tabular && terms.includes('@table');
   if (!example && !outside && !table) return textPositions(row,positions,filter);
   const {inside,exampleCount,tableCount,offsets,recent}=positions;
   const key=terms.filter(term=>term!=='@example' && term!=='@outside' && !(table && term==='@table')).join(' ');
@@ -1599,7 +1670,7 @@ class ManualIndex {
     let current=tables.get(key);
     // Ordinary stepping has no need for the column picker. Only requests
     // with a filter (including the empty match-page filter) need this map.
-    const needsColumns=filter!==undefined && row.markdown?.tables;
+    const needsColumns=filter!==undefined && tablesFor(row).length;
     if (current===this.active && current && (!filter || current.filtered?.filter===filter) &&
         !(needsColumns && current.tableCount && !current.columns)) return current;
     if (current) tables.delete(key);
@@ -1609,7 +1680,7 @@ class ManualIndex {
       let i=0, match;
       while ((match=re.exec(row.body))) offsets[i++]=match.index;
       if (i!==offsets.length) return;
-      const scopes=row.block ? {exampleCount:offsets.length} : markScopes(this.examplesFor(row),row.markdown?.tables,offsets);
+      const scopes=row.block ? {exampleCount:offsets.length} : markScopes(this.examplesFor(row),tablesFor(row),offsets);
       current={offsets,starts:lineStarts(row.body),...scopes};
     }
     if (needsColumns && current.tableCount && !current.columns) Object.assign(current,tableColumns(row,current));
@@ -1904,11 +1975,22 @@ class ManualIndex {
     const limit=expanded ? body.length : focus ? Math.max(previewLimit,focus.end-focus.start+1200) : previewLimit;
     let formatted = !block && row.markdown && require('./manualMarkdown').markdownWindow(row,found,limit);
     const anchor=focus ? focus.start : found;
-    const begin=formatted?.begin ?? (block || expanded || ((rst || focus) && body.length<=limit) ? 0 : Math.max(0,anchor-600));
+    const tables=rst ? tablesFor(row) : [];
+    let page,begin=formatted?.begin ?? (block || expanded || ((rst || focus) && body.length<=limit) ? 0 : Math.max(0,anchor-600));
+    if (tables.length && body.length>limit) {
+      page=tablePage(tables,found);
+      // Keep the prose surrounding a small table in view. Anchor at the
+      // chapter end once for all hits near it, including hits outside cells.
+      if (page && page.end-page.begin<=limit && page.first===page.table.head && page.last===page.table.rows.length) {
+        begin=Math.max(0,page.begin-600,page.end-limit);
+        page=undefined;
+      }
+      begin=page?.begin ?? Math.min(begin,body.length-limit);
+    }
     // Even an unformatted Markdown excerpt needs its original quote
     // markers. A standalone example already has section-relative offsets.
     const sourceBody=block ? body : row.markdown?.original ?? body;
-    const preview=formatted?.preview ?? sourceBody.slice(begin,begin+limit);
+    const preview=formatted?.preview ?? sourceBody.slice(begin,page?.end ?? begin+limit);
     const complete = !begin && body.length === preview.length;
     const examples=kind==='api' ? [] : block ? [blockPreview(body,block,point ? found : undefined)]
       : codeExamples(this.examplesFor(row),preview,begin,point ? found-begin : -1);
@@ -1917,7 +1999,7 @@ class ManualIndex {
       // card. Reuse only the same fragment with the same visible cards.
       // A full section and its leading excerpt both start at offset zero.
       const key=[id,begin,preview.length,...examples.map(sample=>sample.start)].join(':');
-      formatted=reuseReading(this.rstWindows,key,()=>rstWindow(preview,begin,examples,
+      formatted=reuseReading(this.rstWindows,key,()=>rstWindow(preview,begin,examples,tables,page,
         (role,content)=>this.rstChapter(file,role,content),
         (start,length)=>{
           if (start+length<body.length && body[start+length]!=='\n') return false;

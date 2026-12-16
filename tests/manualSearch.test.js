@@ -1363,6 +1363,83 @@ test('Markdown table matches follow parsed rows, retain exact columns and share 
   assert.equal(only.active.inside,undefined);
 });
 
+test('Zephyr list-tables use original lines and selectable columns across prose, markup and nested items',()=>{
+  const index=new ManualIndex();
+  const lines=['Ports','=====','','FIFO outside','','.. list-table:: **Routes**','   :widths: 10 20',
+    '   :header-rows: 1','','   * - Port','     - Action','   * - **FIFO**',
+    '     - :kbd:`FIFO`','       continuation FIFO','','   * - other','     -',
+    '       - FIFO','       - :ref:`read <read>`','','.. _read:','','Read','----'];
+  index.add('doc','doc/io.rst',lines.join('\r\n'));
+  const [item]=index.search({query:'FIFO'}).items;
+  const tokens=item.markdown.tokens;
+  assert.equal(tokens.filter(t=>t.nesting===1 && t.tag==='td').length,4);
+  assert.equal(tokens.filter(t=>t.nesting===1 && t.tag==='li').length,2);
+  assert.equal(tokens.find(t=>t.chapter).chapter.title,'Read');
+  assert.ok(tokens.some(t=>t.tag==='caption'));
+  assert.equal(index.matchPage(item,0).tableCount,4);
+  assert.deepEqual(index.matchPage(item,0).columns,[[1,'Port'],[2,'Action']]);
+  assert.deepEqual(index.matchPage(item,0,'@table').rows.map(r=>r.at),[1,2,3,4]);
+  const page=index.matchPage(item,0,'@col:2');
+  assert.deepEqual(page.rows.map(r=>r.line),[13,14,18]);
+  assert.deepEqual(page.rows.map(r=>r.column),[13,14,18].map(line=>lines[line-1].indexOf('FIFO')));
+  const next=index.occurrence(item,2,false,'@col:2');
+  assert.equal(next.line,18);
+  assert.equal(next.point.column,9);
+  assert.equal(next.markdown,item.markdown);
+  assert.deepEqual(index.matchPage(item,0,'@col:2 L14').rows.map(r=>r.at),[3]);
+  for (const token of tokens) if (token.offset!==undefined)
+    assert.equal(item.preview.slice(token.offset,token.offset+token.text.length),token.text);
+});
+
+test('a short RST table near the end keeps the worker window shared with surrounding prose',()=>{
+  const index=new ManualIndex();
+  index.add('doc','doc/clock.rst',['Timer','=====','','preamble '.repeat(450),'','Watch idle.',
+    '','.. list-table::','','   * - idle','     - something pending','','After idle.'].join('\n'));
+  const [item]=index.search({query:'idle'}).items;
+  assert.equal(item.clipped,true);
+  assert.equal(index.occurrence(item,1).markdown,item.markdown);
+  assert.equal(index.occurrence(item,2).markdown,item.markdown);
+  assert.equal(index.matchPage(item,0,'@col:1').rows[0].line,10);
+});
+
+test('long RST tables reuse a bounded page and repeat the heading without duplicating source hits',()=>{
+  const index=new ManualIndex();
+  const lines=['Device','======','','.. list-table::','   :header-rows: 1','',
+    '   * - Name','     - Action'];
+  for (let i=0;i<95;i++) lines.push('   * - port '+i,'     - read FIFO and wait for the worker thread');
+  index.add('doc','doc/driver.rst',lines.join('\n'));
+  const [item]=index.search({query:'FIFO'}).items;
+  const at=i=>index.occurrence(item,i);
+  const second=at(38);
+  assert.deepEqual(item.tableRows,{first:1,last:32,total:95});
+  assert.deepEqual(second.tableRows,{first:33,last:64,total:95});
+  assert.deepEqual(at(94).tableRows,{first:65,last:95,total:95});
+  assert.equal(at(63).markdown,second.markdown);
+  assert.equal(at(64).line,10+2*64);
+  assert.equal(second.markdown.tokens.find(t=>t.text==='Action').offset,undefined);
+  assert.equal(second.preview.slice(second.point.offset,second.point.offset+4),'FIFO');
+  assert.equal(index.matchPage(item,0,'@col:2').total,95);
+  assert.equal(index.matchPage(item,0,'@col:1').total,0);
+  const full=index.occurrence(item,38,true);
+  assert.equal(full.inSection,true);
+  assert.equal(full.tableRows,undefined);
+  assert.equal(full.markdown.tokens.filter(t=>t.nesting===1 && t.tag==='td').length,190);
+});
+
+test('a tab-indented headerless RST table keeps its first row, malformed and example directives stay literal',()=>{
+  const index=new ManualIndex();
+  const text=['Device','======','','.. list-table::','','\t* - FIFO','\t  - other','','.. list-table::',
+    '','   * - FIFO','     - broken','   * - incomplete','','.. list-table::','   :header-rows: 2','',
+    '   * - FIFO','     - X','','.. code-block:: rst','','   .. list-table::','','      * - FIFO','        - X',''];
+  index.add('doc','doc/driver.rst',text.join('\n'));
+  const [item]=index.search({query:'FIFO'}).items;
+  assert.equal(index.matchPage(item,0,'@col:1').total,1);
+  assert.equal(index.matchPage(item,0,'@table').total,1);
+  assert.equal(index.matchPage(item,0,'@example').total,1);
+  assert.equal(item.markdown.tokens.filter(t=>t.tag==='table' && t.nesting===1).length,1);
+  assert.ok(!item.markdown.tokens.some(t=>t.tag==='thead'));
+});
+
 test('table column selection skips prose and code, follows quoted and escaped pipes, and retains exact offsets',()=>{
   const index=new ManualIndex();
   index.add('guide','io.md',['# Ports','FLAG','','> | RX | TX |','> | --- | --- |',
