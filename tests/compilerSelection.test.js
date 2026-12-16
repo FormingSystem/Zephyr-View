@@ -1521,6 +1521,33 @@ test('SDK compatibility reads literal CMake commands, quoted ranges and exact ve
   assert.equal(mismatch('find_package(Zephyr-sdk "2.0"','','1.2'),false);
 });
 
+test('SDK EXACT honors a package version file comparing the original strings',async t=>{
+  const {base,sdk}=await fixture(t);
+  const request='find_package(Zephyr-sdk 1.0 EXACT)';
+  const guard='if(PACKAGE_FIND_VERSION STREQUAL PACKAGE_VERSION)';
+  const exact=guard+'\n  set(PACKAGE_VERSION_EXACT TRUE)\nendif()';
+  const mismatch=catalog.incompatible_sdk;
+  assert.equal(mismatch(request,exact,'1.0.0'),true);
+  assert.equal(mismatch(request,exact,'1.0'),false);
+  assert.equal(mismatch('find_package(Zephyr-sdk 1.0)',exact,'1.0.0'),false);
+  assert.equal(mismatch(request,exact.replace(guard,'if("${PACKAGE_VERSION}" STREQUAL "${PACKAGE_FIND_VERSION}")'),'1.0.0'),true);
+  for (const other of [exact.replace('STREQUAL','VERSION_EQUAL'),exact.replace('TRUE','${VENDOR}'),
+    exact.replace(guard,'if(PACKAGE_VERSION STREQUAL "PACKAGE_FIND_VERSION")'),
+    exact+'\nset(PACKAGE_VERSION_EXACT TRUE)',exact+'\nunset(PACKAGE_VERSION_EXACT)',
+    exact.replace('endif()',''),'function(example)\n'+exact+'\nendfunction()',
+    'message([=['+exact+']=])','if(PACKAGE_FIND_VERSION STREQUAL PACKAGE_VERSION)\nendif()'])
+    assert.equal(mismatch(request,other,'1.0.0'),false,other);
+  await put(base,'cmake/modules/FindHostTools.cmake','set(TOOLCHAIN_VARIANT_COMPILER ${_compiler})\n'+request);
+  await put(sdk,'cmake/Zephyr-sdkConfigVersion.cmake',exact);
+  await put(sdk,'sdk_version','1.0.0');
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  await put(sdk,'cmake/zephyr/llvm/target.cmake','if(ARCH STREQUAL arm)\nset(triple arm-none-eabi)\nendif()');
+  const options=()=>catalog.sdk_catalog(sdk,base,{arch:'arm'});
+  assert.equal((await options()).reason,'unsupported');
+  await put(sdk,'sdk_version','1.0');
+  assert.ok((await options()).options.some(item=>item.family==='llvm'),'refresh the exact version gate after SDK selection');
+});
+
 test('SDK choices reuse parsed checkout requirements and notice version and family edits',async t=>{
   const {base,sdk}=await fixture(t);
   const {sdkConstraints}=require('../extension/toolchainDiscoveryCache');

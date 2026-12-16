@@ -590,9 +590,31 @@ function literal(arg) {
   return arg.startsWith('"') ? arg.slice(1,-1) : arg;
 }
 
+// Zephyr SDK 1.0.1 compares the original strings for PACKAGE_VERSION_EXACT.
+// A VERSION_EQUAL package can instead accept trailing zero components.
+function exactVersionGuard(args) {
+  if (args.length!==3 || args[1]!=='STREQUAL') return false;
+  const name=word=>/^"\$\{(\w+)\}"$/.exec(word)?.[1] ?? word;
+  const a=name(args[0]),b=name(args[2]);
+  return a==='PACKAGE_FIND_VERSION' && b==='PACKAGE_VERSION' ||
+    b==='PACKAGE_FIND_VERSION' && a==='PACKAGE_VERSION';
+}
+
 function sdkRequirements(script) {
   const rules={};
+  let guarded=false,pending=false,indirect=0;
   for (const {command,args} of cmakeCommands(script)) {
+    // Recognize only a complete if / set / endif with a single writer.
+    if (pending) rules.textExact=command==='endif';
+    pending=false;
+    if (['function','macro','block','foreach','while'].includes(command)) indirect++;
+    else if (['endfunction','endmacro','endblock','endforeach','endwhile'].includes(command)) indirect--;
+    if ((command==='set' || command==='unset') && literal(args[0])==='PACKAGE_VERSION_EXACT') {
+      pending=rules.textExact===undefined && guarded && command==='set' &&
+        args.length===2 && literal(args[1])==='TRUE';
+      rules.textExact=false;
+    }
+    guarded=!indirect && command==='if' && exactVersionGuard(args);
     if (command==='find_package' && literal(args[0])==='Zephyr-sdk' && !rules.minimum) {
       const range=/^(\d+(?:\.\d+)*)(?:\.\.\.(<?)(\d+(?:\.\d+)*))?$/.exec(literal(args[1]));
       if (!range) continue;
@@ -614,8 +636,9 @@ function readRequirements(script) {
   return parsedScript(sdkConstraints,script,sdkRequirements);
 }
 
-function versionMismatch({minimum,maximum,exclusive,exact},{floor},installed) {
+function versionMismatch({minimum,maximum,exclusive,exact},{floor,textExact},installed) {
   if (!minimum || !/^\d+(?:\.\d+)*$/.test(installed)) return false;
+  if (exact && textExact && installed!==minimum) return true;
   const lower=compare_versions(installed,minimum);
   if (lower<0 || (exact && lower!==0) || (floor && compare_versions(minimum,floor)<0)) return true;
   if (!maximum) return false;
