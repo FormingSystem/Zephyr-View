@@ -50,6 +50,28 @@ test('choosing a target compiler is explicit and original CMake definitions rema
   assert.deepEqual(submitted.at(-1), ['target-a','auto']);
 });
 
+test('an existing driver with a new versioned ID is an editable preview until Apply',()=>{
+  const {compiler_selection,listeners}=controls();
+  const submitted=[];
+  const picker=new compiler_selection((scope,id)=>submitted.push([scope,id]));
+  const sdk={id:'sdk:gnu@/sdk/old',path:'/sdk/old/bin/gcc',source:'sdk',label:'old GCC'};
+  const other={...sdk,id:'sdk:gnu@/sdk/other',path:'/sdk/other/bin/gcc',label:'other GCC'};
+  const model={scope:'board',mode:'sdk',overridden:true,reason:'versions',recommendedId:sdk.id,options:[other,sdk]};
+  const render=extra=>picker.render({trusted:true,folder:'app',compilerChoices:{...model,...extra}});
+  assert.match(render({recommendedId:undefined}),/Saved selection currently unavailable/);
+  const html=render();
+  assert.match(html,/Pending selection.*old\/bin\/gcc/);
+  assert.match(html,/value="sdk:gnu@\/sdk\/old" selected/);
+  assert.doesNotMatch(html,/data-apply-compiler disabled|Saved selection currently unavailable/);
+  const select={value:other.id},apply={},path={};
+  const form={querySelector:key=>({'select':select,'[data-apply-compiler]':apply,'[data-compiler-path]':path})[key]};
+  picker.change(form);
+  assert.match(render(),/value="sdk:gnu@\/sdk\/other" selected/);
+  assert.deepEqual(submitted,[]);
+  listeners.click({target:{closest:key=>key==='[data-apply-compiler]'?{closest:()=>form}:null}});
+  assert.deepEqual(submitted,[['board',other.id]]);
+});
+
 test('large compiler catalogs resolve duplicate labels in one pass and only disambiguate collisions',()=>{
   const {compiler_selection}=controls();
   let reads=0;

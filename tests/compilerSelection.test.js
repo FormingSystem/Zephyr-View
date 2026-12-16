@@ -2334,6 +2334,39 @@ test('a shared SDK parent offers independent target pins and honors explicit pro
   assert.equal(await selection.select_compiler(context,s,llvm.id,initial.scope),false);
 });
 
+test('adding another SDK offers the saved driver for explicit pinning without silently changing arguments',async t=>{
+  const {root,sdk,s,context,gcc}=await fixture(t);
+  const clang=await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const options=()=>selection.compiler_choices(context,s);
+  const plan=()=>selection.compiler_request(context,s,s.setup,[]).args;
+  const before=await options();
+  assert.ok(await selection.select_compiler(context,s,'sdk:llvm',before.scope));
+  const args=plan();
+  assert.deepEqual(args,['-DZEPHYR_TOOLCHAIN_VARIANT=zephyr/llvm']);
+  // The directory that sorts first and a stale cache are both wrong.
+  const second=path.join(root,'zephyr-sdk-0.9');
+  await fs.cp(sdk,second,{recursive:true});
+  s.setup.cacheStatus='current';
+  s.target.generated=true;
+  s.target.cache=new Map([['CMAKE_C_COMPILER',gcc.replace(sdk,second)],['ZEPHYR_TOOLCHAIN_VARIANT','zephyr'],
+    ['TOOLCHAIN_VARIANT_COMPILER','gnu'],['Zephyr-sdk_DIR',path.join(second,'cmake')]]);
+  const view=await options();
+  assert.equal(view.options.filter(row=>row.family==='llvm').length,2);
+  assert.equal(view.reason,'versions');
+  assert.equal(view.options.find(row=>row.id===view.recommendedId)?.path,clang);
+  assert.ok(!view.options.some(row=>row.selected));
+  assert.deepEqual(plan(),args);
+  await fs.unlink(clang);
+  assert.equal((await options()).recommendedId,undefined,'never substitute the other Clang');
+  assert.equal(await selection.select_compiler(context,s,view.recommendedId,view.scope),false);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  assert.ok(await selection.select_compiler(context,s,view.recommendedId,view.scope));
+  assert.deepEqual(plan(),[...args,'-DZEPHYR_SDK_INSTALL_DIR='+selection.cmake_prefix(sdk)]);
+  const pinned=await options();
+  assert.equal(pinned.options.find(row=>row.selected)?.path,clang);
+  assert.equal(pinned.reason,undefined);
+});
+
 test('multiple SDKs: prefer the requested family in the current installation, never a stale driver',async t=>{
   const {root,sdk,s,context,gcc}=await fixture(t);
   const second=path.join(root,'zephyr-sdk-0.9');

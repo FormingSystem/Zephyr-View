@@ -193,7 +193,12 @@ function default_variant(s, cache, defs) {
 // installation by directory order. Keep an explicit pin separate from a
 // stale CMake driver while the new target is waiting for configuration.
 function versionedRecommendation(options, variant, configured, saved) {
-  if (saved) return options.find(row=>row.id===saved.id)?.id;
+  if (saved?.sdkRoot) return options.find(row=>row.id===saved.id)?.id;
+  // Adding a second installation turns a family ID into a versioned ID.
+  // Suggest the original executable only. Applying the suggestion is what
+  // pins its directory, so discovery never changes configure arguments.
+  if (saved) return options.find(row=>row.variant===saved.variant &&
+    same_sdk_parent(row.path,saved.path))?.id;
   const current=options.find(row=>same_file(row.path,configured));
   if (!current) return;
   const family=variant.split('/')[1];
@@ -288,12 +293,13 @@ async function compiler_choices(context,s) {
     compatibility:same_file(row.path,result.configured)?'configured':row.compatibility,
     setting:variant_key+'='+row.variant+(row.sdkRoot?' · '+sdk_key+'='+cmake_prefix(row.sdkRoot):'')+
       (row.prefix?' · '+prefix_key+'='+cmake_prefix(row.prefix):'')}));
-  const reason=requested && !saved?'explicit':!facts.arch?'architecture':
-    result.mode==='sdk' && sdkReason && (sdkReason!=='versions' || (!saved && options.length))?sdkReason:
-    !choices.length && !result.directoryKey?'unavailable':undefined;
   const recommend=multiple && result.mode==='sdk'
     ? versionedRecommendation(options,variant,resetting ? undefined : result.configured,saved)
     : recommendation(choices,variant,result.configured,prefix);
+  const offerPin=!saved ? options.length>0 : !saved.sdkRoot && Boolean(recommend);
+  const reason=requested && !saved?'explicit':!facts.arch?'architecture':
+    result.mode==='sdk' && sdkReason && (sdkReason!=='versions' || offerPin)?sdkReason:
+    !choices.length && !result.directoryKey?'unavailable':undefined;
   return {...result,reason,architecture:facts.arch,architecture_source:facts.source,triplet,options:choices,
     recommendedId:requested && !saved?undefined:recommend};
 }

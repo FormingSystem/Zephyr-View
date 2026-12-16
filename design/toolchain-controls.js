@@ -138,7 +138,10 @@ class compiler_selection {
     const current = compiler_recorded_choice(model);
     const saved = this.drafts.get(model.scope);
     const available = id => id === 'auto' || model.options.some(option => option.id === id);
-    const choice = saved !== undefined && available(saved) ? saved : current;
+    // A second SDK can give the original driver a new versioned ID.
+    // Preview that directory, preserving any explicit draft until Apply.
+    const pending = current === '' && model.reason === 'versions' && model.recommendedId;
+    const choice = saved !== undefined && available(saved) ? saved : pending || current;
     if (choice === current || !available(saved)) this.drafts.delete(model.scope);
     const disabled = !state.trusted || !state.folder || state.busy || !model.scope || model.reason==='selectBoard';
     this.disabled = disabled;
@@ -170,7 +173,8 @@ class compiler_selection {
       else seen.add(label);
     }
     return option('auto',tr('自动 · 采用工程或 Zephyr 的选择','Automatic · use project or Zephyr selection'))+
-      (current === '' ? '<option value="" disabled'+(choice===''?' selected':'')+'>'+tr('已保存的选择当前不可用','Saved selection currently unavailable')+'</option>' : '')+
+      (current === '' && !(model.reason === 'versions' && model.recommendedId) ?
+        '<option value="" disabled'+(choice===''?' selected':'')+'>'+tr('已保存的选择当前不可用','Saved selection currently unavailable')+'</option>' : '')+
       rows.map(item => {
         const duplicate = duplicates.has(item.label);
         const display = ZephyrPathDisplay.path(item.label)+(duplicate?' · '+ZephyrPathDisplay.path(item.path):'');
