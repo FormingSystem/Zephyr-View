@@ -186,6 +186,8 @@ cmake --build build/external-on --parallel 4
 
 For boards that share a workspace, you can set a separate prefix per board. For example, `mps2/an386` uses `CROSS_COMPILE_mps2_an386`. Compiler recommendations check the current CMake cache, including new `-D` values, before the environment. Each source gives the board variable priority over the general `CROSS_COMPILE` value. An explicitly empty board prefix prevents a fallback recommendation.
 
+For an image with `CONFIG_CPP=y`, automatic recommendations for external `CROSS_COMPILE` toolchains require `gcc` and `g++` with the same prefix in the same directory. C-only images require just `gcc`. You can still specify a compiler manually.
+
 ## Verify the result and troubleshoot
 
 **LLVM linking fails on Windows.** In tests with Zephyr SDK 1.0.1 and LLVM 19.1.7, `ld.lld.exe` could fail with `command failed due to signal`, heap corruption or `0xC0000374`. If you see these symptoms, try a fresh build directory. Enter `CMAKE_EXE_LINKER_FLAGS_INIT=-Wl,--threads=1` under **Additional CMake definitions**, then configure and build again. If this setting already has a value or the project explicitly sets `CMAKE_EXE_LINKER_FLAGS`, append a space and `-Wl,--threads=1` to the existing value. Keep the other flags. `_INIT` only takes effect when CMake creates the cache. This optional flag limits linker threads only. The extension does not add it automatically.
