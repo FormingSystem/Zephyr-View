@@ -269,14 +269,32 @@ function imageLabel(children) {
 function renderTokens(source,references) {
   const tokens=[], links=[], images=[];
   const starts=lineOffsets(source);
-  let cursor=0, end=source.length;
+  let cursor=0, end=source.length, inCell=false;
 
   // Inline tokens have no source map. Match their literal spelling in order
   // within the enclosing block, never consuming a later row or a link URL.
   function literal(text,tag,raw=text) {
+    // The table parser removes one backslash before every literal pipe
+    // before inline parsing, including in code spans. Consume that spelling
+    // so a repeated word in the next cell cannot claim this cell's offset.
+    const pipes=inCell && raw===text && text.includes('|');
+    if (pipes) raw=text.replaceAll('|','\\|');
     const start=raw ? source.indexOf(raw,cursor) : -1;
     const matched=start>=0 && start+raw.length<=end;
     if (matched) cursor=start+raw.length;
+    if (pipes && matched) {
+      // Each contiguous run maps to its own source span. Keep a single
+      // enclosing code element, even when there are consecutive pipes.
+      if (tag) tokens.push({tag,nesting:1});
+      let offset=start;
+      for (const part of text.split(/(?=\|)/)) {
+        if (part.startsWith('|')) offset++;
+        tokens.push({text:part,offset});
+        offset+=part.length;
+      }
+      if (tag) tokens.push({tag,nesting:-1});
+      return;
+    }
     // Escaped punctuation maps to the character after the backslash.
     // Decoded entities consume their source without claiming a literal hit.
     const visible=matched && raw.endsWith(text);
@@ -314,7 +332,9 @@ function renderTokens(source,references) {
       if (type==='link_open') node.index=links.push(token.attrGet('href'))-1;
       if (type==='link_close' && token.markup!=='autolink') skipDestination();
       if (type==='ordered_list_open' && token.attrGet('start')) node.start=Number(token.attrGet('start'));
-      if (nesting>0 && (tag==='th' || tag==='td')) {
+      const cell=tag==='th' || tag==='td';
+      if (cell) inCell=nesting>0;
+      if (cell && nesting>0) {
         const align=/^text-align:(left|center|right)$/.exec(token.attrGet('style'));
         if (align) node.align=align[1];
       }

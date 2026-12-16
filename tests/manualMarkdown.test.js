@@ -266,6 +266,30 @@ test('Markdown tables keep distinct matches and literal HTML never becomes a web
   assert.deepEqual(links,['doc.md']);
 });
 
+test('escaped pipes in table cells keep repeated words on the correct side of each boundary',()=>{
+  const index=new ManualIndex();
+  const source=['# Flags','', 'Read | Write','--- | ---',
+    'RX \\| CONFIG_TEST | CONFIG_TEST',
+    '\x60TX \\|\\| CONFIG_TEST\x60 | CONFIG_TEST',
+    '\\| CONFIG_TEST | [CONFIG_TEST](flags.md)','',
+    'Plain | CONFIG_TEST'].join('\n');
+  index.add('doc','flags.md',source);
+  const first=index.search({query:'CONFIG_TEST'}).items[0];
+  const tokens=first.markdown.tokens;
+  const observed=[];
+  for (const {text,offset} of tokens) {
+    if (offset===undefined) continue;
+    assert.equal(source.slice(offset,offset+text.length),text);
+    for (const hit of text.matchAll(/CONFIG_TEST/g)) observed.push(offset+hit.index);
+  }
+  assert.deepEqual(observed,[...source.matchAll(/CONFIG_TEST/g)].map(m=>m.index));
+  assert.equal(tokens.filter(t=>t.tag==='code' && t.nesting===1).length,1);
+  assert.equal(tokens.filter(t=>t.tag==='code' && t.nesting===-1).length,1);
+  assert.deepEqual(first.markdown.links,['flags.md']);
+  assert.equal(index.matchPage(first,0,'@table').total,6);
+  for (const [i,offset] of observed.entries()) assert.equal(index.occurrence(first,i).point.offset,offset);
+});
+
 test('distant Markdown excerpts share a bounded cache without leaking across source edits',()=>{
   const {indexMarkdown,markdownWindow}=require('../extension/manualMarkdown');
   const rows=[];
