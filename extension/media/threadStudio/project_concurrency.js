@@ -1567,6 +1567,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       for (const match of this.matches) match.fold?.remove();
       this.left=left;this.right=right;this.distinct=distinct;
       this.prefixView=undefined;
+      this.boundaryNav=undefined;
       this.recentChains.clear();
       this.links.replaceChildren();this.chain.replaceChildren();this.fork.replaceChildren();
       this.matches=[];
@@ -1601,6 +1602,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     clearContext(restore=true) {
+      // Keep only the reusable arrows, not their old route and source links.
+      this.boundaryNav?.root.remove();
       this.context?.remove();this.context=this.rejoinEnds=undefined;
       this.clearLocation(restore);
     }
@@ -1619,7 +1622,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.matches[this.at]?.fold?.mark(false);
       for (const step of this.marked || []) step.node.classList.remove('concurrency-join');
       for (const node of this.forks || []) node.classList.remove('concurrency-fork-point');
-      this.marked=this.forks=this.incoming=undefined;
+      this.marked=this.forks=this.incoming=this.boundaryLink=undefined;
     }
 
     // The same site can be the outgoing split and then an incoming call
@@ -1711,7 +1714,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       ];
       // A shared access has one source but still has two route anchors.
       const label=same?t('定位访问点','Locate access site'):t('在路径中定位','Locate in paths');
-      const locate=button(label,()=>this.fromBoundary(match,locate),same?'concurrency-locate-site':'concurrency-locate-fork');
+      const locate=this.boundaryLink=button(label,()=>this.fromBoundary(match,locate),same?'concurrency-locate-site':'concurrency-locate-fork');
       this.fork.replaceChildren(el('strong','',title+' · '+split),...sources,locate);
     }
 
@@ -1780,6 +1783,43 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.linkPaths(a,b,locate,owner,route);
     }
 
+    // Walk the ends of adjacent shared segments on the active side. The
+    // summary is in left-path order, which can run backwards on the right.
+    boundaryControls() {
+      const {pair}=this,{t}=pair.panel;
+      const move=delta=>{
+        const arrow=delta>0?next:prev;
+        if (arrow.disabled || !pair.live() || !this.context?.contains(root) || !root.isConnected) return;
+        const peer=pair.other.root.contains(root);
+        this.select(this.at+delta);
+        this.fromBoundary(this.matches[this.at],this.boundaryLink,this.fork,peer);
+        (arrow.disabled?(delta>0?prev:next):arrow).focus({preventScroll:true});
+      };
+      const prev=button('←',()=>move(-1),'concurrency-segment-prev');
+      const next=button('→',()=>move(1),'concurrency-segment-next');
+      const count=el('output','concurrency-match-count');
+      const root=el('span','concurrency-walk',prev,count,next);
+      const hint=(node,to,label)=>{
+        const there=this.matches[to],here=this.matches[this.at];
+        const [before,after]=to>this.at?[here,there]:[there,here];
+        node.disabled=!there || after.peerStart<=before.peerStart+before.size;
+        if (!node.disabled) {
+          const {a,b,split}=there;
+          const point=step=>call_label(step.row.name,step.row)+' · '+position(step.row);
+          label+=' · '+split+' → '+point(a);
+          if (a.row!==b.row && !same_use(a.row,b.row)) label+=' / '+point(b);
+        }
+        node.title=label;
+        node.setAttribute('aria-label',label);
+      };
+      return {root,update:()=>{
+        hint(prev,this.at-1,t('上一段末尾','Previous segment end'));
+        hint(next,this.at+1,t('下一段末尾','Next segment end'));
+        count.textContent=t('共用段 ','Segment ')+(this.at+1)+' / '+this.matches.length;
+        return !prev.disabled || !next.disabled;
+      }};
+    }
+
     // A join already stores the two calls entering the same definition.
     // Never line up equal depths or jump backwards on a crossing path.
     afterSplit(match) {
@@ -1813,6 +1853,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const previews=new WeakMap();
       const move=(here,there,focus=other)=>{
         if (!live() || !here.node.isConnected) return;
+        if (!route.match.prefix && this.matches.length>1) {
+          if (route.atBoundary && !route.forward) {
+            const nav=this.boundaryNav??=this.boundaryControls();
+            if (!context.contains(nav.root) && nav.update()) context.prepend(nav.root);
+          } else this.boundaryNav?.root.remove();
+        }
         const label=there===b?t('查看对照','Show comparison'):t('查看当前','Show current');
         other.textContent=label+' · '+position(there.row);
         if (here.row===there.row || same_use(here.row,there.row)) {

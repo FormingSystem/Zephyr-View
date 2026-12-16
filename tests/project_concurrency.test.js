@@ -2752,6 +2752,30 @@ test('seek shared definitions across repeated splits without drawing intermediat
       check(paints===2 && held.isConnected && field.value==='bridge_4' && joins.prev.disabled &&
         panel.pinned===pin && sent.length===count && panel.root.scrollWidth<=panel.root.clientWidth+1,
         'return using the exact filtered page without a source jump');
+      q('.concurrency-locate-fork').click();
+      q('.concurrency-other-fork').click();
+      const onward=q('.concurrency-segment-next'),back=q('.concurrency-segment-prev');
+      const paths=joins.left,peer=joins.right;
+      check(back.disabled && onward.title.includes('step_6') && onward.title.includes('step_5') &&
+        onward.title===onward.getAttribute('aria-label'),'preview the next pair of columns from the comparison side');
+      q('.concurrency-shared-split').click();onward.click();
+      check(joins.at===0 && !onward.getClientRects().length,'the segment controls are inert inside a shared call walk');
+      q('.concurrency-shared-split').click();
+      for (let i=1;i<=8;i++) {
+        onward.click();
+        check(joins.at===i && slider.value===String(i+1) && sides[1].contains(onward) && sides[1].contains(document.activeElement) &&
+          joins.left===paths && joins.right===peer && panel.root.scrollWidth<=panel.root.clientWidth+1,
+          'step to the next segment on the same side without rebuilding either path');
+      }
+      check(onward.disabled && q('.concurrency-locate-site') &&
+        sides.every(side=>side.querySelector('.concurrency-route-end.concurrency-located-call')),
+        'the last common segment ends at the same access on both sides');
+      for (let i=8;i>0;i--) back.click();
+      check(joins.at===0 && sides[1].contains(back) && held.isConnected && field.value==='bridge_4' &&
+        panel.pinned===pin && sent.length===count,'walk back to the open filtered segment without moving the pin or source');
+      q('.concurrency-return-fork').click();onward.click();
+      check(joins.at===0 && !onward.parentElement.parentElement && document.activeElement===q('.concurrency-locate-fork'),
+        'return to the live summary and release the old route surrounding the cached arrows');
       for (const move of [...sides[1].querySelectorAll('.concurrency-route-prev')].slice(1)) move.click();
       check(!slider.isConnected && joins.count.textContent==='1 / 2','two segments need only their original counter');
       seek(2);commit();
