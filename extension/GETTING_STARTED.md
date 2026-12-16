@@ -109,6 +109,8 @@ RST 正文中的章节链接可在手册内打开。比如在调度章节中点�
 
 同样的筛选也适用于 Zephyr 手册中结构规整的 RST `list-table`。例如，搜 `sys_clock_idle_enter`，在 **Timer Drivers** 的表格里点 `something pending` 列中的匹配，再点**打开原文**查看对应调用。长表分段展示时会重复列名。单元格内的代码示例可以直接复制。无法识别的指令保留原文。
 
+在 **Network Shell** 中搜索 `CONFIG_NET_DHCPV4_SERVER`，可以同时看到 `net dhcpv4` 和启用条件。窄窗按行显示卡片，宽窗按列显示表格。内嵌的 RST `csv-table` 支持带逗号、引号和换行的单元格。点**打开原文**可定位到配置项所在行。引用外部文件或网址的表格保留指令原文。
+
 遇到用 `+` 和 `|` 画出的规则网格表，也可以按列查找。例如，在 `smp_group_9.rst` 的 **Shell command line execute request** 中搜 `command`，打开**本节匹配**，输入 `arguments @col:2`，可同时找到参数说明和可选参数。即使单元格里的文字分成多行，点**打开原文**仍会定位到命中词。多行共用第一列标签时，每行都能按标签查找。例如，在 `board_porting.rst` 的 **Hardware support hierarchy** 中输入 `nrf5340dk @col:6`，可分别定位到 `cpuapp` 和 `cpunet`。在 SMP 报文或 ZMS 存储布局里，点匹配项会标出字段占用的全部字节。用 `@col` 筛选时，以字段起始列为准。窄屏下，定宽权限表只列出非空项。无法可靠识别的表格保留原文。
 
 例如，在 Shell 手册的 **Meta Keys Feature** 中查找 `Ctrl+`，打开**本节匹配**，输入 `cursor`。即使动作说明写在下一行，也能按同一表格行筛出快捷键。点 `Ctrl+b` 后打开原文，定位到快捷键本身。加上 `L702` 这样的行号时，只按命中词所在的源码行筛选。
