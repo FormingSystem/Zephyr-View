@@ -93,9 +93,28 @@ const socAliases=new Map([
   ['SOC_FAMILY','CONFIG_SOC_FAMILY']
 ]);
 
+const qualifierFields=new Set(['BOARD_QUALIFIERS','NORMALIZED_BOARD_QUALIFIERS','NORMALIZED_BOARD_TARGET']);
+
+// boards/Kconfig stores board@revision/qualifiers. boards.cmake leaves the
+// revision out of NORMALIZED_BOARD_TARGET, including on multi-core images.
+function boardQualifier(name,config,shadowed) {
+  if (!config || shadowed.has('BOARD_QUALIFIERS')) return;
+  for (const field of boardFields) if (shadowed.has(field)) return;
+  const board=config.get('CONFIG_BOARD'),revision=config.get('CONFIG_BOARD_REVISION');
+  if (!board || !/^[\w-]+$/.test(board) || typeof revision!=='string' || !/^[\w.-]*$/.test(revision)) return;
+  const target=config.get('CONFIG_BOARD_TARGET'),prefix=board+(revision?'@'+revision:'')+'/';
+  if (!target?.startsWith(prefix)) return;
+  const qualifiers=target.slice(prefix.length);
+  if (!/^[\w-]+(?:\/[\w-]+)*$/.test(qualifiers)) return;
+  if (name==='BOARD_QUALIFIERS') return qualifiers;
+  const normalized=qualifiers.replaceAll('/','_');
+  return name==='NORMALIZED_BOARD_TARGET' ? board+'_'+normalized : normalized;
+}
+
 function identityValue(name,facts,shadowed) {
   if (shadowed.has(name)) return;
   if (name==='ARCH') return facts.arch;
+  if (qualifierFields.has(name)) return boardQualifier(name,facts.config,shadowed);
   const field=socAliases.get(name) ?? name;
   if (!targetFields.has(field) || shadowed.has(field)) return;
   const value=facts.config?.get(field);
@@ -181,7 +200,7 @@ function fixedMatches(word) {
 
 function targetField(word) {
   const name=/^"\$\{(\w+)\}"$/.exec(word)?.[1] ?? word;
-  if (targetFields.has(name) || socAliases.has(name)) return name;
+  if (targetFields.has(name) || socAliases.has(name) || qualifierFields.has(name)) return name;
 }
 
 // Limit version ordering to dotted numeric revisions. A vendor's named
@@ -337,10 +356,10 @@ function flagValue(expression,facts,triple,shadowed) {
     if (expression==='DEFINED triple') return true;
     if (expression==='triple') return enabledValue(triple);
   }
-  const test=/^(DEFINED\s+)?((?:CONFIG|SOC)_\w+)$/.exec(expression);
+  const test=/^(DEFINED\s+)?(\w+)$/.exec(expression);
   if (!test) return;
   const [,defined,flag]=test;
-  if (socAliases.has(flag)) {
+  if (socAliases.has(flag) || qualifierFields.has(flag)) {
     const value=identityValue(flag,facts,shadowed);
     if (value!==undefined) return !!defined || enabledValue(value);
     return;
@@ -520,7 +539,7 @@ function targetSelection(rules, facts, variable) {
       const [key,triplet,...extra]=step.args;
       let name=literal(key);
       const source=socAliases.get(name);
-      if (name==='ARCH' || source || targetFields.has(name)) {
+      if (name==='ARCH' || source || targetFields.has(name) || qualifierFields.has(name)) {
         const alias=source && command==='set' && !extra.length &&
           literal(triplet)==='${'+source+'}' && branches.every(branch=>branch.active);
         if (alias) shadowed.delete(name);
