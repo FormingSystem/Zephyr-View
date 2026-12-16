@@ -886,7 +886,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (restore) this.toggle.focus({preventScroll:true});
       this.cell=this.box=this.toggle=this.output=this.navigation=this.origin=undefined;
       this.editor=this.seek=this.target=this.location=this.previous=this.next=undefined;
-      this.trail=this.cells=undefined;
+      this.trail=this.cells=this.changes=undefined;
     }
     open(toggle,index) {
       const {t,inputs}=this.inspector;
@@ -927,6 +927,12 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.trail={group,back,count,forward,index:0,places:[{offset:0}]};
       this.navigation.append(group);
       this.box=el('div','studio-memory-preview',this.navigation,this.output);
+      this.box.addEventListener('keydown',event=>{
+        if (event.key!=='F3' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+            event.defaultPrevented || event.target.closest('form') || !this.changes?.length) return;
+        event.preventDefault();event.stopPropagation();
+        this.stepChange(event.shiftKey);
+      });
       this.cell.append(this.box);
       toggle.setAttribute('aria-expanded','true');
       this.read();
@@ -1025,10 +1031,26 @@ globalThis.ZephyrStudioToolbar = (() => {
         if (!this.cells[dest]) return;
         index=dest;
       }
+      this.selectByte(index);
+    }
+    stepChange(reverse) {
+      // Rank only the common, changed bytes of this refresh. The selection
+      // can also point to a steady byte or beyond the end of a short read.
+      const index=this.target===undefined ? -1 : this.target-this.offset;
+      const next=reverse
+        ? this.changes.findLast(row=>Number(row.value)<index) ?? this.changes.at(-1)
+        : this.changes.find(row=>Number(row.value)>index) ?? this.changes[0];
+      this.selectByte(Number(next.value));
+    }
+    selectByte(index) {
+      if (this.busy || this.inspector.inputs.disabled || !this.cells?.[index]) return;
       this.cancelOffset();
       this.visit(this.offset,this.offset+index);
-      this.cells[index].focus({preventScroll:true});
-      this.reveal(this.cells[index]);
+      const cell=this.cells[index];
+      cell.focus({preventScroll:true});
+      const {panel,tools}=this.inspector;
+      if (cell.getBoundingClientRect().top<tools.getBoundingClientRect().bottom) revealRow(panel,tools,cell);
+      else this.reveal(cell);
     }
     locate(target) {
       const {t}=this.inspector;
@@ -1044,6 +1066,12 @@ globalThis.ZephyrStudioToolbar = (() => {
         prior.firstChild.classList.remove('studio-memory-target');
       }
       (cell ?? this.cells[0]).tabIndex=0;
+      const active=this.changes.find(row=>this.offset+Number(row.value)===target);
+      for (const row of this.changes) {
+        row.tabIndex=row===(active ?? this.changes[0])?0:-1;
+        if (row===active) row.setAttribute('aria-current','true');
+        else row.removeAttribute('aria-current');
+      }
       this.location.textContent='';
       if (target===undefined) return;
       const offset=(target>=0?'+':'')+target+' · ';
@@ -1062,7 +1090,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const {t,send,thread,model,panel}=this.inspector;
       this.cancelOffset();
       this.target=target;
-      this.location=this.cells=undefined;
+      this.location=this.cells=this.changes=undefined;
       this.offset=offset ?? 0;
       this.previous.disabled=!Number.isSafeInteger(this.offset-16);
       this.next.disabled=!Number.isSafeInteger(this.offset+16);
@@ -1083,6 +1111,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const source=cached ? t(' · 缓存',' · Cached') : '';
       this.output.replaceChildren(el('small','',address+relative+' · '+bytes.length+' / 16 '+t('字节','bytes')+source));
       const changes=[];
+      this.changes=changes;
       this.cells=[];
       let line;
       for (const [i,byte] of bytes.entries()) {
@@ -1103,7 +1132,15 @@ globalThis.ZephyrStudioToolbar = (() => {
         cell.setAttribute('aria-keyshortcuts','ArrowLeft ArrowRight ArrowUp ArrowDown Home End');
         line.append(cell);
         this.cells.push(cell);
-        if (changed) changes.push(el('code','',label));
+        if (changed) {
+          const row=button(el('code','',label),()=>{
+            if (row.isConnected) this.selectByte(i);
+          });
+          row.value=i;
+          row.title=t('定位变化字节','Locate changed byte')+' · '+label;
+          row.setAttribute('aria-label',row.title);
+          changes.push(row);
+        }
       }
       this.location=el('small','studio-memory-location');
       this.output.append(this.location);
@@ -1115,13 +1152,38 @@ globalThis.ZephyrStudioToolbar = (() => {
         return;
       }
       const count=changes.length+' / '+n;
+      const jump=button(changes.length===1?t('定位','Locate'):t('下一处','Next'),event=>{
+        if (jump.isConnected) this.stepChange(event.shiftKey);
+      },'studio-memory-cycle');
+      jump.title=changes.length===1 ? t('定位变化字节','Locate changed byte')+' · F3'
+        : t('下一个变化字节 · F3，按住 Shift 点击或 Shift+F3 反向查找',
+          'Next changed byte · F3. Shift+click or Shift+F3 for previous');
+      jump.setAttribute('aria-label',jump.title);
+      jump.setAttribute('aria-keyshortcuts','F3 Shift+F3');
       const summary=el('summary','',t(count+' 字节变化',count+' bytes changed'));
-      const details=el('details','',summary,el('small','',t('相对原址 · 上次 → 本次','Base offset · Previous → Current')),
-        el('div','studio-memory-delta',...changes));
+      const list=el('div','studio-memory-delta',...changes);
+      list.setAttribute('role','group');
+      list.setAttribute('aria-label',summary.textContent);
+      list.setAttribute('aria-keyshortcuts','ArrowLeft ArrowRight Home End');
+      // One tab stop for the list. Inspect the labels before committing a
+      // selection with Enter or Space, without adding intermediate visits.
+      list.addEventListener('keydown',event=>{
+        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const i=changes.indexOf(event.target);
+        if (i<0) return;
+        const at={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:changes.length-1}[event.key];
+        if (at===undefined) return;
+        event.preventDefault();
+        if (!changes[at]) return;
+        changes[i].tabIndex=-1;
+        changes[at].tabIndex=0;
+        changes[at].focus();
+      });
+      const details=el('details','',summary,el('small','',t('相对原址 · 上次 → 本次','Base offset · Previous → Current')),list);
       details.ontoggle=()=>{
         if (details.open && details.isConnected) this.reveal(summary);
       };
-      this.output.append(details);
+      this.output.append(el('div','studio-memory-changes',jump,details));
     }
     // Reveal new bytes with minimal movement. In a short split keep the
     // activated control below the sticky filter even for sixteen changes.

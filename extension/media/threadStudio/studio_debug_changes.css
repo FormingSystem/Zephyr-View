@@ -112,7 +112,17 @@
   text-decoration:underline 2px;text-underline-offset:.12em;
 }
 #commands .studio-memory-output summary {padding:.12em 0;color:var(--vscode-textLink-foreground,LinkText);}
-.studio-memory-delta {display:flex;flex-wrap:wrap;gap:.12em 1.25em;}
+.studio-memory-changes {display:flow-root;}
+#commands .studio-memory-changes button {
+  padding:.1em .3em;min-height:24px;color:var(--vscode-textLink-foreground,LinkText);
+}
+.studio-memory-cycle {float:inline-start;margin-inline-end:.4em;}
+.studio-memory-changes details > small {display:block;clear:both;}
+.studio-memory-delta {display:flex;flex-wrap:wrap;gap:.12em .5em;}
+#commands .studio-memory-delta button[aria-current] {
+  outline:1px solid var(--vscode-focusBorder,Highlight);outline-offset:-1px;
+  background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);
+}
 #commands .studio-peek-memory[aria-expanded=true] {
   color:var(--vscode-textLink-foreground,LinkText);background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);
 }

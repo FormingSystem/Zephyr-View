@@ -1445,6 +1445,69 @@ test('select displayed bytes by pointer or arrows with one tab stop and no addit
         'selection and change marks coexist without another read');
     }}));
 
+test('memory change navigation wraps among fresh bytes and keeps the comparison list local',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',
+    exercise:async()=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+      const frame={id:4,name:'transform',line:16};
+      const state={phase:'stopped',active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],
+        thread:{id:9},capabilities:{supportsReadMemoryRequest:true},inspection:{frameId:4,viewId:13,
+          variables:[{name:'ptr',value:'0x20000000',memoryReference:'ptr:1'}],
+          scopes:[],path:[{name:'Locals',ref:88}],watches:[]}};
+      bar.trust(true);bar.update(state);host.querySelector('[data-debug-panel=inspector]').click();
+      bar.update(state);
+      const {panel,tools}=bar.inspector;
+      panel.style.width='290px';
+      panel.querySelector('.studio-peek-memory').click();
+      const box=panel.querySelector('.studio-memory-preview');
+      const [previous,,,refresh,seek]=box.querySelectorAll('.studio-memory-nav > button');
+      const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText);};
+      const reply=(hex,previousHex)=>bar.update({token:state.token,sessionId:'A',threadId:9,
+        memoryPreview:{...actions.at(-1).id,address:'0x20000000',hex,previousHex}});
+      const key=(node,key,extra)=>node.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...extra}));
+      const jump=()=>box.querySelector('.studio-memory-cycle');
+      const target=()=>box.querySelector('.studio-memory-cell[aria-current]')?.value;
+      reply('0000');previous.click();reply('0000000000');
+      refresh.click();reply('001100330055','0000000000');
+      const initial=actions.length;
+      expect(jump().textContent==='Next' && jump().title.includes('Shift+F3'),'discover next and previous');
+      jump().click();
+      expect(target()==='1' && box.querySelector('summary').textContent==='2 / 5 bytes changed','first common changed byte');
+      jump().dispatchEvent(new MouseEvent('click',{shiftKey:true}));
+      expect(target()==='3' && box.innerText.includes('-13 · 33'),'shift click wraps backwards');
+      key(document.activeElement,'F3');
+      expect(target()==='1' && key(document.activeElement,'F3',{ctrlKey:true}),'F3 wraps, modified keys pass through');
+      box.querySelectorAll('.studio-memory-cell')[2].click();
+      key(document.activeElement,'F3',{shiftKey:true});
+      expect(target()==='1','previous change from a steady byte');
+      seek.click();
+      expect(key(box.querySelector('input'),'F3') && target()==='1','leave the offset draft alone');
+      seek.click();
+      expect(actions.length===initial,'no calls during change navigation');
+      refresh.click();reply('11'.repeat(16),'00'.repeat(16));
+      const details=box.querySelector('details');
+      const opened=new Promise(done=>details.addEventListener('toggle',done,{once:true}));
+      details.querySelector('summary').click();await opened;
+      const cells=details.querySelectorAll('.studio-memory-delta button');
+      cells[1].focus();key(cells[1],'End');
+      expect(document.activeElement===cells[15] && target()==='1' &&
+        [...cells].filter(cell=>cell.tabIndex===0).length===1,'one tab stop, no visit before activation');
+      cells[15].click();
+      expect(target()==='15' && cells[15].getAttribute('aria-current')==='true' && details.open &&
+        document.activeElement.getBoundingClientRect().top>=tools.getBoundingClientRect().bottom &&
+        box.scrollWidth<=box.clientWidth,'locate the last change above a long list and retain details');
+      box.querySelector('.studio-memory-history button').click();
+      expect(target()==='1' && cells[1].getAttribute('aria-current')==='true','restore change through history');
+      refresh.click();reply('1100','0000');
+      expect(jump().textContent==='Locate','single change');
+      jump().click();cells[15].click();
+      expect(target()==='0' && actions.length===initial+2,'old rows cannot navigate a new page');
+      refresh.click();reply('1100','1100');
+      expect(!jump() && key(refresh,'F3'),'no changes leave no shortcut or button');
+    }}));
+
 test('narrow variable rows keep the identifier, address and actions readable through filtering and editing',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',
