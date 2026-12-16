@@ -401,10 +401,10 @@
   for (const type of ['focusin','pointerdown']) document.addEventListener(type,event=>{
     if (!historyPanel.hidden && !historyPanel.contains(event.target) && !historyToggle.contains(event.target)) closeHistory();
   });
-  function remember() {
+  function remember(origin) {
     editing=false;
     if (current && !current.loading) {
-      history.push(bookmark());
+      history.push({...bookmark(),origin});
       if (history.length>24) history.shift();
     }
     future.length=0;
@@ -466,9 +466,9 @@
     else if (document.querySelector('.preview .current-hit,.is-current-example')) revealPoint();
     else if (wide.matches) reader.scrollTop=0;
   }
-  function browse(item,peers,parent) {
+  function browse(item,peers,parent,origin) {
     if (!current?.items.includes(item) || current.loading) return;
-    remember();
+    remember(origin);
     within=parent?.file ?? item.file;
     group=peers?.id;
     kind=item.kind;
@@ -1520,6 +1520,7 @@
     const box=previewOf(item,previous,prior);
     document.querySelector('.preview').replaceWith(box);
     restoreApi(item,box,api);
+    restoreChapter(box,position?.origin);
     row.querySelector('.where').textContent=(within ? '' : item.file+' · ')+'L'+item.line;
     if (toggleFocused) box.querySelector('.example-context')?.focus({preventScroll:true});
     if (listFocused) {
@@ -1824,7 +1825,7 @@
     const control=button('',event=>{
       const item=selectedItem();
       if (!control.isConnected || !item || item.id!==id || item.markdown!==markdown) return;
-      if (chapter && !(local && (event.ctrlKey || event.metaKey))) return browse(item,undefined,chapter);
+      if (chapter && !(local && (event.ctrlKey || event.metaKey))) return browse(item,undefined,chapter,chapterOrigin(control));
       host.postMessage({type,index,id,inSection:item.inSection,
         session,sequence:current.sequence,at:item.point?.at ?? 0});
     });
@@ -2214,6 +2215,73 @@
     return state;
   }
 
+  // History keeps the exact link, including repeated mentions of one chapter.
+  // Validate the target on return because the indexed file may have changed.
+  function contentsField(link) {
+    const bar=link.closest('.md-contents')?.previousElementSibling;
+    return bar?.matches('.contents-filter') ? bar.querySelector('input') : undefined;
+  }
+
+  function chapterOrigin(control) {
+    const links=control.closest('.manual-markdown').querySelectorAll('.md-link');
+    const query=contentsField(control)?.value;
+    return {index:Array.prototype.indexOf.call(links,control),title:control.title,query};
+  }
+
+  function restoreChapter(box,origin) {
+    if (!origin || !box) return;
+    const link=box.querySelectorAll('.manual-markdown .md-link')[origin.index];
+    if (!link || link.title!==origin.title) return;
+    if (origin.query) {
+      const field=contentsField(link);
+      if (field) {
+        field.value=origin.query;
+        field.dispatchEvent(new Event('input'));
+      }
+    }
+    link.focus({preventScroll:true});
+  }
+
+  function contentsFilter(list) {
+    const links=list.querySelectorAll('.md-link');
+    if (links.length<=12) return;
+    const rows=Array.from(links,link=>({
+      link,row:link.parentElement,text:(link.textContent+' '+link.title).toLowerCase()
+    }));
+    const field=el('input','');
+    field.type='search';
+    field.placeholder=t('筛选目录标题或路径','Filter titles or paths');
+    field.setAttribute('aria-label',field.placeholder);
+    const count=el('small','');
+    count.setAttribute('role','status');
+    const bar=el('div','contents-filter');
+    bar.append(field,count);
+    list.before(bar);
+    let visible;
+    function apply() {
+      const words=field.value.trim().toLowerCase().split(/\s+/);
+      visible=[];
+      for (const entry of rows) {
+        const hidden=words.some(word=>!entry.text.includes(word));
+        if (!hidden) visible.push(entry);
+        if (entry.row.hidden!==hidden) entry.row.hidden=hidden;
+      }
+      count.textContent=visible.length+' / '+rows.length;
+    }
+    field.addEventListener('input',apply);
+    field.addEventListener('keydown',event=>{
+      if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key==='Escape' && field.value) {
+        field.value='';
+        apply();
+      } else if (event.key==='Enter') visible[0]?.link.click();
+      else if (event.key==='ArrowDown') visible[0]?.link.focus();
+      else return;
+      event.preventDefault();
+    });
+    apply();
+  }
+
   function renderMarkdown(box,item,prior) {
     const reuse=moveHighlight(prior,item);
     const {ranks}=item.markdown;
@@ -2248,6 +2316,7 @@
       const {tag,nesting}=token;
       if (nesting<0) {
         if (tag==='a') inLink=false;
+        if (tag==='ul' && parent.classList.contains('md-contents')) contentsFilter(parent);
         if (tag==='table') {
           labelColumns(parent);
           if (!together) {
@@ -2271,6 +2340,7 @@
         if (token.rowSpan) node.rowSpan=token.rowSpan;
         if (token.notice) node.dataset.notice=token.notice;
         if (token.contents) node.classList.add('md-contents');
+        if (token.pattern) node.classList.add('contents-pattern');
         if (token.simple) node.classList.add('md-simple-grid');
         if (token.fieldColumns) {
           node.className='md-field-grid';
@@ -2660,6 +2730,8 @@
       if ((previous?.at || previous?.inSection || previous?.narrow) && !data.loading)
         requestPoint(data.items[Number(row.dataset.index)],previous.narrow?.at ?? previous.at ?? 0,
           previous,previous.inSection,previous.narrow?.filter);
+      if (!data.loading && !previous?.at && !previous?.inSection && !previous?.narrow)
+        restoreChapter(document.querySelector('.preview'),previous?.origin);
       if (previous?.wide===wide.matches) {
         matches.scrollTop=previous.scroll;
         if (!wide.matches) window.scrollTo(0,previous.offset);

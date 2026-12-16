@@ -434,6 +434,11 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
 .manual-markdown :is(ul,ol) {padding-inline-start:1.65em;margin:.5em 0;}
 .manual-markdown li+li {margin-top:.34em;}
 .manual-markdown ul.md-contents {list-style:none;padding:0;}
+.contents-filter {display:flex;align-items:center;gap:.6em;margin-block:.6em .25em;}
+.contents-filter input {min-width:0;}
+.contents-filter small {white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--vscode-descriptionForeground,GrayText);}
+.manual-markdown .contents-pattern {font-family:var(--vscode-editor-font-family,monospace);padding:.3em .45em;}
+.manual-markdown .contents-filter + .md-contents {margin-block-start:0;}
 .manual-markdown .md-contents li {margin:0;border-bottom:1px solid var(--rule);}
 .md-contents .md-link {
   display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;

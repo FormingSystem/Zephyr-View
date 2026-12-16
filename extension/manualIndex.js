@@ -344,6 +344,7 @@ function rstMarkupLines(body) {
 
 // Build only reader-owned elements. Offsets refer to the untouched RST
 // excerpt, including role prefixes, indentation and heading underlines.
+const contentsLimit=128;
 function rstWindow(body,preview,begin,examples,tables,page,resolve,isMarkup) {
   const tokens=[], images=[], links=[];
   const open=tag=>tokens.push({tag,nesting:1});
@@ -650,12 +651,12 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isMarkup) {
     if (list) close('ul');
     close('blockquote');
   }
-  // Link only explicit entries already present in the local manual. Keep
-  // paths visible so identical titles and source matches remain distinct.
+  // Keep authored paths and wildcard patterns at their real source offsets.
+  // Generated titles and paths have no offset in this document.
   function renderContents() {
     const start=begin+lines[i].index;
     if (start && body[start-1]!=='\n') return false;
-    let next=i+1,caption,reverse=false;
+    let next=i+1,caption,reverse=false,glob=false;
     while (next<lines.length && lines[next][0].trim()) {
       const line=lines[next];
       const option=/^[ \t]+:(maxdepth|caption|titlesonly|glob|reversed):[ \t]*(.*?)\s*$/i.exec(line[0]);
@@ -663,9 +664,10 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isMarkup) {
       const name=option[1].toLowerCase();
       if (name==='caption' && option[2]) caption={end:line.index+line[0].trimEnd().length,length:option[2].length};
       if (name==='reversed') reverse=true;
+      if (name==='glob') glob=true;
       next++;
     }
-    const entries=[];
+    const entries=[],included=new Set();
     let indent;
     for (;next<lines.length;next++) {
       const {0:line,index}=lines[next];
@@ -673,21 +675,36 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isMarkup) {
       if (!/^[ \t]/.test(line)) break;
       const value=line.trim(),at=index+line.length-line.trimStart().length;
       indent??=at-index;
-      if (at-index!==indent || value.startsWith('.. ') || entries.length>=128) return false;
+      if (at-index!==indent || value.startsWith('.. ') || entries.length>=contentsLimit) return false;
       // A clipped last line can be a valid *different* chapter name.
       if (begin+index+line.length<body.length && body[begin+index+line.length]!=='\n') return false;
-      const link=value==='self' || /[*?]/.test(value) ? undefined : resolve('doc',value);
-      entries.push({value,at,link});
+      const pattern=/[*?]/.test(value);
+      const link=value==='self' || pattern ? undefined : resolve('doc',value);
+      if (link) included.add(link.chapter.file);
+      entries.push({value,at,link,pattern:glob && pattern});
     }
-    if (!entries.some(entry=>entry.link)) return false;
+    // Do not silently truncate an oversized expansion or repeat an explicit link.
+    let size=entries.length;
+    for (const entry of entries) {
+      if (!entry.pattern) continue;
+      const links=resolve('glob',entry.value);
+      if (!links) continue;
+      const paths=links.filter(link=>!included.has(link.chapter.file));
+      if (size+paths.length>contentsLimit) return false;
+      for (const path of paths) included.add(path.chapter.file);
+      entry.expanded=paths;
+      size+=paths.length;
+    }
+    if (!included.size) return false;
     if (caption) {
       open('strong');
       text(caption.end-caption.length,caption.end);
       close('strong');
     }
     tokens.push({tag:'ul',nesting:1,contents:true});
-    for (const {value,at,link} of reverse ? entries.reverse() : entries) {
-      open('li');
+    for (const {value,at,link,expanded} of reverse ? entries.reverse() : entries) {
+      if (expanded?.length) tokens.push({tag:'li',nesting:1,pattern:true});
+      else open('li');
       if (link) {
         const {chapter,caption}=link;
         tokens.push({tag:'a',nesting:1,chapter});
@@ -699,6 +716,15 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isMarkup) {
         close('a');
       } else text(at,at+value.length);
       close('li');
+      if (expanded) for (const {chapter,label} of reverse ? expanded.reverse() : expanded) {
+        open('li');
+        tokens.push({tag:'a',nesting:1,chapter},{text:chapter.title,generated:true});
+        open('small');
+        tokens.push({text:label,generated:true});
+        close('small');
+        close('a');
+        close('li');
+      }
     }
     close('ul');
     i=next;
@@ -798,6 +824,7 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isMarkup) {
   // punctuation next to inline spans and separate adjacent block elements.
   let summary='';
   for (const token of tokens) {
+    if (token.generated) continue;
     if (token.text) summary+=token.text;
     else if (token.tag!=='strong' && token.tag!=='em' && token.tag!=='a') summary+='\n';
   }
@@ -1485,6 +1512,7 @@ class ManualIndex {
     this.contexts.clear();
     this.rstWindows.clear();
     this.rstTargets=undefined;
+    this.rstDirectories=undefined;
     this.windowLinks = new WeakMap();
     this.annotationHits.delete(this.contents);
     this.exampleRankings.delete(this.contents);
@@ -2292,11 +2320,45 @@ class ManualIndex {
     });
   }
 
-  // Only immutable properties belong to a Markdown window. The current
-  // code offset and even the set of shown examples can change on each hit.
-  // Resolve only destinations present in the current documentation index.
-  // File-relative section numbers survive edits to unrelated chapters.
+  // Build once on the first directory wildcard. Only direct children of
+  // indexed folders can match. No filesystem walks or generated files.
+  rstGlob(file,pattern) {
+    if (!/^\/?(?:[\w.-]+\/)*\*$/.test(pattern)) return;
+    const prefix=pattern.slice(0,-1);
+    const base=prefix.startsWith('/') ? 'doc' : path.posix.dirname(file);
+    const directory=path.posix.join(base,prefix || '.').replace(/\/$/,'');
+    if (directory!=='doc' && !directory.startsWith('doc/')) return;
+    if (!this.rstDirectories) {
+      const directories=new Map();
+      for (const [name,source] of this.sources) {
+        if (source.kind!=='doc' || !source.count || !/\.(?:md|rst)$/.test(name)) continue;
+        const parent=path.posix.dirname(name);
+        if (!directories.has(parent)) directories.set(parent,new Map());
+        const files=directories.get(parent);
+        const stem=path.posix.parse(name).name;
+        files.set(stem,files.has(stem) ? null : name);
+      }
+      this.rstDirectories=directories;
+    }
+    const files=this.rstDirectories.get(directory);
+    if (!files || files.size>contentsLimit+1) return;
+    const links=[];
+    for (const stem of [...files.keys()].sort()) {
+      const name=files.get(stem);
+      if (!name || name===file) continue;
+      links.push({chapter:this.chapter(name),label:prefix+stem});
+    }
+    return links;
+  }
+
+  // File-relative section numbers survive shifts in unrelated chapters.
+  chapter(file,index=this.sources.get(file).firstHeading ?? 0) {
+    const row=this.rows[this.sources.get(file).start+index];
+    return {file,index,title:row.title.slice(0,180),line:row.line};
+  }
+
   rstChapter(file,role,content) {
+    if (role==='glob') return this.rstGlob(file,content);
     const named=/^([^<>]+?)\s*<([^<>]+)>$/.exec(content);
     const target=(named?.[2] ?? content).trim();
     let index;
@@ -2327,10 +2389,8 @@ class ManualIndex {
       const matches=files.filter(f=>this.sources.get(f)?.kind==='doc' && this.sources.get(f).count);
       if (matches.length!==1) return;
       file=matches[0];
-      index=this.sources.get(file).firstHeading ?? 0;
     }
-    const row=this.rows[this.sources.get(file).start+index];
-    return {chapter:{file,index,title:row.title.slice(0,180),line:row.line},caption:named?.[1]};
+    return {chapter:this.chapter(file,index),caption:named?.[1]};
   }
 
   // Build headings only for files targeted by a fragment. The map holds
@@ -2383,8 +2443,7 @@ class ManualIndex {
         else continue;
         if (!Number.isInteger(index)) continue;
       }
-      const {title,line}=this.rows[source.start+index];
-      targets.set(href,{file,index,title:title.slice(0,180),line});
+      targets.set(href,this.chapter(file,index));
     }
     if (!targets.size) return markdown;
     // Parsed windows may survive a save to the link target. Decorate only

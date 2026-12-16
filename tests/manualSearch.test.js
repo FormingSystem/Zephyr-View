@@ -2889,6 +2889,53 @@ test('local RST contents resolve Markdown and RST titles while retaining paths a
   assert.equal(read().markdown.tokens.filter(t=>t.chapter).length,3);
 });
 
+test('directory contents expand only unambiguous indexed siblings and invalidate on edits',async t=>{
+  const home='doc/tools/index.rst';
+  const index=new ManualIndex();
+  const body=['Tools','=====','','.. toctree::','   :glob:','   :reversed:','',
+    '   *','   config/*','   Pin <config/pin>','   /other/*','   ../../outside/*','   config/**','   https://example.org/*'];
+  index.add('doc',home,body.join('\n'));
+  const selected='doc/tools/config/arm.md';
+  index.add('doc',selected,'# ARM');
+  index.add('doc','doc/tools/config/host.rst','Host\n====');
+  index.add('doc','doc/tools/config/pin.rst','Pin\n===');
+  index.add('doc','doc/tools/config/nested/more.rst','Nested\n======');
+  index.add('doc','doc/tools/duplicate.md','# First');
+  index.add('doc','doc/tools/duplicate.rst','Second\n======');
+  index.add('doc','doc/tools/build.md','# Build');
+  index.add('guide','doc/tools/extra.md','# Extra');
+  index.add('doc','doc/other/ext.md','# External');
+  index.add('doc','outside/danger.md','# Outside');
+  const read=()=>index.search({kind:'doc',within:home,query:'config/*'}).items[0];
+  const titles=()=>read().markdown.tokens.filter(t=>t.chapter).map(t=>t.chapter.title);
+  assert.deepEqual(titles(),['External','Pin','Host','ARM','Build']);
+  assert.ok(!read().snippet.includes('config/arm'));
+  const item=read();
+  assert.ok(item.markdown.tokens.some(t=>t.text==='config/*' && t.offset===item.point.offset));
+  for (const token of item.markdown.tokens) if (token.offset!==undefined)
+    assert.equal(item.preview.slice(token.offset,token.offset+token.text.length),token.text);
+  assert.equal(read().markdown,item.markdown);
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-dir-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  await fs.mkdir(path.dirname(path.join(root,selected)),{recursive:true});
+  await fs.writeFile(path.join(root,selected),'# Updated ARM');
+  assert.equal(await index.updateFile(root,selected),true);
+  assert.deepEqual(titles(),['External','Pin','Host','Updated ARM','Build']);
+  index.add('doc','doc/tools/config/arm.rst','Ambiguous\n=========');
+  assert.deepEqual(titles(),['External','Pin','Host','Build']);
+});
+
+test('contents leave unsupported, hidden and oversized wildcard lists as source',()=>{
+  for (const [option,count] of [['',1],['   :glob:\n   :hidden:',1],['   :glob:',130]]) {
+    const index=new ManualIndex();
+    index.add('doc','doc/index.rst','Home\n====\n\n.. toctree::\n'+option+'\n\n   lib/*');
+    for (let i=0;i<count;i++) index.add('doc','doc/lib/'+i+'.md','# Page '+i);
+    const item=index.search({kind:'doc',within:'doc/index.rst',query:'lib/*'}).items[0];
+    assert.ok(!item.markdown.tokens.some(t=>t.chapter));
+    assert.ok(item.preview.includes('lib/*'));
+  }
+});
+
 test('RST references follow indexed headings across edits without guessing duplicate or external destinations',async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'rst-chapters-'));
   const index=new ManualIndex();
@@ -4184,6 +4231,10 @@ function exercise(markdown) {
     const destination=messages.at(-1);
     check(destination.within==='guides/b.md' && destination.kind==='guide' && destination.page===1,
       'normal click opens linked Markdown section within the manual');
+    send({...data,...destination,...markdown.guideTarget,type:'results',session:15,sequence:2});
+    key(window,'ArrowLeft',{altKey:true});
+    send({...walkPage,session:15,sequence:3,query:'jump',kind:'guide',items:[markdown.internal]});
+    check(document.activeElement===document.querySelector('.preview .md-link'),'return focus to the original Markdown link');
     send({type:'index',session:16,root:'/mixed'});
     send({type:'query',query:'bus',kind:'doc',page:0});
     send({...walkPage,session:16,sequence:1,kind:'doc',items:[markdown.mixed[0]]});
@@ -4250,6 +4301,27 @@ function exercise(markdown) {
     packet.style.width='34em';
     check(getComputedStyle(grid.tHead).display!=='none' && grid.querySelectorAll('th.md-active-column').length===4,
       'wide byte layout restores every header in range');
+    send({type:'index',session:22,root:'/catalog'});
+    send({type:'query',query:'variable/*',kind:'doc',page:0});
+    const directoryPage={...walkPage,...markdown.directory,session:22,sequence:1,kind:'doc',query:'variable/*'};
+    send(directoryPage);
+    if (!wide) document.querySelector('summary').click();
+    const filterDirectory=document.querySelector('.contents-filter input');
+    const targetRow=document.querySelectorAll('.md-contents .md-link')[10];
+    const sent=messages.length;
+    filterDirectory.value='item v18';
+    filterDirectory.dispatchEvent(new Event('input'));
+    check(targetRow.isConnected && document.querySelector('.contents-filter small').textContent==='1 / 20' &&
+      messages.length===sent,'narrow a local directory without replacing rows or requerying');
+    key(filterDirectory,'Enter');
+    check(messages.at(-1).within==='doc/build/variable/v18.md','open first matching directory entry');
+    send({...data,...messages.at(-1),...markdown.picked,type:'results',session:22,sequence:2});
+    key(window,'ArrowLeft',{altKey:true});
+    send({...directoryPage,sequence:3});
+    const returnedField=document.querySelector('.contents-filter input');
+    check(returnedField.value==='item v18' && document.activeElement.title.includes('v18.md'),'return to exact filtered entry');
+    key(returnedField,'Escape');
+    check(!returnedField.value && document.querySelector('.contents-filter small').textContent==='20 / 20','clear only the directory filter');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -4316,6 +4388,12 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     guides.add('guide','guides/a.md','# Start\n\n[jump](b.md#section-22)');
     guides.add('guide','guides/b.md',Array.from({length:23},(_,i)=>'# Section '+i).join('\n'));
     const internal=display(guides.search({query:'jump'}).items[0]);
+    const catalog=new ManualIndex();
+    catalog.add('doc','doc/build/index.rst','Variables\n=========\n\n.. toctree::\n   :glob:\n\n   variable/*');
+    for (let i=0;i<20;i++) catalog.add('doc','doc/build/variable/v'+i+'.md','# Item '+i);
+    const directory=catalog.search({kind:'doc',query:'variable/*'});
+    const picked=catalog.search({kind:'doc',within:'doc/build/variable/v18.md'});
+    const guideTarget=guides.search({kind:'guide',within:'guides/b.md',page:1});
     const mixedIndex=new ManualIndex();
     mixedIndex.add('api','include/zephyr/controller.h','/** Read a value. */ int port_read(void);');
     mixedIndex.add('doc','doc/test.md',['# I/O','bus [help](https://example.org)','','Board | Value','--- | ---',
@@ -4334,7 +4412,7 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
       '   |'+Array.from({length:16},(_,i)=>String(i).padEnd(3)+'|').join(''),rule.replaceAll('-','='),
       '   |'+'value'.padEnd(31)+'|'+'bus'.padEnd(15)+'|'+'flag'.padEnd(15)+'|',rule].join('\n'));
     const bytes=display(packet.search({query:'bus'}).items[0]);
-    const markdown=JSON.stringify({bytes,shared,first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,mixed,
+    const markdown=JSON.stringify({bytes,shared,first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,guideTarget,directory,picked,mixed,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));
