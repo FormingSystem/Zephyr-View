@@ -72,7 +72,7 @@ When links from one declaration span pages, click a field with a chevron to foll
 
 Use the arrows at the bottom to cycle through matching fields. Click the **Fields** count to reopen the filtered list. Choose **Back** to return to your starting point or **End field navigation** for all relationships.
 
-Choose **Focus this type** at the other end of a connection to continue with the same filter, field and position. Group numbers follow the order at that end.
+Choose **Focus this type** at the other end of a connection to continue with the same filter, field and position. Group numbers follow the order at that end. If several fields share a declaration, hover over a field name to highlight its connection. Click the name to select the connection and open its source line. Ambiguous names keep the whole line highlighted.
 
 In a narrow split, links follow separate tracks around the card. Hover over a bend to trace a single relationship. When a group of links spans member pages, click a field marked `↑` or `↓` on the card to see its declaration on an earlier or later page. The editor stays in place.
 
@@ -177,7 +177,7 @@ For a direct jump, press `Shift+Enter` in the filter or at a call site. **Caller
 
 In **By function**, clear a temporary search with × or `Esc` in the filter. The list restores expanded call sites and scroll position when available. A new selection takes priority. Switch between **By function** and **Source order** and return to the expanded list at its previous scroll position. If you select another call, the list follows it.
 
-When the direct callers list has a file filter, click a filename to **Show only this file**. Click the filename marked ↶ to **Show all files** and return to your expanded list. After opening **Trace to entry** or **Async sources**, choose **Back to callers** to restore the file filter, expanded call sites and scroll position.
+When the direct callers list has a file filter, click a filename to **Show only this file**. Click the filename marked ↶ to **Show all files** and return to your expanded list. After opening **Trace to entry** or **Async sources**, choose **Back to callers** to restore the file filter, expanded call sites and scroll position. In **Callers** or **Next level**, click ↶ to remove the last filter term and return to the previous reading position.
 
 With more than 24 calls in one group, drag the slider beside the count to preview the rank, line, column and call expression. Release to select that call or press `Esc` while dragging to cancel. **Callers** updates the incoming path while keeping the current function. **Next level** takes you to the call statement.
 
@@ -382,7 +382,7 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
 
    Use the left and right arrows to follow shared calls across filtered pages. Returning selects the last call you viewed. Choose **Show split** to see where the paths diverge. Choose **Back to call** or press `Esc` to resume at the shared call.
 
-   When both paths start at the same entry, click `… +N` on the shared path to filter the hidden calls. Click ◎ to locate the call in both columns. Press `Enter` or `↓` to focus a result. Click to open its source. In the search field, press `Esc` to clear the filter and return to the original page, then press it again to collapse the segment.
+   When both paths start at the same entry, click `… +N` on the shared path to filter the hidden calls. Click ◎ to locate the call in both columns. At the split, choose **Previous shared call** to retrace both paths. Step through the calls with the left and right arrows. Choose **Back to summary** to restore the collapsed view. Press `Enter` or `↓` to focus a result. Click to open its source. In the search field, press `Esc` to clear the filter and return to the original page, then press it again to collapse the segment.
 
    When paths merge and share more than 6 consecutive call sites, both columns show the first and last calls of that run. Choose **Expand shared calls** on either side to show the intermediate calls in both columns and locate the corresponding segment below. `+7` means 7 hidden calls. Press `Esc` inside the expanded segment or choose **Collapse shared calls** to return to the compact view.
 
@@ -478,7 +478,7 @@ While the target is running or waiting during a step, select **Stop Debugging** 
 2. Once stopped at a breakpoint, open **Call stack** in the toolbar. If several sessions are active, pick the **Debug session** first. Use **Stopped thread** to switch between paused threads when more than one is available. Frame `#0` is where the selected thread stopped, followed by its callers. These frames come from the debug adapter for this stop through the Debug Adapter Protocol (DAP).
 
    Switch back to the previous thread with **Stopped thread** to restore loaded stack pages, the filter and scroll position. This requires all threads to remain paused, at most 256 loaded frames per thread and valid, distinct frame IDs. Resuming execution, writing a variable or invalidating the stack triggers a fresh read. Variable inspection reads values from the current frame.
-3. Filter loaded frames by function, file, depth or line, for example `read_fifo #12 L31`. A `+` beside the count indicates more frames are available. Select a function name for its source or **Inspect** for its variables. Choose **Back to stack** or press `Esc` to restore the filter and position. The studio requests up to 32 frames at a time. Choose **More frames** to inspect a deeper stack. Optimization and debug symbols affect the frames and source locations available. Choose **Step into**, **Step over** or **Step out**, then compare the new stop.
+3. Filter loaded frames by function, file, depth or line, for example `read_fifo #12 L31`. A `+` beside the count indicates more frames are available. Select a function name for its source or **Inspect** for its variables. Choose **Back to stack** or press `Esc` to restore the filter and position. **More frames** requests up to 32 frames. To reach a deeper call, enter `#155` and choose **Load toward #155** to request up to 128 more frames. Click again if the adapter returns only part of the stack. Optimization and debug symbols affect the frames and source locations available. Choose **Step into**, **Step over** or **Step out**, then compare the new stop.
 
    To compare several frames for the same function, filter the list and use **↑** and **↓** or the arrow keys to cycle through matches. Press `Enter` or select a function name to open its source while keeping the list open. In the filter, press `Shift+Enter` to inspect the selected frame even without source.
 

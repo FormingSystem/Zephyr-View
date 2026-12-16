@@ -67,7 +67,7 @@ Choose **Find examples** beside an API declaration. For `k_mutex_lock`, compare 
 
 In **Examples**, open the second `k_mutex_lock` sample and choose **Show context**. A border marks the selected block. Use the match arrows to move within that example. Choose **Example only** to hide the explanation and keep your place. Long sections show an excerpt around the code block.
 
-If a Markdown preview shows an excerpt, choose **Expand section** to read the surrounding steps. **Collapse section** returns to the same match. For sections longer than 65,536 characters, choose **Open file**.
+If a Markdown or RST preview shows an excerpt, choose **Expand section** to read the surrounding steps. **Collapse section** returns to the same match. For sections longer than 65,536 characters, choose **Open file**.
 
 The preview highlights the current match on its line in indented Markdown code and code blocks inside quotes. For hidden markup such as a link destination, the preview shows a separate source excerpt.
 
@@ -90,6 +90,8 @@ In Zephyr RST documents, click a highlighted heading, paragraph, list item or in
 Follow RST chapter links inside the manual. For example, click `ready state` under Scheduling to read the definition under Thread States. The reader links only unambiguous `:ref:` headings and `:doc:` documents in the current index. The header includes the parent folder for `index.rst`. Use **Previous view** to retrace your steps and **Back to results** to restore the highlighted match.
 
 In a trusted workspace, scroll to Thread States to see the state diagram. Click the illustration to switch between **Actual size** and **Fit window**. Press `Esc` or choose **Close** to resume reading. The reader loads local Markdown and RST illustrations under `doc/` as they come into view. It supports SVG, PNG, JPEG, GIF and WebP up to 4 MiB per file. Remote images appear as alternative text.
+
+Search for `Preemptive Time Slicing` and open the first scheduling diagram. Use the arrows above the image or the left and right arrow keys to browse local illustrations in the current preview. In a narrow split, choose **Actual size** and drag the image to follow the timeline. Closing the viewer returns you to the image you opened.
 
 Use words from the same source line to filter across all pages. Enter `L98` to restrict results to line 98, or `L98:41 FIFO` to find a match at column 41 of that line when the line contains `FIFO`. Lines and columns start at 1. Clear the filter to show all matches in the section.
 
