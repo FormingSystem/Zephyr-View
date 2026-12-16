@@ -106,6 +106,7 @@
   background-color:var(--vscode-editor-background); cursor:grab;}
 .ps-relations .uml-canvas {flex:1; max-height:none;}
 .uml-canvas.dragging {cursor:grabbing; user-select:none;}
+.uml-sheet {container-type:inline-size; min-height:100%;}
 .uml-layout {box-sizing:border-box; position:relative; isolation:isolate; display:grid; align-content:start;
   min-width:660px; grid-template-columns:minmax(185px,1fr) minmax(165px,.68fr) minmax(185px,1fr); gap:24px 0; padding:clamp(16px,2.6vw,36px); min-height:100%;}
 .uml-layout.uml-single,.uml-layout.empty {min-width:0; grid-template-columns:minmax(0,24rem);}
@@ -211,5 +212,10 @@
   .uml-layout .uml-lane.uml-self {grid-column:1 / -1;}
   .uml-lane button[data-uml-edge] {padding-inline:3px;}
   .uml-kind {font-size:.82em;}
+}
+/* Keep the five routing tracks even when a zoomed split has little room.
+   Beyond this point allow panning instead of squeezing both labels. */
+@container (width < 260px) {
+  .uml-layout:not(.uml-single,.empty) {min-width:230px; grid-template-columns:minmax(110px,.8fr) minmax(0,1fr); padding-inline:8px;}
 }
 @media (forced-colors:active) {.uml-workspace {--uml-wire:CanvasText;--uml-border:CanvasText;--uml-action:LinkText;}}

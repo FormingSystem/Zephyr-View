@@ -1192,6 +1192,30 @@ function check_parallel_fields(check,t) {
   view.drawWires();view.drawWires();
   check(Math.abs(lane.getBoundingClientRect().top-offsetBefore)<1 && aligned(),
     'repeated wire draws do not accumulate lane offsets');
+  // At 100% this split has room for both cards beside the labels.
+  // Zooming must measure the space left in diagram units, not screen pixels.
+  view.canvas.style.width='710px';
+  view.drawWires();
+  const compact=()=>getComputedStyle(view.grid).getPropertyValue('--uml-stacked').trim()==='1';
+  const marker=view.connections[2].label;
+  marker.click();
+  q('.uml-zoom button:last-child').click();
+  const chosen=view.selected,zoomHistory=view.back.length,calls=jumps.length;
+  check(!compact() && inView(),'start on a visible relationship between two cards');
+  for (let step=1;step<=5;step++) {
+    q('.uml-zoom button:nth-of-type(2)').click();
+    check(compact() && view.canvas.scrollWidth<=view.canvas.clientWidth+1 && inView() && aligned(),
+      'reflow zoomed cards with their field wires and no horizontal clipping');
+  }
+  view.canvas.style.width='447px';
+  view.drawWires();
+  check(view.canvas.scrollWidth<=view.canvas.clientWidth+1 && aligned(),
+    'fit a narrow editor split at maximum zoom without losing declaration ports');
+  view.canvas.style.width='710px';
+  q('.uml-zoom button:last-child').click();
+  check(!compact() && view.scale===1 && inView() && aligned() && marker.isConnected &&
+    chosen===view.selected && view.back.length===zoomHistory && jumps.length===calls,
+    'restore the side-by-side selection without rebuilding cards, navigation or editor jumps');
   q('[data-more="hub"]').click();
   check(!lane.style.top && !q('[data-owner="port"]').style.top,
     'collapsing the owner resets both card and label offsets');

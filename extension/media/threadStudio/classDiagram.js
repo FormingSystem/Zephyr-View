@@ -1193,7 +1193,10 @@ globalThis.ZephyrClassDiagram = (() => {
       this.connections=[];this.traced=new Set();
       this.back=[];this.forward=[];
       this.toolbar=el('div','uml-tools');this.grid=el('div','uml-layout');
-      this.canvas=el('div','uml-canvas',this.grid);this.canvas.tabIndex=0;
+      // Measure the grid's available width in diagram units. The scroll
+      // viewport stays unscaled so zoom does not enlarge its scrollbars.
+      this.sheet=el('div','uml-sheet',this.grid);
+      this.canvas=el('div','uml-canvas',this.sheet);this.canvas.tabIndex=0;
       this.canvas.setAttribute('aria-label',t('类图画布','Class diagram canvas'));
       this.locator=linkLocator(this);
       this.foot=el('footer','uml-footer');
@@ -1302,7 +1305,7 @@ globalThis.ZephyrClassDiagram = (() => {
     }
 
     applyScale() {
-      this.grid.style.zoom=String(this.scale);
+      this.sheet.style.zoom=String(this.scale);
       this.percent.textContent=Math.round(this.scale*100)+'%';
       this.drawWires();
     }
