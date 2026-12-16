@@ -1817,6 +1817,24 @@ test('group jumps return to each exact filtered call without paging through repe
     filter('read_ L3-58');
     all('.call-site').at(-1).click();prev.click();
     check(active()?.textContent.includes('L3:3'),'a hidden position falls back to the first matching call');
+    filter('read_');
+    all('.call-site')[1].click();
+    all('.call-site').at(-1).click();
+    const other=active().dataset.site;
+    active().closest('.call-group').querySelector('.call-name').click();
+    const entered=messages.findLast(m=>m.op==='controlFlow');
+    receive({...entered,type:'projectControlFlow',graph:graphs[entered.id]});
+    q('.call-parent').click();
+    const restored=q('.call-group-previous');
+    check(!prev.isConnected && active().dataset.site===other && document.activeElement===active() &&
+      restored.title.includes('L2:19') && q('.call-filter').value==='read_',
+      'back from the child restores the neighbouring group cursor without keeping the old controls');
+    const count=messages.length;
+    restored.click();
+    check(active()?.dataset.site===first.dataset.site && messages.length===count+1,
+      'a single reverse jump revisits the same second column without an intermediate reveal');
+    q('.call-group-next').click();
+    check(active().dataset.site===other,'both call groups resume independently after returning from the child');
     q('.call-order-source').click();
     check(q('.call-group-next').hidden,'source order is a single sequence');
   }));
