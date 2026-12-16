@@ -856,6 +856,11 @@ globalThis.ZephyrCallSources=(()=>{
             body.append(more);
           }
           if (!body.childElementCount) body.append(el('small','call-empty',t('没有匹配项','No matches')));
+          const go=list.querySelector('.call-match-go');
+          if (go) {
+            go.hidden=!query;
+            go.disabled=!body.querySelector('.call-site');
+          }
           nav.highlight();
         };
         append();
@@ -935,6 +940,42 @@ globalThis.ZephyrCallSources=(()=>{
       nav.buttons.get(site)?.focus({preventScroll:true});
     }
 
+    // Reuse the rendered call button so a caller preview and a callee
+    // selection retain their different actions. Never enter a function here.
+    directSearch(search,body) {
+      const {el}=ThreadStudioUI,{nav,t}=this;
+      const bar=el('div','call-direct-search',search);
+      const locate=activate=>{
+        if (!nav.root.contains(search) || nav.model!==nav.view.model || !search.value.trim()) return;
+        const item=body.querySelector('.call-site[aria-pressed=true]') || body.querySelector('.call-site');
+        if (!item) return;
+        item.focus({preventScroll:true});
+        if (activate) item.click();
+        else nav.revealRow(item);
+      };
+      const go=this.action('↵',()=>locate(true),'call-match-go');
+      go.title=t('选中匹配的调用','Select matching call')+' · Enter';
+      go.setAttribute('aria-label',go.title);
+      search.title+=t('。↓ 聚焦匹配的调用，Enter 选中，Esc 返回筛选框。',
+        '. ↓ focuses the matching call. Enter selects it. Esc returns to the filter.');
+      search.setAttribute('aria-label',search.title);
+      bar.append(go);
+      search.addEventListener('keydown',event=>{
+        if (!search.value.trim() || event.isComposing || event.altKey || event.ctrlKey || event.shiftKey || event.metaKey) return;
+        if (event.key!=='ArrowDown' && event.key!=='Enter') return;
+        event.preventDefault();
+        event.stopPropagation();
+        locate(event.key==='Enter');
+      });
+      body.addEventListener('keydown',event=>{
+        if (event.key!=='Escape' || event.isComposing || !search.value.trim() || !event.target.closest('.call-site')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        search.focus({preventScroll:true});
+      });
+      return bar;
+    }
+
     results(list,body,searchable,render) {
       const {nav,t}=this;
       const scope=list.querySelector('.call-scope');
@@ -969,8 +1010,9 @@ globalThis.ZephyrCallSources=(()=>{
           this.query=search.value;
           render(true);
         });
-        (scope || list).append(search);
-        if (list.classList.contains('call-direct-list')) {
+        const direct=list.classList.contains('call-direct-list');
+        (scope || list).append(direct ? this.directSearch(search,body) : search);
+        if (direct) {
           const reveal=this.action('',()=>{
             const site=nav.drawer==='up' ? nav.path.at(-1)?.via : nav.selectedSite;
             if (!site || reveal.hidden) return;

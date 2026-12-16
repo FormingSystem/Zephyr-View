@@ -97,7 +97,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         this.highlight();
       });
       this.root.addEventListener('keydown',event=>{
-        if (event.key!=='Escape' || !this.drawer) return;
+        if (event.key!=='Escape' || event.isComposing || !this.drawer) return;
         event.stopPropagation();
         const back=this.root.querySelector('.call-diff-back,.call-filter-back');
         if (back) return back.click();
@@ -345,8 +345,12 @@ globalThis.ZephyrCallNavigation=(()=>{
           (this.drawer==='down' && !this.listedSite(active));
         if (!reveal.hidden) reveal.textContent=this.t('定位已选调用','Show selected call')+' · '+position(active);
       }
-      const list=item?.closest('.call-direct-list .call-results');
-      if (!list?.isConnected || list.querySelector(':is(.call-filter,.call-file-scope):focus')) return;
+      if (item) this.revealRow(item);
+    }
+
+    revealRow(item) {
+      const list=item.closest('.call-direct-list .call-results');
+      if (!list?.isConnected) return;
       // Follow the editor inside the drawer without scrolling the flow canvas.
       const area=list.getBoundingClientRect(),box=item.getBoundingClientRect();
       const header=item.closest('.call-group')?.querySelector('.call-site-header');

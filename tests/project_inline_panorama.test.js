@@ -831,7 +831,12 @@ test('caller file scope distinguishes equal basenames and retains a specific sit
     const input=q('.call-filter');
     input.value='target(2)';input.dispatchEvent(new Event('input'));
     check(all('.call-site').length===1 && q('.call-name').textContent==='reset','file and arguments must both match');
-    q('.call-site').click();
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+    check(document.activeElement===q('.call-site') && messages.length===before,'focus the filtered caller without changing the path');
+    q('.call-site').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    check(document.activeElement===input && input.value==='target(2)','Esc returns to the caller search');
+    q('.call-match-go').click();
     const id=q('.call-site').dataset.site;
     check(q('.call-site[aria-pressed=true]')?.dataset.site===id && picker.selectedIndex===1,'preserve filter on selection');
     choose([...picker.options].findIndex(o=>o.text.includes('ui/')));
@@ -1356,6 +1361,21 @@ test('a heavily repeated call pages its locations and follows the editor outside
     check(sites().length===1 && sites()[0].dataset.site===String(main.calls[62].id),'argument on a later page');
     filter.value='L6';filter.dispatchEvent(new Event('input'));
     check(sites().length===1 && sites()[0].dataset.site===String(main.calls[4].id),'exact line excludes L60 through L66');
+    const submit=(extra={})=>filter.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...extra}));
+    filter.focus();
+    const beforeSearch=messages.length;
+    submit({isComposing:true});submit({ctrlKey:true});
+    filter.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,isComposing:true}));
+    check(messages.length===beforeSearch && document.activeElement===filter,'IME and modified keys are not navigation');
+    submit();
+    check(messages.length===beforeSearch+1 && messages.at(-1).id===main.calls[4].id &&
+      document.activeElement===active() && filter.value==='L6','select one match without entering the callee');
+    move('Escape');
+    check(document.activeElement===filter && filter.value==='L6','return to the original filter');
+    filter.value='absent';filter.dispatchEvent(new Event('input'));submit();
+    check(path.querySelector('.call-match-go').disabled && messages.length===beforeSearch+1,'empty match never opens a stale call');
+    filter.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    check(!filter.value && path.querySelector('.call-match-go').hidden,'empty filter has no extra controls');
   }));
 
 test('work submission and handler jumps cross an async boundary and return to the exact reading point',browser_required,t=>
