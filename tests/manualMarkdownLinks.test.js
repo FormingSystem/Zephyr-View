@@ -131,6 +131,21 @@ test('reject invalid targets, external paths and changed workspace or selection 
   assert.equal(await open('http://example.org'),false);
 });
 
+test('Markdown source ranges select through the end of the last line across C and C++ examples',async t=>{
+  const root=await checkout(t),{api,calls}=harness();
+  const open=href=>openManualLink(api,file(extension),root,doc,href,current);
+  await fs.mkdir(path.join(root,'samples'));
+  for (const suffix of ['c','cc','cpp','cxx','hh','hpp','hxx','S']) {
+    const filename='samples/demo.'+suffix;
+    await fs.writeFile(path.join(root,filename),'// Demo\r\nint run() {\r\n  return 0;\r\n}\r\n');
+    assert.ok(await open('../../'+filename+'#L2-L3'));
+    assert.deepEqual({...calls.at(-1).options.selection},{line:1,column:0,end:2,last:11});
+  }
+  for (const anchor of ['L0-L2','L2-L1','L2-L9','L1-L','L2-3'])
+    assert.equal(await open('../../samples/demo.cc#'+anchor),false);
+  assert.equal(calls.length,8);
+});
+
 test('Zephyr file roles open only the active checkout with bounded lines or reveal a directory',async t=>{
   const root=await checkout(t),{api,calls}=harness();
   const item={kind:'doc',file:'doc/notes.rst'};

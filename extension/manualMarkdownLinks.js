@@ -7,7 +7,7 @@ const guide = /^(?:GETTING_STARTED(?:\.en)?|guides\/[^/]+)\.md$/i;
 const image = /\.(?:png|gif|jpe?g|webp)$/i;
 const guideMedia = /^(?:guides\/media|media\/guide)\//;
 const documentFile = /\.(?:md|rst)$/i;
-const source = /(?:\.(?:c|cpp|h|hpp|conf|cmake|dts|dtsi|overlay|ya?ml)|_defconfig|\/(?:CMakeLists\.txt|Kconfig(?:\.[\w.-]+)?))$/i;
+const source = /(?:\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inc|s|conf|cmake|dts|dtsi|overlay|ya?ml)|_defconfig|\/(?:CMakeLists\.txt|Kconfig(?:\.[\w.-]+)?))$/i;
 
 function validSource(item) {
   const file=item?.file;
@@ -127,7 +127,7 @@ function zephyrResource(target) {
   if (file.split('/').some(part=>!part || part.startsWith('.') || part.endsWith('.'))) return;
   if (match[1].endsWith('/') && (fragment || path.posix.extname(file))) return;
   if (documentFile.test(file) && file.startsWith('doc/')) return {file,fragment,kind:fragment?'source':'document'};
-  if (source.test('/'+file) || /\.(?:cc|cxx|hh|hxx|inc|s|py|sh|toml|txt|defconfig|in|tmpl)$/i.test(file) ||
+  if (source.test('/'+file) || /\.(?:py|sh|toml|txt|defconfig|in|tmpl)$/i.test(file) ||
       /^(?:VERSION|LICENSE)$/.test(file)) return {file,fragment,kind:'source'};
   if (!fragment && !path.posix.extname(file)) return {file,fragment,kind:'folder'};
 }
@@ -203,10 +203,10 @@ async function openManualLink(api,extensionUri,root,item,href,isCurrent) {
       const options={viewColumn:api.ViewColumn.Beside,preview:true};
       if (fragment) {
         const text=await api.workspace.openTextDocument(uri);
-        const range=href.startsWith(zephyrPrefix) && /^L(\d+)-L(\d+)$/.exec(fragment);
+        const range=kind==='source' && /^L([1-9]\d*)-L([1-9]\d*)$/i.exec(fragment);
         const line=range ? Number(range[1])-1 : lineOf(text,fragment);
         const end=range ? Number(range[2])-1 : line;
-        if (line<0 || end>=text.lineCount || !current()) return false;
+        if (line<0 || end<line || end>=text.lineCount || !current()) return false;
         options.selection=new api.Range(line,0,end,range?text.lineAt(end).text.length:0);
       }
       await api.window.showTextDocument(uri,options);
