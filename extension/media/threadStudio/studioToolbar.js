@@ -1457,17 +1457,28 @@ globalThis.ZephyrStudioToolbar = (() => {
     match(terms,enabled) {
       const query=terms.join(' ');
       if (this.current?.query===query && this.current.enabled===enabled) return this.current;
+      // Keep the unfiltered rows and offsets available even after a long
+      // sequence of keystrokes has evicted the intermediate results.
+      const base=!query && !enabled;
       const at=this.recent.findIndex(item=>item.query===query && item.enabled===enabled);
-      const indices=at>=0 ? this.recent.splice(at,1)[0].indices : this.find(query,terms,enabled);
-      this.recent.unshift({query,enabled,indices});
-      if (this.recent.length>8) this.recent.pop();
-      this.updateVisibility(this.current?.indices || this.all,indices);
-      const changed=[];
-      for (const index of indices) {
-        const row=this.rows[index];
-        if (row.changed) row.index=changed.push(row)-1;
+      let result=base ? this.unfiltered : at>=0 && this.recent.splice(at,1)[0];
+      if (!result) {
+        const indices=this.find(query,terms,enabled);
+        const changed=[];
+        for (const index of indices) {
+          const row=this.rows[index];
+          if (row.changed) changed.push(row);
+        }
+        result={query,enabled,indices,count:indices.length,changed,offsets:new Map()};
       }
-      return this.current={query,enabled,indices,count:indices.length,changed};
+      if (base) this.unfiltered=result;
+      else {
+        this.recent.unshift(result);
+        if (this.recent.length>8) this.recent.pop();
+      }
+      this.updateVisibility(this.current?.indices || this.all,result.indices);
+      result.changed.forEach((row,index)=>{row.index=index;});
+      return this.current=result;
     }
     find(query,terms,enabled) {
       if (!query && !enabled) return this.all;
@@ -1559,7 +1570,6 @@ globalThis.ZephyrStudioToolbar = (() => {
       });
       const searchBar=el('div','studio-inspector-input',this.search,this.matches,this.clear);
       this.group='all';
-      this.offsets=new Map();
       this.groups=el('div','studio-value-groups');
       this.groups.setAttribute('role','group');
       this.groups.setAttribute('aria-label',t('显示范围','Show values'));
@@ -1628,21 +1638,18 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.jump.attach(this.panel,this.tools);
     }
     clearFilters() {
-      this.search.value='';this.group='all';this.applyFilter(false);this.search.focus();
+      this.search.value='';this.applyFilter(false,'all');this.search.focus({preventScroll:true});
     }
-    applyFilter(changes) {
+    applyFilter(changes,group=this.group) {
+      const top=this.watchVisit?.top ?? this.variableVisit?.top ?? this.panel.scrollTop;
+      this.localFilters?.current?.offsets.set(this.group,top);
       this.clearReadback();
-      this.offsets.clear();
+      this.group=group;
       this.filterChanges(changes);
-      this.panel.scrollTop=0;
+      this.panel.scrollTop=this.localFilters.current.offsets.get(group) ?? 0;
     }
     showGroup(group) {
-      if (group===this.group) return;
-      this.clearReadback();
-      this.offsets.set(this.group,this.watchVisit?.top ?? this.panel.scrollTop);
-      this.group=group;
-      this.filterChanges(this.onlyChanges);
-      this.panel.scrollTop=this.offsets.get(group) || 0;
+      if (group!==this.group) this.applyFilter(this.onlyChanges,group);
     }
     currentFilters() {
       return {query:this.search.value,changes:this.onlyChanges,group:this.group,top:this.panel.scrollTop};
@@ -2081,7 +2088,6 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.jump.reset();
         this.endWatchVisit(false);
         this.localFilters=undefined;
-        this.offsets.clear();
         this.rows=[];
         this.values.replaceChildren();this.watchRows.replaceChildren();
         this.watchButtons.clear();this.watched.clear();

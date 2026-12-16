@@ -3202,6 +3202,48 @@ test('combined value filters narrow just the candidates and undo locally without
       check(bar.inspector.localFilters.recent.length<=8 && actions.join()==='inspect','bounded view, no new request');
     }}));
 
+test('restoring long variable filters keeps independent scroll positions and cached changes within one view',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,a)=>actions.push(a.op));
+      const frame={id:5,name:'process',line:10,path:'src/main.c'};
+      const state={active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],thread:{id:9}};
+      const variables=Array.from({length:500},(_,i)=>({name:'sensor_'+i,type:i%2?'int':'bool',value:'ok',
+        previous:i%3===0?'wait':undefined}));
+      const show=viewId=>bar.update({...state,inspection:{frameId:5,viewId,previousLine:9,
+        variables,scopes:[],path:[],watches:[]}});
+      bar.trust(true);bar.update(state);bar.panelButtons.inspector.click();show(1);
+      const {panel,search,filter,broaden,clear,rows,jump}=bar.inspector;
+      panel.style.width='min(100%,280px)';
+      const check=(ok,why)=>{if (!ok) throw Error(why+' at '+panel.scrollTop);};
+      const query=text=>{search.value=text;search.dispatchEvent(new Event('input'));};
+      const group=name=>panel.querySelector('[data-values="'+name+'"]').click();
+      panel.scrollTop=1711;
+      query('sensor');panel.scrollTop=903;
+      group('variables');panel.scrollTop=673;
+      filter.click();panel.scrollTop=491;
+      query('sensor int');panel.scrollTop=150;
+      let reads=0;
+      for (const row of rows) {
+        const changed=row.changed;
+        Object.defineProperty(row,'changed',{get(){reads++;return changed;}});
+      }
+      broaden.click();
+      check(panel.scrollTop===491 && jump.visible.every((row,i)=>row.index===i) && reads===0,
+        'return to the filtered changes without scanning the rows');
+      filter.click();
+      check(panel.scrollTop===673 && reads===0,'return from changes to the same variable');
+      group('all');
+      check(panel.scrollTop===903,'a different scope has its own place');
+      for (let i=0;i<12;i++) query('sensor '+i);
+      reads=0;clear.click();
+      check(!reads && panel.scrollTop===1711 && document.activeElement===search && actions.join()==='inspect',
+        'return to the unfiltered list even after many keystrokes');
+      query('sensor int');show(2);clear.click();
+      check(panel.scrollTop===0 && !rows[0].nodes[0].isConnected,'a fresh inspection forgets earlier offsets');
+    }}));
+
 test('locate an added or existing watch without rebuilding siblings, re-evaluation or stealing focus',
   browser_required,async t=>{
     await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
