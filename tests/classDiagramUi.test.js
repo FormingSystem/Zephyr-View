@@ -931,6 +931,34 @@ function check_parallel_fields(check,t) {
   check(view.page===5 && !view.selected,'one remaining item is not a unique relationship');
   q('[data-uml-pivot="port"]').click();
   check(view.page===6 && view.index.plans.get('port')===reverse,'reuse the reverse page index when returning');
+
+  // The first group on Port belongs to LocalPort. An incoming field from
+  // Controller must therefore use its receiver's page, not the owner's page.
+  view.update({nodes:[...nodes,extra],edges:[prefix,...edges]},false,uri,5);
+  view.visit('hub');
+  q('button[data-uml-edge="1"]').click();q('[data-uml-pivot="port"]').click();
+  q('[data-more="hub"]').click();q('.uml-member-find').click();
+  const incoming=q('.uml-member-dialog input'),beforeSearch=jumps.length;
+  incoming.value='rx_120';incoming.dispatchEvent(new Event('input'));
+  q('.uml-member-dialog [data-result="edge:1200"]').click();
+  const groupIndex=view.index.plans.get('port'),searchDepth=view.back.length,results=view.memberMatch.rows;
+  check(view.focus==='port' && view.page===240 && q('.uml-evidence').dataset.memberIndex==='1199' &&
+    progress().endsWith('2 / 2') && !view.index.rows && !view.index.lines && !view.index.adjacent,
+    'find an incoming field on the last group without switching types or building a global index');
+  q('[data-match-step="1"]').click();
+  check(view.focus==='port' && view.page===24 && q('.uml-hit.picked').dataset.umlEdge==='120' &&
+    progress().endsWith('1 / 2') && view.index.plans.get('port')===groupIndex && view.memberMatch.rows===results,
+    'step through a neighbour’s matches in the receiving type’s existing page plan');
+  q('[data-match-step="-1"]').click();
+  check(view.page===240 && view.focus==='port' && view.back.length===searchDepth && jumps.length===beforeSearch,
+    'return through matches without opening source or recording each step');
+  q('.uml-back').click();
+  check(view.focus==='port' && view.page===1 && view.selected==='edge:1' && !view.memberMatch,
+    'Back restores the original incoming group');
+  q('.uml-forward').click();
+  check(view.focus==='port' && view.page===240 && view.memberMatch.rows===results &&
+    view.follow_line(219,uri) && view.page===24 && view.focus==='port' && progress().endsWith('1 / 2'),
+    'Forward restores the incoming search and the editor follows another matching field on that side');
   view.dispose();view.root.remove();
 }
 

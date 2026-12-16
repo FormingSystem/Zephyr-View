@@ -1396,6 +1396,12 @@ globalThis.ZephyrClassDiagram = (() => {
       (action.disabled?this.picker:action).focus({preventScroll:true});
     }
 
+    // A member search belongs to the declaring card. Keep reading incoming
+    // fields from the other end even when their wires are on a distant page.
+    memberFocus(row) {
+      return this.diagram.edges[row.edgeIndex]?.to===this.focus?this.focus:row.focus;
+    }
+
     reveal(row,remember=true,focus=row.focus) {
       const page=focus!==row.focus?peerPage(this.index,row.focus,focus,row.page):
         row.page ?? (focus===this.focus?this.page:0);
@@ -1587,7 +1593,7 @@ globalThis.ZephyrClassDiagram = (() => {
       }
       this.memberMatch=match;
       if (!card || !visible) {
-        this.reveal(row,false);
+        this.reveal(row,false,this.memberFocus(row));
         card=this.grid.querySelector(owner);
       } else {
         this.selected=row.key;
@@ -1838,8 +1844,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const visible=key=>this.grid.querySelector('button[data-pick="'+CSS.escape(key)+'"]');
       const member=row.member===undefined?undefined:row.focus+':member:'+row.member;
       if (!visible(row.key) || (member && !visible(member))) {
-        const incoming=exact && this.diagram.edges[row.edgeIndex]?.to===this.focus;
-        this.reveal(row,true,incoming?this.focus:row.focus);
+        this.reveal(row,true,exact?this.memberFocus(row):row.focus);
       }
       else if (row.key!==this.selected) {this.selected=row.key;this.highlight();}
       if (member) this.locator.prefer('source');
