@@ -280,6 +280,36 @@ test('filtered stacks walk loaded matches, open sources in place and reveal neig
       q('[data-frame="47"]').click();check(panel.hidden,'unfiltered source still closes the panel');
     }}));
 
+test('stack keyboard inspection keeps its column and reuses loaded matches, including frames without source',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],bar=ZephyrStudioToolbar.mount(document.querySelector('#commands'),(_,en)=>en,(_,a)=>actions.push(a));
+      const frames=Array.from({length:64},(_,i)=>({id:63-i,name:i%2?'reader':'relay',path:i===63?'':'src/main.c',line:i+1}));
+      const state={active:true,paused:true,sessionId:'A',token:'stop',thread:{id:8,name:'queue'},frames,hasMore:true};
+      bar.trust(true);bar.update(state);bar.panelButtons.stack.click();
+      const {panel,search,rows}=bar.stack;
+      panel.style.width='min(100%,280px)';
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      const key=(key,options={})=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,...options}));
+      rows[1].inspect.focus();key('End');
+      check(document.activeElement===rows[63].inspect && panel.scrollTop>0,'reach the last loaded frame without paging');
+      key('Home');key('ArrowDown');
+      check(document.activeElement===rows[1].inspect && !actions.length,'keep the inspect column in the full stack');
+      search.focus();search.value='reader';search.dispatchEvent(new Event('input'));
+      const matches=bar.stack.filtered.items;
+      key('ArrowUp');key('Enter',{shiftKey:true,isComposing:true});key('Enter',{ctrlKey:true,shiftKey:true});
+      key('Enter');check(!actions.length,'no implicit fallback for a missing source or modified input');
+      key('Enter',{shiftKey:true});
+      check(actions.length===1 && actions[0].op==='inspect' && actions[0].id===0 && actions[0].threadId===8,
+        'inspect the exact source-less recursion depth');
+      bar.backToStack.click();
+      check(document.activeElement===rows[63].inspect && matches===bar.stack.filtered.items && panel.scrollWidth<=panel.clientWidth,
+        'return to the same filtered rows without a new read');
+      key('ArrowUp');check(document.activeElement===rows[61].inspect,'move to the preceding matching inspect action');
+      key('Home');check(document.activeElement===rows[1].inspect,'first match');
+      key('End');check(document.activeElement===rows[63].inspect && actions.length===2,'last match without another request');
+    }}));
+
 test('stack context toggles neighbours without losing search, selection or appended frames',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',exercise:()=>{

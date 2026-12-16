@@ -21,12 +21,15 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.search.placeholder=t('函数、文件、#层级或 L行号','Function, file, #2 or L15');
       this.search.setAttribute('aria-label',t('筛选已加载栈帧','Filter loaded frames'));
       this.search.title=this.search.placeholder+' · main.c #2 L15 · '+
-        t('↑ ↓ 选择匹配帧，Enter 打开源码','↑ ↓ Select a match, Enter opens source');
+        t('↑ ↓ 选择匹配帧，Enter 打开源码，Shift+Enter 检查栈帧',
+          '↑ ↓ Select a match, Enter opens source, Shift+Enter inspects the frame');
+      this.search.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown Enter Shift+Enter');
       this.context=button('',()=>this.toggleContext(),'studio-stack-context');
       this.matches=el('span','',this.context);this.matches.setAttribute('role','status');
       this.navigation=el('div','studio-stack-nav');
-      for (const [direction,label] of [[-1,t('上一个匹配帧','Previous matching frame')],[1,t('下一个匹配帧','Next matching frame')]]) {
-        const move=button(direction<0?'↑':'↓',()=>this.move(direction));
+      for (const [key,label] of [['ArrowUp',t('上一个匹配帧','Previous matching frame')],
+        ['ArrowDown',t('下一个匹配帧','Next matching frame')]]) {
+        const move=button(key==='ArrowUp'?'↑':'↓',()=>this.move(key));
         move.title=label;move.setAttribute('aria-label',label);
         this.navigation.append(move);
       }
@@ -45,18 +48,22 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.notice=el('small');this.notice.setAttribute('role','status');
       this.panel=el('section','studio-stack studio-stack-content',this.tools,this.list,this.notice,this.more);
       this.panel.addEventListener('keydown',event=>{
-        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-            !this.filtered?.items?.length) return;
-        if (event.key==='Enter' && event.target===this.search) {
+        if (this.panel.hidden || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+        const items=this.filtered?.items;
+        if (event.key==='Enter' && event.target===this.search && items?.length) {
           event.preventDefault();
-          (this.selected || this.filtered.items[0]).source.click();
+          const match=this.selected || items[0];
+          if (event.shiftKey) match.inspect.click();
+          else match.source.click();
           return;
         }
-        if (event.key!=='ArrowUp' && event.key!=='ArrowDown') return;
+        if (event.shiftKey) return;
         const row=this.rows[event.target.closest('li')?.value];
-        if (!row && event.target!==this.search && !this.navigation.contains(event.target)) return;
+        if (!row && (!items?.length || event.target!==this.search && !this.navigation.contains(event.target))) return;
+        if (event.key!=='ArrowUp' && event.key!=='ArrowDown' &&
+            !(row && (event.key==='Home' || event.key==='End'))) return;
         event.preventDefault();
-        this.move(event.key==='ArrowUp' ? -1 : 1,row);
+        this.move(event.key,row,event.target===row?.inspect);
       });
       this.rows=[];
     }
@@ -73,12 +80,16 @@ globalThis.ZephyrStudioToolbar = (() => {
       row.node.classList.add('studio-stack-match');
       if (reveal) revealRow(this.panel,this.tools,row.node);
     }
-    move(direction,from) {
-      const items=this.filtered?.items;
+    move(key,from,inspect=false) {
+      const items=this.filtered?.items || (from && this.rows);
       if (!items?.length) return;
-      const index=from?.rank ?? this.selected?.rank ?? (direction<0 ? 0 : -1);
-      const row=items[(index+direction+items.length)%items.length];
-      if (from) (row.source.disabled ? this.search : row.source).focus({preventScroll:true});
+      const delta=key==='ArrowUp'?-1:1;
+      const index=items===this.rows ? from.node.value : from?.rank ?? this.selected?.rank ?? (delta<0 ? 0 : -1);
+      const row=key==='Home'?items[0]:key==='End'?items.at(-1):items[(index+delta+items.length)%items.length];
+      if (from) {
+        const control=inspect?row.inspect:row.source;
+        (control.disabled ? this.search : control).focus({preventScroll:true});
+      }
       this.select(row,true);
     }
     clearFilter() {
@@ -175,7 +186,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       source.append(el('b','',frame.name),el('small','',file && frame.line>0 ?
         file+':'+frame.line : t('无源码位置','No source location')));
       source.title=[frame.name,frame.path || file].filter(Boolean).join('\n');
-      inspect.title=t('检查栈帧','Inspect frame')+' '+depth+' '+frame.name;
+      inspect.title=t('检查栈帧','Inspect frame')+' '+depth+' '+frame.name+' · ↑ ↓ Home End';
+      inspect.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown Home End');
       inspect.setAttribute('aria-label',inspect.title);
       inspect.disabled=!this.enabled || !Number.isSafeInteger(frame.id);
       source.disabled=inspect.disabled || !hasFrameSource(frame);
