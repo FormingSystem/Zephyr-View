@@ -367,7 +367,10 @@ globalThis.ZephyrCallSources=(()=>{
     enter(fn,site) {
       const item=this.nav.buttons.get(site);
       const list=item?.closest('.call-direct-list .call-results');
-      const reading=list && this.query.trim() ? {
+      // Source order and paging are reading context even with an empty search.
+      // Keep a short, unfiltered function list on the simple back-to-chart path.
+      const reading=list && (this.query.trim() || list.closest('.call-ordered') ||
+        item.closest('.call-group')?.querySelector('.call-site-seek') || list.scrollTop>0) ? {
         query:this.query,sourceOrder:this.sourceOrder,
         offset:item.getBoundingClientRect().top-list.getBoundingClientRect().top
       } : undefined;

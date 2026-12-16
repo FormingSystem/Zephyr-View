@@ -1270,6 +1270,27 @@ test('switch between function groups and source order without moving the editor 
     check(messages.at(-1).preserveFocus && q('.call-filter')?.value==='emit' && q('.call-order-function[aria-pressed=true]') &&
       active()?.dataset.site===emit.dataset.site && document.activeElement===active(),
       'restore the function group and keep focus on the chosen call');
+    filter('');
+    q('.call-order-source').click();
+    const late=calls[56];
+    receive({type:'projectLocation',uri:late.uri,line:late.line,column:late.column});
+    check(selected(56),'reach the third batch without a filter');
+    const beforeTop=active().getBoundingClientRect().top-q('.call-results').getBoundingClientRect().top;
+    active().closest('.call-ordered-row').querySelector('.call-enter-site').click();
+    const back=messages.length;
+    q('.call-parent').click();
+    check(selected(56) && !q('.call-filter').value && q('.call-order-source[aria-pressed=true]') &&
+      document.activeElement===active() && all('.call-site').length<=24,'return to an unfiltered batch in source order');
+    const afterTop=active().getBoundingClientRect().top-q('.call-results').getBoundingClientRect().top;
+    const available=q('.call-results').clientHeight-active().getBoundingClientRect().height;
+    check(Math.abs(Math.min(beforeTop,available)-afterTop)<2 && messages.length===back+1 && messages.at(-1).preserveFocus,
+      'restore the same visible row and reveal its source just once');
+    q('.call-order-function').click();
+    const selectedGroup=active().closest('.call-group');
+    selectedGroup.querySelector('.call-name').click();
+    q('.call-parent').click();
+    check(selected(56) && document.activeElement===active() && q('.call-order-function[aria-pressed=true]'),
+      'retain the exact occurrence when returning within a large function group');
   }));
 
 test('a heavily repeated call pages its locations and follows the editor outside the first batch',browser_required,t=>
