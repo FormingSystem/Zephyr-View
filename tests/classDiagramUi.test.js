@@ -982,6 +982,39 @@ function check_parallel_fields(check,t) {
   q('.uml-forward').click();
   check(view.focus==='port' && view.selected==='edge:12' && q('.uml-evidence').dataset.memberIndex==='11',
     'Forward restores the member at the other side of the page break');
+
+  // An expanded declaration list has twelve rows, a dense group five wires.
+  // Preview the destination while keeping the current cards undisturbed.
+  const activeCard=q('[data-owner="hub"]'),groupDepth=view.back.length;
+  const ports=()=>Array.from(view.grid.querySelectorAll('[data-field-port]'),field=>field.dataset.fieldPort).join(',');
+  preview(241);
+  check(q('[data-owner="hub"]')===activeCard && view.openCards.get('hub')===0 && view.selected==='edge:12',
+    'previewing a distant group leaves the expanded member page and selection alone');
+  commit();
+  check(view.openCards.get('hub')===1188 && !ports() && !view.selected && view.focus==='port' &&
+    q('[data-member-index="1199"]') && seek()===document.activeElement,
+    'commit the last incoming group with all five declarations and keep slider focus');
+  preview(3);commit();
+  check(view.openCards.get('hub')===0 && !ports(),'return to a group inside the first member page');
+  q('.uml-footer button:last-child').click();
+  check(view.openCards.get('hub')===12 && ports()==='10,11','prefer three visible fields to two across a page break');
+  q('[data-member-page=prev]').click();
+  check(view.openCards.get('hub')===0 && ports()==='12,13,14','manual member browsing can still override the current group');
+  q('.uml-footer button:last-child').click();q('.uml-footer button:first-of-type').click();
+  check(view.openCards.get('hub')===12 && ports()==='10,11' && view.back.length===groupDepth && jumps.length===beforeSearch,
+    'both group buttons use the same member alignment without adding source jumps or history');
+
+  const peer={...nodes[1],members:members.slice(0,120).map((_,i)=>({name:'struct Controller *tx_'+i,line:i+1400}))};
+  const mixed=edges.slice(0,5).concat(edges[11],edges[13],[17,26,27].map(member=>({
+    from:'port',to:'hub',member,line:member+1400,label:'tx_'+member,kind:'association'
+  })));
+  view.update({nodes:[nodes[0],peer],edges:mixed},false,uri,6);view.visit('hub');
+  q('[data-more="hub"]').click();q('[data-more="port"]').click();
+  q('[data-owner="hub"] [data-member-page=next]').click();
+  q('.uml-footer button:last-child').click();
+  check(view.openCards.get('hub')===12 && view.openCards.get('port')===24 &&
+    !view.index.rows && !view.index.lines && !view.index.memberLists,
+    'count both directions independently, retain the current page on ties and avoid building search indexes');
   view.dispose();view.root.remove();
 }
 

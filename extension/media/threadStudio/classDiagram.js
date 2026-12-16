@@ -1691,6 +1691,7 @@ globalThis.ZephyrClassDiagram = (() => {
           this.endPath();
           this.page=page;
           if (current.total || pages[this.page].total) this.selected=undefined;
+          this.alignGroupMembers(pages[page]);
           this.canvas.scrollTo(0,0);
           this.render();
           const active=this.foot.querySelector(selector) || this.foot.querySelector('button:enabled');
@@ -1893,6 +1894,29 @@ globalThis.ZephyrClassDiagram = (() => {
 
     memberPage(index) {
       return Math.floor(index/memberPageSize)*memberPageSize;
+    }
+
+    // Only a committed group jump moves an expanded card. Count the current
+    // batch's wires at each end and retain the reader's page when tied.
+    alignGroupMembers(page) {
+      if (!page.total || !this.openCards.size) return;
+      const [[other,links]]=page.groups;
+      if (other===this.focus) return;
+      for (const id of [this.focus,other]) {
+        const members=this.index.nodes.get(id).members;
+        if (!this.openCards.has(id) || !(members?.length>autoExpandLimit)) continue;
+        const counts=new Map();
+        for (const {edge} of links) {
+          if (edge.from!==id || !members[edge.member]) continue;
+          const start=this.memberPage(edge.member);
+          counts.set(start,(counts.get(start) || 0)+1);
+        }
+        let best=this.openCards.get(id);
+        for (const [start,count] of counts) {
+          if (count>(counts.get(best) || 0)) best=start;
+        }
+        this.openCards.set(id,best);
+      }
     }
 
     followMemberPage(id,index,autoExpand=false) {
