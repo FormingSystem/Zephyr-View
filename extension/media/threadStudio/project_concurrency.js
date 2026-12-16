@@ -1530,6 +1530,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.links=el('div','concurrency-route-line');
       this.heading=el('strong','');
       this.recentChains=new Map();
+      this.callEvidence=new WeakMap();
       this.chain=el('div','concurrency-shared-calls');
       this.fork=el('div','concurrency-fork');
       this.root=el('section','concurrency-joins',this.heading,this.walk,this.links,this.chain,this.fork);
@@ -1619,6 +1620,31 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.marked=this.forks=this.incoming=undefined;
     }
 
+    // The same site can be the outgoing split and then an incoming call
+    // at the next join. Share the text with the inline peer preview.
+    evidence(row) {
+      let details=this.callEvidence.get(row);
+      if (details) return details;
+      const {t}=this.pair.panel,guard=row.guards?.at(-1);
+      details={expression:call_label(row.name,row),title:D.guard_text(row,t),
+        branch:guard && D.branch_label(guard.branch,t)+' · '+guard.label};
+      this.callEvidence.set(row,details);
+      return details;
+    }
+
+    comparedSource(label,name,row,peer,incoming=false) {
+      const style=incoming?'concurrency-join-source':'concurrency-fork-source';
+      if (!peer || row.name!==peer.name || (row.args===peer.args && !row.guards?.length && !peer.guards?.length))
+        return this.source(label,name,row,style);
+      const {expression,branch,title}=this.evidence(row);
+      const node=this.source(label,incoming?name+' → '+expression:expression,row,style);
+      node.classList.add('concurrency-call-evidence');
+      if (branch) node.append(el('small','concurrency-route-guard',branch));
+      if (title) node.title+='\n'+title;
+      node.setAttribute('aria-label',node.title);
+      return node;
+    }
+
     source(label,name,row,style,owner=this.root) {
       const {pair}=this;
       const node=button(label?el('small','',label):undefined,()=>{
@@ -1639,10 +1665,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         this.incoming=[first,second];
         this.links.replaceChildren(
           this.source(t('定义','Definition'),match.fn.name,match.fn,'concurrency-join-source'),
-          this.source(current?t('当前调用点','Current call site'):t('当前入口','Current entry'),
-            current?current.caller.name:first.name || irq_name(first),first,'concurrency-join-source'),
-          this.source(other?t('对照调用点','Comparison call site'):t('对照入口','Comparison entry'),
-            other?other.caller.name:second.name || irq_name(second),second,'concurrency-join-source'));
+          current?this.comparedSource(t('当前调用点','Current call site'),current.caller.name,first,other?.row,true):
+            this.source(t('当前入口','Current entry'),first.name || irq_name(first),first,'concurrency-join-source'),
+          other?this.comparedSource(t('对照调用点','Comparison call site'),other.caller.name,second,current?.row,true):
+            this.source(t('对照入口','Comparison entry'),second.name || irq_name(second),second,'concurrency-join-source'));
       }
       // Moving to another access column can replace an endpoint without
       // changing this earlier split. Retire links to the old pair of sites.
@@ -1657,8 +1683,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (!same) for (const node of this.forks) node.classList.add('concurrency-fork-point');
       const title=same?t('同一访问位置','Same access site'):t('分歧位置','Paths diverge');
       const sources=same?[this.source('',a.row.name,a.row,'concurrency-fork-source')]:[
-        this.source(t('当前','Current'),a.row.name,a.row,'concurrency-fork-source'),
-        this.source(t('对照','Comparison'),b.row.name,b.row,'concurrency-fork-source')
+        this.comparedSource(t('当前','Current'),a.row.name,a.row,b.row),
+        this.comparedSource(t('对照','Comparison'),b.row.name,b.row,a.row)
       ];
       // A shared access has one source but still has two route anchors.
       const label=same?t('定位访问点','Locate access site'):t('在路径中定位','Locate in paths');
@@ -1745,13 +1771,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     // Keep the opposite call visible when the other column is off-screen.
     // Only materialize distinct calls the reader visits, local to this walk.
     peerPreview({row,caller}) {
-      const {t}=this.pair.panel;
-      const label=caller.name+' → '+call_label(row.name,row);
-      const guard=row.guards?.at(-1);
+      const {expression,branch,title:details}=this.evidence(row);
+      const label=caller.name+' → '+expression;
       const body=el('span','concurrency-peer-preview',el('code','',label));
-      if (guard) body.append(el('small','concurrency-route-guard',D.branch_label(guard.branch,t)+' · '+guard.label));
+      if (branch) body.append(el('small','concurrency-route-guard',branch));
       const title=[label,row.path,position(row)].join(' · ');
-      return {body,title:[title,D.guard_text(row,t)].filter(Boolean).join('\n')};
+      return {body,title:[title,details].filter(Boolean).join('\n')};
     }
 
     // The indexed steps already have exact DOM anchors, including two

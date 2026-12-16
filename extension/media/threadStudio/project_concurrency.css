@@ -426,6 +426,15 @@
 .concurrency-joins small {font-variant-numeric:tabular-nums;}
 .concurrency-joins .concurrency-fork-source {border-inline-start:3px solid var(--diagram-accent);}
 .concurrency-joins .concurrency-fork-source:nth-child(3) {border-inline-start:3px dashed var(--diagram-irq);}
+.concurrency-joins button.concurrency-call-evidence {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.12em .45em;
+  padding:.2em .45em;flex:1 1 14rem;align-self:stretch;
+}
+.concurrency-call-evidence code,.concurrency-call-evidence .concurrency-route-guard {
+  grid-column:1/-1;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+.concurrency-call-evidence small:nth-child(3) {grid-column:2;grid-row:1;color:var(--concurrency-muted);}
+.concurrency-call-evidence .concurrency-route-guard {color:var(--diagram-text);}
 .concurrency-joins :is(.concurrency-locate-fork,.concurrency-locate-site) {border-color:var(--concurrency-border);}
 .concurrency-fork-context {
   display:inline-flex;align-items:center;gap:.3rem;flex-wrap:wrap;min-width:0;

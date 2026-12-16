@@ -2072,6 +2072,15 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
       const locate=q('.concurrency-locate-fork'),sides=all('.concurrency-compare-side');
       const points=all('.concurrency-fork-point'),[first,second]=fn('route').calls;
       const pos=site=>'L'+site.line+':'+(site.column+1);
+      const evidence=panel.finder.comparison.origins.joins.callEvidence;
+      const held=evidence.get(second);
+      const distinct=(node,row,call,guard)=>node.querySelector('code').textContent.includes(call) &&
+        node.querySelector('.concurrency-route-guard').textContent.includes(guard) &&
+        node.title.includes('ready') && node.title.includes(pos(row)) && node.getAttribute('aria-label')===node.title;
+      check(distinct(forks()[0],first,'update(11)',innerWidth<700?'真':'True') &&
+        distinct(forks()[1],second,'update(22)',innerWidth<700?'假':'False') &&
+        links()[1].textContent.includes('process → route(0)') && links()[2].textContent.includes('interrupt → route(1)'),
+        'show both incoming arguments and nearest split guards before opening either path');
       locate.click();
       const other=q('.concurrency-other-fork');
       check(!q('.concurrency-follow-split'),'no jump to the very same two incoming calls');
@@ -2099,6 +2108,10 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
       check(document.activeElement===forks()[1] && q('.concurrency-shared-call').textContent.includes('dispatch') &&
         forks()[0].textContent.includes('post') && forks()[1].textContent.includes('wait'),
         'after rejoining at update, keep the same outgoing side and show the next fork at dispatch');
+      check(held && evidence.get(second)===held &&
+        distinct(links()[2],second,'route → update(22)',innerWidth<700?'假':'False') &&
+        !forks()[1].classList.contains('concurrency-call-evidence'),
+        'reuse the outgoing split as a rejoin and leave different names compact');
       const direct=q('.concurrency-joins .concurrency-locate-summary');
       direct.click();
       check(all('.concurrency-located-call').length===2 && all('.concurrency-located-call').every(n=>n.textContent.includes('dispatch')) &&
