@@ -1655,23 +1655,26 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
     }
 
+    markShared(a,b) {
+      const {fold}=this.matches[this.at];
+      const opened=fold?.sides[0].body.hidden && fold.sides[0].body.contains(a.node);
+      if (opened) fold.display(true);
+      if (this.located) {
+        for (const step of [this.located.a,this.located.b]) step.node.classList.remove('concurrency-located-call');
+      }
+      this.located={a,b,fold:opened?fold:this.located?.fold};
+      for (const step of [a,b]) step.node.classList.add('concurrency-located-call');
+    }
+
     // The indexed steps already have exact DOM anchors, including two
     // calls on the same line. Move just one shortcut between those steps.
-    linkPaths(a,b,locate,owner=this.fork) {
+    linkPaths(a,b,locate,owner=this.fork,route) {
       const {pair}=this,{t}=pair.panel;
       const live=()=>pair.live() && owner.contains(locate);
       if (!live()) return;
       this.clearContext();
-      const shared=owner===this.chain;
-      if (shared) {
-        // Restore the original fold only when this visit opened it.
-        const {fold}=this.matches[this.at];
-        const hidden=fold?.sides[0].body.hidden && fold.sides[0].body.contains(a.node);
-        if (hidden) fold.display(true);
-        this.located={a,b,fold:hidden?fold:undefined};
-        for (const step of [a,b]) step.node.classList.add('concurrency-located-call');
-      }
-      const move=(here,there)=>{
+      if (route) this.markShared(a,b);
+      const move=(here,there,focus=other)=>{
         if (!live() || !here.node.isConnected) return;
         const label=there===b?t('查看对照','Show comparison'):t('查看当前','Show current');
         other.textContent=label+' · '+position(there.row);
@@ -1680,16 +1683,17 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         const change=here.node.nextElementSibling;
         const anchor=change?.classList.contains('concurrency-route-branch')?change:here.node;
         anchor.after(context);
-        other.focus({preventScroll:true});
+        (focus.disabled?other:focus).focus({preventScroll:true});
         here.node.scrollIntoView({block:'center'});
         context.scrollIntoView({block:'nearest'});
       };
-      const label=shared?t('返回共用调用段','Back to shared calls'):t('返回分歧','Back to split');
+      const label=route?t('返回共用调用段','Back to shared calls'):t('返回分歧','Back to split');
       const back=button(label,()=>{
         if (!live() || !context.isConnected) return;
         this.clearContext();
-        locate.focus({preventScroll:true});
-        locate.scrollIntoView({block:'nearest'});
+        const target=route?route.reveal(route.index):locate;
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'nearest'});
       },'concurrency-return-fork');
       const other=button('',()=>{
         if (!live() || !context.isConnected) return;
@@ -1697,6 +1701,41 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         else move(a,b);
       },'concurrency-other-fork');
       const context=this.context=el('span','concurrency-fork-context',other,back);
+      if (route?.size>1) {
+        const step=(at,focus)=>{
+          if (!live() || !context.isConnected || at<0 || at>=route.size || at===route.index) return;
+          const current=pair.current.root.contains(context);
+          route.index=at;
+          ({a,b}=route.at(at));
+          this.markShared(a,b);
+          update();
+          if (current) move(a,b,focus);
+          else move(b,a,focus);
+        };
+        const prev=button('←',()=>step(route.index-1,prev),'concurrency-shared-prev');
+        const next=button('→',()=>step(route.index+1,next),'concurrency-shared-next');
+        const count=el('output','concurrency-match-count');
+        const update=()=>{
+          count.textContent=(route.index+1)+' / '+route.size;
+          const hint=(node,at,label)=>{
+            node.disabled=at<0 || at>=route.size;
+            const row=node.disabled?null:route.at(at).a.row;
+            node.title=row?label+' · '+row.name+' · '+position(row):label;
+            node.setAttribute('aria-label',node.title);
+          };
+          hint(prev,route.index-1,t('上一个共用调用','Previous shared call'));
+          hint(next,route.index+1,t('下一个共用调用','Next shared call'));
+        };
+        context.prepend(el('span','concurrency-walk',prev,count,next));
+        update();
+        context.addEventListener('keydown',event=>{
+          if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          const at={ArrowLeft:route.index-1,ArrowRight:route.index+1,Home:0,End:route.size-1}[event.key];
+          if (at===undefined) return;
+          event.preventDefault();event.stopPropagation();
+          step(at,event.target);
+        });
+      }
       context.onkeydown=event=>{
         if (event.key!=='Escape' || event.isComposing) return;
         event.stopPropagation();event.preventDefault();
@@ -1723,6 +1762,17 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       // The unfiltered segment is already indexed by its exact steps.
       // Dragging only needs two boundary rows, never a slice of the path.
       const segment={length:match.size,at:i=>this.left[match.start+i]};
+      // Use offsets in the filtered subset, regardless of depth on either
+      // side. Only re-render the list if returning to a different page.
+      const at=i=>{
+        const offset=state.hits?.[i].offset ?? i;
+        return {a:this.left[match.start+offset],b:this.right[match.peerStart+offset]};
+      };
+      const reveal=i=>{
+        const start=i-i%result_page;
+        if (start!==state.start) page(start);
+        return results.children[i-start].querySelector('.concurrency-locate-call');
+      };
       const seek=new page_seek(t,t('跳到共用调用页','Jump to shared call page')+' · '+match.fn.name,
         ()=>state.hits || segment,start=>page(start),({row})=>({
           label:row.name+' · '+position(row),detail:row.path+' · '+position(row)+' · '+call_label(row.name,row)
@@ -1743,11 +1793,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         results.replaceChildren();
         if (!size) results.append(el('small','concurrency-note',t('没有匹配的调用点。','No matching call sites.')));
         for (let i=start;i<end;i++) {
-          // The same call may be at a different depth in each route.
-          const offset=state.hits?.[i].offset ?? i;
-          const a=this.left[match.start+offset],b=this.right[match.peerStart+offset];
+          const {a,b}=at(i);
           const {row}=a,source=this.source('',row.name,row,'concurrency-shared-call');
-          const locate=button('◎',()=>this.linkPaths(a,b,locate,chain),'concurrency-locate-call');
+          const locate=button('◎',()=>this.linkPaths(a,b,locate,chain,{index:i,size,at,reveal}),'concurrency-locate-call');
           locate.title=t('在路径中定位','Locate in paths')+' · '+source.title;
           locate.setAttribute('aria-label',locate.title);
           results.append(el('span','concurrency-shared-result',source,locate));

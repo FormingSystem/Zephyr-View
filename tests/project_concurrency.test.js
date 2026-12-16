@@ -2181,8 +2181,27 @@ test('shared handlers and calls identify the next distinct access without replac
       locate.click();all('.concurrency-fold-toggle')[1].click();
       check(folded() && !q('.concurrency-other-fork'),'manual collapse dismisses the hidden shortcut');
       locate.click();find('signal');locate.click();
-      check(folded() && !q('.concurrency-other-fork') && !q('.concurrency-located-call') &&
+      check(folded() && !q('.concurrency-other-fork') && !q('.concurrency-located-call') && !q('.concurrency-shared-prev') &&
         panel.root.scrollWidth<=panel.root.clientWidth+1,'filter changes restore the fold and disable expired links');
+      find('stage_');
+      const end=all('.concurrency-locate-call').at(-1);
+      end.click();q('.concurrency-other-fork').click();
+      const prev=q('.concurrency-shared-prev'),next=q('.concurrency-shared-next');
+      check(next.title.includes('stage_2'),'preview the call on the next filtered page');
+      next.click();
+      check(end.isConnected && all('.concurrency-located-call').every(n=>n.textContent.includes('stage_2')) &&
+        q('.concurrency-compare-side:last-child').contains(next),'walk filtered calls on the peer without drawing an unseen page');
+      prev.click();
+      check(q('.concurrency-located-call').textContent.includes('stage_3'),'return across the boundary');
+      const walk=key=>next.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      walk('Home');
+      check(prev.disabled && q('.concurrency-located-call').textContent.includes('stage_8'),'first shared call');
+      walk('End');
+      check(next.disabled && q('.concurrency-located-call').textContent.includes('stage_0'),'stop before the unfiltered signal call');
+      walk('ArrowLeft');walk('Escape');
+      check(folded() && search().value==='stage_' && document.activeElement===all('.concurrency-locate-call')[1] &&
+        document.activeElement.title.includes('stage_1') && calls().length===3 && sent.length===was && panel.pinned===pin,
+        'return to the exact last visited result on its filtered page without opening source');
       right()[1].click();
       check(!fork().length && !calls().length && !q('.concurrency-fork-point'),'clear the segment when one entry is deselected');
     }});
