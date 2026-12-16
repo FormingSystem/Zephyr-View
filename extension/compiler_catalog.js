@@ -418,10 +418,15 @@ function targetRules(script) {
     else if (command==='if' || command==='elseif') {
       const test=targetCondition(args,lists);
       steps.push({command,guard:requiresArchitecture(test),...test});
-    } else if (command==='string' && ['APPEND','PREPEND','CONCAT'].includes(literal(args[0]))) {
+    } else if (command==='string') {
       const operation=literal(args[0]);
-      if (operation==='CONCAT' && literal(args[1])==='CMAKE_C_COMPILER_TARGET') direct=true;
-      steps.push({command:operation,args:args.slice(1),indirect:indirect!==0});
+      const convert=operation==='TOLOWER' || operation==='TOUPPER';
+      if (!convert && !['APPEND','PREPEND','CONCAT'].includes(operation)) continue;
+      // Unlike CONCAT, case conversions put the output variable last.
+      const words=convert ? [args[2],args[1],...args.slice(3)] : args.slice(1);
+      const replace=convert || operation==='CONCAT';
+      if (replace && literal(words[0])==='CMAKE_C_COMPILER_TARGET') direct=true;
+      steps.push({command:operation,args:words,replace,indirect:indirect!==0});
     } else if (command==='set' || command==='unset') {
       if (literal(args[0])==='CMAKE_C_COMPILER_TARGET') direct=true;
       steps.push({command,args,indirect:indirect!==0});
@@ -467,6 +472,16 @@ function assembleTarget(current,step,facts,triple,shadowed) {
     text+=part;
   }
   return step.command==='APPEND' ? current+text : text+current;
+}
+
+// Convert only a proven ASCII target, including in-place assignments.
+function replaceTarget(step,facts,triple,shadowed,current,name) {
+  if (step.command==='CONCAT') return assembleTarget('',step,facts,triple,shadowed);
+  if (step.indirect || step.args.length!==2) return;
+  const word=step.args[1];
+  if (word==='""' || word==='"${triple}"' && triple==='') return '';
+  const input=literal(word)==='${'+name+'}' ? current : targetValue(word,facts,triple,shadowed);
+  if (input!==undefined) return step.command==='TOLOWER' ? input.toLowerCase() : input.toUpperCase();
 }
 
 // A literal set(CONFIG_* OFF) masks the generated flag but remains DEFINED.
@@ -516,8 +531,8 @@ function targetSelection(rules, facts, variable) {
         name='CROSS_COMPILE_TARGET_'+facts.arch;
       const helper=variable==='CMAKE_C_COMPILER_TARGET' && name==='triple';
       if (!helper && name!==variable) continue;
+      const prior=helper ? triple : candidates.size===1 ? candidates.values().next().value : undefined;
       if (command==='APPEND' || command==='PREPEND') {
-        const prior=helper ? triple : candidates.size===1 ? candidates.values().next().value : undefined;
         const updated=branches.every(branch=>branch.active) ? assembleTarget(prior,step,facts,triple,shadowed) : undefined;
         if (helper) triple=updated;
         else {
@@ -528,22 +543,22 @@ function targetSelection(rules, facts, variable) {
       }
       // An architecture check around flags alone is not evidence of a
       // compiler target. A nested CPU choice may still await the first build.
-      const concat=command==='CONCAT';
-      const writes=concat || command==='set' && Boolean(triplet);
+      const writes=step.replace || command==='set' && Boolean(triplet);
       if (writes && branches.some(item=>item.guarded)) guarded=true;
-      const known=(concat || command==='set' && typeof triplet==='string' && !extra.length) && branches.every(branch=>branch.active);
+      const known=(step.replace || command==='set' && typeof triplet==='string' && !extra.length) && branches.every(branch=>branch.active);
       let resolved;
-      if (known) resolved=concat ? assembleTarget('',step,facts,triple,shadowed) : targetValue(triplet,facts,triple,shadowed);
+      if (known) resolved=step.replace ? replaceTarget(step,facts,triple,shadowed,prior,name) :
+        targetValue(triplet,facts,triple,shadowed);
       if (helper) {
         // An explicitly empty helper is defined but false. An unknown
         // expansion or unset can still expose another value from the cache.
-        triple=known && !concat && triplet==='""' ? '' : resolved;
+        triple=known && !step.replace && triplet==='""' ? '' : resolved;
         continue;
       }
       // A guarded helper alone is not sufficient when the SDK explicitly
       // assigns the C target. Its assignment can have a separate board gate.
-      const empty=concat ? resolved==='' : triplet==='""' || (triple==='' && literal(triplet)==='${triple}');
-      if (concat && known && !step.indirect) {
+      const empty=step.replace ? resolved==='' : triplet==='""' || (triple==='' && literal(triplet)==='${triple}');
+      if (step.replace && known && !step.indirect) {
         candidates.clear();
         assigned=false;
       }

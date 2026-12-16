@@ -619,15 +619,19 @@ test('LLVM targets follow ordered string edits to an initialized triple',async t
   assert.equal(catalog.sdk_triplet(gnu,{arch:'arm'}),'arm-zephyr-eabi');
 });
 
-test('LLVM CONCAT assembles a fresh target without reusing a stale prefix',async t=>{
+async function llvmTargetLabel(t) {
   const {sdk,base}=await fixture(t);
   await put(sdk,'llvm/bin/clang'+exe,host_image);
-  const label=async(commands,direct=false)=>{
+  return async(commands,direct=false)=>{
     const lines=['if(ARCH STREQUAL riscv)',...commands,'endif()'];
     if (!direct) lines.push('if(DEFINED triple)','set(CMAKE_C_COMPILER_TARGET ${triple})','endif()');
     await put(sdk,'cmake/zephyr/llvm/target.cmake',lines.join('\n'));
     return (await catalog.sdk_catalog(sdk,base,{arch:'riscv',config:new Map()})).options.find(o=>o.family==='llvm')?.label;
   };
+}
+
+test('LLVM CONCAT assembles a fresh target without reusing a stale prefix',async t=>{
+  const label=await llvmTargetLabel(t);
   const rv64='LLVM · Clang · riscv64-none-elf';
   assert.equal(await label(['set(triple obsolete)','string(CONCAT triple "${ARCH}" 64 -none -elf)']),rv64);
   assert.equal(await label(['set(triple 64)','string(CONCAT triple riscv ${triple} -none-elf)']),rv64);
@@ -641,6 +645,25 @@ test('LLVM CONCAT assembles a fresh target without reusing a stale prefix',async
     assert.equal(await label(['set(triple obsolete)','string(CONCAT triple riscv '+value+')']),'LLVM · Clang',value);
   assert.equal(await label(['set(triple good)','if(VENDOR)','string(CONCAT triple riscv 32)','endif()']),'LLVM · Clang');
   const gnu='string(CONCAT CROSS_COMPILE_TARGET_arm "${ARCH}" -zephyr -eabi)';
+  assert.equal(catalog.sdk_triplet(gnu,{arch:'arm'}),'arm-zephyr-eabi');
+});
+
+test('case conversion uses the resolved LLVM target and does not retain a stale spelling',async t=>{
+  const label=await llvmTargetLabel(t);
+  const rv64='LLVM · Clang · riscv64-none-elf',initial='set(triple RISCV64-None-ELF)';
+  const lower='string(TOLOWER "${triple}" triple)';
+  assert.equal(await label([initial,lower]),rv64);
+  assert.equal(await label(['string(TOLOWER "${ARCH}64-NONE-ELF" triple)']),rv64);
+  assert.equal(await label([initial,lower,'string(TOUPPER ${triple} triple)']),'LLVM · Clang · RISCV64-NONE-ELF');
+  assert.equal(await label([initial,'string(TOLOWER "${triple}" CMAKE_C_COMPILER_TARGET)'],true),rv64);
+  assert.equal(await label(['set(CMAKE_C_COMPILER_TARGET RISCV64-none-elf)',
+    'string(TOLOWER "${CMAKE_C_COMPILER_TARGET}" CMAKE_C_COMPILER_TARGET)'],true),rv64);
+  assert.equal(await label([initial,'string(TOLOWER "" triple)']),undefined);
+  assert.equal(await label(['set(triple "")','string(TOLOWER "${triple}" CMAKE_C_COMPILER_TARGET)'],true),undefined);
+  for (const edit of ['string(TOLOWER "${CPU}" triple)','string(TOUPPER ../target triple)',
+    'if(VENDOR)\n'+lower+'\nendif()','macro(rewrite)\n'+lower+'\nendmacro()'])
+    assert.equal(await label([initial,edit]),'LLVM · Clang',edit);
+  const gnu='set(CROSS_COMPILE_TARGET_arm ARM-zephyr-EABI)\nstring(TOLOWER "${CROSS_COMPILE_TARGET_arm}" CROSS_COMPILE_TARGET_arm)';
   assert.equal(catalog.sdk_triplet(gnu,{arch:'arm'}),'arm-zephyr-eabi');
 });
 
