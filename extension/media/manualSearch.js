@@ -1044,6 +1044,14 @@
   function filterStart() {
     return matchFilter.value.trim() ? 0 : listScope.index ?? current.start;
   }
+  // Keep the last page in place while typing or waiting for the worker.
+  // Stale rows must never open a different result, even from a queued click.
+  function waitForRows() {
+    matchRows.inert=true;
+    matchRows.setAttribute('aria-busy','true');
+    if (!matchRows.querySelector('button'))
+      matchRows.replaceChildren(el('small','',t('正在读取匹配行…','Reading matches…')));
+  }
   function filterMatches(event) {
     if (!matchDialog.open) return;
     listScope.peek=undefined;
@@ -1053,7 +1061,7 @@
     pendingList=undefined;
     terms.replaceChildren();
     companions.replaceChildren();
-    matchRows.replaceChildren();
+    waitForRows();
     applySubset.hidden=true;
     matchPages.replaceChildren();
     matchCount.textContent='…';
@@ -1066,7 +1074,7 @@
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     if (event.key==='Escape') cancelPreview();
     else if (event.key==='Enter' || event.key==='ArrowDown') {
-      const first=matchRows.querySelector('button');
+      const first=!matchRows.inert && matchRows.querySelector('button');
       if (first) event.key==='Enter' ? first.click() : first.focus();
       else if (pendingList) pendingList.action=event.key;
       else if (matchTimer) requestMatches(filterStart(),true,event.key);
@@ -1086,7 +1094,7 @@
   matchRows.addEventListener('keydown',event=>{
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     const row=event.target.closest('button');
-    if (!row) return;
+    if (!row || matchRows.inert) return;
     const {start,rows,total}=lastMatches;
     const rank=start+Array.prototype.indexOf.call(matchRows.children,row);
     if (event.key==='PageDown') requestMatches(Math.min(total-1,rank+rowsPerPage));
@@ -1144,13 +1152,13 @@
       syncLineFilter();
       showTerms(filter);
       companions.replaceChildren();
-      matchRows.replaceChildren(el('small','',t('正在读取匹配行…','Reading matches…')));
       applySubset.hidden=true;
       matchPages.replaceChildren();
       if (!matchDialog.open) matchDialog.showModal();
     }
     const cached=recentPages.get(pageKey(at,filter));
     if (cached && displayMatches(cached)) return;
+    if (action!=='column') waitForRows();
     const anchor=item && !filter ? undefined : listScope.index;
     const windowId=action==='column' ? item.windowId : undefined;
     host.postMessage({type,session,sequence:current.sequence,id:item?.id,at,filter,edit:listScope.edit,anchor,windowId});
@@ -1164,8 +1172,15 @@
     path.append(el('span','',split>0 ? label.slice(split) : label));
     return path;
   }
-  function resultChoice(row,rank) {
+  function matchChoice(run) {
     const choice=button('',()=>{
+      if (matchRows.inert || choice.parentNode!==matchRows) return;
+      run(lastMatches.start+Array.prototype.indexOf.call(matchRows.children,choice));
+    });
+    return choice;
+  }
+  function resultChoice(row) {
+    const choice=matchChoice(rank=>{
       if (listScope.edit && !/(^|\s)#\d+(\s|$)/.test(lastMatches.filter)) {
         const next=lastMatches.filter || undefined;
         if (next!==subset) return changeSubset(next,rank);
@@ -1200,8 +1215,8 @@
       companions.append(pair);
     }
   }
-  function occurrenceChoice(item,row,rank) {
-    const choice=button('',()=>{
+  function occurrenceChoice(item,row) {
+    const choice=matchChoice(rank=>{
       const filter=item.narrow && lastMatches.filter ? lastMatches.filter : undefined;
       closeMatchList();
       if (row.at===item.point.at && filter===item.narrow?.filter) revealPoint();
@@ -1299,6 +1314,30 @@
       matchPages.append(back);
     }
   }
+  // Cache only mounted controls, never a whole chapter. Filtered rank can
+  // change independently of the source text and is read at click time.
+  function displayRows(rows) {
+    const {item,index,visible}=listScope;
+    const next=new Map();
+    for (const row of rows) {
+      const prior=visible?.get(row.at);
+      const key=JSON.stringify(row);
+      if (prior?.key===key) next.set(row.at,prior);
+      else {
+        const choice=item ? occurrenceChoice(item,row) : resultChoice(row);
+        if (row.at===index) choice.setAttribute('aria-current','true');
+        next.set(row.at,{key,choice});
+      }
+    }
+    if (!visible) matchRows.replaceChildren();
+    else for (const [at,entry] of visible) if (next.get(at)!==entry) entry.choice.remove();
+    let i=0;
+    for (const {choice} of next.values()) {
+      const before=matchRows.children[i++];
+      if (choice!==before) matchRows.insertBefore(choice,before || null);
+    }
+    listScope.visible=next;
+  }
   function displayMatches(data) {
     if (!pendingList || data.session!==session || data.sequence!==current?.sequence) return;
     if (!matchDialog.open && pendingList.action!=='column') return;
@@ -1336,12 +1375,14 @@
       syncScopes(data.scopeCounts ?? {example:data.exampleCount,outside:listScope.total-data.exampleCount,table:data.tableCount});
     }
     showCompanions(data.companions);
-    matchRows.replaceChildren();
+    matchRows.inert=false;
+    matchRows.removeAttribute('aria-busy');
     matchCount.textContent=filter ? total+' / '+listScope.total : String(total);
     if (!total) {
       offerPreview(data);
       const empty=item ? t('没有匹配的行','No matching lines') : t('没有匹配的结果','No matching results');
-      matchRows.append(el('small','empty',companions.childElementCount
+      listScope.visible=undefined;
+      matchRows.replaceChildren(el('small','empty',companions.childElementCount
         ? t('请选择上方名称或输入完整名称。','Choose a name above or type its full spelling.') : empty));
       return true;
     }
@@ -1355,11 +1396,7 @@
         : t('清除结果筛选','Clear result filter');
       applySubset.hidden=false;
     }
-    rows.forEach((row,i)=>{
-      const choice=item ? occurrenceChoice(item,row,start+i) : resultChoice(row,start+i);
-      if (row.at===index) choice.setAttribute('aria-current','true');
-      matchRows.append(choice);
-    });
+    displayRows(rows);
     pageControls({...data,retained:filter ? data.retained : index},end);
     offerPreview(data);
     if (action?.top!==undefined) matchRows.scrollTop=action.top;

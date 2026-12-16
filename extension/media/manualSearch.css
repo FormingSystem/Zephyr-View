@@ -236,6 +236,7 @@ details[open] .where {display:none;}
 .match-pages small,.match-return {font-variant-numeric:tabular-nums;white-space:nowrap;text-align:center;}
 .match-seek,.result-seek {min-width:4em;padding:0;margin:0;cursor:pointer;accent-color:var(--vscode-focusBorder,Highlight);}
 .match-rows {overflow:auto;overscroll-behavior:contain;padding:2px;}
+.match-rows[aria-busy=true] {opacity:.65;}
 .match-rows button {
   display:grid;grid-template-columns:auto minmax(0,1fr);gap:.6em;
   width:100%;text-align:start;align-items:baseline;font-variant-numeric:tabular-nums;

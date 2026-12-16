@@ -3189,8 +3189,13 @@ function exercise(markdown) {
     const scopes=picker.querySelector('.match-scopes');
     const [codeOnly,outsideOnly]=scopes.children;
     check(!scopes.hidden && codeOnly.textContent.includes('1'),'offer scopes only for mixed sections');
+    const choicesPanel=picker.querySelector('.match-rows');
+    const initialChoice=choicesPanel.firstElementChild;
     lineSearch.value='L7 then';
     lineSearch.dispatchEvent(new Event('input'));
+    check(choicesPanel.inert && choicesPanel.firstElementChild===initialChoice,'typing keeps the previous page visible');
+    initialChoice.click();
+    check(picker.open && countBeforePicker===messages.length,'a pending query cannot open a stale row');
     codeOnly.click();
     check(messages.at(-1).filter==='@example L7 then' && codeOnly.getAttribute('aria-pressed')==='true','scope on current filter');
     send({...matchPage,...messages.at(-1),filter:'@example L7 then',total:0,scopeCounts:{example:0,outside:1},rows:[]});
@@ -3231,8 +3236,10 @@ function exercise(markdown) {
     lineSearch.dispatchEvent(new Event('input'));
     key(lineSearch,'Enter');
     check(messages.at(-1).filter==='L7:29','early Enter requests latest filter');
+    const waitingRow=choicesPanel.firstElementChild;
     send(matchPage);
-    check(picker.open && !picker.querySelector('mark'),'old filter cannot take focus or jump');
+    check(picker.open && choicesPanel.inert && choicesPanel.firstElementChild===waitingRow &&
+      document.activeElement===lineSearch,'old filter cannot replace results, take focus or jump');
     send({...matchPage,anchor:1,rows:[matchPage.rows[1]],total:1,filter:'L7:29'});
     check(picker.open,'ignore a stale origin in the section');
     send({...matchPage,anchor:0,rows:[matchPage.rows[1]],total:1,filter:'L7:29'});
@@ -3746,9 +3753,13 @@ function exercise(markdown) {
     check(picker.querySelector('.match-cell-field')?.textContent==='Value','table result names the actual column');
     const tableOnly=scopes.querySelector('[data-scope="@table"]');
     check(!scopes.hidden && !tableOnly.hidden && codeOnly.hidden && tableOnly.textContent.endsWith('2'),'only table filter applies');
+    const unchangedChoice=choicesPanel.children[1];
     tableOnly.click();
+    check(choicesPanel.inert && unchangedChoice.isConnected,'waiting retains the page');
     check(messages.at(-1).filter==='@table','filter to real table rows');
     send({...messages.at(-1),start:0,total:2,tableCount:2,columns,columnCounts:[1,1],scopeCounts:{table:2},rows:matchPage.rows});
+    check(!choicesPanel.inert && choicesPanel.children[1]===unchangedChoice &&
+      !picker.querySelector('.match-cell-field'),'reuse only rows with unchanged display data');
     const column=picker.querySelector('.match-column');
     const bar=picker.querySelector('.match-columns');
     const valueColumn=bar.querySelector('[data-column="2"]');
