@@ -621,15 +621,14 @@ globalThis.ZephyrStudioToolbar = (() => {
       });
     }
     observe(pin,row) {
-      const {model,token,t,inputs,inspectingCaller,unreadable}=this.inspector;
-      const {samples,history}=pin;
+      const {model,token,inputs,inspectingCaller,unreadable}=this.inspector;
+      const {samples}=pin;
       const step=model?.watchStep;
-      history.hidden=true;
-      if (inputs.disabled) return;
+      if (inputs.disabled) return this.showCount(pin,0);
       if (!step || inspectingCaller || typeof row?.value!=='string' || row.error || unreadable?.has(row.expression)) {
         if (samples.length) this.dirty=true;
         samples.length=0;
-        return;
+        return this.showCount(pin,0);
       }
       // Changing scopes and refreshing a watch both republish the same stop.
       // A loop can stop on the same line twice, even with an unchanged value.
@@ -641,11 +640,18 @@ globalThis.ZephyrStudioToolbar = (() => {
         samples.unshift({stop:token,line:step.line,value,changed:row.previous!==undefined});
         if (samples.length>step.count) samples.length=step.count;
       }
-      if (samples.length<2) return;
-      history.hidden=false;
-      history.textContent=t('历史 ','History ')+samples.length;
-      history.title=t('查看连续单步的暂停位置和值','Show stops and values from consecutive steps')+' · '+row.expression;
-      history.setAttribute('aria-label',history.title+' · '+samples.length);
+      this.showCount(pin,samples.length);
+    }
+    showCount(pin,count) {
+      // Temporarily hiding a focused button loses the return position even
+      // if the next paint shows the same history. Only publish real changes.
+      const {history}=pin;
+      const hidden=count<2;
+      if (history.hidden!==hidden) history.hidden=hidden;
+      if (hidden || pin.historyCount===count) return;
+      pin.historyCount=count;
+      history.textContent=this.inspector.t('历史 ','History ')+count;
+      history.setAttribute('aria-label',history.title+' · '+count);
     }
     open(pin) {
       if (pin.history.hidden || !pin.history.isConnected) return;
@@ -2055,6 +2061,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       remove.title=this.t('取消固定 ','Unpin ')+expression;
       remove.setAttribute('aria-label',remove.title);
       const history=button('',()=>this.history.open(pin),'studio-history-button');
+      history.title=this.t('查看连续单步的暂停位置和值','Show stops and values from consecutive steps')+' · '+expression;
       const item=el('div','studio-watch-chip',reveal,history,remove);
       const pin={expression,item,reveal,history,samples:[]};
       this.pins.set(expression,pin);

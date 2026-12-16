@@ -2852,12 +2852,20 @@ test('pin history distinguishes loop stops, caps samples and clears on a failed 
           action.id.stop===ready.token && action.id.viewId===second.inspection.viewId,'send old stop with current frame');
         rows()[2].dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
         expect(document.activeElement===button && !panel.hidden && search.value==='pending','restore pin and filter');
+        const changes=new MutationObserver(()=>{});
+        changes.observe(button,{attributes:true,childList:true,subtree:true});
+        bar.update(second);bar.update(second);
+        expect(document.activeElement===button && !changes.takeRecords().length,
+          'a repeated stop preserves the focused history button without hiding or relabeling it');
+        changes.disconnect();
         button.click();
         for (const state of steps) {
           bar.update(state);
           if (!state.inspection || state.inspection.busy) expect(!rows().length,'hide old stops while pending');
         }
         expect(rows().length===12 && rows()[0].textContent.includes('L34') && rows().at(-1).textContent.includes('L23'),'bounded trail');
+        expect(button.textContent==='History 12' && button.getAttribute('aria-label').endsWith(' · 12'),
+          'advance the visible and accessible count as real steps arrive');
         bar.update(failed);
         expect(button.hidden && history.root.hidden && !rows().length,'unreadable breaks the chain');
         bar.update(recovered);expect(button.hidden,'start a fresh chain');
