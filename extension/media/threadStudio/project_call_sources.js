@@ -162,6 +162,55 @@ globalThis.ZephyrCallSources=(()=>{
       return info;
     }
 
+    // Preview a coordinate without moving the editor or mounting its page.
+    // A cancelled drag must ignore further pointer input up to release.
+    seekSite(controls,sites,name,activate) {
+      const {nav,t}=this,{el}=ThreadStudioUI;
+      const seek=el('input','call-site-seek');
+      const preview=el('span','call-site-preview');
+      seek.type='range';
+      seek.max=sites.length;
+      seek.setAttribute('aria-label',t('定位调用位置','Seek call site')+' · '+name);
+      controls.prepend(seek,preview);
+      let current=-1,cancelled=false;
+      const show=index=>{
+        const site=sites[index];
+        const position=site ? (index+1)+' / '+sites.length+' · '+at(site) : t('未选择调用','No call selected');
+        preview.hidden=index===current || !site;
+        const text=site ? position+' · '+this.describe(site).expression : position;
+        preview.textContent=text;
+        seek.setAttribute('aria-valuetext',text);
+        seek.title=text;
+      };
+      const reset=()=>{
+        seek.min=current<0?0:1;
+        seek.value=current+1;
+        show(current);
+      };
+      const cancel=()=>{cancelled=true;reset();};
+      seek.addEventListener('pointerdown',()=>{cancelled=false;});
+      seek.addEventListener('pointercancel',cancel);
+      seek.addEventListener('keydown',event=>{
+        if (event.key!=='Escape') {
+          if (!seek.matches(':active')) cancelled=false;
+          return;
+        }
+        if (preview.hidden) return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      });
+      seek.addEventListener('input',()=>cancelled?reset():show(seek.valueAsNumber-1));
+      seek.addEventListener('change',()=>{
+        if (!nav.root.contains(seek) || nav.root.hidden || nav.view.model!==nav.model) return;
+        const index=seek.valueAsNumber-1;
+        if (cancelled || index<0 || index===current) return reset();
+        activate(sites[index]);
+        if (nav.root.contains(seek)) seek.focus({preventScroll:true});
+      });
+      return index=>{current=index;reset();};
+    }
+
     // A result group has its own source-ordered cursor. Editor jumps and
     // stepping replace one batch. Only explicit expansion mounts extra rows.
     occurrences({sites,name,choices,header,activate,makeSite,selected}) {
@@ -198,6 +247,26 @@ globalThis.ZephyrCallSources=(()=>{
       const next=arrow(t('下一处调用','Next call'),'next',1);
       const controls=ThreadStudioUI.el('span','call-site-controls');
       controls.append(prev,count,next);
+      const sync=sites.length>pageSize ? this.seekSite(controls,sites,name,activate) : undefined;
+      // Scope rows to the current group and filter. Only mounted buttons
+      // participate in highlight, focus and source selection.
+      const recent=sync && new Map();
+      const row=index=>{
+        const site=sites[index];
+        if (!recent) return makeSite(site,index);
+        const hit=recent.get(index);
+        const state=nav.states.get(site),color=nav.plot.data?.callSites?.get(site)?.color;
+        if (hit && hit.state===state && hit.color===color) {
+          recent.delete(index);
+          recent.set(index,hit);
+          nav.buttons.set(site,hit.button);
+          return hit.node;
+        }
+        const node=makeSite(site,index);
+        recent.set(index,{node,button:nav.buttons.get(site),state,color});
+        if (recent.size>pageSize*3) recent.delete(recent.keys().next().value);
+        return node;
+      };
       header.append(controls);
       const earlier=this.action('',()=>extend(true),'call-more-sites');
       const later=this.action('',()=>extend(false),'call-more-sites');
@@ -208,12 +277,12 @@ globalThis.ZephyrCallSources=(()=>{
           const start=Math.max(0,first-pageSize);
           while (first>start) {
             first--;
-            choices.prepend(makeSite(sites[first],first));
+            choices.prepend(row(first));
           }
         } else {
           const limit=Math.min(sites.length,end+pageSize);
           while (end<limit) {
-            choices.append(makeSite(sites[end],end));
+            choices.append(row(end));
             end++;
           }
         }
@@ -236,6 +305,7 @@ globalThis.ZephyrCallSources=(()=>{
           first=end=Math.floor(Math.max(0,index)/pageSize)*pageSize;
           extend(false);
         }
+        sync?.(index);
         prev.disabled=index<=0;
         next.disabled=index===sites.length-1;
         count.textContent=(index<0?'–':index+1)+' / '+sites.length;

@@ -1180,6 +1180,28 @@ test('switch between function groups and source order without moving the editor 
     check(messages.length===before && selected(0) && all('.call-site').length===24,'switch in place with bounded rows');
     const order=()=>all('.call-site').map(button=>button.dataset.site).join();
     check(order()===calls.slice(0,24).map(c=>c.id).join(),'same-line calls interleaved by source column');
+    const slider=q('.call-site-seek'),original=active();
+    const preview=index=>{
+      slider.value=index;
+      slider.dispatchEvent(new Event('input'));
+    };
+    preview(4);
+    check(q('.call-site-preview').textContent.includes('L3:') && q('.call-site-preview').textContent.includes('log_state(4)') &&
+      messages.length===before && active()===original,'preview exact site before any editor or drawing work');
+    slider.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    preview(51);
+    slider.dispatchEvent(new Event('change'));
+    check(messages.length===before && selected(0) && slider.value==='1' && q('.call-site-preview').hidden,'cancel until release');
+    const seek=index=>{
+      slider.dispatchEvent(new PointerEvent('pointerdown'));
+      preview(index);
+      slider.dispatchEvent(new Event('change'));
+    };
+    seek(51);
+    check(selected(50) && document.activeElement===slider && messages.at(-1).id===calls[50].id &&
+      all('.call-site').length<=24,'seek commits only the requested batch');
+    seek(1);
+    check(active()===original && all('.call-site').length===24,'return to mounted source-order buttons');
     q('.call-site-next').click();
     check(selected(1) && messages.at(-1).id===calls[1].id,'step between functions on the same line');
     const key=k=>active().dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));
@@ -1195,7 +1217,10 @@ test('switch between function groups and source order without moving the editor 
     receive({type:'projectLocation',uri:calls[3].uri,line:calls[3].line,column:calls[3].column});
     check(selected(3) && active().querySelector('.call-condition').textContent.includes('Yes'),'follow editor back into an earlier branch');
     filter('rc');
-    check(all('.call-site-controls').length===1 && all('.call-site').length===2,'filter spans call targets and keeps one counter');
+    check(all('.call-site-controls').length===1 && !q('.call-site-seek') && all('.call-site').length===2,
+      'filter spans call targets and keeps one counter');
+    seek(45);
+    check(selected(3),'detached slider cannot override the filtered selection');
     q('.call-site-next').click();
     check(selected(4) && active().querySelector('.call-condition').textContent.includes('No'),'navigate filtered arms');
     q('.call-order-function').click();
@@ -1265,12 +1290,17 @@ test('a heavily repeated call pages its locations and follows the editor outside
     const prev=()=>path.querySelector('.call-site-previous'), next=()=>path.querySelector('.call-site-next');
     const count=()=>path.querySelector('.call-site-count')?.textContent;
     const active=()=>path.querySelector('.call-site[aria-pressed=true]');
-    check(prev()?.disabled && !next().disabled && count()==='– / 65','no implicit selection');
+    const seek=path.querySelector('.call-site-seek');
+    check(prev()?.disabled && !next().disabled && count()==='– / 65' && seek.value==='0','no implicit selection');
+    seek.value=46;
+    seek.dispatchEvent(new Event('input'));
+    seek.dispatchEvent(new PointerEvent('pointercancel'));
+    check(!active() && seek.value==='0','pointer cancellation retains an unselected group');
     next().click();
     check(active()?.dataset.site===String(main.calls[0].id) && count()==='1 / 65','start at first site');
     const move=key=>active().dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
     move('End');
-    check(count()==='65 / 65' && next().disabled && sites().length<=24 && document.activeElement===active(),
+    check(count()==='65 / 65' && seek.value==='65' && next().disabled && sites().length<=24 && document.activeElement===active(),
       'keyboard endpoint skips unmounted pages');
     prev().click();
     check(messages.at(-1).op==='reveal' && messages.at(-1).id===main.calls[63].id && count()==='64 / 65',

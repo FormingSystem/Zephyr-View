@@ -403,7 +403,17 @@
   .call-order button {padding-inline:.25em;}
   .call-ordered .call-summary {column-gap:.28em;}
 }
+.call-ordered>.call-summary {position:relative;}
 .call-site-controls {display:flex;align-items:center;margin-inline-start:auto;gap:.25em;flex:none;}
+.call-site-controls .call-site-seek {
+  width:clamp(4em,20cqi,10em);margin:0;accent-color:var(--diagram-accent);cursor:pointer;
+}
+.call-site-preview:not([hidden]) {
+  position:absolute;z-index:2;top:100%;inset-inline-end:0;box-sizing:border-box;max-width:100%;
+  padding:.3em .5em;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  color:var(--diagram-text);background:var(--diagram-paper);border:1px solid var(--diagram-accent);
+  border-radius:3px;font-variant-numeric:tabular-nums;
+}
 .call-site-count {color:var(--diagram-muted);font-variant-numeric:tabular-nums;}
 .call-site-controls button {border-color:var(--diagram-border);padding:.18em .45em;}
 @container (max-width:34em) {
