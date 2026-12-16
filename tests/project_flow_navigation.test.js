@@ -266,7 +266,12 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       check(branches().length===1 && branches()[0].textContent.includes('130'),'filter by file, case and line');
       const nearby=root.querySelector('.pan-step-nearby');
       check(!nearby.hidden && nearby.textContent==='Nearby','offer context for an exact match');
+      const picker=root.querySelector('.pan-step-choices');
+      picker.style.maxWidth='280px';
       nearby.click();
+      check(field().clientWidth>150 && picker.scrollWidth<=picker.clientWidth,
+        'long translated action leaves room for full case numbers in a narrow pane');
+      picker.style.maxWidth='';
       const hit=branches()[6];
       check(menu.start===24 && hit.classList.contains('step-hit') && document.activeElement===hit &&
         hit.querySelector('strong').textContent==='case 30' && hit.querySelector('.step-location').textContent.includes('L33:12'),

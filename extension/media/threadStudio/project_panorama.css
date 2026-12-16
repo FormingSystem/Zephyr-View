@@ -26,6 +26,7 @@
 .pan-step-controls button:disabled {color:var(--vscode-disabledForeground,GrayText);cursor:default;background:transparent;}
 .pan-step-choices {
   flex:1 1 100%;min-width:0;flex-flow:column nowrap;align-items:stretch;max-height:max(22vh,7em);
+  container:step-picker / inline-size;
 }
 .pan-step-choices > span,.pan-step-search span {color:var(--diagram-muted);font-variant-numeric:tabular-nums;}
 .pan-step-list {
@@ -46,6 +47,13 @@
 .pan-step-search input:focus,.pan-relation-search input:focus {outline:1px solid var(--diagram-accent);outline-offset:-1px;}
 .pan-step-search {flex:none;gap:.2em;}
 .pan-step-search span {font-size:.9em;white-space:nowrap;}
+@container step-picker (max-width:23em) {
+  /* Keep the last digits of a line or case visible beside translated actions. */
+  .pan-step-search {display:grid;grid-template-columns:1fr auto auto auto;}
+  .pan-step-search input {grid-column:1 / -1;}
+  .pan-step-search .pan-step-nearby {justify-self:start;}
+  .pan-step-search .pan-step-nearby + button {grid-column:2;}
+}
 .pan-tools .pan-step-search .pan-step-nearby {padding-inline:.25em;}
 .pan-relation-search {position:sticky;top:0;flex:1 0 100%;}
 .pan-tools .pan-step-search button,.pan-inspector .pan-relation-search button {min-width:2em;border:1px solid var(--diagram-border);}
