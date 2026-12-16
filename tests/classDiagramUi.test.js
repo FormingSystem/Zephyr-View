@@ -868,6 +868,7 @@ function check_parallel_fields(check,t) {
   const path=q('[data-result="type:port"]').nextElementSibling;
   check(path.textContent.endsWith(' · 1'),'a paged pair is still a single semantic hop');
   path.click();q('.uml-path-open').click();
+  check(!q('.uml-by-step'),'avoid a redundant step switch for a single type pair');
   previewResults();
   const filter=q('.uml-path-dialog input');
   filter.value='L1299';filter.dispatchEvent(new Event('input'));
@@ -1883,6 +1884,49 @@ function check_type_path(check,t) {
   check(controls===q('.uml-type-nav') && q('.uml-finder input').value==='Layer26' && jumps.length===1,
     'keep the type menu mounted and the two queries separate without opening source');
   q('.uml-find-bar button').click();open();
+  const byStep=()=>q('.uml-by-step').click(),step=n=>q('[data-path-step="'+n+'"]');
+  const activeQuery=()=>q('.uml-path-dialog input');
+  const trail=view.back.length;
+  byStep();
+  check(step(21).hasAttribute('aria-current') && step(21).textContent.includes('Layer20 ← Layer21') &&
+    step(21).querySelector('.uml-step-count').textContent==='← 1' && q('.uml-path-dialog output').textContent==='1–1 / 1',
+    'summarize only the reverse field matching the search without changing its direction');
+  query(activeQuery(),'');const slider=q('.uml-path-dialog .uml-find-seek');
+  slider.value='3';slider.dispatchEvent(new Event('input'));
+  check(slider.getAttribute('aria-valuetext').includes('#21 · Layer20 ↔ Layer21') &&
+    q('.uml-path-dialog output').textContent==='21–26 / 26' && step(1) && view.selected==='edge:21',
+    'preview a path page by step and direction without changing the selected link or mounted rows');
+  slider.dispatchEvent(new Event('change'));
+  check(step(21).dataset.result==='edge:21' && step(21).textContent.includes('backup') &&
+    step(21).querySelector('.uml-step-count').textContent==='→ 1  ← 1' &&
+    step(21).querySelector('.uml-step-count').title.includes('Layer21 → Layer20') &&
+    q('.uml-path-dialog').scrollWidth<=q('.uml-path-dialog').clientWidth+1,
+    'a reciprocal segment is one row with both directions and its chosen declaration');
+  query(activeQuery(),'#4');q('.uml-path-current').click();
+  check(step(21).hasAttribute('aria-current'),'compare the current step outside a filtered overview');
+  q('.uml-path-current').click();
+  check(step(4) && !step(21) && activeQuery().value==='#4','return to the filtered overview');
+  byStep();
+  check(activeQuery().value==='#4' && !step(4) && q('.uml-path-dialog [data-result="edge:3"]'),
+    'expand an isolated step without clearing an off-cursor filter');
+  byStep();step(4).click();
+  check(view.selected==='edge:3' && view.back.length===trail && jumps.length===1,'jump by step without reopening source or adding history');
+  open();query(activeQuery(),'');q('.uml-path-dialog .uml-find-bar:last-child button:last-child').click();
+  q('.uml-path-dialog .uml-find-bar:last-child button:last-child').click();step(21).click();
+  check(view.selected==='edge:21','return to the chosen reverse link after browsing another step');
+  q('.uml-path > button:last-child').click();q('.uml-forward').click();open();
+  check(step(21).hasAttribute('aria-current') && step(21).dataset.result==='edge:21',
+    'resume the same overview and the same reverse declaration through history');
+  const field=view.index.byEdge[20],text=field.text;
+  let scans=0;
+  Object.defineProperty(field,'text',{get(){scans++;return text;}});
+  query(activeQuery(),'#21 next');
+  byStep();byStep();
+  check(scans===1,'switching the same query between links and steps reuses the filtered path');
+  check(!step(21).hasAttribute('aria-current') && step(21).dataset.result==='edge:20' &&
+    step(21).textContent.includes('Layer20 → Layer21'),'select the first matching field when the remembered field is filtered out');
+  step(21).click();open();query(activeQuery(),'');q('.uml-path-current').click();
+  check(step(21).dataset.result==='edge:20','reuse the overview after the selected field changes');
   view.update(graph,true,source,3);
   check(!q('dialog') && !q('.uml-path'),'dismiss stale path results on diagram invalidation');
   view.update(graph,false,source,4);

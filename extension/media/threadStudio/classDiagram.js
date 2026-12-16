@@ -508,6 +508,35 @@ globalThis.ZephyrClassDiagram = (() => {
     return peer===undefined?adjacent:peersOf(adjacent.entries).byId.get(peer);
   }
 
+  // Field results are already in path order. Only the current path's picker
+  // owns this index. Keep the selected field dynamic as the editor moves.
+  function pathSteps(view,route,rows) {
+    route.summaries??=new WeakMap();
+    if (route.summaries.has(rows)) return route.summaries.get(rows);
+    const groups=[];
+    for (const row of rows) {
+      const step=route.choices.get(row.edgeIndex);
+      if (groups.at(-1)?.step!==step) groups.push({step,first:row,forward:0,reverse:0});
+      const group=groups.at(-1);
+      // Most steps have just one field. Index only the alternatives.
+      if (group.first!==row) (group.fields??=new Map()).set(row.edgeIndex,row);
+      if (view.diagram.edges[row.edgeIndex].from===view.path.steps[step].from) group.forward++;
+      else group.reverse++;
+    }
+    route.summaries.set(rows,groups);
+    return groups;
+  }
+
+  function stepSummary(view,group) {
+    const {from,to}=view.path.steps[group.step];
+    const {forward,reverse}=group;
+    const arrow=forward && reverse?' ↔ ':forward?' → ':' ← ';
+    const left=view.index.labels.get(from),right=view.index.labels.get(to);
+    const counts=[forward && '→ '+forward,reverse && '← '+reverse].filter(Boolean).join('  ');
+    const detail=[forward && left+' → '+right+' · '+forward,reverse && right+' → '+left+' · '+reverse];
+    return {pair:left+arrow+right,counts,detail:detail.filter(Boolean).join('  /  ')};
+  }
+
   function finder(view,{route,members,adjacent}={}) {
     const {t,index}=view;
     const local=members || adjacent;
@@ -549,7 +578,7 @@ globalThis.ZephyrClassDiagram = (() => {
     const dialog=el('dialog','uml-finder',header,queryRow,kinds,results,footer);
     dialog.oncancel=cancel;
     const saved=members && view.memberMatch?.id===members.node.id?view.memberMatch:undefined;
-    let linkToggle,linked=Boolean(saved?.linked);
+    let byStep,linkToggle,linked=Boolean(saved?.linked);
     dialog.setAttribute('aria-label',title);
     if (route) dialog.classList.add('uml-path-dialog');
     if (local) dialog.classList.add('uml-member-dialog');
@@ -605,6 +634,32 @@ globalThis.ZephyrClassDiagram = (() => {
       if (currentRank!==undefined && group.entries.includes(entries[currentRank])) choice.setAttribute('aria-current','location');
       return choice;
     }
+    function pathRow(group) {
+      return group.fields?.get(view.path.chosen[group.step]) || group.first;
+    }
+    function stepMode() {return Boolean(byStep && view.path?.byStep);}
+    function updateStepToggle() {
+      const bySegment=stepMode();
+      byStep.textContent=bySegment?t('按连线','By link'):t('按段','By step');
+      const heading=bySegment?t('类型路径概览','Type path overview'):title;
+      header.firstElementChild.textContent=heading;
+      dialog.setAttribute('aria-label',heading);
+    }
+    function switchPathMode() {
+      if (!dialog.open || view.stale) return;
+      if (comparison) restoreResults();
+      // Anchor the same visible page even if the query excludes the cursor.
+      const visible=matches.slice(page*resultPage,(page+1)*resultPage);
+      const rows=stepMode()?visible.map(pathRow):visible;
+      const anchor=rows.find(row=>row.key===view.selected) || rows[0];
+      view.path.byStep=!stepMode();
+      updateStepToggle();
+      refreshMatches();
+      const step=anchor && route.choices.get(anchor.edgeIndex);
+      const at=stepMode()?matches.findIndex(group=>group.step===step):matches.indexOf(anchor);
+      show(Math.floor(Math.max(0,at)/resultPage));
+      if (at>=0) results.children[at%resultPage]?.scrollIntoView({block:'nearest'});
+    }
     // Index the unfiltered list once per scope. A preview swaps only the
     // active row references, leaving the per-tab scroll positions intact.
     function selectedIndex() {
@@ -640,7 +695,10 @@ globalThis.ZephyrClassDiagram = (() => {
       comparison={value:search.value,kind,linked,rows:matches,number:page,top:results.scrollTop,overview:grouped,type:peer};
       setPeers(false);
       search.value='';markKind('all');setLinked(false);
-      if (members) filter(0,true,true);
+      if (stepMode()) {
+        matches=pathSteps(view,route,entries);
+        show(Math.floor(view.path.step/resultPage));
+      } else if (members) filter(0,true,true);
       else {matches=entries;show(Math.floor((currentRank ?? 0)/resultPage));}
       revealCurrent();
     }
@@ -669,6 +727,7 @@ globalThis.ZephyrClassDiagram = (() => {
     // once on release, without moving the diagram or the source cursor.
     function boundary(row) {
       if (grouped) return index.labels.get(row.peer)+' · '+row.entries.length;
+      if (stepMode()) return '#'+(row.step+1)+' · '+stepSummary(view,row).pair;
       const ordinal=members?row.member+1:route?route.choices.get(row.edgeIndex)+1:adjacent?row.page+1:undefined;
       const name=row.label || row.name;
       return [ordinal && '#'+ordinal,'L'+row.line+columnSuffix(row),name,fileName(row.file)].filter(Boolean).join(' · ');
@@ -707,9 +766,12 @@ globalThis.ZephyrClassDiagram = (() => {
       // Keep the thumb under the pointer when the page gains another digit.
       count.style.width=seek.hidden?'':'min(48%, '+(String(matches.length).length*3+4)+'ch)';
       preview(page);
-      const buttons=matches.slice(start,end).map((row,i)=>{
-        if (grouped) return peerChoice(row);
-        const name=members?'#'+(row.member+1)+' · '+row.name:route?route.segment(row.edgeIndex):row.name;
+      const buttons=matches.slice(start,end).map((result,i)=>{
+        if (grouped) return peerChoice(result);
+        const summary=stepMode() && stepSummary(view,result);
+        const row=summary?pathRow(result):result;
+        const name=summary?'#'+(result.step+1)+' · '+summary.pair:
+          members?'#'+(row.member+1)+' · '+row.name:route?route.segment(row.edgeIndex):row.name;
         const choice=button(el('span','',name),event=>{
           if (!dialog.open) return;
           if (!local && !route) return choose(()=>view.locate(row,kind));
@@ -725,6 +787,13 @@ globalThis.ZephyrClassDiagram = (() => {
             view.locateMember(row,match);
           }
         });
+        if (summary) {
+          choice.dataset.pathStep=result.step+1;
+          const counts=el('small','uml-step-count',summary.counts);
+          counts.title=summary.detail;
+          counts.setAttribute('aria-label',summary.detail);
+          choice.append(counts);
+        }
         choice.append(el('small','',route?route.field(row.edgeIndex,fileName(row.file)):row.detail+columnSuffix(row)));
         choice.title=row.file+' · L'+row.line+columnSuffix(row);
         choice.dataset.result=row.key;
@@ -739,8 +808,15 @@ globalThis.ZephyrClassDiagram = (() => {
     }
     function refreshMatches() {
       const source=peerScope(adjacent,peer)?.entries || scope?.rows || entries;
-      matches=matchedRows(source,kind,search.value,{members,route,adjacent,linked,view});
+      // Switching between fields and steps should not scan a long route
+      // again. Keep just one query until the route picker is disposed.
+      if (route && route.last?.query===search.value) matches=route.last.rows;
+      else {
+        matches=matchedRows(source,kind,search.value,{members,route,adjacent,linked,view});
+        if (route) route.last={query:search.value,rows:matches};
+      }
       if (grouped) matches=peersOf(matches).groups;
+      if (stepMode()) matches=pathSteps(view,route,matches);
     }
     function filter(number=0,follow=false,preferSelection=false) {
       refreshMatches();
@@ -764,7 +840,8 @@ globalThis.ZephyrClassDiagram = (() => {
         if (offset<0) {search.value='';setLinked(false);return filter(0,true);}
         number=Math.floor(offset/resultPage);
       } else if (follow) {
-        const position=matches===entries?(currentRank ?? -1):matches.findIndex(row=>row.key===view.selected);
+        const position=matches===entries?(currentRank ?? -1):
+          matches.findIndex(row=>(stepMode()?pathRow(row):row).key===view.selected);
         if (position<0 && search.value) {search.value='';return filter(0,true);}
         number=Math.floor(Math.max(0,position)/resultPage);
       }
@@ -802,6 +879,11 @@ globalThis.ZephyrClassDiagram = (() => {
         kinds.append(linkToggle,current);
       } else {
         kinds.remove();close.before(current);
+        if (route && view.path.steps.length>1 && entries.length>view.path.steps.length) {
+          byStep=button('',switchPathMode,'uml-by-step');
+          header.append(el('div','uml-step-actions',byStep,current,close));
+          updateStepToggle();
+        }
       }
     } else {
       const categories=adjacent?Object.entries(directions):
