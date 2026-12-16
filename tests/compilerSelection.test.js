@@ -244,6 +244,48 @@ test('an unresolved requested GNU prefix cannot recommend another compiler simpl
   assert.equal(resolved.options.find(item=>item.id===resolved.recommendedId)?.path,cross);
 });
 
+test('cross compiler discovery follows Zephyr board-qualified prefixes and cache precedence',async t=>{
+  const {s,context,root,cross}=await fixture(t);
+  const local=await put(root,'private tools/arm-dev-gcc'+exe,host_image);
+  const scoped='CROSS_COMPILE_example_soc_cpu',prefix=catalog.cross_prefix(local);
+  const options=()=>selection.compiler_choices(context,s);
+  const recommended=async()=>{
+    const view=await options();
+    return view.options.find(row=>row.id===view.recommendedId)?.path;
+  };
+  s.environment.ZEPHYR_TOOLCHAIN_VARIANT='cross-compile';
+  s.environment.CROSS_COMPILE=catalog.cross_prefix(cross);
+  s.environment.CROSS_COMPILE_example_soc_radio='unused-';
+  s.environment[scoped]=prefix;
+  assert.equal(await recommended(),local,'resolve an omitted SoC and discover the qualified directory outside PATH');
+  s.setup.board='example@1.2.0/soc/cpu';
+  assert.equal(await recommended(),local,'board revision is not part of the variable name');
+  s.environment[scoped]='missing-';
+  assert.equal(await recommended(),undefined,'an absent board tool cannot fall back to a different global compiler');
+  s.environment[scoped]='';
+  assert.equal(await recommended(),undefined,'a defined empty prefix still masks lower priorities');
+  s.environment[scoped]=prefix;
+  s.setup.cacheStatus='current';
+  s.target.generated=true;
+  s.target.cache=new Map([['CMAKE_C_COMPILER',cross],['ZEPHYR_TOOLCHAIN_VARIANT','cross-compile'],
+    ['CROSS_COMPILE',catalog.cross_prefix(cross)]]);
+  const plan=(args=[])=>selection.compiler_request(context,s,s.setup,args);
+  assert.equal(await recommended(),cross,'even the global cache value precedes a board environment value');
+  assert.equal(plan().conflict,false);
+  s.target.cache.set(scoped,prefix);
+  assert.equal(await recommended(),local);
+  assert.equal(plan().conflict,true,'the qualified prefix conflicts with the recorded C driver');
+  delete s.environment.ZEPHYR_TOOLCHAIN_VARIANT;
+  assert.equal(plan().conflict,true,'keep the current cache variant when only a prefix is provided');
+  assert.equal(plan(['-D'+scoped+'='+catalog.cross_prefix(cross)]).conflict,false,'a matching -D update wins');
+  s.target.cache.delete(scoped);
+  s.setup.argsText=scoped+'='+prefix;
+  const explicit=await options();
+  assert.equal(explicit.reason,'explicit');
+  assert.equal(explicit.options.find(row=>row.path===local)?.source,'prefix');
+  assert.equal(explicit.recommendedId,undefined,'do not override a manual board definition');
+});
+
 test('official SDK family and external prefix travel with the selected app/board into a fresh build',async t=>{
   const {s,context,gcc,cross,other}=await fixture(t);
   const choices=await selection.compiler_choices(context,s);

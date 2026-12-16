@@ -28,11 +28,23 @@ function manual_args(text) {
   return (text || '').split(/\r?\n/).filter(line=>line.trim()).map(line=>'-D'+line.trimStart().replace(/^-D/,''));
 }
 
-/** Only the active board's qualified prefix may be replaced; unrelated board declarations pass through. */
-function project_compiler_inputs(args,target) {
+function board_prefix_key(target) {
   const identifier=(target || '').replace(/@[^/]*/,'');
   const normalized=(identifier.includes('/') ? identifier : identifier+'/').replaceAll('/','_');
-  const scoped=prefix_key+'_'+normalized;
+  return prefix_key+'_'+normalized;
+}
+
+// zephyr_get checks the cache (including -D updates) before the environment,
+// then the qualified board key before the global key within each scope.
+function cross_prefix_for(target,{defs,cache,env,saved}) {
+  const scoped=board_prefix_key(target);
+  return defs?.get(scoped) ?? cache?.get(scoped) ?? defs?.get(prefix_key) ?? cache?.get(prefix_key) ??
+    saved?.[scoped] ?? env?.[scoped] ?? saved?.[prefix_key] ?? env?.[prefix_key];
+}
+
+/** Only the active board's qualified prefix may be replaced; unrelated board declarations pass through. */
+function project_compiler_inputs(args,target) {
+  const scoped=board_prefix_key(target);
   const retained=[],replaced=[];
   for (const arg of args) {
     const entry=parseDefinition(arg);
@@ -130,8 +142,9 @@ function compiler_request(context,s,target,args) {
   const generated=target.cacheStatus==='current' && s.target.generated;
   const cached=generated && cache.get(compiler_key);
   if (!choice && (!record?.reset_build || explicit)) {
-    const variant=defs.get(variant_key) || s.saved?.[variant_key] || s.environment?.[variant_key];
-    const prefix=defs.get(prefix_key) || s.saved?.[prefix_key] || s.environment?.[prefix_key];
+    const variant=defs.get(variant_key) || s.saved?.[variant_key] || s.environment?.[variant_key] ||
+      (generated && cache.get(variant_key));
+    const prefix=cross_prefix_for(record?.target || target.board,{defs,cache:generated?cache:undefined,env:s.environment,saved:s.saved});
     const toolchain=defs.get('CMAKE_TOOLCHAIN_FILE');
     const changed=(variant && !variant_matches(cache,variant)) ||
       (defs.has(family_key) && cache.get(family_key)!==defs.get(family_key)) ||
@@ -198,7 +211,8 @@ function recommendation(options, variant, configured, env_prefix) {
       (sdk.length===1 ? sdk[0] : undefined))?.id;
   }
   if(mode(variant)==='cross'){
-    if(env_prefix){
+    if(env_prefix!==undefined){
+      if(!env_prefix)return;
       const matching=options.filter(row=>row.prefix && (path.isAbsolute(env_prefix) ? same_file(row.prefix,env_prefix) :
         path.basename(env_prefix)===env_prefix && same_file(path.basename(row.prefix),env_prefix)));
       return matching.length===1 ? matching[0].id : undefined;
@@ -265,7 +279,7 @@ async function compiler_choices(context,s) {
   result.directoryKey=toolchainDirectory(variant);
   const base=await boardCatalogBase(s,env);
   const {roots,options,triplet,multiple,reason:sdkReason}=await installed_compilers(s,env,base,defs,cache,facts,saved);
-  const prefix=saved?.prefix || env[prefix_key] || cache?.get(prefix_key);
+  const prefix=saved?.prefix ?? cross_prefix_for(target,{defs,cache,env,saved:s.saved});
   const external=await cross_catalog(s,env,prefix,roots,triplet,facts);
   const choices=[...options,...external].map(row=>({...row,selected:row.id===saved?.id,
     compatibility:same_file(row.path,result.configured)?'configured':row.compatibility,
@@ -310,7 +324,7 @@ async function select_compiler(context,s,id,requested_scope,still_current) {
     if(!old?.variant)return true;
     const inherited=default_variant(s,undefined);
     const default_match=!old.sdkRoot && (old.variant===inherited || (inherited==='zephyr' && old.variant==='zephyr/gnu')) &&
-      (!old.prefix || same_file(old.prefix,s.environment[prefix_key]));
+      (!old.prefix || same_file(old.prefix,cross_prefix_for(catalog.target,{env:s.environment,saved:s.saved})));
     const reset=old?.variant && !default_match && catalog.configured && matches_selection(s.target.cache,old,s.environment);
     await context.workspaceState.update(key(s,s.setup),reset?{reset_build:s.build.fsPath,previous:old}:undefined);
     return true;
