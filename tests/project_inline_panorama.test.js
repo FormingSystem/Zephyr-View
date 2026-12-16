@@ -1309,6 +1309,51 @@ test('switch between function groups and source order without moving the editor 
       'retain the exact occurrence when returning within a large function group');
   }));
 
+test('Shift+Enter follows one precise resolved call from the filter or a site without an intermediate reveal',
+  browser_required,t=>runStudio(t,application({
+    'main.c':['int main(void) {','  emit(1); emit(2);','  external_call();','  return 0;','}'],
+    'out.c':['void emit(int n) { if (n) emit(n-1); }']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const request=messages.findLast(m=>m.op==='controlFlow');
+      receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    };
+    receive({type:'openProjectStudio',application:'Direct',trusted:true});receive(model);answer();
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const q=selector=>path.querySelector(selector);
+    const {calls}=model.functions.find(fn=>fn.name==='main');
+    const emit=model.functions.find(fn=>fn.name==='emit');
+    const search=text=>{
+      const input=q('.call-filter');input.focus();input.value=text;input.dispatchEvent(new Event('input'));return input;
+    };
+    const jump=(item,extra)=>item.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,shiftKey:true,...extra}));
+    q('.call-down').click();
+    const before=messages.length;
+    jump(search('external_call'));
+    q('.call-order-source').click();jump(q('.call-site'));
+    const input=search('emit(2)');
+    jump(input,{ctrlKey:true});jump(input,{isComposing:true});
+    check(messages.length===before,'unresolved calls and modified input never request a flow or location');
+    jump(input);
+    check(messages.at(-1).id===emit.id && messages.slice(before).filter(m=>m.op==='reveal').length===1,
+      'use the resolved definition without opening the call itself first');
+    answer();
+    q('.call-down').click();
+    const count=messages.length;
+    jump(q('.call-site'));
+    check(messages.length===count,'a recursive call does not create another path step');
+    q('.call-parent').click();
+    check(q('.call-filter').value==='emit(2)' && document.activeElement.dataset.site===String(calls[1].id),
+      'return to the same column of the filtered source list');
+    q('.call-order-function').click();search('emit');
+    jump(q('.call-site'));
+    q('.call-up').click();
+    jump(q('.call-site[data-site="'+calls[1].id+'"]'));
+    check(messages.at(-1).id===calls[1].id,'go up to the exact focused invocation, independent of the selected call');
+  }));
+
 test('direct groups step across single sites, unmounted occurrences and filtered result pages',browser_required,t=>
   runStudio(t,application({
     'main.c':['int main(void) {','  first();',...Array(55).fill('  repeated();'),

@@ -366,13 +366,28 @@ globalThis.ZephyrCallSources=(()=>{
       }
     }
 
+    // Resolve the focused occurrence directly. Selecting then clicking the
+    // function would first send an unnecessary reveal for the call site.
+    enterSite(item) {
+      const {nav}=this;
+      if (!nav.root.contains(item) || nav.root.hidden || nav.model!==nav.view.model) return;
+      const group=this.siteLists.get(item.closest('.call-sites'));
+      if (group?.enter) group.enter(group.sites[Number(item.dataset.index)]);
+    }
+
     // Use the filtered group, not just its mounted page. A previous group
     // can end on a page which has never been painted.
     moveSite(event) {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
       const {nav}=this;
       const item=event.target.closest('.call-site');
       if (!item || !nav.root.contains(item) || nav.root.hidden || nav.model!==nav.view.model) return;
+      if (event.shiftKey) {
+        if (event.key!=='Enter') return;
+        event.preventDefault();
+        event.stopPropagation();
+        return this.enterSite(item);
+      }
       let group=this.siteLists.get(item.closest('.call-sites'));
       if (!group) return;
       const index=Number(item.dataset.index);
@@ -483,9 +498,13 @@ globalThis.ZephyrCallSources=(()=>{
         this.sequences.set(groups,bySite);
       }
       const activate=site=>nav.openSite(site);
+      const follow=site=>{
+        const {fn}=bySite.targets.get(site);
+        if (fn && fn.id!==nav.view.selected) this.enter(fn,site);
+      };
       const makeSite=(site,index)=>{
         const row=el('div','call-ordered-row'),{fn,reason}=bySite.targets.get(site);
-        const item=nav.siteButton(site,index,true,activate);
+        const item=nav.siteButton(site,index,true,activate,fn && fn.id!==nav.view.selected);
         const enter=this.action(fn?'→':'?',()=>{if (fn) this.enter(fn,site);},'call-enter-site');
         enter.disabled=!fn;
         enter.title=fn ? t('进入函数','Enter function')+' · '+nav.view.label(fn) : nav.reason(reason,site);
@@ -498,7 +517,7 @@ globalThis.ZephyrCallSources=(()=>{
         ...bySite,direct:true,
         build:sites=>{
           const choices=el('div','call-sites call-occurrences');
-          this.siteLists.set(choices,{sites,activate});
+          this.siteLists.set(choices,{sites,activate,enter:follow});
           nav.groups.add(this.occurrences({sites,name:t('按源码','Source order'),choices,header,
             activate,makeSite,selected:nav.selectedSite}));
           return choices;
@@ -986,14 +1005,15 @@ globalThis.ZephyrCallSources=(()=>{
     }
 
     // Reuse the rendered call button so a caller preview and a callee
-    // selection retain their different actions. Never enter a function here.
+    // selection retain their different actions. Shift+Enter is an explicit jump.
     directSearch(search,body) {
       const {el}=ThreadStudioUI,{nav,t}=this;
       const bar=el('div','call-direct-search',search);
-      const locate=activate=>{
+      const locate=(activate,enter=false)=>{
         if (!nav.root.contains(search) || nav.model!==nav.view.model || !search.value.trim()) return;
         const item=body.querySelector('.call-site[aria-pressed=true]') || body.querySelector('.call-site');
         if (!item) return;
+        if (enter) return this.enterSite(item);
         item.focus({preventScroll:true});
         if (activate) item.click();
         else nav.revealRow(item);
@@ -1003,14 +1023,17 @@ globalThis.ZephyrCallSources=(()=>{
       go.setAttribute('aria-label',go.title);
       search.title+=t('。↓ 聚焦匹配的调用，Enter 选中。聚焦后用 ↑↓ 逐处查看，Esc 返回筛选框。',
         '. ↓ focuses the matching call. Enter selects it. Use ↑↓ to step through call sites. Esc returns to the filter.');
+      search.title+=' Shift+Enter · '+(nav.drawer==='up'?t('上溯','Go to caller'):t('进入函数','Enter function'));
+      search.setAttribute('aria-keyshortcuts','ArrowDown Enter Shift+Enter Escape');
       search.setAttribute('aria-label',search.title);
       bar.append(go);
       search.addEventListener('keydown',event=>{
-        if (!search.value.trim() || event.isComposing || event.altKey || event.ctrlKey || event.shiftKey || event.metaKey) return;
+        if (!search.value.trim() || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.shiftKey && event.key!=='Enter') return;
         if (event.key!=='ArrowDown' && event.key!=='Enter') return;
         event.preventDefault();
         event.stopPropagation();
-        locate(event.key==='Enter');
+        locate(event.key==='Enter',event.shiftKey);
       });
       body.addEventListener('keydown',event=>{
         if (event.key!=='Escape' || event.isComposing || !search.value.trim() || !event.target.closest('.call-site')) return;

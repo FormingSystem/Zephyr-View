@@ -579,20 +579,22 @@ globalThis.ZephyrCallNavigation=(()=>{
         prompt.hidden=true;
         this.openSite(site);
       };
-      const makeSite=(site,index=0)=>this.siteButton(site,index,detailed,activate);
-      this.sources.siteLists.set(choices,{sites,activate});
+      const ascend=site=>{
+        this.leaveSinglePath();
+        this.go(this.callerPath(fn),site);
+      };
+      const enter=fn && !recursive && (callers?ascend:open);
+      const makeSite=(site,index=0)=>this.siteButton(site,index,detailed,activate,enter);
+      this.sources.siteLists.set(choices,{sites,activate,enter});
       if (sites.length===1) choices.append(makeSite(sites[0]));
       else this.groups.add(this.sources.occurrences({sites,name,choices,header,activate,makeSite,selected:chosen()}));
       row.append(choices);
-      if (callers && !recursive) header.append(this.action(this.t('上溯','Go to caller'),()=>select(site=>{
-        this.leaveSinglePath();
-        this.go(this.callerPath(fn),site);
-      }),'call-ascend'));
+      if (callers && enter) header.append(this.action(this.t('上溯','Go to caller'),()=>select(enter),'call-ascend'));
       header.append(prompt);
       return row;
     }
 
-    siteButton(site,index,detailed,activate) {
+    siteButton(site,index,detailed,activate,canEnter) {
       const {el}=ThreadStudioUI;
       const item=this.action(detailed?'':position(site),()=>activate(site),'call-site');
       this.buttons.set(site,item);
@@ -610,6 +612,11 @@ globalThis.ZephyrCallNavigation=(()=>{
           if (color!==undefined) label.dataset.flowRoute=color;
           item.append(label);
         }
+      }
+      if (canEnter) {
+        const label=this.drawer==='up'?this.t('上溯','Go to caller'):this.t('进入函数','Enter function');
+        item.title+='\n'+label+' · Shift+Enter';
+        item.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown Home End Shift+Enter');
       }
       this.annotate(item,site);
       return item;
