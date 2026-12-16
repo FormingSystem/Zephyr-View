@@ -1528,6 +1528,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.walk=el('div','concurrency-walk',this.prev,this.count,this.next);
       this.links=el('div','concurrency-route-line');
       this.heading=el('strong','');
+      this.recentChains=new Map();
       this.chain=el('div','concurrency-shared-calls');
       this.fork=el('div','concurrency-fork');
       this.root=el('section','concurrency-joins',this.heading,this.walk,this.links,this.chain,this.fork);
@@ -1536,7 +1537,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.root.hidden=true;
       this.root.onkeydown=event=>{
         if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        if (event.key==='Escape' && this.chain.contains(event.target) && this.expanded) {
+        if (event.key==='Escape' && this.chain.contains(event.target) && this.matches[this.at]?.open) {
           event.preventDefault();event.stopPropagation();
           this.calls();this.chain.querySelector('[aria-expanded]').focus();
           return;
@@ -1562,6 +1563,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       for (const match of this.matches) match.fold?.remove();
       this.left=left;this.right=right;this.distinct=distinct;
       this.prefixView=undefined;
+      this.recentChains.clear();
       this.links.replaceChildren();this.chain.replaceChildren();this.fork.replaceChildren();
       this.matches=[];
       // Cache the common calls too. Leave the mutable access endpoints
@@ -1885,6 +1887,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         }));
       chain.append(el('div','concurrency-entry-filter',input,count,pages),seek.root,results);
       const page=(start,focus=false)=>{
+        if (!match.prefix && this.chain!==chain) return;
         if (!chain.contains(input) || (focus && !chain.isConnected)) return;
         const size=state.hits?.length ?? match.size;
         const end=Math.min(start+result_page,size);
@@ -1947,7 +1950,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const match=this.matches[this.at],{start,size}=match,{t}=this.pair.panel;
       if (this.located) this.clearContext();
       this.chain.replaceChildren();
-      this.expanded=expanded;
+      match.open=expanded;
       if (!size) return;
       const call=i=>{
         const {row}=this.left[start+i];
@@ -1992,7 +1995,18 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.walk.hidden=this.matches.length===1;
       this.prev.disabled=!at;this.next.disabled=at===this.matches.length-1;
       this.count.textContent=(at+1)+' / '+this.matches.length;
-      this.calls();
+      // The displayed calls depend only on the path pair. Reattach a
+      // recent page intact, but keep expansion and filters after eviction.
+      const saved=this.recentChains.get(match);
+      const chain=saved || el('div','concurrency-shared-calls');
+      if (chain!==this.chain) this.chain.replaceWith(chain);
+      this.chain=chain;
+      if (!saved) this.calls(match.open);
+      if (match.size>result_page) {
+        this.recentChains.delete(match);
+        this.recentChains.set(match,chain);
+        if (this.recentChains.size>4) this.recentChains.delete(this.recentChains.keys().next().value);
+      }
       this.refresh();
     }
   }

@@ -2692,9 +2692,21 @@ test('fold long shared calls in both paths and keep each split and selected colu
       const [prevJoin,nextJoin]=joins.querySelectorAll('.concurrency-walk button');
       prevJoin.click();expandSummary();
       check(q('.concurrency-shared-calls input').value==='' && all('.concurrency-shared-call').length===6,'other segments filter independently');
-      nextJoin.click();expandSummary();
-      check(q('.concurrency-shared-calls input').value==='store_3' && all('.concurrency-shared-call').length===1 &&
-        visible(middle) && sent.length===count,'restore the visited filter without changing either route');
+      const firstField=q('.concurrency-shared-calls input');
+      q('.concurrency-shared-calls .concurrency-origin-pages button:last-child').click();
+      const page=q('.concurrency-shared-call');
+      check(all('.concurrency-shared-call').length<6,'visit the partial page of the first segment');
+      nextJoin.click();
+      page.click();
+      check(q('.concurrency-shared-calls input')===field && field.value==='store_3' && all('.concurrency-shared-call').length===1 &&
+        visible(middle) && sent.length===count,'restore the open filtered segment and ignore detached sources');
+      prevJoin.click();
+      check(q('.concurrency-shared-calls input')===firstField && q('.concurrency-shared-call')===page,
+        'return to the other segment without re-rendering its page');
+      expandSummary();
+      nextJoin.click();prevJoin.click();
+      check(!q('.concurrency-shared-calls input') && !field.isConnected,'honour a manual collapse independently');
+      nextJoin.click();
       middle.click();
       check(sent.at(-1).id===last.id && sent.at(-1).preserveFocus,'open the exact repeated call column after expansion');
       q('.concurrency-next').click();
