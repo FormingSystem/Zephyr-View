@@ -2667,10 +2667,24 @@ test('fold long shared calls in both paths and keep each split and selected colu
       check(side(1).contains(follow) && incoming.length===2 && incoming.every(node=>node.textContent.includes('store_7') && visible(node)) &&
         incoming[0].textContent!==incoming[1].textContent && joins.querySelector('output').textContent==='1 / 2',
         'rejoin on exact caller columns without selecting a different summary');
-      move.click();
+      const visit=q('.concurrency-rejoin-access');
+      check(visit.title.includes('publish') && visit.title.includes('k_sem_give'),'preview the actual access after a rejoin');
+      visit.click();
+      const endpoints=all('.concurrency-route-end.concurrency-located-call');
+      check(side(1).contains(visit) && endpoints.length===2 && endpoints.every(visible) &&
+        !visible(middle) && sent.length===count && panel.pinned===pin,
+        'jump directly from the join to both actual endpoints, retaining side, folds and editor selection');
+      move.click();visit.click();
+      check(side(0).contains(visit) && all('.concurrency-located-call').every(node=>incoming.includes(node)),
+        'return to the rejoin on the other side without changing the selected segment');
+      visit.click();visit.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      check(document.activeElement===visit && incoming.every(node=>node.classList.contains('concurrency-located-call')),
+        'Escape steps back from endpoints to the same rejoin');
       follow.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
       check(side(0).contains(follow) && !q('.concurrency-located-call') && sent.length===count && !visible(middle),
         'return to the split on the active side, preserving folds');
+      visit.click();
+      check(!visible(visit) && !q('.concurrency-located-call'),'a hidden endpoint shortcut is inert');
       q('.concurrency-return-fork').click();follow.click();
       check(!move.isConnected && document.activeElement===q('.concurrency-locate-fork'),'return to summary by mouse');
       right[1].click();
@@ -2709,7 +2723,11 @@ test('fold long shared calls in both paths and keep each split and selected colu
       nextJoin.click();
       middle.click();
       check(sent.at(-1).id===last.id && sent.at(-1).preserveFocus,'open the exact repeated call column after expansion');
-      q('.concurrency-next').click();
+      prevJoin.click();q('.concurrency-locate-fork').click();q('.concurrency-follow-split').click();
+      const oldEndpoints=q('.concurrency-rejoin-access');
+      oldEndpoints.click();
+      q('.concurrency-next').click();oldEndpoints.click();
+      check(!oldEndpoints.isConnected && !q('.concurrency-located-call'),'invalidate the old access columns and shortcuts');
       check(toggles(0)[1]===left[1] && middle.isConnected && visible(middle) && panel.pinned===pin,
         'moving only the endpoint preserves the existing segment controls and their state');
       middle.focus();middle.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));

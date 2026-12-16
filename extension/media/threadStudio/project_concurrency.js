@@ -1597,7 +1597,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     clearContext(restore=true) {
-      this.context?.remove();this.context=undefined;
+      this.context?.remove();this.context=this.rejoinEnds=undefined;
       this.clearLocation(restore);
     }
 
@@ -1643,6 +1643,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           this.source(other?t('对照调用点','Comparison call site'):t('对照入口','Comparison entry'),
             other?other.caller.name:second.name || irq_name(second),second,'concurrency-join-source'));
       }
+      // Moving to another access column can replace an endpoint without
+      // changing this earlier split. Retire links to the old pair of sites.
+      if (this.rejoinEnds && (this.rejoinEnds.a!==this.left.at(-1).node || this.rejoinEnds.b!==this.right.at(-1).node))
+        this.clearContext();
       if (this.forks?.[0]===a.node && this.forks[1]===b.node) return;
       this.clearContext();
       for (const node of this.forks || []) node.classList.remove('concurrency-fork-point');
@@ -1769,7 +1773,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       context.onkeydown=event=>{
         if (event.key!=='Escape' || event.isComposing) return;
         event.stopPropagation();event.preventDefault();
-        if (route.forward) route.follow.click();
+        if (route.atAccess) route.access.click();
+        else if (route.forward) route.follow.click();
         else if (!!route.atSplit!==!!route.fromSplit) route.toggle.click();
         else back.click();
       };
@@ -1789,6 +1794,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           if (context!==this.context || !context.isConnected || !route.atSplit) return;
           route.forward=!route.forward;
           if (route.toggle) route.toggle.hidden=route.forward;
+          if (route.access) {
+            route.atAccess=false;
+            route.access.hidden=!route.forward;
+            updateAccess();
+          }
           follow.textContent=route.forward?t('回到分歧','Back to split'):label;
           const point=route.forward?after:match;
           follow.title=describe(route.forward?match:after);
@@ -1798,6 +1808,25 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         follow.hidden=!route.atSplit;
         follow.title=describe(after);
         context.prepend(follow);
+        // A rejoin can still be many shared segments away from the two
+        // actual accesses. Both final steps are indexed by the same paths.
+        const ends={a:this.left.at(-1),b:this.right.at(-1)};
+        const updateAccess=()=>{
+          const target=route.atAccess?after:ends;
+          route.access.textContent=route.atAccess?t('回到汇合','Back to rejoin'):t('定位访问点','Locate access sites');
+          route.access.title=route.access.textContent+' · '+hint(target.a)+' / '+hint(target.b);
+        };
+        if (after.join) {
+          this.rejoinEnds={a:ends.a.node,b:ends.b.node};
+          const access=route.access=button('',()=>{
+            if (context!==this.context || !context.isConnected || !route.forward) return;
+            route.atAccess=!route.atAccess;
+            updateAccess();
+            show(route.atAccess?ends:after,access);
+          },'concurrency-rejoin-access');
+          access.hidden=true;
+          follow.after(access);
+        }
       }
       if (match.diverges && route.size) {
         const describe=row=>row.name+' · '+position(row);
