@@ -140,9 +140,37 @@ globalThis.ZephyrClassDiagram = (() => {
     return steps.reverse();
   }
 
+  function decoded(value) {
+    try {return decodeURIComponent(value);} catch {return value;}
+  }
+
   function fileName(uri) {
-    const name=(uri || '').split(/[\\/]/).pop();
-    try {return decodeURIComponent(name);} catch {return name;}
+    return decoded((uri || '').split(/[\\/]/).pop());
+  }
+
+  // Columns in an editor location are one-based. Keep the suffix out of the
+  // free-text index so a search for "1" still narrows tx1 and tx10 as before.
+  function columnSuffix(row) {
+    const {column}=row.edge || row;
+    return Number.isInteger(column) && column>=0?':'+(column+1):'';
+  }
+
+  function containsColumn(row,column) {
+    const {column:start,label}=row.edge || row;
+    return label && Number.isInteger(start) && start>=0 && column>=start && column<start+label.length;
+  }
+
+  function sourcePoint(word) {
+    const point=/^(?:(.+):)?l?(\d+):(\d+)$/.exec(word);
+    if (!point) return;
+    const path=value=>decoded(value || '').replace(/\\/g,'/').toLowerCase();
+    const file=path(point[1]),line=Number(point[2]),column=Number(point[3])-1;
+    return {line,matches:row=>{
+      if (line!==row.line || !containsColumn(row,column)) return false;
+      if (!file) return true;
+      const source=path(row.file);
+      return source===file || source.endsWith('/'+file) || source==='file://'+file;
+    }};
   }
 
   // Build only on first use. A field and its resolved link share a result,
@@ -250,7 +278,7 @@ globalThis.ZephyrClassDiagram = (() => {
       else hi=mid;
     }
     const hit=fields[lo-1];
-    if (hit && column<hit.column+hit.label.length && fields[lo-2]?.column!==hit.column) return hit;
+    if (hit && containsColumn(hit,column) && fields[lo-2]?.column!==hit.column) return hit;
   }
 
   // Format only the locations in the bounded history. Opening the menu should
@@ -276,8 +304,9 @@ globalThis.ZephyrClassDiagram = (() => {
     else if (member) info.push((owner===node?'':owner.name+' · ')+member.name);
     else if (owner!==node) info.push(owner.name);
     if (state.page) info.push(t('关系组','Group')+' '+(state.page+1));
-    info.push(fileName(owner.file || view.uri),'L'+line);
-    return {detail:info.filter(Boolean).join(' · '),line,number};
+    const file=owner.file || view.uri;
+    info.push(fileName(file),'L'+line);
+    return {detail:info.filter(Boolean).join(' · '),line,number,file,edge};
   }
 
   function showHistory(view) {
@@ -290,32 +319,32 @@ globalThis.ZephyrClassDiagram = (() => {
     const header=el('div','uml-find-bar',el('strong','',title+' · '+(position+1)+' / '+entries.length),close);
     const search=el('input',''),list=el('div','uml-find-results');
     search.type='search';
-    search.placeholder=t('类型、字段、文件或 L42','Type, field, file or L42');
+    search.placeholder=t('类型、字段、文件或 L42:7','Type, field, file or L42:7');
     search.setAttribute('aria-label',search.placeholder);
     const dialog=el('dialog','uml-finder uml-history-dialog',header,search,list);
     dialog.setAttribute('aria-label',title);
     const rows=entries.map((item,i)=>{
       const name=view.index.labels.get(item.focus);
-      const {detail,line,number}=historyDetail(view,item);
+      const row=historyDetail(view,item);
       const entry=button(el('span','',name),()=>{
         if (!dialog.open) return;
         dismiss();
         if (i!==position) view.revisit(i<position?back:forward,Math.abs(i-position));
       });
-      entry.append(el('small','',detail));
+      entry.append(el('small','',row.detail+columnSuffix(row)));
       entry.dataset.historyStep=String(i-position);
       if (i===position) entry.setAttribute('aria-current','location');
-      return {entry,key:(name+' '+detail).toLowerCase(),line,number};
+      return {...row,entry,key:(name+' '+row.detail).toLowerCase()};
     });
     const empty=el('small','',t('没有匹配项','No matches'));
     list.append(...rows.map(row=>row.entry));
     search.oninput=()=>{
-      const words=search.value.toLowerCase().match(/\S+/g) || [];
-      const matches=rows.filter(row=>words.every(word=>{
-        if (/^l\d+$/.test(word)) return row.line===Number(word.slice(1));
-        if (/^#\d+$/.test(word)) return row.number===Number(word.slice(1))-1;
-        return row.key.includes(word);
-      }));
+      const tests=(search.value.toLowerCase().match(/\S+/g) || []).map(word=>{
+        if (/^l\d+$/.test(word)) return row=>row.line===Number(word.slice(1));
+        if (/^#\d+$/.test(word)) return row=>row.number===Number(word.slice(1))-1;
+        return sourcePoint(word)?.matches || (row=>row.key.includes(word));
+      });
+      const matches=rows.filter(row=>tests.every(test=>test(row)));
       list.replaceChildren(...(matches.length?matches.map(row=>row.entry):[empty]));
       list.scrollTop=0;
     };
@@ -409,7 +438,7 @@ globalThis.ZephyrClassDiagram = (() => {
     return index.declaration={focus,declaration:key,first,last,entries,counts:{}};
   }
 
-  function matchedRows(entries,kind,query,{members,route,adjacent,linked}) {
+  function matchedRows(entries,kind,query,{members,route,adjacent,linked,view}) {
     let candidates=linked?members.links:entries;
     const words=(query.toLowerCase().match(/\S+/g) || []).map(word=>{
       if (adjacent && /^#\d+$/.test(word)) {
@@ -428,6 +457,20 @@ globalThis.ZephyrClassDiagram = (() => {
       if (/^l\d+$/.test(word)) {
         const line=Number(word.slice(1));
         return row=>line===row.start || line===row.line;
+      }
+      const point=sourcePoint(word);
+      if (point) {
+        // Reuse editor navigation's line index for diagram-wide queries.
+        // Local lists and path searches must stay inside their own scope.
+        if (entries===view?.index.rows) {
+          view.index.lines??=sourceIndex(view);
+          candidates=[];
+          for (const lines of view.index.lines.values()) {
+            const rows=lines.get(point.line);
+            if (rows) for (const row of rows) candidates.push(row);
+          }
+        }
+        return point.matches;
       }
       return row=>row.text.includes(word);
     });
@@ -455,9 +498,9 @@ globalThis.ZephyrClassDiagram = (() => {
     const close=button(t('关闭','Close'),cancel);
     const search=el('input','');
     search.type='search';
-    search.placeholder=adjacent?t('类型、字段、文件、#组号或 L42','Type, field, file, #group or L42'):
-      members?t('名称、#123 或 L42','Name, #123 or L42'):
-      route?t('类型、字段、文件、#3 或 L42','Type, field, file, #3 or L42'):t('名称、文件或 L42','Name, file or L42');
+    search.placeholder=adjacent?t('类型、字段、文件、#组号或 L42:7','Type, field, file, #group or L42:7'):
+      members?t('名称、#123 或 L42:7','Name, #123 or L42:7'):
+      route?t('类型、字段、文件、#3 或 L42:7','Type, field, file, #3 or L42:7'):t('名称、文件或 L42:7','Name, file or L42:7');
     search.setAttribute('aria-label',search.placeholder);
     const kinds=el('div','uml-find-kinds'),results=el('div','uml-find-results');
     const count=el('output','');
@@ -552,7 +595,7 @@ globalThis.ZephyrClassDiagram = (() => {
     function boundary(row) {
       const ordinal=members?row.member+1:route?route.choices.get(row.edgeIndex)+1:adjacent?row.page+1:undefined;
       const name=row.label || row.name;
-      return [ordinal && '#'+ordinal,'L'+row.line,name,fileName(row.file)].filter(Boolean).join(' · ');
+      return [ordinal && '#'+ordinal,'L'+row.line+columnSuffix(row),name,fileName(row.file)].filter(Boolean).join(' · ');
     }
     function preview(number) {
       const start=number*resultPage,end=Math.min(matches.length,start+resultPage);
@@ -605,8 +648,8 @@ globalThis.ZephyrClassDiagram = (() => {
             view.locateMember(row,match);
           }
         });
-        choice.append(el('small','',route?route.field(row.edgeIndex,fileName(row.file)):row.detail));
-        choice.title=row.file+' · L'+row.line;
+        choice.append(el('small','',route?route.field(row.edgeIndex,fileName(row.file)):row.detail+columnSuffix(row)));
+        choice.title=row.file+' · L'+row.line+columnSuffix(row);
         choice.dataset.result=row.key;
         if (row.key===view.selected) choice.setAttribute('aria-current','location');
         return kind==='types' && !scope?typeRow(row,choice):choice;
@@ -618,7 +661,7 @@ globalThis.ZephyrClassDiagram = (() => {
       results.scrollTop=top;
     }
     function filter(number=0,follow=false,preferSelection=false) {
-      matches=matchedRows(scope?.rows || entries,kind,search.value,{members,route,adjacent,linked});
+      matches=matchedRows(scope?.rows || entries,kind,search.value,{members,route,adjacent,linked,view});
       if (route) view.path.query=search.value;
       if (adjacent && follow) {
         const position=matches===entries?(currentRank ?? -1):matches.findIndex(row=>row.page===view.page && row.key===view.selected);
@@ -878,7 +921,7 @@ globalThis.ZephyrClassDiagram = (() => {
     }
     function field(id,file) {
       const edge=view.diagram.edges[id];
-      return [edge.label,(!edge.label || file) && view.terms[edge.kind],file,'L'+edge.line,
+      return [edge.label,(!edge.label || file) && view.terms[edge.kind],file,'L'+edge.line+columnSuffix(edge),
         edge.conditional && t('条件','Conditional')].filter(Boolean).join(' · ');
     }
     const describe=id=>segment(id)+' · '+field(id);

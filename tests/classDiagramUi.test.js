@@ -373,7 +373,7 @@ function check_class_finder(check,t) {
   const record={...large,id:'b',name:'RegisterFile',file:'file:///regs.h',members:large.members.slice()};
   record.members[4888]={name:'struct Screen *active, *backup',line:4890};
   const local={nodes:[large,record,nodes[1]],edges:[
-    ...['active','backup'].map(label=>({from:'b',to:'a',label,kind:'association',line:4891,member:4888})),
+    ...['active','backup'].map((label,i)=>({from:'b',to:'a',label,kind:'association',line:4891,column:i*9,member:4888})),
     {from:'b',to:'bus',label:'device',kind:'association',line:4999,member:4997}
   ]};
   view.update(local,false,uri,6);view.visit('a');
@@ -413,6 +413,10 @@ function check_class_finder(check,t) {
   check(q('.uml-member-dialog input').value==='slot4999 L5001' && choices()[0].hasAttribute('aria-current') &&
     cache===view.index.memberLists.get('b'),'reopen a cached member search at the chosen field');
   filterMembers('#4889');check(choices().length===2,'keep separate relationship choices under a shared number');
+  filterMembers('#4889 L4890:10');check(!choices().length,'never apply a column to the first line of a split declaration');
+  filterMembers('#4889 regs.h:4891:12');
+  check(choices().length===1 && choices()[0].dataset.result==='edge:1' && !view.index.lines,
+    'match inside the backup identifier without indexing the entire diagram');
   filterMembers('#4889 backup L4891');check(choices().length===1 && choices()[0].dataset.result==='edge:1','match the exact declarator');
   choices()[0].click();
   check(member('.uml-evidence').dataset.memberIndex==='4888' && selectedWire.classList.contains('picked') && events.length===count,
@@ -1231,7 +1235,7 @@ function check_group_ports(check,t) {
   check(markedName()==='tx5' && view.index.plans.get(view.focus).declarations.values().next().value.visible===visible,
     'reuse the visible field index when crossing groups');
 
-  const uri='file:///columns.h';
+  const uri='file:///C%3A/demo/src/columns.h';
   const line='  '+sender.members[0].name+'; '+sender.members[1].name+';';
   const located={...shifted,edges:shifted.edges.map(edge=>({...edge,column:line.indexOf(edge.label)}))};
   view.update(located,false,uri,9);
@@ -1257,10 +1261,34 @@ function check_group_ports(check,t) {
   const matchedFields=view.adjacentWalk.rows;
   check(view.follow_line(22,uri,first) && view.adjacentWalk.rows===matchedFields &&
     view.adjacentFilter.at===0 && markedName()==='tx1','source column moves within the retained field filter');
+  const lines=view.index.lines;
+  const lookup=value=>{
+    const dialog=q('.uml-finder[open]'),box=dialog.querySelector('input[type=search]');
+    box.value=value;box.dispatchEvent(new Event('input'));
+    return dialog.querySelectorAll('[data-result]');
+  };
+  q('.uml-find').click();
+  check(!lookup('L22:0').length && !lookup('22:'+(first+4)).length && !lookup('other.h:22:'+(end+1)).length,
+    'reject column zero, punctuation and a mismatched source file');
+  check(lookup('src/columns.h:22:'+(end+1)).length===1 && !lookup('rc/columns.h:22:'+(end+1)).length &&
+    lookup('C:\\demo\\src\\columns.h:22:'+(end+1)).length===1,'match full path components in pasted compiler locations');
+  const hit=lookup('COLUMNS.H:22:'+(end+4));
+  check(hit.length===1 && hit[0].dataset.result==='edge:11' && hit[0].title.endsWith('L22:'+(end+1)) &&
+    view.index.lines===lines,'reuse the editor index and show the start column of the matched name');
+  q('.uml-finder[open] .uml-find-bar button').click();
+  selectField('#3 L22:'+(end+1),11);
+  check(view.focus==='Queue' && view.page===2 && markedName()==='tx10' && !view.adjacentWalk,
+    'a location can narrow one declaration without leaving the incoming side');
+  q('.uml-history').click();
+  lookup('columns.h:22:'+(first+1));
+  check(q('[data-history-step]') && !q('[data-history-step="0"]'),'filter history by exact source position');
+  q('.uml-history-dialog .uml-find-bar button').click();
   const broken={nodes:[owner,nodes[2]],edges:batch.slice(0,2).map(edge=>({...edge,line:23,column:0}))};
   view.update(broken,false,'file:///alias.h',10);
   check(!view.follow_line(23,'file:///alias.h',0) && view.ambiguous,
     'overlapping candidates at one source position stay ambiguous');
+  q('.uml-find').click();
+  check(lookup('23:1').length===2,'show all coincident fields instead of guessing');
   broken.edges[1].column=5;
   view.update(broken,false,'file:///alias.h',11);
   check(!view.follow_line(22,'file:///alias.h',5) && view.follow_line(23,'file:///alias.h',0) && markedName()==='tx0',
@@ -1340,6 +1368,7 @@ function check_type_path(check,t) {
     link(i,i+1,'next');
     if (i===20) link(i+1,i,'backup');
   }
+  edges[21].column=5;
   view.update(graph,false,source,3);view.visit('n0');
   const controls=q('.uml-type-nav');
   const query=(input,value)=>{input.value=value;input.dispatchEvent(new Event('input'));};
@@ -1355,6 +1384,8 @@ function check_type_path(check,t) {
   check(rows().length===10 && rows()[0].textContent.includes('11 / 26'),'browse links without changing selection');
   query(input,'#21 Layer20 nodes.h');check(rows().length===2,'same step in both directions');
   query(input,'#2 backup');check(!rows().length,'segment number is exact');
+  query(input,'#21 nodes.h:31:8');
+  check(rows().length===1 && rows()[0].textContent.includes('L31:6'),'show the exact field location in the reverse segment');
   query(input,'#21 backup L31');
   check(rows().length===1 && rows()[0].textContent.includes('Layer20 ← Layer21'),'match exact reverse relation and source');
   rows()[0].click();
