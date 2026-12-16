@@ -1391,6 +1391,36 @@ test('Zephyr list-tables use original lines and selectable columns across prose,
     assert.equal(item.preview.slice(token.offset,token.offset+token.text.length),token.text);
 });
 
+test('RST table text filters span sibling cells without changing hit coordinates or crossing rows',()=>{
+  const index=new ManualIndex();
+  const lines=['Keys','====','','Ctrl outside','cursor unrelated','','.. list-table:: Keys',
+    '   :header-rows: 1','','   * - Ctrl header','     - cursor','   * - :kbd:`Ctrl+a`',
+    '     - Moves the cursor','       to the beginning.','   * - :kbd:`Ctrl+b`',
+    '     - Moves the cursor backward. Ctrl repeat','   * - Ctrl+c','     - Clear',
+    '','Ctrl after','','.. list-table::','','   * - Ctrl+d','     - Delete at cursor'];
+  index.add('doc','doc/keys.rst',lines.join('\r\n'));
+  const [item]=index.search({query:'Ctrl'}).items;
+  const page=filter=>index.matchPage(item,0,filter,3);
+  assert.deepEqual(page('cursor').rows.map(r=>r.line),[12,15,16,24]);
+  const matched=page('cursor @col:1');
+  assert.deepEqual(matched.columnCounts,[3,1]);
+  assert.deepEqual(matched.rows.map(r=>[r.line,r.column]),[[12,13],[15,13],[24,7]]);
+  assert.equal(matched.retained,1);
+  assert.equal(matched.rows[0].context,'Moves the cursor to the beginning.');
+  assert.equal(matched.rows[0].before,'');
+  assert.equal(matched.rows[0].after,'+a');
+  assert.equal(page('backward @col:2').rows[0].context,'Ctrl+b');
+  assert.deepEqual(page('cursor beginning @table L12:14').rows.map(r=>r.at),[2]);
+  assert.equal(page('cursor beginning @table L13').total,0);
+  assert.equal(page('cursor clear').total,0);
+  assert.equal(page('cursor @example').total,0);
+  const next=index.occurrence(item,1,false,'cursor @col:1');
+  assert.equal(next.line,15);
+  assert.equal(next.point.at,3);
+  assert.equal(next.point.column,13);
+  assert.equal(index.matchPage(item,0,'cursor @col:1').rows[1].context,matched.rows[1].context);
+});
+
 test('a short RST table near the end keeps the worker window shared with surrounding prose',()=>{
   const index=new ManualIndex();
   index.add('doc','doc/clock.rst',['Timer','=====','','preamble '.repeat(450),'','Watch idle.',

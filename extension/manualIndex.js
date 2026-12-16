@@ -693,6 +693,7 @@ function markScopes(blocks,tables,offsets) {
 function tableColumns(row,{offsets,starts}) {
   const columns=new Uint16Array(offsets.length),names=new Map(),totals=new Map();
   const {body}=row;
+  const dataRows=[];
   function assign(i,column,headers) {
     columns[i]=column;
     totals.set(column,(totals.get(column) || 0)+1);
@@ -704,10 +705,12 @@ function tableColumns(row,{offsets,starts}) {
     if (rows) {
       let i=occurrencesBefore(offsets,rows[head].start);
       for (let r=head;r<rows.length && offsets[i]<to;r++) {
+        const first=i;
         for (const [index,cell] of rows[r].cells.entries()) {
           while (offsets[i]<cell.start) i++;
           while (offsets[i]<cell.end) assign(i++,index+1,headers);
         }
+        if (i>first) dataRows.push(rows[r]);
       }
       continue;
     }
@@ -737,7 +740,25 @@ function tableColumns(row,{offsets,starts}) {
   // Keep the message small for wide tables. Exact @col:N filters still work.
   const options=[...names].sort(([a],[b])=>a-b).slice(0,64);
   const columnCounts=new Map(options.map(([n])=>[n,totals.get(n)]));
-  return {columns,options,columnCounts};
+  if (!dataRows.length) return {columns,options,columnCounts};
+  const rowStarts=Uint32Array.from(dataRows,r=>r.start);
+  return {columns,options,columnCounts,rowStarts,dataRows};
+}
+
+// Markdown rows occupy one source line. In RST, one list-table row can
+// span many lines. Reuse the parser's cells and keep source ranks intact.
+function dataRow(positions,id) {
+  if (!positions.rowStarts || !positions.columns[id]) return;
+  const offset=positions.offsets[id];
+  return positions.dataRows[rankAtOrBefore(positions.rowStarts,offset)];
+}
+
+function companionCell(body,record,column) {
+  const cell=record.cells.find((c,i)=>i!==column-1 && c.start<c.end);
+  if (!cell) return;
+  const value=body.slice(cell.start,Math.min(cell.start+160,cell.end))
+    .replace(/:[\w-]+:`([^`]+)`/g,'$1').trim().replace(/\s+/g,' ');
+  return value.length>76 || cell.end-cell.start>160 ? value.slice(0,75)+'…' : value;
 }
 
 const columnTerm=/^@col:(\d+)$/;
@@ -878,10 +899,21 @@ function filterPositions(row,positions,filter) {
     end=Math.min(end,boundary(+(through ?? lastLine ?? line),stop ? +stop : undefined));
     if (start>=end) return new Uint32Array();
   }
-  const accepts=i=>{
-    if (!words.length) return true;
-    const text=row.body.slice(starts[i],starts[i+1]).toLowerCase();
-    return words.every(word=>text.includes(word));
+  // One comparison per logical row, even across multiple matching cells.
+  // Address limits still apply to the source position of each hit.
+  let previous,accepted;
+  const accepts=(line,id)=>{
+    const record=dataRow(positions,id);
+    const key=record ?? line;
+    if (previous!==key) {
+      previous=key;
+      const text=record
+        ? record.cells.map(c=>row.body.slice(c.start,c.end)).join(' ')
+        : row.body.slice(starts[line],starts[line+1]);
+      const normalized=text.toLowerCase();
+      accepted=words.every(word=>normalized.includes(word));
+    }
+    return accepted;
   };
   if (scoped) {
     const from=occurrencesBefore(offsets,start);
@@ -895,7 +927,7 @@ function filterPositions(row,positions,filter) {
     for (let i=from;i<to;) {
       const line=rankAtOrBefore(starts,offsets[i]);
       const stop=starts[line+1] ?? end;
-      const include=accepts(line);
+      const include=accepts(line,i);
       do {
         if (include) matches.push(i);
         i++;
@@ -918,7 +950,7 @@ function filterPositions(row,positions,filter) {
     const source=positions.lines[index];
     if (source!==last) {
       last=source;
-      include=accepts(source);
+      include=accepts(source,index);
     }
     if (include) ids[used++]=index;
   }
@@ -1686,7 +1718,8 @@ class ManualIndex {
     if (needsColumns && current.tableCount && !current.columns) Object.assign(current,tableColumns(row,current));
     if (filter) matchingPositions(row,current,filter);
     current.bytes=current.offsets.byteLength+current.starts.byteLength+
-      (current.lines?.byteLength || 0)+(current.inside?.byteLength || 0)+(current.columns?.byteLength || 0);
+      (current.lines?.byteLength || 0)+(current.inside?.byteLength || 0)+(current.columns?.byteLength || 0)+
+      (current.rowStarts?.byteLength || 0)+8*(current.dataRows?.length || 0);
     if (current.recent) {
       const buffers=new Set();
       if (current.partition) for (const {ids} of current.partition.lists.values()) buffers.add(ids);
@@ -1763,11 +1796,25 @@ class ManualIndex {
       const index=ids ? ids[i] : i;
       const offset=offsets[index],end=offset+item.match.length;
       const {line,column}=sourcePoint(starts,offset);
-      const first=starts[line],last=(starts[line+1] ?? row.body.length+1)-1;
+      const record=dataRow(positions,index);
+      const col=positions.columns?.[index];
+      const cell=record?.cells[col-1];
+      let first=Math.max(starts[line],cell?.start ?? 0);
+      let last=(starts[line+1] ?? row.body.length+1)-1;
+      // Hide a standalone role wrapper only when the entire hit is
+      // inside its label. Searching for the role itself must still work.
+      if (cell && cell.end-cell.start<=160) {
+        const label=/^:[\w-]+:`([^`\n]+)`$/.exec(row.body.slice(cell.start,cell.end))?.[1];
+        if (label && offset>=cell.end-1-label.length && end<cell.end) {
+          first=cell.end-1-label.length;
+          last=cell.end-1;
+        }
+      }
       const prefix=row.body.slice(Math.max(first,offset-28),offset);
       rows.push({
         at:index,line:row.line+line,column,
-        before:(column>28 && !/^\s/.test(prefix)?'…':'')+prefix.trimStart(),
+        ...(record && {context:companionCell(row.body,record,col)}),
+        before:(offset-first>28 && !/^\s/.test(prefix)?'…':'')+prefix.trimStart(),
         match:row.body.slice(offset,end),
         after:row.body.slice(end,Math.min(last,end+56)).trimEnd()+(last>end+56?'…':'')
       });

@@ -1209,6 +1209,7 @@
     });
     const snippet=el('code','');
     snippet.append(row.before,el('mark','',row.match),row.after);
+    if (row.context) snippet.append(el('small','match-cell-context',row.context));
     choice.append(el('span','','L'+row.line+':'+(row.column+1)),snippet);
     return choice;
   }
@@ -1314,6 +1315,12 @@
       if (control.isConnected && retained!==undefined) applyRank({filter,at:retained,total},data.markScope);
       else if (control.isConnected) openList(item,false,filter);
       return true;
+    }
+    if (item && (data.columns || data.tableCount || rows.some(row=>row.context))) {
+      matchFilter.placeholder=t('同一行或表格行的文字、L20-40','Line or table row text, L20-40');
+      matchFilter.setAttribute('aria-label',matchFilter.placeholder);
+      matchFilter.title=t('可用同一表格行的其他列筛选。行号和列号仍按命中起点计算。',
+        'Filter by other cells in the same row. Line and column ranges apply to the match start.');
     }
     showColumns(data.columns,filter,data.columnCounts);
     scopes.hidden=!item || !(data.exampleCount || data.tableCount);

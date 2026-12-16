@@ -245,6 +245,10 @@ details[open] .where {display:none;}
   box-shadow:inset 3px 0 var(--vscode-focusBorder,Highlight);
 }
 .match-rows code {font:inherit;color:var(--vscode-editor-foreground,CanvasText);overflow-wrap:anywhere;}
+.match-cell-context {
+  display:block;margin-top:.1em;color:var(--vscode-descriptionForeground,inherit);
+  font:var(--vscode-font-size,13px)/1.35 var(--vscode-font-family,sans-serif);
+}
 .match-rows button+button {border-top-color:var(--rule);}
 .match-rows mark {background:var(--vscode-editor-findMatchHighlightBackground,rgba(210,160,0,.3));color:inherit;font-weight:600;}
 mark.current-hit {
