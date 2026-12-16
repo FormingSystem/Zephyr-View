@@ -822,6 +822,7 @@ class ManualIndex {
     this.fileHits = new Map();
     this.positionTables=new Map();
     this.contexts = new Map();
+    this.rstWindows = new Map();
     this.windowLinks = new WeakMap();
     this.blocks = new WeakMap();
     this.signatureHits=new WeakMap();
@@ -896,6 +897,7 @@ class ManualIndex {
     this.fileHits.clear();
     this.positionTables.clear();
     this.contexts.clear();
+    this.rstWindows.clear();
     this.windowLinks = new WeakMap();
     this.annotationHits.delete(this.contents);
     this.exampleRankings.delete(this.contents);
@@ -1713,8 +1715,9 @@ class ManualIndex {
     const expanded=whole && expandable;
     const limit=expanded ? body.length : focus ? Math.max(previewLimit,focus.end-focus.start+1200) : previewLimit;
     let formatted = !block && row.markdown && require('./manualMarkdown').markdownWindow(row,found,limit);
+    const rst=!block && !focus && kind==='doc' && file.endsWith('.rst');
     const anchor=focus ? focus.start : found;
-    const begin=formatted?.begin ?? (block || expanded || (focus && body.length<=limit) ? 0 : Math.max(0,anchor-600));
+    const begin=formatted?.begin ?? (block || expanded || ((rst || focus) && body.length<=limit) ? 0 : Math.max(0,anchor-600));
     // Even an unformatted Markdown excerpt needs its original quote
     // markers. A standalone example already has section-relative offsets.
     const sourceBody=block ? body : row.markdown?.original ?? body;
@@ -1722,7 +1725,12 @@ class ManualIndex {
     const complete = !begin && body.length === preview.length;
     const examples=kind==='api' ? [] : block ? [blockPreview(body,block,point ? found : undefined)]
       : codeExamples(this.examplesFor(row),preview,begin,point ? found-begin : -1);
-    if (!block && !focus && kind==='doc' && file.endsWith('.rst')) formatted=rstWindow(preview,begin,examples);
+    if (rst) {
+      // A hit on an example directive exposes its source instead of a
+      // card. Reuse only the same fragment with the same visible cards.
+      const key=[id,begin,...examples.map(sample=>sample.start)].join(':');
+      formatted=reuseReading(this.rstWindows,key,()=>rstWindow(preview,begin,examples));
+    }
     const {references,settings,apis}=this.previewLinks(row,formatted,preview,begin);
     for (const sample of examples) {
       let links=apis?.get(sample.start);

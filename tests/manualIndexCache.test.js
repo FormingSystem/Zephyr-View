@@ -187,3 +187,35 @@ test('a shared Markdown window reuses symbol lookups without caching the active 
   assert.deepEqual(updated.examples[1].apis,[{name:'transfer',total:2},{name:'reset_bus',total:1}]);
   assert.ok(updated.references.includes('reset_bus'));
 });
+
+test('RST reading keeps eight windows, isolating example syntax and invalidating API links',()=>{
+  const index=new ManualIndex();
+  const long=Array.from({length:90},(_,i)=>'* Sensor '+i+' **device_ready**').join('\n');
+  index.add('doc','bus.rst','Device\n======\n\ndevice_ready\n\n'+long+'\n\n.. code-block:: c\n\n   device_ready();');
+  const query={kind:'doc',query:'device_ready'};
+  const entry=index.search(query).items[0];
+  const last=index.occurrence(entry,91);
+  assert.equal(last.markdown,entry.markdown);
+  assert.equal(last.clipped,undefined);
+  assert.equal(last.examples[0].active,0);
+  assert.equal(entry.examples[0].active,undefined);
+  assert.equal(index.markdownMatches(last).matches.length,92);
+  assert.equal(index.markScope(last,index.markdownMatches(last),'Sensor').ids.length,90);
+  const directive=index.search({kind:'doc',query:'code-block'}).items[0];
+  assert.notEqual(directive.markdown,last.markdown);
+  assert.equal(directive.examples,undefined);
+  assert.equal(index.occurrence(entry,12).markdown,entry.markdown);
+  index.add('api','tx.h','/** Ready. */ int device_ready(void);');
+  assert.equal(index.rstWindows.size,0);
+  const changed=index.search(query).items[0];
+  assert.notEqual(changed.markdown,entry.markdown);
+  assert.deepEqual(changed.references,['device_ready']);
+  assert.deepEqual(changed.examples[0].apis,[{name:'device_ready',total:1}]);
+  index.add('doc','more.rst',long+'\n'+long);
+  const wide=index.search({...query,within:'more.rst'}).items[0];
+  for (let i=40;i<58;i++) {
+    const current=index.occurrence(wide,i);
+    assert.equal(current.preview.slice(current.point.offset,current.point.offset+12),'device_ready');
+  }
+  assert.equal(index.rstWindows.size,8);
+});
