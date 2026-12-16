@@ -3414,6 +3414,43 @@ test('ordinary value matches navigate cached locals and watches without requesti
       check(!valueMatches.row && !panel.querySelector('.studio-current-value') && actions.join()==='inspect','new view invalidates selection');
     }}));
 
+test('changes only follows a picked value and returns to the exact local or watch without scanning the query twice',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],bar=ZephyrStudioToolbar.mount(document.getElementById('commands'),(_,en)=>en,(_,a)=>actions.push(a.op));
+      const frame={id:5,name:'process',line:10,path:'src/main.c'};
+      const state={active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],thread:{id:9}};
+      const variables=Array.from({length:400},(_,i)=>({name:'sensor_'+i,type:i%2?'int':'bool',value:'ok',
+        previous:i%4===3?'wait':undefined}));
+      const show=(viewId,names)=>bar.update({...state,inspection:{frameId:5,viewId,previousLine:9,variables,scopes:[],path:[],
+        watches:names.map(expression=>({expression,value:'int ok',previous:'wait'}))}});
+      bar.trust(true);bar.update(state);bar.panelButtons.inspector.click();show(1,['sensor_399','sensor_y']);
+      const {panel,search,filter,rows,jump,valueMatches}=bar.inspector;
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      panel.style.width='min(100%,280px)';
+      search.value='sensor int';search.dispatchEvent(new Event('input'));
+      let reads=0;
+      for (const row of rows.slice(0,variables.length)) {
+        const text=row.text;
+        Object.defineProperty(row,'text',{get(){reads++;return text;}});
+      }
+      valueMatches.visit(99);filter.focus();filter.click();
+      check(!reads && jump.current===rows[199] && jump.current.index===49 && document.activeElement===filter,
+        'activate the same change and retain focus');
+      jump.next.click();filter.click();
+      check(valueMatches.rank===101 && valueMatches.row===rows[203] && !reads,'continue from a later local');
+      valueMatches.visit(199);filter.click();jump.next.click();
+      check(jump.current===rows[400],'same name belongs to a different watch');
+      show(1,['sensor_y','sensor_399']);filter.click();
+      check(valueMatches.row===rows[401] && valueMatches.rank===201 && !reads,'follow expression after watches reorder');
+      filter.click();jump.previous.click();filter.click();
+      check(valueMatches.row===rows[400] && panel.scrollWidth<=panel.clientWidth,'start a round trip from a watch');
+      valueMatches.visit(0);filter.click();filter.click();
+      check(valueMatches.row===rows[1],'an unchanged match keeps its original place');
+      valueMatches.visit(99);filter.click();show(2,['sensor_x']);filter.click();
+      check(!valueMatches.row && !jump.current && actions.join()==='inspect','a new view cannot inherit the selected row');
+    }}));
+
 test('combined value filters narrow just the candidates and undo locally without retaining a previous view',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',exercise:()=>{

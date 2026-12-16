@@ -1606,11 +1606,19 @@ globalThis.ZephyrStudioToolbar = (() => {
       const at=this.recent.findIndex(item=>item.query===query && item.enabled===enabled);
       let result=base ? this.unfiltered : at>=0 && this.recent.splice(at,1)[0];
       if (!result) {
-        const indices=this.find(query,terms,enabled);
-        const changed=[];
-        for (const index of indices) {
-          const row=this.rows[index];
-          if (row.changed) changed.push(row);
+        // A changes-only toggle is the exact subset already found for this
+        // query. Watches are indexed separately and can still arrive later.
+        let indices,changed;
+        if (enabled && this.current?.query===query) {
+          changed=this.current.changed;
+          indices=changed.map(row=>row.sourceIndex);
+        } else {
+          indices=this.find(query,terms,enabled);
+          changed=[];
+          for (const index of indices) {
+            const row=this.rows[index];
+            if (row.changed) changed.push(row);
+          }
         }
         result={query,enabled,indices,count:indices.length,changed,offsets:new Map()};
       }
@@ -1776,6 +1784,18 @@ globalThis.ZephyrStudioToolbar = (() => {
     move(delta) {
       this.visit(((this.rank ?? (delta<0 ? 0 : -1))+delta+this.count)%this.count);
     }
+    visitChange(row) {
+      if (this.root.hidden) return;
+      // Both lists use source order. A local and a watch can have identical
+      // names, so only follow the same visible row in the current inspection.
+      let low=0,high=this.count;
+      while (low<high) {
+        const mid=Math.floor((low+high)/2);
+        if (this.index(mid)<row.sourceIndex) low=mid+1;
+        else high=mid;
+      }
+      if (low<this.count && this.inspector.rows[this.index(low)]===row) this.visit(low);
+    }
     visit(rank) {
       const {panel,tools}=this.inspector;
       if (this.root.hidden || panel.hidden) return;
@@ -1832,7 +1852,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.changeCount=el('span');
       this.summary=el('span','',this.compareSource,this.changeCount);
       this.summary.setAttribute('role','status');
-      this.filter=button(t('仅看变化','Changes only'),()=>this.applyFilter(!this.onlyChanges));
+      this.filter=button(t('仅看变化','Changes only'),()=>this.toggleChanges());
       this.jump=new ChangeNavigator(t);
       this.changes=el('div','studio-step-changes',this.summary,this.filter,this.jump.root);
       this.search=el('input');this.search.type='search';
@@ -1943,12 +1963,25 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.search.focus({preventScroll:true});
       this.search.setSelectionRange(saved.query.length,saved.query.length);
     }
+    toggleChanges() {
+      const selected=this.valueMatches.row;
+      const linked=this.localFilters?.linkedChange;
+      this.applyFilter(!this.onlyChanges);
+      if (this.onlyChanges && selected && this.jump.visible[selected.index]===selected) {
+        this.localFilters.linkedChange=true;
+        this.jump.select(selected);
+        revealRow(this.panel,this.tools,selected.cell);
+      } else if (linked && this.jump.current) this.valueMatches.visitChange(this.jump.current);
+    }
     applyFilter(changes,group=this.group,cleared) {
       const top=this.watchVisit?.top ?? this.variableVisit?.top ?? this.panel.scrollTop;
       this.localFilters?.current?.offsets.set(this.group,top);
       // The last query and its cached offsets must expire together on a new
       // inspection. Never keep the values or their DAP references for undo.
-      if (this.localFilters) this.localFilters.cleared=cleared;
+      if (this.localFilters) {
+        this.localFilters.cleared=cleared;
+        this.localFilters.linkedChange=false;
+      }
       this.clearReadback();
       this.group=group;
       this.filterChanges(changes);
@@ -2223,7 +2256,10 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     indexRow(row,...nodes) {
       const item={nodes,changed:row.previous!==undefined,text:this.rowText(row),expression:row.expression};
-      if (item.changed) this.jump.index(item,row);
+      if (item.changed) {
+        item.sourceIndex=this.rows.length;
+        this.jump.index(item,row);
+      }
       this.rows.push(item);
     }
     filterRows(start,end,terms,exclude=false) {
