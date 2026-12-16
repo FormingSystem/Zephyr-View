@@ -499,13 +499,19 @@ test('reopening entry traces reuses four searches but never stale build evidence
   const site={direction:'call',name:'sink',line:8,column:3,targets:[0],conditional:true};
   const functions=Array.from({length:5},(_,id)=>({id,name:id?'task'+id:'sink',calls:id===1?[site]:[]}));
   const entries=[{name:'worker',targets:[1]}];
-  const nav={action(){},view:{},states:new Map(),index:ZephyrCallPath.index({functions,entries})};
+  // Trace from a caller list without a rendered results page. The trace
+  // cache is independent of any controls parked for Back to callers.
+  const list={querySelector:()=>null};
+  const root={querySelector:selector=>selector==='.call-list' ? list : null};
+  const nav={root,render(){},action(){},view:{},states:new Map(),index:ZephyrCallPath.index({functions,entries})};
   const sources=ZephyrCallSources.mount(nav);
-  sources.redraw=()=>{};
   const open=id=>{
     sources.cancel();
     nav.view.selected=id;
-    sources.start();
+    sources.query='caller filter';
+    sources.openSources(false);
+    assert.equal(sources.callers.query,'caller filter');
+    assert.equal(sources.query,'');
     return sources.trace;
   };
   const initial=open(0),second=open(1);
