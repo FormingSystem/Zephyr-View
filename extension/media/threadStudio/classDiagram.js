@@ -417,7 +417,7 @@ globalThis.ZephyrClassDiagram = (() => {
         const choice=button(el('span','',name),()=>{
           if (!dialog.open) return;
           dismiss();
-          if (route) view.pathStep(route.choices.get(row.edgeIndex),row.edgeIndex);
+          if (route) view.showPathLink(row.edgeIndex);
           else if (adjacent) view.locateAdjacent(matches,start+i,kind,search.value.trim());
           else if (members) {
             const query=search.value.trim();
@@ -592,25 +592,33 @@ globalThis.ZephyrClassDiagram = (() => {
     return start===end?start:start+' … '+end;
   }
 
+  function fieldKey(edge) {
+    if (edge?.member!==undefined) return edge.from+':member:'+edge.member;
+  }
+
+  // A shared declaration identifies a wire only if it was already selected.
+  function indexField(positions,edge,id) {
+    const key=fieldKey(edge);
+    if (key) positions.set(key,positions.has(key)?-1:id);
+  }
+
   // Reuse the footer for the active list. The controls stay in the same
   // position as labels change, even when the next edge is on another page.
   function adjacentWalk(view,rows) {
     const {t}=view;
     const direction=directionLabels(t)[view.adjacentFilter.kind] || t('关系','Links');
-    const fieldKey=({edge})=>edge.member===undefined?undefined:edge.from+':member:'+edge.member;
     let positions;
     function position(key) {
       if (!key) return -1;
       const {at}=view.adjacentFilter;
-      if (rows[at].key===key || fieldKey(rows[at])===key) return at;
+      if (rows[at].key===key || fieldKey(rows[at].edge)===key) return at;
       // A click on a field with two declarators must not guess a wire.
       // The active walk shares this reverse index across pages and source picks.
       if (!positions) {
         positions=new Map();
         rows.forEach((row,i)=>{
           positions.set(row.key,i);
-          const field=fieldKey(row);
-          if (field) positions.set(field,positions.has(field)?-1:i);
+          indexField(positions,row.edge,i);
         });
       }
       return positions.get(key) ?? -1;
@@ -653,9 +661,12 @@ globalThis.ZephyrClassDiagram = (() => {
 
   function pathBar(view,steps) {
     const {index,t}=view;
-    const choices=new Map();
+    const choices=new Map(),fields=new Map();
     steps.forEach(({links},step)=>{
-      for (const {index:id} of links) choices.set(id,step);
+      for (const {index:id,edge} of links) {
+        choices.set(id,step);
+        indexField(fields,edge,id);
+      }
     });
     function segment(id) {
       const edge=view.diagram.edges[id],step=choices.get(id),{from,to}=steps[step];
@@ -685,19 +696,27 @@ globalThis.ZephyrClassDiagram = (() => {
         const option=el('option','',describe(id));
         option.value=String(id);picker.append(option);
       }
-      picker.onchange=()=>view.pathStep(choices.get(Number(picker.value)),Number(picker.value));
+      picker.onchange=()=>view.showPathLink(Number(picker.value));
     }
     const caption=el('span','');
     caption.setAttribute('aria-hidden','true');
     const control=el('label','uml-path-choice',caption,ThreadStudioUI.toolIcon('chevron-down'),picker);
-    const prev=view.action('chevron-left',t('上一段关系','Previous link'),()=>view.pathStep(view.path.step-1));
-    const next=view.action('chevron-right',t('下一段关系','Next link'),()=>view.pathStep(view.path.step+1));
+    const prev=view.action('chevron-left',t('上一段关系','Previous link'),()=>view.showPathLink(view.path.chosen[view.path.step-1]));
+    const next=view.action('chevron-right',t('下一段关系','Next link'),()=>view.showPathLink(view.path.chosen[view.path.step+1]));
     const back=button(t('返回起点','Back to start'),()=>view.revisit(view.back));
     back.title=title;
     const root=el('div','uml-path',prev,control,next,back);
     return {
       root,picker,
       dispose(){list?.dispose();root.remove();},
+      edgeFor(key) {
+        if (key.startsWith('edge:')) {
+          const id=Number(key.slice(5));
+          return choices.has(id)?id:-1;
+        }
+        const current=view.path.chosen[view.path.step];
+        return fieldKey(view.diagram.edges[current])===key?current:(fields.get(key) ?? -1);
+      },
       select(id) {
         const step=choices.get(id);
         if (step===undefined) return false;
@@ -824,15 +843,31 @@ globalThis.ZephyrClassDiagram = (() => {
       if (!steps.length || this.stale) return;
       this.remember(this.back);this.forward=[];
       this.path={steps,chosen:steps.map(step=>step.links[0].index)};
-      this.pathStep(0);
+      this.showPathLink(this.path.chosen[0]);
     }
 
-    pathStep(step,id=this.path.chosen[step]) {
+    followPath(key,origin) {
+      if (!this.pathBar) return false;
+      const id=this.pathBar.edgeFor(key);
+      if (id<0) return false;
+      this.showPathLink(id,origin);
+      return true;
+    }
+
+    showPathLink(id,origin) {
       const row=this.index.byEdge[id];
       if (!row || this.stale) return;
-      this.reveal(row,false);
-      this.revealInCanvas(this.grid.querySelector('button.picked'),this.grid.querySelector('.uml-evidence'));
-      this.pathBar.picker.focus({preventScroll:true});
+      // Keep the current layout when the same pair is already in view.
+      // A jump to a different group still belongs to this path's history.
+      if (origin && this.grid.querySelector('button[data-uml-edge="'+id+'"]')) {
+        this.selected=row.key;
+        this.revealField(this.diagram.edges[id],true);
+        this.highlight();
+      } else this.reveal(row,false);
+      const label=this.grid.querySelector('button.picked'),field=this.grid.querySelector('.uml-evidence');
+      this.revealInCanvas(label,field);
+      if (!origin) this.pathBar.picker.focus({preventScroll:true});
+      else if (origin!=='source') (origin==='field'?field:label).focus({preventScroll:true});
     }
 
     visit(id,viaCard=false) {
@@ -1049,7 +1084,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const continuing=direction || origin;
       if (!continuing && !(match?.rows.length>1) && row.edgeIndex!==undefined && this.pathBar?.select(row.edgeIndex)) {
         this.memberMatch=match;
-        this.pathStep(this.path.step,row.edgeIndex);
+        this.showPathLink(row.edgeIndex);
         return;
       }
       const node=this.index.nodes.get(row.focus);
@@ -1200,7 +1235,7 @@ globalThis.ZephyrClassDiagram = (() => {
       if (this.stale) return;
       if (this.ambiguous) this.showCandidates();
       const origin=key.startsWith('edge:')?'wire':'field';
-      if (this.followMemberMatch(key,origin) || this.followAdjacent(key,origin)) {
+      if (this.followMemberMatch(key,origin) || this.followAdjacent(key,origin) || this.followPath(key,origin)) {
         this.onLine(line,file);
         return;
       }
@@ -1229,7 +1264,8 @@ globalThis.ZephyrClassDiagram = (() => {
         item.classList.toggle('uml-evidence',Boolean(declaration));
         if (item.tagName==='BUTTON') {
           item.setAttribute('aria-pressed',String(picked));
-          item.classList.toggle('uml-link-hit',this.adjacentWalk?.position(item.dataset.pick)>=0);
+          const match=this.adjacentWalk?.position(item.dataset.pick) ?? this.pathBar?.edgeFor(item.dataset.pick);
+          item.classList.toggle('uml-link-hit',match>=0);
         }
       }
     }
@@ -1268,7 +1304,7 @@ globalThis.ZephyrClassDiagram = (() => {
         return false;
       }
       if (this.ambiguous) this.showCandidates();
-      if (this.followAdjacent(row.key,'source')) return true;
+      if (this.followAdjacent(row.key,'source') || this.followPath(row.key,'source')) return true;
       if (row.key!==this.selected && this.followMemberMatch(row.key,'source')) return true;
       const visible=key=>this.grid.querySelector('button[data-pick="'+CSS.escape(key)+'"]');
       const member=row.member===undefined?undefined:row.focus+':member:'+row.member;

@@ -602,8 +602,28 @@ function check_parallel_fields(check,t) {
   const filter=q('.uml-path-dialog input');
   filter.value='L1299';filter.dispatchEvent(new Event('input'));
   q('.uml-path-dialog [data-result="edge:1199"]').click();
+  const pathBar=q('.uml-path'),origin=view.back.length;
+  const pathEditor=document.createElement('input');document.body.append(pathEditor);pathEditor.focus();
+  check(view.follow_line(110,uri) && view.page===2 && q('.uml-path')===pathBar && view.pathBar.picker.value==='10' &&
+    document.activeElement===pathEditor && view.back.length===origin && !jumps.length,
+    'follow the editor across parallel pages without discarding the path or stealing focus');
+  pathEditor.remove();
+  q('[data-more]').click();
+  check(q('[data-member-index="1"]').classList.contains('uml-link-hit'),'identify a path field from another batch');
+  q('[data-member-index="1"]').click();
+  check(view.page===0 && q('.uml-path')===pathBar && view.pathBar.picker.value==='1' && jumps[0]===101 &&
+    q('.uml-evidence')===document.activeElement && view.back.length===origin,
+    'pick a field on the same path and keep the exact declaration focused');
+  q('.uml-path-open').click();
+  check(q('.uml-path-dialog[open] [aria-current]').dataset.result==='edge:1','reopen the path at the new position');
+  q('.uml-path-dialog .uml-find-bar button:last-child').click();
+  q('.uml-path > button:last-child').click();
+  check(!q('.uml-link-hit') && view.page===1 && q('.uml-hit.picked').dataset.umlEdge==='5','return to the original group in one hop');
+  q('.uml-forward').click();
+  check(q('.uml-path-open').value==='1' && view.follow_line(1299,uri),'resume the selected path without replaying it');
+  q('[data-more]').click();
   q('button[data-uml-edge].picked').click();
-  check(view.page===239 && jumps.length===1 && jumps[0]===1299,'the route picker reaches every declaration, opening source only on click');
+  check(view.page===239 && jumps.length===2 && jumps.at(-1)===1299,'the route picker reaches every declaration, opening source only on click');
   // The source index is keyed by declaring type. Browsing incoming links
   // must still stay on the target, even as the editor changes groups.
   view.visit('port',true);
@@ -613,7 +633,7 @@ function check_parallel_fields(check,t) {
   const rank=()=>q('.uml-adjacent-walk output')?.textContent;
   const source=document.createElement('input');document.body.append(source);source.focus();
   check(view.follow_line(122,uri) && view.focus==='port' && view.page===4 && rank()?.endsWith('23 / 1200') &&
-    document.activeElement===source && jumps.length===1 && view.back.length===back,
+    document.activeElement===source && jumps.length===2 && view.back.length===back,
     'follow an incoming field across groups without changing owner, history or editor focus');
   source.remove();
   q('[data-more]').click();
@@ -713,6 +733,11 @@ function check_type_path(check,t) {
   check(q('[data-uml-focus]').value==='end' && q('.uml-evidence').dataset.umlMember.includes('output'),'jump to the declaring type');
   bar.querySelector('button').click();
   check(picker.value==='6' && q('.uml-hit.picked').dataset.umlEdge==='6','previous link remembers the chosen field');
+  const depth=view.back.length;
+  check(view.follow_line(17,source) && picker.value==='7' && view.focus==='end' && view.back.length===depth,
+    'source can cross to a reverse segment');
+  bar.querySelector('button').click();
+  check(picker.value==='6' && view.focus==='root' && jumps.length===1,'retain the earlier parallel choice');
   bar.lastElementChild.click();
   check(!q('.uml-path') && !q('[data-uml-edge="6"]') && q('[data-uml-member].picked') &&
     q('.uml-zoom output').textContent===zoom && jumps.length===1,'return to the original selection, page and zoom without opening source');
@@ -798,6 +823,16 @@ function check_type_path(check,t) {
   check(view.root.querySelectorAll('[data-history-step]').length===33,'retain only the current location and 32 saved snapshots');
   view.update(graph,false,source,5);
   check(!q('.uml-history-dialog') && q('.uml-history').hidden,'invalidate open history on a new revision');
+  edges.push({...edges[0],label:'second'});
+  view.update(graph,false,source,6);
+  q('.uml-find').click();q('[data-kind=types]').click();path('n1').click();
+  const pair=q('.uml-path select');
+  pair.value=String(edges.length-1);pair.dispatchEvent(new Event('change'));
+  const before=paints;
+  q('.uml-evidence').click();
+  check(q('.uml-path select')===pair && pair.value===String(edges.length-1) && paints===before &&
+    view.follow_line(edges[0].line,source) && pair.value===String(edges.length-1),
+    'a shared declaration keeps the explicitly chosen wire without rebuilding the cards');
   view.dispose();view.root.remove();
 }
 
