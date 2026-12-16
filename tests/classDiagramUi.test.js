@@ -1130,8 +1130,19 @@ function check_parallel_fields(check,t) {
   };
   view.canvas.scrollTop+=laneCenter()-view.canvas.clientHeight/2;
   const laneScroll=view.canvas.scrollTop,laneCalls=jumps.length;
+  const stacked=view.canvas.clientWidth<660;
+  const aligned=()=>view.connections.every(({edge,label,stroke})=>{
+    const field=q('[data-owner="hub"] [data-member-index="'+edge.member+'"]').getBoundingClientRect();
+    const box=label.getBoundingClientRect(),mid=field.top+field.height/2;
+    const point=stroke.getPointAtLength(0).matrixTransform(stroke.getScreenCTM());
+    return Math.abs(point.y-mid)<1 && Math.abs(box.top+box.height/2-mid)<130;
+  });
+  check(stacked || aligned(),'place the initial group next to the first five declarations');
   q('.uml-footer button:last-of-type').click();
-  check(laneScroll>0 && Math.abs(view.canvas.scrollTop-laneScroll)<3 && cards.every(card=>card.isConnected) &&
+  // Stacked labels stay put. Side-by-side labels follow the new fields.
+  const readingGroup=stacked?laneScroll>0 && Math.abs(view.canvas.scrollTop-laneScroll)<3:
+    aligned() && laneCenter()>0 && laneCenter()<view.canvas.clientHeight;
+  check(readingGroup && cards.every(card=>card.isConnected) &&
     rowsBefore.filter(row=>row.isConnected).length===50 && remote(0) && !remote(5) &&
     q('button[data-uml-edge]').dataset.umlEdge==='5','retain both cards, unaffected declarations and the visible lane on Next');
   view.canvas.scrollTop=0;
@@ -1139,6 +1150,7 @@ function check_parallel_fields(check,t) {
   check(view.page===11 && laneCenter()>0 && laneCenter()<view.canvas.clientHeight && !remote(55) && remote(5) &&
     seek()===document.activeElement && !view.back.length && jumps.length===laneCalls,
     'bring hidden labels into view on seek without changing focus, history or editor');
+  check(stacked || aligned(),'follow the last five declarations without routing from the middle of the card');
   q('.uml-footer button:first-of-type').click();
   check(view.page===10 && remote(55) && !remote(50) && laneCenter()>0 && laneCenter()<view.canvas.clientHeight,
     'refresh shortcuts and labels on Previous');
@@ -1148,10 +1160,10 @@ function check_parallel_fields(check,t) {
   check(Math.abs(laneCenter()-reading)<3 && !view.selected && view.page===10,
     'zoom around the visible group without picking a relationship');
   q('.uml-zoom button:first-of-type').click();
-  const stacked=view.canvas.clientWidth<660;
   const split=small=>{
     view.canvas.dispatchEvent(new Event('scroll'));
     view.canvas.style.width=small?'340px':'1120px';
+    view.drawWires();
     view.locator.update(true);
   };
   const inView=()=>laneCenter()>0 && laneCenter()<view.canvas.clientHeight;
@@ -1173,6 +1185,16 @@ function check_parallel_fields(check,t) {
   view.canvas.scrollTop=0;
   split(stacked);
   check(view.canvas.scrollTop===0 && !inView(),'leave the user at the top after manually panning away from the group');
+  q('[data-uml-pivot="port"]').click();
+  check(view.focus==='port' && aligned(),'incoming labels follow the declaring peer even in a stacked split');
+  const lane=q('.uml-lane');
+  const offsetBefore=lane.getBoundingClientRect().top;
+  view.drawWires();view.drawWires();
+  check(Math.abs(lane.getBoundingClientRect().top-offsetBefore)<1 && aligned(),
+    'repeated wire draws do not accumulate lane offsets');
+  q('[data-more="hub"]').click();
+  check(!lane.style.top && !q('[data-owner="port"]').style.top,
+    'collapsing the owner resets both card and label offsets');
   view.dispose();view.root.remove();
 }
 

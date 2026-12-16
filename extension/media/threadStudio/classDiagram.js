@@ -2331,8 +2331,44 @@ globalThis.ZephyrClassDiagram = (() => {
       for (const kind of ['composition','inheritance','association']) defs.append(marker(this.diagramId+kind,kind,ink,paper));
       const paths=document.createDocumentFragment();
       const ports=this.fieldPorts(dims);
+      this.alignDeclarations(dims,ports,stacked);
       this.connections.forEach((connection,i)=>this.wire(connection,dims,i,stacked,paths,ports));
       this.wires.replaceChildren(defs,paths);
+    }
+
+    // Center a single fan on its declarations, not on the full height of
+    // an expanded card. In a stack only the second card shares the lane.
+    alignDeclarations(dims,ports,stacked) {
+      if (this.fans.size!==2 || !relationshipPages(this.index,this.focus)[this.page]?.total) return;
+      const {focusCard,target,edge,label}=this.connections[0];
+      const lane=label.parentElement,owner=edge.from===this.focus?focusCard:target;
+      const align=(!stacked || owner===target) && this.openCards.has(edge.from) &&
+        this.connections.every(link=>link.edge.from===edge.from && Number.isInteger(link.edge.member));
+      if (!align && !lane.style.top && !focusCard.style.top && !target.style.top) return;
+      const shift=node=>Number.parseFloat(node.style.top) || 0;
+      const {y,h}=dims(owner),start=y-shift(owner);
+      const {positions}=ports.get(owner);
+      const center=(positions[0]+positions.at(-1))/2-shift(owner);
+      for (const node of [lane,focusCard,target]) {
+        const box=dims(node),old=shift(node);
+        let offset=0;
+        if (align && node!==owner && (!stacked || node===lane) && h>box.h) {
+          const top=Math.max(start,Math.min(center-box.h/2,start+h-box.h));
+          offset=Math.round(top-(box.y-old));
+        }
+        if (offset===old) continue;
+        // Use the same shift for the cached geometry so routing does not
+        // force another layout between moving the lane and drawing wires.
+        node.style.top=offset?offset+'px':'';
+        const delta=offset-old;
+        box.y+=delta;
+        if (node===lane) {
+          for (const link of this.connections) dims(link.label).y+=delta;
+        } else {
+          const side=ports.get(node);
+          side.positions=side.positions.map(value=>value+delta);
+        }
+      }
     }
 
     // Each side of a card has its own fan. Reserve the declaration rows

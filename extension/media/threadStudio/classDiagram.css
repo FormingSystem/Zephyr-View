@@ -119,7 +119,7 @@
 .uml-card {container-type:inline-size; align-self:center; grid-column:3; z-index:1; overflow:clip; display:flex; flex-direction:column; min-width:0;
   min-height:calc(34px + 14px * var(--uml-ports,0)); padding-block-end:calc(11px * var(--uml-tail,0));
   border:1px solid var(--uml-border); border-radius:5px; background:var(--vscode-editor-background);}
-.uml-layout :is(.uml-card,.uml-lane) {grid-row:var(--uml-row);}
+.uml-layout :is(.uml-card,.uml-lane) {grid-row:var(--uml-row); position:relative;}
 .uml-card.uml-focus {grid-column:1; grid-row:1 / span var(--uml-rows); align-self:start; border-color:var(--uml-action);}
 .uml-workspace .uml-card button {display:block; border-radius:0; width:100%; min-width:0; text-align:start; padding:.32em .7em; white-space:normal; overflow-wrap:anywhere; line-height:1.4;}
 .uml-heading {display:flex; align-items:stretch; background:var(--vscode-sideBar-background,var(--vscode-editor-background)); border-bottom:1px solid var(--uml-border);}
