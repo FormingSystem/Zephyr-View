@@ -675,7 +675,7 @@ function check_parallel_fields(check,t) {
   check(q('.uml-adjacent-find').textContent.includes('6–10 / 1200') && q('[data-uml-member]').dataset.memberIndex==='5' &&
     q('button[data-uml-edge]').dataset.umlEdge==='5' && view.index.plans.get('hub')===plan,'advance the compact declarations with the wires');
   const canvas=view.canvas.getBoundingClientRect();
-  if (canvas.width>660) {
+  if (canvas.width>=575) {
     const wire=q('path[data-uml-edge="5"]'),point=wire.getPointAtLength(0).matrixTransform(wire.getScreenCTM());
     const field=q('[data-member-index="5"]').getBoundingClientRect();
     check(Math.abs(point.y-field.top-field.height/2)<1,'anchor the parallel wire to its field');
@@ -1130,7 +1130,7 @@ function check_parallel_fields(check,t) {
   };
   view.canvas.scrollTop+=laneCenter()-view.canvas.clientHeight/2;
   const laneScroll=view.canvas.scrollTop,laneCalls=jumps.length;
-  const stacked=view.canvas.clientWidth<660;
+  const stacked=view.canvas.clientWidth<575;
   const aligned=()=>view.connections.every(({edge,label,stroke})=>{
     const field=q('[data-owner="hub"] [data-member-index="'+edge.member+'"]').getBoundingClientRect();
     const box=label.getBoundingClientRect(),mid=field.top+field.height/2;
@@ -1194,7 +1194,7 @@ function check_parallel_fields(check,t) {
     'repeated wire draws do not accumulate lane offsets');
   // At 100% this split has room for both cards beside the labels.
   // Zooming must measure the space left in diagram units, not screen pixels.
-  view.canvas.style.width='710px';
+  view.canvas.style.width='791px';
   view.drawWires();
   const compact=()=>getComputedStyle(view.grid).getPropertyValue('--uml-stacked').trim()==='1';
   const marker=view.connections[2].label;
@@ -1204,14 +1204,14 @@ function check_parallel_fields(check,t) {
   check(!compact() && inView(),'start on a visible relationship between two cards');
   for (let step=1;step<=5;step++) {
     q('.uml-zoom button:nth-of-type(2)').click();
-    check(compact() && view.canvas.scrollWidth<=view.canvas.clientWidth+1 && inView() && aligned(),
+    check(compact()===(step>2) && view.canvas.scrollWidth<=view.canvas.clientWidth+1 && inView() && aligned(),
       'reflow zoomed cards with their field wires and no horizontal clipping');
   }
   view.canvas.style.width='447px';
   view.drawWires();
   check(view.canvas.scrollWidth<=view.canvas.clientWidth+1 && aligned(),
     'fit a narrow editor split at maximum zoom without losing declaration ports');
-  view.canvas.style.width='710px';
+  view.canvas.style.width='791px';
   q('.uml-zoom button:last-child').click();
   check(!compact() && view.scale===1 && inView() && aligned() && marker.isConnected &&
     chosen===view.selected && view.back.length===zoomHistory && jumps.length===calls,
@@ -1219,6 +1219,19 @@ function check_parallel_fields(check,t) {
   q('[data-more="hub"]').click();
   check(!lane.style.top && !q('[data-owner="port"]').style.top,
     'collapsing the owner resets both card and label offsets');
+
+  // Long field names must wrap inside their lane without blocking the wires.
+  const grouped=edges.slice(0,5).map((edge,i)=>({...edge,label:'received_network_frame_queue_'+i}));
+  const declarations=grouped.map(({line,label})=>({name:'struct NetworkFrameQueue *'+label,line}));
+  Object.assign(view.canvas.style,{width:'575px',boxSizing:'content-box',maxHeight:'none'});
+  view.update({nodes:[{...nodes[0],members:declarations},{...nodes[1],name:'NetworkFrameQueue'}],
+    edges:grouped},false,'file:///compact.h',9);
+  check(!compact() && view.canvas.scrollWidth<=view.canvas.clientWidth+1 &&
+    view.connections.length===5 && view.connections.every(({focusCard,label,target})=>{
+      const rect=label.getBoundingClientRect();
+      return label.scrollWidth<=label.clientWidth+1 && rect.left-focusCard.getBoundingClientRect().right>=25 &&
+        target.getBoundingClientRect().left-rect.right>=25;
+    }),'fit side-by-side cards and leave both wire targets clear at the minimum split width');
   view.dispose();view.root.remove();
 }
 
@@ -1255,7 +1268,7 @@ function check_group_ports(check,t) {
     }
   }
   align();
-  if (view.canvas.clientWidth<660) {
+  if (view.canvas.clientWidth<575) {
     const tracks=edges.map((_,i)=>wire(i).getAttribute('d').slice(1).split('L').map(pair=>pair.split(' ').map(Number)));
     for (const [i,points] of tracks.entries()) {
       // Compare paths in focus-to-neighbour order, including incoming arrows.
@@ -1756,7 +1769,7 @@ async function exercise() {
     check(canvas.scrollWidth<=canvas.clientWidth+1,'class diagram fits the split at reading size');
     const bounds=selector=>q(selector).getBoundingClientRect();
     const focus=bounds('.uml-focus'),first=bounds('[data-owner="function"]');
-    check(innerWidth<660?first.top>focus.bottom:first.left>focus.right,'switch layout according to the canvas width');
+    check(canvas.clientWidth<575?first.top>focus.bottom:first.left>focus.right,'switch layout according to the canvas width');
     check(q('.uml-back').disabled && q('.uml-forward').disabled,'starts with an empty type trail');
     q('button[data-uml-type="card"]').click();check(line===1,'selected type');
     q('[data-uml-member="uint32_t value1"]').click();check(line===11,'selected member');
