@@ -938,12 +938,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.back.hidden=true;
       this.previous=button('‹',()=>this.inspect(this.depth(this.position-1)),'studio-frame-previous');
       this.next=button('›',()=>this.inspect(this.depth(this.position+1)),'studio-frame-next');
-      this.matches=button('',()=>{
-        if (!this.enabled() || this.matches.hidden) return;
-        this.filtered=!this.filtered;
-        this.showOptions();
-        this.navigate();
-      },'studio-frame-matches');
+      this.matches=button('',()=>this.toggleGroup(this.matches,this.group),'studio-frame-matches');
+      this.results=button('',()=>this.toggleGroup(this.results,this.search?.depths),'studio-frame-results');
       this.choice=select(t('检查栈帧','Inspect frame'),[],undefined,()=>{
         const index=this.depth(this.choice.selectedIndex);
         this.choice.selectedIndex=this.position;
@@ -953,7 +949,13 @@ globalThis.ZephyrStudioToolbar = (() => {
         if (this.enabled() && !this.source.disabled)
           inspector.send('frame',this.frames[this.index].id,thread);
       },'studio-frame-source');
-      inspector.frameSlot.replaceChildren(this.back,this.previous,this.next,this.matches,this.choice,this.source);
+      inspector.frameSlot.replaceChildren(this.back,this.previous,this.next,this.results,this.matches,this.choice,this.source);
+    }
+    toggleGroup(button,group) {
+      if (!this.enabled() || button.hidden || !group) return;
+      this.filtered=this.filtered===group?undefined:group;
+      this.showOptions();
+      this.navigate();
     }
     canPreviewStack() {
       // Watch history hides the frame controls but still owns a live inspection.
@@ -984,13 +986,13 @@ globalThis.ZephyrStudioToolbar = (() => {
         entry.group=this.groups.get(key);
         entry.rank=entry.group.push(index)-1;
       }
-      if (!this.filtered || entry.group===this.group) this.choice.append(option);
+      if (!this.filtered || entry.group===this.filtered) this.choice.append(option);
     }
     depth(position) {
-      return this.filtered ? this.group[position] : position;
+      return this.filtered ? this.filtered[position] : position;
     }
     showOptions() {
-      this.choice.replaceChildren(...(this.filtered ? this.group.map(i=>this.options[i]) : this.options));
+      this.choice.replaceChildren(...(this.filtered ? this.filtered.map(i=>this.options[i]) : this.options));
     }
     returnTarget(back) {
       const at=this.byId.get(back?.frameId)?.index;
@@ -1008,15 +1010,24 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.back.setAttribute('aria-label',this.back.title);
     }
     navigate() {
-      const {frames,group,rank,index,filtered}=this,{t}=this.inspector;
+      const {frames,group,rank,index,filtered,search}=this,{t}=this.inspector;
+      const searchRank=search?.ranks.get(index);
+      const fromSearch=Boolean(search && filtered===search.depths);
+      const all=t('显示全部已加载栈帧','Show all loaded frames');
+      this.results.hidden=searchRank===undefined;
+      if (!this.results.hidden) {
+        this.results.textContent=t('筛选帧 ','Filtered ')+(searchRank+1)+'/'+search.depths.length;
+        this.results.title=(fromSearch?all:t('只看调用栈筛选结果','Show stack search results only'))+' · '+search.query;
+        this.results.setAttribute('aria-pressed',String(fromSearch));
+      }
       this.matches.hidden=!(group?.length>1);
       if (!this.matches.hidden) {
         this.matches.textContent=t('同名帧 ','Matches ')+(rank+1)+'/'+group.length;
-        this.matches.title=filtered ? t('显示全部已加载栈帧','Show all loaded frames') :
+        this.matches.title=filtered===group ? all :
           t('只看同一源码中的同名帧','Show loaded frames with the same name and source');
-        this.matches.setAttribute('aria-pressed',String(Boolean(filtered)));
+        this.matches.setAttribute('aria-pressed',String(filtered===group));
       }
-      this.position=filtered ? rank : index;
+      this.position=fromSearch ? searchRank : filtered ? rank : index;
       this.choice.selectedIndex=this.position;
       this.choice.title=this.options[index]?.textContent || '';
       const adjacent=(control,at,label)=>{
@@ -1026,17 +1037,20 @@ globalThis.ZephyrStudioToolbar = (() => {
         control.title=label+(control.disabled?'':' · #'+at+' '+target.name);
         control.setAttribute('aria-label',control.title);
       };
-      adjacent(this.previous,this.depth(this.position-1),filtered ? t('上一个同名帧','Previous match') : t('上一帧','Previous frame'));
-      adjacent(this.next,this.depth(this.position+1),filtered ? t('下一个同名帧','Next match') : t('下一帧','Next frame'));
+      adjacent(this.previous,this.depth(this.position-1),fromSearch ? t('上一个筛选帧','Previous filtered frame') :
+        filtered ? t('上一个同名帧','Previous match') : t('上一帧','Previous frame'));
+      adjacent(this.next,this.depth(this.position+1),fromSearch ? t('下一个筛选帧','Next filtered frame') :
+        filtered ? t('下一个同名帧','Next match') : t('下一帧','Next frame'));
     }
-    update(frames,id) {
+    update(frames,id,search) {
       const {t}=this.inspector;
-      if (this.options.length===frames.length && this.frames?.[this.index]?.id===id) return;
+      if (this.options.length===frames.length && this.frames?.[this.index]?.id===id && this.search===search) return;
+      this.search=search;
       this.frames=frames;
       for (let i=this.options.length;i<frames.length;i++) this.append(frames[i],i);
       const {index=-1,group,rank}=this.byId.get(id) || {};
-      if (this.filtered && group!==this.group) {
-        this.filtered=false;
+      if (this.filtered && this.filtered!==group && !(this.filtered===search?.depths && search.ranks.has(index))) {
+        this.filtered=undefined;
         this.showOptions();
       }
       this.index=index;
@@ -2009,7 +2023,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.showWatchProgress();
       this.filterChanges(this.onlyChanges);
     }
-    update(state,trusted,preview=false) {
+    update(state,trusted,preview=false,stackSearch) {
       const {t,send}=this, model=state.inspection, caps=state.capabilities || {};
       const thread=state.thread?.id;
       const frames=state.frames || [];
@@ -2112,7 +2126,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       }
       if (hasFrames) {
         this.framePicker??=new FramePicker(this,thread);
-        this.framePicker.update(frames,model.frameId);
+        this.framePicker.update(frames,model.frameId,stackSearch);
         this.framePicker.returnTarget(model.back);
       }
       if (!reuse) {
@@ -2485,6 +2499,13 @@ globalThis.ZephyrStudioToolbar = (() => {
     inspectCaller(id,control) {
       if (this.preview) return this.resumeInspection(id);
       this.returnFrame={control,scroll:this.stack.panel.scrollTop,anchor:this.stack.selected};
+      // The stack preview may change the query. Store only the original
+      // absolute depths and their ordinals for the lifetime of this visit.
+      const {items}=this.stack.filtered;
+      if (items?.length>1 && items.length<this.stack.rows.length) {
+        const depths=items.map(row=>row.node.value);
+        this.returnFrame.search={query:this.stack.search.value.trim(),depths,ranks:new Map(depths.map((i,rank)=>[i,rank]))};
+      }
       this.set_panel('inspector',id);
       this.inspector.panel.scrollTop=0;
       this.backToStack.focus({preventScroll:true});
@@ -2555,7 +2576,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.returnFrame=undefined;
         this.backToStack.hidden=true;
       }
-      this.inspector.update(state,this.trusted,Boolean(this.preview));
+      this.inspector.update(state,this.trusted,Boolean(this.preview),this.returnFrame?.search);
       if (this.preview) this.labelPreviewReturn();
       const active=Boolean(state.active),stopped=Boolean(state.paused || state.phase==='stopped');
       const starting=state.phase==='starting';

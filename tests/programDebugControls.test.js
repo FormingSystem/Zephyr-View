@@ -543,6 +543,46 @@ test('the inspector steps through loaded frames in stack order and reveals the i
         'a single frame with no source offers no unavailable navigation');
     }}));
 
+test('inspect only the original stack matches across functions and return without searching the stack again',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],bar=ZephyrStudioToolbar.mount(document.querySelector('#commands'),(_,en)=>en,(_,a)=>actions.push(a));
+      const frames=Array.from({length:64},(_,i)=>({id:63-i,name:i%2?'push':'pull',path:i%9?'src/ui.c':'src/queue.c',line:i+1}));
+      const state={active:true,paused:true,sessionId:'A',token:'stop',thread:{id:8,name:'queue'},frames,frame:frames[0]};
+      const inspect=(depth,extra={})=>bar.update({...state,inspection:{frameId:frames[depth].id,viewId:depth+1,
+        path:[],scopes:[],watches:[],variables:[]},...extra});
+      const check=(ok,why)=>{if (!ok) throw Error(why+' '+JSON.stringify(actions));};
+      bar.trust(true);bar.update(state);bar.panelButtons.stack.click();
+      const {search,rows}=bar.stack;
+      search.value='queue.c';search.dispatchEvent(new Event('input'));
+      const initial=bar.stack.filtered;
+      rows[45].inspect.click();inspect(45);
+      bar.inspector.panel.style.width='min(100%,276px)';
+      const {results,matches,choice,next,previous}=bar.inspector.framePicker;
+      const original=choice.options[45];
+      check(!results.hidden && results.textContent==='Filtered 6/8' && results.title.includes('queue.c'),'show original matches');
+      results.click();
+      check(choice.length===8 && choice.options[5]===original && actions.length===1 &&
+        next.title.includes('#54 pull') && previous.title.includes('#36 pull'),'reuse actual loaded matches');
+      next.click();
+      check(actions.at(-1).id===9 && actions.at(-1).threadId===8,'correct handle for a different function');
+      inspect(54);
+      check(results.textContent==='Filtered 7/8' && choice.selectedIndex===6 &&
+        bar.inspector.panel.scrollWidth<=bar.inspector.panel.clientWidth,'follow search even across function names');
+      matches.click();
+      check(choice.length===4 && results.getAttribute('aria-pressed')==='false','same-name scope remains independent');
+      results.click();results.click();
+      check(choice.length===64 && choice.options[45]===original && actions.length===2,'restore the full list in place');
+      bar.backToStack.click();
+      check(search.value==='queue.c' && bar.stack.filtered===initial && document.activeElement===rows[45].inspect,
+        'back preserves the original search and inspected entry');
+      rows[36].inspect.click();inspect(36);
+      const stale=bar.inspector.framePicker.results;
+      inspect(36,{token:'new'});
+      stale.click();
+      check(!stale.isConnected && bar.inspector.framePicker.results.hidden,'the search cannot cross a stop');
+    }}));
+
 test('the inspector skips intervening frames by name and source without losing depth, selection or thread boundaries',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',exercise:()=>{

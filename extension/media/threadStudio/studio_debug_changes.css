@@ -15,11 +15,11 @@
 #commands .studio-inspected-frame :is(.studio-frame-previous,.studio-frame-next) {
   flex:none;width:1.75em;padding:.1em;font-weight:600;font-size:1.15em;
 }
-#commands .studio-inspected-frame :is(.studio-frame-matches,.studio-frame-back) {
+#commands .studio-inspected-frame :is(.studio-frame-matches,.studio-frame-results,.studio-frame-back) {
   flex:none;padding-inline:.35em;white-space:nowrap;font-variant-numeric:tabular-nums;
 }
 @container (max-width:30rem) {
-  .studio-inspected-frame:has(:is(.studio-frame-matches,.studio-frame-back):not([hidden])) {
+  .studio-inspected-frame:has(:is(.studio-frame-matches,.studio-frame-results,.studio-frame-back):not([hidden])) {
     flex-wrap:wrap;
     select {order:-2;flex:1 0 55%;width:55%;}
     .studio-frame-source {order:-1;flex:0 0 40%;justify-content:end;}
@@ -69,7 +69,7 @@
 .studio-value-groups span {font-variant-numeric:tabular-nums;}
 #commands .studio-value-groups button {white-space:nowrap;padding:.16em .4em;}
 #commands .studio-value-groups [aria-pressed=true]:enabled,
-#commands .studio-inspected-frame .studio-frame-matches[aria-pressed=true]:enabled {
+#commands .studio-inspected-frame :is(.studio-frame-matches,.studio-frame-results)[aria-pressed=true]:enabled {
   background:var(--vscode-button-secondaryBackground,#3794ff22);
   color:var(--vscode-button-secondaryForeground,var(--vscode-editor-foreground));
   box-shadow:inset 0 -2px var(--vscode-focusBorder,Highlight);
