@@ -303,7 +303,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const start=(input.valueAsNumber-1)*result_page;
       const end=Math.min(start+result_page,rows.length)-1;
       if (start>end) return;
-      const first=this.describe(rows[start],t),last=start===end?undefined:this.describe(rows[end],t);
+      const first=this.describe(rows.at(start),t),last=start===end?undefined:this.describe(rows.at(end),t);
       this.first.textContent=first.label;
       this.last.textContent=last?.label || '';
       const page=input.value+' / '+input.max;
@@ -2101,8 +2101,13 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.prev=button(t('上一页','Previous page'),()=>this.page(this.start-result_page));
       this.next=button(t('下一页','Next page'),()=>this.page(this.start+result_page));
       this.list=el('div','concurrency-matches');
+      this.recent=new Map();
+      this.seek=new page_seek(t,t('跳到对照点页','Jump to comparison site page'),()=>this,
+        start=>this.page(start),({row,access})=>({
+          label:position(row)+' '+access.fn.name,detail:access.fn.name+' · '+row.name+' · '+row.path+' · '+position(row)
+        }));
       this.root=el('section','concurrency-peer-picker',
-        el('div','concurrency-entry-filter',this.input,this.count,this.prev,this.next),this.list);
+        el('div','concurrency-entry-filter',this.input,this.count,this.prev,this.next),this.seek.root,this.list);
       this.root.onkeydown=event=>{
         if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
         if (event.key==='Escape') {
@@ -2139,15 +2144,39 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.page(index-index%result_page);
     }
 
+    // The unfiltered list omits the pin by rank. Seek without copying the group.
+    at(index) {
+      return this.matches?this.matches[index]:this.pair.atRank(index);
+    }
+
+    // Remember draft pages only for this pin and direction. Count shared owner
+    // lists once per search, even for hundreds of calls in the same function.
+    remember() {
+      if (!this.matches || this.matches===this.pair.scope?.matches ||
+          this.query.length>256 || this.matches.length>maxSitesPerTarget) return;
+      if (this.ownerCount>maxSitesPerTarget) return;
+      const {matches,filtered,exact,length,start,ownerCount}=this;
+      this.recent.set(this.query,{matches,filtered,exact,length,start,ownerCount});
+      if (this.recent.size>8) this.recent.delete(this.recent.keys().next().value);
+    }
+
     search() {
       const {pair}=this;
       const query=this.input.value.trim().toLowerCase().replaceAll('\\','/');
       const group=pair.groups.get(pair.kind);
       if (group===this.group && query===this.query) return;
+      if (group===this.group) this.remember();
+      else this.recent.clear();
       this.start=0;
       if (pair.scope?.query===query) {
         const {matches,filtered,exact}=pair.scope;
         Object.assign(this,{group,query,matches,filtered,exact,length:matches.length});
+        return;
+      }
+      const cached=this.recent.get(query);
+      if (cached) {
+        this.recent.delete(query);
+        Object.assign(this,{group,query},cached);
         return;
       }
       const {at,irq,terms,location,interrupt,exact}=registration_terms(query);
@@ -2158,6 +2187,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       // A handler may contain hundreds of accesses with the same owners.
       // Check each combination of remaining terms against those entries once.
       const origins=new Map();
+      this.ownerCount=0;
       this.filtered=new Map();
       this.matches=!query?undefined:sites.filter(item=>{
         const {row,access,kind}=item;
@@ -2168,8 +2198,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         const entries=access.entries;
         if (!origins.has(entries)) origins.set(entries,new Map());
         const matches=origins.get(entries),key=rest.join(' ');
-        if (!matches.has(key)) matches.set(key,entries.filter(entry=>
-          interrupt(entry) && rest.every(word=>pair.other.filter.text(entry).includes(word))));
+        if (!matches.has(key)) {
+          const rows=entries.filter(entry=>interrupt(entry) && rest.every(word=>pair.other.filter.text(entry).includes(word)));
+          matches.set(key,rows);
+          this.ownerCount+=rows.length;
+        }
         const found=matches.get(key);
         if (!found.length) return false;
         this.filtered.set(item,found);
@@ -2198,13 +2231,14 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const {pair,length}=this,{t}=pair.panel;
       const end=Math.min(start+result_page,length);
       this.start=start;
+      this.seek.show(start);
       this.count.textContent=(end?start+1+'–'+end:'0')+' / '+length;
       this.prev.hidden=this.next.hidden=length<=result_page;
       this.prev.disabled=!start;this.next.disabled=end===length;
       this.list.replaceChildren();
       if (!length) this.list.append(el('small','concurrency-note',t('没有匹配的对照点。','No matching comparison sites.')));
       for (let i=start;i<end;i++) {
-        const item=this.matches?this.matches[i]:pair.atRank(i);
+        const item=this.at(i);
         const {row,kind,access}=item;
         const origins=this.filtered.get(item) || access.entries;
         const name=pair.panel.finder.origin.label({entry:origins[0]})+(origins.length>1?' +'+(origins.length-1):'');

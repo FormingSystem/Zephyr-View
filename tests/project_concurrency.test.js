@@ -1558,8 +1558,16 @@ test('choose a comparison by access column and exact IRQ without replacing the c
       check(document.activeElement===input() && items().length===6 && !initial.text,'unfiltered page needs no search text');
       q('.concurrency-peer-picker .concurrency-entry-filter button:last-child').click();
       check(items().length===6 && !items().some(n=>n.getAttribute('aria-pressed')==='true'),'next six peer candidates only');
+      const picker=pair.picker,seek=picker.seek.input;
+      const skip=items()[0];
+      check(seek.max==='33' && !picker.seek.root.hidden && picker.at(0)===initial,'unfiltered ranks skip the pinned site');
+      seek.value=seek.max;seek.dispatchEvent(new Event('input'));
+      check(skip===items()[0] && seek.title.includes(coords(last)) && !initial.text,'preview only the last source position without indexing');
+      seek.dispatchEvent(new Event('change'));
+      check(items().length===1 && items()[0].textContent.includes(coords(last)) && pair.peer===initial,
+        'seek to a partial page without changing the comparison');
       type('post');
-      check(!items().length && pair.peer===initial,'pin excluded from candidates');
+      check(!items().length && picker.seek.root.hidden && pair.peer===initial,'pin excluded from candidates');
       type('collect IRQ 7 reader');
       check(!items().length,'different registrations may never satisfy one query together');
       let visits=0;
@@ -1567,15 +1575,23 @@ test('choose a comparison by access column and exact IRQ without replacing the c
       entries.text=entry=>{visits++;return read(entry);};
       type('events.c reader');
       check(items().length===6 && visits<=3,'scan the three owners once for 192 accesses');
+      const saved=picker.matches,origins=picker.filtered;
+      seek.value=seek.max;seek.dispatchEvent(new Event('change'));
+      check(items()[5].textContent.includes(coords(last)) && picker.start===186,'filtered page excludes the unrelated handler');
       type('events.c reader L10');
-      check(items().length===2,'exact line does not include 100 or 101');
+      check(items().length===2 && picker.seek.root.hidden,'exact line does not include 100 or 101');
+      const reads=visits;
+      type('events.c reader');
+      check(visits===reads && picker.matches===saved && picker.filtered===origins && picker.start===186 &&
+        seek.value==='32' && pair.peer===initial && !pair.scope,'return to the draft page without rescanning or committing');
+      type('events.c reader L10');
       type('events.c reader L101');
       check(items().length===2 && items()[1].textContent.includes(coords(last)),'extending an exact line can reveal new matches');
       const query='SRC\\events.c k_sem_take IRQ 7 '+coords(last);
       for (let i=1;i<=query.length;i++) type(query.slice(0,i));
       check(items().length===1 && items()[0].textContent.includes('IRQ 7') && !items()[0].textContent.includes('+1'),
         'exact IRQ and access column match together');
-      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'peer list fits narrow and wide panels');
+      check(picker.recent.size<=8 && panel.root.scrollWidth<=panel.root.clientWidth+1,'bounded drafts and no panel overflow');
       key('ArrowDown');
       check(document.activeElement===items()[0],'keyboard reaches the first match');
       const stale=items()[0];stale.click();
