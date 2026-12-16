@@ -6,6 +6,7 @@ const {toolchainDirectory,compilerVariant}=require('./environmentValues');
 const {compilerLanguages, toolPaths, sameToolPath, displayedValue, parseDefinition} = require('./buildVariables');
 const {hasCurrentBuild} = require('./target');
 const {boardCatalogBase} = require('./boardCatalog');
+const {hostBinDirectories} = require('./hostExecutables');
 const {registered_sdk} = require('./sdkRegistry');
 const {board_facts,sdk_directories,sdk_catalog,cross_catalog,cross_prefix,executable} = require('./compiler_catalog');
 
@@ -336,29 +337,31 @@ async function select_compiler(context,s,id,requested_scope,still_current) {
 }
 
 async function pick_cross_compiler(s,typed) {
-  let file;
+  const invalid=()=>Error(vscode.l10n.t('Select an executable with a GCC tool prefix ending in a dash.'));
+  const pick=(prefix,file)=>({id:'cross:'+path.normalize(file),path:file,variant:'cross-compile',prefix});
   if(typed){
     const value=await vscode.window.showInputBox({title:'CROSS_COMPILE',prompt:vscode.l10n.t('Enter a GCC tool prefix ending in a dash.')});
     if(!value?.trim())return false;
-    const input=value.trim();
-    const paths=[s.folder.uri.fsPath];
-    if(input===path.basename(input)){
-      const env=s.environment || process.env;
-      const path_key=Object.keys(env).find(name=>name.toUpperCase()==='PATH');
-      paths.push(...(env[path_key]||'').split(path.delimiter).filter(path.isAbsolute));
+    const input=process.platform==='win32' ? value.trim().replace(/^"([^"]+)"$/,'$1') : value.trim();
+    if(!input.endsWith('-'))throw invalid();
+    // Follow discovery's host PATH rules, including quoted Windows entries.
+    // Explicit relative paths are always resolved from the selected project.
+    const paths=input===path.basename(input) ? hostBinDirectories(s.environment) : [];
+    const seen=new Set();
+    for(const dir of [s.folder.uri.fsPath,...paths]){
+      const prefix=path.resolve(dir,input);
+      if(seen.has(prefix))continue;
+      seen.add(prefix);
+      const file=prefix+(process.platform==='win32'?'gcc.exe':'gcc');
+      if(await executable(file))return pick(prefix,file);
     }
-    for(const dir of paths){
-      file=path.resolve(dir,input)+(process.platform==='win32'?'gcc.exe':'gcc');
-      if(await executable(file))break;
-    }
-  }else{
-    const picked=await require('./fileDialogs').pickFile({title:vscode.l10n.t('Select the cross GCC executable'),defaultUri:s.folder.uri});
-    if(!picked || picked.scheme!=='file')return false;
-    file=picked.fsPath;
+    throw invalid();
   }
-  const prefix=cross_prefix(file);
-  if(!prefix || !await executable(file))throw Error(vscode.l10n.t('Select an executable with a GCC tool prefix ending in a dash.'));
-  return {id:'cross:'+path.normalize(file),path:file,variant:'cross-compile',prefix};
+  const picked=await require('./fileDialogs').pickFile({title:vscode.l10n.t('Select the cross GCC executable'),defaultUri:s.folder.uri});
+  if(!picked || picked.scheme!=='file')return false;
+  const prefix=cross_prefix(picked.fsPath);
+  if(!prefix || !await executable(picked.fsPath))throw invalid();
+  return pick(prefix,picked.fsPath);
 }
 
 async function choose_external_compiler(context,s,requested_scope,typed,still_current) {

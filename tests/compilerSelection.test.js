@@ -442,6 +442,32 @@ test('a previous SDK of the same family cannot silently supply the compiler for 
   assert.ok(!selection.compiler_request(context,s,s.setup,[]).conflict);
 });
 
+test('typed cross prefixes use discovery PATH rules and check each driver just once',async t=>{
+  const {s,cross,root}=await fixture(t);
+  const windows=process.platform==='win32';
+  const bin=path.dirname(cross),prefix=catalog.cross_prefix(cross);
+  const quote=value=>windows ? '"'+value+'"' : value;
+  const missing=path.join(root,'empty tools');
+  const dirs=[missing,missing+path.sep,quote(bin)].join(path.delimiter);
+  s.environment=windows ? {Path:dirs} : {PATH:dirs};
+  let input=path.basename(prefix);
+  vscode.window.showInputBox=async()=>input;
+  const opened=[],checked=[],access=fs.access,open=fs.open;
+  t.mock.method(fs,'access',(file,...args)=>{checked.push(file);return access(file,...args);});
+  t.mock.method(fs,'open',(file,...args)=>{opened.push(file);return open(file,...args);});
+  const selected=await selection.pick_cross_compiler(s,true);
+  assert.equal(selected.path,cross);
+  assert.deepEqual(checked,[path.join(root,path.basename(cross)),path.join(missing,path.basename(cross)),cross]);
+  assert.deepEqual(opened,[cross]);
+  input=quote(prefix);
+  assert.equal((await selection.pick_cross_compiler(s,true)).prefix,prefix);
+  await fs.writeFile(cross,'invalid');
+  await assert.rejects(selection.pick_cross_compiler(s,true),/tool prefix/,'recheck on the next selection');
+  input=path.join('empty tools',path.basename(prefix));
+  await fs.writeFile(cross,host_image);
+  await assert.rejects(selection.pick_cross_compiler(s,true),/tool prefix/,'explicit paths do not fall back to PATH');
+});
+
 test('manual prefixed GCC selection checks the host executable, file prefix and target scope',async t=>{
   const {s,context,cross}=await fixture(t);
   const view=await selection.compiler_choices(context,s);
