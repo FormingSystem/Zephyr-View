@@ -3415,8 +3415,36 @@ function exercise(markdown) {
     check(viewer.querySelector('img.original'),'inspect original size');
     viewer.querySelector('button:last-child').click();
     check(!viewer.open && document.activeElement===diagram.querySelector('button'),'return focus to illustration');
+    // Request an off-screen picture, go back before it arrives, then revisit
+    // it from the viewer. A late reply must never replace the first picture.
+    send({type:'index',session:14,root:'/more'});
+    send({type:'query',query:'bus',kind:'doc',page:0});
+    const collection={...illustrated,markdown:{...illustrated.markdown,pictures:[0,1],images:[null,null],
+      tokens:[...illustrated.markdown.tokens,{tag:'img',index:1,alt:'Timeline'}]}};
+    send({...walkPage,session:14,sequence:1,kind:'doc',items:[collection]});
+    if (!wide) document.querySelector('summary').click();
+    observed.at(-2)();
+    send({...messages.at(-1),src:response.src});
+    const firstDiagram=document.querySelector('.md-picture button');
+    firstDiagram.focus();
+    firstDiagram.click();
+    const firstRequestCount=messages.length;
+    const imageCaption=()=>viewer.querySelector('strong').textContent;
+    viewer.querySelector('.picture-next').click();
+    const slow=messages.at(-1);
+    check(slow.index===1 && viewer.querySelector('.picture-zoom').disabled,'load the requested figure');
+    viewer.querySelector('.picture-previous').click();
+    observed.at(-1)();
+    send({...slow,src:response.src});
+    check(imageCaption()==='States' && viewer.querySelector('.picture-count').textContent==='1 / 2',
+      'the delayed image did not change the current figure');
+    viewer.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+    check(imageCaption()==='Timeline' && messages.length===firstRequestCount+1,'use cached second image');
+    check(viewer.scrollWidth<=viewer.clientWidth,'the controls fit the viewer');
+    viewer.querySelector('.picture-close').click();
+    check(document.activeElement===firstDiagram,'return to the opening image');
     send({type:'query',query:'bus',kind:'doc',page:0,within:'doc/bus.rst'});
-    send({...walkPage,session:13,sequence:58,kind:'doc',within:'doc/bus.rst',items:[markdown.linked[0]],counts:{doc:1}});
+    send({...walkPage,session:14,sequence:2,kind:'doc',within:'doc/bus.rst',items:[markdown.linked[0]],counts:{doc:1}});
     check(outline.querySelector('span').textContent===(wide?'1 match':'1 项匹配'),'single file match');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';

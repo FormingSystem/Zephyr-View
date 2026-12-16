@@ -1766,54 +1766,144 @@
 
   const {lightbox,clearPictures,observePictures,displayPicture}=picturePreview();
   function picturePreview() {
-    let pictureTicket=0, pictureObserver;
-    const pictures=new Map();
+    let pictureTicket=0, pictureObserver, gallery=[], active;
+    const pictures=new Map(), loading=new Set();
     const lightbox=el('dialog','manual-picture');
     const large=el('img','');
+    large.draggable=false;
     const caption=el('strong','');
-    const bar=el('div','');
+    const bar=el('div','picture-toolbar');
+    const stage=el('div','picture-stage');
+    const status=el('span','');
+    const position=el('span','picture-count');
+    const previous=button('‹',()=>step(-1));
+    const next=button('›',()=>step(1));
     const zoom=button('',()=>sizePicture(!large.classList.contains('original')));
     const dismiss=button(t('关闭','Close'),()=>lightbox.close());
+    zoom.className='picture-zoom';
+    dismiss.className='picture-close';
+    for (const [control,name,label,key] of [
+      [previous,'previous',t('上一张','Previous image'),'ArrowLeft'],
+      [next,'next',t('下一张','Next image'),'ArrowRight']
+    ]) {
+      control.className='picture-'+name;
+      control.title=label;
+      control.setAttribute('aria-label',label);
+      control.setAttribute('aria-keyshortcuts',key);
+    }
+    caption.setAttribute('aria-live','polite');
+    status.setAttribute('role','status');
     bar.append(caption,zoom,dismiss);
-    lightbox.append(bar);
+    stage.append(status);
+    lightbox.append(bar,stage);
     lightbox.setAttribute('aria-label',t('查看插图','View illustration'));
+    lightbox.addEventListener('keydown',event=>{
+      if (gallery.length<2 || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key!=='ArrowLeft' && event.key!=='ArrowRight') return;
+      event.preventDefault();
+      event.stopPropagation();
+      step(event.key==='ArrowLeft' ? -1 : 1);
+    });
+    // Keep the toolbar stationary while panning a natural-size diagram.
+    // Touch and trackpad scrolling stay native.
+    let drag, moved=false;
+    stage.addEventListener('pointerdown',event=>{
+      moved=false;
+      if (event.pointerType!=='mouse' || event.button!==0 || event.target!==large ||
+          !large.classList.contains('original') ||
+          (stage.scrollWidth<=stage.clientWidth && stage.scrollHeight<=stage.clientHeight)) return;
+      drag={id:event.pointerId,x:event.clientX,y:event.clientY,left:stage.scrollLeft,top:stage.scrollTop};
+      large.setPointerCapture(event.pointerId);
+    });
+    large.addEventListener('pointermove',event=>{
+      if (!drag || event.pointerId!==drag.id) return;
+      const x=drag.x-event.clientX, y=drag.y-event.clientY;
+      if (!moved && Math.abs(x)+Math.abs(y)<4) return;
+      moved=true;
+      stage.scrollTo(drag.left+x,drag.top+y);
+    });
+    large.addEventListener('lostpointercapture',()=>{drag=undefined;});
     lightbox.addEventListener('click',event=>{
-      if (event.target===lightbox || event.target===large) lightbox.close();
+      if (moved && (event.target===large || event.target===stage)) return;
+      if (event.target===lightbox || event.target===large || event.target===stage) lightbox.close();
     });
     lightbox.addEventListener('close',()=>{
       if (lightbox.open) return;
+      active=undefined;
       large.remove();
       large.removeAttribute('src');
     });
     main.append(lightbox);
 
     function sizePicture(original) {
+      moved=false;
+      drag=undefined;
       large.classList.toggle('original',original);
       zoom.textContent=original ? t('适应窗口','Fit window') : t('原始大小','Actual size');
-      lightbox.scrollTo(0,0);
+      stage.scrollTo(0,0);
+    }
+
+    function step(delta) {
+      const index=gallery.indexOf(active);
+      if (index>=0) show(gallery[(index+delta+gallery.length)%gallery.length]);
+    }
+
+    function show(target) {
+      active=target;
+      const image=target.querySelector('img');
+      caption.textContent=caption.title=image?.alt ?? target.textContent;
+      position.textContent=(gallery.indexOf(target)+1)+' / '+gallery.length;
+      zoom.disabled=!image;
+      sizePicture(false);
+      status.hidden=!!image;
+      if (image) {
+        large.alt=image.alt;
+        large.src=image.src;
+        stage.append(large);
+      } else {
+        large.remove();
+        const waiting=target.hasAttribute('data-picture');
+        status.textContent=waiting ? t('正在加载…','Loading…') : target.textContent;
+        if (waiting) requestPicture(target,selectedItem());
+      }
+      if (lightbox.open) return;
+      lightbox.classList.toggle('gallery',gallery.length>1);
+      if (gallery.length>1) zoom.before(previous,position,next);
+      else for (const node of [previous,position,next]) node.remove();
+      lightbox.showModal();
+      dismiss.focus();
     }
 
     function clearPictures() {
       pictureObserver?.disconnect();
-      pictureObserver=undefined;
+      pictureObserver=active=undefined;
+      gallery=[];
       pictures.clear();
+      loading.clear();
       if (lightbox.open) lightbox.close();
     }
 
-    // Observe only placeholders in the active excerpt. A new cursor can keep
-    // the existing body, including images that have already loaded.
+    function requestPicture(target,item) {
+      if (!item || !target.isConnected || selectedItem()!==item || loading.has(target) ||
+          !target.hasAttribute('data-picture')) return;
+      pictureObserver?.unobserve(target);
+      loading.add(target);
+      const ticket=++pictureTicket, index=Number(target.dataset.picture);
+      pictures.set(ticket,{target,index,item});
+      host.postMessage({type:'manualPicture',session,sequence:current.sequence,id:item.id,
+        at:item.point?.at ?? 0,inSection:item.inSection,index,ticket});
+    }
+
+    // Preserve document order even if the host replies out of order. A linked
+    // image keeps its link action and does not enter the local gallery.
     function observePictures(box,item) {
+      if (current.loading) return;
+      gallery=[...box.querySelectorAll('[data-illustration]')];
       const pending=box.querySelectorAll('[data-picture]');
-      if (!pending.length || current.loading) return;
+      if (!pending.length) return;
       const observer=pictureObserver=new IntersectionObserver(entries=>{
-        for (const {target,isIntersecting} of entries) {
-          if (!isIntersecting || observer!==pictureObserver || !target.isConnected || selectedItem()!==item) continue;
-          observer.unobserve(target);
-          const ticket=++pictureTicket, index=Number(target.dataset.picture);
-          pictures.set(ticket,{target,index,item});
-          host.postMessage({type:'manualPicture',session,sequence:current.sequence,id:item.id,
-            at:item.point?.at ?? 0,inSection:item.inSection,index,ticket});
-        }
+        if (observer!==pictureObserver) return;
+        for (const {target,isIntersecting} of entries) if (isIntersecting) requestPicture(target,item);
       });
       for (const node of pending) observer.observe(node);
     }
@@ -1824,12 +1914,15 @@
           pending.item!==selectedItem() || pending.index!==data.index || pending.item.id!==data.id) return;
       pictures.delete(data.ticket);
       const {target}=pending;
+      loading.delete(target);
       delete target.dataset.picture;
       if (!target.isConnected) return;
       const alt=target.textContent;
+      const refresh=()=>{if (target===active && lightbox.open) show(target);};
       const unavailable=()=>{
         target.className='md-alt';
         target.textContent=alt+' · '+t('图片不可用','Image unavailable');
+        refresh();
       };
       if (!data.src) return unavailable();
       const image=el('img','');
@@ -1839,19 +1932,13 @@
       image.src=data.src;
       target.className='md-picture';
       if (target.closest('.md-link')) return target.replaceChildren(image);
-      const view=button('',()=>{
-        lightbox.append(large);
-        large.src=image.src;
-        caption.textContent=large.alt=alt;
-        sizePicture(false);
-        lightbox.showModal();
-        dismiss.focus();
-      });
+      const view=button('',()=>show(target));
       view.className='md-image';
       view.title=t('查看大图','Enlarge image')+' · '+alt;
       view.setAttribute('aria-haspopup','dialog');
       view.append(image);
       target.replaceChildren(view);
+      refresh();
     }
 
     return {lightbox,clearPictures,observePictures,displayPicture};
@@ -1864,6 +1951,7 @@
       const label=el('span','md-alt',alt);
       if (item.markdown.pictures?.includes(token.index)) {
         label.dataset.picture=token.index;
+        if (!inLink) label.dataset.illustration='';
         if (token.align) label.dataset.align=token.align;
         if (token.width) label.style.width=/\d$/.test(token.width) ? token.width+'px' : token.width;
       }
@@ -2086,7 +2174,7 @@
     // API references capture only a name. Example actions capture the
     // current hit and must be rebuilt when the user steps through a section.
     const title=heading?.matches('h1,h2,h3,h4,h5,h6') ? heading : undefined;
-    if (prose.has(item.point?.offset) && !body.querySelector('table,button:not(.md-link,.api-reference),img,.md-source-hit')) {
+    if (prose.has(item.point?.offset) && !body.querySelector('table,button:not(.md-link,.api-reference,.md-image),.md-source-hit')) {
       previewHits.set(body,{item,body,heading:title,marks:prose});
     }
     if (title) {
