@@ -326,6 +326,10 @@ function check_class_finder(check,t) {
   seek.dispatchEvent(new Event('change'));
   check(choices().length===1 && choices()[0].textContent.includes('#5000') && member('[data-member-index="0"]'),
     'jump to the last result page without changing the card');
+  q('.uml-linked-only').click();
+  check(choices().length>0 && seek.hidden,'narrow the list to linked fields');
+  q('.uml-linked-only').click();
+  check(seek.value==='501' && choices()[0].textContent.includes('#5000'),'restore the unfiltered member page');
   filterMembers('#5001');check(!choices().length,'out-of-bounds number stays empty');
   filterMembers('#0');check(!choices().length,'member numbering starts at one');
   filterMembers('slot4999 L5001');
@@ -452,6 +456,12 @@ function check_adjacent_picker(check,t) {
   check(dialog().open && rows().length===10 && dialog().scrollWidth<=dialog().clientWidth+1 &&
     dialog().querySelector('.uml-find-seek').max==='3','page only one bounded group of adjacent hits');
   const cached=view.index.adjacent.get('n0');
+  select('outgoing');
+  dialog().querySelector('.uml-find-bar:last-child button:last-child').click();
+  const outgoing=rows()[0].dataset.result;
+  select('self');select('outgoing');
+  check(rows()[0].dataset.result===outgoing && dialog().querySelector('.uml-find-seek').value==='2',
+    'retain each direction independently');
   select('incoming');check(rows().length===2,'separate reverse links from forward and self links');
   filter('owner24.h L5101 #6');
   check(rows().length===2 && rows()[1].textContent.includes('Type24.backup → Hub'),'search by owner, same line and exact group');
@@ -622,7 +632,27 @@ function check_parallel_fields(check,t) {
   };
   q('.uml-find').click();q('[data-kind=relations]').click();
   previewResults();
-  q('[data-kind=types]').click();
+  const tab=id=>q('.uml-finder[open] [data-kind="'+id+'"]').click();
+  const list=q('.uml-finder[open] .uml-find-results');
+  list.style.maxHeight='125px';list.scrollTop=83;
+  const top=list.scrollTop,node=list.firstElementChild;
+  tab('relations');
+  check(node===list.firstElementChild && top>0,'the active tab does not repaint or reset the list');
+  tab('members');q('.uml-finder[open] .uml-find-bar:last-child button:last-child').click();
+  list.scrollTop=46;
+  const memberTop=list.scrollTop,memberFirst=list.firstElementChild.dataset.result;
+  tab('types');tab('relations');
+  check(list.firstElementChild.dataset.result==='edge:1190' && list.scrollTop===top,
+    'restore the last relationship page and its scroll offset after comparing types');
+  tab('members');
+  check(list.firstElementChild.dataset.result===memberFirst && memberTop>0 && list.scrollTop===memberTop,
+    'independent member position survives a round trip');
+  const query=q('.uml-finder[open] input');
+  query.value='rx_22';query.dispatchEvent(new Event('input'));tab('relations');
+  check(list.firstElementChild.dataset.result==='edge:21' && !list.scrollTop,'discard every previous page on query changes');
+  query.value='';query.dispatchEvent(new Event('input'));tab('members');
+  check(q('.uml-finder[open] .uml-find-seek').value==='1','clearing search starts a fresh comparison');
+  list.style.maxHeight='';tab('types');
   check(q('.uml-finder[open] .uml-find-seek').hidden,'short categories stay compact');
   const path=q('[data-result="type:port"]').nextElementSibling;
   check(path.textContent.endsWith(' · 1'),'a paged pair is still a single semantic hop');

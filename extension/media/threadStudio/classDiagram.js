@@ -394,6 +394,8 @@ globalThis.ZephyrClassDiagram = (() => {
     if (local) dialog.classList.add('uml-member-dialog');
     if (adjacent) dialog.classList.add('uml-adjacent-dialog');
     view.root.append(dialog);
+    // One query only. Keep row references and positions, never inactive DOM pages.
+    const positions=new Map();
     let kind='all',page=0,matches=entries,scope,previous;
     function typeRow(row,choice) {
       const tree=pathsFrom(view.index,view.focus),distance=tree.get(row.focus)?.depth;
@@ -438,7 +440,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const number=seek.valueAsNumber-1;
       if (!view.stale && dialog.open && number!==page) show(number);
     };
-    function show(number) {
+    function show(number,top=0) {
       page=number;
       const start=page*resultPage,end=Math.min(matches.length,start+resultPage);
       prev.disabled=!page;next.disabled=end===matches.length;
@@ -470,7 +472,7 @@ globalThis.ZephyrClassDiagram = (() => {
       });
       results.replaceChildren(...buttons);
       if (!buttons.length) results.append(el('small','',t('没有匹配项','No matches')));
-      results.scrollTop=0;
+      results.scrollTop=top;
     }
     function filter(number=0,follow=false,current=false) {
       matches=matchedRows(scope?.rows || entries,kind,search.value,{members,route,adjacent,linked});
@@ -506,9 +508,16 @@ globalThis.ZephyrClassDiagram = (() => {
       kind=id;
       for (const item of kinds.children) item.setAttribute('aria-pressed',String(item.dataset.kind===id));
     }
-    function selectKind(id,number) {
-      markKind(id);
-      filter(number);
+    function selectKind(id) {
+      const active=linked?'linked':kind;
+      if (id===active) return;
+      positions.set(active,{matches,page,top:results.scrollTop});
+      if (members) setLinked(id==='linked');
+      else markKind(id);
+      const last=positions.get(id);
+      if (!last) return filter();
+      matches=last.matches;
+      show(last.page,last.top);
     }
     function setLinked(value) {
       linked=value;
@@ -518,11 +527,11 @@ globalThis.ZephyrClassDiagram = (() => {
       const label=members?(view.memberIndex(members.node)===undefined?t('当前页','Current page'):t('当前成员','Current member')):
         t('当前段','Current link');
       const current=button(label,()=>{
-        search.value='';setLinked(false);filter(0,true,true);revealCurrent();
+        positions.clear();search.value='';setLinked(false);filter(0,true,true);revealCurrent();
       },members?'uml-member-current':'uml-path-current');
       if (members?.links.length && members.links.length<entries.length) {
         linkToggle=button(t('仅看关系','Linked only')+' · '+members.links.length,()=>{
-          setLinked(!linked);filter();
+          selectKind(linked?'all':'linked');
         },'uml-linked-only');
         setLinked(linked);
         kinds.append(linkToggle,current);
@@ -540,7 +549,7 @@ globalThis.ZephyrClassDiagram = (() => {
       }
       if (adjacent && kinds.childElementCount<=2) kinds.remove();
     }
-    search.oninput=()=>{scope=undefined;previous=undefined;filter();};
+    search.oninput=()=>{positions.clear();scope=undefined;previous=undefined;filter();};
     search.onkeydown=event=>{
       if (event.isComposing) return;
       const first=results.querySelector('button');
@@ -570,10 +579,10 @@ globalThis.ZephyrClassDiagram = (() => {
           previous??={value:search.value,kind,page};
           scope=ambiguous;
           search.value='L'+scope.line;
-          selectKind('all');
+          positions.clear();markKind('all');filter();
         } else if (scope) {
           scope=undefined;search.value=previous.value;
-          selectKind(previous.kind,previous.page);previous=undefined;
+          positions.clear();markKind(previous.kind);filter(previous.page);previous=undefined;
         } else show(page);
         dialog.showModal();search.focus();search.select();
         if (local) dialog.addEventListener('close',()=>{
