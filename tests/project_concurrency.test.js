@@ -2359,12 +2359,29 @@ test('transfer pending filters and exact pages with entries while keeping cancel
       step(0,'locate').click();
       check(!field(0).value && selected(0)===document.activeElement && selected(0).textContent.includes('TX_12') &&
         peer===step(1,'choice') && sent.length===count+1,'locate the original without adopting it');
+      step(0,'locate').click();
+      check(field(0).value==='missing' && !step(0,'choice') && document.activeElement===field(0),'return to an empty draft');
+      find(0,'RX_');
+      const seek=route(0).querySelector('input[type=range]'),first=step(0,'choice');
+      seek.value='8';seek.dispatchEvent(new Event('input'));
+      check(seek.max==='8' && seek.title.includes('RX_47') && step(0,'choice')===first,
+        'preview the last call and its arguments before redrawing');
+      seek.dispatchEvent(new Event('change'));
+      const edit=panel.finder.comparison.current.path.pending,subset=edit.matches;
+      check(edit.start===42 && step(0,'choice').textContent.includes('RX_42'),'jump to the final filtered page');
+      step(0,'locate').click();
+      check(!field(0).value && selected(0).textContent.includes('TX_12'),'preview the exact prior column outside the draft');
+      selected(0).dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(field(0).value==='RX_' && edit.matches===subset && edit.start===42 && seek.value==='8' &&
+        peer===step(1,'choice') && panel.pinned===pin && sent.length===count+1,'Escape restores the draft page and its exact matches');
       step(0,'cancel').click();step(0,'change').click();
       check(field(0).value==='TX_' && selected(0).textContent.includes('TX_12'),'cancel cannot overwrite a confirmed filter');
       forward(0);
       check(!selected(0),'move off the selected page');
       step(0,'locate').click();
       check(field(0).value==='TX_' && selected(0)===document.activeElement,'keep a compatible filter when returning');
+      step(0,'locate').click();
+      check(!selected(0) && step(0,'choice').textContent.includes('TX_18'),'return to a different page in the same filter');
       step(0,'cancel').click();step(0,'next').click();step(0,'change').click();
       check(!field(0).value && selected(0).textContent.includes('RX_12') && sent.at(-1).id===calls[25].id &&
         panel.pinned===pin && panel.root.scrollWidth<=panel.root.clientWidth+1,'stepping outside the subset drops the old filter');

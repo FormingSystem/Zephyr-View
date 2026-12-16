@@ -661,10 +661,14 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (edit) {
         const name=this.named(edit.site).name;
         const label=t('原调用点','Previous call')+' · '+name+' · '+position(edit.site);
-        const previous=sites.length>result_page?
-          button(label,()=>this.locate(),'concurrency-route-locate'):el('small','concurrency-note',label);
+        if (sites.length>result_page) {
+          this.locator=new registration_locator(t,label,()=>this.locate(),'concurrency-route-locate');
+          this.ranks=new WeakMap();
+        }
+        const previous=this.locator?.node || el('small','concurrency-note',label);
         const source=call_label(name,edit.site)+'\n'+edit.site.path+' · '+position(edit.site);
-        previous.title=sites.length>result_page?t('定位原调用点','Locate previous call')+' · '+source:source;
+        this.previousTitle=sites.length>result_page?t('定位原调用点','Locate previous call')+' · '+source:source;
+        previous.title=this.previousTitle;
         this.header.append(previous,button(t('取消改选','Cancel change'),edit.cancel,'concurrency-route-cancel'));
       }
       path.root.append(this.header,this.list);
@@ -677,6 +681,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         this.search.oninput=()=>this.filter();
         this.search.onkeydown=event=>{
           if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (event.key==='Escape' && this.locator?.back) return;
           if (event.key==='Escape' && this.search.value) {this.search.value='';this.filter();}
           else if (event.key==='ArrowDown') this.list.querySelector('button')?.focus();
           else if (event.key==='Enter') this.list.querySelector('button')?.click();
@@ -687,18 +692,39 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         this.prev=button(t('上一页','Previous page'),()=>this.page(this.start-result_page));
         this.next=button(t('下一页','Next page'),()=>this.page(this.start+result_page));
         this.pager=el('div','concurrency-origin-pages',this.prev,this.next);
-        this.header.after(el('div','concurrency-entry-filter',this.search,this.count,this.pager));
+        this.seek=new page_seek(t,t('跳到调用点页','Jump to call site page')+' · '+fn.name,()=>this.matches,
+          start=>this.page(start),site=>{
+            const label=position(site)+' '+call_label(this.named(site).name,site);
+            return {label,detail:site.path+' · '+label};
+          });
+        this.header.after(el('div','concurrency-entry-filter',this.search,this.count,this.pager),this.seek.root);
       }
       this.filter(draft?.start);
+    }
+
+    // Exact rank belongs to one original call and one immutable subset.
+    previous_rank() {
+      if (!this.ranks) return this.matches.indexOf(this.edit.site);
+      if (!this.ranks.has(this.matches)) this.ranks.set(this.matches,this.matches.indexOf(this.edit.site));
+      return this.ranks.get(this.matches);
     }
 
     // The label in the edit header is a local jump, never a new choice.
     locate() {
       if (this.path.pending!==this || !this.path.root.isConnected) return;
-      const at=this.matches.indexOf(this.edit.site);
+      const {query,exact,matches,start}=this,value=this.search.value;
+      const at=this.previous_rank();
       if (at<0) {this.search.value='';this.filter();}
-      else if (at<this.start || at>=this.start+result_page) this.page(at-at%result_page);
+      else if (at<start || at>=start+result_page) this.page(at-at%result_page);
       this.list.querySelector('[aria-current]')?.focus();
+      if (this.matches===matches && this.start===start) return;
+      this.locator.node.title=this.path.finder.panel.t('返回结果','Back to results');
+      return ()=>{
+        this.search.value=value;
+        Object.assign(this,{query,exact,matches});
+        this.page(start);
+        this.search.focus();
+      };
     }
 
     named(site) {
@@ -732,7 +758,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (!recent) viaFilters.set(this.sites,cache);
       }
       this.exact=exact;this.query=query;
-      const index=this.edit && start===undefined ? Math.max(0,this.matches.indexOf(this.edit.site)) : start || 0;
+      const index=this.edit && start===undefined ? Math.max(0,this.previous_rank()) : start || 0;
       this.page(index-index%result_page);
     }
 
@@ -741,7 +767,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const end=Math.min(start+result_page,matches.length);
       this.start=start;
       this.list.replaceChildren();
+      if (this.locator) {
+        this.locator.update(false);
+        this.locator.node.title=this.previousTitle;
+      }
       if (this.pager) {
+        this.seek.show(start);
         this.pager.hidden=matches.length<=result_page;
         this.prev.disabled=!start;this.next.disabled=end===matches.length;
         this.count.textContent=(end?start+1+'–'+end:'0')+' / '+matches.length;
@@ -775,7 +806,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.root.onkeydown=event=>{
         if (!this.pending?.edit || event.key!=='Escape' || event.isComposing) return;
         event.preventDefault();event.stopPropagation();
-        this.pending.edit.cancel();
+        if (this.pending.locator?.back) this.pending.locator.node.click();
+        else this.pending.edit.cancel();
       };
     }
 
