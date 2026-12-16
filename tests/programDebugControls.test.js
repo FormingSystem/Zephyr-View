@@ -3329,11 +3329,33 @@ test('ordinary value matches navigate cached locals and watches without requesti
         const text=row.text;
         Object.defineProperty(row,'text',{get(){reads++;return text;}});
       }
+      const {seek,preview,scrubber}=valueMatches;
+      const slide=ordinal=>{
+        seek.dispatchEvent(new PointerEvent('pointerdown'));
+        seek.value=ordinal;seek.dispatchEvent(new Event('input'));
+      };
+      const commit=()=>seek.dispatchEvent(new Event('change'));
+      const top=panel.scrollTop;
+      slide(193);
+      check(!scrubber.hidden && !preview.hidden && preview.textContent.includes('sensor_385') &&
+        !valueMatches.row && !reads && panel.scrollTop===top && panel.scrollWidth<=panel.clientWidth,'preview a filtered ordinal');
+      seek.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      seek.value=194;commit();
+      check(preview.hidden && seek.value==='0' && !valueMatches.row,'cancel a drag without jumping');
+      slide(201);show(1,['sensor_y','sensor_x']);seek.value=201;commit();
+      check(seek.value==='0' && !valueMatches.row,'ignore a release after watches reorder');
+      show(1,['sensor_x','sensor_y']);
       arrow({isComposing:true});arrow({shiftKey:true});
       check(!valueMatches.row && !root.hidden,'ignore composition and modified arrows');
       arrow();
       check(valueMatches.row===rows[1] && document.activeElement===search && matches.textContent.includes('1 / 202'),
         'first visible local and original input focus');
+      slide(201);commit();
+      check(valueMatches.row===rows[400] && document.activeElement===seek && seek.getAttribute('aria-valuetext').includes('sensor_x') &&
+        !reads && panel.scrollTop>top,'release once to reach a watch without rescanning');
+      next.click();
+      check(seek.value==='202','arrows continue from the chosen match');
+      slide(1);commit();
       prev.click();
       check(valueMatches.row===rows[401] && panel.scrollTop>0 && panel.scrollWidth<=panel.clientWidth,'wrap to the last watch');
       show(1,['sensor_y','sensor_x']);
@@ -3341,7 +3363,7 @@ test('ordinary value matches navigate cached locals and watches without requesti
       prev.click();
       check(valueMatches.row===rows[399] && !reads && actions.join()==='inspect','return to the last local without rescanning');
       panel.querySelector('[data-values=watches]').click();next.click();
-      check(valueMatches.row===rows[400] && !reads,'restrict navigation to the selected group');
+      check(valueMatches.row===rows[400] && !reads && scrubber.hidden,'restrict navigation to the selected group');
       panel.querySelector('[data-values=all]').click();
       check(valueMatches.row===rows[399] && matches.textContent.includes('200 / 202') && !reads,
         'recover the original all-values result and its exact highlighted variable');
