@@ -1787,6 +1787,8 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.search.setSelectionRange(end,end);
       },'studio-broaden-filter');
       this.clear=button(t('清除筛选','Clear filters'),()=>this.clearFilters());
+      this.restore=button(t('↶ 恢复筛选','↶ Restore filters'),()=>this.reapplyFilters());
+      this.restore.hidden=true;
       this.search.addEventListener('input',()=>this.applyFilter(this.onlyChanges));
       this.search.addEventListener('keydown',event=>{
         if (event.key==='Escape' && !event.isComposing && !this.clear.hidden) {
@@ -1794,7 +1796,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         }
       });
       this.valueMatches=new ValueMatches(this);
-      const searchBar=el('div','studio-inspector-input',this.search,this.matches,this.clear,this.valueMatches.root);
+      const searchBar=el('div','studio-inspector-input',this.search,this.matches,this.clear,this.restore,this.valueMatches.root);
       this.group='all';
       this.groups=el('div','studio-value-groups');
       this.groups.setAttribute('role','group');
@@ -1864,11 +1866,26 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.jump.attach(this.panel,this.tools);
     }
     clearFilters() {
-      this.search.value='';this.applyFilter(false,'all');this.search.focus({preventScroll:true});
+      if (this.panel.hidden || this.clear.hidden || !this.localFilters) return;
+      const {query,group,changes}=this.currentFilters();
+      this.search.value='';
+      this.applyFilter(false,'all',{query,group,changes});
+      this.search.focus({preventScroll:true});
     }
-    applyFilter(changes,group=this.group) {
+    reapplyFilters() {
+      const saved=this.localFilters?.cleared;
+      if (!saved || this.panel.hidden || this.restore.hidden) return;
+      this.search.value=saved.query;
+      this.applyFilter(saved.changes,saved.group);
+      this.search.focus({preventScroll:true});
+      this.search.setSelectionRange(saved.query.length,saved.query.length);
+    }
+    applyFilter(changes,group=this.group,cleared) {
       const top=this.watchVisit?.top ?? this.variableVisit?.top ?? this.panel.scrollTop;
       this.localFilters?.current?.offsets.set(this.group,top);
+      // The last query and its cached offsets must expire together on a new
+      // inspection. Never keep the values or their DAP references for undo.
+      if (this.localFilters) this.localFilters.cleared=cleared;
       this.clearReadback();
       this.group=group;
       this.filterChanges(changes);
@@ -2172,6 +2189,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.values.hidden=this.group==='watches' && !this.variableVisit;
       this.watchForm.hidden=this.group==='variables';
       this.clear.hidden=!this.onlyChanges && !this.search.value && this.group==='all';
+      this.restore.hidden=!this.clear.hidden || !this.localFilters.cleared;
       const summary=!count && (this.onlyChanges || this.search.value.trim()) ?
         this.t('无匹配项','No matches') : count+' / '+total;
       if (terms.length<2) this.matches.textContent=summary;

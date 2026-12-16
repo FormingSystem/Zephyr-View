@@ -3422,7 +3422,7 @@ test('restoring long variable filters keeps independent scroll positions and cac
       const show=viewId=>bar.update({...state,inspection:{frameId:5,viewId,previousLine:9,
         variables,scopes:[],path:[],watches:[]}});
       bar.trust(true);bar.update(state);bar.panelButtons.inspector.click();show(1);
-      const {panel,search,filter,broaden,clear,rows,jump}=bar.inspector;
+      const {panel,search,filter,broaden,clear,restore,rows,jump,valueMatches}=bar.inspector;
       panel.style.width='min(100%,280px)';
       const check=(ok,why)=>{if (!ok) throw Error(why+' at '+panel.scrollTop);};
       const query=text=>{search.value=text;search.dispatchEvent(new Event('input'));};
@@ -3437,19 +3437,37 @@ test('restoring long variable filters keeps independent scroll positions and cac
         const changed=row.changed;
         Object.defineProperty(row,'changed',{get(){reads++;return changed;}});
       }
+      jump.next.click();panel.scrollTop=150;
+      clear.click();
+      check(!restore.hidden && clear.hidden && !bar.inspector.onlyChanges && panel.scrollTop===1711,
+        'clear temporarily reveals all values at their own reading position');
+      restore.click();
+      check(restore.hidden && panel.scrollTop===150 && jump.current===rows[3] && bar.inspector.onlyChanges &&
+        bar.inspector.group==='variables' && search.value==='sensor int' && !reads && document.activeElement===search,
+        'restore combined changes, group and terms without reindexing');
       broaden.click();
       check(panel.scrollTop===491 && jump.visible.every((row,i)=>row.index===i) && reads===0,
         'return to the filtered changes without scanning the rows');
       filter.click();
       check(panel.scrollTop===673 && reads===0,'return from changes to the same variable');
+      valueMatches.root.firstChild.click();
+      const offset=panel.scrollTop;
+      search.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      restore.click();
+      check(search.value.trim()==='sensor' && panel.scrollTop===offset && valueMatches.row===rows[499] && !reads,
+        'Escape can be undone at the same match');
       group('all');
       check(panel.scrollTop===903,'a different scope has its own place');
       for (let i=0;i<12;i++) query('sensor '+i);
       reads=0;clear.click();
       check(!reads && panel.scrollTop===1711 && document.activeElement===search && actions.join()==='inspect',
         'return to the unfiltered list even after many keystrokes');
-      query('sensor int');show(2);clear.click();
+      query('sensor int');
+      check(restore.hidden,'another query supersedes the cleared filter');
+      show(2);clear.click();
       check(panel.scrollTop===0 && !rows[0].nodes[0].isConnected,'a fresh inspection forgets earlier offsets');
+      show(3);restore.click();
+      check(restore.hidden && !search.value,'do not restore a cleared filter across inspection views');
     }}));
 
 test('locate an added or existing watch without rebuilding siblings, re-evaluation or stealing focus',
