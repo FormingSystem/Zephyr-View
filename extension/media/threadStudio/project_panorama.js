@@ -275,6 +275,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         if (row!==current) list.insertBefore(row,current || null);
       }
       visible=next;
+      return visible;
     };
   }
 
@@ -286,6 +287,9 @@ globalThis.ZephyrProjectPanorama=(()=>{
 
   function inspectRows(view,owner,items,render,describe,marker) {
     const {info,t,layout}=view;
+    // The pair list owns its own bookmark. Message and exit lists use
+    // separate owners and contain raw links, not the stepper's pairs.
+    const stepper=owner===items ? view.flowSteps : undefined;
     function rowFor(item,paged=false) {
       const row=render(item,paged);
       if (item===marker?.item) {
@@ -295,7 +299,13 @@ globalThis.ZephyrProjectPanorama=(()=>{
       return row;
     }
     if (items.length<=stepPageSize) {
-      for (const item of items) info.append(rowFor(item));
+      const related=stepper ? new Map() : undefined;
+      for (const item of items) {
+        const row=rowFor(item);
+        info.append(row);
+        related?.set(item,row);
+      }
+      stepper?.linkRelations(related);
       return;
     }
     if (!readings.has(layout)) readings.set(layout,new Map());
@@ -364,7 +374,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
       pages.update(rows,start);
       const page=rows.slice(start,end);
       if (locate) locate.hidden=page.includes(marker.item);
-      display(page);
+      const mounted=display(page);
+      stepper?.linkRelations(mounted);
       list.querySelector('.relation-anchor')?.classList.remove('relation-anchor');
       if (state.cursor!==undefined) list.children[state.cursor-start]?.classList.add('relation-anchor');
     }
@@ -472,7 +483,12 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.choices=el('div','pan-step-choices');
       this.choices.setAttribute('role','group');
       this.choices.addEventListener('keydown',event=>this.navigate(event));
-      this.choices.addEventListener('pointerleave',()=>this.preview(document.activeElement));
+      this.choices.addEventListener('pointerleave',()=>{
+        const focused=document.activeElement;
+        this.preview(focused);
+        const relation=view.relationTargets?.get(focused?.closest('.pan-link'));
+        if (relation) view.previewRelation(relation);
+      });
       this.choices.addEventListener('focusout',event=>this.preview(event.relatedTarget));
       view.camera.controls.before(this.controls);
       tools.append(this.choices);
@@ -484,7 +500,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     reset() {
       this.clearTrail();
-      this.at=this.layout=this.menus=this.stops=undefined;
+      this.at=this.layout=this.menus=this.stops=this.related=undefined;
       this.controls.hidden=true;
       this.dismiss();
     }
@@ -576,6 +592,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       return pair && this.walkable.get(pair.key);
     }
     refresh() {
+      this.related=undefined;
       const view=this.view;
       if (!view.functionBody && view.data?.type!=='activity') return this.reset();
       if (this.layout!==view.layout) this.index(view.layout);
@@ -661,6 +678,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.menu=this.filter=this.list=this.options=this.displayChoices=undefined;
       this.pages=this.left=this.right=this.nearby=this.matchControls=this.locateRecent=undefined;
       this.direction=undefined;
+      this.syncPeer();
       this.choices.hidden=true;
       this.choices.replaceChildren();
       for (const control of [this.previous,this.next]) control.removeAttribute('aria-expanded');
@@ -717,10 +735,31 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     preview(choice) {
       const option=this.options?.get(choice);
+      if (option && this.view.relation) this.view.previewRelation();
       if (option===this.highlight) return;
       this.paintPreview(false);
       this.highlight=option;
       this.paintPreview();
+      this.syncPeer();
+    }
+    linkRelations(mounted) {
+      this.related=mounted;
+      if (this.highlight) this.syncPeer();
+    }
+    // Match only mounted controls for the exact edge. Different case labels
+    // can point to one statement, and the two filters have independent ranks.
+    syncPeer() {
+      const {relation}=this.view;
+      let peer=this.related?.get(this.highlight?.pair);
+      if (relation?.pair && this.options) {
+        for (const option of this.options.values()) {
+          if (option.pair===relation.pair) {peer=option.choice;break;}
+        }
+      }
+      if (peer===this.peer) return;
+      this.peer?.classList.remove('path-peer');
+      this.peer=peer;
+      peer?.classList.add('path-peer');
     }
     // Each outgoing/incoming array belongs to one layout and direction.
     // Keep text and reading position, never offscreen buttons or source handles.
@@ -924,6 +963,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         choice.querySelector('.step-rank')?.remove();
         if (row===this.menu.near) this.markMatch(choice);
       }
+      if (this.view.relation) this.syncPeer();
       this.list.scrollTop=0;
     }
     makeChoice({pair,key,detail,statement}) {
@@ -1796,9 +1836,11 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     previewRelation(next) {
       if (next===this.relation || (next && !this.info.contains(next.row))) return;
+      if (next && this.flowSteps?.highlight) this.flowSteps.preview();
       this.paintRelation(false);
       this.relation=next;
       this.paintRelation();
+      this.flowSteps?.syncPeer();
     }
     traceRow(row,key,pair) {
       const target={row,key,pair};
@@ -1810,6 +1852,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         if (this.relation!==target || row.contains(document.activeElement)) return;
         const focused=document.activeElement?.closest('.pan-link');
         this.previewRelation(this.relationTargets.get(focused));
+        if (!focused) this.flowSteps?.preview(document.activeElement);
       });
       row.addEventListener('focusin',show);
       row.addEventListener('focusout',e=>{if (!row.contains(e.relatedTarget)) clear();});
@@ -1943,8 +1986,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
           const location=el('small','',sourcePosition(target.row));
           location.title=target.row.path;
           row.append(location);
-          if (p.routeColor!==undefined) row.dataset.flowRoute=p.routeColor;
         }
+        if (p.routeColor!==undefined) row.dataset.flowRoute=p.routeColor;
         return this.traceRow(row,target.key,p);
       },p=>[peer(p).row,peer(p).name,label(p)],recent);
     }

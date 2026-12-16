@@ -174,6 +174,15 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       next.click();
       const [yes,no]=options(),preview=()=>root.querySelector('.pan-edge.step-preview');
       check(document.activeElement===yes && preview().dataset.arm==='yes','preview first branch on focus');
+      const linkedRow=()=>canvas.info.querySelector('.pan-link.path-peer');
+      const pairFor=row=>canvas.relationTargets.get(row)?.pair;
+      check(linkedRow() && pairFor(linkedRow())===canvas.flowSteps.highlight.pair,'mirror the focused branch in the inspector');
+      const opposite=[...canvas.info.querySelectorAll('.pan-link')].find(row=>pairFor(row)===canvas.flowSteps.options.get(no).pair);
+      opposite.dispatchEvent(new Event('pointerenter'));
+      check(!preview() && !linkedRow() && no.classList.contains('path-peer') && document.activeElement===yes,
+        'hovering the other list overrides the preview without stealing keyboard focus');
+      opposite.dispatchEvent(new Event('pointerleave'));
+      check(preview().dataset.arm==='yes' && linkedRow() && !no.classList.contains('path-peer'),'resume the original keyboard preview');
       press('ArrowDown');
       check(no===document.activeElement && preview().dataset.arm==='no','arrow moves wire preview');
       canvas.drawn=undefined;canvas.paint();
@@ -181,7 +190,7 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       yes.dispatchEvent(new PointerEvent('pointerenter'));
       check(preview().dataset.arm==='yes' && root.querySelectorAll('.pan-edge.step-preview').length===1,'pointer previews a single path');
       press('Escape');yes.click();
-      check(!options().length && document.activeElement===next && !root.querySelector('.step-preview'),'escape cancels and restores focus');
+      check(!options().length && document.activeElement===next && !root.querySelector('.step-preview,.path-peer'),'escape cancels and restores focus');
       check(events.length===count && canvas.selected===anchor && canvas.camera.scale===.45 && [canvas.camera.x,canvas.camera.y].join()===camera,'preview keeps selection, camera and editor');
       next.click();next.click();check(!options().length,'same step toggles choices');
       next.click();choice('else');at(main,5);
