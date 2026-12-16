@@ -343,6 +343,44 @@ test('stack keyboard inspection keeps its column and reuses loaded matches, incl
       key('End');check(document.activeElement===rows[63].inspect && actions.length===2,'last match without another request');
     }}));
 
+test('seeking in a deep stack follows loaded matches and stays local until an explicit inspection',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],bar=ZephyrStudioToolbar.mount(document.querySelector('#commands'),(_,en)=>en,(_,a)=>actions.push(a));
+      const frames=Array.from({length:512},(_,i)=>({id:900-i,name:i%2?'reader':'relay',path:'src/io.c',line:i+1}));
+      const show=(n,token='one')=>bar.update({active:true,paused:true,sessionId:'A',token,thread:{id:8,name:'queue'},
+        frames:frames.slice(0,n),hasMore:n<frames.length});
+      bar.trust(true);show(32);bar.panelButtons.stack.click();
+      const stack=bar.stack,{panel,search,rows,seek,scrubber}=stack;
+      panel.style.width='min(100%,280px)';
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      const type=value=>{search.value=value;search.dispatchEvent(new Event('input'));};
+      const slide=value=>{seek.value=value;seek.dispatchEvent(new Event('input',{bubbles:true}));};
+      check(scrubber.hidden,'short initial page stays compact');
+      show(480);seek.focus();slide(304);
+      check(stack.selected===rows[304] && seek.max==='479' && panel.scrollTop>0 && document.activeElement===seek &&
+        seek.getAttribute('aria-valuetext')==='#304 · relay · io.c:305','slider uses absolute depth and describes the source');
+      type('reader');const matches=stack.filtered.items;
+      check(seek.max==='239' && !scrubber.hidden && seek.value==='0','only seek through matches');
+      let reads=0;
+      for (const row of rows) {
+        const text=row.text;
+        Object.defineProperty(row,'text',{get(){reads++;return text;}});
+      }
+      for (let i=0;i<240;i+=13) slide(i);
+      slide(201);stack.context.click();show(512);
+      check(stack.selected===rows[403] && seek.max==='255' && seek.value==='201' && !reads &&
+        !actions.length && matches===stack.filtered.items,'context and page append keep the filtered rank without reads');
+      stack.navigation.lastChild.click();
+      check(seek.value==='202' && stack.selected===rows[405] && panel.scrollWidth<=panel.clientWidth,'follow the arrows');
+      seek.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',shiftKey:true,bubbles:true}));
+      check(actions.length===1 && actions[0].op==='inspect' && actions[0].id===495,'inspect only on demand');
+      bar.backToStack.click();type('#183');
+      check(scrubber.hidden,'hide on short matches');
+      show(32,'two');slide(7);
+      check(!stack.selected && !stack.seekRow && actions.length===2,'no stale slider state at the next stop');
+    }}));
+
 test('restoring a cleared stack search reuses its exact depth, context and scroll without reading old frames',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',exercise:()=>{

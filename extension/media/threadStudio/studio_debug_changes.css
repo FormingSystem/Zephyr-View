@@ -43,6 +43,12 @@
   }
 }
 .studio-stack-nav {display:flex;flex:none;gap:.15em;}
+.studio-stack-seek {
+  display:grid;grid-template-columns:3fr 2fr;align-items:center;gap:.6em;flex:1 0 100%;min-width:0;
+  font-variant-numeric:tabular-nums;color:var(--vscode-descriptionForeground);
+}
+.studio-stack-seek input {min-width:0;width:100%;margin:0;accent-color:var(--vscode-focusBorder,Highlight);cursor:pointer;}
+.studio-stack-seek span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
 #commands .studio-stack-nav button,#commands .studio-stack-broaden {width:1.7em;padding:.1em;font-size:1.15em;font-weight:600;}
 .studio-stack > small {display:block;overflow-wrap:anywhere;margin-block:.3em;}
 #commands .studio-stack-frames .studio-inspect-frame {flex:none;}

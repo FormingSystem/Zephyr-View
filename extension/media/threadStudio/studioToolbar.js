@@ -51,8 +51,18 @@ globalThis.ZephyrStudioToolbar = (() => {
           event.stopPropagation();event.preventDefault();this.clearFilter();
         }
       });
+      this.seek=el('input');this.seek.type='range';this.seek.min=0;
+      this.seek.setAttribute('aria-label',t('按层级定位栈帧','Seek stack frame by depth'));
+      this.seek.setAttribute('aria-keyshortcuts','Enter Shift+Enter');
+      this.preview=el('span');
+      this.scrubber=el('div','studio-stack-seek',this.seek,this.preview);
+      this.scrubber.hidden=true;
+      this.seek.addEventListener('input',()=>this.seekFrame());
+      // A click at the original thumb position need not emit an input event.
+      this.seek.addEventListener('click',()=>this.seekFrame());
       this.tools=el('div','studio-stack-tools',this.threadSlot,
-        el('div','studio-inspector-input',this.search,this.matches,this.navigation,this.broaden,this.clear,this.restore));
+        el('div','studio-inspector-input',this.search,this.matches,this.navigation,this.broaden,this.clear,this.restore),
+        this.scrubber);
       this.list=el('ol','studio-stack-frames');
       this.more=button('',()=>{
         if (!this.panel.hidden && !this.more.hidden) send('moreFrames',this.filtered.depth,this.threadId);
@@ -62,9 +72,10 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.panel.addEventListener('keydown',event=>{
         if (this.panel.hidden || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
         const items=this.filtered?.items;
-        if (event.key==='Enter' && event.target===this.search && items?.length) {
+        if (event.key==='Enter' && ((event.target===this.search && items?.length) ||
+            (event.target===this.seek && !this.scrubber.hidden))) {
           event.preventDefault();
-          const match=this.selected || items[0];
+          const match=event.target===this.seek ? this.seekRow : this.selected || items[0];
           if (event.shiftKey) match.inspect.click();
           else match.source.click();
           return;
@@ -79,11 +90,40 @@ globalThis.ZephyrStudioToolbar = (() => {
       });
       this.rows=[];
     }
+    seekFrame() {
+      if (this.panel.hidden || this.scrubber.hidden) return;
+      const row=(this.filtered.items || this.rows)[this.seek.valueAsNumber];
+      if (row===this.selected && row) revealRow(this.panel,this.tools,row.node);
+      else if (row) this.select(row,true);
+    }
+    syncSeek() {
+      // The same loaded arrays and match ranks drive the arrows and slider.
+      // Dragging never issues a source, inspection or paging request.
+      const {items}=this.filtered,results=items || this.rows;
+      const short=results.length<=32;
+      if (this.scrubber.hidden!==short) this.scrubber.hidden=short;
+      if (short) {
+        this.seekRow=undefined;
+        return;
+      }
+      const row=this.selected || (!items && this.current) || results[0];
+      const last=String(results.length-1);
+      if (this.seek.max!==last) this.seek.max=last;
+      const index=items ? row.rank : row.node.value;
+      if (index!==this.seek.valueAsNumber) this.seek.valueAsNumber=index;
+      if (this.seekRow===row) return;
+      this.seekRow=row;
+      const text=row.depth+' · '+row.source.firstElementChild.textContent+' · '+row.source.lastElementChild.textContent;
+      this.preview.textContent=this.preview.title=text;
+      this.seek.setAttribute('aria-valuetext',text);
+      this.seek.title=text+'\n'+this.t('Enter 打开源码，Shift+Enter 检查栈帧','Enter opens source, Shift+Enter inspects the frame');
+    }
     select(row,reveal=false) {
       // Viewing a neighbour's source must not replace the search anchor.
       if (row && this.filtered?.items && row.rank===undefined) return;
       this.selected?.node.classList.remove('studio-stack-match');
       this.selected=row;
+      if (this.filtered) this.syncSeek();
       if (!row) {
         this.matches.removeAttribute('aria-label');
         return;
@@ -134,6 +174,7 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     updateCount() {
       const {t,context,rows,current}=this;
+      this.syncSeek();
       const {items,excluded}=this.filtered;
       const total=rows.length+(this.hasMore ? '+' : '');
       const count=items?.length ?? rows.length;
@@ -312,6 +353,8 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.search.value=restore?.query || '';
         this.cleared=undefined;
         this.restore.hidden=true;
+        this.seekRow=undefined;
+        this.scrubber.hidden=true;
         this.expanded=Boolean(restore?.expanded);
         this.list.replaceChildren();this.rows=[];this.filtered=undefined;this.recent.clear();
         this.threadSlot.replaceChildren();
