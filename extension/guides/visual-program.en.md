@@ -62,7 +62,7 @@ Select the `host_props` relationship on `sd_card` to read the member declaration
 
 ![SD card types and the corresponding source line in a separate studio window](media/uml-class-diagram.png)
 
-The type picker in the upper left sets the diagram focus. Each group shows up to four immediate neighbors and up to five links between any two types. Use **Previous relationships** and **Next relationships** to page through the links, or select a field declaration in the editor to open its group. Choose **Show remaining members** to expand a type. Drag the background to pan, use Ctrl + wheel to zoom, or use the center button to return to the current type.
+The type picker in the upper left sets the diagram focus. Each group shows up to four immediate neighbors and up to five links between any two types. Use **Previous relationships** and **Next relationships** to page through the links, or select a field declaration in the editor to open its group. Choose **Show remaining members** to expand a type. Drag the background to pan. Hold Ctrl and scroll to zoom around the declaration or connection label under the pointer. Choose **Center selection** to restore 100% and return to the selected declaration, connection or target type. With no selection, use **Center current type**.
 
 With five or more groups, drag the slider below the class diagram to preview group numbers and field names. Release to redraw the diagram. After filtering, the slider moves between individual matching fields. Use the step buttons for fewer than five results.
 
@@ -154,6 +154,8 @@ When the call list and flowchart sit side by side, drag the divider to resize th
 - **Callers** lists the direct callers. Select a caller’s name to change the path while keeping the current target in view. Select **Go to caller** on that row to open the caller. If the path is unknown and several call sites are possible, choose one first. Even with just one caller, use column numbers to distinguish the two calls in `sample(1) + sample(2)`.
 
 For repeated calls, **Callers** and **Next level** show the location, expression and innermost condition together. Hover to see outer conditions. Try `update_led DONE` to find calls with `DONE` in the arguments. Add `L4:10` for an exact line and column. Filtering keeps the chart and editor in place.
+
+With more than 24 calls in one group, drag the slider beside the count to preview the rank, line, column and call expression. Release to select that call or press `Esc` while dragging to cancel. **Callers** updates the incoming path while keeping the current function. **Next level** takes you to the call statement.
 
 In **Callers**, select a call site or use `↑` and `↓`. The path bar and highlight update while your expanded callers and filters stay in place. **Up one level** returns to the last selected column, even for multiple calls on one line.
 
@@ -307,6 +309,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
    If two known entries can reach the same `k_sem_give` site, choose **Compare entries**. Keep the current entry on one side and choose a thread or IRQ on the other. Compare the two shortest static call paths and their shared functions. **Swap entries** retains each side’s selected call site. Choose **End entry comparison** or press `Esc` to close. These paths show reachability. Check execution order at runtime.
 
    When more than six entries use several handlers and some share one, choose **By handler**. Each number counts all registrations for that function. Definition locations distinguish functions with the same name. Combine this filter with text or thread and IRQ filters. The path changes only when you choose a registration. Press `Esc` in the filter bar to clear the filters.
+
+   In **Entries at this site**, each side of a comparison remembers its page independently. Switch handlers or entry types and back to revisit the same registrations. Changing the search text takes you to the first page.
 
    When at least seven other accesses are available, select **Choose comparison site**. Choose an operation, then combine function, API, file, location and entry terms with spaces. For example, `collect IRQ 7 L101` finds line 101 reachable through direct calls from interrupt 7 and excludes interrupt 70. Each page lists six sites. Selecting one updates only the comparison side, keeping the current path and editor position. In the search box, press `↓` to focus the first result or `Enter` to choose it. Press `Esc` to clear the search, then again to close it.
 
@@ -496,6 +500,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
    Select an underlined watch expression to reveal a loaded variable. A link appears only when the expression uniquely identifies a variable you can watch. Choose **Back to watch** or press `Esc` to restore the group, filter and scroll position. Neither action evaluates the expression or reads variables again.
 
    Separate filter terms with spaces. To replace the last term, click **↶** beside the result count. Focus returns to the search box with your group and **Changes only** or **Differences only** selection intact.
+
+   In the change summary, click the **Previous step** line or **vs** frame number to open the previous step or comparison frame in the editor. Your inspected frame and filters stay in place. Links appear only for verified source locations.
 7. Select `▸` to expand a structure or array. For example, follow `Locals › packet › samples › [24]` to inspect a member. Each new level starts with clear filters. Select `samples` in the path above to return to the array, or `Locals` to jump straight to the local variables. Within the same pause and stack frame, going back restores that level’s filters and scroll position. Focus returns to the item you expanded. Press `Enter` to open it again.
 8. To keep inspecting `[24]` after a step, choose **Follow path** in frame `#0`. When the thread, top function and caller chain stay the same, the inspector checks the local path up to four levels deep. It checks names, types and any expressions and addresses the debugger supplies. The root variable needs an expression. If GDB supplies only a member name or array index, it must be unique within a verified parent. The inspector then reads fresh members, restores filters and highlights changes. Change paths or choose **Stop following** to turn it off. If the step context changes, the debugger writes a value or the path cannot be verified, the inspector stops following and explains why.
 9. Choose **Pin** on a watch row to keep an expression visible above the list, even when you switch to **Variables** or filter out that watch. After a step you can compare values such as `packet.fields[1].value = 20 → 21`. Use the mouse wheel over the pins to scroll sideways. Select an expression to see its full watch row, then choose **Back to pin** or press `Esc` on the row to restore your place. Choosing **×** unpins the expression and keeps it in the watch list. Switching debug sessions clears the pins.

@@ -93,6 +93,8 @@ When a keyword occurs both in copyable examples and elsewhere, choose **In examp
 
 If a term occurs both inside and outside a Markdown table, open **Matches in this section** and choose **In tables**. For example, enter `@table RX` to keep only table rows containing `RX`. Select a match to highlight its cell and column heading. On narrow screens the heading appears above the cell.
 
+When matches span several data columns, choose a column from **All columns**. For example, `@col:2 RX` keeps matches in the second column of rows containing `RX`. Columns count from 1 on the left. Headers and separators are excluded. If tables use different headings for the same column, only the number appears. Choose **All columns** to keep your other terms.
+
 Suppose 3 of 12 matches in the section share a line with `FIFO`. Enter `FIFO` and choose **Show only 3 matches**. Use `↑` and `↓` to visit those three matches or `Home` and `End` to reach the first and last. The current match stays selected if it qualifies. Otherwise you start at the first match. Reopen the list to change the filter or press `Esc` to cancel an edit. Choose **×** beside the filter to restore all matches at the same file position.
 
 Choose **Find in results** beside the result count to filter the current category by title and file path. For example, search for `k_` under API, then enter `kernel.h k_mutex`. Enter `#401` to find item 401 in the original results. Select a result to jump across pages without changing the query or category. Press `Esc` to cancel.
