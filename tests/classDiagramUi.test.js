@@ -1000,14 +1000,24 @@ function check_group_ports(check,t) {
   check(port(2).y>=field.top && port(5).y<=field.bottom && port(2).y<port(5).y,
     'distinct ordered connectors stay inside the same declaration row');
   const choose=i=>q('[data-field-edge="'+i+'"]');
+  const inline=i=>q('[data-inline-edge="'+i+'"]');
+  const markedName=()=>q('[data-inline-edge].uml-traced')?.textContent;
   const retained=wire(2);
+  check(markedName()==='retry' && inline(2).closest('button').textContent===driver.members[7].name,
+    'highlight the selected declarator in the original, unmodified declaration');
   check(view.grid.querySelectorAll('.uml-field-choices button').length===2 &&
     choose(5).textContent==='retry' && choose(5).getAttribute('aria-pressed')==='true',
     'offer only the two visible declarators on the shared row');
   choose(2).dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
-  check(q('.uml-wire.uml-traced').nextElementSibling===retained &&
+  check(markedName()==='tx' && q('.uml-wire.uml-traced').nextElementSibling===retained &&
     view.grid.querySelectorAll('.uml-wire.uml-traced').length===1 && view.selected==='edge:5',
     'preview just the named relationship without changing selection');
+  inline(5).dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
+  check(markedName()==='retry' && q('.uml-wire.uml-traced').nextElementSibling===wire(5) && !jumps.length,
+    'preview one relationship directly from a declarator');
+  inline(5).closest('button').dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
+  check(markedName()==='retry' && view.grid.querySelectorAll('.uml-wire.uml-traced').length===2,
+    'the row still previews all wires while the selected name remains visible');
   choose(2).click();
   check(view.selected==='edge:2' && document.activeElement===q('button[data-uml-edge="2"]') &&
     choose(2).getAttribute('aria-pressed')==='true' && retained===wire(2) && !jumps.length,
@@ -1040,7 +1050,7 @@ function check_group_ports(check,t) {
   check(q('.uml-adjacent-dialog output').textContent==='1–1 / 1','find the field without matching its sibling names');
   q('.uml-adjacent-dialog [data-result="edge:10"]').click();
   check(view.page===2 && view.selected==='edge:10' && document.activeElement===q('button[data-uml-edge="10"]') &&
-    !jumps.length,'jump directly to a distant wire without opening the source');
+    markedName()==='tx10' && !inline(1) && !jumps.length,'highlight the distant tx10 without mistaking it for tx1');
   findFields();
   check(view.index.declaration===cached && q('.uml-adjacent-dialog [aria-current]').dataset.result==='edge:10',
     'reopen the current result page without rebuilding the declaration index');
@@ -1056,7 +1066,7 @@ function check_group_ports(check,t) {
   const progress=()=>walk.querySelector('output').textContent;
   check(progress()===t('同声明字段','Fields')+' 2 / 2' && matched.length===2,'retain just the matching fields across groups');
   advance.click();
-  check(view.selected==='edge:1' && view.page===0 && document.activeElement===advance && progress().endsWith('1 / 2'),
+  check(view.selected==='edge:1' && view.page===0 && markedName()==='tx1' && document.activeElement===advance && progress().endsWith('1 / 2'),
     'step past the end to the first match without opening the source');
   walk.querySelector('[data-link-step="-1"]').click();
   check(view.selected==='edge:10' && view.page===2 && view.adjacentWalk.rows===matched && view.back.length===prior+1,
@@ -1136,7 +1146,7 @@ function check_group_ports(check,t) {
   hover(q('button[data-uml-edge="12"]'),'pointermove',80.3);
   check(traces()==='11','the reverse layout keeps the selection under a stationary pointer');
   const incoming=view.adjacentWalk.rows;
-  check(view.page===2 && view.selected==='edge:11' && incoming.length===2 && view.adjacentFilter.at===1,
+  check(view.page===2 && view.selected==='edge:11' && markedName()==='tx10' && incoming.length===2 && view.adjacentFilter.at===1,
     'pivot from tx10 to its incoming wire without matching all fields in group #1');
   q('[data-link-step="1"]').click();
   check(view.page===0 && view.selected==='edge:2' && view.adjacentFilter.at===0,'continue from tx10 to tx1 at the new end');
@@ -1161,6 +1171,16 @@ function check_group_ports(check,t) {
   findFields();
   check(q('.uml-adjacent-dialog input').value==='tx10' && !view.adjacentWalk,
     'even a single matching field keeps its query after switching ends');
+  const split={...owner,members:[{name:'struct Queue *tx, *retry[sizeof(tx)]',line:40}]};
+  const separate=['tx','retry'].map((label,i)=>({...batch[i],label,line:41+i}));
+  view.update({nodes:[split,nodes[2]],edges:separate},false,'file:///split.h',6);
+  check(!inline(0) && inline(1).textContent==='retry','do not guess which occurrence of a repeated identifier is the field');
+  const token=document.createElement('span');
+  token.textContent='retry';inline(1).replaceChildren(token);token.click();
+  check(view.selected==='edge:1' && jumps.length===1 && jumps[0]===42 && markedName()==='retry',
+    'click the themed declarator to select the exact wire and open its own source line');
+  inline(1).closest('button').click();
+  check(jumps[1]===40,'the remaining declaration still opens its first line');
   view.dispose();view.root.remove();
 }
 

@@ -907,6 +907,40 @@ globalThis.ZephyrClassDiagram = (() => {
     return card.querySelector('[data-member-index="'+edge.member+'"],[data-port-edge="'+index+'"]');
   }
 
+  // One declaration can span many batches. Cache exact identifier positions
+  // once, but mark only visible wires. Repeated names (e.g. an array bound)
+  // stay on the whole-row action rather than guessing the declarator.
+  const fieldOffsets=new WeakMap();
+  function declarationLabel(member,links) {
+    const text=member.name;
+    if (!links || links.length<2) return text;
+    let offsets=fieldOffsets.get(member);
+    if (!offsets) {
+      offsets=new Map();
+      for (const {0:name,index} of text.matchAll(/\b[A-Za-z_]\w*\b/g)) {
+        if (text[index+name.length]==='…') continue;
+        offsets.set(name,offsets.has(name)?-1:index);
+      }
+      fieldOffsets.set(member,offsets);
+    }
+    // Preserve the complete text and its part boundaries across theme paints.
+    const parts=document.createDocumentFragment();
+    let start=0;
+    for (const {edge,index,step} of links) {
+      if (step) continue;
+      const at=offsets.get(edge.label);
+      if (at===undefined || at<start) continue;
+      if (start<at) parts.append(el('span','',text.slice(start,at)));
+      const field=el('span','',edge.label);
+      field.dataset.inlineEdge=index;
+      parts.append(field);
+      start=at+edge.label.length;
+    }
+    if (!start) return text;
+    if (start<text.length) parts.append(el('span','',text.slice(start)));
+    return parts;
+  }
+
   // One reusable row for a selected link whose endpoints cannot fit together.
   // The owner can be on either side after pivoting to the referenced type.
   function linkLocator(view) {
@@ -1042,7 +1076,7 @@ globalThis.ZephyrClassDiagram = (() => {
     bindCanvas() {
       const view=this.canvas;
       const preview=target=>{
-        const item=target?.closest?.('[data-uml-edge],[data-member-index],[data-port-edge],[data-field-edge]');
+        const item=target?.closest?.('[data-uml-edge],[data-member-index],[data-port-edge],[data-field-edge],[data-inline-edge]');
         const next=this.grid.contains(item)?item:undefined;
         if (next!==this.preview) this.traceRelationship(next);
       };
@@ -1588,10 +1622,9 @@ globalThis.ZephyrClassDiagram = (() => {
       }
     }
 
-    pick(key,line,file) {
+    pick(key,line,file,origin=key.startsWith('edge:')?'wire':'field') {
       if (this.stale) return;
       if (this.ambiguous) this.showCandidates();
-      const origin=key.startsWith('edge:')?'wire':'field';
       const followed=this.followMemberMatch(key,origin) || this.followAdjacent(key,origin) || this.followPath(key,origin);
       if (!followed) {
         const match=this.memberMatch?.rows[this.memberMatch.at];
@@ -1609,9 +1642,9 @@ globalThis.ZephyrClassDiagram = (() => {
     // every candidate of a shared declaration. Never pick a source line.
     traceRelationship(item) {
       this.preview=item;
+      const id=item?.dataset.portEdge ?? item?.dataset.fieldEdge ?? item?.dataset.inlineEdge;
       const links=item && !this.stale ? this.connections.filter(link=>
-        link.label.dataset.pick===item.dataset.pick || (item.dataset.portEdge ?? item.dataset.fieldEdge)===String(link.index) ||
-        declares(item,link.edge)) : [];
+        link.label.dataset.pick===item.dataset.pick || id===String(link.index) || declares(item,link.edge)) : [];
       this.grid.classList.toggle('uml-previewing',links.length>0);
       if (!links.length) {
         const chosen=this.connections.find(link=>link.label.dataset.pick===this.selected);
@@ -1625,7 +1658,9 @@ globalThis.ZephyrClassDiagram = (() => {
         const field=edge.member!==undefined?declarationPort(owner,link):
           [...owner.querySelectorAll('[data-uml-member]')].find(node=>declares(node,edge));
         const choice=owner.querySelector('[data-field-edge="'+link.index+'"]');
-        for (const node of [focusCard,target,label,field,stroke,choice]) if (node) this.traced.add(node);
+        const mark=links.length===1 || label.dataset.pick===this.selected;
+        const name=mark && field?.querySelector('[data-inline-edge="'+link.index+'"]');
+        for (const node of [focusCard,target,label,field,stroke,choice,name]) if (node) this.traced.add(node);
       }
       for (const node of this.traced) node.classList.add('uml-traced');
     }
@@ -1654,9 +1689,13 @@ globalThis.ZephyrClassDiagram = (() => {
       this.traceRelationship();this.locator.update();
     }
 
-    link(text,kind,value,line,key,conditional,file) {
+    link(text,kind,value,line,key,conditional,file,label=text) {
       const role=kind==='Type'?'type':'member';
-      const item=button(ThreadStudioUI.codeLabel('span','',text,file || this.uri,role),()=>this.pick(key,line,file));
+      const item=button(ThreadStudioUI.codeLabel('span','',label,file || this.uri,role),event=>{
+        const id=event.target.closest('[data-inline-edge]')?.dataset.inlineEdge;
+        if (id===undefined) this.pick(key,line,file);
+        else this.pick('edge:'+id,this.diagram.edges[id].line ?? line,file,'field');
+      });
       item.dataset['uml'+kind]=value;item.dataset.line=line;item.dataset.pick=key;
       item.dataset.sourceFile=file || this.uri;
       item.classList.toggle('picked',this.selected===key);
@@ -1891,10 +1930,12 @@ globalThis.ZephyrClassDiagram = (() => {
       }
       for (let i=start;i<end;i++) {
         const member=members[i];
-        const field=this.link(member.name,'Member',member.name,member.line,node.id+':member:'+i,member.conditional,node.file);
+        const choices=shared.get(i);
+        const field=this.link(member.name,'Member',member.name,member.line,node.id+':member:'+i,member.conditional,node.file,
+          declarationLabel(member,choices));
         field.dataset.memberIndex=String(i);
         fields.append(field);
-        if (shared.get(i)?.length>1) fields.append(this.fieldChoices(shared.get(i)));
+        if (choices?.length>1) fields.append(this.fieldChoices(choices));
       }
       if (start || end<members.length) this.offPageFields(fields,node,start,end,links);
       if (start && !expanded) fields.prepend(el('small','uml-range',range));
