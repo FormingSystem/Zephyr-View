@@ -3237,7 +3237,7 @@ function exercise(markdown) {
     check(chapterLink.textContent==='detail' && chapterLink.title.includes('Destination'),'show the author caption and target');
     chapterLink.click();
     const browse=messages.at(-1);
-    check(browse.type==='search' && browse.within==='doc/next.rst' && browse.query==='' && browse.page===1,
+    check(browse.type==='search' && browse.within==='doc/topics/index.rst' && browse.query==='' && browse.page===1,
       'open an off-page RST chapter inside the handbook');
     send({...data,...browse,...markdown.target,type:'results',session:11,sequence:50});
     check(document.querySelector('.preview-title')?.textContent==='Destination','select the referenced chapter');
@@ -3255,10 +3255,22 @@ function exercise(markdown) {
     send({type:'occurrence',session:12,sequence:52,item:{...secondHit,windowId:31}});
     check(retainedLink.isConnected,'retain an indexed reference across RST hits');
     retainedLink.click();
-    check(messages.at(-1).within==='doc/next.rst','retained link opens the chapter');
+    check(messages.at(-1).within==='doc/topics/index.rst','retained link opens the chapter');
     send({...data,...messages.at(-1),...markdown.target,type:'results',session:12,sequence:53});
-    key(window,'ArrowLeft',{altKey:true});
-    send({...walkPage,session:12,sequence:54,kind:'doc',items:[markdown.linked[0]]});
+    check(outline.querySelector('strong').textContent==='topics/index.rst','distinguish generic doc names');
+    document.querySelector('.preview .md-link').click();
+    const nested=messages.at(-1);
+    check(nested.within==='doc/bus.rst' && nested.page===0,'open a relative document');
+    send({...data,...nested,...markdown.nested,type:'results',session:12,sequence:54});
+    const previousView=outline.querySelector('button');
+    check(previousView.title.includes('Destination · topics/index.rst') &&
+      previousView.textContent===(wide?'Previous view':'返回上一页'),'identify the actual previous chapter');
+    previousView.click();
+    check(messages.at(-1).within==='doc/topics/index.rst' && messages.at(-1).page===1,'return to a nested chapter');
+    send({...data,...messages.at(-1),...markdown.target,type:'results',session:12,sequence:55});
+    check(document.querySelector('.preview-title')?.textContent==='Destination','keep the chapter on page two');
+    outline.querySelector('button').click();
+    send({...walkPage,session:12,sequence:56,kind:'doc',items:[markdown.linked[0]]});
     check(messages.at(-1).type==='occurrence' && messages.at(-1).at===1,'back follows updated position');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
@@ -3311,17 +3323,18 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     const docs=new ManualIndex();
     docs.add('doc','device.rst',['Bus','===','','A :dfn:\x60bus\x60 is ready.','','* **bus** or \x60\x60bus\x60\x60',
       '  and :c:func:\x60probe_device\x60','','.. code-block:: c','','   enable(bus);','','See :ref:\x60detail <next_target>\x60.'].join('\r\n'));
-    docs.add('doc','doc/next.rst',Array.from({length:22},(_,i)=>'Chapter '+i+'\n=========\n\n').join('')+
-      '.. _next_target:\n\nDestination\n===========\n\nMore.');
-    const target=docs.search({kind:'doc',within:'doc/next.rst',page:1});
+    docs.add('doc','doc/topics/index.rst',Array.from({length:22},(_,i)=>'Chapter '+i+'\n=========\n\n').join('')+
+      '.. _next_target:\n\nDestination\n===========\n\nMore. See :doc:\x60another topic <../bus>\x60.');
     docs.add('api','device.h','/** Probe. */ void probe_device(void);');
     const device=docs.search({query:'bus',kind:'doc'}).items[0];
     const rst=[0,1,2,3,4].map(i=>docs.occurrence(device,i));
     rst[0]={...rst[0],windowId:30,markdown:{...device.markdown,ranks:docs.markdownMatches(device)}};
     docs.add('doc','doc/bus.rst','Bus\n===\n\nChoose :ref:\x60detail <next_target>\x60 from this bus.');
+    const target=docs.search({kind:'doc',within:'doc/topics/index.rst',page:1});
+    const nested=docs.search({kind:'doc',within:'doc/bus.rst'});
     const bus=docs.search({query:'bus',kind:'doc',within:'doc/bus.rst'}).items[0];
     const linked=[{...bus,windowId:31,markdown:{...bus.markdown,ranks:docs.markdownMatches(bus)}},docs.occurrence(bus,1)];
-    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,
+    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));

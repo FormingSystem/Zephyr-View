@@ -197,6 +197,13 @@
     window.scrollTo(0,0);
   }
 
+  function shortFile(file) {
+    if (!file) return '';
+    const parts=file.split('/');
+    const name=parts.at(-1);
+    return /^(?:index|readme)(?:\.\w+)?\.(?:rst|md)$/i.test(name) ? parts.slice(-2).join('/') : name;
+  }
+
   function selectTab() {
     for (const [key,tab] of filters) tab.setAttribute('aria-pressed',String(kind===key));
     for (const key of ['error','type','isr','dependency','backlink']) filters.get(key).hidden=kind!==key;
@@ -205,7 +212,7 @@
     examples.hidden=!!within || !!input.value;
     outline.hidden=!within;
     status.hidden=!!within;
-    fileName.textContent=group || within?.split('/').at(-1) || '';
+    fileName.textContent=group || shortFile(within);
     fileName.title=group ? within+' · '+group : within || '';
     if (!current) fileCount.textContent='';
     input.placeholder=group ? t('在同组接口中查找','Find in this API group') : within ? t('在此文件中查找','Find in this file')
@@ -301,9 +308,12 @@
       control.hidden=hidden;
       control.disabled=!stack.length;
       const dest=stack.at(-1);
-      control.title=dest ? label+' · '+(dest.query || t('目录','Contents'))+' · '+kinds[dest.kind] : label;
+      const topic=dest?.within && [dest.title,shortFile(dest.file),dest.line].filter(Boolean).join(' · ');
+      control.title=dest ? label+' · '+(topic || dest.query || t('目录','Contents'))+' · '+kinds[dest.kind] : label;
       control.setAttribute('aria-label',control.title);
     }
+    exitOutline.textContent=history.at(-1)?.within ? t('返回上一页','Previous view') : t('返回结果','Back to results');
+    exitOutline.title=back.title;
   }
   function selectedItem() {
     return current?.items.find(item=>identity(item)===selected);
