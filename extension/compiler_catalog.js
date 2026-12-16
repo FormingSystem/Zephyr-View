@@ -870,7 +870,9 @@ const candidates = {
   bin:item=>cross_prefix(item.name),
   root:item=>item.isDirectory() && !item.name.startsWith('.'),
   variants:item=>item.isDirectory() && /^[\w][\w.+-]*$/.test(item.name),
-  packages:item=>(item.isDirectory() || item.isSymbolicLink()) && item.name.startsWith('zephyr-sdk-')
+  // find_package(Zephyr-sdk CONFIG) probes <name>* without regard to case.
+  // Keep the actual path and let select_sdk verify both package files.
+  packages:item=>(item.isDirectory() || item.isSymbolicLink()) && /^zephyr-sdk/i.test(item.name)
 };
 
 function candidateNames(dir, kind='bin') {

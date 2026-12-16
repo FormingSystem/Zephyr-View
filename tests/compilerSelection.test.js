@@ -1392,6 +1392,25 @@ test('parallel SDK discovery stops after ambiguity and preserves each CMake pack
   assert.equal(await catalog.sdk_directory(undefined,path.join(chosen[0],'cmake')),chosen[0]);
 });
 
+test('SDK parent matches CMake package prefixes without losing case or silently choosing a version',async t=>{
+  const {root}=await fixture(t),store=path.join(root,'store');
+  const names=['Zephyr-SDK-1.0.1','ZEPHYR-sdk','zephyr-sdk_2.0','zephyr-sdk-0.17','Zephyr-sdkVendor'];
+  const dirs=names.map(name=>path.join(store,name));
+  for (const dir of [...dirs,path.join(store,'other-zephyr-sdk-1.0')]) {
+    await put(dir,'sdk_version','1.0');
+    await put(dir,'cmake/Zephyr-sdkConfig.cmake','# package');
+  }
+  await put(store,'Zephyr-SDK-3/sdk_version','3');
+  assert.deepEqual(new Set(await catalog.sdk_directories(store)),new Set(dirs));
+  assert.equal(await catalog.sdk_directory(store),undefined,'the lowercase installation is not the sole candidate');
+  for (const dir of dirs) assert.equal(await catalog.sdk_directory(store,path.join(dir,'cmake')),dir);
+
+  const single=path.join(store,'separate'),sdk=path.join(single,'Zephyr-SDK2.0');
+  await put(sdk,'sdk_version','2.0');
+  await put(sdk,'cmake/Zephyr-sdkConfig.cmake','# package');
+  assert.equal(await catalog.sdk_directory(single),sdk);
+});
+
 test('CMake spelling of the same SDK directory does not create an extra version',async t=>{
   const {root,sdk,s,context}=await fixture(t);
   const alias=process.platform==='win32' ? sdk.replaceAll('\\','/').replace(/^[A-Z]:/,d=>d.toLowerCase()) : sdk+'/.';
@@ -1933,7 +1952,7 @@ test('workspace variant discovery follows checkout rules and verified out-of-tre
 
 test('a shared SDK parent offers independent target pins and honors explicit project roots',async t=>{
   const {root,sdk,s,context}=await fixture(t);
-  const second=path.join(root,'zephyr-sdk-1.2.0');
+  const second=path.join(root,'Zephyr-SDK-1.2.0');
   await put(second,'sdk_version','1.2.0');
   await put(second,'cmake/Zephyr-sdkConfig.cmake','# package');
   await put(second,'cmake/zephyr/llvm/target.cmake','if(ARCH STREQUAL "arm")\nset(triple arm-none-eabi)\nendif()');
@@ -1947,7 +1966,7 @@ test('a shared SDK parent offers independent target pins and honors explicit pro
   assert.equal(initial.recommendedId,undefined,'never implicitly choose a directory');
   const llvm=rows.find(o=>o.sdkRoot===second);
   assert.equal(llvm.path,clang);
-  assert.match(llvm.label,/zephyr-sdk-1\.2\.0/);
+  assert.match(llvm.label,/Zephyr-SDK-1\.2\.0/);
   assert.equal(await selection.select_compiler(context,s,'sdk:llvm',initial.scope),false);
   assert.equal(await selection.select_compiler(context,s,llvm.id,initial.scope),true);
   assert.equal((await options()).options.find(o=>o.selected).path,clang);
