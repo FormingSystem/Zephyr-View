@@ -1818,6 +1818,29 @@ test('matching cells carry their own readable field across different Markdown an
   assert.deepEqual(result.rows.map(r=>[r.field,r.heading]),[[1,'TX'],[2,'RX']]);
 });
 
+test('a header filter follows its own cells when tables swap columns or repeat a value on one line',()=>{
+  const index=new ManualIndex();
+  const lines=['# Devices','','Port | **Send** | [Receive](rx.md)','---|---|---',
+    'USB | bus | bus','SPI | bus | bus','','> Port | Receive | Send','> ---|---|---','> USB | bus | bus',
+    '','bus outside'];
+  index.add('doc','doc/fields.md',lines.join('\n'));
+  const [item]=index.search({query:'bus'}).items;
+  const hits=filter=>index.matchPage(item,0,filter).rows.map(r=>r.at);
+  assert.deepEqual(hits('USB r'),[1,4]);
+  assert.deepEqual(hits('USB receive'),[1,4]);
+  assert.deepEqual(hits('USB receive @col:2'),[4]);
+  assert.deepEqual(hits('send L5:1-L10:18'),[0,2,5]);
+  assert.deepEqual(hits('send receive'),[]);
+  assert.deepEqual(hits('rx.md'),[]);
+  assert.deepEqual(hits('outside'),[6]);
+  assert.equal(index.occurrence(item,1,false,'USB receive').point.column,lines[9].indexOf('bus'));
+  const rst=new ManualIndex();
+  rst.add('doc','doc/fields.rst',['Data','====','','+-----+-----+','| TX  | RX  |','+=====+=====+',
+    '| bus | bus |','+-----+-----+'].join('\n'));
+  const section=rst.search({query:'bus'}).items[0];
+  assert.deepEqual(rst.matchPage(section,0,'rx L7').rows.map(r=>r.at),[1]);
+});
+
 test('table ranks stay bounded across sparse columns and large sections',()=>{
   const index=new ManualIndex();
   const table=['# Bus','| Name | Mode | Status |','| --- | --- | --- |'];

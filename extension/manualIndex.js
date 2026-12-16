@@ -1083,6 +1083,7 @@ function matchLines(offsets,starts) {
   return lines;
 }
 
+const headingText=new WeakMap();
 function filterPositions(row,positions,filter) {
   const {offsets,starts}=positions;
   const words=[];
@@ -1114,18 +1115,41 @@ function filterPositions(row,positions,filter) {
   }
   // One comparison per logical row, even across multiple matching cells.
   // Address limits still apply to the source position of each hit.
-  let previous,accepted;
+  // Match a row once, then try any remaining words against just the
+  // hit's own heading. Adjacent hits can be in different columns and
+  // later tables can reverse the column order. Walk the parsed Markdown
+  // blocks in source order without splitting the rows or parsing inline.
+  const tables=row.markdown?.tables;
+  let previous,accepted,normalized,labels,block=0,source,record;
   const accepts=(line,id)=>{
-    const record=dataRow(positions,id);
+    if (line!==source) {
+      source=line;
+      record=dataRow(positions,id);
+    }
     const key=record ?? line;
     if (previous!==key) {
       previous=key;
-      const normalized=record
+      normalized=record
         ? (record.search ??=record.cells.map(c=>cellText(row.body,c)).join(' ').toLowerCase())
         : row.body.slice(starts[line],starts[line+1]).toLowerCase();
       accepted=words.every(word=>normalized.includes(word));
+      if (!accepted && positions.columns) {
+        labels=record?.headers;
+        if (tables) {
+          while (block<tables.length && tables[block].to<=offsets[id]) block++;
+          labels=tables[block]?.headers;
+        }
+      }
     }
-    return accepted;
+    if (accepted) return true;
+    const col=positions.columns?.[id];
+    if (!col || !labels?.[col-1]) return false;
+    let folded=headingText.get(labels);
+    if (!folded) {
+      folded=labels.map(name=>name.toLowerCase());
+      headingText.set(labels,folded);
+    }
+    return words.every(word=>folded[col-1].includes(word) || normalized.includes(word));
   };
   if (scoped) {
     const from=occurrencesBefore(offsets,start);
@@ -1139,9 +1163,8 @@ function filterPositions(row,positions,filter) {
     for (let i=from;i<to;) {
       const line=rankAtOrBefore(starts,offsets[i]);
       const stop=starts[line+1] ?? end;
-      const include=accepts(line,i);
       do {
-        if (include) matches.push(i);
+        if (accepts(line,i)) matches.push(i);
         i++;
       } while (i<to && offsets[i]<stop);
     }
@@ -1156,15 +1179,10 @@ function filterPositions(row,positions,filter) {
   positions.lines ??= matchLines(offsets,starts);
   const count=candidates?.length ?? offsets.length;
   const ids=new Uint32Array(count);
-  let last,include,used=0;
+  let used=0;
   for (let i=0;i<count;i++) {
     const index=candidates ? candidates[i] : i;
-    const source=positions.lines[index];
-    if (source!==last) {
-      last=source;
-      include=accepts(source,index);
-    }
-    if (include) ids[used++]=index;
+    if (accepts(positions.lines[index],index)) ids[used++]=index;
   }
   // Do not charge a small cached filter for the entire candidate buffer.
   return used===count ? ids : ids.slice(0,used);

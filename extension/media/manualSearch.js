@@ -1323,10 +1323,10 @@
       return true;
     }
     if (item && (data.columns || data.tableCount || rows.some(row=>row.context))) {
-      matchFilter.placeholder=t('同一行或表格行的文字、L20-40','Line or table row text, L20-40');
+      matchFilter.placeholder=t('行内文字、列名或 L20-40','Row text, column name or L20-40');
       matchFilter.setAttribute('aria-label',matchFilter.placeholder);
-      matchFilter.title=t('可用同一表格行的其他列筛选。行号和列号仍按命中起点计算。',
-        'Filter by other cells in the same row. Line and column ranges apply to the match start.');
+      matchFilter.title=t('可组合当前列名和同一行的文字筛选。行号和列号仍按命中起点计算。',
+        'Combine the column name with text from the same row. Line and column ranges apply to the match start.');
     }
     showColumns(data.columns,filter,data.columnCounts);
     scopes.hidden=!item || !(data.exampleCount || data.tableCount);
