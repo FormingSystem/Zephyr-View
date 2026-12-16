@@ -1930,12 +1930,27 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const segment={length:match.size,at:i=>this.left[match.start+i]};
       // Use offsets in the filtered subset, regardless of depth on either
       // side. Only re-render the list if returning to a different page.
-      const at=i=>this.callAt(match,state.hits?.[i].offset ?? i);
+      const offset=i=>state.hits?.[i].offset ?? i;
+      const at=i=>this.callAt(match,offset(i));
+      const mark=()=>{
+        for (let i=0;i<results.children.length;i++) {
+          const row=results.children[i];
+          if (offset(state.start+i)===state.anchor) row.setAttribute('aria-current','location');
+          else row.removeAttribute('aria-current');
+        }
+      };
       const reveal=i=>{
+        // Only an explicit return from the paths moves the reading position.
+        // Clearing a search then shows the same call in its full context.
+        state.anchor=offset(i);
+        state.unfiltered=state.anchor-state.anchor%result_page;
         const start=i-i%result_page;
         if (start!==state.start) page(start);
+        else mark();
         return results.children[i-start].querySelector('.concurrency-locate-call');
       };
+      const order={at,reveal};
+      let visible=[];
       const seek=new page_seek(t,t('跳到共用调用页','Jump to shared call page')+' · '+match.fn.name,
         ()=>state.hits || segment,start=>page(start),({row})=>({
           label:row.name+' · '+position(row),detail:row.path+' · '+position(row)+' · '+call_label(row.name,row)
@@ -1954,12 +1969,22 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         previous.disabled=!start;next.disabled=end===size;
         count.textContent=(end?start+1+'–'+end:'0')+' / '+size;
         if (this.located) this.clearContext();
-        results.replaceChildren();
-        if (!size) results.append(el('small','concurrency-note',t('没有匹配的调用点。','No matching call sites.')));
-        const order={size,at,reveal};
-        for (let i=start;i<end;i++) {
-          const {row}=at(i).a,source=this.source('',row.name,row,'concurrency-shared-call',chain);
-          results.append(this.callResult(source,chain,match,i,order));
+        // A growing query often narrows only the tail. Keep the buttons
+        // when their absolute and filtered positions are both unchanged.
+        const same=order.start===start && visible.length===end-start &&
+          visible.every((id,i)=>id===offset(start+i));
+        order.size=size;
+        order.start=start;
+        if (!same) {
+          visible=[];
+          results.replaceChildren();
+          if (!size) results.append(el('small','concurrency-note',t('没有匹配的调用点。','No matching call sites.')));
+          for (let i=start;i<end;i++) {
+            visible.push(offset(i));
+            const {row}=at(i).a,source=this.source('',row.name,row,'concurrency-shared-call',chain);
+            results.append(this.callResult(source,chain,match,i,order));
+          }
+          if (size && state.anchor!==undefined) mark();
         }
         if (focus) results.querySelector('button')?.focus();
       };

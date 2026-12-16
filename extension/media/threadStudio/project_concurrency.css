@@ -408,6 +408,10 @@
 .concurrency-shared-calls:empty,.concurrency-shared-calls[hidden],.concurrency-shared-calls .concurrency-origin-pages[hidden] {display:none;}
 .concurrency-shared-results {display:contents;}
 .concurrency-shared-result {display:inline-flex;min-width:0;max-width:100%;}
+.concurrency-shared-result[aria-current=location] {
+  box-shadow:inset 0 -2px var(--diagram-accent);
+  background:color-mix(in srgb,var(--diagram-accent) 14%,var(--diagram-paper));
+}
 .concurrency-shared-result :is(.concurrency-shared-call,.concurrency-common-step) {
   min-width:0;border-color:var(--diagram-io);border-end-end-radius:0;border-start-end-radius:0;
 }

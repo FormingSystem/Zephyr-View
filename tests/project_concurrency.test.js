@@ -2925,7 +2925,13 @@ test('reuse the current pair of shared call sites across a long path and ignore 
       const input=q('.concurrency-shared-calls input');
       const find=word=>{input.value=word;input.dispatchEvent(new Event('input'));};
       check(!browse.index && all('.concurrency-shared-call').length===6,'opening the summary materializes a page only');
-      find('stage');
+      const original=q('.concurrency-locate-call');
+      for (const word of ['s','st','sta','stag','stage']) find(word);
+      check(q('.concurrency-locate-call')===original && !reads,'narrow only the unseen tail without replacing identical visible rows');
+      original.click();
+      check(q('.concurrency-route-seek input').max==='47','reused links follow the latest filtered order');
+      q('.concurrency-return-fork').click();
+      reads=0;
       const index=browse.index;
       check(index.length===48 && browse.hits.length===47 && all('.concurrency-shared-call').length===6,
         'index the segment only on first query and still render just one page');
@@ -2987,6 +2993,13 @@ test('reuse the current pair of shared call sites across a long path and ignore 
       q('.concurrency-return-fork').click();
       check(browse.start===42 && document.activeElement===all('.concurrency-locate-call')[1] &&
         browse.index===index && input.value==='stage','return to the selected filtered result and page');
+      const marked=()=>q('.concurrency-shared-result[aria-current=location]');
+      find('stage_3');find('stage_34');find('');
+      check(browse.start===42 && seek.value==='8' && marked()?.contains(all('.concurrency-locate-call')[1]) &&
+        marked().textContent.includes('stage_3'),'clear back to the physical call last read in both paths');
+      seek.value='1';seek.dispatchEvent(new Event('change'));
+      find('stage_23');find('');
+      check(!marked() && browse.start===0,'browsing search results alone does not replace a manually chosen page');
       slider.value='2';slider.dispatchEvent(new Event('change'));
       check(!q('.concurrency-located-call') && fold.getAttribute('aria-expanded')==='false','detached controls cannot navigate');
       q('.concurrency-sync').click();
@@ -3025,6 +3038,10 @@ test('reuse the current pair of shared call sites across a long path and ignore 
       q('.concurrency-return-fork').click();
       check(location===document.activeElement && pair.root.classList.contains('concurrency-folded'),
         'resume the prefix result and merge both paths again');
+      field.value='';field.dispatchEvent(new Event('input'));
+      check(marked()?.textContent.includes('stage_23') && common('input[type=range]').value==='5',
+        'clear the prefix search and show the surrounding calls without unfolding both paths');
+      field.value='stage_23';field.dispatchEvent(new Event('input'));
       prefix().click();location.click();prefix().click();
       check(!q('.concurrency-located-call') && common('input').value==='stage_23' &&
         pair.origins.joins.prefixView.browse.hits===subset,'reuse prefix filters without reviving expired links');
