@@ -83,6 +83,8 @@ When a search returns more than 40 results, drag the slider below the list to pr
 
 When a section has multiple matches, click the list icon beside the match arrows to open **Matches in this section**. Each page shows up to 12 excerpts. Line and column numbers distinguish matches on the same line. Click an excerpt to jump there. An expanded section stays open. Use `↑` and `↓` to select a row, `Enter` to jump or `Esc` to close.
 
+Click a highlighted match in Markdown headings, paragraphs, lists, quotes or inline code. Press `F3` to continue from there or choose **Open file** to see its line and column. Links still open their destinations. For multiple matches, long headings scroll with the text while the search controls stay in view.
+
 Use words from the same source line to filter across all pages. Enter `L98` to restrict results to line 98, or `L98:41 FIFO` to find a match at column 41 of that line when the line contains `FIFO`. Lines and columns start at 1. Clear the filter to show all matches in the section.
 
 Enter `L20-40 FIFO` to find matches on lines that contain `FIFO` between source lines 20 and 40 inclusive. The search stays within this section. Select **×** next to `FIFO` to keep the range and try another word.
