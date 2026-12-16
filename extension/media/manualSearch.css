@@ -181,9 +181,15 @@ details[open] .where {display:none;}
 .match-search:has(:is(.match-column,.match-columns):not([hidden])) {flex-wrap:wrap;row-gap:.4em;}
 .match-columns {display:flex;gap:.15em;width:100%;min-width:0;}
 .match-columns button {
-  flex:1 1 0;min-width:0;padding:.25em .35em;border-color:var(--rule);
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  display:flex;align-items:center;justify-content:center;gap:.35em;
+  flex:1 1 0;min-width:0;padding:.25em .35em;border-color:var(--rule);white-space:nowrap;
 }
+.match-columns span {overflow:hidden;text-overflow:ellipsis;}
+.match-column-count {
+  color:inherit;font-variant-numeric:tabular-nums;font-size:.9em;
+  padding-inline:.35em;border-radius:3px;background:color-mix(in srgb,currentColor 10%,transparent);
+}
+.match-column-count:empty {display:none;}
 .match-columns button:first-child {flex:0 1 auto;max-width:30%;}
 .match-columns button[aria-pressed=true] {border-color:var(--vscode-contrastActiveBorder,transparent);}
 .match-search .match-column {

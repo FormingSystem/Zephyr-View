@@ -918,7 +918,7 @@
     choices[target]?.click();
   });
   // Keep common tables one click away. A long list belongs in one picker.
-  function showColumns(columns,filter) {
+  function showColumns(columns,filter,counts) {
     const compact=columns && columns.length<=4;
     columnBar.hidden=!compact;
     columnSelect.hidden=!columns || compact;
@@ -933,25 +933,39 @@
         const title=name ? label+' · '+name : label;
         const value=number ? '@col:'+number : '';
         if (compact) {
-          const choice=button(name ? number+' · '+name : label,()=>chooseColumn(choice));
+          const choice=button('',()=>chooseColumn(choice));
+          choice.append(el('span','',name ? number+' · '+name : label));
+          if (number) choice.append(el('small','match-column-count'));
           choice.dataset.column=number;
           choice.title=title;
           choice.setAttribute('aria-label',title);
           choice.value=value;
           picker.append(choice);
-        } else picker.add(new Option(title,value));
+        } else {
+          const option=new Option(title,value);
+          option.title=title;
+          picker.add(option);
+        }
       }
     }
-    syncColumns(filter);
+    syncColumns(filter,counts);
   }
-  function syncColumns(filter) {
+  function syncColumns(filter,counts) {
     if (columnBar.hidden && columnSelect.hidden) return;
     const {active,suffix}=columnTerms(filter);
     const picker=columnBar.hidden ? columnSelect : columnBar;
     if (picker===columnSelect) picker.value=active;
-    for (const choice of picker.children) {
-      choice.disabled=!!choice.value && choice.value.length+suffix.length>matchFilter.maxLength;
-      if (picker===columnBar) choice.setAttribute('aria-pressed',String(choice.value===active));
+    for (const [index,choice] of [...picker.children].entries()) {
+      const count=counts?.[index-1];
+      const selected=choice.value===active;
+      const full=count===undefined ? choice.title : choice.title+' · '+count;
+      choice.disabled=!!choice.value && (choice.value.length+suffix.length>matchFilter.maxLength ||
+        (!selected && count===0));
+      if (picker===columnBar) {
+        choice.setAttribute('aria-pressed',String(selected));
+        choice.setAttribute('aria-label',full);
+        if (index) choice.lastChild.textContent=count ?? '';
+      } else if (choice.text!==full) choice.text=full;
     }
   }
   function syncScopes(counts) {
@@ -1272,7 +1286,7 @@
     recentPages.set(key,data);
     if (recentPages.size>8) recentPages.delete(recentPages.keys().next().value);
     pendingList=undefined;
-    showColumns(data.columns,filter);
+    showColumns(data.columns,filter,data.columnCounts);
     scopes.hidden=!item || !(data.exampleCount || data.tableCount);
     if (!scopes.hidden) {
       for (const control of scopes.children)

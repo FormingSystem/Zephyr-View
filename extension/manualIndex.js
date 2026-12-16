@@ -465,7 +465,7 @@ function markScopes(blocks,tables,offsets) {
 // different from the source column, especially after a literal \| or a
 // block quote. Walk each matching row once, even on dense repeated hits.
 function tableColumns(row,{offsets,starts}) {
-  const columns=new Uint16Array(offsets.length),names=new Map();
+  const columns=new Uint16Array(offsets.length),names=new Map(),totals=new Map();
   const {body}=row;
   for (const {bodyFrom,to,headers,quotes} of row.markdown.tables) {
     let start,stop=0,column;
@@ -489,6 +489,7 @@ function tableColumns(row,{offsets,starts}) {
       }
       if (column>headers.length || column>65535 || (body[hit]==='|' && body[hit-1]!=='\\')) continue;
       columns[i]=column;
+      totals.set(column,(totals.get(column) || 0)+1);
       const title=headers[column-1];
       if (!names.has(column)) names.set(column,title);
       else if (names.get(column)!==title) names.set(column,'');
@@ -496,7 +497,8 @@ function tableColumns(row,{offsets,starts}) {
   }
   // Keep the message small for wide tables. Exact @col:N filters still work.
   const options=[...names].sort(([a],[b])=>a-b).slice(0,64);
-  return {columns,options};
+  const columnCounts=new Map(options.map(([n])=>[n,totals.get(n)]));
+  return {columns,options,columnCounts};
 }
 
 const columnTerm=/^@col:(\d+)$/;
@@ -506,16 +508,55 @@ const columnTerm=/^@col:(\d+)$/;
 function textPositions(row,positions,filter) {
   const ids=filterPositions(row,positions,filter);
   const entry={filter,ids};
-  if (positions.inside) {
+  if (positions.inside || positions.options?.length>1) {
+    const counts=positions.options?.length>1 ? new Map(positions.options.map(([n])=>[n,0])) : undefined;
     let example=0,table=0;
     for (const id of ids) {
-      const kind=positions.inside[id];
+      const kind=positions.inside?.[id];
       if (kind===exampleHit) example++;
       else if (kind===tableHit) table++;
+      if (counts) {
+        const column=positions.columns[id];
+        if (counts.has(column)) counts.set(column,counts.get(column)+1);
+      }
     }
-    entry.counts={example,outside:ids.length-example,...(positions.tableCount && {table})};
+    if (counts) entry.columnCounts=counts;
+    if (positions.inside) entry.counts={example,outside:ids.length-example,...(positions.tableCount && {table})};
   }
   return entry;
+}
+
+// Table cells never overlap code samples. @table and @outside therefore
+// share the same counts and source ranks for a given line/text filter.
+// Partition only on first selection, keeping at most one 256 KiB partition.
+function columnIds(positions,base,target) {
+  const {columns}=positions;
+  const counts=base?.columnCounts ?? positions.columnCounts;
+  if (!columns || !target || counts.get(target)===0) return new Uint32Array();
+  const candidates=base?.ids;
+  const length=candidates?.length ?? columns.length;
+  if (counts.size>1 && counts.has(target) && length<=65536) {
+    if (positions.partition?.counts!==counts) {
+      const lists=new Map();
+      for (const [column,size] of counts) {
+        lists.set(column,{ids:new Uint32Array(size),used:0});
+      }
+      for (let i=0;i<length;i++) {
+        const id=candidates ? candidates[i] : i;
+        const bucket=lists.get(columns[id]);
+        if (bucket) bucket.ids[bucket.used++]=id;
+      }
+      positions.partition={counts,lists};
+    }
+    return positions.partition.lists.get(target).ids;
+  }
+  // Large sections and explicit columns beyond the picker stay searchable.
+  const ids=[];
+  for (let i=0;i<length;i++) {
+    const id=candidates ? candidates[i] : i;
+    if (columns[id]===target) ids.push(id);
+  }
+  return Uint32Array.from(ids);
 }
 
 function scopedPositions(row,positions,filter) {
@@ -525,16 +566,9 @@ function scopedPositions(row,positions,filter) {
     const key=terms.filter(term=>!columnTerm.test(term)).join(' ');
     const base=key ? reuseReading(positions.recent,key,()=>scopedPositions(row,positions,key)) : undefined;
     const target=Number(column.slice(5));
-    const {columns}=positions;
-    const ids=[];
-    if (target && columns && terms.every(term=>!columnTerm.test(term) || term===column)) {
-      const length=base?.ids.length ?? columns.length;
-      for (let i=0;i<length;i++) {
-        const index=base ? base.ids[i] : i;
-        if (columns[index]===target) ids.push(index);
-      }
-    }
-    return {filter,ids:Uint32Array.from(ids),counts:base?.counts};
+    const valid=!terms.includes('@example') && terms.every(term=>!columnTerm.test(term) || term===column);
+    const ids=valid ? columnIds(positions,base,target) : new Uint32Array();
+    return {filter,ids,counts:base?.counts,columnCounts:base?.columnCounts};
   }
   const example=terms.includes('@example'),outside=terms.includes('@outside');
   const table=!!row.markdown && terms.includes('@table');
@@ -548,7 +582,8 @@ function scopedPositions(row,positions,filter) {
   const scopedCount=total=>inside ? total : total && length;
   const code=scopedCount(exampleCount);
   const counts=base?.counts ?? {example:code,outside:length-code,...(tableCount && {table:scopedCount(tableCount)})};
-  if (example && (outside || table)) return {filter,ids:new Uint32Array(),counts};
+  const columnCounts=base?.columnCounts;
+  if (example && (outside || table)) return {filter,ids:new Uint32Array(),counts,columnCounts};
   const count=table ? counts.table ?? 0 : example ? counts.example : counts.outside;
   const ids=new Uint32Array(count);
   if (ids.length) {
@@ -558,7 +593,7 @@ function scopedPositions(row,positions,filter) {
       if (!inside || (table ? hit===tableHit : (hit===exampleHit)===example)) ids[j++]=index;
     }
   }
-  return {filter,ids,counts};
+  return {filter,ids,counts,columnCounts};
 }
 
 // Both tables are sorted. Merge them once for dense hits, but skip
@@ -1402,7 +1437,12 @@ class ManualIndex {
     if (filter) matchingPositions(row,current,filter);
     current.bytes=current.offsets.byteLength+current.starts.byteLength+
       (current.lines?.byteLength || 0)+(current.inside?.byteLength || 0)+(current.columns?.byteLength || 0);
-    if (current.recent) for (const {ids} of current.recent.values()) current.bytes+=ids.byteLength;
+    if (current.recent) {
+      const buffers=new Set();
+      if (current.partition) for (const {ids} of current.partition.lists.values()) buffers.add(ids);
+      for (const {ids} of current.recent.values()) buffers.add(ids);
+      for (const ids of buffers) current.bytes+=ids.byteLength;
+    }
     let bytes=current.bytes;
     for (const table of tables.values()) bytes+=table.bytes;
     while (tables.size && (tables.size>=4 || bytes>2*1024*1024)) {
@@ -1441,7 +1481,11 @@ class ManualIndex {
       });
     }
     const result={start,rows,total,filter};
-    if (positions.options?.length>1) result.columns=positions.options;
+    if (positions.options?.length>1) {
+      result.columns=positions.options;
+      const counts=(filter ? positions.filtered.columnCounts : undefined) ?? positions.columnCounts;
+      result.columnCounts=[...counts.values()];
+    }
     if (positions.inside) {
       if (positions.exampleCount) result.exampleCount=positions.exampleCount;
       if (positions.tableCount) result.tableCount=positions.tableCount;

@@ -1341,15 +1341,26 @@ test('table column selection skips prose and code, follows quoted and escaped pi
   assert.equal(index.occurrence(item,2).point.at,2);
   assert.equal(index.active.columns,undefined,'stepping skips the column index');
   assert.deepEqual(page('').columns,[[1,'RX'],[2,'TX']]);
+  assert.deepEqual(page('').columnCounts,[2,4]);
+  assert.equal(index.active.partition,undefined,'wait for a column selection before caching ranks');
   const columns=index.active.columns;
   assert.equal(columns.byteLength,2*item.point.total);
   assert.deepEqual(page('@col:1').rows.map(r=>r.at),[1,5]);
+  const partition=index.active.partition;
   assert.deepEqual(page('@col:2').rows.map(r=>r.at),[2,3,4,6]);
+  assert.equal(index.active.partition,partition);
+  assert.equal(index.active.filtered.ids,partition.lists.get(2).ids);
+  assert.deepEqual(page('@outside @col:2').columnCounts,[2,4]);
+  assert.equal(index.active.partition,partition);
   const filtered=page('@COL:2 @table L6-7');
   assert.equal(filtered.retained,1);
   assert.deepEqual(filtered.rows.map(r=>r.column),[17,22,10]);
   assert.equal(index.occurrence(item,1,false,'@col:2 L6-7').point.at,3);
+  assert.deepEqual(filtered.columnCounts,[1,3]);
   assert.equal(page('@col:2 two').total,1);
+  assert.deepEqual(page('@col:2 two').columnCounts,[0,1]);
+  assert.deepEqual(page('@example two').columnCounts,[0,1],'switching column drops example scope');
+  assert.deepEqual(page('@table never').columnCounts,[0,0]);
   assert.equal(page('@col:2 @example').total,0);
   assert.equal(page('@col:1 @col:2').total,0);
   assert.equal(page('@col:0').total,0);
@@ -1360,6 +1371,31 @@ test('table column selection skips prose and code, follows quoted and escaped pi
     '','| RX | TX |','| --- | --- |','| FLAG | FLAG |'].join('\n'));
   const matrix=index.search({kind:'doc',query:'FLAG'}).items[0];
   assert.deepEqual(index.matchPage(matrix,0,'@col:2').columns,[[1,'RX'],[2,'']]);
+});
+
+test('table ranks stay bounded across sparse columns and large sections',()=>{
+  const index=new ManualIndex();
+  const table=['# Bus','| Name | Mode | Status |','| --- | --- | --- |'];
+  const add=rows=>index.add('doc','bus.md',[...table,...rows].join('\n'));
+  const find=()=>index.search({query:'PORT'}).items[0];
+  add(['| PORT | 0 | PORT PORT |','| PORT | 1 | idle |']);
+  const item=find(),page=filter=>index.matchPage(item,0,filter);
+  assert.deepEqual(page('1').columnCounts,[1,0]);
+  assert.deepEqual(page('@col:3 1').rows,[]);
+  assert.deepEqual(page('@col:3 0').rows.map(row=>row.at),[1,2]);
+  assert.deepEqual(page('@col:3').columnCounts,[2,2]);
+  const pos=index.active;
+  const ranks=new Set([...pos.recent.values()].map(r=>r.ids));
+  for (const {ids} of pos.partition.lists.values()) ranks.add(ids);
+  assert.equal(pos.bytes,[pos.offsets,pos.starts,pos.lines,pos.columns,pos.inside,...ranks]
+    .reduce((n,a)=>n+(a?.byteLength ?? 0),0),'shared ranks are charged just once');
+  const fresh=new ManualIndex();
+  fresh.add('doc','dense.md',[...table,'| '+'PORT '.repeat(65536)+'| 1 | PORT |'].join('\n'));
+  const dense=fresh.search({query:'PORT'}).items[0];
+  const only=fresh.matchPage(dense,0,'@col:3');
+  assert.deepEqual(only.columnCounts,[65536,1]);
+  assert.deepEqual(only.rows.map(row=>row.at),[65536]);
+  assert.equal(fresh.active.partition,undefined,'oversized sections use the exact-column fallback');
 });
 
 test('scoped matches keep ranks across pages, edits and filters that find only prose',()=>{
@@ -2832,19 +2868,20 @@ function exercise(markdown) {
       body.querySelector('th.md-active-column')?.textContent==='Value','pair the current cell with its column header');
     pickMatches();
     const columns=[[1,'Task'],[2,'Value']];
-    send({...messages.at(-1),start:0,total:5,tableCount:2,columns,rows:matchPage.rows});
+    send({...messages.at(-1),start:0,total:5,tableCount:2,columns,columnCounts:[1,1],rows:matchPage.rows});
     const tableOnly=scopes.querySelector('[data-scope="@table"]');
     check(!scopes.hidden && !tableOnly.hidden && codeOnly.hidden && tableOnly.textContent.endsWith('2'),'only table filter applies');
     tableOnly.click();
     check(messages.at(-1).filter==='@table','filter to real table rows');
-    send({...messages.at(-1),start:0,total:2,tableCount:2,columns,scopeCounts:{table:2},rows:matchPage.rows});
+    send({...messages.at(-1),start:0,total:2,tableCount:2,columns,columnCounts:[1,1],scopeCounts:{table:2},rows:matchPage.rows});
     const column=picker.querySelector('.match-column');
     const bar=picker.querySelector('.match-columns');
     const valueColumn=bar.querySelector('[data-column="2"]');
     check(column.hidden && !bar.hidden && valueColumn.title.endsWith('Value'),'small tables show named columns directly');
+    check(valueColumn.querySelector('.match-column-count')?.textContent==='1','show the total before choosing');
     valueColumn.click();
     check(messages.at(-1).filter==='@col:2 @table','refine by column without losing table scope');
-    send({...messages.at(-1),start:0,total:1,tableCount:2,columns,scopeCounts:{table:2},rows:[matchPage.rows[0]]});
+    send({...messages.at(-1),start:0,total:1,tableCount:2,columns,columnCounts:[1,1],scopeCounts:{table:2},rows:[matchPage.rows[0]]});
     check(document.activeElement===valueColumn && valueColumn.getAttribute('aria-pressed')==='true','keep selected column focused');
     const beforeRestore=messages.length;
     valueColumn.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));
@@ -2855,8 +2892,9 @@ function exercise(markdown) {
     bar.firstChild.click();
     bar.children[1].click();
     const wideTable=[...columns,[3,'Field'],[4,'Value'],[5,'Notes']];
-    send({...messages.at(-1),start:0,total:1,tableCount:2,columns:wideTable,scopeCounts:{table:2},rows:[matchPage.rows[0]]});
+    send({...messages.at(-1),start:0,total:1,tableCount:2,columns:wideTable,columnCounts:[1,1,0,0,0],scopeCounts:{table:2},rows:[matchPage.rows[0]]});
     check(!column.hidden && bar.hidden && column.options.length===6 && column.value==='@col:1','wide tables use a single picker');
+    check(column.options[2].text.endsWith(' · 1') && column.options[3].disabled,'show counts and skip empty columns');
     column.value='';
     column.dispatchEvent(new Event('change'));
     check(picker.querySelector('.match-filter').value==='@table' && !bar.hidden,'restore prior filter and controls');
