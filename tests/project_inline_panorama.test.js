@@ -877,8 +877,11 @@ test('caller file scope distinguishes equal basenames and retains a specific sit
     q('.call-origins').click();
     check(!q('.call-file-scope') && q('.call-origin'),'entry search is independent of a direct caller file');
     q('.call-direct').click();
-    check(!picker.isConnected && q('.call-file-scope').selectedIndex===0 && all('.call-group').length===4,
-      'return from origins without stale scope');
+    check(q('.call-file-scope')===picker && picker.selectedIndex===1 && all('.call-group').length===2 &&
+      q('.call-site[aria-pressed=true]')===last && document.activeElement===q('.call-origins'),
+      'restore the exact caller and file scope when leaving the entry search');
+    q('.call-up').click();q('.call-up').click();
+    check(!picker.isConnected && q('.call-file-scope').selectedIndex===0,'a fresh caller drawer discards the scope');
     picker.selectedIndex=1;picker.dispatchEvent(new Event('change'));
     check(all('.call-group').length===4,'a detached picker cannot change the current drawer');
   }));
@@ -919,6 +922,19 @@ test('large caller and entry lists can be filtered beyond the initial page',brow
     filter('');
     check(top>0 && list.scrollTop===top && list.firstElementChild===first && list.lastElementChild===last,
       'drawing and clearing a temporary search restores the paged list and reading offset');
+    const origins=path.querySelector('.call-origins');
+    origins.click();filter('thread_worker_39');
+    path.querySelector('.call-direct').click();
+    check(list.scrollTop===top && list.lastElementChild===last && document.activeElement===origins &&
+      !path.querySelector('.call-filter').value,'restore the expanded caller page without copying an entry filter');
+    filter('worker_39.c');
+    const filtered=list.firstElementChild;
+    origins.click();
+    path.querySelector('.call-direct').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(filtered.isConnected && path.querySelector('.call-filter').value==='worker_39.c' &&
+      document.activeElement===origins,'escape from a root entry list restores the caller search');
+    filter('');
+    check(list.lastElementChild===last && list.scrollTop===top,'clearing search still restores the unfiltered page');
     const trigger=last.querySelector('.call-file-toggle'),picker=path.querySelector('.call-file-scope');
     const before=messages.length;
     trigger.click();
@@ -1627,7 +1643,12 @@ test('work submission and handler jumps cross an async boundary and return to th
       'only the work handler starts the synchronous path');
     click('.call-origin');
     check(levels()===expected,'handler path selected');
-    click('.call-up');click('.call-async');
+    click('.call-up');
+    const callers=path.querySelector('.call-results'),asyncButton=path.querySelector('.call-async');
+    asyncButton.click();click('.call-direct');
+    check(callers.isConnected && document.activeElement===asyncButton && levels()===expected,
+      'a round trip to async sources restores the direct caller list and trigger');
+    asyncButton.click();
     const sites=all('.work-submit'),second=isr.calls[1];
     check(sites.length===3 && sites[0].textContent.includes('IRQ 18') && sites[2].textContent.includes('main'),
       'from the target function, both submitters are visible');

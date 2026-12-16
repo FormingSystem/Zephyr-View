@@ -99,7 +99,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.root.addEventListener('keydown',event=>{
         if (event.key!=='Escape' || event.isComposing || !this.drawer) return;
         event.stopPropagation();
-        const back=this.root.querySelector('.call-diff-back,.call-filter-back');
+        const back=this.root.querySelector('.call-diff-back,.call-filter-back,.call-direct[aria-keyshortcuts="Escape"]');
         if (back) return back.click();
         this.toggle(this.drawer);
       });

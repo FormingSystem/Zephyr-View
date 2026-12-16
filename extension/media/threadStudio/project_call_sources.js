@@ -82,6 +82,7 @@ globalThis.ZephyrCallSources=(()=>{
 
     cancel() {
       this.otherOrder=undefined;
+      this.callers=undefined;
       this.asyncSources=false;
       this.trace=undefined;
       this.entryRows=undefined;
@@ -100,7 +101,20 @@ globalThis.ZephyrCallSources=(()=>{
       this.nav.root.querySelector('.call-list button:enabled')?.focus({preventScroll:true});
     }
 
-    start() {
+    openSources(asyncSources) {
+      const {nav,file,scope,query}=this;
+      const list=nav.root.querySelector('.call-list');
+      const body=list.querySelector('.call-results');
+      // A trace has its own filter. Keep a bounded caller page only until
+      // the user leaves the trace or applies a different route.
+      const page=body && this.park(body,nav.path.at(-1)?.via);
+      this.callers={file,query,page:page && {...page,list,body,scope}};
+      this.scope=undefined;
+      this.file='';
+      if (asyncSources) {
+        this.asyncSources=true;
+        return this.redraw();
+      }
       const {index,view,states}=this.nav;
       // Cache reverse searches only. A fresh visit has its own choices, query and page.
       const id=view.selected;
@@ -109,6 +123,23 @@ globalThis.ZephyrCallSources=(()=>{
       this.traces.set(id,this.trace);
       if (this.traces.size>traceLimit) this.traces.delete(this.traces.keys().next().value);
       this.redraw();
+    }
+
+    backToCallers() {
+      const {nav,asyncSources,callers}=this;
+      // A path walkthrough can also open an entry map directly.
+      const {page,file='',query=''}=callers || {};
+      const active=nav.path.at(-1)?.via;
+      this.cancel();
+      this.file=file;
+      this.query=query;
+      if (this.canRestore(page,active)) {
+        this.scope=page.scope;
+        nav.root.querySelector('.call-list').replaceWith(page.list);
+        this.restoreDrawer(page,page.body,active);
+        nav.reframe();
+      } else nav.render();
+      nav.root.querySelector(asyncSources?'.call-async':'.call-origins')?.focus({preventScroll:true});
     }
 
     // Keep the reading point with this decision. Save identities, never live
@@ -673,10 +704,12 @@ globalThis.ZephyrCallSources=(()=>{
       const bar=el('div','call-summary');
       if (this.trace || this.asyncSources) {
         list.append(bar);
-        bar.append(this.action(t('直接调用者','Direct callers'),()=>{
-          this.cancel();
-          this.redraw();
-        },'call-direct'));
+        const back=this.action(t('返回调用来源','Back to callers'),()=>this.backToCallers(),'call-direct');
+        if (!this.choices.length) {
+          back.title=back.textContent+' · Esc';
+          back.setAttribute('aria-keyshortcuts','Escape');
+        }
+        bar.append(back);
         if (this.asyncSources) {
           this.nav.work.sources(list,bar);
           return list;
@@ -706,11 +739,9 @@ globalThis.ZephyrCallSources=(()=>{
         const total=t(count+' 处调用',count+(count===1?' call site':' call sites'));
         bar.append(el('span','',total));
         if (callers) {
-          bar.append(this.action(t('追溯入口','Trace to entry'),()=>this.start(),'call-origins'));
-          if (this.nav.work.incoming().length) bar.append(this.action(t('异步来源','Async sources'),()=>{
-            this.asyncSources=true;
-            this.redraw();
-          },'call-async'));
+          bar.append(this.action(t('追溯入口','Trace to entry'),()=>this.openSources(false),'call-origins'));
+          if (this.nav.work.incoming().length)
+            bar.append(this.action(t('异步来源','Async sources'),()=>this.openSources(true),'call-async'));
         }
       }
       if (bar.childElementCount) list.append(bar);
