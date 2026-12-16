@@ -770,6 +770,21 @@ test('compare two registration paths at the only access, retain call columns and
         !q('.concurrency-compared') && all('.diagram-edge').length===1,'no second access, search index or editor jump');
       check(all('.concurrency-join-source')[0].textContent.includes('signal_frame') && all('.concurrency-fork-source').length===1,
         'show the shared definition and one exact endpoint');
+      const site=q('.concurrency-locate-site');
+      site.click();
+      const returnSite=q('.concurrency-shared-access');
+      check(all('.concurrency-route-end.concurrency-located-call').length===2 && !q('.concurrency-fork-point') &&
+        !q('.concurrency-shared-split') && !q('.concurrency-follow-split'),'locate both sites without inventing a split');
+      q('.concurrency-other-fork').click();returnSite.click();
+      check(sides()[1].contains(returnSite) && all('.concurrency-located-call').length===2 &&
+        all('.concurrency-located-call').every(node=>node.textContent.includes('publish')),
+        'trace the shared access to the previous call on the selected side');
+      returnSite.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(all('.concurrency-route-end.concurrency-located-call').length===2 && sides()[1].contains(returnSite),
+        'Escape goes back to the same access on both routes');
+      q('.concurrency-return-fork').click();
+      check(document.activeElement===site && !q('.concurrency-located-call') && sent.length===1 && panel.pinned===pin,
+        'restore the summary without moving the editor');
       const filter=sides()[1].querySelector('input'),calls=via(1),joins=comparison.entries.joins.matches;
       filter.value='IRQ 11';filter.dispatchEvent(new Event('input'));
       sides()[1].querySelector('.concurrency-site-origin').click();
@@ -2700,9 +2715,18 @@ test('fold long shared calls in both paths and keep each split and selected colu
       for (const key of ['ArrowLeft','Home','End']) field.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
       check(joins.querySelector('output').textContent==='2 / 2' && all('.concurrency-shared-call').length===1 &&
         document.activeElement===field && sent.length===count,'editing a filter cannot navigate to another shared segment');
-      q('.concurrency-locate-call').click();
+      const filteredCall=q('.concurrency-locate-call');
+      filteredCall.click();
       check(!q('.concurrency-shared-split'),'same access site has no split to visit');
+      const endpoint=q('.concurrency-shared-access');
+      endpoint.click();
+      check(all('.concurrency-route-end.concurrency-located-call').length===2 && !q('.concurrency-fork-point'),
+        'the exact access remains reachable even when filtered out');
+      endpoint.click();
+      check(all('.concurrency-located-call').every(node=>node.textContent.includes('store_3')) && visible(middle),
+        'resume the filtered call and retain a manually open fold');
       q('.concurrency-return-fork').click();
+      check(field.value==='store_3' && document.activeElement===filteredCall,'return to the exact filtered result');
       const [prevJoin,nextJoin]=joins.querySelectorAll('.concurrency-walk button');
       prevJoin.click();expandSummary();
       check(q('.concurrency-shared-calls input').value==='' && all('.concurrency-shared-call').length===6,'other segments filter independently');

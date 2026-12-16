@@ -421,7 +421,7 @@
 .concurrency-shared-calls .concurrency-shared-call {border-color:var(--diagram-io);}
 .concurrency-joins .concurrency-fork-source {border-inline-start:3px solid var(--diagram-accent);}
 .concurrency-joins .concurrency-fork-source:nth-child(3) {border-inline-start:3px dashed var(--diagram-irq);}
-.concurrency-joins .concurrency-locate-fork {border-color:var(--concurrency-border);}
+.concurrency-joins :is(.concurrency-locate-fork,.concurrency-locate-site) {border-color:var(--concurrency-border);}
 .concurrency-fork-context {
   display:inline-flex;align-items:center;gap:.3rem;flex-wrap:wrap;min-width:0;
   padding-inline-start:.45rem;border-inline-start:2px solid var(--diagram-irq);
