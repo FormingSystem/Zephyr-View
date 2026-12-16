@@ -81,15 +81,15 @@
   background:var(--vscode-list-hoverBackground,var(--diagram-paper));
   outline:1px solid var(--flow-route-color,var(--diagram-accent));outline-offset:-1px;
 }
-.diagram-wires .diagram-edge.step-preview .diagram-ink {
+.diagram-wires .diagram-edge:is(.step-preview,.relation-preview) .diagram-ink {
   stroke:var(--flow-route-color,var(--diagram-accent));stroke-width:4;vector-effect:non-scaling-stroke;
 }
-.diagram-canvas .pan-node.step-preview {
+.diagram-canvas .pan-node:is(.step-preview,.relation-preview) {
   --symbol-line:var(--diagram-accent);
   --symbol-fill:color-mix(in srgb,var(--diagram-accent) 12%,var(--diagram-paper));
   outline:2px dashed var(--diagram-accent);outline-offset:2px;
 }
-.diagram-canvas .pan-node.step-preview[data-symbol=decision]::before {inset:3px 6px;}
+.diagram-canvas .pan-node:is(.step-preview,.relation-preview)[data-symbol=decision]::before {inset:3px 6px;}
 .pan-legend {display:flex;gap:.85em;flex-wrap:wrap;margin:.35rem 0;color:var(--diagram-muted);font-size:.9em;}
 .pan-legend span {display:inline-flex;align-items:center;gap:.3em;}
 .pan-legend span::before {content:"";width:1.1em;border-top:2px solid var(--vscode-symbolIcon-functionForeground,var(--diagram-accent));}
@@ -603,6 +603,11 @@
 .pan-relation-search span {color:var(--diagram-muted);white-space:nowrap;}
 .pan-inspector .pan-relation-search button:disabled {color:var(--vscode-disabledForeground,GrayText);cursor:default;background:transparent;}
 .pan-relation-list .pan-link {border-inline-start:3px solid var(--flow-route-color,transparent);padding-inline-start:.3em;}
+.pan-inspector .pan-link:hover {background:var(--vscode-list-hoverBackground);}
+.pan-relation-list .relation-anchor {
+  background:var(--vscode-list-inactiveSelectionBackground,color-mix(in srgb,var(--diagram-accent) 11%,var(--diagram-paper)));
+  box-shadow:inset 0 0 0 1px var(--flow-route-color,var(--diagram-accent));
+}
 .pan-relation-list .pan-link>* {max-width:100%;min-width:0;overflow-wrap:anywhere;text-align:start;}
 .pan-relation-list .pan-link small:last-child {margin-inline-start:auto;font-variant-numeric:tabular-nums;}
 .pan-selection {padding:.3rem 0;border-bottom:1px solid var(--diagram-border);}

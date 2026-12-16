@@ -224,7 +224,45 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       check(relations().length===1 && relations()[0].textContent.includes('case 0'),'line 3 does not match 30');
       narrow('L33:1');
       check(!relations().length,'wrong column does not match');
+      narrow('L3-32');
+      const firstRows=[...relations()];
+      const decisionCamera=[canvas.camera.x,canvas.camera.y].join();
+      press('ArrowDown');
+      const inspectorPreview=()=>root.querySelectorAll('.pan-edge.relation-preview');
+      check(document.activeElement===firstRows[0].querySelector('button') && inspectorPreview().length===1,
+        'inspect the first filtered wire on focus');
+      const firstWire=inspectorPreview()[0];
+      firstRows[2].dispatchEvent(new Event('pointerenter'));
+      check(inspectorPreview().length===1 && !firstWire.classList.contains('relation-preview'),'hover supersedes focus');
+      firstRows[2].dispatchEvent(new Event('pointerleave'));
+      check(inspectorPreview()[0]===firstWire,'leaving the row restores the focused wire');
+      press('F3');
+      check(relations()[0]===firstRows[0] && inspectorPreview().length===1 && !firstWire.classList.contains('relation-preview'),
+        'same-page preview reuses rows and releases previous wire');
+      press('PageDown');
+      check(document.activeElement===relations()[1].querySelector('button') && relations()[1].textContent.includes('case 9'),
+        'page navigation keeps position within the page');
+      press('End');press('F3');
+      check(document.activeElement===relations()[0].querySelector('button') && relations()[0].textContent.includes('case 0'),
+        'F3 wraps across pages without opening a result');
+      press('F3',true);
+      check(document.activeElement.closest('.pan-link').textContent.includes('case 29'),'reverse search wraps');
+      press('Escape');
+      check(document.activeElement===lookup() && !inspectorPreview().length,'Esc returns focus and drops the preview');
+      press('Escape');
+      check(!lookup().value && canvas.info.querySelector('.relation-anchor')?.textContent.includes('case 29'),
+        'clearing filter keeps the match among unfiltered peers');
+      press('ArrowDown');
+      check(document.activeElement.closest('.pan-link').textContent.includes('case 29'),'return to inspected row');
+      press('Home');press('ArrowUp');
+      check(document.activeElement===lookup(),'up from first returns to the search field');
+      relations()[1].dispatchEvent(new Event('pointerenter'));
+      check(inspectorPreview().length===1,'hover highlights a wire');
+      const staleRelation=relations()[1];
       narrow('case');press('PageDown');
+      staleRelation.dispatchEvent(new Event('pointerenter'));
+      check(!canvas.relation && events.length===issued && canvas.selected===from &&
+        [canvas.camera.x,canvas.camera.y].join()===decisionCamera,'preview never moves source or camera, old rows are inert');
       const second=relations()[0].textContent,staleSearch=lookup();
       check(second.includes('case 8') && events.length===issued,'paging leaves the source alone');
       canvas.select(canvas.main,false,false);
@@ -336,6 +374,9 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       check(canvas.data.nodes.get(canvas.selected).row.line===33,'one result opens the matching step');
       select(routes,42,'end');
       check(relations().length===8,'bounded return list');
+      lookup().focus();press('ArrowDown');press('End');
+      check(canvas.relation?.key && canvas.data.nodes.get(canvas.relation.key).row.line===40,
+        'preview actual return site from the exit list');
       narrow('return L33');
       check(relations().length===1 && relations()[0].textContent.includes('130'),'even local terminals retain their exit site');
       relations()[0].querySelector('button').click();
