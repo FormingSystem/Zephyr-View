@@ -2527,6 +2527,39 @@ test('seeking a long change list previews only and commits one visible local or 
       check(!jump.current && seek.value==='0','a late release cannot select in a new view');
     }}));
 
+test('refreshing changed watches preserves a pending drag but reordered expressions cancel it',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],bar=ZephyrStudioToolbar.mount(document.getElementById('commands'),(_,en)=>en,(_,a)=>actions.push(a.op));
+      const frame={id:5,name:'process',line:10,path:'src/main.c'};
+      const state={active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],thread:{id:9}};
+      const variables=Array.from({length:400},(_,i)=>({name:'sensor_'+i,value:'ok',previous:'wait'}));
+      const watches=Array.from({length:40},(_,i)=>({expression:'queue_'+i,value:'2',previous:'1'}));
+      const refresh=()=>bar.update({...state,inspection:{frameId:5,viewId:1,variables,scopes:[],path:[],watches,previousLine:9}});
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      bar.trust(true);bar.update(state);bar.panelButtons.inspector.click();refresh();
+      const {jump,panel}=bar.inspector,{seek,visible}=jump;
+      const drag=value=>{
+        seek.dispatchEvent(new PointerEvent('pointerdown'));
+        seek.value=value;seek.dispatchEvent(new Event('input'));
+      };
+      const release=()=>seek.dispatchEvent(new Event('change'));
+      drag(420);release();drag(433);
+      watches[19]={...watches[19],value:'3'};
+      watches[32]={...watches[32],value:'4'};
+      refresh();
+      check(jump.visible===visible && jump.current===visible[419] && jump.current.cell.isConnected &&
+        jump.seeking && jump.preview.textContent.includes('queue_32'),'refresh the selection without losing the preview');
+      release();
+      check(jump.current===visible[432] && jump.current.cell.textContent.includes('4'),'use the updated destination');
+      panel.querySelector('[data-values="watches"]').click();
+      drag(12);refresh();release();
+      check(jump.current.expression==='queue_11','preserve the watch-only change order');
+      drag(8);watches.reverse();refresh();release();
+      check(!jump.seeking && jump.current.expression==='queue_11' && seek.value==='29' && actions.join()==='inspect',
+        'ignore the stale release after a reorder');
+    }}));
+
 test('quick watch reuses a verified displayed value once, rejects stale rows and evaluates on the next stop',async t=>{
   const h=await pausedCounter(t);
   const id={frameId:20,ref:30,index:1,expression:'count'};

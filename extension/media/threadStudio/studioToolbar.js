@@ -475,6 +475,7 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     reset() {
       this.cells=new WeakMap();
+      this.locals=undefined;
       this.visible=[];
       this.current=undefined;
       this.syncSeek();
@@ -502,12 +503,30 @@ globalThis.ZephyrStudioToolbar = (() => {
       row.key=value.expression===undefined ? this.t('变量 ','Variable ')+value.name : this.t('监视 ','Watch ')+value.expression;
       this.cells.set(row.cell,row);
     }
-    select(row,reveal=false) {
+    update(locals,watches,refocus) {
+      const offset=locals?.length ?? 0;
+      for (const row of watches) row.index+=offset;
+      // Cached locals are stable within one view. Check just the watch
+      // suffix, whose values may change independently of its order.
+      const {current,visible}=this;
+      if (locals===this.locals && visible.length===offset+watches.length &&
+          watches.every(row=>visible[row.index].expression===row.expression)) {
+        for (const row of watches) visible[row.index]=row;
+        if (current && visible[current.index]!==current) this.select(visible[current.index],refocus,this.seeking);
+        return;
+      }
+      this.locals=locals;
+      this.visible=!locals ? watches : watches.length ? locals.concat(watches) : locals;
+      const selected=current && this.visible[current.index]!==current ?
+        watches.find(row=>row.expression===current.expression) : current;
+      this.select(selected,refocus);
+    }
+    select(row,reveal=false,keepSeek=false) {
       for (const node of this.current?.nodes || []) node.classList.remove('studio-current-change');
       this.current?.cell.removeAttribute('aria-current');
       this.current=row;
       const total=this.visible.length;
-      this.syncSeek();
+      if (!keepSeek) this.syncSeek();
       this.position.textContent=(row ? row.index+1 : total ? '–' : '0')+' / '+total;
       this.reveal.disabled=!total;
       const current=this.frames ? this.t('定位当前差异','Reveal current difference') : this.t('定位当前变化','Reveal current change');
@@ -2358,15 +2377,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const watches=this.filterRows(size,this.rows.length,lower,this.group==='variables');
       this.updateGroups(locals,watches,terms);
       if (this.values.hidden || this.preview.cell?.hidden) this.preview.close();
-      const variables=this.group==='watches' ? [] : locals.changed;
-      for (const row of watches.changed) row.index+=variables.length;
-      // Keep the cached local change order, including any in-flight preview.
-      if (!watches.changed.length && this.jump.visible===variables && !refocus) return;
-      this.jump.visible=watches.changed.length ? variables.concat(watches.changed) : variables;
-      const {current,visible}=this.jump;
-      const selected=current && visible[current.index]!==current ?
-        watches.changed.find(row=>row.key===current.key) : current;
-      this.jump.select(selected,refocus);
+      this.jump.update(this.group==='watches' ? null : locals.changed,watches.changed,refocus);
     }
     rowValue(row) {
       return row?.invalidated ? this.t('值已失效','Value invalidated') : row?.error ?? row?.value ?? '…';
