@@ -2866,6 +2866,21 @@ function exercise(markdown) {
     check(body.querySelector('td')?.dataset.label==='Task','label columns on small screens');
     check(body.querySelector('td.md-active-cell code .current-hit')?.textContent==='CONFIG_LED' &&
       body.querySelector('th.md-active-column')?.textContent==='Value','pair the current cell with its column header');
+    const columnToggle=()=>document.querySelector('.match-column-toggle');
+    check(columnToggle().title.includes('Value'),'identify the current data column');
+    columnToggle().click();
+    const columnRequest=messages.at(-1);
+    check(columnRequest.type==='matchPage' && columnRequest.filter==='@col:2' && columnRequest.anchor===0 &&
+      !picker.open,'anchor the reading column without opening the picker');
+    send({...columnRequest,start:0,total:1,rows:[matchPage.rows[0]],retained:0,anchor:2});
+    check(columnToggle().getAttribute('aria-pressed')==='false','discard ranks for another match');
+    send({...columnRequest,start:0,total:1,rows:[matchPage.rows[0]],retained:0});
+    check(body.isConnected && columnToggle()===document.activeElement && columnToggle().getAttribute('aria-pressed')==='true' &&
+      nav().children[1].textContent==='1 / 1','switch the walk in place with a single request');
+    const withoutRequests=messages.length;
+    columnToggle().click();columnToggle().click();columnToggle().click();
+    check(messages.length===withoutRequests && nav().children[1].textContent==='1 / 5' &&
+      body.isConnected && !picker.open,'restore all columns and reuse the rank at this exact source position');
     pickMatches();
     const columns=[[1,'Task'],[2,'Value']];
     send({...messages.at(-1),start:0,total:5,tableCount:2,columns,columnCounts:[1,1],rows:matchPage.rows});

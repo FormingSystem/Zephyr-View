@@ -775,6 +775,7 @@
     if (!current || current.loading || !current.items.includes(item) ||
         at<0 || at>=(item.point?.total ?? (kind==='example' || item.expandable ? 1 : 0))) return;
     const {id}=item;
+    if (pendingList?.action==='column') closeMatchList();
     pendingPoint={id,at,position,inSection,filter};
     host.postMessage({type:'occurrence',session,sequence:current.sequence,id,at,inSection,filter});
   }
@@ -1120,15 +1121,17 @@
     matchTimer=undefined;
     if (!listScope || !current || current.loading || pendingPoint) return;
     const {item,type}=listScope;
-    const filter=matchFilter.value.trim();
-    syncLineFilter();
+    const filter=listScope.columnFilter ?? matchFilter.value.trim();
     pendingList={at,filter,typing,action};
-    showTerms(filter);
-    companions.replaceChildren();
-    matchRows.replaceChildren(el('small','',t('正在读取匹配行…','Reading matches…')));
-    applySubset.hidden=true;
-    matchPages.replaceChildren();
-    if (!matchDialog.open) matchDialog.showModal();
+    if (action!=='column') {
+      syncLineFilter();
+      showTerms(filter);
+      companions.replaceChildren();
+      matchRows.replaceChildren(el('small','',t('正在读取匹配行…','Reading matches…')));
+      applySubset.hidden=true;
+      matchPages.replaceChildren();
+      if (!matchDialog.open) matchDialog.showModal();
+    }
     const cached=recentPages.get(pageKey(at,filter));
     if (cached && displayMatches(cached)) return;
     const anchor=item && !filter ? undefined : listScope.index;
@@ -1272,13 +1275,14 @@
     }
   }
   function displayMatches(data) {
-    if (!pendingList || !matchDialog.open || data.session!==session || data.sequence!==current?.sequence) return;
+    if (!pendingList || data.session!==session || data.sequence!==current?.sequence) return;
+    if (!matchDialog.open && pendingList.action!=='column') return;
     const {at,filter,typing,action}=pendingList;
     const {item,type,index}=listScope;
     if (type!==data.type || (item && (item!==selectedItem() || data.id!==item.id))) return;
     if ((!item || filter) && data.anchor!==index) return;
     if (!item && Boolean(data.edit)!==Boolean(listScope.edit)) return;
-    const {start,rows,total}=data,end=start+rows.length;
+    const {start,rows,total,retained}=data,end=start+rows.length;
     if (filter!==data.filter || at<start || (total && at>=end)) return;
     lastMatches=data;
     const key=pageKey(start,filter);
@@ -1286,6 +1290,13 @@
     recentPages.set(key,data);
     if (recentPages.size>8) recentPages.delete(recentPages.keys().next().value);
     pendingList=undefined;
+    if (action==='column') {
+      const {control,applyRank}=listScope;
+      listScope=undefined;
+      if (control.isConnected && retained!==undefined) applyRank({filter,at:retained,total});
+      else if (control.isConnected) openList(item,false,filter);
+      return true;
+    }
     showColumns(data.columns,filter,data.columnCounts);
     scopes.hidden=!item || !(data.exampleCount || data.tableCount);
     if (!scopes.hidden) {
@@ -1886,6 +1897,50 @@
     return box;
   }
 
+  // Reuse the picker's rank for this exact source hit. Switching the F3
+  // scope keeps the table, its links, the open comparison and scroll intact.
+  function sectionFilter(tools,item,cell) {
+    const filter=item.narrow?.filter || '';
+    const {active,all,suffix}=columnTerms(filter);
+    const hasColumn=cell && cell.parentElement.cells.length>1 && !current.loading;
+    function switchScope(control,target) {
+      if (item!==selectedItem() || pendingPoint || matchDialog.open || !control.isConnected) return;
+      if (!target) return applyRank();
+      listScope={type:'matchPage',item,index:item.point.at,control,columnFilter:target,applyRank};
+      requestMatches(0,false,'column');
+    }
+    function applyRank(narrow) {
+      item.narrow=narrow;
+      tools.querySelector('.match-walk').replaceWith(matchTools(item));
+      tools.querySelector('.match-column-toggle').remove();
+      tools.querySelector('.clear-section')?.remove();
+      sectionFilter(tools,item,cell);
+      tools.querySelector('.match-column-toggle').focus({preventScroll:true});
+    }
+    if (hasColumn) {
+      const n=cell.cellIndex+1;
+      const title=cell.dataset.label || '';
+      const target=active ? all : '@col:'+n+suffix;
+      const label=active?t('第 '+n+' 列 ×','Column '+n+' ×'):t('仅第 '+n+' 列','Only column '+n);
+      const toggle=button(label,()=>switchScope(toggle,target));
+      toggle.className='match-column-toggle';
+      toggle.title=(active?t('恢复全部列','Restore all columns'):toggle.textContent)+(title?' · '+title:'');
+      toggle.setAttribute('aria-label',toggle.title);
+      toggle.setAttribute('aria-pressed',String(!!active));
+      toggle.disabled=target.length>matchFilter.maxLength;
+      tools.append(toggle);
+    }
+    const rest=hasColumn ? all : filter;
+    if (rest) {
+      const clear=button('',()=>hasColumn ? switchScope(clear,active) : requestPoint(item,item.point.at));
+      clear.className='clear-section';
+      clear.title=(active && hasColumn ? t('移除筛选条件','Remove filter term') : t('清除本节筛选','Clear section filter'))+' · '+rest;
+      clear.setAttribute('aria-label',clear.title);
+      clear.append(el('span','',rest),el('span','','×'));
+      tools.append(clear);
+    }
+  }
+
   function previewOf(item,previous) {
     const box=el('div','preview');
     const tools=el('div','preview-tools');
@@ -1905,14 +1960,6 @@
       tools.append(toggle);
     }
     if (item.point?.total>1 && !current.loading) tools.append(matchTools(item),matchListToggle(item));
-    if (item.narrow) {
-      const clear=button('',()=>requestPoint(item,item.point.at));
-      clear.className='clear-section';
-      clear.title=t('清除本节筛选','Clear section filter')+' · '+item.narrow.filter;
-      clear.setAttribute('aria-label',clear.title);
-      clear.append(el('span','',item.narrow.filter),el('span','','×'));
-      tools.append(clear);
-    }
     const point=item.linkRef || item.typeRef || item.point;
     const address=item.file+' · L'+item.line+(point ? ':'+(point.column+1) : '');
     const source=el('div','source');
@@ -2003,6 +2050,7 @@
     if (formatted) box.append(formatted);
     else if (item.markdown) renderMarkdown(box,item);
     else renderExamples(box,item);
+    if (item.point?.total>1) sectionFilter(tools,item,box.querySelector('td.md-active-cell'));
     return box;
   }
 
