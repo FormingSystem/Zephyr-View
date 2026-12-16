@@ -1507,6 +1507,32 @@ test('grid tables keep source order across wrapped cells, column scopes and sibl
     assert.equal(item.preview.slice(token.offset,token.offset+token.text.length),token.text);
 });
 
+test('wide RST grid dividers keep physical source columns and source-padded grids',()=>{
+  const index=new ManualIndex();
+  const rule='   +--------+--------+';
+  const lines=['Devices','=======','','.. table:: Bus types','',rule,
+    '   | 设备   | Mode   |',rule.replaceAll('-','='),
+    '   | 接口Ａ | Bus    |','   | 中国   | Bus２  |',rule,
+    '   | 设备     | Bus    |',rule];
+  index.add('doc','doc/wide.rst',lines.join('\r\n'));
+  const [item]=index.search({query:'Bus'}).items;
+  const page=index.matchPage(item,0,'@col:2');
+  assert.deepEqual(page.rows.map(r=>[r.line,r.column,r.context]),[
+    [9,lines[8].indexOf('Bus'),'接口Ａ 中国'],[10,lines[9].indexOf('Bus'),'接口Ａ 中国'],
+    [12,lines[11].indexOf('Bus'),'设备']]);
+  const hit=index.occurrence(item,1,false,'@col:2 接口Ａ');
+  assert.equal(hit.line,10);
+  assert.equal(hit.preview.slice(hit.point.offset,hit.point.offset+4),'Bus２');
+  for (const t of item.markdown.tokens) if (t.offset!==undefined)
+    assert.equal(item.preview.slice(t.offset,t.offset+t.text.length),t.text);
+
+  const invalid=['| 设备  | Bus     |','| \u2606     | Bus    |','| e\u0301    | Bus    |'];
+  index.add('doc','doc/broken.rst',['Broken','======',
+    ...invalid.flatMap(row=>['',rule.trim(),row,rule.trim()])].join('\n'));
+  const [broken]=index.search({query:'Bus',within:'doc/broken.rst'}).items;
+  assert.equal(index.matchPage(broken,0,'@table').total,0);
+});
+
 test('grid previews preserve wrapped links and page headings, leaving merged and literal grids intact',()=>{
   const index=new ManualIndex();
   const rule='+------------------+------------------+';

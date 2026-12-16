@@ -7,6 +7,28 @@ const border=/^\+(?:-+\+){2,}$/;
 const indexed=new WeakMap();
 const noTables=[];
 
+// Keep grids padded by source length. For grids padded by display width,
+// translate each divider back to a UTF-16 offset on this physical line.
+// Limit that fallback to printable ASCII and unambiguous wide characters.
+const wide=/[\u3000-\u3029\u3030-\u303e\u3041-\u3096\u309b-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3\uff01-\uff60\uffe0-\uffe6]/;
+function gridDividers(line,edges) {
+  const width=edges.at(-1)+1;
+  if (line.length===width) return edges.every(x=>line[x]==='|') ? edges : undefined;
+  if (line.length>width) return;
+  const dividers=[];
+  let column=0;
+  for (let i=0;i<line.length;i++) {
+    if (column===edges[dividers.length]) {
+      if (line[i]!=='|') return;
+      dividers.push(i);
+    }
+    if (wide.test(line[i])) column+=2;
+    else if (line[i]>=' ' && line[i]<='~') column++;
+    else return;
+  }
+  if (column===width && dividers.length===edges.length) return dividers;
+}
+
 // A grid's physical lines interleave cells. Keep both reading orders so
 // rendering a column and scanning original match offsets stay linear.
 function gridRows(lines,first,end) {
@@ -20,7 +42,7 @@ function gridRows(lines,first,end) {
   let row,head=0;
   for (let i=first+1;i<end;i++) {
     const {0:raw,index}=lines[i],line=raw.trimEnd().slice(indent.length);
-    if (!raw.startsWith(indent) || line.length!==rule.length || line.includes('\t')) return;
+    if (!raw.startsWith(indent) || line.includes('\t')) return;
     if (line===rule || line===header) {
       if (!row) return;
       if (line===header) {
@@ -31,12 +53,13 @@ function gridRows(lines,first,end) {
       row=undefined;
       continue;
     }
-    if (!edges.every(x=>line[x]==='|')) return;
+    const dividers=gridDividers(line,edges);
+    if (!dividers) return;
     row??={start:index,cells:edges.slice(1).map(()=>({parts:[]})),segments:[]};
     if ((i-first)*(edges.length-1)>8192) return;
     for (const [col,cell] of row.cells.entries()) {
-      const left=edges[col]+1;
-      const rawPart=line.slice(left,edges[col+1]);
+      const left=dividers[col]+1;
+      const rawPart=line.slice(left,dividers[col+1]);
       const value=rawPart.trim();
       if (!value) continue;
       const start=index+indent.length+left+rawPart.indexOf(value);
