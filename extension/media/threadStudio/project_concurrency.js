@@ -251,6 +251,68 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     return {exact:!!(at || irq),terms,at,irq,location,interrupt,accepts:entry=>location(entry) && interrupt(entry)};
   }
 
+  // Native range input previews only the two registration labels at the
+  // page boundaries. The existing pager renders rows once, on commit.
+  class registration_seek {
+    constructor(t,label,rows,move,entry=item=>item) {
+      this.rows=rows;this.t=t;this.entry=entry;
+      const seek=this.input=el('input');
+      seek.type='range';seek.min='1';
+      seek.setAttribute('aria-label',label);
+      this.count=el('span','concurrency-page-number');
+      this.first=el('span');this.last=el('span');
+      const names=el('small','concurrency-page-names',this.first,this.last);
+      names.setAttribute('aria-hidden','true');
+      this.root=el('div','concurrency-page-seek',seek,this.count,names);
+      this.root.hidden=true;
+      seek.oninput=()=>this.preview();
+      seek.onchange=()=>{
+        if (this.root.hidden || !this.root.getClientRects().length || seek.value===seek.defaultValue) return;
+        move((seek.valueAsNumber-1)*result_page);
+      };
+      seek.onpointercancel=()=>this.reset();
+      seek.onkeydown=event=>{
+        if (event.key!=='Escape' || event.isComposing || seek.value===seek.defaultValue) return;
+        event.preventDefault();event.stopPropagation();
+        this.reset();
+      };
+    }
+
+    reset() {
+      this.input.value=this.input.defaultValue;
+      this.preview();
+    }
+
+    show(start) {
+      const pages=Math.ceil(this.rows().length/result_page);
+      this.root.hidden=pages<3;
+      if (this.root.hidden) return;
+      this.input.max=String(pages);
+      this.input.defaultValue=String(1+Math.floor(start/result_page));
+      this.reset();
+    }
+
+    preview() {
+      if (this.root.hidden) return;
+      const {input,t}=this,rows=this.rows();
+      if (!rows?.length) return;
+      const start=(input.valueAsNumber-1)*result_page;
+      const end=Math.min(start+result_page,rows.length)-1;
+      if (start>end) return;
+      const name=row=>row?row.name || irq_name(row):t('入口待确认','Unresolved entry');
+      const first=this.entry(rows[start]),last=this.entry(rows[end]);
+      this.first.textContent=name(first);
+      this.last.textContent=start===end?'':name(last);
+      const page=input.value+' / '+input.max;
+      this.count.textContent=page;
+      const describe=row=>row?name(row)+' · '+position(row):name(row);
+      const range=describe(first)+(start===end?'':' – '+describe(last));
+      input.title=t('第 '+page+' 页','Page '+page)+' · '+range;
+      input.setAttribute('aria-valuetext',input.title);
+      this.root.classList.toggle('concurrency-preview-page',input.value!==input.defaultValue);
+    }
+  }
+
   class origin_filter {
     constructor(finder) {
       this.finder=finder;
@@ -287,8 +349,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         } else this.page(index);
         this.controls.get(this.selected)?.focus();
       },'concurrency-origin-locate');
+      this.seek=new registration_seek(t,t('跳到来源页','Jump to origin page'),()=>this.matches,
+        index=>this.page(index),item=>item.entry);
       this.tools=el('div','concurrency-origin-tools',this.search,this.types,
-        el('div','concurrency-origin-pages',this.previous,this.counter,this.next),this.locate);
+        el('div','concurrency-origin-pages',this.previous,this.counter,this.next),this.locate,this.seek.root);
       this.list=el('div','concurrency-origin-list');
       this.body=el('section','concurrency-origin-panel',el('small','concurrency-note',
         t('按静态调用关系统计，同一访问可属于多个入口。','Static calls only. The same access can belong to multiple entries.')),this.tools,
@@ -377,6 +441,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const {panel}=this.finder,{t}=panel;
       const total=this.matches.length;
       this.offset=index>=0 && index<total?index-index%result_page:0;
+      this.seek.show(this.offset);
       const end=Math.min(this.offset+result_page,total);
       this.previous.hidden=this.next.hidden=total<=result_page;
       this.previous.disabled=!this.offset;this.next.disabled=end===total;
@@ -917,12 +982,13 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.input.setAttribute('aria-label',placeholder+' · '+this.input.title);
       this.kinds=el('div','concurrency-origin-types');
       this.handlers=el('div','concurrency-by-handler');
-      this.root=el('div','concurrency-entry-filter',this.input,this.kinds,this.handlers);
+      this.seek=new registration_seek(t,t('跳到入口页','Jump to entry page')+' · '+placeholder,()=>this.matches,refresh);
+      this.root=el('div','concurrency-entry-filter',this.input,this.kinds,this.handlers,this.seek.root);
       this.root.hidden=true;
       this.update=(kind,group=this.group)=>{
         if (!finder.panel.info.contains(this.root) || this.root.hidden) return;
         this.filter(kind,group);
-        refresh();
+        refresh(0);
       };
       this.input.oninput=()=>this.update(this.kind);
       this.root.onkeydown=event=>{
@@ -1062,7 +1128,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.panel=panel;
       this.path=new access_path(finder,open || (item=>panel.reveal(item.row,true)),()=>panel.bookmark());
       this.list=el('div','concurrency-site-entries');
-      this.filter=new entry_query(finder,this.list,()=>this.page(0),
+      this.filter=new entry_query(finder,this.list,start=>this.page(start),
         open?t('筛选对照访问入口','Filter comparison entries'):t('筛选当前访问入口','Filter current entries'));
       this.count=el('strong','');
       this.prev=button(t('上一页','Previous page'),()=>this.page(this.start-result_page));
@@ -1185,6 +1251,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const size=entries.length;
       this.start=start>=0 && start<size?start:0;
       const end=Math.min(this.start+result_page,size);
+      this.filter.seek.show(this.start);
       const range=size>result_page?(this.start+1)+'–'+end+' / '+size:size;
       const matched=size!==access.entries.length && size<=result_page?size+' / '+access.entries.length:range;
       const heading=this.alternatives?t('其他入口','Other entries'):t('此处入口','Entries at this site');
@@ -1578,7 +1645,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.recent=[];
       this.options=new Map();
       this.locations=el('div','concurrency-origin-types');
-      this.filter=new entry_query(finder,this.list,()=>this.page(0),finder.panel.t('筛选本组入口','Filter this group'));
+      this.filter=new entry_query(finder,this.list,start=>this.page(start),finder.panel.t('筛选本组入口','Filter this group'));
       this.note=el('output','concurrency-note');
       this.shortcuts=el('div','concurrency-origin-types');
       this.common=el('section','concurrency-common');
@@ -1737,6 +1804,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const entries=this.filter.matches;
       this.start=start;
       this.markedEntries=undefined;
+      this.filter.seek.show(start);
       this.options.clear();
       this.list.replaceChildren();
       if (!entries.length) this.list.append(el('small','concurrency-note',t('没有匹配的入口。','No matching entries.')));
@@ -3026,8 +3094,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.next=button(t('下一页','Next page'),()=>this.page(this.start+result_page));
       this.locate=button(t('定位已选中断','Locate selected IRQ'),()=>this.reveal(),'concurrency-irq-locate');
       this.list=el('div','concurrency-irq-list');
+      this.seek=new registration_seek(t,t('跳到中断绑定页','Jump to IRQ binding page'),()=>this.matches,index=>this.page(index));
       const tools=el('div','concurrency-entry-tools concurrency-irq-tools',el('h3','',t('中断绑定','Interrupt bindings')),
-        this.search,this.only,el('div','concurrency-origin-pages',this.prev,this.count,this.next),this.locate);
+        this.search,this.only,el('div','concurrency-origin-pages',this.prev,this.count,this.next),this.locate,this.seek.root);
       panel.interrupts.append(tools,this.list);
       this.search.onkeydown=event=>{
         if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
@@ -3117,6 +3186,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (panel.irqList!==this) return;
       this.start=index>=0 && index<matches.length?index-index%result_page:0;
       const end=Math.min(matches.length,this.start+result_page);
+      this.seek.show(this.start);
       this.prev.hidden=this.next.hidden=matches.length<=result_page;
       this.prev.disabled=!this.start;this.next.disabled=end===matches.length;
       this.count.textContent=this.next.hidden?matches.length+' / '+this.bindings.length:

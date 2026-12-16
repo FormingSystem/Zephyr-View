@@ -156,7 +156,15 @@ test('IRQ bindings page exact vectors, handler sources and same-line registratio
       check(all(pick).length===6 && !list.numbers && !list.lines,'mount only the first page before searching');
       q('.concurrency-irq-tools .concurrency-origin-pages button:last-child').click();
       check(all(pick)[0].textContent.includes('6'),'second page');
+      const seek=q('.concurrency-irq-tools input[type=range]'),rendered=q(pick);
+      seek.value='10';seek.dispatchEvent(new Event('input'));
+      check(seek.max==='14' && seek.getAttribute('aria-valuetext').includes('IRQ 54') && q(pick)===rendered,
+        'preview the two IRQ numbers on the requested page without remounting its rows');
+      seek.dispatchEvent(new Event('change'));
+      check(list.start===54 && q(pick).textContent.includes('54') && !list.numbers && !list.lines && !sent.length,
+        'jump directly to a binding page without searching or navigating to source');
       type('IRQ 7');
+      check(seek.parentElement.hidden,'hide the slider after narrowing the IRQ page count');
       const numbers=list.numbers;
       check(numbers && all(pick).length===3 && !list.lines,'decimal IRQ search includes hex, excludes IRQ 70');
       type('70');
@@ -2858,6 +2866,69 @@ test('recover comparison groups and pages across peer revisits and direction swa
       check(origins.groupsFor(small,large)===left,'an exchange reuses the large split without duplicating registrations');
       const latest=origins.groupsFor(large,[large[1]]);
       check(origins.recent.length===1 && origins.recent[0]===latest,'the registration budget can evict before the pair limit');
+    }});
+});
+
+test('seek registration pages locally and preview only boundary rows before committing',browser_required,async t=>{
+  const model=view([file('src/owners.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void wait(void) { k_sem_take(&done,K_NO_WAIT); }',
+    'void dispatch(void) { post(); wait(); }',
+    ...Array.from({length:70},(_,i)=>'K_THREAD_DEFINE(worker_'+i+',1024,dispatch,0,0,0,5,0,0);'),
+    ...Array.from({length:13},(_,i)=>'K_THREAD_DEFINE(trace_'+i+',1024,dispatch,0,0,0,5,0,0);')
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_panorama','project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,row)=>sent.push(row)});
+      document.body.append(panel.root);panel.update(model);
+      if (innerWidth<700) panel.root.style.width='260px';
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const slider=scope=>q(scope+' .concurrency-page-seek input');
+      const input=(node,value)=>{node.value=value;node.dispatchEvent(new Event('input'));};
+      const apply=node=>node.dispatchEvent(new Event('change'));
+      const escape=node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      q('.concurrency-site').click();
+      const pin=panel.pinned,site=slider('.concurrency-site-origins');
+      const choices=()=>all('.concurrency-site-origin'),initial=choices()[0];
+      initial.click();
+      const route=q('.concurrency-route-end'),filter=q('.concurrency-site-origins .concurrency-entry-search');
+      site.focus();
+      check(site.max==='14' && site.value==='1' && site.getAttribute('aria-label').includes(filter.placeholder),'describe the owning list');
+      for (let i=2;i<=14;i++) input(site,i);
+      check(choices()[0]===initial && site.title.includes('trace_8') && site.title.includes('trace_12') &&
+        site.closest('.concurrency-preview-page') && !panel.finder.entryText,'dragging reads labels without rebuilding or indexing');
+      escape(site);
+      check(site.value==='1' && !site.closest('.concurrency-preview-page') && route===q('.concurrency-route-end'),
+        'Escape only cancels the pending preview');
+      input(site,14);apply(site);
+      check(choices().length===5 && choices()[0].textContent.includes('trace_8') && document.activeElement===site &&
+        route===q('.concurrency-route-end') && panel.pinned===pin && !sent.length,'commit a short last page without changing the registration');
+      input(filter,'trace_');
+      check(site.max==='3' && site.value==='1' && !site.parentElement.hidden,'exactly three pages show the seek control');
+      input(site,3);apply(site);
+      check(choices().length===1 && site.title.includes('trace_12') && !site.parentElement.lastElementChild.lastElementChild.textContent,
+        'a single final registration is previewed once');
+      input(filter,'worker_1');
+      check(site.parentElement.hidden && choices().length===6,'two pages keep the ordinary paging controls only');
+      input(filter,'');
+      q('.concurrency-compare').click();
+      const side=slider('.concurrency-compare-side:last-child');
+      input(side,5);apply(side);
+      q('[data-group=shared]').click();
+      const group=slider('.concurrency-entry-comparison');
+      group.focus();input(group,9);apply(group);
+      check(document.activeElement===group && q('.concurrency-entry-option').textContent.includes('worker_48') &&
+        site.value==='1' && side.value==='5','a comparison group does not page either independent side');
+      q('[data-group=shared]').click();q('[data-group=shared]').click();
+      check(group.value==='9' && group.title.includes('worker_48'),'show the restored range when returning to the group');
+      q('.concurrency-origins').click();
+      const origins=slider('.concurrency-origin-tools');
+      input(origins,11);apply(origins);
+      check(q('.concurrency-origin').textContent.includes('worker_60') && site.value==='1' && side.value==='5' && group.value==='9' &&
+        panel.pinned===pin && !sent.length && panel.root.scrollWidth<=panel.root.clientWidth+1,
+        'the object-wide origins retain their own page without displacing the comparison');
     }});
 });
 
