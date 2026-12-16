@@ -1535,7 +1535,7 @@ globalThis.ZephyrClassDiagram = (() => {
       for (const link of links) {
         const {edge,focusCard,target,label,stroke}=link;
         const owner=edge.from===this.focus?focusCard:target;
-        const field=edge.member!==undefined?owner.querySelector('[data-member-index="'+edge.member+'"]'):
+        const field=edge.member!==undefined?owner.querySelector('[data-member-index="'+edge.member+'"],[data-field-port="'+edge.member+'"]'):
           [...owner.querySelectorAll('[data-uml-member]')].find(node=>declares(node,edge));
         for (const node of [focusCard,target,label,field,stroke]) if (node) this.traced.add(node);
       }
@@ -1695,6 +1695,35 @@ globalThis.ZephyrClassDiagram = (() => {
       return card;
     }
 
+    // Relation batches and member pages have different boundaries. Keep
+    // off-page declarations in source order, without pretending their wires
+    // end at unrelated members. Only inspect the current batch (at most six).
+    offPageFields(fields,node,start,end) {
+      const page=relationshipPages(this.index,this.focus)[this.page];
+      if (page?.groups.length!==1) return;
+      const links=page.groups[0][1];
+      if (links.some(({edge},i)=>edge.from!==node.id || edge.from===edge.to ||
+        !Number.isInteger(edge.member) || !node.members[edge.member] ||
+        (i && edge.member<=links[i-1].edge.member))) return;
+      const earlier=[];
+      for (const {edge,index} of links) {
+        const {member}=edge;
+        if (member>=start && member<end) continue;
+        const name=edge.label || node.members[member].name;
+        const jump=button((member<start?'↑ ':'↓ ')+name,()=>{
+          if (this.stale || !this.grid.contains(jump)) return;
+          this.locateMember({focus:node.id,member,edgeIndex:index,key:'edge:'+index});
+        },'uml-off-page');
+        jump.dataset.fieldPort=member;
+        jump.disabled=this.stale;
+        jump.title=this.t('定位声明','Locate declaration')+' · #'+(member+1)+' · '+name;
+        jump.setAttribute('aria-label',jump.title);
+        if (member<start) earlier.push(jump);
+        else fields.append(jump);
+      }
+      fields.prepend(...earlier);
+    }
+
     // Only replace this card's fields. Keep its heading, the neighboring
     // cards, path and relationship labels mounted while the reader pages.
     members(card,node) {
@@ -1706,13 +1735,14 @@ globalThis.ZephyrClassDiagram = (() => {
       const end=Math.min(start+size,members.length);
       const range=(start+1)+'–'+end+' / '+members.length;
       const fields=document.createDocumentFragment();
-      if (start && !expanded) fields.append(el('small','uml-range',range));
       for (let i=start;i<end;i++) {
         const member=members[i];
         const field=this.link(member.name,'Member',member.name,member.line,node.id+':member:'+i,member.conditional,node.file);
         field.dataset.memberIndex=String(i);
         fields.append(field);
       }
+      if (start || end<members.length) this.offPageFields(fields,node,start,end);
+      if (start && !expanded) fields.prepend(el('small','uml-range',range));
       if (members.length>compactMembers) {
         const collapse=this.t('收起成员','Collapse members');
         const expand=large?this.t('分段查看','Browse members')+' · '+members.length:
@@ -1818,11 +1848,11 @@ globalThis.ZephyrClassDiagram = (() => {
     fieldPorts(dims,stacked) {
       const {edge,focusCard,target,self,total}=this.connections[0];
       const forward=edge.from===this.focus;
-      if (self || total<2 || total!==this.connections.length || (stacked && forward)) return;
+      if (self || total!==this.connections.length || (stacked && forward)) return;
       const owner=forward?focusCard:target,ports=[];
       for (const link of this.connections) {
         if (link.edge.from!==edge.from || !Number.isInteger(link.edge.member)) return;
-        const field=owner.querySelector('[data-member-index="'+link.edge.member+'"]');
+        const field=owner.querySelector('[data-member-index="'+link.edge.member+'"],[data-field-port="'+link.edge.member+'"]');
         if (!field) return;
         const {y,h}=dims(field),port=y+h/2;
         if (ports.length && port<=ports.at(-1)) return;

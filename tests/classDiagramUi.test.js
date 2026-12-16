@@ -877,6 +877,38 @@ function check_parallel_fields(check,t) {
   q('[data-uml-type]').click();
   check(!q('.uml-member-walk') && !view.memberMatch,'stop matching on an unrelated type');
 
+  // Links 11–15 straddle the page break between members 12 and 13.
+  view.update({nodes,edges},false,uri,1);
+  view.openCards.set('hub',12);
+  view.page=2;view.selected='edge:13';view.render();
+  const align=(start,end)=>{
+    let last=-Infinity;
+    for (let i=10;i<15;i++) {
+      const visible=i>=start && i<end;
+      const field=q('['+(visible?'data-member-index':'data-field-port')+'="'+i+'"]');
+      check(field && (visible || field.textContent.includes('rx_'+(i+1))),'provide an unambiguous anchor for each declaration');
+      const wire=q('path[data-uml-edge="'+i+'"]');
+      const point=wire.getPointAtLength(0).matrixTransform(wire.getScreenCTM());
+      const box=field.getBoundingClientRect();
+      check(Math.abs(point.y-box.top-box.height/2)<1 && point.y>last,'keep visible and off-page links on distinct ordered rows');
+      last=point.y;
+    }
+  };
+  if (canvas.width>660) align(12,24);
+  q('[data-uml-pivot="port"]').click();
+  align(12,24);
+  const beforeJump=jumps.length;
+  q('[data-field-port="11"]').click();
+  check(view.selected==='edge:11' && q('.uml-evidence').dataset.memberIndex==='11' &&
+    jumps.length===beforeJump,'go to the previous member page without moving the editor');
+  align(0,12);
+  q('[data-field-port="13"]').click();
+  check(view.selected==='edge:13' && q('.uml-evidence').dataset.memberIndex==='13','return to the exact later field');
+  align(12,24);
+  q('.uml-back').click();
+  check(view.selected==='edge:11','history retains the prior off-page jump');
+  align(0,12);
+
   view.update({nodes:[{...nodes[0],members:members.slice(0,27)},nodes[1]],edges:edges.slice(0,27)},false,uri,3);
   check(view.follow_line(126,uri) && q('.uml-evidence').dataset.memberIndex==='26' &&
     view.root.querySelectorAll('[data-uml-member]').length===5,'a source hop into a medium pair keeps the compact window');

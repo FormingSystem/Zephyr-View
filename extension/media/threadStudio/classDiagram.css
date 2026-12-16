@@ -139,6 +139,11 @@
 }
 .uml-origin {margin-inline-start:.6em; color:var(--vscode-textLink-foreground); overflow-wrap:anywhere;}
 .uml-conditional {display:inline; margin-inline-start:.35em; color:var(--vscode-editorWarning-foreground);}
+.uml-card button.uml-off-page {
+  text-overflow:ellipsis;overflow:hidden;white-space:nowrap;color:var(--uml-action);
+  font:.9em/1.35 var(--vscode-editor-font-family,monospace);
+  background:var(--vscode-sideBar-background,var(--vscode-editor-background));
+}
 .uml-card button[data-more] {color:var(--uml-action); font-size:.92em;}
 .uml-card .uml-range {padding:.25em .75em; font-variant-numeric:tabular-nums;}
 :is(.uml-member-pages,.uml-member-walk) {display:grid; grid-template-columns:1.75em minmax(0,1fr) 1.75em 1.75em; border-bottom:1px solid var(--uml-border);}
