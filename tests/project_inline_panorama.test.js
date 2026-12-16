@@ -837,12 +837,24 @@ test('caller file scope distinguishes equal basenames and retains a specific sit
     choose([...picker.options].findIndex(o=>o.text.includes('ui/')));
     check(q('.call-name').textContent==='draw' && q('.call-filter').value==='target(2)' &&
       !q('.call-find-selected').hidden,'disambiguate duplicate names without losing search');
+    const ui=q('.call-results'),result=q('.call-site');
+    q('.call-find-selected').click();
+    const back=q('.call-filter-back');
+    check(!ui.isConnected && back && picker.selectedIndex===0,'peek outside the filtered file');
+    back.click();
+    check(q('.call-results')===ui && q('.call-site')===result && picker.selectedOptions[0].text.includes('ui/') &&
+      q('.call-filter').value==='target(2)' && document.activeElement===q('.call-find-selected'),
+      'return reuses the filtered rows and restores file, query and focus');
+    back.click();
+    check(q('.call-results')===ui && !q('.call-filter-back'),'stale return cannot traverse twice');
     q('.call-filter').value='';q('.call-filter').dispatchEvent(new Event('input'));
     check(!q('.call-find-selected').hidden,'file scope alone can hide a selected call');
     q('.call-find-selected').click();
     check(picker.selectedIndex===0 && all('.call-group').length===4 &&
       q('.call-site[aria-pressed=true]')?.dataset.site===id && messages.length===before,'restore exact site locally');
-    choose(1);q('.call-origins').click();
+    choose(1);
+    check(!q('.call-filter-back'),'new file selection ends the preview');
+    q('.call-origins').click();
     check(!q('.call-file-scope') && q('.call-origin'),'entry search is independent of a direct caller file');
     q('.call-direct').click();
     check(!picker.isConnected && q('.call-file-scope').selectedIndex===0 && all('.call-group').length===4,
@@ -1201,8 +1213,12 @@ test('switch between function groups and source order without moving the editor 
     check(selected(64) && document.activeElement===active() && q('.call-filter').value==='' &&
       q('.call-find-selected').hidden && messages.length===untouched && camera()===pose,
       'return to the selected batch without a source jump');
+    key('Escape');
+    check(q('.call-filter').value==='not_in_source' && q('.call-empty') && document.activeElement===reveal &&
+      messages.length===untouched && camera()===pose,'Escape restores the empty search without touching the camera');
+    reveal.click();
     filter('L2');
-    check(all('.call-site').length===3,'line-only filter works across callees');
+    check(!q('.call-filter-back') && all('.call-site').length===3,'new line-only filter ends the preview and works across callees');
     all('.call-enter-site')[1].click();
     check(messages.findLast(m=>m.op==='controlFlow').id===model.functions.find(fn=>fn.name==='log_state').id,
       'enter the confirmed target without reusing the previous selection');

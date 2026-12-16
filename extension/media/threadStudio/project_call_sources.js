@@ -787,6 +787,41 @@ globalThis.ZephyrCallSources=(()=>{
       list.querySelector('.call-summary').append(show);
     }
 
+    // Keep one drawer for the lifetime of the return button. Reusing its
+    // controls preserves expanded occurrence batches and exact scroll offsets.
+    revealDirect(site,list,body,reveal) {
+      const {nav,t,query,file}=this;
+      const {buttons,groups}=nav;
+      const top=body.scrollTop;
+      const picker=list.querySelector('.call-file-scope');
+      const title=picker?.title;
+      this.query=this.file='';
+      nav.groups=new Set();
+      nav.render();
+      const current=nav.root.querySelector('.call-direct-list');
+      const back=this.action(t('返回结果','Back to results'),()=>{
+        this.file=file;
+        this.query=query;
+        if (picker) {
+          list.querySelector('.call-scope').prepend(picker);
+          picker.value=file;
+          picker.title=title;
+        }
+        nav.buttons=buttons;
+        nav.groups=groups;
+        current.replaceWith(list);
+        nav.highlight();
+        nav.reframe();
+        body.scrollTop=top;
+        reveal.focus({preventScroll:true});
+      },'call-filter-back');
+      back.dataset.site=site.id;
+      back.title=[back.textContent+' · Esc',title,query].filter(Boolean).join(' · ');
+      current.querySelector('.call-results').before(back);
+      nav.highlight();
+      nav.buttons.get(site)?.focus({preventScroll:true});
+    }
+
     results(list,body,searchable,render) {
       const {nav,t}=this;
       const scope=list.querySelector('.call-scope');
@@ -816,6 +851,7 @@ globalThis.ZephyrCallSources=(()=>{
         });
         search.addEventListener('input',()=>{
           if (!nav.root.contains(search)) return;
+          list.querySelector('.call-filter-back')?.remove();
           this.query=search.value;
           render(true);
         });
@@ -824,14 +860,9 @@ globalThis.ZephyrCallSources=(()=>{
           const reveal=this.action('',()=>{
             const site=nav.drawer==='up' ? nav.path.at(-1)?.via : nav.selectedSite;
             if (!site || reveal.hidden) return;
-            // Rebuild from the selected site, even when its group was beyond
-            // the first page. Leave the source cursor and flow camera alone.
-            this.query='';
-            this.file='';
-            nav.render();
-            nav.buttons.get(site)?.focus({preventScroll:true});
+            this.revealDirect(site,list,body,reveal);
           },'call-find-selected');
-          reveal.title=t('清除筛选并定位到已选调用','Clear filter and reveal the selected call');
+          reveal.title=t('暂时显示已选调用，按 Esc 返回筛选结果','Show the selected call. Esc returns to filtered results');
           reveal.hidden=true;
           list.append(reveal);
         }

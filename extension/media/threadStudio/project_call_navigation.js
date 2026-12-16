@@ -99,7 +99,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.root.addEventListener('keydown',event=>{
         if (event.key!=='Escape' || !this.drawer) return;
         event.stopPropagation();
-        const back=this.root.querySelector('.call-diff-back');
+        const back=this.root.querySelector('.call-diff-back,.call-filter-back');
         if (back) return back.click();
         this.toggle(this.drawer);
       });
@@ -337,6 +337,8 @@ globalThis.ZephyrCallNavigation=(()=>{
         if (button.getAttribute('aria-pressed')!==selected) button.setAttribute('aria-pressed',selected);
       }
       const item=this.buttons.get(active);
+      const back=this.root.querySelector('.call-filter-back');
+      if (back && back.dataset.site!==String(active?.id)) back.remove();
       const reveal=this.root.querySelector('.call-find-selected');
       if (reveal) {
         reveal.hidden=!active || !!item || !(this.sources.query.trim() || this.sources.file) ||
