@@ -3112,6 +3112,24 @@ function exercise(markdown) {
     check(messages.at(-1).type==='open' && messages.at(-1).at===5,'open the absolute quote position');
     document.querySelector('.md-link mark').click();
     check(messages.at(-1).type==='manualLink' && messages.at(-1).at===5,'links retain their own action');
+    // The heading lives in the toolbar, but shares the prose offset map.
+    send({type:'index',session:10,root:'/plain'});
+    send({type:'query',query:'bus',kind:'guide',page:0});
+    send({...walkPage,session:10,sequence:48,kind:'guide',items:[markdown.plain[0]]});
+    if (!wide) document.querySelector('summary').click();
+    const originalText=document.querySelector('.manual-markdown');
+    const titleMark=document.querySelector('.preview-title .current-hit');
+    for (const [at,scope] of [[2,'blockquote'],[1,'li'],[0,'.preview-title']]) {
+      document.querySelector(scope+' mark[data-rank]').click();
+      check(messages.at(-1).type==='occurrence' && messages.at(-1).at===at,'step to '+scope);
+      const {markdown:md,preview:content,...update}=markdown.plain[at];
+      send({type:'occurrence',session:10,sequence:48,item:{...update,windowId:29}});
+      check(originalText.isConnected && titleMark.isConnected,'reuse plain Markdown and its title');
+      check(document.querySelectorAll('.preview .current-hit').length===1 &&
+        document.querySelector(scope+' .current-hit'),'highlight exactly one mark in '+scope);
+      document.querySelector('.preview-tools > button').click();
+      check(messages.at(-1).type==='open' && messages.at(-1).at===at,'fresh source action after reuse');
+    }
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -3155,7 +3173,12 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     const scope=prose.markScope(hit,ranks,'use');
     const list=[0,1].map(i=>prose.occurrence(hit,i,false,'use'));
     list[0]={...list[0],windowId:28,markScope:scope,markdown:{...hit.markdown,ranks}};
-    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,
+    const notes=new ManualIndex();
+    notes.add('guide','plain.md','# bus\n- **bus**\n\n> `bus`');
+    const note=notes.search({query:'bus',kind:'guide'}).items[0];
+    const plain=[0,1,2].map(i=>notes.occurrence(note,i));
+    plain[0]={...plain[0],windowId:29,markdown:{...note.markdown,ranks:notes.markdownMatches(note)}};
+    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));

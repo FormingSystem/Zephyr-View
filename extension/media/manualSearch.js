@@ -1797,9 +1797,9 @@
     }
   }
 
-  // Only the rendered table owns this index. A new excerpt, interactive
-  // cell or source-only match takes the normal rendering path.
-  const tableHits=new WeakMap();
+  // Only the visible DOM owns the offset index. Never retain the chapters
+  // that were closed or replaced by another search.
+  const previewHits=new WeakMap();
 
   function indexMarks(marks,node,previous,offset) {
     let child=previous ? previous.nextSibling : node.firstChild;
@@ -1849,31 +1849,42 @@
     if (rank!==undefined) requestPoint(item,Number(rank),undefined,item.inSection,item.narrow?.filter);
   }
 
-  function reusableTable(prior,item) {
+  function moveHighlight(prior,item) {
     if (!prior || !item.point || prior.windowId!==item.windowId || prior.preview!==item.preview || prior.match!==item.match ||
         prior.inSection!==item.inSection || prior.tableRows?.first!==item.tableRows?.first) return;
-    const table=document.querySelector('.preview td.md-active-cell')?.closest('table');
-    const state=tableHits.get(table);
+    const body=document.querySelector('.preview .manual-markdown');
+    const owner=previewHits.has(body) ? body : body?.querySelector('td.md-active-cell')?.closest('table');
+    const state=previewHits.get(owner);
     if (!state || state.item!==prior) return;
     const from=state.marks.get(prior.point.offset), to=state.marks.get(item.point.offset);
     if (!from?.classList.contains('current-hit') || !to ||
         to.textContent!==item.preview.slice(item.point.offset,item.point.offset+item.match.length)) return;
+    if (owner===body) {
+      if (prior.markdown!==item.markdown || Number(to.dataset.rank)!==item.point.at) return;
+    } else {
+      from.closest('td').classList.remove('md-active-cell');
+      owner.querySelector('.md-active-column')?.classList.remove('md-active-column');
+      selectCell(to.closest('td'));
+    }
     from.classList.remove('current-hit');
-    from.closest('td').classList.remove('md-active-cell');
-    table.querySelector('.md-active-column')?.classList.remove('md-active-column');
     to.classList.add('current-hit');
-    selectCell(to.closest('td'));
-    showMarkScope(table,item.markScope);
+    showMarkScope(owner,item.markScope);
     state.item=item;
-    return {table,start:state.start,end:state.end};
+    return state;
   }
 
   function renderMarkdown(box,item,prior) {
+    const reuse=moveHighlight(prior,item);
+    const {ranks}=item.markdown;
+    if (ranks) box.addEventListener('click',chooseMark);
+    if (reuse?.body) {
+      if (reuse.heading) box.querySelector('.preview-title').replaceWith(reuse.heading);
+      box.append(reuse.body);
+      return;
+    }
     const body=el('div','manual-markdown');
     const refs=new Set(item.references), noRefs=new Set();
     const examples=new Map(item.examples?.map((sample,i)=>[sample.start,i]));
-    const reuse=reusableTable(prior,item);
-    const {ranks}=item.markdown;
     const prose=new Map();
     let sourceRanks;
     function register(owner,marks) {
@@ -1897,7 +1908,7 @@
           labelColumns(parent);
           register(parent,table.marks);
           if (table.marks.has(item.point?.offset) && !parent.querySelector('button,img')) {
-            tableHits.set(parent,{...table,end:i,item});
+            previewHits.set(parent,{...table,table:parent,end:i,item});
           }
           table=undefined;
         }
@@ -1936,7 +1947,6 @@
       }
     }
     register(body,prose);
-    if (ranks) box.addEventListener('click',chooseMark);
     // The search runs on source, including image paths, link destinations,
     // markup and escaped text which have no visible rendered equivalent.
     const heading=body.firstElementChild;
@@ -1948,7 +1958,13 @@
       renderPassage(context,item,raw,at-start,noRefs,true);
       body.prepend(context);
     }
-    if (heading?.matches('h1,h2,h3,h4,h5,h6')) {
+    // Controls carry per-hit actions. Rebuild them for the new source
+    // position, even when their labels have not changed.
+    const title=heading?.matches('h1,h2,h3,h4,h5,h6') ? heading : undefined;
+    if (prose.has(item.point?.offset) && !body.querySelector('table,button,img,.md-source-hit')) {
+      previewHits.set(body,{item,body,heading:title,marks:prose});
+    }
+    if (title) {
       heading.className='preview-title';
       box.querySelector('.preview-title').replaceWith(heading);
     }
