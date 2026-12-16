@@ -2128,6 +2128,16 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
       peerLink.click();
       check(sides[1].contains(document.activeElement) && all('.concurrency-located-call').every((n,i)=>n===marked()[i]) &&
         q('.concurrency-other-fork').textContent.includes('update(11)'),'jump straight to the incoming peer and compare the other column');
+      const following=q('.concurrency-shared-next'),incomingBack=q('.concurrency-shared-prev');
+      check(following.title.includes('dispatch') && incomingBack.disabled,'preview the call immediately after this join');
+      following.click();
+      check(following.disabled && sides[1].contains(document.activeElement) &&
+        all('.concurrency-located-call').every(node=>node.textContent.includes('dispatch')) &&
+        incomingBack.title.includes(pos(first)) && incomingBack.title.includes(pos(second)),
+        'advance on the comparison side and preview the two exact incoming columns');
+      incomingBack.click();
+      check(sides[1].contains(document.activeElement) && q('.concurrency-other-fork').textContent.includes('update(11)'),
+        'go back to the distinct incoming pair on the same side');
       q('.concurrency-shared-split').click();
       check(sides[1].contains(document.activeElement) && q('.concurrency-located-call').textContent.includes('post'),
         'trace through the join to the next split');
@@ -2827,6 +2837,15 @@ test('fold long shared calls in both paths and keep each split and selected colu
       check(!visible(visit) && !q('.concurrency-located-call'),'a hidden endpoint shortcut is inert');
       q('.concurrency-return-fork').click();follow.click();
       check(!move.isConnected && document.activeElement===q('.concurrency-locate-fork'),'return to summary by mouse');
+      const peerIncoming=joins.querySelectorAll('.concurrency-locate-incoming')[1];
+      peerIncoming.click();
+      const advance=q('.concurrency-shared-next');
+      advance.click();advance.click();
+      check(side(1).contains(advance) && right[0].getAttribute('aria-expanded')==='true' && !visible(middle),
+        'walk through a collapsed common segment from the incoming caller without opening other folds');
+      q('.concurrency-return-fork').click();advance.click();
+      check(document.activeElement===peerIncoming && !visible(middle) && right[0].getAttribute('aria-expanded')==='false' &&
+        !q('.concurrency-located-call') && sent.length===count,'restore the original fold and ignore the old arrow');
       right[1].click();
       check(left[1].getAttribute('aria-expanded')==='true' && visible(middle) && left[1].getAttribute('aria-current')==='step' &&
         right[0].getAttribute('aria-current')==='false' && left[1].getAttribute('aria-label').includes('store_7 → publish') &&

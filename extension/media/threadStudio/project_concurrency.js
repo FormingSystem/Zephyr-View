@@ -1667,8 +1667,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const source=this.comparedSource(side,step.caller.name,step.row,(peer?a:b)?.row,true);
       if (!a || !b) return source;
       const locate=button('◎',()=>{
+        // Start on the distinct incoming columns, then use the indexed
+        // common segment. Do not move the summary's own filter or cursor.
         this.linkPaths(a,b,locate,this.links,{
-          match,peer,summary:true,size:1,index:0,at:()=>({a,b}),reveal:()=>locate
+          match,peer,summary:true,incoming:true,size:match.size+1,index:0,
+          at:i=>i?this.callAt(match,i-1):{a,b},reveal:()=>locate
         });
       },'concurrency-locate-incoming');
       locate.title=t('在路径中定位','Locate in paths')+' · '+source.title;
@@ -1914,8 +1917,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           follow.after(access);
         }
       }
+      const describe=row=>row.name+' · '+position(row);
+      const describeCall=({a,b})=>describe(a.row)+(a.row===b.row?'':' / '+position(b.row));
       if (route.size) {
-        const describe=row=>row.name+' · '+position(row);
         const label=match.diverges?t('查看分歧','Show split'):t('定位访问点','Locate access site');
         const title=label+' · '+match.split+' → '+describe(match.a.row)+(match.diverges?' / '+describe(match.b.row):'');
         const origin=route.fromBoundary?t('上一个共用调用','Previous shared call'):label;
@@ -1926,7 +1930,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           const point=route.atBoundary?match:route.at(route.index);
           if (walk) walk.hidden=route.atBoundary;
           toggle.textContent=route.atBoundary?t('回到调用','Back to call'):label;
-          toggle.title=route.atBoundary?toggle.textContent+' · '+describe(route.at(route.index).a.row):title;
+          toggle.title=route.atBoundary?toggle.textContent+' · '+describeCall(route.at(route.index)):title;
           show(point,toggle);
         },match.diverges?'concurrency-shared-split':'concurrency-shared-access');
         toggle.title=route.fromBoundary?origin+' · '+describe(route.at(route.index).a.row):title;
@@ -1943,9 +1947,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         const next=button('→',()=>step(route.index+1,next),'concurrency-shared-next');
         // In a filtered summary route.at maps directly to the selected
         // subset. From a split it maps to the complete shared call chain.
-        const seek=route.size>2*result_page && new page_seek(t,t('跳到共用调用','Jump to shared call'),
-          ()=>({length:route.size,at:route.at}),at=>step(at,seek.input),({a:{row}})=>({
-            label:row.name+' · '+position(row),detail:row.path+' · '+position(row)+' · '+call_label(row.name,row)
+        const seekLabel=route.incoming?t('跳到路径中的调用','Jump to call on path'):t('跳到共用调用','Jump to shared call');
+        const seek=route.size>2*result_page && new page_seek(t,seekLabel,
+          ()=>({length:route.size,at:route.at}),at=>step(at,seek.input),point=>({
+            label:describeCall(point),detail:[point.a.row,...(point.a.row===point.b.row?[]:[point.b.row])]
+              .map(row=>row.path+' · '+position(row)+' · '+call_label(row.name,row)).join('\n')
           }),1);
         const count=seek?seek.root:el('output','concurrency-match-count');
         const update=()=>{
@@ -1953,8 +1959,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           else count.textContent=(route.index+1)+' / '+route.size;
           const hint=(node,at,label)=>{
             node.disabled=at<0 || at>=route.size;
-            const row=node.disabled?null:route.at(at).a.row;
-            node.title=row?label+' · '+row.name+' · '+position(row):label;
+            if (route.incoming && at===0) label=t('回到汇合处的调用','Back to incoming calls');
+            node.title=node.disabled?label:label+' · '+describeCall(route.at(at));
             node.setAttribute('aria-label',node.title);
           };
           hint(prev,route.index-1,t('上一个共用调用','Previous shared call'));
