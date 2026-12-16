@@ -188,7 +188,7 @@ cmake --build build/external-on --parallel 4
 
 当前镜像启用 `CONFIG_CPP=y` 时，自动推荐的外部 `CROSS_COMPILE` 工具链必须在同一目录下有同前缀的 `gcc` 和 `g++`。纯 C 镜像只检查 `gcc`。仍可手动指定编译器。
 
-在 Windows 上，同一编译器目录在 `PATH` 和 `CROSS_COMPILE` 中的大小写可以不同。自动推荐只列一次，手动填写的路径保留原有拼写。
+在 Windows 上，同一编译器目录在 `PATH` 和 `CROSS_COMPILE` 中的大小写可以不同。自动推荐只列一次，手动填写的路径保留原有拼写。手动输入以短横线结尾的前缀时，`PATH` 中包含空格的目录和完整的 `CROSS_COMPILE` 前缀都可以用一对双引号包住。
 
 ## 已验证的结果与排查
 

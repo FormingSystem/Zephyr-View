@@ -188,7 +188,7 @@ For boards that share a workspace, you can set a separate prefix per board. For 
 
 For an image with `CONFIG_CPP=y`, automatic recommendations for external `CROSS_COMPILE` toolchains require `gcc` and `g++` with the same prefix in the same directory. C-only images require just `gcc`. You can still specify a compiler manually.
 
-On Windows, the same compiler directory can use different capitalization in `PATH` and `CROSS_COMPILE`. It appears once in automatic recommendations. Manually entered paths keep their original spelling.
+On Windows, the same compiler directory can use different capitalization in `PATH` and `CROSS_COMPILE`. It appears once in automatic recommendations. Manually entered paths keep their original spelling. When entering a prefix ending in a dash, you can enclose a directory containing spaces in `PATH` or the full `CROSS_COMPILE` prefix in double quotes.
 
 ## Verify the result and troubleshoot
 

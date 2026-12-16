@@ -86,7 +86,7 @@ With five or more groups, drag the slider below the class diagram to preview gro
 
 When you change relationship groups with the arrows or release the slider, expanded class cards bring related fields together. For example, members 11 through 15 appear on one page even though they normally span two. If the fields span more than 12 members, the card shows the page with the most connections. Page through the members manually to inspect other fields without changing groups.
 
-On an expanded class card, a dotted underline marks a field with a link to the same class in another group. Click the name to show that group and reveal the field in the source. Click elsewhere on the row to open the line. Going back restores the member page and filter.
+For example, when reviewing incoming links to `Port`, expand the `Controller` card and hover over the dotted underline on `tick` to preview `Controller → Clock`. Click the field name to switch to `Controller`, select its connection and reveal the exact source column. Click elsewhere on the row to open the line. Going back restores the group, member page and filter for `Port`.
 
 Select a matching field or its link to update the match number and keep the filter. The diagram also follows the editor to other matching fields. Select the match number to reopen the list at the current field.
 
@@ -183,7 +183,7 @@ For repeated calls, **Callers** and **Next level** show the location, expression
 
 To follow a specific call in a group, click **→ Enter function** at the end of its row or **↖ Go to caller** in **Callers**. Returning selects the original call site, using the column to distinguish calls on the same line. The shortcut is unavailable for recursive calls and unresolved targets.
 
-When several call groups match and a group has multiple sites, use **⇈** or **⇊** to move directly to the previous or next group. Returning to a group restores the last call site down to its column. Use **↑** and **↓** to move one site at a time.
+When several call groups match and a group has multiple sites, use **⇈** or **⇊** to move directly to the previous or next group. Returning to a group restores the last call site down to its column. Use **↑** and **↓** to move one site at a time. If you keep typing a function or file name and the matching groups and sites stay the same, returning to a group still finds the exact occurrence, even the second call on a line.
 
 Switch directly between **Callers** and **Next level** for the same function. Each side keeps its filter, expanded groups, current call site and scroll position. Choose × or press `Esc` in the filter to see the full list. Choose **↶ Restore filter** to recover your query, expanded page and position. Switching functions or closing the list releases the saved page.
 
@@ -317,6 +317,8 @@ Choosing a target statement on an executable path in the details below also reco
 
 At a merge or shared exit, **Previous step** marks the incoming path you took. At a bare `return;`, **Current exit** marks that statement. If the marked row is on another page or filtered out, click **↩** to find it, then **↶ Restore filter** to return to your list.
 
+After taking a branch and moving at least one more step, click **↶ Branch** with the line number to return to that decision. **Next step** highlights the choice from that visit. Each loop iteration keeps its own choice. Selecting another node manually clears this trail.
+
 To compare `switch` branches, enter `case 3` to exclude `case 30`. Once the filter narrows the list, choose **Nearby** to see the original branch order. With multiple matches, click ↑ or ↓ or press `Shift+F3` or `F3` to cycle through matching paths. Choose **Match only** to return to the result page containing the current match. Click a branch or press `Enter` to follow it. **Match** identifies the search result and **Last path** identifies the branch you took. Both the picker and the relationships below the canvas accept inclusive ranges such as `L20-40`, `L8:3-14` and `L8:3-L10:15`. They use the start of each statement.
 
 When the details below the canvas show more than eight relationships or exits, enter a file and position such as `main.c L118:13` in **Filter relationships, files or lines**. Press `Enter` to open a single match or `Esc` to clear the filter. As you move between nodes in the same diagram, the last eight lists retain their filters and page numbers.
@@ -418,7 +420,7 @@ If both entries access the same statement, choose **Locate access site** beside 
 
 In the shared path summary, click a function name to open its source or **◎** to locate the call in both paths. You can also do this for the first and last calls of a collapsed segment. Choose **Back to summary** to restore your filter and selection.
 
-With at least three shared callee groups, drag **Jump to shared callee** to preview the definition location and the ends of the segment. Release to switch. Each segment keeps its filter when you return.
+With at least three shared callee groups, drag **Jump to shared callee** to preview the definition location and the ends of the segment. Release to switch. Each segment keeps its filter when you return. After using **◎** to locate a filtered call in the paths, select **Back to shared calls** and clear the filter to see that call in context.
 
    Click ◎ **Locate in paths** to highlight the call on both sides. Switch sides with **Show comparison** and **Show current**. Choose **Back to shared calls** or press `Esc` to restore the collapsed paths and filtered page.
 
@@ -547,7 +549,7 @@ While the target is running or waiting during a step, select **Stop Debugging** 
 
    With at least 24 ordinary search matches, drag **Seek matching value** to preview the position and variable name or watch expression. Release to jump there or press `Esc` to cancel.
 
-   After browsing other variables, click **◎** between the search arrows or press `Enter` in the search box to reveal the current match. If you have yet to select a match, this takes you to the first one.
+   After browsing other variables, click **◎** between the search arrows or press `Enter` in the search box to reveal the current match. If you have yet to select a match, this takes you to the first one. If that value changed, **Changes only** or **Differences only** keeps it selected. Move to another change and clear the checkbox to find it in all matches.
 
    **Reading watches 1/2** means one of two evaluations has returned. Its value or error appears immediately in the list and on the pin, while pending rows show `…`. Changes and history update when all evaluations finish. Writing a variable during the read marks affected results as **Value invalidated**.
 
