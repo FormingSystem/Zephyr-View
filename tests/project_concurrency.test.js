@@ -1628,6 +1628,30 @@ test('choose a comparison by access column and exact IRQ without replacing the c
       button().click();
       key('Escape');
       check(!input().value && items().at(-1).getAttribute('aria-pressed')==='true','clear filter and locate the selected peer');
+      const active=()=>items().find(n=>n.getAttribute('aria-pressed')==='true');
+      const lastRow=active();
+      check(lastRow.textContent.includes('IRQ 7'),'show the chosen registration, not the first thread on this call');
+      const irqs=all('.concurrency-compare-side:last-child .concurrency-site-origin[data-kind=irq]');
+      irqs[1].click();
+      check(active()===lastRow && lastRow.textContent.includes('IRQ 70'),'changing the side updates the same row');
+      const locate=q('.concurrency-locate-peer');
+      type('IRQ 7 L101');
+      check(!active() && !locate.hidden,'a different registration of the same call is not the active choice');
+      const found=picker.matches,filtered=picker.filtered,peer=pair.peer,scope=pair.scope,prior=visits;
+      locate.click();
+      check(active().textContent.includes('IRQ 70') && document.activeElement===active() &&
+        locate.classList.contains('concurrency-return-results'),'locate the exact chosen registration, leaving the draft intact');
+      locate.click();
+      check(picker.matches===found && picker.filtered===filtered && input().value==='IRQ 7 L101' &&
+        !active() && document.activeElement===input() && visits===prior,'restore a draft without searching again');
+      type('reader');seek.value='7';seek.dispatchEvent(new Event('change'));
+      const head=items()[0].title,pageReads=visits;
+      locate.click();locate.click();
+      check(head===items()[0].title && picker.start===36 && visits===pageReads && pair.scope===scope &&
+        panel.pinned===pin && pair.peer===peer && sent.length===count,'return to the same page without altering the committed walk');
+      type('absent');locate.click();key('Escape');
+      check(!items().length && input().value==='absent' && !locate.hidden,'Escape recovers a zero-match draft');
+      key('Escape');irqs[0].click();
       key('Escape');
       check(!input() && right('route-end'),'Escape closes only the picker');
       q('.concurrency-comparison button[data-kind=take]').click();

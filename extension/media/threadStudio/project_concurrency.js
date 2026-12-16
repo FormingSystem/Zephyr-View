@@ -1359,6 +1359,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.locator.update(true);
       for (const node of this.list.children) node.setAttribute('aria-pressed',String(node===pick));
       this.path.show(this.origin,this.item,false,via);
+      this.onEntryChange?.();
       if (!remember) return;
       if (entry) this.root.scrollIntoView({block:'nearest'});
       this.panel.bookmark();
@@ -2106,12 +2107,15 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         start=>this.page(start),({row,access})=>({
           label:position(row)+' '+access.fn.name,detail:access.fn.name+' · '+row.name+' · '+row.path+' · '+position(row)
         }));
+      this.locator=new registration_locator(t,t('定位已选对照点','Locate selected comparison site'),()=>this.locate(),
+        'concurrency-locate-peer');
       this.root=el('section','concurrency-peer-picker',
-        el('div','concurrency-entry-filter',this.input,this.count,this.prev,this.next),this.seek.root,this.list);
+        el('div','concurrency-entry-filter',this.input,this.count,this.locator.node,this.prev,this.next),this.seek.root,this.list);
       this.root.onkeydown=event=>{
         if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
         if (event.key==='Escape') {
-          if (this.input.value) {this.input.value='';this.filter();this.input.focus();}
+          if (this.locator.back) this.locator.node.click();
+          else if (this.input.value) {this.input.value='';this.filter();this.input.focus();}
           else this.close();
         } else if (event.target===this.input && event.key==='ArrowDown') this.list.querySelector('button')?.focus();
         else if (event.target===this.input && event.key==='Enter') this.list.querySelector('button')?.click();
@@ -2130,6 +2134,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     close(focus=true) {
       this.root.remove();
+      this.locator.update(true);
       this.pair.choose.setAttribute('aria-expanded','false');
       if (focus) this.pair.choose.focus();
     }
@@ -2142,6 +2147,52 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       // the walk. Only the committed results share the walk's cursor.
       const index=!this.matches?pair.rank(pair.peer):this.matches===pair.scope?.matches?pair.at:this.start;
       this.page(index-index%result_page);
+    }
+
+    includes_entry() {
+      const {peer,other}=this.pair,entry=other.origin?.entry;
+      const subset=this.filtered.get(peer);
+      return !entry || !subset || subset.includes(entry);
+    }
+
+    describe({pick,origins,label},entry=origins[0]) {
+      label.textContent=this.pair.panel.finder.origin.label({entry})+(origins.length>1?' +'+(origins.length-1):'');
+      pick.title=[...pick.children].map(node=>node.textContent).join(' · ');
+      if (entry) pick.title+=' · '+entry.path+' · '+position(entry);
+    }
+
+    // A draft may describe the same call but a different thread or IRQ.
+    // Repaint just the affected label when the registration changes.
+    mark() {
+      if (!this.root.parentElement) return;
+      const {pair,peerRow}=this;
+      const active=peerRow && this.includes_entry();
+      if (peerRow) {
+        this.describe(peerRow,active?pair.other.origin?.entry:undefined);
+        peerRow.pick.setAttribute('aria-pressed',String(active));
+      }
+      this.locator.update(!!active);
+    }
+
+    // An uncommitted search has no rank for the current peer. Use the full
+    // group's rank, retaining the exact draft and its owner subsets by reference.
+    locate() {
+      const {pair,query,matches,filtered,exact,length,start,ownerCount}=this;
+      if (!pair.live() || pair.picker!==this) return;
+      const value=this.input.value;
+      if (matches && (matches!==pair.scope?.matches || !this.includes_entry())) {
+        this.input.value='';
+        this.search(false);
+      }
+      const rank=this.matches?pair.at:pair.rank(pair.peer);
+      this.page(rank-rank%result_page);
+      this.peerRow.pick.focus();
+      return ()=>{
+        this.input.value=value;
+        Object.assign(this,{query,matches,filtered,exact,length,ownerCount});
+        this.page(start);
+        this.input.focus();
+      };
     }
 
     // The unfiltered list omits the pin by rank. Seek without copying the group.
@@ -2160,13 +2211,13 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (this.recent.size>8) this.recent.delete(this.recent.keys().next().value);
     }
 
-    search() {
+    search(remember=true) {
       const {pair}=this;
       const query=this.input.value.trim().toLowerCase().replaceAll('\\','/');
       const group=pair.groups.get(pair.kind);
       if (group===this.group && query===this.query) return;
-      if (group===this.group) this.remember();
-      else this.recent.clear();
+      if (group!==this.group) this.recent.clear();
+      else if (remember) this.remember();
       this.start=0;
       if (pair.scope?.query===query) {
         const {matches,filtered,exact}=pair.scope;
@@ -2236,12 +2287,13 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.prev.hidden=this.next.hidden=length<=result_page;
       this.prev.disabled=!start;this.next.disabled=end===length;
       this.list.replaceChildren();
+      this.peerRow=undefined;
       if (!length) this.list.append(el('small','concurrency-note',t('没有匹配的对照点。','No matching comparison sites.')));
       for (let i=start;i<end;i++) {
         const item=this.at(i);
         const {row,kind,access}=item;
         const origins=this.filtered.get(item) || access.entries;
-        const name=pair.panel.finder.origin.label({entry:origins[0]})+(origins.length>1?' +'+(origins.length-1):'');
+        const label=el('span');
         const badge=el('span','concurrency-action',t(...accessLabels[kind]));
         badge.dataset.kind=kind;
         const pick=button(badge,()=>{
@@ -2250,11 +2302,15 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           pair.scope=this.selection();
           pair.move(i,origins);
         },'concurrency-match');
-        pick.append(el('strong','',access.fn.name+' · '+row.name),el('span','',name),el('small','',row.path+' · '+position(row)));
-        pick.title=[...pick.children].map(node=>node.textContent).join(' · ');
-        pick.setAttribute('aria-pressed',String(pair.peer===item));
+        pick.append(el('strong','',access.fn.name+' · '+row.name),label,el('small','',row.path+' · '+position(row)));
+        if (pair.peer===item) this.peerRow={pick,origins,label};
+        else {
+          this.describe({pick,origins,label});
+          pick.setAttribute('aria-pressed','false');
+        }
         this.list.append(pick);
       }
+      this.mark();
     }
   }
 
@@ -2557,6 +2613,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.choose.hidden=this.groups.get('all').length<=result_page+1;
       this.other??=new site_origins(panel.finder,()=>this.jump());
       this.other.path.onrender=this.current.path.onrender;
+      this.other.onEntryChange=()=>this.picker?.mark();
       this.toggle.textContent=t('结束对照','End comparison');
       this.toggle.setAttribute('aria-expanded','true');
       this.tags.replaceChildren();
