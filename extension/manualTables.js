@@ -1,6 +1,6 @@
 'use strict';
 
-// Only top-level, rectangular RST tables. Coordinates always reference the
+// Top-level RST tables, including a shared leading label. Coordinates reference the
 // original section so searches, code links and editor jumps use the same text.
 const directive=/^\.\.[ \t]+(?:list-)?table::[ \t]*/i;
 const border=/^\+(?:-+\+){2,}$/;
@@ -39,12 +39,19 @@ function gridRows(lines,first,end) {
   if (edges.length>65) return;
   const header=rule.replaceAll('-','=');
   const rows=[];
-  let row,head=0;
+  // Board qualifiers and Bluetooth roles share their left label across
+  // several rows. Only carry an intact, short label with an empty continuation.
+  // The segments remain in physical order and own each source hit just once.
+  const groupRule='|'+' '.repeat(edges[1]-1)+rule.slice(edges[1]);
+  let row,head=0,shared;
   for (let i=first+1;i<end;i++) {
     const {0:raw,index}=lines[i],line=raw.trimEnd().slice(indent.length);
     if (!raw.startsWith(indent) || line.includes('\t')) return;
-    if (line===rule || line===header) {
+    if (line===rule || line===header || line===groupRule) {
       if (!row) return;
+      if (line===groupRule && (edges[1]>256 || row.cells[0].parts.length!==1)) return;
+      shared=line===groupRule ? row.cells[0] : undefined;
+      if (shared) shared.group=true;
       if (line===header) {
         if (rows.length) return;
         head=1;
@@ -55,21 +62,30 @@ function gridRows(lines,first,end) {
     }
     const dividers=gridDividers(line,edges);
     if (!dividers) return;
-    row??={start:index,cells:edges.slice(1).map(()=>({parts:[]})),segments:[]};
+    if (!row) {
+      row={start:index,cells:edges.slice(1).map(()=>({parts:[]})),segments:[]};
+      if (shared) row.cells[0]=shared;
+    }
     if ((i-first)*(edges.length-1)>8192) return;
     for (const [col,cell] of row.cells.entries()) {
       const left=dividers[col]+1;
       const rawPart=line.slice(left,dividers[col+1]);
       const value=rawPart.trim();
       if (!value) continue;
+      if (!col && shared) return;
       const start=index+indent.length+left+rawPart.indexOf(value);
       const part={start,end:start+value.length,col,line:i};
       cell.parts.push(part);
       row.segments.push(part);
     }
   }
-  if (row) return;
+  if (row || shared) return;
   return {head,rows};
+}
+
+function rstLabel(text) {
+  return text.replace(/:[\w:.-]+:`([^`]+)`/g,'$1').replace(/``([^`]+)``/g,'$1')
+    .replaceAll('|br|',' ').trim().replace(/\s+/g,' ');
 }
 
 function readTable(body,lines,start,end,bare=false) {
@@ -100,7 +116,7 @@ function readTable(body,lines,start,end,bare=false) {
   const headers=rows[0].cells.map(c=>{
     if (!head) return '';
     const text=c.parts ? c.parts.map(p=>body.slice(p.start,p.end)).join(' ') : body.slice(c.start,c.end);
-    return text.trim().replace(/\s+/g,' ').slice(0,64);
+    return rstLabel(text).slice(0,64);
   });
   let widths;
   if (weights?.length===width && weights.every(n=>Number.isInteger(n) && n>0 && n<=9999)) {
@@ -264,4 +280,4 @@ function pipeRow(row,positions,line) {
   return record;
 }
 
-module.exports={tablesFor,tablePage,pipeStart,pipeRow};
+module.exports={rstLabel,tablesFor,tablePage,pipeStart,pipeRow};

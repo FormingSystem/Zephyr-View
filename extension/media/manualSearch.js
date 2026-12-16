@@ -1998,19 +1998,31 @@
     return view;
   }
 
+  function tableColumn(cell) {
+    return cell.cellIndex+(cell.parentElement.hasAttribute('data-group-label') ? 1 : 0);
+  }
+
   function selectCell(cell) {
     cell.classList.add('md-active-cell');
-    cell.closest('table').tHead?.rows[0]?.cells[cell.cellIndex]?.classList.add('md-active-column');
+    cell.closest('table').tHead?.rows[0]?.cells[tableColumn(cell)]?.classList.add('md-active-column');
   }
 
   function labelColumns(table) {
     const headers=[...table.querySelectorAll('thead th')];
     const labels=headers.map(cell=>cell.textContent);
     const active=table.querySelector('tbody td .current-hit')?.closest('td');
-    if (active) selectCell(active);
+    let remaining=0,label;
     for (const row of table.querySelectorAll('tbody tr')) {
-      for (const cell of row.cells) cell.dataset.label=labels[cell.cellIndex] || '';
+      if (remaining) {
+        row.dataset.groupLabel=label;
+        remaining--;
+      } else if (row.cells[0]?.rowSpan>1) {
+        remaining=row.cells[0].rowSpan-1;
+        label=row.cells[0].textContent;
+      }
+      for (const cell of row.cells) cell.dataset.label=labels[tableColumn(cell)] || '';
     }
+    if (active) selectCell(active);
   }
 
   // Indented code and fences without a verified copy range still have
@@ -2192,6 +2204,7 @@
         }
         if (token.start!==undefined) node.start=token.start;
         if (token.align) node.dataset.align=token.align;
+        if (token.rowSpan) node.rowSpan=token.rowSpan;
         if (token.columnWidth) node.style.setProperty('--manual-column',token.columnWidth+'%');
         parent.append(node);
         parent=node;
@@ -2310,7 +2323,7 @@
   function sectionFilter(tools,item,cell) {
     const filter=item.narrow?.filter || '';
     const {active,all,suffix}=columnTerms(filter);
-    const hasColumn=cell && cell.parentElement.cells.length>1 && !current.loading;
+    const hasColumn=cell && (cell.parentElement.cells.length>1 || tableColumn(cell)>0) && !current.loading;
     function switchScope(control,target) {
       if (item!==selectedItem() || pendingPoint || matchDialog.open || !control.isConnected) return;
       if (!target) return applyRank();
@@ -2329,7 +2342,7 @@
       tools.querySelector('.match-column-toggle').focus({preventScroll:true});
     }
     if (hasColumn) {
-      const n=cell.cellIndex+1;
+      const n=tableColumn(cell)+1;
       const title=cell.dataset.label || '';
       const target=active ? all : '@col:'+n+suffix;
       const label=active?t('第 '+n+' 列 ×','Column '+n+' ×'):t('仅第 '+n+' 列','Only column '+n);

@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {parentPort, workerData} = require('node:worker_threads');
 
-const {tablesFor,tablePage,pipeStart,pipeRow}=require('./manualTables');
+const {rstLabel,tablesFor,tablePage,pipeStart,pipeRow}=require('./manualTables');
 
 const aliases = new Map(Object.entries({
   互斥锁:'mutex', 信号量:'semaphore', 消息队列:'message queue', 工作队列:'workqueue',
@@ -426,7 +426,7 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
       const offset=part.start-begin;
       const raw=body.slice(part.start,part.end);
       const value=raw.replace(/(?:^|\s+)\|br\|$/,'');
-      if (last!==undefined && part.line>last+1) {
+      if (last!==undefined && (part.line>last+1 || /^[-*+]\s/.test(value))) {
         flush();
         tokens.push({tag:'br'});
       }
@@ -473,12 +473,23 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
         close('p');
       }
     }
-    function renderRow(row,tag,repeat=false) {
+    function renderRow(at,tag,repeat=false) {
+      const row=rows[at];
       open('tr');
       for (const [index,cell] of row.cells.entries()) {
+        // Clip the span at the page boundary. Repeat its label on the next
+        // page as context, without assigning it another source position.
+        const group=cell.group;
+        const carried=group && rows[at-1]?.cells[0]===cell;
+        if (carried && at!==first) continue;
         open(tag);
+        if (group) {
+          let end=at+1;
+          while (end<last && rows[end].cells[0]===cell) end++;
+          if (end>at+1) tokens.at(-1).rowSpan=end-at;
+        }
         if (widths && (tag==='th' || (!head && row===rows[first]))) tokens.at(-1).columnWidth=widths[index];
-        if (cell.parts) gridContent(cell.parts,repeat);
+        if (cell.parts) gridContent(cell.parts,repeat || carried);
         else if (repeat && !cell.blocks && !cell.items) {
           const source=body.slice(cell.start,cell.end);
           inline(0,source.length,source,true);
@@ -520,11 +531,11 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
     }
     if (head) {
       open('thead');
-      renderRow(rows[0],'th',first>head);
+      renderRow(0,'th',first>head);
       close('thead');
     }
     open('tbody');
-    for (let at=first;at<last;at++) renderRow(rows[at],'td');
+    for (let at=first;at<last;at++) renderRow(at,'td');
     close('tbody');
     close('table');
   }
@@ -890,7 +901,7 @@ function matchSnippet(body,starts,line,offset,end,record,col) {
         return snippetAround(shown,0,at,at+match.length,shown.length);
       }
     } else {
-      const label=/^:[\w-]+:`([^`\n]+)`$/.exec(raw)?.[1];
+      const label=/^:[\w:.-]+:`([^`\n]+)`$/.exec(raw)?.[1];
       if (label && offset>=cell.end-1-label.length && end<cell.end) {
         first=cell.end-1-label.length;
         last=cell.end-1;
@@ -917,12 +928,21 @@ function pipeLabel(record,cell,raw) {
 function companionCell(body,record,column) {
   const cell=record.cells.find((c,i)=>i!==column-1 && (c.parts ? c.parts.length : c.start<c.end));
   if (!cell) return;
+  const label=cellLabel(body,record,cell);
+  // A shared board name alone cannot distinguish application and network cores.
+  const second=record.cells[1];
+  if (cell.group && column>2 && second.parts.length)
+    return label+' · '+cellLabel(body,record,second);
+  return label;
+}
+
+function cellLabel(body,record,cell) {
   if (cell.label!==undefined) return cell.label;
   const raw=cellText(body,cell);
   const snippet=raw.slice(0,160);
   const label=record.markdown
     ? pipeLabel(record,cell,snippet)
-    : snippet.replace(/:[\w-]+:`([^`]+)`/g,'$1').replace(/``([^`]+)``/g,'$1').replaceAll('|br|',' ');
+    : rstLabel(snippet);
   const value=label.trim().replace(/\s+/g,' ');
   cell.label=value.length>76 || raw.length>160 ? value.slice(0,75)+'…' : value;
   return cell.label;

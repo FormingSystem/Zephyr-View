@@ -1507,6 +1507,47 @@ test('grid tables keep source order across wrapped cells, column scopes and sibl
     assert.equal(item.preview.slice(token.offset,token.offset+token.text.length),token.text);
 });
 
+test('shared board labels follow every target without inventing duplicate source hits',()=>{
+  const index=new ManualIndex();
+  const rule='+------------------------+--------+-----------------+';
+  const part='|                        +--------+-----------------+';
+  const cells=(board,cpu,arch)=>'| '+board.padEnd(22)+' | '+cpu.padEnd(6)+' | '+arch.padEnd(15)+' |';
+  const lines=['Targets','=======','',rule,cells('Board','CPU',':term:`arch`'),rule.replaceAll('-','='),
+    cells(':zephyr:board:`demo`','app','Arm'),part,cells('','net','Arm'),rule,cells('other','net','Arm'),rule];
+  index.add('doc','doc/target.rst',lines.join('\r\n'));
+  const [item]=index.search({query:'Arm'}).items;
+  assert.deepEqual(item.markdown.tokens.filter(t=>t.rowSpan).map(t=>t.rowSpan),[2]);
+  const grouped=index.matchPage(item,0,'demo @col:3');
+  assert.deepEqual(grouped.rows.map(r=>[r.context,r.line,r.column]),[
+    ['demo · app',7,lines[6].indexOf('Arm')],['demo · net',9,lines[8].indexOf('Arm')]]);
+  assert.deepEqual(index.matchPage(item,0,'net').rows.map(r=>r.at),[1,2]);
+  assert.equal(index.matchPage(item,0,'demo net L9').total,1);
+  assert.equal(index.matchPage(item,0,'demo net L7').total,0);
+  assert.equal(index.matchPage(index.search({query:'demo'}).items[0],0,'@col:1').total,1);
+  for (const broken of [[...lines.slice(0,8)],lines.with(8,cells('another','net','Arm')),
+    lines.with(7,part.replace('   ',' a '))]) {
+    const malformed=new ManualIndex();
+    malformed.add('doc','doc/broken.rst',broken.join('\n'));
+    assert.equal(malformed.search({query:'Arm'}).items[0].markdown.tokens.some(t=>t.tag==='table'),false);
+  }
+});
+
+test('a shared grid label crossing the page break is context, not a second searchable token',()=>{
+  const index=new ManualIndex();
+  const rule='+---------+---------+';
+  const lines=['Ports','=====','',rule,'| Board   | Link    |',rule.replaceAll('-','=')];
+  for (let i=0;i<31;i++) lines.push('| device  | Bus     |',rule);
+  lines.push('| gateway | Bus     |','|         +---------+','|         | Bus     |',rule,'','x'.repeat(4500));
+  index.add('doc','doc/bus.rst',lines.join('\n'));
+  const first=index.search({query:'Bus'}).items[0];
+  const last=index.occurrence(first,first.point.total-1);
+  assert.deepEqual(last.tableRows,{first:33,last:33,total:33});
+  assert.equal(last.markdown.tokens.find(t=>t.text==='gateway').offset,undefined);
+  assert.equal(first.markdown.tokens.some(t=>t.rowSpan),false);
+  assert.equal(index.matchPage(first,0,'gateway').total,2);
+  assert.equal(last.preview.slice(last.point.offset,last.point.offset+3),'Bus');
+});
+
 test('wide RST grid dividers keep physical source columns and source-padded grids',()=>{
   const index=new ManualIndex();
   const rule='   +--------+--------+';
@@ -3834,6 +3875,14 @@ function exercise(markdown) {
     cards[1].querySelector('.example-tools button').click();
     cards[0].querySelector('.example-apis').click();
     check(messages.length===beforeDetached,'detached cards cannot act on a later match');
+    send({type:'query',query:'bus',kind:'doc',page:0});
+    send({...walkPage,session:17,sequence:1,kind:'doc',items:[markdown.shared]});
+    if (!wide) document.querySelector('summary').click();
+    const activeCell=document.querySelector('.manual-markdown td.md-active-cell');
+    check(activeCell.dataset.label==='Type' && activeCell.parentElement.dataset.groupLabel==='k1' &&
+      document.querySelector('th.md-active-column').textContent==='Type','match after a shared label keeps its header');
+    document.querySelector('.match-column-toggle').click();
+    check(messages.at(-1).filter==='@col:2','column filter after a shared board label');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -3908,7 +3957,11 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     const start=mixedIndex.search({query:'bus',kind:'doc'}).items[0];
     const mixed=[0,1,2,3,4].map(i=>mixedIndex.occurrence(start,i));
     mixed[0]={...start,windowId:51,markdown:{...start.markdown,ranks:mixedIndex.markdownMatches(start)}};
-    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,mixed,
+    const boards=new ManualIndex();
+    boards.add('doc','doc/ports.rst',['Ports','=====','','+-------+-------+','| Board | Type  |',
+      '+=======+=======+','| k1    | bus   |','|       +-------+','|       | bus   |','+-------+-------+'].join('\n'));
+    const shared=display(boards.occurrence(boards.search({query:'bus'}).items[0],1));
+    const markdown=JSON.stringify({shared,first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,mixed,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));

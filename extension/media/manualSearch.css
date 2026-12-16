@@ -530,6 +530,40 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
 .manual-markdown [data-align="center"] {text-align:center;}
 .manual-markdown [data-align="right"] {text-align:right;}
 .manual-markdown tbody tr:hover {background:var(--vscode-list-hoverBackground,rgba(128,128,128,.06));}
+/* Keep field names beside values when a split editor cannot fit five or
+   more columns. Preserve the native header if it holds a link or a hit. */
+@container (32em < width <= 58em) {
+  .manual-markdown table:has(th:nth-child(5)):not(:has(thead :is(.current-hit,button))) {
+    display:block;
+    & caption, & tbody {display:block;}
+    & thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
+    & tbody tr {
+      display:grid;
+      grid-template-columns:repeat(auto-fit,minmax(12em,1fr));
+      column-gap:1em;
+      padding:.42em .8em;
+      border:1px solid var(--rule);
+      border-radius:4px;
+      margin-bottom:.72em;
+    }
+    & td {min-width:0;width:auto;border:none;text-align:start;padding:.32em 0;}
+    & td::before {
+      display:block;
+      color:var(--vscode-descriptionForeground,GrayText);
+      content:attr(data-label);
+      font-size:.92em;
+    }
+    & td.md-active-cell::before {color:var(--vscode-textLink-foreground,LinkText);}
+    & tr[data-group-label]::before, & tr:not([data-group-label]) td:first-child {
+      grid-column:1/-1;
+      font-weight:600;
+      border-bottom:1px solid var(--rule);
+      padding-bottom:.3em;
+    }
+    & tr[data-group-label]::before {content:attr(data-group-label);}
+    & tr:not([data-group-label]) td:first-child::before {display:inline;margin-right:.6em;}
+  }
+}
 @container (max-width:32em) {
   .manual-markdown :is(table,caption,tbody,tr,td) {display:block;}
   .manual-markdown.rst td {width:auto;}
@@ -543,8 +577,16 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
     border-radius:4px;
   }
   .manual-markdown tbody td[data-label] {border:none;text-align:start;padding:.35em 0;}
-  .manual-markdown tbody td:first-child {font-weight:600;}
-  .manual-markdown tbody td:first-child:not(:only-child) {border-bottom:1px solid var(--rule);}
+  .manual-markdown tr[data-group-label]::before {
+    content:attr(data-group-label);
+    display:block;
+    font-weight:600;
+    overflow-wrap:anywhere;
+    border-bottom:1px solid var(--rule);
+    padding-block:.35em;
+  }
+  .manual-markdown tr:not([data-group-label]) td:first-child {font-weight:600;}
+  .manual-markdown tr:not([data-group-label]) td:first-child:not(:only-child) {border-bottom:1px solid var(--rule);}
   .manual-markdown td.md-active-cell::before {color:var(--vscode-textLink-foreground,LinkText);}
   .manual-markdown td::before {
     display:block;
