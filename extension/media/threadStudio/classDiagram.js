@@ -1065,7 +1065,7 @@ globalThis.ZephyrClassDiagram = (() => {
   // The owner can be on either side after pivoting to the referenced type.
   function linkLocator(view) {
     const {t,canvas}=view;
-    let current,preferred,bounds;
+    let current,preferred,bounds,group,groupPosition;
     function point(reveal) {
       if (!current || !preferred) return;
       if (reveal && preferred==='source' && current.edge.member!==undefined && !view.grid.querySelector('.uml-evidence')) {
@@ -1113,21 +1113,35 @@ globalThis.ZephyrClassDiagram = (() => {
     // History never holds a detached card. Preserve manual panning when
     // the reader deliberately moved away from the chosen endpoint.
     function capture(layout) {
-      if (!current) return;
-      layout??=measure({[preferred]:point()});
-      const {width,height,boxes}=layout,box=boxes[preferred];
+      if (!current && !group) return;
+      const end=group?'group':preferred;
+      layout??=measure({[end]:group || point()});
+      const {width,height,boxes}=layout,box=boxes[end];
       const left=layout.left+canvas.scrollLeft,top=layout.top+canvas.scrollTop;
       const visible=width>0 && height>0 && box.top>=top-2 && box.bottom<=top+height+2 &&
         box.left>=left-2 && box.right<=left+width+2;
-      return {end:preferred,visible,width,height};
+      return {end,visible,width,height};
     }
     function restore(position) {
-      if (!current || !position) return;
-      prefer(position.end);
+      if (!position) return;
+      if (position.end==='group') {
+        if (!group || capture(bounds).visible) return;
+      } else {
+        if (!current) return;
+        prefer(position.end);
+      }
       if (!position.visible || (position.width===canvas.clientWidth && position.height===canvas.clientHeight)) return;
-      const anchor=point();
+      const anchor=group || point();
       view.revealInCanvas(anchor,anchor,true);
     }
+    // A narrow-to-wide reflow can clamp scrollTop before ResizeObserver
+    // runs. Retain visibility from the old viewport, not the clamped one.
+    function trackGroup() {
+      if (group && bounds.width===canvas.clientWidth && bounds.height===canvas.clientHeight) {
+        groupPosition=capture(bounds);
+      }
+    }
+    canvas.addEventListener('scroll',trackGroup);
     function set(item,text,title) {
       item.replaceChildren(el('span','',text));
       item.title=title;
@@ -1135,7 +1149,21 @@ globalThis.ZephyrClassDiagram = (() => {
     }
     function update(resized=false) {
       const link=!view.stale && view.connections.find(item=>item.label.dataset.pick===view.selected);
-      if (!link) {root.hidden=true;current=bounds=undefined;prefer(undefined);return;}
+      if (!link) {
+        root.hidden=true;current=undefined;prefer(undefined);
+        // A dense pair has just one lane. Its middle label is a stable
+        // reading point while the user has not picked any particular wire.
+        const dense=!view.stale && !view.selected && view.connections.length &&
+          relationshipPages(view.index,view.focus)[view.page]?.total;
+        const label=dense?view.connections[Math.floor(view.connections.length/2)].label:undefined;
+        const previous=resized && label===group && groupPosition;
+        group=label;
+        bounds=group?measure({group}):undefined;
+        restore(previous);
+        trackGroup();
+        return;
+      }
+      group=groupPosition=undefined;
       const {edge}=link,points=parts(link);
       const hiddenField=edge.member!==undefined && !points.source.classList.contains('uml-evidence');
       // Cache the same three rectangles used to size the locator. A split
@@ -1154,7 +1182,7 @@ globalThis.ZephyrClassDiagram = (() => {
       set(wire,view.terms[edge.kind]+' →',t('定位连线','Locate connection')+' · '+link.label.title);
       set(target,nodes.get(edge.to).name,t('定位目标类型','Locate target type')+' · '+labels.get(edge.to));
     }
-    return {root,update,point,prefer,capture,restore};
+    return {root,update,point,prefer,capture,restore,group:()=>group};
   }
 
   class ClassDiagram {
@@ -1262,7 +1290,7 @@ globalThis.ZephyrClassDiagram = (() => {
       if (scale===this.scale) return;
       // Keep a visible declaration or label under the reader's eye, even
       // when a split goes from side-by-side cards to a vertical stack.
-      if (anchor===undefined) anchor=this.selection();
+      if (anchor===undefined) anchor=this.selection() || this.locator.group();
       const old=anchor?.getBoundingClientRect(),area=anchor && this.canvas.getBoundingClientRect();
       this.scale=scale;
       this.applyScale();
@@ -1414,13 +1442,14 @@ globalThis.ZephyrClassDiagram = (() => {
       for (let i=1;i<distance;i++) opposite.push(from.pop());
       from.pop();
       const {left,top,search,position,...state}=item;
+      const pair=this.retainedPair(state.focus,state.page,state.openCards);
       Object.assign(this,state);
       this.finder?.restore(search);
       // Keep only the small query and ordinal in each history snapshot.
       // Recreate the active list once when this location is revisited.
       if (this.adjacentFilter?.total>1) this.adjacentWalk=adjacentWalk(this);
       if (!this.back.length) this.endPath();
-      this.render();this.canvas.scrollTo(left,top);
+      this.render(pair);this.canvas.scrollTo(left,top);
       this.locator.restore(position);
       const action=this.toolbar.querySelector(from===this.back?'.uml-back':'.uml-forward');
       (action.disabled?this.picker:action).focus({preventScroll:true});
@@ -1489,10 +1518,11 @@ globalThis.ZephyrClassDiagram = (() => {
 
     showAdjacent({page,key,edge},{step,origin}) {
       const moved=this.page!==page;
+      const pair=moved && this.retainedPair(this.focus,page);
       this.page=page;this.selected=key;
       if (moved) {
         if (edge.member!==undefined) this.followMemberPage(edge.from,edge.member,true);
-        this.render();
+        this.render(pair);
       } else {
         this.revealField(edge,true);
         if (!origin && !step) this.controls();
@@ -1702,6 +1732,18 @@ globalThis.ZephyrClassDiagram = (() => {
       this.relationshipControls();
     }
 
+    // Reuse the existing pair only if both cards still have the same
+    // expansion state. A history entry may predate a collapse or expand.
+    retainedPair(focus,page,open=this.openCards) {
+      if (focus!==this.focus) return;
+      const pages=relationshipPages(this.index,focus),from=pages[this.page],to=pages[page];
+      if (!from?.total || !to?.total) return;
+      const other=from.groups[0][0];
+      if (other!==to.groups[0][0]) return;
+      if (open!==this.openCards && [focus,other].some(id=>open.has(id)!==this.openCards.has(id))) return;
+      return this.connections[0];
+    }
+
     relationshipControls() {
       const {t}=this;
       const pages=relationshipPages(this.index,this.focus),last=Math.max(0,pages.length-1);
@@ -1721,8 +1763,7 @@ globalThis.ZephyrClassDiagram = (() => {
         const move=(page,selector)=>{
           this.endPath();
           const next=pages[page];
-          const pair=current.total && next.total && current.groups[0][0]===next.groups[0][0]
-            ? this.connections[0] : undefined;
+          const pair=this.retainedPair(this.focus,page);
           this.page=page;
           if (current.total || next.total) this.selected=undefined;
           this.alignGroupMembers(next);
@@ -2064,11 +2105,12 @@ globalThis.ZephyrClassDiagram = (() => {
         this.remember(this.back);this.forward=[];
         this.selected=key;
         if (moved) {
+          const pair=this.retainedPair(focus,this.page+step);
           this.focus=focus;
           this.page+=step;
           this.alignGroupMembers(relationshipPages(this.index,this.focus)[this.page]);
           this.followMemberPage(edge.from,edge.member);
-          this.render();
+          this.render(pair);
         } else {this.controls();this.highlight();}
       }
       this.holdSelection(event);

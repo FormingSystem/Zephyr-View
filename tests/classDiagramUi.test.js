@@ -1142,9 +1142,37 @@ function check_parallel_fields(check,t) {
   q('.uml-footer button:first-of-type').click();
   check(view.page===10 && remote(55) && !remote(50) && laneCenter()>0 && laneCenter()<view.canvas.clientHeight,
     'refresh shortcuts and labels on Previous');
+  view.canvas.scrollTop+=laneCenter()-view.canvas.clientHeight/2;
+  const reading=laneCenter();
+  q('.uml-zoom button:nth-of-type(2)').click();
+  check(Math.abs(laneCenter()-reading)<3 && !view.selected && view.page===10,
+    'zoom around the visible group without picking a relationship');
+  q('.uml-zoom button:first-of-type').click();
+  const stacked=view.canvas.clientWidth<660;
+  const split=small=>{
+    view.canvas.dispatchEvent(new Event('scroll'));
+    view.canvas.style.width=small?'340px':'1120px';
+    view.locator.update(true);
+  };
+  const inView=()=>laneCenter()>0 && laneCenter()<view.canvas.clientHeight;
+  split(!stacked);
+  check(inView() && view.page===10 && cards.every(card=>card.isConnected),
+    'keep an unselected visible batch in view when the card arrangement changes');
+  split(stacked);
   remote(5).click();
-  check(view.page===1 && view.selected==='edge:5' && jumps.at(-1)===105,
-    'a retained shortcut still lands on its exact relationship and editor line');
+  check(view.page===1 && view.selected==='edge:5' && jumps.at(-1)===105 && cards.every(card=>card.isConnected),
+    'a retained shortcut lands on its exact relationship and editor line without replacing either card');
+  split(!stacked);
+  q('.uml-back').click();
+  check(view.page===10 && !view.selected && inView() && cards.every(card=>card.isConnected) && remote(5),
+    'Back after a resize recovers the visible group and its field shortcuts');
+  q('.uml-forward').click();
+  check(view.selected==='edge:5' && !remote(5) && cards.every(card=>card.isConnected) && jumps.length===laneCalls+1,
+    'Forward reuses both cards and does not reopen source');
+  q('.uml-back').click();
+  view.canvas.scrollTop=0;
+  split(stacked);
+  check(view.canvas.scrollTop===0 && !inView(),'leave the user at the top after manually panning away from the group');
   view.dispose();view.root.remove();
 }
 
