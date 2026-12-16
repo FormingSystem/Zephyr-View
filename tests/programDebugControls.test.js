@@ -1388,6 +1388,63 @@ test('memory history restores exact byte and page views, branches locally and ex
       expect(!panel.querySelector('.studio-memory-preview'),'next stop clears preview');
     }}));
 
+test('select displayed bytes by pointer or arrows with one tab stop and no additional memory reads',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',
+    exercise:()=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+      const frame={id:4,name:'transform',line:16};
+      const state={phase:'stopped',active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],
+        thread:{id:9},capabilities:{supportsReadMemoryRequest:true},inspection:{frameId:4,viewId:13,
+          variables:[{name:'ptr',value:'0x20000000',memoryReference:'ptr:1'}],
+          scopes:[],path:[{name:'Locals',ref:88}],watches:[]}};
+      bar.trust(true);bar.update(state);host.querySelector('[data-debug-panel=inspector]').click();
+      bar.update(state);
+      const {panel}=bar.inspector;
+      panel.style.width='290px';
+      panel.querySelector('.studio-peek-memory').click();
+      const box=panel.querySelector('.studio-memory-preview');
+      const [previous,,,refresh]=box.querySelectorAll('.studio-memory-nav > button');
+      const [back,forward]=box.querySelectorAll('.studio-memory-history button');
+      const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText);};
+      const reply=(hex,previousHex)=>bar.update({token:state.token,sessionId:'A',threadId:9,
+        memoryPreview:{...actions.at(-1).id,address:'0x20000000',hex,previousHex}});
+      const hex='00616263646566ff807f2041';
+      reply(hex);
+      previous.click();reply(hex);
+      const initial=actions.length;
+      const cells=box.querySelectorAll('.studio-memory-cell');
+      const info=()=>box.querySelector('.studio-memory-location').textContent;
+      const tabs=()=>box.querySelectorAll('.studio-memory-cell[tabindex="0"]');
+      const move=(key,extra={})=>document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...extra}));
+      expect(cells.length===12 && tabs().length===1 && tabs()[0]===cells[0],'only real bytes and one tab stop');
+      cells[7].firstChild.click();
+      expect(info()==='-9 · ff · uint8 255 · int8 -1' && document.activeElement===cells[7],'decode selected byte');
+      move('ArrowRight');move('ArrowDown');
+      expect(info()==='-8 · 80 · uint8 128 · int8 -128' && tabs()[0]===cells[8],'cross row, stop at missing byte');
+      move('ArrowUp');move('ArrowLeft');
+      expect(info()==='-16 · 00 · uint8 0 · int8 0','first byte, no wrapping or phantom read');
+      move('ArrowDown');move('End');
+      expect(info()==='-5 · 41 · uint8 65 · int8 65 · ASCII A','last available byte');
+      move('ArrowLeft');
+      expect(info().endsWith('ASCII ␠') && move('Home',{ctrlKey:true}) && tabs()[0]===cells[10],
+        'visible space, leave modified keys alone');
+      move('Home');back.click();forward.click();
+      expect(tabs().length===1 && tabs()[0]===cells[0] && cells[0].getAttribute('aria-current')==='true' &&
+        actions.length===initial && box.scrollWidth<=box.clientWidth,'reuse byte controls and restore the exact target');
+      cells[11].click();refresh.click();reply('0042',hex);
+      expect(info()==='-5 · Unavailable' && tabs().length===1 && !box.querySelector('.studio-memory-target'),
+        'a short refresh drops the missing selection');
+      cells[0].click();
+      expect(info()==='-5 · Unavailable','ignore stale cells');
+      box.querySelector('mark').click();
+      expect(info().endsWith('ASCII B') && box.querySelector('mark.studio-memory-target') &&
+        box.querySelector('summary').textContent==='1 / 2 bytes changed' && actions.length===initial+1,
+        'selection and change marks coexist without another read');
+    }}));
+
 test('narrow variable rows keep the identifier, address and actions readable through filtering and editing',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',

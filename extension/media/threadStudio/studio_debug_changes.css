@@ -90,7 +90,17 @@
 .studio-memory-offset small {flex:0 0 100%;}
 .studio-memory-offset [role=alert]:empty,.studio-memory-location:empty {display:none;}
 .studio-memory-offset [role=alert] {color:var(--vscode-errorForeground,#bc3333);}
-.studio-memory-target {outline:2px solid var(--vscode-focusBorder,Highlight);}
+.studio-memory-preview code.studio-memory-line {
+  display:grid;grid-template-columns:repeat(8,minmax(0,1fr));width:min(100%,max(24ch,192px));white-space:normal;
+}
+#commands .studio-memory-line .studio-memory-cell {
+  min-width:0;min-height:max(1.65em,24px);padding:0;border:0;white-space:nowrap;outline-offset:-2px;
+}
+#commands .studio-memory-cell[aria-current] {
+  outline:2px solid var(--vscode-focusBorder,Highlight);
+  background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);
+}
+#commands .studio-memory-cell:focus-visible {outline:2px dashed var(--vscode-focusBorder,Highlight);}
 .studio-memory-location {display:block;font-variant-numeric:tabular-nums;}
 #commands .studio-memory-nav button[aria-disabled=true],#commands .studio-memory-nav[aria-busy=true] button {
   opacity:.55;cursor:default;

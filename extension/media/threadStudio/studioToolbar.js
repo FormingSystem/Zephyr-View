@@ -886,7 +886,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (restore) this.toggle.focus({preventScroll:true});
       this.cell=this.box=this.toggle=this.output=this.navigation=this.origin=undefined;
       this.editor=this.seek=this.target=this.location=this.previous=this.next=undefined;
-      this.trail=undefined;
+      this.trail=this.cells=undefined;
     }
     open(toggle,index) {
       const {t,inputs}=this.inspector;
@@ -898,6 +898,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.cell=toggle.closest('dd');
       this.output=el('div','studio-memory-output');
       this.output.setAttribute('role','status');
+      this.output.setAttribute('aria-atomic','false');
+      this.output.addEventListener('click',event=>this.pickByte(event));
+      this.output.addEventListener('keydown',event=>this.pickByte(event));
       this.navigation=el('div','studio-memory-nav');
       const action=(label,title,move,parent=this.navigation)=>{
         const item=button(label,()=>{if (item.isConnected && !this.busy) move();});
@@ -1009,23 +1012,57 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.seek.setAttribute('aria-expanded','true');
       value.focus({preventScroll:true});value.select();this.reveal(value);
     }
+    pickByte(event) {
+      const cell=event.target.closest('.studio-memory-cell');
+      if (!cell || !this.output?.contains(cell) || this.busy || this.inspector.inputs.disabled) return;
+      let index=Number(cell.value);
+      if (event.type==='keydown') {
+        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const dest={ArrowLeft:index-1,ArrowRight:index+1,ArrowUp:index-8,ArrowDown:index+8,
+          Home:0,End:this.cells.length-1}[event.key];
+        if (dest===undefined) return;
+        event.preventDefault();
+        if (!this.cells[dest]) return;
+        index=dest;
+      }
+      this.cancelOffset();
+      this.visit(this.offset,this.offset+index);
+      this.cells[index].focus({preventScroll:true});
+      this.reveal(this.cells[index]);
+    }
     locate(target) {
       const {t}=this.inspector;
       this.target=target;
       this.origin.setAttribute('aria-disabled',String(!this.offset && target===undefined));
       if (!this.location) return;
-      this.output.querySelector('.studio-memory-target')?.classList.remove('studio-memory-target');
+      // A page has a single tab stop, even if a short read missed the target.
+      const cell=target===undefined ? undefined : this.cells[target-this.offset];
+      const prior=this.cells.find(item=>item.tabIndex===0);
+      if (prior) {
+        prior.tabIndex=-1;
+        prior.removeAttribute('aria-current');
+        prior.firstChild.classList.remove('studio-memory-target');
+      }
+      (cell ?? this.cells[0]).tabIndex=0;
       this.location.textContent='';
       if (target===undefined) return;
-      const byte=this.output.querySelectorAll('.studio-memory-byte')[target-this.offset];
-      byte?.classList.add('studio-memory-target');
-      this.location.textContent=(target>=0?'+':'')+target+' · '+(byte?.textContent ?? t('不可读','Unavailable'));
+      const offset=(target>=0?'+':'')+target+' · ';
+      if (!cell) {
+        this.location.textContent=offset+t('不可读','Unavailable');
+        return;
+      }
+      cell.setAttribute('aria-current','true');
+      cell.firstChild.classList.add('studio-memory-target');
+      const hex=cell.textContent;
+      const value=parseInt(hex,16);
+      const ascii=value>=32 && value<=126 ? ' · ASCII '+(value===32?'␠':String.fromCharCode(value)) : '';
+      this.location.textContent=offset+hex+' · uint8 '+value+' · int8 '+(value>=128?value-256:value)+ascii;
     }
     read(offset,refresh=false,target=refresh?this.target:undefined) {
       const {t,send,thread,model,panel}=this.inspector;
       this.cancelOffset();
       this.target=target;
-      this.location=undefined;
+      this.location=this.cells=undefined;
       this.offset=offset ?? 0;
       this.previous.disabled=!Number.isSafeInteger(this.offset-16);
       this.next.disabled=!Number.isSafeInteger(this.offset+16);
@@ -1046,28 +1083,33 @@ globalThis.ZephyrStudioToolbar = (() => {
       const source=cached ? t(' · 缓存',' · Cached') : '';
       this.output.replaceChildren(el('small','',address+relative+' · '+bytes.length+' / 16 '+t('字节','bytes')+source));
       const changes=[];
+      this.cells=[];
       let line;
       for (const [i,byte] of bytes.entries()) {
         if (i%8===0) {
-          line=el('code');
+          line=el('code','studio-memory-line');
           this.output.append(line);
         } else line.append(' ');
-        if (!before?.[i] || before[i]===byte) {
-          line.append(el('span','studio-memory-byte',byte));
-          continue;
-        }
         const offset=this.offset+i;
-        const change=(offset>=0?'+':'')+offset+' · '+before[i]+' → '+byte;
-        const mark=el('mark','studio-memory-byte',byte);
-        mark.title=change;
-        line.append(mark);
-        changes.push(el('code','',change));
+        const changed=before?.[i] && before[i]!==byte;
+        const label=(offset>=0?'+':'')+offset+' · '+(changed?before[i]+' → ':'')+byte;
+        const cell=el('button','studio-memory-cell',el(changed?'mark':'span','studio-memory-byte',byte));
+        cell.type='button';
+        cell.value=i;
+        cell.tabIndex=-1;
+        const description=t('字节偏移 ','Byte offset ')+label;
+        cell.title=description+' · ← → ↑ ↓ · Home / End';
+        cell.setAttribute('aria-label',description);
+        cell.setAttribute('aria-keyshortcuts','ArrowLeft ArrowRight ArrowUp ArrowDown Home End');
+        line.append(cell);
+        this.cells.push(cell);
+        if (changed) changes.push(el('code','',label));
       }
       this.location=el('small','studio-memory-location');
       this.output.append(this.location);
       this.locate(this.target);
       if (!before) return;
-      const n=before.length;
+      const n=Math.min(before.length,bytes.length);
       if (!changes.length) {
         this.output.append(el('small','',t('已对比 '+n+' 字节，无变化','No change in '+n+' compared bytes')));
         return;
