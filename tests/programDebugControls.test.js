@@ -1132,15 +1132,21 @@ test('frame return restores the member, local search, group and parent filter fr
         const search=text=>{input.value=text;input.dispatchEvent(new Event('input'));};
         check(back.hidden,'nothing to return to');
         search('job');q('dt button').click();search('count');q('[data-values=variables]').click();
+        const match=bar.inspector.valueMatches;
+        match.root.lastChild.click();match.root.lastChild.click();
         panel.scrollTop=84;
         q('.studio-frame-next').click();
-        check(back.title.includes('Back to #0 main') && !input.value,'distinct caller');
+        check(back.title.includes('Back to #0 main') && !input.value && !match.row,'distinct caller');
         search('count42');back.click();
         check(actions.at(-1).op==='inspectBack' && actions.at(-1).threadId===4 && input.value==='count' &&
           panel.scrollTop===84 && q('[data-values=variables]').getAttribute('aria-pressed')==='true','member view');
         check(panel.scrollWidth<=panel.clientWidth && back.title.includes('Back to #1 caller'),'compact return target');
+        check(match.row===bar.inspector.rows[1] && match.rank===1,'restore the exact hit in the confirmed member view');
+        match.root.lastChild.click();
+        check(match.row===bar.inspector.rows[2],'continue from the restored hit');
         back.click();check(input.value==='count42','second view filter');
-        back.click();q('.studio-variable-path button').click();
+        back.click();check(match.row===bar.inspector.rows[2],'remember the new ordinal on the next round trip');
+        q('.studio-variable-path button').click();
         check(input.value==='job' && document.activeElement===q('dt button'),'parent filter and original expanded row');
       }});
   });
@@ -3336,11 +3342,21 @@ test('ordinary value matches navigate cached locals and watches without requesti
       check(valueMatches.row===rows[399] && !reads && actions.join()==='inspect','return to the last local without rescanning');
       panel.querySelector('[data-values=watches]').click();next.click();
       check(valueMatches.row===rows[400] && !reads,'restrict navigation to the selected group');
+      panel.querySelector('[data-values=all]').click();
+      check(valueMatches.row===rows[399] && matches.textContent.includes('200 / 202') && !reads,
+        'recover the original all-values result and its exact highlighted variable');
+      show(1,['sensor_x','sensor_y']);
+      panel.querySelector('[data-values=watches]').click();
+      check(valueMatches.row===rows[401] && !reads,'track an earlier watch by expression after leaving the group');
       show(1,['sensor_x','sensor_z']);
       check(!valueMatches.row,'never transfer selection to a different watch');
       panel.querySelector('[data-values=variables]').click();filter.click();
       check(root.hidden && !panel.querySelector('.studio-current-value'),'changed values use their own navigator');
-      filter.click();next.click();broaden.click();
+      filter.click();next.click();query('sensor int missing');reads=0;broaden.click();
+      check(valueMatches.row===rows[1] && !reads,'undo a narrower search without rescanning local values');
+      next.click();
+      check(valueMatches.row===rows[3],'continue at the next match');
+      broaden.click();
       check(search.value.trim()==='sensor' && !valueMatches.row,'broaden without retaining a wrong ordinal');
       next.click();show(2,[]);
       check(!valueMatches.row && !panel.querySelector('.studio-current-value') && actions.join()==='inspect','new view invalidates selection');

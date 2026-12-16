@@ -1691,21 +1691,33 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.result=this.locals=this.watches=undefined;
       this.root.hidden=true;
     }
-    update(result,watches,count) {
-      const {group,onlyChanges,rows}=this.inspector;
-      if (!result.query || onlyChanges || count<2) return this.reset();
-      // A partial watch refresh can reorder or remove watch hits. Never
-      // silently transfer the highlight to a different expression.
-      let rank=this.result===result && this.group===group ? this.rank : undefined;
-      if (rank!==undefined && rank>=this.locals.length) {
-        const i=watches.findIndex(index=>rows[index].expression===this.row.expression);
-        rank=i<0 ? undefined : this.locals.length+i;
+    get selection() {
+      return this.result?.picks?.get(this.group);
+    }
+    restore(saved) {
+      if (!this.result) return;
+      let rank;
+      if (saved?.expression!==undefined) {
+        // Late watch results can reorder or remove hits. The old ordinal
+        // alone must never transfer a highlight to another expression.
+        const index=this.watches.findIndex(i=>this.inspector.rows[i].expression===saved.expression);
+        if (index>=0) rank=this.locals.length+index;
+      } else if (saved && this.locals[saved.rank]===saved.index) rank=saved.rank;
+      if (saved && rank===undefined) this.result.picks?.delete(this.group);
+      else if (saved && saved!==this.selection) {
+        this.result.picks??=new Map();
+        this.result.picks.set(this.group,saved);
       }
+      this.select(rank);
+    }
+    update(result,watches,count) {
+      const {group,onlyChanges}=this.inspector;
+      if (!result.query || onlyChanges || count<2) return this.reset();
       this.result=result;this.group=group;this.count=count;
       this.locals=group==='watches'?[]:result.indices;
       this.watches=watches;
       this.root.hidden=false;
-      this.select(rank);
+      this.restore(this.selection);
     }
     move(delta) {
       const {panel,tools}=this.inspector;
@@ -1713,6 +1725,11 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.inspector.endVariableVisit(false);
       this.inspector.endWatchVisit(false);
       this.select(((this.rank ?? (delta<0 ? 0 : -1))+delta+this.count)%this.count);
+      // The bounded result cache owns one position per group. Store only a
+      // local index or a watch expression, never an old control or DAP handle.
+      this.result.picks??=new Map();
+      this.result.picks.set(this.group,this.rank<this.locals.length ?
+        {rank:this.rank,index:this.locals[this.rank]} : {expression:this.row.expression});
       revealRow(panel,tools,this.row.nodes.at(-1));
     }
   }
@@ -2260,7 +2277,8 @@ globalThis.ZephyrStudioToolbar = (() => {
         const saved=this.framePicker.saved;
         if (saved && model.restoredViewId===saved.viewId) returning=saved;
         this.framePicker.saved=model.back && model.back.viewId===this.model.viewId ?
-          {viewId:model.back.viewId,...this.currentFilters(),locations:new Map(this.locations)} : undefined;
+          {viewId:model.back.viewId,...this.currentFilters(),selection:this.valueMatches.selection,
+            locations:new Map(this.locations)} : undefined;
       }
       // An async inspection first sends an empty, busy model. Carry the
       // differences filter only when that exact frame becomes the baseline.
@@ -2360,6 +2378,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const keepVariable=origin && !this.inputs.disabled && !model.editStale &&
         this.watched.get(origin.expression)?.link===origin.link;
       this.filterChanges(Boolean(this.onlyChanges),refocus,keepVariable);
+      if (returning?.selection) this.valueMatches.restore(returning.selection);
       if (draft && !reuse) {
         // A failed write may drop a frame comparison while keeping the
         // same variable handles. Retain the input only for this exact view.
