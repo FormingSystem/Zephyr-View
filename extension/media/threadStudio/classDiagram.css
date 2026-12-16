@@ -77,6 +77,16 @@
 .uml-tools button,.uml-footer button {padding:.26em .48em;}
 .uml-zoom {margin-inline-start:auto; flex-wrap:nowrap; gap:1px;}
 .uml-zoom output {font-variant-numeric:tabular-nums; text-align:center; min-width:3em; color:var(--vscode-descriptionForeground);}
+.uml-link-locator:not([hidden]) {display:grid; grid-template-columns:minmax(0,1.35fr) auto minmax(0,1fr); align-items:center;
+  gap:.25em; min-width:0; width:min(100%,54rem); box-sizing:border-box; align-self:center; padding:.18em;
+  background:var(--vscode-sideBar-background,var(--vscode-editor-background));}
+.uml-link-locator button {min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; color:var(--uml-action);
+  padding:.3em .45em; text-align:start; font:.94em/1.4 var(--vscode-editor-font-family,monospace);}
+.uml-link-locator button[data-end=source] {display:flex; justify-content:end;}
+.uml-link-locator button[data-end=source] span {overflow:hidden; text-overflow:ellipsis;}
+.uml-link-locator button[data-end=source] span+span {flex-shrink:0; max-width:76%; font-weight:600;}
+.uml-link-locator button[data-end=wire] {font-family:var(--vscode-font-family); color:var(--uml-ink);}
+.uml-link-locator button:hover {background:var(--vscode-list-hoverBackground); text-decoration:underline;}
 .uml-footer {justify-content:center; padding:.3rem;}
 .uml-footer[hidden] {display:none;}
 .uml-relationship-seek {flex:0 0 100%; min-width:0; position:relative; text-align:center;}

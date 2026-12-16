@@ -798,6 +798,60 @@ globalThis.ZephyrClassDiagram = (() => {
       item.dataset.umlMember.split(/[^\w]+/).includes(edge.label);
   }
 
+  // One reusable row for a selected link whose endpoints cannot fit together.
+  // The owner can be on either side after pivoting to the referenced type.
+  function linkLocator(view) {
+    const {t,canvas}=view;
+    let current;
+    function endpoint(name) {
+      const item=button('',()=>{
+        const link=current;
+        if (!link || view.stale || root.hidden) return;
+        if (name==='source' && link.edge.member!==undefined && !view.grid.querySelector('.uml-evidence')) {
+          view.revealField(link.edge,true);
+          view.highlight();
+        }
+        view.revealInCanvas(link.label,parts(link)[name]);
+      });
+      item.dataset.end=name;
+      return item;
+    }
+    const source=endpoint('source'),wire=endpoint('wire'),target=endpoint('target');
+    const root=el('div','uml-link-locator',source,wire,target);
+    root.hidden=true;
+    root.setAttribute('role','group');
+    root.setAttribute('aria-label',t('定位选中关系','Locate selected relationship'));
+    function parts(link) {
+      const forward=link.edge.from===view.focus;
+      const owner=forward?link.focusCard:link.target,other=forward?link.target:link.focusCard;
+      return {source:owner.querySelector('.uml-evidence') || owner.querySelector('.uml-heading'),
+        wire:link.label,target:other.querySelector('.uml-heading')};
+    }
+    function set(item,text,title) {
+      item.replaceChildren(el('span','',text));
+      item.title=title;
+      item.setAttribute('aria-label',title);
+    }
+    function update() {
+      const link=!view.stale && view.connections.find(item=>item.label.dataset.pick===view.selected);
+      if (!link) {root.hidden=true;current=undefined;return;}
+      const {edge}=link,points=parts(link);
+      const hiddenField=edge.member!==undefined && !points.source.classList.contains('uml-evidence');
+      const boxes=Object.values(points).map(node=>node.getBoundingClientRect());
+      const span=(a,b)=>Math.max(...boxes.map(box=>box[b]))-Math.min(...boxes.map(box=>box[a]));
+      root.hidden=!hiddenField && span('top','bottom')<=canvas.clientHeight && span('left','right')<=canvas.clientWidth;
+      if (root.hidden || current===link) return;
+      current=link;
+      const {nodes,labels}=view.index;
+      const suffix=edge.kind!=='inheritance' && edge.label?'.'+edge.label:'';
+      set(source,nodes.get(edge.from).name,t('定位声明','Locate declaration')+' · '+labels.get(edge.from)+suffix);
+      if (suffix) source.append(el('span','',suffix));
+      set(wire,view.terms[edge.kind]+' →',t('定位连线','Locate connection')+' · '+link.label.title);
+      set(target,nodes.get(edge.to).name,t('定位目标类型','Locate target type')+' · '+labels.get(edge.to));
+    }
+    return {root,update};
+  }
+
   class ClassDiagram {
     constructor({t,onLine,onExportClassDiagram}) {
       this.t=t;this.onLine=onLine;this.export=onExportClassDiagram;this.scale=1;this.page=0;
@@ -807,8 +861,14 @@ globalThis.ZephyrClassDiagram = (() => {
       this.toolbar=el('div','uml-tools');this.grid=el('div','uml-layout');
       this.canvas=el('div','uml-canvas',this.grid);this.canvas.tabIndex=0;
       this.canvas.setAttribute('aria-label',t('类图画布','Class diagram canvas'));
-      this.foot=el('footer','uml-footer');this.root=el('section','uml-workspace',this.toolbar,this.canvas,this.foot);
-      this.resize=new ResizeObserver(()=>this.drawWires());this.resize.observe(this.grid);
+      this.locator=linkLocator(this);
+      this.foot=el('footer','uml-footer');
+      this.root=el('section','uml-workspace',this.toolbar,this.canvas,this.locator.root,this.foot);
+      this.resize=new ResizeObserver(entries=>{
+        if (entries.some(entry=>entry.target===this.grid)) this.drawWires();
+        this.locator.update();
+      });
+      this.resize.observe(this.grid);this.resize.observe(this.canvas);
       this.diagramId='uml-'+Math.random().toString(36).slice(2);
       this.bindCanvas();
     }
@@ -853,10 +913,12 @@ globalThis.ZephyrClassDiagram = (() => {
     }
 
     zoom(value) {
+      const previous=this.scale;
       this.scale=Math.max(.55,Math.min(1.75,value));
       this.grid.style.zoom=String(this.scale);
       this.percent.textContent=Math.round(this.scale*100)+'%';
       this.drawWires();
+      if (previous!==this.scale) this.locator.update();
     }
 
     update(diagram,stale,uri,version) {
@@ -872,7 +934,7 @@ globalThis.ZephyrClassDiagram = (() => {
       }
       if (!diagram.nodes.length) {
         this.diagram=diagram;this.focus=undefined;this.connections=[];this.selected=undefined;this.openCards.clear();
-        this.traceRelationship();
+        this.traceRelationship();this.locator.update();
         this.index=undefined;this.picker=undefined;this.back=[];this.forward=[];
         this.toolbar.replaceChildren();this.foot.replaceChildren();
         this.grid.classList.add('empty');
@@ -1367,7 +1429,7 @@ globalThis.ZephyrClassDiagram = (() => {
           item.classList.toggle('uml-link-hit',match>=0);
         }
       }
-      this.traceRelationship();
+      this.traceRelationship();this.locator.update();
     }
 
     link(text,kind,value,line,key,conditional,file) {

@@ -257,6 +257,12 @@ function check_class_finder(check,t) {
     'clicking a relationship reveals its declaration even on a later member page');
   go('prev');go('prev');
   check(neighbor===q('[data-owner="bus"]') && wire===q('button[data-uml-edge]') && events.length===2,'reuse neighbors and labels during member browsing');
+  const bar=q('.uml-link-locator');
+  check(bar && !bar.hidden && !q('.uml-evidence'),'offer a route to the declaration on another member page');
+  bar.querySelector('[data-end=source]').click();
+  check(q('.uml-evidence').dataset.memberIndex==='4999' && events.length===2 && wire===q('button[data-uml-edge]'),
+    'locate a hidden declaration without opening source or rebuilding its wire label');
+  go('prev');go('prev');
   q('[data-uml-pivot="bus"]').click();
   check(q('.uml-evidence').dataset.memberIndex==='4999','show the selected field at the other end of a pivot');
   q('.uml-back').click();
@@ -276,9 +282,23 @@ function check_class_finder(check,t) {
   check(q('.uml-evidence').dataset.line==='104' && document.activeElement===editor,'reveal the multiline member without focusing its button');
   check(q('.uml-evidence').getBoundingClientRect().bottom<=q('.uml-canvas').getBoundingClientRect().bottom+1,
     'source moves the canvas down to the declaring member');
+  check(bar===q('.uml-link-locator') && !bar.hidden && bar.scrollWidth<=bar.clientWidth+1 &&
+    bar.querySelector('[data-end=source]').textContent.includes('next') &&
+    bar.querySelector('[data-end=target]').textContent==='buffer','show only the selected long link in declaration order');
+  const canvas=view.canvas,selected=q('.uml-hit.picked'),total=events.length,outer=window.scrollY;
+  const locate=(end,selector)=>{
+    bar.querySelector('[data-end="'+end+'"]').click();
+    const item=q(selector).getBoundingClientRect(),viewport=canvas.getBoundingClientRect();
+    check(item.bottom<=viewport.bottom+1 && item.top>=viewport.top-1,'pan to '+end+' inside the class diagram');
+  };
+  locate('target','[data-owner="buffer"] .uml-heading');
+  locate('wire','button[data-uml-edge="6"]');
+  locate('source','.uml-evidence');
+  check(q('.uml-hit.picked')===selected && view.back.length===1 && events.length===total && window.scrollY===outer &&
+    q('.uml-zoom output').textContent===zoom,'locate either end without a redraw, source jump or history entry');
   check(!q('.uml-finder') && view.follow_line(104,uri) && view.back.length===1,'same declaration has one history entry');
   q('.uml-back').click();
-  check(!q('[data-uml-edge="6"]') && q('[data-more]').getAttribute('aria-expanded')==='false' &&
+  check(bar.hidden && !q('[data-uml-edge="6"]') && q('[data-more]').getAttribute('aria-expanded')==='false' &&
     q('.uml-zoom output').textContent===zoom,'return to the compact first page at reading scale');
   show();choose('members');query('data');q('.uml-finder .uml-find-bar:last-child button:last-child').click();
   q('.uml-find-bar button').click();
@@ -964,6 +984,7 @@ async function exercise() {
     const label=q('button[data-uml-edge="5"]'),peer=q('button[data-uml-edge="1"]');
     const traced=()=>[...canvas.querySelectorAll('button[data-uml-edge].uml-traced')].map(n=>n.dataset.umlEdge).join(',');
     const preview=(target,type)=>target.dispatchEvent(new PointerEvent(type,{bubbles:true}));
+    check(q('.uml-link-locator').hidden,'a short relationship consumes no extra row');
     check(label.dataset.direction==='incoming' && traced()==='5' && q('.uml-evidence.uml-traced') &&
       q('[data-owner="card"].uml-traced') && q('[data-owner="function"].uml-traced'),'mark both actual endpoints and owner field');
     const geo=bounds('.uml-layout');
