@@ -119,7 +119,7 @@ function indexMarkdown(text, fallback, emit, exampleLimit) {
   const starts = lineOffsets(source);
   const tokens = [], env = {};
   md.block.parse(source,md,env,tokens);
-  let title=fallback, depth=0, line=0, ranges=[], examples=[], quotes=0;
+  let title=fallback, heading=false, depth=0, line=0, ranges=[], examples=[], quotes=0;
   const markers=[];
 
   function flush(end) {
@@ -139,7 +139,7 @@ function indexMarkdown(text, fallback, emit, exampleLimit) {
     }
     if (examples.length) examples.at(-1).end=Math.min(examples.at(-1).end,body.length);
     const oversized=ranges.some(range=>range.table?.oversized);
-    if (body.trim()) emit({title,depth,line:line+1,body,markdown:{ranges,references:env.references,oversized,examples,
+    if (body.trim()) emit({title,heading,depth,line:line+1,body,markdown:{ranges,references:env.references,oversized,examples,
       ...(markers.length && {original})}});
     ranges=[];
     examples=[];
@@ -168,8 +168,8 @@ function indexMarkdown(text, fallback, emit, exampleLimit) {
     const [first,last]=token.map;
     if (token.type==='heading_open') {
       flush(starts[first]);
-      const heading=tokens[i+1].content;
-      title=md.parseInline(heading,env)[0].children.map(child=>
+      heading=true;
+      title=md.parseInline(tokens[i+1].content,env)[0].children.map(child=>
         child.type==='softbreak' ? ' ' : child.content).join('') || fallback;
       depth=Number(token.tag[1])-1;
       line=first;

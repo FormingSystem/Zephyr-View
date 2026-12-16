@@ -21,7 +21,7 @@ function parseGuide(file, text, emit) {
     if (end <= start) return;
     const body = lines.slice(start, end).join('\n');
     if (!body.trim() || (!start && !body.replace(/^\s*\.\. _.*:\s*$/gm, '').trim())) return;
-    emit({title, body, line:start + 1, depth});
+    emit({title, body, line:start + 1, depth, heading:levels.size>0});
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -729,7 +729,10 @@ class ManualIndex {
     this.files++;
     this.bytes += bytes;
     this.clearResults();
-    const emit = ({title, line, body, depth, markdown, errors, types, isr, dependencies, links, signatureLength}) => {
+    // Siblings share one file-relative path. Inserting sections in an
+    // earlier file cannot invalidate it. Preambles are not headings.
+    const headings=[];
+    const emit = ({title, line, body, depth, heading, markdown, errors, types, isr, dependencies, links, signatureLength}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
       if (kind === 'api') this.addSymbol(title,links);
       const name = normalize(title);
@@ -737,7 +740,14 @@ class ManualIndex {
       this.contents.all.push(this.rows.length);
       this.contents[kind].push(this.rows.length);
       this.rows.push({kind, file, title, line, body, depth, name, chapter, markdown, errors, types, isr, dependencies, links, signatureLength, search:(file+'\n'+body).toLowerCase()});
-      return this.rows.length-start-1;
+      const index=this.rows.length-start-1;
+      if (heading) {
+        while (headings.length && headings.at(-1).depth>=depth) headings.pop();
+        const parents=headings.at(-1)?.path ?? [];
+        if (parents.length) this.rows.at(-1).parents=parents;
+        headings.push({depth,path:[...parents,{title:title.slice(0,180),line,index}]});
+      }
+      return index;
     };
     let groups;
     if (kind === 'api') {
@@ -1407,6 +1417,7 @@ class ManualIndex {
       ...(isr && {isr}),
       ...(dependencies && {dependencies}),
       ...(errors && {errorCodes:[...errors.keys()]}),
+      ...(row.parents && {parents:row.parents}),
       ...(source.count>1 && {outline:{index:(section ?? id)-source.start,total:source.count,depth}}),
       ...(point && {point:{firstLine:location,...point,offset:found-begin}}),
       snippet,preview,references:[...references],

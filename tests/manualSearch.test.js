@@ -774,7 +774,19 @@ test('browse one indexed file in source order, with local filtering and no globa
   assert.deepEqual(filtered.items.map(row=>row.title),['Mutexes','Define','Lock']);
   assert.equal(index.occurrence(filtered.items[2],1).outline.index,3);
   assert.equal(index.search({within:'guide.md',query:'互斥锁'}).counts.guide,2);
-  assert.equal(index.search({within:'guide.md'}).items[2].outline.depth,2);
+  const nested=index.search({within:'guide.md'}).items[2];
+  assert.equal(nested.outline.depth,2);
+  assert.deepEqual(nested.parents,[{title:'互斥锁',line:1,index:0},{title:'使用',line:2,index:1}]);
+  assert.deepEqual(headings.items[2].parents,[{title:'Mutexes',line:3,index:0},{title:'Define',line:6,index:1}]);
+  assert.deepEqual(filtered.items[2].parents,[{title:'Mutexes',line:3,index:0}]);
+  assert.equal(index.occurrence(filtered.items[2],1).parents,filtered.items[2].parents);
+  const extra=new ManualIndex();
+  extra.add('doc','part.md','Intro\n## First\n#### Inner\n### Peer\n## Second');
+  const sections=extra.search({within:'part.md'}).items;
+  assert.equal(sections[1].parents,undefined);
+  assert.equal(sections[4].parents,undefined);
+  assert.deepEqual(sections[2].parents,[{title:'First',line:2,index:1}]);
+  assert.equal(sections[2].parents,sections[3].parents);
   assert.equal(index.search({within:'../other.h'}).counts.all,0);
   assert.equal(index.search({within:'kernel.h',query:'test_2',kind:'doc'}).items.length,0);
   const second=index.search({within:'kernel.h',page:1});
@@ -2289,11 +2301,24 @@ function exercise(markdown) {
     check(messages.at(-1).type==='occurrence' && messages.at(-1).at===1,'restore the same occurrence on back');
     send({...moved,sequence:27});
     check(nav().children[1].textContent==='2 / 2','returned to the chosen hit');
-    const entry={...doc,outline:{index:20,total:21,depth:2}};
+    const entry={...doc,outline:{index:20,total:21,depth:2},parents:[
+      {title:'Kernel',line:1,index:0},{title:'Synchronization and related topics '.repeat(4),line:30,index:15}
+    ]};
     const initial={...list,items:[entry],sequence:28};
     send({type:'query',query:'mutex',kind:'all',page:0});
     send(initial);
     if (!wide) document.querySelector('summary').click();
+    const parents=[...document.querySelectorAll('.chapter-parents button')];
+    check(parents.length===2 && parents[1].title.endsWith('L30') && document.documentElement.scrollWidth<=innerWidth,
+      'nested sections have a compact source path');
+    parents[1].click();
+    check(messages.at(-1).page===0 && messages.at(-1).within===entry.file && !input.value,'open parent in the unfiltered outline');
+    send({...list,kind:'doc',query:'',within:entry.file,page:0,start:0,sequence:29,
+      counts:{all:21,doc:21},items:Array.from({length:20},(_,i)=>({...doc,title:'Parent '+i,id:900+i,line:i+1}))});
+    check(current()==='Parent 15' && document.activeElement.matches('summary'),'focus the exact parent');
+    key(window,'ArrowLeft',{altKey:true});
+    send(initial);
+    check(current()===entry.title && input.value==='mutex','back restores the original result');
     document.querySelector('.browse-file').click();
     const within=entry.file;
     check(messages.at(-1).within===within && messages.at(-1).page===1 && !input.value,'open contents at chapter');

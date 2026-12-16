@@ -439,15 +439,15 @@
     else if (document.querySelector('.preview .current-hit,.is-current-example')) revealPoint();
     else if (wide.matches) reader.scrollTop=0;
   }
-  function browse(item,peers) {
+  function browse(item,peers,parent) {
     if (!current?.items.includes(item) || current.loading) return;
     remember();
     within=item.file;
     group=peers?.id;
     kind=item.kind;
     input.value='';
-    showIndex((peers || item.outline).index);
-    input.focus({preventScroll:true});
+    showIndex((parent || peers || item.outline).index,Boolean(parent));
+    if (!parent) input.focus({preventScroll:true});
   }
   function lookup(item,filter,label) {
     if (current?.loading || !current?.items.includes(item)) return;
@@ -1773,6 +1773,18 @@
         related.title=filters.get('backlink').title+' · '+item.title;
         source.append(related);
       }
+    }
+    if (item.parents?.length && !current.loading) {
+      const path=el('div','chapter-parents');
+      path.setAttribute('role','navigation');
+      path.setAttribute('aria-label',t('上级章节','Parent sections'));
+      for (const parent of item.parents) {
+        const jump=button(parent.title,()=>browse(item,undefined,parent));
+        jump.title=parent.title+' · L'+parent.line;
+        jump.setAttribute('aria-label',jump.title);
+        path.append(jump);
+      }
+      box.append(path);
     }
     box.append(tools,source);
     if (item.isr && !current.loading) {

@@ -225,6 +225,13 @@ mark.current-hit {
 @media (min-width:820px), (max-height:450px) { .preview-tools:has(.match-walk,.example-context,.example-walk) {top:0;} }
 @media (max-height:450px) { .preview-tools:has(.match-walk,.example-context,.example-walk) .preview-title {display:none;} }
 .preview-title {min-width:0;overflow-wrap:anywhere;}
+.chapter-parents {display:flex;align-items:center;gap:.25em;margin:.35em .45em 0;font-size:.92em;}
+.chapter-parents button {
+  min-width:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--vscode-textLink-foreground,LinkText);padding:.18em .25em;
+}
+.chapter-parents button:last-child {max-width:100%;flex-shrink:.5;}
+.chapter-parents button+button::before {content:'›';color:var(--vscode-descriptionForeground,GrayText);margin-right:.55em;}
 .address {display:block;font-family:var(--vscode-editor-font-family,monospace);}
 .reader {display:none;}
 .api-reference {display:inline;padding:0;border:0;text-decoration:underline;text-underline-offset:.18em;}
