@@ -163,6 +163,44 @@ test('IAR and ArmClang images can reuse their own SDK debugger without launching
   await assert.rejects(debuggerPath,/-DCMAKE_GDB/,'do not launch mdb or use a different SDK');
 });
 
+test('automatic ARM debugging recovers missing runner metadata from the image cross-toolchain',async t=>{
+  const {root,target,cache,configure,binary,sdk,host}=await automaticTarget(t);
+  const debuggerPath=async()=> (await configure({PATH:path.dirname(host)})).gdbPath;
+  cache.delete('TOOLCHAIN_VARIANT_COMPILER');
+  assert.equal(await debuggerPath(),sdk,'Zephyr GCC should also prefer its SDK over a host-only GDB');
+  cache.set('CMAKE_GDB','CMAKE_GDB-NOTFOUND');
+  target.runnerData.config.gdb=path.join(root,'moved','arm-none-eabi-gdb');
+  assert.equal(await debuggerPath(),sdk);
+
+  const arm=await binary('Arm GNU/bin/arm-none-eabi-gdb');
+  cache.set('ZEPHYR_TOOLCHAIN_VARIANT','gnuarmemb');
+  cache.set('GNUARMEMB_TOOLCHAIN_PATH',path.join(root,'Arm GNU'));
+  assert.equal(await debuggerPath(),arm,'the emulator SDK does not own the GNU Arm toolchain');
+  cache.delete('GNUARMEMB_TOOLCHAIN_PATH');
+  cache.set('CMAKE_C_COMPILER',await binary('Arm GNU/bin/arm-none-eabi-gcc'));
+  assert.equal(await debuggerPath(),arm);
+
+  const prefix='arm-custom-eabi-';
+  const cross=await binary('cross tools/bin/'+prefix+'gdb');
+  cache.set('ZEPHYR_TOOLCHAIN_VARIANT','cross-compile');
+  cache.set('CROSS_COMPILE',path.join(root,'cross tools/bin',prefix));
+  assert.equal(await debuggerPath(),cross);
+  cache.set('CROSS_COMPILE',prefix);
+  await assert.rejects(debuggerPath,/ARM GDB/,'never infer a different prefix or use PATH');
+  cache.set('CMAKE_C_COMPILER',await binary('cross tools/bin/'+prefix+'gcc-14.1'));
+  assert.equal(await debuggerPath(),cross,'resolve a relative prefix only beside its matching compiler');
+  target.commandDefinitions=['CMAKE_GDB'];
+  await assert.rejects(debuggerPath,/CMAKE_GDB is unavailable/);
+  target.commandDefinitions=[];
+  const multi=await binary('custom/gdb-multiarch');
+  cache.set('CMAKE_GDB',multi);
+  assert.equal(await debuggerPath(),multi);
+  cache.set('CMAKE_GDB',host);
+  assert.equal(await debuggerPath(),cross);
+  await fs.unlink(cross);
+  assert.equal(await debuggerPath(),host,'a later launch sees an uninstalled tool');
+});
+
 test('ARM emulator discovery matches current and legacy host tool directories',()=>{
   const sdk=path.resolve('sdk');
   assert.deepEqual(qemu_directories(sdk,'win32'),[path.join(sdk,'hosttools/qemu')]);

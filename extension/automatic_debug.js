@@ -51,6 +51,30 @@ async function arm_emulator(target,env,tr) {
   throw Error(tr('Install qemu-system-arm or the Zephyr SDK QEMU host tools and reconfigure.','请安装 qemu-system-arm 或 Zephyr SDK 的 QEMU 主机工具，然后重新配置。'));
 }
 
+// An external compiler can share the SDK's host tools without using its
+// target tools. Only search the selected prefix, never a second SDK or PATH.
+function arm_gdb_search(cache,variant) {
+  if (['zephyr','iar','armclang'].includes(variant)) {
+    const root=image_sdk(cache);
+    if (!root) return;
+    const bin=path.join('arm-zephyr-eabi','bin');
+    return {name:'arm-zephyr-eabi-gdb',directories:[path.join(root,'gnu',bin),path.join(root,bin)]};
+  }
+  if (variant!=='gnuarmemb' && variant!=='cross-compile') return;
+  const arm=variant==='gnuarmemb';
+  const home=cache.get('GNUARMEMB_TOOLCHAIN_PATH');
+  const prefix=arm ? 'arm-none-eabi-' : cache.get('CROSS_COMPILE');
+  if (typeof prefix!=='string' || !prefix.endsWith('-')) return;
+  const name=path.basename(prefix)+'gdb';
+  if (arm && home && path.isAbsolute(home)) return {name,directories:[path.join(home,'bin')]};
+  if (path.isAbsolute(prefix)) return {name,directories:[path.dirname(prefix)]};
+  // CMake can cache a bare CROSS_COMPILE alongside the resolved compiler.
+  const compiler=cache.get('CMAKE_C_COMPILER');
+  if (compiler && path.isAbsolute(compiler) &&
+      path.basename(compiler).match(/^(.+-)gcc(?:-\d+(?:\.\d+)*)?(?:\.exe)?$/i)?.[1]===prefix)
+    return {name,directories:[path.dirname(compiler)]};
+}
+
 async function arm_debugger(target,tr) {
   const {cache,commandDefinitions}=target;
   // An explicit CMake definition applies to this image, even if runners.yaml
@@ -64,7 +88,7 @@ async function arm_debugger(target,tr) {
   }
   const variant=cache.get('ZEPHYR_TOOLCHAIN_VARIANT');
   const vendor=variant==='iar' || variant==='armclang';
-  const llvm=variant==='zephyr' && cache.get('TOOLCHAIN_VARIANT_COMPILER')==='llvm';
+  const search=arm_gdb_search(cache,variant);
   let generic;
   // ArmClang's bintools can put mdb in CMAKE_GDB. It is not a GDB/MI
   // driver. IAR can miss plain SDK GDB when its Python build is absent.
@@ -72,7 +96,7 @@ async function arm_debugger(target,tr) {
     if (typeof recorded!=='string' || !path.isAbsolute(recorded)) continue;
     const name=path.basename(recorded);
     if (variant==='armclang' && /^mdb(?:\.exe)?$/i.test(name)) continue;
-    if ((vendor || llvm) && /^gdb(?:\.exe)?$/i.test(name)) {
+    if ((vendor || variant==='zephyr' || search) && /^gdb(?:\.exe)?$/i.test(name)) {
       generic??=recorded;
       continue;
     }
@@ -81,14 +105,10 @@ async function arm_debugger(target,tr) {
     const driver=(plain!==recorded && await recorded_program(plain)) || await recorded_program(recorded);
     if (driver) return driver;
   }
-  // LLVM may record a host-only gdb (e.g. MinGW). Prefer the image's SDK
-  // over it, without searching PATH or another toolchain installation.
-  const root=(vendor || llvm) && image_sdk(cache);
-  if (root) {
-    const bin=path.join('arm-zephyr-eabi','bin');
-    const driver=await findProgram('arm-zephyr-eabi-gdb',{
-      directories:[path.join(root,'gnu',bin),path.join(root,bin)],includeHostPath:false
-    });
+  // LLVM may record a host-only gdb (e.g. MinGW). Prefer the image's
+  // cross debugger if its own toolchain can supply one.
+  if (search) {
+    const driver=await findProgram(search.name,{directories:search.directories,includeHostPath:false});
     if (driver) return driver;
   }
   const fallback=await recorded_program(generic);
