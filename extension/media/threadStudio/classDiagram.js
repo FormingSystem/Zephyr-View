@@ -1975,7 +1975,18 @@ globalThis.ZephyrClassDiagram = (() => {
         if (center) return (left+right-size)/2-box[start];
         return Math.min(0,left-box[start])+Math.max(0,right-box[start]-size);
       };
-      canvas.scrollBy(delta('left','right',canvas.clientWidth),delta('top','bottom',canvas.clientHeight));
+      let dy=delta('top','bottom',canvas.clientHeight);
+      // A click near the viewport edge can leave the receiving type out of
+      // sight. Pan only as far as needed to include the complete group.
+      if (!center && !walk && this.fieldFrame && label.hasAttribute('data-uml-edge')) {
+        const {top,bottom}=this.fieldFrame;
+        const room=canvas.clientHeight-(bottom-top);
+        if (room>=0) {
+          const pad=Math.min(6,room/2);
+          dy=Math.min(0,top-pad-canvas.scrollTop)+Math.max(0,bottom+pad-canvas.scrollTop-canvas.clientHeight);
+        }
+      }
+      canvas.scrollBy(delta('left','right',canvas.clientWidth),dy);
     }
 
     memberIndex(node,key=this.selected) {
@@ -2291,6 +2302,9 @@ globalThis.ZephyrClassDiagram = (() => {
     render(pair) {
       this.holdWire=undefined;
       const active=this.grid.contains(document.activeElement) && document.activeElement.dataset.pick;
+      // Moving retained rows to a fragment can briefly shrink both cards
+      // and clamp scrollTop to zero. Start the next reveal where we were.
+      const top=pair && this.canvas.scrollTop;
       const {nodes}=this.index;
       this.controls();
       if (!pair) this.grid.replaceChildren();
@@ -2322,10 +2336,12 @@ globalThis.ZephyrClassDiagram = (() => {
         this.grid.prepend(this.wires);
       }
       this.applyScale();this.highlight();
+      if (top) this.canvas.scrollTop=top;
       if(active) [...this.grid.querySelectorAll('button[data-pick]')].find(b=>b.dataset.pick===active)?.focus({preventScroll:true});
     }
 
     drawWires() {
+      this.fieldFrame=undefined;
       const first=this.connections[0];
       if (!first) {
         this.grid.classList.remove('uml-field-pair');
@@ -2356,6 +2372,14 @@ globalThis.ZephyrClassDiagram = (() => {
       const paths=document.createDocumentFragment();
       const ports=this.fieldPorts(dims);
       if (dense) this.alignDeclarations(dims,ports,expanded,stacked,side);
+      // Reuse the measured rows and post-alignment offsets. Cache just
+      // two canvas coordinates for the visible group, not its DOM nodes.
+      if (!stacked && this.grid.classList.contains('uml-field-pair')) {
+        const fields=ports.get(first.focusCard).rows;
+        const boxes=[dims(first.label.parentElement),dims(first.target),...Array.from(fields.keys(),dims)];
+        this.fieldFrame={top:Math.min(...boxes.map(box=>box.y))*scale,
+          bottom:Math.max(...boxes.map(box=>box.y+box.h))*scale};
+      }
       this.connections.forEach((connection,i)=>this.wire(connection,dims,i,stacked,paths,ports,side));
       this.wires.replaceChildren(defs,paths);
     }
@@ -2426,7 +2450,7 @@ globalThis.ZephyrClassDiagram = (() => {
           for (let j=previous+1;j<i;j++) positions[j]=top+(bottom-top)*(j-previous)/(i-previous);
           previous=i;top=bottom;
         }
-        ports.set(card,{positions,gutter});
+        ports.set(card,{positions,gutter,rows});
       }
       return ports;
     }

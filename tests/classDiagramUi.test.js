@@ -1275,6 +1275,36 @@ function check_parallel_fields(check,t) {
   check(group.every(({label})=>label.isConnected) && aligned() && view.selected==='edge:2',
     'reset to three columns without rebuilding labels or changing the selection');
 
+  // Click a distant declaration near the bottom edge of a split. The next
+  // lane should fit with its peer even when only the clicked row was visible.
+  view.canvas.style.width='557px';
+  view.canvas.style.maxHeight='625px';
+  view.drawWires();
+  const frame=view.canvas.getBoundingClientRect();
+  const firstJump=jumps.length;
+  const fullyVisible=node=>{
+    const rect=node.getBoundingClientRect();
+    return rect.top>=frame.top && rect.bottom<=frame.bottom;
+  };
+  view.canvas.scrollTop+=remote(53).getBoundingClientRect().bottom-frame.bottom+10;
+  const departure=view.canvas.scrollTop;
+  remote(53).click();
+  const arrived=view.canvas.scrollTop;
+  check(arrived>departure && view.selected==='edge:53' && view.page===10 && fullyVisible(view.connections[0].target) &&
+    view.connections.every(({edge,label})=>fullyVisible(label) && fullyVisible(q('[data-member-index="'+edge.member+'"]'))),
+    'keep five links, their declarations and the receiving type together on a distant field jump');
+  q('.uml-back').click();
+  check(view.page===0 && view.canvas.scrollTop===departure && fullyVisible(remote(53)),
+    'return to the actual click position even when the previous group is outside the viewport');
+  q('.uml-forward').click();
+  check(view.page===10 && view.canvas.scrollTop===arrived && jumps.length===firstJump+1 && jumps.at(-1)===153,
+    'restore the complete group without an extra editor jump');
+  view.canvas.scrollTop=view.canvas.scrollHeight;
+  const atEnd=view.canvas.scrollTop;
+  remote(48).click();
+  check(view.page===9 && view.canvas.scrollTop===atEnd && visibleGroup() && fullyVisible(view.connections[0].target),
+    'keep the clicked field still when the whole destination fits without panning');
+
   // Long field names must wrap inside their lane without blocking the wires.
   const grouped=edges.slice(0,5).map((edge,i)=>({...edge,label:'received_network_frame_queue_'+i}));
   const declarations=grouped.map(({line,label})=>({name:'struct NetworkFrameQueue *'+label,line}));
