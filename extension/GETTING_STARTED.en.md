@@ -77,6 +77,8 @@ In Markdown and reStructuredText documents, parent sections appear above the pre
 
 To distinguish identically named sections, open **Find in results** and filter by parent heading and section title together. For example, enter `Receiver API` to find “API” under “Receiver”. The list keeps the original result numbers. In a narrow pane, hover over the parent heading to see the full path.
 
+If filtering hides the item you’re reading, choose **Show current item** to see it temporarily. Choose **Back to results** or press `Esc` to restore the filter, page and scroll position. This also works in the list of matches within a section. Reopening the list during the same search reuses recently visited pages.
+
 When a section has multiple matches, click the list icon beside the match arrows to open **Matches in this section**. Each page shows up to 12 excerpts. Line and column numbers distinguish matches on the same line. Click an excerpt to jump there. An expanded section stays open. Use `↑` and `↓` to select a row, `Enter` to jump or `Esc` to close.
 
 Use words from the same source line to filter across all pages. Enter `L98` to restrict results to line 98, or `L98:41 FIFO` to find a match at column 41 of that line when the line contains `FIFO`. Lines and columns start at 1. Clear the filter to show all matches in the section.

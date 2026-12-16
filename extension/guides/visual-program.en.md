@@ -46,6 +46,8 @@ When a class diagram or type path search spans at least three pages, drag the sl
 
 For the same query, **Types**, **Members**, **Relationships** and other filters keep separate pages and scroll positions. Switch back to **Relationships** to continue from the last field you read. Changing the query or scope or rebuilding the index resets these positions.
 
+Select a field in the class diagram search, then search for and select another member. Choose **Back** and open **Find** to see the first field’s search text, category, page and scroll position. **Forward** and **Diagram history** also restore the corresponding search. Closing the dialog without choosing a result leaves the saved search intact.
+
 To navigate from code, open **UML class diagram** under **Project source** and click the first line of a member declaration in the editor. The diagram opens the matching page, reveals the member and highlights its link. If several members share a line, choose **Find · 2** (the count varies) and pick the member. Clear the search field to search the whole diagram.
 
 Select the `host_props` relationship on `sd_card` to read the member declaration in `sd.h`. Select its target, `sdhc_host_props`, to see the host controller properties in `sdhc.h`. Use the source pane’s back button to return to `sd.h`. If a header is open with unsaved edits, the diagram reads the editor buffer.
@@ -149,7 +151,7 @@ For repeated calls, **Callers** and **Next level** show the location, expression
 
 In **Callers**, select a call site or use `↑` and `↓`. The path bar and highlight update while your expanded callers and filters stay in place. **Up one level** returns to the last selected column, even for multiple calls on one line.
 
-**Callers** shows a file selector when direct calls span at least two files and there are at least 4 callers or 10 call sites. Files with more call sites come first. Use the directory to distinguish files with the same name. You can filter by both file and text. If the selected call disappears, choose **Show selected call** to clear both filters and find it again. The file filter leaves **Trace to entry** and **Async sources** unchanged.
+**Callers** shows a file selector when direct calls span at least two files and there are at least 4 callers or 10 call sites. Files with more call sites come first. Use the directory to distinguish files with the same name. You can filter by both file and text. If the selected call disappears, choose **Show selected call** to reveal it temporarily. Choose **Back to results** or press `Esc` to restore the caller file, keywords, expanded calls and scroll position. The file filter leaves **Trace to entry** and **Async sources** unchanged.
 
 When a group has several calls, use **↑** and **↓** beside its name to follow them in source order. With no site selected, **↓** starts at the first one. With focus on a call site, press `↑` or `↓` to step through the group and `Home` or `End` to reach either end. After filtering, navigation stays within matching sites in that group. Locating a call in the flowchart expands only the blocks needed to reveal it.
 
@@ -332,6 +334,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
 
    When filtered origins, entries, comparison groups or IRQ bindings span at least three pages, drag the slider to preview the first and last registrations. Release to update the list or press `Esc` to cancel. Paging keeps the call path and source position in place.
 
+   After locating a selected origin, entry or IRQ, choose **Back to results** to restore the text filter, type, handler and page. One click restores the original results even after locating both sides of a comparison.
+
    For an expanded segment with more than six calls, combine a callee, argument, file or location, such as `stage_1 L7:22`. Press `Enter` or `↓` to focus a result. Click to open its source. In the search field, press `Esc` to clear the filter and return to the original page, then press it again to collapse the segment.
 
    When paths merge and share more than 6 consecutive call sites, both columns show the first and last calls of that run. Choose **Expand shared calls** on either side to show the intermediate calls in both columns and locate the corresponding segment below. `+7` means 7 hidden calls. Press `Esc` inside the expanded segment or choose **Collapse shared calls** to return to the compact view.
@@ -456,6 +460,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
    Select a hex byte to see its relative offset, `uint8`, `int8` and printable ASCII character. A space appears as `␠`. Use Left or Right to move one byte, Up or Down to move one row, and Home or End to select the first or last readable byte on the page. Moving within a page reuses its data. Select **Refresh** to read it again.
 
    After refreshing, choose **Next** or press `F3` to cycle through changed bytes on this page. Hold Shift while clicking or press `Shift+F3` to go backwards. For a single change, choose **Locate**. Expand the change count and select a pair of old and new values to jump directly to that byte.
+
+   Use `−16` or `+16` to revisit a memory page and restore its last selected byte. To compare the same byte position across pages, select a byte and press `Page Up` or `Page Down`. If the read ends before that position, the inspector shows **Unavailable**. Choose **Base** to return to the first page and clear its selection.
 
    Use **Previous frame** and **Next frame** to move through loaded frames in numerical order. Click the file and line to see the inspected frame in the editor with the inspector open. Choose **Reveal pause location** on the toolbar to see the source for frame `#0`.
 
