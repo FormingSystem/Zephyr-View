@@ -74,6 +74,8 @@ Use the arrows at the bottom to cycle through matching fields. Click the **Field
 
 Choose **Focus this type** at the other end of a connection to continue with the same filter, field and position. Group numbers follow the order at that end. If several fields share a declaration, hover over a field name to highlight its connection. Click the name to select the connection and open its source line. Ambiguous names keep the whole line highlighted.
 
+A dotted underline marks a field whose connection is in another group. Click its name to show the group, select the connection and open the source. If the jump takes you outside your filter, use the back arrow to restore the filter and your position.
+
 In a narrow split, links follow separate tracks around the card. Hover over a bend to trace a single relationship. When a group of links spans member pages, click a field marked `↑` or `↓` on the card to see its declaration on an earlier or later page. The editor stays in place.
 
 After switching types, **Back** and **Forward** restore the last declaration, connection or target type you viewed. Resizing the split keeps a previously visible item in view. With no selection, use **Center current type**.
@@ -171,7 +173,9 @@ For repeated calls, **Callers** and **Next level** show the location, expression
 
 Try `L20-40 update_led` to narrow calls to a block of code. Use `L8:3-14` within a line or `L8:3-L10:15` across lines. Both ends are inclusive. Only the start of the call counts. Filtering keeps the chart and editor in place.
 
-In the direct callers or next level filter, type a query and press `↓` to focus a match. Press `Enter` or click `↵` to select it. This keeps the current call if it matches, or selects the first match shown. At a call site, use `↑` or `↓` to visit adjacent direct calls across filtered groups, stopping at either end. Callers preview the path. Next level reveals the call without entering a function or asynchronous handler. Use `Home` and `End` for the first and last sites in the group. Press `Esc` to return to the filter and again to clear it.
+In the direct callers or next level filter, type a query and press `↓` to focus a match. Press `Enter` to select it. With one group, you can also click `↵`. This keeps the current call if it matches, or selects the first match shown. At a call site, use `↑` or `↓` to visit adjacent direct calls across filtered groups, stopping at either end. Callers preview the path. Next level reveals the call without entering a function or asynchronous handler. Use `Home` and `End` for the first and last sites in the group. Press `Esc` to return to the filter and again to clear it.
+
+When matches span multiple function groups, use **↑** and **↓** beside the filter to step across groups and pages. **Callers** previews the path and **Next level** locates the statement. A direct recursive call reveals its source line without adding a level to the path.
 
 For a direct jump, press `Shift+Enter` in the filter or at a call site. **Callers** takes you to the caller. **Next level** enters a resolved callee.
 
@@ -291,6 +295,8 @@ With the branch list open, hover over a choice or use the arrow keys to preview 
 
 If there are more than eight choices, the list shows eight per page. Filter by branch, statement, file or line number such as `L118`. Press `↓` to enter the list and `Page Up` or `Page Down` to change pages. Branches that share a block may appear together as `case 1, 2` in the diagram. Each remains selectable in the list.
 
+Return to a decision and select **Next step**. **Last path** marks the branch you followed in the diagram. Clear the branch filter to see that page and compare nearby choices. Line and column numbers match exactly. For example, `L3` selects only line 3 and `L33:12` selects column 12 on line 33. The marker records your navigation in the diagram.
+
 When the details below the canvas show more than eight relationships or exits, enter a file and position such as `main.c L118:13` in **Filter relationships, files or lines**. Press `Enter` to open a single match or `Esc` to clear the filter. As you move between nodes in the same diagram, the last eight lists retain their filters and page numbers.
 
 Use **Fill editor pane** to enlarge the canvas while reading the source alongside it. Select **Restore canvas** or press Esc to return to the original layout. The **Center current selection** icon restores 100% zoom and centers the selected node or edge. With no selection it returns to the entry. **Reading size** goes directly to the entry.
@@ -381,6 +387,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
    Click ◎ **Locate in paths** to highlight the call on both sides. Switch sides with **Show comparison** and **Show current**. Choose **Back to shared calls** or press `Esc` to restore the collapsed paths and filtered page.
 
    Use the left and right arrows to follow shared calls across filtered pages. Returning selects the last call you viewed. Choose **Show split** to see where the paths diverge. Choose **Back to call** or press `Esc` to resume at the shared call.
+
+   At a split, choose **Locate rejoin** to compare the next calls that enter the same function. If the paths stay separate, choose **Locate access sites** to compare where each path accesses the object. Choose **Back to split** or press `Esc` to return with the same side selected and the same segments collapsed.
 
    When both paths start at the same entry, click `… +N` on the shared path to filter the hidden calls. Click ◎ to locate the call in both columns. At the split, choose **Previous shared call** to retrace both paths. Step through the calls with the left and right arrows. Choose **Back to summary** to restore the collapsed view. Press `Enter` or `↓` to focus a result. Click to open its source. In the search field, press `Esc` to clear the filter and return to the original page, then press it again to collapse the segment.
 
@@ -489,6 +497,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
    The variable list remembers your place in the original list and the eight most recent filters for this inspection. Remove a term or choose **Clear filters** to resume reading. With at least 12 visible changes or frame differences, drag the slider to preview the position and variable name. Release to go to that row or press `Esc` to cancel.
 
    Choose **Clear** or press `Esc` in the search field to show all loaded frames with the selected frame in view.
+
+   After reviewing the full stack, choose **↶ Restore filter** to recover your query, context, selected frame and scroll position. Switching threads or reaching another stop clears this saved view.
 
    Choose **Context** to see the loaded frames around a match. The arrow keys still move between matches. Choose **Matches** to restore your filtered list and position. With no filter, click the frame number to locate the frame under inspection or the top of the stack.
 4. Open **Inspect state**, select a frame under **Inspect frame**, enter an expression and choose **Add watch**. After stepping or changing frames, locals appear first. A watch showing `…` is still being evaluated. Adding a watch evaluates only the new expression. Choosing **Remove** leaves the other watches unchanged.

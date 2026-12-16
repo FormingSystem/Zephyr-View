@@ -62,6 +62,8 @@
 
   选择器会用当前镜像的板卡和芯片名称判断固定前缀或后缀。例如 `CONFIG_BOARD_TARGET MATCHES "/cpu0$"` 只匹配以 `/cpu0` 结尾的目标。若脚本改写了相关字段，选择器会将依赖原值的判断标为未确定。
 
+  完整板卡目标也可以带修订号。例如 `CONFIG_BOARD_TARGET MATCHES "^kit@1[.]2[.]0/soc/cpu$"` 匹配 `kit@1.2.0/soc/cpu`。这里的 `[.]` 只匹配句点。若把句点写成通配符，选择器会保留未确定状态。
+
   板卡和 SoC 条件还可以列出一组固定候选值。例如 `CONFIG_BOARD_TARGET MATCHES "(/cpu0|/cpu1)$"` 匹配以 `/cpu0` 或 `/cpu1` 结尾的目标。括号外的锚点对整组生效。带通配符或嵌套分组的条件仍需核对构建结果。
 
   如果 SDK 按板卡修订号选目标，选择器会读取当前镜像 `.config` 中的 `CONFIG_BOARD` 和 `CONFIG_BOARD_REVISION`。例如 `CONFIG_BOARD_REVISION STREQUAL "1.0"` 匹配指定修订，`STREQUAL ""` 匹配明确记录的空值。修订号缺失时，依赖其值的判断保持未确定。
