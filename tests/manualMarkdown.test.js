@@ -319,6 +319,30 @@ test('Markdown tables keep distinct matches and literal HTML never becomes a web
   assert.deepEqual(links,['doc.md']);
 });
 
+test('Markdown table breaks preserve literal code, escapes and repeated clickable source positions',()=>{
+  const index=new ManualIndex();
+  const src=['# Flags','','Read<br>Mode | Write \x60<br>\x60','--- | ---',
+    'FIFO<br>FIFO \\| FIFO<BR />br | FIFO<br/>**FIFO**',
+    '\x60<br>\x60 | \\<br> &lt;br&gt; <br id=x>','','raw <br> in prose'].join('\n');
+  index.add('doc','doc/ports.md',src);
+  const item=index.search({query:'FIFO'}).items[0];
+  const tokens=item.markdown.tokens;
+  assert.equal(tokens.filter(t=>t.tag==='br').length,4);
+  assert.ok(tokens.some(t=>t.tag==='code' && t.text==='<br>'));
+  assert.ok(tokens.some(t=>t.text?.includes('<br id=x>')));
+  assert.ok(tokens.some(t=>t.text?.includes('raw <br> in prose')));
+  assert.deepEqual(index.matchPage(item,0).columns,[[1,'Read Mode'],[2,'Write <br>']]);
+  assert.equal(index.matchPage(item,0,'@col:1').total,3);
+  const positions=[];
+  for (const token of tokens) {
+    if (token.offset===undefined) continue;
+    assert.equal(src.slice(token.offset,token.offset+token.text.length),token.text);
+    for (const m of token.text.matchAll(/FIFO/g)) positions.push(token.offset+m.index);
+  }
+  assert.deepEqual(positions,[...src.matchAll(/FIFO/g)].map(m=>m.index));
+  assert.ok(tokens.some(t=>t.text==='br' && t.offset===src.indexOf('br | FIFO')));
+});
+
 test('escaped pipes in table cells keep repeated words on the correct side of each boundary',()=>{
   const index=new ManualIndex();
   const source=['# Flags','', 'Read | Write','--- | ---',

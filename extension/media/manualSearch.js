@@ -2166,7 +2166,11 @@
         parent.append(node);
         parent=node;
       } else if (tag==='img') parent.append(manualImage(item,token,inLink));
-      else if (tag==='br' || tag==='hr') parent.append(el(tag,''));
+      else if (tag==='br' || tag==='hr') {
+        parent.append(el(tag,''));
+        // Collapsed tables use header text as each cell's accessible label.
+        if (tag==='br' && parent.closest('th')) parent.append(' ');
+      }
       else if (tag==='pre') {
         const at=examples.get(token.start);
         if (at===undefined) {

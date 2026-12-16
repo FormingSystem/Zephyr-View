@@ -5,6 +5,9 @@ const MarkdownIt = require('markdown-it');
 // Keep entity and escape tokens separate. Joining them with ordinary text
 // discards the source spelling needed for accurate search highlights.
 const md = new MarkdownIt({html:false, linkify:false, maxNesting:32}).disable('text_join');
+// Recognize only attribute-free breaks in normal table text. The parser
+// keeps code, escaped punctuation and decoded entities in separate tokens.
+const cellBreak=/<br[ \t]*\/?>/gi;
 const groupLimit=8192;
 const tokenLimit=4096;
 const containers = new Set([
@@ -112,6 +115,13 @@ function fencedExample(token,source,starts,line,limit,quotes,markers) {
     ...(prefixes.some(n=>n!==indent) && {prefixes})};
 }
 
+function columnLabel(content,env) {
+  if (!content.includes('<')) return content.slice(0,64);
+  const parts=md.parseInline(content,env)[0].children;
+  return parts.map(part=>part.type==='text' ? part.content.replace(cellBreak,' ') : part.content)
+    .join('').slice(0,64);
+}
+
 // The block pass knows about fences, Setext headings and reference definitions
 // outside the current section. Do not retain a whole parser tree in the index.
 function indexMarkdown(text, fallback, emit, exampleLimit) {
@@ -171,7 +181,7 @@ function indexMarkdown(text, fallback, emit, exampleLimit) {
       const [first,last]=token.map;
       const headers=[];
       for (let j=i+1;j<tokens.length && tokens[j].type!=='thead_close';j++) {
-        if (tokens[j].type==='inline') headers.push(tokens[j].content.slice(0,64));
+        if (tokens[j].type==='inline') headers.push(columnLabel(tokens[j].content,env));
       }
       tables.push({from:starts[first]-starts[line],to:(starts[last] ?? source.length)-starts[line],
         bodyFrom:(starts[first+2] ?? source.length)-starts[line],headers,quotes});
@@ -306,6 +316,19 @@ function renderTokens(source,references) {
     tokens.push({text,...(tag && {tag}),...(visible && {offset:cursor-text.length})});
   }
 
+  function cellText(content) {
+    let at=0;
+    for (const match of content.matchAll(cellBreak)) {
+      if (match.index>at) literal(content.slice(at,match.index));
+      const start=source.indexOf(match[0],cursor);
+      if (start>=0 && start+match[0].length<=end) cursor=start+match[0].length;
+      tokens.push({tag:'br'});
+      at=match.index+match[0].length;
+      if (tokens.length>tokenLimit) return;
+    }
+    if (at<content.length) literal(content.slice(at));
+  }
+
   function visit(token) {
     const {type,tag,map,content,nesting}=token;
     if (token.hidden) return;
@@ -315,7 +338,8 @@ function renderTokens(source,references) {
     }
     if (type==='inline') {
       for (const child of token.children) visit(child);
-    } else if (type==='text' && content) literal(content);
+    } else if (type==='text' && inCell && content.includes('<')) cellText(content);
+    else if (type==='text' && content) literal(content);
     else if (type==='text_special') literal(content,undefined,token.markup);
     else if (type==='code_inline') literal(content,'code');
     else if (type==='softbreak') tokens.push({text:' '});
@@ -384,6 +408,7 @@ function renderTokens(source,references) {
     // Escapes can produce thousands of children inside one paragraph.
     if (tokens.length+(token.children?.length ?? 1)>tokenLimit) return;
     visit(token);
+    if (tokens.length>tokenLimit) return;
   }
   return {tokens,links,images};
 }
@@ -395,6 +420,7 @@ function summaryText(tokens) {
     if (heading) continue;
     if (token.text) text+=token.text;
     else if (token.alt) text+=token.alt;
+    else if (token.tag==='br') text+=' ';
     else if (token.nesting<0 && (token.tag==='td' || token.tag==='th')) text+=' · ';
     else if (token.nesting<0 && /^(p|li|tr)$/.test(token.tag)) text+=' ';
   }
