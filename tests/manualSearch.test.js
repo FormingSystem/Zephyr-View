@@ -3112,19 +3112,25 @@ function exercise(markdown) {
     check(messages.at(-1).type==='open' && messages.at(-1).at===5,'open the absolute quote position');
     document.querySelector('.md-link mark').click();
     check(messages.at(-1).type==='manualLink' && messages.at(-1).at===5,'links retain their own action');
-    // The heading lives in the toolbar, but shares the prose offset map.
+    // A long heading must scroll with the text, leaving the match controls visible.
     send({type:'index',session:10,root:'/plain'});
     send({type:'query',query:'bus',kind:'guide',page:0});
     send({...walkPage,session:10,sequence:48,kind:'guide',items:[markdown.plain[0]]});
     if (!wide) document.querySelector('summary').click();
     const originalText=document.querySelector('.manual-markdown');
     const titleMark=document.querySelector('.preview-title .current-hit');
+    check(!titleMark.closest('.preview-tools'),'do not pin a whole heading above the reading area');
+    if (!wide) check(document.querySelector('.hit[open] summary').offsetHeight<70,
+      'compact the duplicate summary only while reading inline');
     for (const [at,scope] of [[2,'blockquote'],[1,'li'],[0,'.preview-title']]) {
       document.querySelector(scope+' mark[data-rank]').click();
       check(messages.at(-1).type==='occurrence' && messages.at(-1).at===at,'step to '+scope);
       const {markdown:md,preview:content,...update}=markdown.plain[at];
       send({type:'occurrence',session:10,sequence:48,item:{...update,windowId:29}});
       check(originalText.isConnected && titleMark.isConnected,'reuse plain Markdown and its title');
+      const rect=document.querySelector('.preview .current-hit').getBoundingClientRect();
+      check(rect.top>=document.querySelector('.preview-tools').getBoundingClientRect().bottom-1 &&
+        rect.bottom<=innerHeight+1,'show '+scope+' below the toolbar');
       check(document.querySelectorAll('.preview .current-hit').length===1 &&
         document.querySelector(scope+' .current-hit'),'highlight exactly one mark in '+scope);
       document.querySelector('.preview-tools > button').click();
@@ -3174,7 +3180,7 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     const list=[0,1].map(i=>prose.occurrence(hit,i,false,'use'));
     list[0]={...list[0],windowId:28,markScope:scope,markdown:{...hit.markdown,ranks}};
     const notes=new ManualIndex();
-    notes.add('guide','plain.md','# bus\n- **bus**\n\n> `bus`');
+    notes.add('guide','plain.md','# bus'+' 控制器与外部时钟源配置'.repeat(30)+'\n- **bus**\n\n> `bus`');
     const note=notes.search({query:'bus',kind:'guide'}).items[0];
     const plain=[0,1,2].map(i=>notes.occurrence(note,i));
     plain[0]={...plain[0],windowId:29,markdown:{...note.markdown,ranks:notes.markdownMatches(note)}};

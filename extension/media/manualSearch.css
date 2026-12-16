@@ -400,6 +400,18 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
   font-size:1.12em;
   line-height:1.4;
 }
+/* In a single pane the full heading already follows the controls. */
+.hit[open]:has(> .preview > .preview-title) > summary {
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.preview > .preview-title {
+  display:block;
+  margin:.55em .35em;
+  font-size:1.12em;
+  line-height:1.4;
+}
 .manual-markdown p {margin:.7em 0;}
 .manual-markdown :is(ul,ol) {padding-inline-start:1.65em;margin:.5em 0;}
 .manual-markdown li+li {margin-top:.34em;}

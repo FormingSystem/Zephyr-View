@@ -787,8 +787,13 @@
 
   function revealMark(mark) {
     if (!mark) return;
-    const top=document.querySelector('.preview-tools').getBoundingClientRect().bottom;
-    const bottom=wide.matches ? reader.getBoundingClientRect().bottom : innerHeight;
+    // In a narrow split the expanded result can start below a long
+    // summary. Use the toolbar's pinned position after scrolling.
+    const tools=document.querySelector('.preview-tools');
+    const viewport=wide.matches ? reader.getBoundingClientRect() : undefined;
+    const inset=parseFloat(getComputedStyle(tools).top) || 0;
+    const top=(viewport?.top ?? 0)+inset+tools.offsetHeight;
+    const bottom=viewport?.bottom ?? innerHeight;
     const bounds=mark.getBoundingClientRect();
     if (bounds.top<top || bounds.bottom>bottom) {
       const area=wide.matches ? reader : window;
@@ -2079,7 +2084,10 @@
     const tools=el('div','preview-tools');
     const jump=button(t('打开原文','Open file')+' ↗',()=>open(item));
     jump.setAttribute('aria-label',jump.textContent+' · '+item.file+' · L'+item.line);
-    tools.append(el('strong','preview-title',item.title),jump);
+    const title=el('strong','preview-title',item.title);
+    const scrollingTitle=item.markdown && item.point?.total>1;
+    if (!scrollingTitle) tools.append(title);
+    tools.append(jump);
     const example=kind==='example';
     if (!current.loading && (example || (item.expandable && (item.clipped || item.inSection)))) {
       const label=example
@@ -2141,6 +2149,7 @@
       box.append(path);
     }
     box.append(tools,source);
+    if (scrollingTitle) box.append(title);
     if (item.isr && !current.loading) {
       const tag=button(item.isr.marker+' · L'+item.isr.line+' ↗',()=>{
         if (current?.items.includes(item)) host.postMessage({type:'open',id:item.id,session,sequence:current.sequence,annotation:'isr'});
