@@ -3673,9 +3673,17 @@ function exercise(markdown) {
       passage.querySelector('.md-link').click();
       check(messages.at(-1).type==='manualLink' && messages.at(-1).at===at,'retained link follows new cursor');
     }
+    cards[1].querySelector('pre mark[data-rank="4"]').click();
+    check(messages.at(-1).at===4 && messages.at(-1).type==='occurrence','code mark uses original source rank');
     const {preview:mixedRaw,markdown:mixedTree,examples:mixedBlocks,...mixedPoint}=markdown.mixed[4];
     send({type:'occurrence',session:16,sequence:1,item:{...mixedPoint,windowId:51,exampleOffsets:mixedBlocks.map(card=>card.active ?? null)}});
-    check(document.querySelector('.manual-example pre .current-hit')?.textContent==='bus','code uses its own offset');
+    check(cards[1].isConnected && cards[1].querySelector('pre .current-hit')?.textContent==='bus',
+      'moving into an example keeps the cards and uses the original code offset');
+    cards[1].querySelector('.example-tools button').click();
+    check(messages.at(-1).type==='copyExample' && messages.at(-1).at===4 && messages.at(-1).index===1,
+      'copy uses the current example hit');
+    send({type:'index',session:17,root:'/next'});
+    check(!cards[1].isConnected,'opening a different manual detaches the previous cards');
     const beforeDetached=messages.length;
     cards[1].querySelector('.example-tools button').click();
     cards[0].querySelector('.example-apis').click();
@@ -3750,7 +3758,7 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     mixedIndex.add('api','include/zephyr/controller.h','/** Read a value. */ int port_read(void);');
     mixedIndex.add('doc','doc/test.md',['# I/O','bus [help](https://example.org)','','Board | Value','--- | ---',
       'bus | tx','','~~~c','port_read();','~~~','','another bus','','Device | Mode','--- | ---','rx | **bus**',
-      '','~~~c','port_read(bus);','~~~'].join('\n'));
+      '','> ~~~c','> port_read();','>   port_read(bus);','> ~~~'].join('\n'));
     const start=mixedIndex.search({query:'bus',kind:'doc'}).items[0];
     const mixed=[0,1,2,3,4].map(i=>mixedIndex.occurrence(start,i));
     mixed[0]={...start,windowId:51,markdown:{...start.markdown,ranks:mixedIndex.markdownMatches(start)}};

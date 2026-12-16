@@ -2049,6 +2049,29 @@
     }
   }
 
+  // Each source line may lose a different quote or indentation prefix.
+  // Align the ends of the lines and verify the source before registering
+  // a code hit. Inline API buttons keep their own click behavior.
+  function indexExample(marks,card,{code,from},source) {
+    if (!Number.isInteger(from) || marks.size>=2048) return;
+    const local=new Map();
+    indexMarks(local,card.querySelector('pre'),null,0);
+    if (!local.size) return;
+    let raw=from,stop=-1,limit;
+    for (const [at,mark] of local) {
+      if (marks.size>=2048 || at>=code.length) break;
+      while (stop<at) {
+        if (stop>=0) raw=limit+1;
+        stop=code.indexOf('\n',stop+1);
+        if (stop<0) stop=code.length;
+        limit=source.indexOf('\n',raw);
+        if (limit<0) limit=source.length;
+      }
+      const offset=limit-(stop-at);
+      if (offset>=raw && source.startsWith(mark.textContent,offset)) marks.set(offset,mark);
+    }
+  }
+
   // A heading moves into the toolbar after rendering. Keep its marks in
   // the same group as the body. Tables can be reused independently.
   const rankedGroups=new WeakMap();
@@ -2128,8 +2151,7 @@
     if (item.file.endsWith('.rst')) body.classList.add('rst');
     const refs=new Set(item.references), noRefs=new Set();
     const examples=new Map(item.examples?.map((sample,i)=>[sample.start,i]));
-    // Prose and tables share one bounded source-offset index. Hits in
-    // code use block-relative offsets and fall back to rendering the card.
+    // Prose, tables and copyable code share one bounded source-offset index.
     const together=Boolean(ranks);
     const passage=new Map();
     let sourceRanks;
@@ -2185,7 +2207,12 @@
           const block=el('pre','');
           renderPassage(block,item,token.text,codeMatch(item,token),noRefs,true);
           parent.append(block);
-        } else parent.append(exampleCard(item,item.examples[at],at,refs));
+        } else {
+          const sample=item.examples[at];
+          const card=exampleCard(item,sample,at,refs);
+          if (together) indexExample(passage,card,sample,item.preview);
+          parent.append(card);
+        }
       } else {
         const node=tag==='code' ? el('code','') : parent;
         const offset=item.point?.offset-token.offset;

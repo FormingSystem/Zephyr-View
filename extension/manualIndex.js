@@ -314,7 +314,7 @@ function codeExamples(blocks,text,begin,offset,rst) {
     // Preserve a match on the directive or the closing fence itself.
     if (inside && (offset<from || offset>=to)) continue;
     const example=blockPreview(text.slice(from,to),block,inside ? offset-from : undefined);
-    examples.push({...example,start,end});
+    examples.push({...example,start,end,from});
   }
   return examples;
 }
@@ -1808,7 +1808,7 @@ class ManualIndex {
   // the order of marks in the DOM. Example hits are block-relative.
   markdownMatches(item) {
     if (!(item.point?.total>1) || typeof item.id!=='number' ||
-        !item.markdown?.tokens.some(token=>Number.isInteger(token.offset))) return;
+        !item.markdown?.tokens.some(token=>Number.isInteger(token.offset) || token.tag==='pre')) return;
     const row=this.rowFor(item.id);
     if (!row || (!row.markdown && !row.file.endsWith('.rst'))) return;
     // Search sends up to twenty first hits. Scan only their small excerpts
