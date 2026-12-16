@@ -115,7 +115,11 @@ Search the current Zephyr manual for `synchronization/mutexes.rst` and open **Sc
 
 For CMake variables, search for `variable/*` and open **Variables**. A directory with more than 12 links offers **Filter titles or paths**. Enter `board revision`, choose **BOARD_REVISION**, then use **←** to return to the filtered list. Press `Esc` in the field to clear the directory filter and keep the manual query.
 
-To compare two variables, open **BOARD_REVISION** and select **Previous** to read **ACTIVE_BOARD_REVISION**. The **Contents** controls follow the filtered list. Press **←** in the search bar once to return to the last link you read. With focus on either chapter button, use the left and right arrow keys to switch chapters. This also works in Markdown lists where each item consists of a single local chapter link.
+To compare two variables, open **BOARD_REVISION** and select **Previous** to read **ACTIVE_BOARD_REVISION**. The **Contents** controls follow the filtered list. Press **←** in the search bar once to return to the last link you read. With focus on either chapter button, use the left and right arrow keys to switch chapters.
+
+Chapter navigation is available for directories with 2 to 128 entries. A filter appears above directories with more than 12 entries. Ordered and unordered Markdown lists work when each item links to one local chapter. Lists with additional commentary keep their original formatting.
+
+To jump directly between chapters, select the number in **Contents**. Enter part of a title or path, or type `#3` to find the third entry in the filtered list. The current chapter is highlighted. Press `Esc` to dismiss the list without losing your place.
 
 A table of contents with `:glob:` expands `*` and `directory/*` to direct children with unique destinations in the current index. Hidden directives, oversized lists and unresolved patterns retain their source text.
 

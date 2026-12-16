@@ -52,6 +52,8 @@ Under **Workspace → Environment setup**, check CMake, Ninja, a Python installa
 
   For ARM images, **Auto debug** uses the exact debugger you supply with `-DCMAKE_GDB:FILEPATH=absolute-path`, including a Python-enabled GDB. If the executable is unavailable, correct the path and reconfigure. Without an explicit selection, an LLVM build using the Zephyr SDK may record a generic `gdb` or no GDB. In that case the extension looks for `arm-zephyr-eabi-gdb` in the same SDK first. Prefixed cross debuggers and `gdb-multiarch` keep their existing priority.
 
+  For ARM images built with IAR or ArmClang, check the cross debugger recorded in the current build. Auto debug skips an implicit ArmClang `mdb` entry. When only a generic `gdb` is recorded or no debugger is found, it first looks for ARM GDB in the Zephyr SDK used by the image. To select another GDB/MI-compatible debugger, set `-DCMAKE_GDB:FILEPATH` to its absolute path and reconfigure.
+
   For ARM QEMU targets, **Auto debug** uses the emulator recorded for the image first. If an explicit `-DQEMU` path fails, correct it and reconfigure. Without a usable record or an explicit path, setting `QEMU_BIN_PATH` limits the search for `qemu-system-arm` to the specified directories. Otherwise the search starts in the host tools of the SDK used for this image, then checks the system path.
 
   The picker also checks literal `--config` files under the SDK’s `cmake/zephyr/llvm/` directory, such as `clang_compiler_rt.cfg`, when `target.cmake` appends them directly to `TOOLCHAIN_C_FLAGS` at the end. Restore missing files and refresh the list. CMake resolves conditional flags and custom paths.
