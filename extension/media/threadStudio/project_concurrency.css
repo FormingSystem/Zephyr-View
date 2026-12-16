@@ -426,6 +426,8 @@
   display:inline-flex;align-items:center;gap:.3rem;flex-wrap:wrap;min-width:0;
   padding-inline-start:.45rem;border-inline-start:2px solid var(--diagram-irq);
 }
+.concurrency-fork-context button[hidden] {display:none;}
+.concurrency-fork-context .concurrency-follow-split {overflow-wrap:anywhere;text-align:start;max-width:100%;}
 .concurrency-route .concurrency-other-fork {font-variant-numeric:tabular-nums;border-color:var(--diagram-accent);}
 .concurrency-route button.concurrency-fork-point {box-shadow:inset 0 -2px var(--diagram-irq);}
 .concurrency-route button.concurrency-join:not(:focus-visible) {outline:1px dashed var(--diagram-accent);outline-offset:1px;}

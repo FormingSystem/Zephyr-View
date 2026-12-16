@@ -1903,6 +1903,13 @@ test('shared registrations align both access paths and expose the first differen
       const points=split(),sides=all('.concurrency-compare-side'),beforeLocate=sent.length;
       first().click();
       check(sides[0].contains(move()) && !q('.concurrency-locate-fork'),'no later shared callee is required');
+      const follow=q('.concurrency-follow-split');
+      check(follow.textContent==='Locate access sites','the two routes end without a later shared callee');
+      follow.click();
+      check(all('.concurrency-route-end.concurrency-located-call').length===2 && !q('.concurrency-shared-split').getClientRects().length,
+        'reach both exact access endpoints without opening the folded prefix');
+      follow.click();
+      check(!q('.concurrency-located-call') && sides[0].contains(move()),'go back to the first split on this side');
       move().click();
       check(sides[1].contains(move()) && move().textContent.includes(first().textContent.split(' / ')[0]) &&
         points.every((node,i)=>node===split()[i] && node.getClientRects().length),'reuse both anchors after the merged prefix');
@@ -2037,6 +2044,7 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
       const pos=site=>'L'+site.line+':'+(site.column+1);
       locate.click();
       const other=q('.concurrency-other-fork');
+      check(!q('.concurrency-follow-split'),'no jump to the very same two incoming calls');
       check(document.activeElement===other && sides[0].contains(other) && other.textContent.includes(pos(second)),
         'preview begins at the current call and identifies the other column');
       other.click();
@@ -2641,7 +2649,19 @@ test('fold long shared calls in both paths and keep each split and selected colu
       check(side(1).contains(move) && q('.concurrency-fork-point').textContent.includes('draw') &&
         left[0].getAttribute('aria-expanded')==='false' && sent.length===count,
         'find a split after a folded segment on the other entry path');
-      q('.concurrency-return-fork').click();
+      const follow=q('.concurrency-follow-split');
+      check(follow.textContent.includes('store_7') && follow.title.includes('draw') && follow.title.includes('flush'),
+        'preview the next common definition and its two incoming calls');
+      follow.click();
+      const incoming=all('.concurrency-located-call');
+      check(side(1).contains(follow) && incoming.length===2 && incoming.every(node=>node.textContent.includes('store_7') && visible(node)) &&
+        incoming[0].textContent!==incoming[1].textContent && joins.querySelector('output').textContent==='1 / 2',
+        'rejoin on exact caller columns without selecting a different summary');
+      move.click();
+      follow.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      check(side(0).contains(follow) && !q('.concurrency-located-call') && sent.length===count && !visible(middle),
+        'return to the split on the active side, preserving folds');
+      q('.concurrency-return-fork').click();follow.click();
       check(!move.isConnected && document.activeElement===q('.concurrency-locate-fork'),'return to summary by mouse');
       right[1].click();
       check(left[1].getAttribute('aria-expanded')==='true' && visible(middle) && left[1].getAttribute('aria-current')==='step' &&

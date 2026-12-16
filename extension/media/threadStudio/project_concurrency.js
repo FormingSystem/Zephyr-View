@@ -1680,22 +1680,33 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     // filter excludes it. Walk the confirmed steps without building a list.
     fromSplit(match,locate,owner=this.fork) {
       const {a,b,start,peerStart,size}=match;
-      const route=size?{
+      const route={
         match,size,index:size-1,fromSplit:true,atSplit:true,
         at:i=>({a:this.left[start+i],b:this.right[peerStart+i]}),
         reveal:()=>locate
-      }:undefined;
+      };
       this.linkPaths(a,b,locate,owner,route);
+    }
+
+    // A join already stores the two calls entering the same definition.
+    // Never line up equal depths or jump backwards on a crossing path.
+    afterSplit(match) {
+      if (!match.diverges || !this.left || !this.right) return;
+      const next=this.matches[match.prefix?0:this.at+1];
+      if (next && (next.start<=match.start+match.size || next.peerStart<=match.peerStart+match.size)) return;
+      const a=next?next.current:this.left.at(-1),b=next?next.other:this.right.at(-1);
+      if (a===match.a && b===match.b) return;
+      return {a,b,join:next?.fn.name};
     }
 
     // The indexed steps already have exact DOM anchors, including two
     // calls on the same line. Move just one shortcut between those steps.
-    linkPaths(a,b,locate,owner=this.fork,route) {
+    linkPaths(a,b,locate,owner,route) {
       const {pair}=this,{t}=pair.panel;
       const live=()=>pair.live() && owner.isConnected && owner.contains(locate);
       if (!live()) return;
       this.clearContext();
-      if (route && !route.atSplit) this.markShared(a,b,route.match);
+      if (!route.atSplit) this.markShared(a,b,route.match);
       const move=(here,there,focus=other)=>{
         if (!live() || !here.node.isConnected) return;
         const label=there===b?t('查看对照','Show comparison'):t('查看当前','Show current');
@@ -1709,12 +1720,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         here.node.scrollIntoView({block:'center'});
         context.scrollIntoView({block:'nearest'});
       };
-      const label=route?.fromSplit?t('返回摘要','Back to summary'):
-        route?t('返回共用调用段','Back to shared calls'):t('返回分歧','Back to split');
+      const label=route.fromSplit?t('返回摘要','Back to summary'):t('返回共用调用段','Back to shared calls');
       const back=button(label,()=>{
         if (!live() || !context.isConnected) return;
         this.clearContext();
-        const target=route?route.reveal(route.index):locate;
+        const target=route.reveal(route.index);
         target.focus({preventScroll:true});
         target.scrollIntoView({block:'nearest'});
       },'concurrency-return-fork');
@@ -1724,11 +1734,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         else move(a,b);
       },'concurrency-other-fork');
       const context=this.context=el('span','concurrency-fork-context',other,back);
-      if (route) this.routeControls(route,context,(point,focus)=>{
+      this.routeControls(route,context,(point,focus)=>{
         if (!live() || !context.isConnected) return;
         const current=pair.current.root.contains(context);
         ({a,b}=point);
-        if (route.fromSplit && route.atSplit) this.clearLocation();
+        if (route.forward && route.fromSplit) this.markShared(a,b,{});
+        else if (route.fromSplit && route.atSplit) this.clearLocation();
         else this.markShared(a,b,route.match);
         if (current) move(a,b,focus);
         else move(b,a,focus);
@@ -1736,7 +1747,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       context.onkeydown=event=>{
         if (event.key!=='Escape' || event.isComposing) return;
         event.stopPropagation();event.preventDefault();
-        if (route && !!route.atSplit!==!!route.fromSplit) route.toggle.click();
+        if (route.forward) route.follow.click();
+        else if (!!route.atSplit!==!!route.fromSplit) route.toggle.click();
         else back.click();
       };
       move(a,b);
@@ -1747,14 +1759,33 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       let walk;
       // The split is the first different step after the entire segment.
       // Keep its position independent of the last visited search result.
-      if (match.diverges) {
+      const after=this.afterSplit(match);
+      if (after) {
+        const label=after.join?t('定位汇合','Locate rejoin')+' · '+after.join:t('定位访问点','Locate access sites');
+        const hint=({row,caller})=>caller.name+' → '+row.name+' · '+position(row);
+        const follow=route.follow=button(label,()=>{
+          if (context!==this.context || !context.isConnected || !route.atSplit) return;
+          route.forward=!route.forward;
+          if (route.toggle) route.toggle.hidden=route.forward;
+          follow.textContent=route.forward?t('回到分歧','Back to split'):label;
+          const point=route.forward?after:match;
+          follow.title=describe(route.forward?match:after);
+          show(point,follow);
+        },'concurrency-follow-split');
+        const describe=point=>follow.textContent+' · '+hint(point.a)+' / '+hint(point.b);
+        follow.hidden=!route.atSplit;
+        follow.title=describe(after);
+        context.prepend(follow);
+      }
+      if (match.diverges && route.size) {
         const describe=row=>row.name+' · '+position(row);
         const label=t('查看分歧','Show split');
         const title=label+' · '+match.split+' → '+describe(match.a.row)+' / '+describe(match.b.row);
         const origin=route.fromSplit?t('上一个共用调用','Previous shared call'):label;
         const toggle=route.toggle=button(origin,()=>{
-          if (context!==this.context || !context.isConnected) return;
+          if (context!==this.context || !context.isConnected || route.forward) return;
           route.atSplit=!route.atSplit;
+          if (route.follow) route.follow.hidden=!route.atSplit;
           const point=route.atSplit?match:route.at(route.index);
           if (walk) walk.hidden=route.atSplit;
           toggle.textContent=route.atSplit?t('回到调用','Back to call'):label;
