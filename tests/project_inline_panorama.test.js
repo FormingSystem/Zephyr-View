@@ -3089,6 +3089,28 @@ test('a collapsed path opens at its start, keeps the inspected caller in view an
     filterAll.value='main.c';filterAll.dispatchEvent(new Event('input'));
     match().click();answer();
     check(rank().textContent==='Match 1/31','the target with no outgoing call is excluded from walk matches');
+    const initialReads=requests().length;
+    const picker=()=>one('.call-hit-picker');
+    const hits=()=>all('.call-hit');
+    check(!picker(),'no list of matches until the rank is opened');
+    rank().focus();rank().click();
+    const lastHit=hits().at(-1);
+    check(picker().open && hits().length===31 && document.activeElement===hits()[0] &&
+      lastHit.textContent.includes('#31stage_29 → finish') && lastHit.title.includes('main.c · L31:'),
+      'each matching call carries its original level, both endpoints and an exact position');
+    hits()[0].dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}));
+    check(document.activeElement===lastHit,'keyboard navigation reaches the last call');
+    lastHit.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    lastHit.click();
+    check(!picker().open && requests().length===initialReads && document.activeElement===rank(),
+      'dismissal returns focus and ignores hidden choices without opening a graph');
+    rank().click();
+    check(hits().at(-1)===lastHit,'reuse the current walk choices');
+    lastHit.click();answer();
+    check(rank().textContent==='Match 31/31' && one('.call-walk-next').disabled &&
+      requests().length===initialReads+1,'direct jump reads just the selected function');
+    rank().click();hits()[0].click();answer();
+    check(rank().textContent==='Match 1/31','return directly to the first matching call');
     click('.call-route');
     const stale=step();
     receive({type:'projectFlow',status:'loading'});

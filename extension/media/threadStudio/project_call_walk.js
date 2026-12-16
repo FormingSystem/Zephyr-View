@@ -113,10 +113,65 @@ globalThis.ZephyrCallWalk=(()=>{
         button.title=[label,query,button.title].filter(Boolean).join(' · ');
         button.setAttribute('aria-label',button.title);
       }
-      const position=el('span','call-walk-rank',t('匹配','Match')+' '+(hit ? cursor+1 : '–')+'/'+count);
+      const label=t('匹配','Match')+' '+(hit ? cursor+1 : '–')+'/'+count;
+      const position=count>2 ? this.nav.action(label,()=>{
+        const bar=position.closest('.call-walk');
+        let dialog=bar.querySelector('.call-hit-picker');
+        if (!dialog) {
+          const selected=hit ? cursor : Math.min(cursor+1,count-1);
+          dialog=this.matchDialog(path,levels.slice(0,count),selected);
+          bar.append(dialog);
+        }
+        dialog.showModal();
+      },'call-walk-rank') : el('span','call-walk-rank',label);
+      if (count>2) {
+        position.setAttribute('aria-haspopup','dialog');
+        position.setAttribute('aria-label',t('选择匹配调用','Choose a matching call')+' · '+label+' · '+query);
+      }
       position.title=hit ? query : t('当前调用未匹配','Current call does not match')+' · '+query;
       position.setAttribute('aria-live','polite');
       return el('span','call-walk-matches',previous,position,next);
+    }
+
+    // Results may skip many levels. Show independent caller/callee pairs
+    // with the original level number, never a new chain of adjacent hits.
+    matchDialog(path,levels,selected) {
+      const {nav,t,side}=this;
+      const heading=t('匹配调用','Matching calls')+' · '+this.find.query;
+      const list=el('div','call-hits');
+      const close=nav.action('×',()=>dialog.close(),'call-hits-close');
+      close.setAttribute('aria-label',t('关闭','Close'));
+      const dialog=el('dialog','call-hit-picker',el('header','',el('strong','',heading),close),list);
+      dialog.setAttribute('aria-label',heading);
+      dialog.onkeydown=event=>{
+        if (event.key==='Escape') {
+          event.preventDefault();event.stopPropagation();dialog.close();
+        }
+      };
+      levels.forEach((level,i)=>{
+        const {fn,via}=path[level];
+        const pair=path[level-1].fn.name+' → '+fn.name;
+        const row=nav.action('',()=>{
+          if (!dialog.open) return;
+          dialog.close();
+          if (level!==this.index) this.move(side,level);
+        },'call-hit');
+        const source=via.path+' · '+at(via);
+        row.append(el('span','','#'+level),el('strong','',pair),el('small','',source));
+        row.title=pair+' · '+source;
+        nav.annotate(row,via);
+        if (level===this.index) row.setAttribute('aria-current','step');
+        if (i===selected) row.autofocus=true;
+        list.append(row);
+      });
+      list.onkeydown=event=>{
+        const row=event.target;
+        if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        const next={ArrowUp:row.previousElementSibling,ArrowDown:row.nextElementSibling,
+          Home:list.firstElementChild,End:list.lastElementChild}[event.key];
+        if (next?.focus) {event.preventDefault();next.focus();}
+      };
+      return dialog;
     }
 
     bar() {
