@@ -491,9 +491,8 @@ globalThis.ZephyrCallSources=(()=>{
       return result;
     }
 
-    // A filter belongs to the exact descent, never to another invocation
-    // of the same callee. Store only the reading position, not the list DOM.
-    enter(fn,site) {
+    // Save only the position and filters for this exact call, not the list DOM.
+    reading(site,callers=false) {
       const item=this.nav.buttons.get(site);
       const list=item?.closest('.call-direct-list .call-results');
       // Restore full batches: a short filtered last batch can still have
@@ -501,22 +500,29 @@ globalThis.ZephyrCallSources=(()=>{
       const limit=list && Math.ceil(this.shown(list)/pageSize)*pageSize;
       // Source order and paging are reading context even with an empty search.
       // Keep a short, unfiltered function list on the simple back-to-chart path.
-      const reading=list && (limit>pageSize || this.query.trim() || list.closest('.call-ordered') ||
+      return list && (callers || limit>pageSize || this.query.trim() || list.closest('.call-ordered') ||
         item.closest('.call-group')?.querySelector('.call-site-seek') || list.scrollTop>0) ? {
-        query:this.query,sourceOrder:this.sourceOrder,
+        callers,file:this.file,query:this.query,sourceOrder:this.sourceOrder,
         range:this.siteLists.get(item.closest('.call-sites'))?.range?.(Number(item.dataset.index)),
         limit,promoted:this.promotions.get(list.closest('.call-direct-list')),
         offset:item.getBoundingClientRect().top-list.getBoundingClientRect().top
       } : undefined;
-      this.nav.enter(fn,site,[],reading);
+    }
+
+    enter(fn,site) {
+      this.nav.enter(fn,site,[],this.reading(site));
     }
 
     resume(site,reading) {
       const {nav}=this;
-      if (nav.drawer || nav.root.hidden || nav.selectedSite!==site || !nav.listedSite(site)) return;
+      if (nav.drawer || nav.root.hidden) return;
+      if (reading.callers) {
+        if (nav.path.at(-1)?.via!==site) return;
+        this.file=reading.file;
+      } else if (nav.selectedSite!==site || !nav.listedSite(site)) return;
       this.query=reading.query;
-      this.sourceOrder=reading.sourceOrder;
-      nav.drawer='down';
+      if (!reading.callers) this.sourceOrder=reading.sourceOrder;
+      nav.drawer=reading.callers?'up':'down';
       this.returning=reading;
       try {
         nav.render();

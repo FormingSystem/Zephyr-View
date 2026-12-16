@@ -83,6 +83,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.plot.camera.onResize=()=>this.reframe();
       this.t=view.t;
       this.path=[];
+      this.callerReturns=[];
       this.states=new Map();
       this.groups=new Set();
       this.pressed=new WeakMap();
@@ -117,6 +118,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         this.work.crossing=undefined;
         this.index=this.pending=this.pendingList=this.buttons=this.drawer=undefined;
         this.path=[];
+        this.callerReturns=[];
         this.root.replaceChildren();
       }
       if (inline && model && selected!==undefined) {
@@ -139,8 +141,9 @@ globalThis.ZephyrCallNavigation=(()=>{
       }
     }
 
-    reset(path) {
+    reset(path,callerReturns=[]) {
       this.path=path;
+      this.callerReturns=callerReturns;
       this.pins.cancel();
       this.pending=this.pendingList=undefined;
       this.work.crossing=undefined;
@@ -185,7 +188,7 @@ globalThis.ZephyrCallNavigation=(()=>{
     }
 
     // Set the path before choose(): a cached graph can be drawn synchronously.
-    go(path,site) {
+    go(path,site,{callerReturns,restoreCaller}={}) {
       const view=this.view,fn=path.at(-1).fn;
       view.bookmark();
       view.focus=undefined;
@@ -194,12 +197,12 @@ globalThis.ZephyrCallNavigation=(()=>{
       // returning along the exact prefix, never through a comparison.
       const returning=site && !this.pins.walk?.pin && this.path[path.length]?.via===site &&
         path.every(({fn,via},i)=>this.path[i].fn===fn && this.path[i].via===via);
-      const reading=returning && this.path[path.length].reading;
-      this.reset(returning?this.path.slice(0,path.length):path);
+      const reading=restoreCaller || (returning && this.path[path.length].reading);
+      this.reset(returning?this.path.slice(0,path.length):path,callerReturns);
       this.pending=site;
       this.pendingList=reading;
       view.choose(fn.id);
-      if (this.pending && this.plot.data) this.ready();
+      if ((this.pending || this.pendingList) && this.plot.data) this.ready();
       // The native editor opens asynchronously after the list regains focus.
       view.reveal(site || fn,Boolean(reading));
       view.bookmark();
@@ -252,6 +255,35 @@ globalThis.ZephyrCallNavigation=(()=>{
       return path.slice(loop+1);
     }
 
+    ascendFromList(parent,site) {
+      this.leaveSinglePath();
+      const target=this.path.at(-1).fn;
+      const reading=this.sources.reading(site,true);
+      const steps=this.callerReturns.slice(-7);
+      if (reading) steps.push({parent,site,target,reading});
+      this.go(this.callerPath(parent),site,{callerReturns:steps});
+    }
+
+    // This history belongs only to consecutive direct ascents. An ordinary
+    // path change, comparison or new model drops it rather than guessing.
+    callerReturn(step) {
+      const {parent,site,target,reading}=step;
+      const label=this.t('返回调用来源','Back to callers');
+      const back=this.action('↩ '+label,()=>{
+        if (this.callerReturns.at(-1)!==step || this.view.selected!==parent.id ||
+            !this.canEnter(parent,site,target)) return;
+        const path=this.callerPath(parent);
+        const cycle=path.findIndex(row=>row.fn===target);
+        const prefix=cycle<0 ? path : path.slice(cycle+1);
+        this.go([...prefix,{fn:target,via:site}],undefined,{
+          callerReturns:this.callerReturns.slice(0,-1),restoreCaller:reading
+        });
+      },'call-return-callers');
+      back.title=label+' · '+target.name+' · '+site.path+' · '+position(site);
+      back.setAttribute('aria-label',back.title);
+      return back;
+    }
+
     ready() {
       if (this.pins.pending) return this.pins.finish();
       if (!this.view.inline || !this.path.length) return;
@@ -261,7 +293,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       if (site) this.locate(site);
       else this.follow(this.plot.data?.nodes.get(this.plot.selected));
       if (this.drawer) this.render();
-      else if (site && reading) this.sources.resume(site,reading);
+      else if (reading) this.sources.resume(site || this.path.at(-1).via,reading);
     }
 
     // For one walk or a selected call in the list, use only the other
@@ -453,6 +485,8 @@ globalThis.ZephyrCallNavigation=(()=>{
       }
       const length=this.pins.walk?.length || this.path.length;
       bar.append(parent,sources);
+      const back=this.callerReturns.at(-1);
+      if (back?.parent===current.fn) bar.append(this.callerReturn(back));
       if (length>1) {
         const route=picker(this.t('调用路径','Call path'),'route',length);
         route.title=this.t('查看整条路径和每一处调用','Show the entire path and each call site');
@@ -597,10 +631,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         prompt.hidden=true;
         this.openSite(site);
       };
-      const ascend=site=>{
-        this.leaveSinglePath();
-        this.go(this.callerPath(fn),site);
-      };
+      const ascend=site=>this.ascendFromList(fn,site);
       const enter=fn && !recursive && (callers?ascend:open);
       const makeSite=(site,index=0)=>this.siteButton(site,index,detailed,activate,enter);
       this.sources.siteLists.set(choices,{sites,activate,enter});

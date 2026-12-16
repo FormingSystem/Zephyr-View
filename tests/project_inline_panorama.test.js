@@ -886,6 +886,60 @@ test('caller file scope distinguishes equal basenames and retains a specific sit
     check(all('.call-group').length===4,'a detached picker cannot change the current drawer');
   }));
 
+test('ascending through direct callers returns one list at a time with the same file, filter and exact site',browser_required,t=>{
+  const workers=Array.from({length:35},(_,i)=>'void worker_'+String(i).padStart(2,'0')+'(void) { target(); }');
+  return runStudio(t,application({
+    'main.c':['int main(void) { boot(); return 0; }','void boot(void) { worker_35(); }'],
+    'worker.c':[...workers,'void worker_35(void) {',...Array(37).fill('  target();'),'}'],
+    'leaf.c':['void target(void) { tick(); }'],
+    'other.c':['void worker_latent(void) { target(); }']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const reply=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    receive({type:'openProjectStudio',application:'Workers',trusted:true});receive(model);
+    const target=model.functions.find(fn=>fn.name==='target');
+    receive({type:'projectLocation',uri:target.uri,line:target.line,column:target.column});
+    reply();
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const q=s=>path.querySelector(s),all=s=>[...path.querySelectorAll(s)];
+    const active=()=>q('.call-site[aria-pressed=true]');
+    const offset=item=>item.getBoundingClientRect().top-q('.call-results').getBoundingClientRect().top;
+    q('.call-up').click();
+    const scope=q('.call-file-scope');
+    scope.selectedIndex=1;scope.dispatchEvent(new Event('change'));
+    const input=q('.call-filter');
+    input.value='worker_';input.dispatchEvent(new Event('input'));
+    q('.call-more-results').click();q('.call-more-sites').click();
+    const item=all('.call-site').at(-8),site=item.dataset.site;
+    item.click();
+    const header=item.closest('.call-group').querySelector('.call-site-header');
+    q('.call-results').scrollTop+=offset(item)-header.offsetHeight-12;
+    const top=offset(item);
+    item.closest('.call-group').querySelector('.call-ascend').click();reply();
+    const stale=q('.call-return-callers');
+    check(stale?.title.includes('target') && !q('.call-list'),'caller can return to target');
+    q('.call-up').click();q('.call-ascend').click();reply();
+    check(q('.call-return-callers').title.includes('worker_35'),'second ascent points at the immediate child');
+    const before=messages.length;
+    stale.click();
+    check(messages.length===before,'old return buttons lose authority');
+    q('.call-return-callers').click();
+    check(q('.call-return-callers').title.includes('target') && document.activeElement===active() &&
+      q('.call-name').textContent==='boot','restore the intermediate source list');
+    q('.call-return-callers').click();
+    check(!q('.call-return-callers') && active()?.dataset.site===site && document.activeElement===active() &&
+      q('.call-file-scope').selectedIndex===1 && q('.call-filter').value==='worker_' &&
+      all('.call-group').length===36 && all('.call-site').length===72 && Math.abs(offset(active())-top)<2,
+      'restore the file, filter, page, occurrence span, offset and focus');
+    check(messages.slice(before).length===2 && messages.slice(before).every(m=>m.op==='reveal'),
+      'cached returns reveal each source once without another flow request');
+  });
+});
+
 test('large caller and entry lists can be filtered beyond the initial page',browser_required,t=>{
   const names=Array.from({length:40},(_,i)=>'worker_'+i);
   const sources={'main.c':['int main(void) { target(); return 0; }'],'leaf.c':['void target(void) { tick(); }']};
