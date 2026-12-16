@@ -657,7 +657,7 @@
 .pan-inspector .pan-relation-search button:disabled {color:var(--vscode-disabledForeground,GrayText);cursor:default;background:transparent;}
 .pan-relation-list .pan-link {border-inline-start:3px solid var(--flow-route-color,transparent);padding-inline-start:.3em;}
 .pan-inspector .pan-link:hover {background:var(--vscode-list-hoverBackground);}
-.pan-relation-list .relation-anchor {
+.pan-relation-list .relation-anchor,.pan-tools .pan-step-list button.step-anchor:not(.step-preview,.path-peer) {
   background:var(--vscode-list-inactiveSelectionBackground,color-mix(in srgb,var(--diagram-accent) 11%,var(--diagram-paper)));
   box-shadow:inset 0 0 0 1px var(--flow-route-color,var(--diagram-accent));
 }

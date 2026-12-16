@@ -279,6 +279,18 @@ globalThis.ZephyrProjectPanorama=(()=>{
     };
   }
 
+  // Keep frequently revisited ranges hot even while intermediate keystrokes
+  // fill the four slots. Do not keep an unbounded copy of large result sets.
+  function cachedPaths(cache,key,create) {
+    const rows=cache.get(key) ?? create();
+    if (rows.length<=4096) {
+      cache.delete(key);
+      cache.set(key,rows);
+      if (cache.size>4) cache.delete(cache.keys().next().value);
+    }
+    return rows;
+  }
+
   function retainedIndex(rows,item) {
     if (!item) return;
     const at=rows.indexOf(item);
@@ -351,7 +363,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     const bar=el('div','pan-relation-search',pages.field,bookmark.restore,locate,left,pages.control,right);
     info.append(bar,list);
     const display=pageRows(list,item=>rowFor(item,true));
-    let rows=state.matches || items;
+    let rows=state.matches || items,pending;
     // The relationship list includes callers and links that cannot be stepped.
     // Match by edge identity, never by an ordinal or a shared destination.
     function locateRank() {
@@ -385,38 +397,37 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (control.disabled) input.focus({preventScroll:true});
     }
     function turnTo(at) {
-      state.cursor=undefined;
+      pending=state.cursor=undefined;
       show(at);
       info.scrollTop=list.offsetTop-bar.offsetHeight;
     }
     function filter(saved,locateAt) {
       if (!info.contains(bar)) return;
       if (!saved) bookmark.remember({cursor:state.cursor,start:state.start,scroll:info.scrollTop});
-      const anchor=rows[state.cursor];
+      // A range being typed can temporarily exclude the inspected edge.
+      // Keep its identity, never an obsolete rank or a detached control.
+      pending=rows[state.cursor] ?? pending;
       state.query=input.value;
       const query=state.query.trim().toLowerCase();
       const cache=state.queries??=new Map();
-      state.matches=cache.get(query);
-      if (query && !state.matches) {
+      state.matches=query ? cachedPaths(cache,query,()=>{
         const matches=pathFilters(query);
         state.keys??=items.map(item=>{
           const [row,...fields]=describe(item);
           return pathKey(row,[row.path,...fields].join(' '),item.links?.[0] || item);
         });
-        state.matches=items.filter((_,index)=>matches.every(test=>test(state.keys[index])));
-        if (state.matches.length<=4096) {
-          cache.set(query,state.matches);
-          if (cache.size>4) cache.delete(cache.keys().next().value);
-        }
-      }
+        return items.filter((_,index)=>matches.every(test=>test(state.keys[index])));
+      }) : undefined;
       rows=state.matches || items;
       if (saved) {
+        pending=undefined;
         state.cursor=saved.cursor;
         show(saved.start);
         info.scrollTop=saved.scroll;
         return;
       }
-      state.cursor=locateAt ?? retainedIndex(rows,anchor);
+      state.cursor=locateAt ?? retainedIndex(rows,pending);
+      if (state.cursor!==undefined) pending=undefined;
       show(state.cursor===undefined ? 0 : state.cursor-state.cursor%stepPageSize);
       if (state.cursor!==undefined) reveal(state.cursor,false);
       else info.scrollTop=Math.min(info.scrollTop,list.offsetTop-bar.offsetHeight);
@@ -675,6 +686,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     dismiss() {
       this.preview();
+      if (this.menu) this.menu.pending=undefined;
       this.menu=this.filter=this.list=this.options=this.displayChoices=undefined;
       this.pages=this.left=this.right=this.nearby=this.matchControls=this.locateRecent=undefined;
       this.direction=undefined;
@@ -843,12 +855,10 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const {queries,all}=this.menu;
       const key=query.trim().toLowerCase();
       if (!key) return all;
-      if (queries.has(key)) return queries.get(key);
-      const tests=pathFilters(key);
-      const rows=all.filter(row=>tests.every(test=>test(row)));
-      if (queries.size>=4) queries.delete(queries.keys().next().value);
-      queries.set(key,rows);
-      return rows;
+      return cachedPaths(queries,key,()=>{
+        const tests=pathFilters(key);
+        return all.filter(row=>tests.every(test=>test(row)));
+      });
     }
     searchTools(prompt) {
       const {t}=this.view,menu=this.menu;
@@ -860,6 +870,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       input.setAttribute('aria-label',prompt+' · '+input.placeholder);
       const bookmark=filterBookmark(t,menu,input,saved=>{
         if (this.filter!==input) return;
+        menu.pending=undefined;
         menu.query=saved.query;
         menu.matches=this.filterChoices(saved.query);
         menu.matchAt=saved.matchAt;
@@ -873,20 +884,25 @@ globalThis.ZephyrProjectPanorama=(()=>{
         if (this.filter!==input) return;
         bookmark.remember({start:menu.start,matchAt:menu.matchAt,near:!!menu.near,
           followed:menu.followed,scroll:this.list.scrollTop});
-        const anchor=menu.matches[menu.matchAt];
+        menu.pending=menu.matches[menu.matchAt] ?? menu.pending;
         menu.near=undefined;
         menu.followed=false;
         menu.query=input.value;
         menu.matches=menu.rows=this.filterChoices(menu.query);
-        menu.matchAt=menu.rows===menu.all ? undefined : retainedIndex(menu.matches,anchor);
+        menu.matchAt=menu.rows===menu.all && menu.recent ? undefined : retainedIndex(menu.matches,menu.pending);
+        if (menu.matchAt!==undefined || menu.rows===menu.all) menu.pending=undefined;
         this.showChoices(menu.rows===menu.all && menu.recent ? menu.recent.index : menu.matchAt ?? 0);
         this.revealPreferred();
       };
       input.addEventListener('input',filter);
+      const turnTo=at=>{
+        menu.pending=undefined;
+        this.showChoices(at);
+      };
       const turn=(sign,label)=>{
         const control=button(sign<0?'‹':'›',()=>{
           if (!this.choices.contains(control)) return;
-          this.showChoices(menu.start+sign*stepPageSize);
+          turnTo(menu.start+sign*stepPageSize);
           if (control.disabled) input.focus({preventScroll:true});
         });
         control.title=label;
@@ -894,7 +910,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         return control;
       };
       this.pages=pageSeek(t,input,t('跳到分支页','Go to branch page'),
-        row=>row.detail || sourcePosition(this.view.data.nodes.get(row.key).row),at=>this.showChoices(at));
+        row=>row.detail || sourcePosition(this.view.data.nodes.get(row.key).row),turnTo);
       this.left=turn(-1,t('上一页','Previous page'));
       this.right=turn(1,t('下一页','Next page'));
       const seek=(delta,label,key)=>{

@@ -310,6 +310,11 @@ test('flow reader follows the chosen path, inline call instances, source locatio
         'keep the inspected edge as its index changes across a filter edit');
       narrow('L3-32');
       check(relations()[5]===inspected && !inspectorPreview().length,'no preview while editing');
+      narrow('L3-');narrow('L3-3');
+      check(!canvas.info.querySelector('.relation-anchor'),'do not substitute another edge at an old rank');
+      narrow('L3-32');
+      check(canvas.info.querySelector('.relation-anchor')?.textContent.includes('case 29'),
+        'finish typing a range without losing the inspected edge');
       press('Escape');
       check(!lookup().value && canvas.info.querySelector('.relation-anchor')?.textContent.includes('case 29'),
         'clearing filter keeps the match among unfiltered peers');
@@ -421,6 +426,14 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       press('ArrowDown');check(document.activeElement===reviewed && menu.matchAt===29,'focus uses the new rank');
       field().focus();terms('L7-32');
       check(branches()[1]===reviewed && menu.matchAt===25,'narrow without losing the anchor');
+      terms('L7-');terms('L7-3');
+      check(!picker.querySelector('.step-anchor'),'incomplete query never highlights an unrelated branch');
+      terms('L7-32');
+      check(menu.start===24 && menu.matchAt===25,'restore the branch on the last keystroke');
+      terms('');
+      check(menu.start===24 && picker.querySelector('.step-anchor')?.textContent.includes('case 29'),
+        'clearing the filter without a previously taken path reveals the inspected branch');
+      terms('L7-32');
       nearby.click();
       check(!seek.hidden && menu.start===24 && branches()[5].classList.contains('step-hit') &&
         branches()[5].textContent.includes('26/26'),'context centered on a later filtered page');
