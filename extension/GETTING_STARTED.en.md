@@ -111,7 +111,11 @@ The same filters work in regular RST `list-table` directives in the Zephyr manua
 
 Search **Network Shell** for `CONFIG_NET_DHCPV4_SERVER` to see `net dhcpv4` and its prerequisites together. Narrow panes show one card per row. Wider panes show columns. Inline RST `csv-table` cells can contain commas, quotes and line breaks. Choose **Open file** to jump to the line containing the setting. Tables that reference external files or URLs keep their original directives.
 
-Search the current Zephyr manual for `synchronization/mutexes.rst` and open **Scheduling, Interrupts, and Synchronization**. Select **Mutexes** in the contents to read that chapter. Choose **←** to return to the original path match. File paths distinguish chapters with identical titles. The contents link only to unambiguous local documents in the index. Wildcards are left unexpanded.
+Search the current Zephyr manual for `synchronization/mutexes.rst` and open **Scheduling, Interrupts, and Synchronization**. Select **Mutexes** to read the chapter, then **←** to return to the link. Relative paths distinguish chapters with the same title.
+
+For CMake variables, search for `variable/*` and open **Variables**. A directory with more than 12 links offers **Filter titles or paths**. Enter `board revision`, choose **BOARD_REVISION**, then use **←** to return to the filtered list. Press `Esc` in the field to clear the directory filter and keep the manual query.
+
+A table of contents with `:glob:` expands `*` and `directory/*` to direct children with unique destinations in the current index. Hidden directives, oversized lists and unresolved patterns retain their source text.
 
 You can also search by column in rectangular grids drawn with `+` and `|`. Search for `command` in **Shell command line execute request** in `smp_group_9.rst`. In **Matches in this section**, enter `arguments @col:2` to find both the argument description and the optional argument. **Open file** takes you to the matched word even if the cell wraps across source lines. If several rows share a label in the first column, you can find each one by that label. Try `nrf5340dk @col:6` in **Hardware support hierarchy** in `board_porting.rst` to locate `cpuapp` and `cpunet` separately. In SMP packets and ZMS storage layouts, selecting a match highlights all bytes in the field. The `@col` filter uses the starting column. On narrow screens, fixed-width permission tables show only nonempty entries. Tables that cannot be reliably parsed keep their source layout.
 
@@ -175,7 +179,7 @@ When at least two other visits are available, click the clock beside the search 
 
 Use the parent section and result number to tell identical headings apart. Enter `Receiver #2` to find a visit under “Receiver” that ranked second at the time. The exact rank `#2` excludes result 20. With a visit focused, press `Home` or `End` to reach the first or last match.
 
-When you open the manual, Zephyr View indexes the selected local Zephyr checkout. It covers `.rst` and `.md` files in `doc/` and selected API declarations with documentation comments in `include/zephyr/`. It skips directories such as `releases`, `images` and `build`. Without a valid local checkout or in an untrusted workspace, search covers only the bundled user guide.
+When you open the manual, Zephyr View indexes `.rst` and `.md` files under `doc/` in the selected local Zephyr checkout and selected documented API declarations under `include/zephyr/`. This includes build documentation in `doc/build/`. It skips other `build` directories, `releases` and `images`. Without a valid local checkout or in an untrusted workspace, search covers only the bundled user guide.
 
 As you type or revisit recent pages, the manual reuses matching results for shorter query prefixes and cached pages when possible. While the manual is open, saving an indexed Zephyr document or header in VS Code normally rereads just that file. If you open the same checkout through a directory junction or symlink, the manual also recognizes document saves through the other path. Saving the active image’s `.config` through an alias also refreshes the displayed settings. Switching checkouts, saving a new eligible file or exceeding an indexing limit triggers a rebuild. Choose **Reindex** after external edits. Closing the manual tab releases the cached index.
 

@@ -111,7 +111,11 @@ RST 正文中的章节链接可在手册内打开。比如在调度章节中点�
 
 在 **Network Shell** 中搜索 `CONFIG_NET_DHCPV4_SERVER`，可以同时看到 `net dhcpv4` 和启用条件。窄窗按行显示卡片，宽窗按列显示表格。内嵌的 RST `csv-table` 支持带逗号、引号和换行的单元格。点**打开原文**可定位到配置项所在行。引用外部文件或网址的表格保留指令原文。
 
-在当前 Zephyr 手册里搜索 `synchronization/mutexes.rst`，打开 **Scheduling, Interrupts, and Synchronization**。点目录中的 **Mutexes** 阅读互斥锁章节，点 **←** 返回原来的路径匹配。每项都显示相对路径，方便区分同名章节。目录只链接已索引且目标唯一的本地文档，不展开通配符。
+在当前 Zephyr 手册里搜索 `synchronization/mutexes.rst`，打开 **Scheduling, Interrupts, and Synchronization**。点目录中的 **Mutexes** 阅读互斥锁章节，点 **←** 回到原链接。目录显示相对路径，方便区分同名章节。
+
+查 CMake 变量时，搜索 `variable/*`，打开 **Variables**。目录超过 12 个链接时，可以在**筛选目录标题或路径**中输入 `board revision`，点 **BOARD_REVISION**，读完点 **←** 回到筛选后的列表。按 `Esc` 清空目录筛选，手册里的搜索词保持不变。
+
+带 `:glob:` 的目录可展开 `*` 和 `目录/*`，只列出当前索引中能唯一定位的直属章节。隐藏目录、过大的列表和无法解析的模式保留原文。
 
 遇到用 `+` 和 `|` 画出的规则网格表，也可以按列查找。例如，在 `smp_group_9.rst` 的 **Shell command line execute request** 中搜 `command`，打开**本节匹配**，输入 `arguments @col:2`，可同时找到参数说明和可选参数。即使单元格里的文字分成多行，点**打开原文**仍会定位到命中词。多行共用第一列标签时，每行都能按标签查找。例如，在 `board_porting.rst` 的 **Hardware support hierarchy** 中输入 `nrf5340dk @col:6`，可分别定位到 `cpuapp` 和 `cpunet`。在 SMP 报文或 ZMS 存储布局里，点匹配项会标出字段占用的全部字节。用 `@col` 筛选时，以字段起始列为准。窄屏下，定宽权限表只列出非空项。无法可靠识别的表格保留原文。
 
@@ -175,7 +179,7 @@ Markdown 和 RST 中指向本地源码的链接可用 `#L12` 指定一行，也�
 
 同名小节可用上级章节和结果序号区分。输入 `Receiver #2`，可找到“Receiver”下当时排在第 2 位的结果。只输入 `#2` 不会匹配第 20 位。焦点在记录上时，用 `Home` 或 `End` 移到匹配列表的首尾。
 
-打开手册时，Zephyr View 按需索引当前 Zephyr 源码树中 `doc/` 下的 `.rst` 和 `.md` 文档，以及 `include/zephyr/` 下部分带文档注释的 API 声明，跳过 `releases`、`images`、`build` 等目录。找不到有效的本地源码树或工作区未受信任时，只查插件手册。
+打开手册时，Zephyr View 按需索引当前 Zephyr 源码树中 `doc/` 下的 `.rst` 和 `.md` 文档，以及 `include/zephyr/` 下部分带文档注释的 API 声明。其中包括 `doc/build/` 下的构建文档。其他 `build` 目录、`releases` 和 `images` 仍会跳过。找不到有效的本地源码树或工作区未受信任时，只查插件手册。
 
 手册打开期间，继续输入搜索词或返回最近查过的页面时，插件会尽量复用前缀匹配结果和已缓存的页面。在 VS Code 中保存已收录的 Zephyr 文档或头文件，插件通常只重读该文件。通过目录联接或符号链接打开同一源码树时，手册也会识别从另一条路径保存的文档。经另一路径保存当前镜像的 `.config` 时，会刷新正在查看的构建值。切换源码树、保存符合条件的新文件或更新时超出索引限制，都会触发索引重建。外部工具改动文件后，点**重建索引**。关闭手册页后释放索引缓存。
 
