@@ -584,7 +584,7 @@ test('a guarded LLVM helper cannot enable a disabled C target',async t=>{
   assert.equal(await label('arm',off),'LLVM · Clang · arm-none-eabi','legacy metadata still declares the target directly');
 });
 
-test('LLVM target guards follow local CONFIG flags instead of stale build values',async t=>{
+async function llvmFlagLabels(t) {
   const {sdk,base}=await fixture(t);
   await put(sdk,'llvm/bin/clang'+exe,host_image);
   const on=new Map([['CONFIG_64BIT','y']]),off=new Map();
@@ -597,6 +597,11 @@ test('LLVM target guards follow local CONFIG flags instead of stale build values
     return (await catalog.sdk_catalog(sdk,base,{arch:'riscv',config})).options.find(o=>o.family==='llvm')?.label;
   };
   const rv64='LLVM · Clang · riscv64-none-elf',rv32='LLVM · Clang · riscv32-none-elf';
+  return {label,on,off,rv32,rv64};
+}
+
+test('LLVM target guards follow local CONFIG flags instead of stale build values',async t=>{
+  const {label,on,off,rv32,rv64}=await llvmFlagLabels(t);
   assert.equal(await label('set(CONFIG_64BIT OFF)',on),rv32);
   assert.equal(await label('set(CONFIG_64BIT "y")',off),rv64);
   assert.equal(await label('set(CONFIG_64BIT 0)',on),rv32);
@@ -615,6 +620,26 @@ test('LLVM target guards follow local CONFIG flags instead of stale build values
     assert.equal(await label(edit,on),'LLVM · Clang',edit);
   }
   assert.equal(on.get('CONFIG_64BIT'),'y','no decision mutates the shared image facts');
+});
+
+test('LLVM distinguishes exact CONFIG y from CMake truth and unknown expressions',async t=>{
+  const {label,on,off,rv32,rv64}=await llvmFlagLabels(t);
+  const guard='CONFIG_64BIT STREQUAL "y"';
+  for (const expression of [guard,'"y" STREQUAL CONFIG_64BIT','"${CONFIG_64BIT}" STREQUAL "y"',
+    'DEFINED CONFIG_64BIT AND ("y" STREQUAL "${CONFIG_64BIT}")']) {
+    assert.equal(await label('',on,expression),rv64,expression);
+    assert.equal(await label('',off,expression),rv32,expression);
+    assert.equal(await label('',undefined,expression),'LLVM · Clang',expression);
+  }
+  assert.equal(await label('',on,'NOT '+guard),rv32);
+  assert.equal(await label('set(CONFIG_64BIT "y")',off,guard),rv64);
+  for (const value of ['Y','ON','1','YES','""'])
+    assert.equal(await label('set(CONFIG_64BIT '+value+')',on,guard),rv32,value);
+  for (const edit of ['set(CONFIG_64BIT ${VENDOR})','unset(CONFIG_64BIT)'])
+    assert.equal(await label(edit,on,guard),'LLVM · Clang',edit);
+  for (const expression of ['CONFIG_64BIT STREQUAL y','${CONFIG_64BIT} STREQUAL "y"','"CONFIG_64BIT" STREQUAL "y"'])
+    assert.equal(await label('',on,expression),'LLVM · Clang',expression);
+  assert.equal(await label('',new Map([['CONFIG_64BIT','']]),guard),'LLVM · Clang','redacted Kconfig value');
 });
 
 test('SDK rules reuse parsed programs, never board decisions, and follow edits and explicit refresh',async t=>{

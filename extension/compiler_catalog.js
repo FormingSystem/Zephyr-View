@@ -212,6 +212,11 @@ function fieldComparison([left,operator,right],lists) {
     const helper=word=>word==='triple' || word==='"${triple}"';
     if (helper(right) || targetField(right)) [left,right]=[right,left];
     if (helper(left) && /^"[\w.-]*"$/.test(right)) return {field:'triple',equals:[literal(right)]};
+    if (left==='"y"') [left,right]=[right,left];
+    if (right==='"y"' && !targetField(left)) {
+      const flag=/^"\$\{(CONFIG_\w+)\}"$/.exec(left)?.[1] ?? left;
+      if (/^CONFIG_\w+$/.test(flag)) return {enabledFlag:flag};
+    }
   }
   const field=targetField(left);
   if (!field || typeof right!=='string') return;
@@ -280,10 +285,20 @@ function targetCondition(args,lists) {
   return alternatives && names.length ? {names} : {terms};
 }
 
-function condition({names,terms,expression,negative,field,revision,members,equals,contains,prefix,suffix},facts,triple,shadowed) {
+function condition({names,terms,expression,negative,enabledFlag,field,revision,members,equals,contains,prefix,suffix},facts,triple,shadowed) {
   let value;
   if (names) {
     if (!shadowed.has('ARCH')) value=names.includes(facts.arch);
+  } else if (enabledFlag) {
+    // STREQUAL is case sensitive. ON and Y are true, but neither is y.
+    if (shadowed.has(enabledFlag)) {
+      const local=shadowed.get(enabledFlag);
+      if (local!==undefined) value=local==='y';
+    } else if (facts.config) {
+      // A present but redacted .config value is not evidence for either arm.
+      if (!facts.config.has(enabledFlag)) value=false;
+      else if (facts.config.get(enabledFlag)==='y') value=true;
+    }
   } else if (field) {
     const text=field==='triple' ? triple : identityValue(field,facts,shadowed);
     if (text!==undefined) {
@@ -328,7 +343,7 @@ function flagValue(expression,facts,triple,shadowed) {
   if (!flag.startsWith('CONFIG_')) return;
   if (shadowed.has(flag)) {
     const value=shadowed.get(flag);
-    return value===undefined ? undefined : !!defined || value;
+    return value===undefined ? undefined : !!defined || enabledValue(value);
   }
   if (facts.config) {
     if (defined) return facts.config.has(flag);
@@ -437,11 +452,11 @@ function targetValue(word,facts,triple,shadowed) {
 }
 
 // A literal set(CONFIG_* OFF) masks the generated flag but remains DEFINED.
-// Only keep boolean values, and never mutate the cached build configuration.
+// Keep only boolean spellings so STREQUAL can distinguish y from ON.
 function localFlag(word) {
-  if (word==='""') return false;
+  if (word==='""') return '';
   const value=literal(word);
-  if (/^(?:0|1|on|off|yes|no|true|false|y|n|ignore|notfound)$/i.test(value)) return enabledValue(value);
+  if (/^(?:0|1|on|off|yes|no|true|false|y|n|ignore|notfound)$/i.test(value)) return value;
 }
 
 function targetSelection(rules, facts, variable) {
