@@ -930,6 +930,71 @@ function check_parallel_fields(check,t) {
   view.dispose();view.root.remove();
 }
 
+function check_group_ports(check,t) {
+  const jumps=[],view=ZephyrClassDiagram.mount({t,onLine:line=>jumps.push(line)});
+  const q=s=>view.root.querySelector(s);
+  document.body.append(view.root);
+  const nodes=['Driver','Timer','Queue','Worker'].map((id,i)=>({
+    id,name:id,line:i*20+1,kind:'struct',
+    members:Array.from({length:i%3===0?10:1},(_,j)=>({name:'int slot'+j,line:i*20+j+2}))
+  }));
+  const edges=[];
+  function link(from,to,member,label) {
+    const node=nodes.find(node=>node.id===from);
+    node.members[member].name='struct '+to+' *'+label;
+    edges.push({from,to,member,label,kind:'association',line:node.members[member].line});
+  }
+  link('Driver','Timer',1,'tick');
+  link('Driver','Timer',3,'lock_timeout');
+  link('Driver','Queue',7,'tx');
+  link('Worker','Driver',1,'dev');
+  link('Worker','Driver',8,'monitor');
+  view.canvas.style.maxHeight='280px';
+  view.update({nodes,edges},false,'file:///driver.h',1);
+  const wire=i=>q('.uml-hit[data-uml-edge="'+i+'"]');
+  const port=i=>wire(i).getPointAtLength(0).matrixTransform(wire(i).getScreenCTM());
+  function align() {
+    const wide=view.canvas.clientWidth>=660;
+    for (const [i,edge] of edges.entries()) {
+      if (!wide && edge.from===view.focus) continue;
+      const card=q('[data-owner="'+edge.from+'"]');
+      const field=card.querySelector('[data-member-index="'+edge.member+'"],[data-port-edge="'+i+'"]');
+      const box=field.getBoundingClientRect();
+      check(Math.abs(port(i).y-box.top-box.height/2)<1,'an exact declaration in each group for '+edge.label);
+    }
+  }
+  align();
+  const off=q('[data-port-edge="4"]');
+  off.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
+  check(off.classList.contains('uml-traced') && wire(4).previousElementSibling.classList.contains('uml-traced') &&
+    !view.selected && !view.back.length,'an off-page button previews only its own wire');
+  off.click();
+  check(view.selected==='edge:4' && q('.uml-evidence').dataset.memberIndex==='8' && !jumps.length,
+    'jump to the hidden field in a different owner without opening the editor');
+  align();
+  q('.uml-back').click();
+  check(q('[data-port-edge="4"]') && !view.selected && !jumps.length,'restore the off-page shortcut');
+  q('.uml-zoom button:nth-of-type(2)').click();
+  align();
+
+  // Two declarators share the same source line. Each off-page action
+  // must retain its own identity when the full row replaces both actions.
+  const next=edges.concat({...edges[2],label:'retry'});
+  const driver={...nodes[0],members:nodes[0].members.map((field,i)=>i===7?
+    {...field,name:'struct Queue *tx, *retry'}:field)};
+  view.update({nodes:[driver,...nodes.slice(1)],edges:next},false,'file:///driver.h',2);
+  check(view.grid.querySelectorAll('[data-field-port="7"]').length===2,'both off-page declarators have separate actions');
+  q('[data-port-edge="5"]').click();
+  check(view.selected==='edge:5' && q('.uml-evidence').dataset.memberIndex==='7' && !jumps.length,
+    'the second declarator lands on its own wire');
+  if (view.canvas.clientWidth>=660) {
+    const field=q('.uml-evidence').getBoundingClientRect();
+    check(port(2).y>=field.top && port(5).y<=field.bottom && port(2).y<port(5).y,
+      'distinct ordered connectors stay inside the same declaration row');
+  }
+  view.dispose();view.root.remove();
+}
+
 function check_type_path(check,t) {
   const jumps=[],view=ZephyrClassDiagram.mount({t,onLine:(...args)=>jumps.push(args)});
   const q=s=>view.root.querySelector(s),source='file:///nodes.h';
@@ -1203,6 +1268,7 @@ async function exercise() {
     check_class_finder(check,t);
     check_adjacent_picker(check,t);
     check_parallel_fields(check,t);
+    check_group_ports(check,t);
     check_type_path(check,t);
     await check_header_navigation(check,t);
     result.ok=true;
@@ -1222,7 +1288,7 @@ test('UML canvas links declarations and directional edges to source at narrow an
     for (const theme of themes) {
       const page='<!doctype html><html data-theme="'+theme+'"><meta charset="utf-8">'+styles+
         '<style>html{--vscode-font-size:14px;--vscode-font-family:sans-serif;--vscode-editor-background:'+(theme==='dark'?'#222':'#fff')+'}</style>'+
-        '<body><nav></nav><main></main>'+scripts+'<script>'+check_header_navigation.toString()+';'+check_class_finder.toString()+';'+check_adjacent_picker.toString()+';'+check_parallel_fields.toString()+';'+check_type_path.toString()+';('+exercise.toString()+')()</script></body></html>';
+        '<body><nav></nav><main></main>'+scripts+'<script>'+check_header_navigation.toString()+';'+check_class_finder.toString()+';'+check_adjacent_picker.toString()+';'+check_parallel_fields.toString()+';'+check_group_ports.toString()+';'+check_type_path.toString()+';('+exercise.toString()+')()</script></body></html>';
       await fs.writeFile(path.join(dir,theme+'.html'),page);
     }
     const frames=themes.flatMap(theme=>widths.map(width=>'<iframe width="'+width+'" height="680" src="'+theme+'.html"></iframe>'));

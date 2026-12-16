@@ -847,6 +847,12 @@ globalThis.ZephyrClassDiagram = (() => {
       item.dataset.umlMember.split(/[^\w]+/).includes(edge.label);
   }
 
+  // A declaration can have several declarators. Preserve edge identity on
+  // off-page shortcuts and share the row only for a visible declaration.
+  function declarationPort(card,{edge,index}) {
+    return card.querySelector('[data-member-index="'+edge.member+'"],[data-port-edge="'+index+'"]');
+  }
+
   // One reusable row for a selected link whose endpoints cannot fit together.
   // The owner can be on either side after pivoting to the referenced type.
   function linkLocator(view) {
@@ -976,7 +982,7 @@ globalThis.ZephyrClassDiagram = (() => {
     bindCanvas() {
       const view=this.canvas;
       const preview=target=>{
-        const item=target?.closest?.('[data-uml-edge],[data-member-index]');
+        const item=target?.closest?.('[data-uml-edge],[data-member-index],[data-port-edge]');
         const next=this.grid.contains(item)?item:undefined;
         if (next!==this.preview) this.traceRelationship(next);
       };
@@ -1058,7 +1064,7 @@ globalThis.ZephyrClassDiagram = (() => {
         for (const item of [...this.back,...this.forward]) item.path=item.memberMatch=item.adjacentFilter=item.search=item.position=undefined;
       }
       if (!diagram.nodes.length) {
-        this.diagram=diagram;this.focus=undefined;this.connections=[];this.selected=undefined;this.openCards.clear();
+        this.diagram=diagram;this.focus=undefined;this.connections=[];this.fans=undefined;this.selected=undefined;this.openCards.clear();
         this.traceRelationship();this.locator.update();
         this.index=undefined;this.picker=undefined;this.back=[];this.forward=[];
         this.toolbar.replaceChildren();this.foot.replaceChildren();
@@ -1524,7 +1530,8 @@ globalThis.ZephyrClassDiagram = (() => {
     traceRelationship(item) {
       this.preview=item;
       const links=item && !this.stale ? this.connections.filter(link=>
-        link.label.dataset.pick===item.dataset.pick || declares(item,link.edge)) : [];
+        link.label.dataset.pick===item.dataset.pick || item.dataset.portEdge===String(link.index) ||
+        declares(item,link.edge)) : [];
       this.grid.classList.toggle('uml-previewing',links.length>0);
       if (!links.length) {
         const chosen=this.connections.find(link=>link.label.dataset.pick===this.selected);
@@ -1535,7 +1542,7 @@ globalThis.ZephyrClassDiagram = (() => {
       for (const link of links) {
         const {edge,focusCard,target,label,stroke}=link;
         const owner=edge.from===this.focus?focusCard:target;
-        const field=edge.member!==undefined?owner.querySelector('[data-member-index="'+edge.member+'"],[data-field-port="'+edge.member+'"]'):
+        const field=edge.member!==undefined?declarationPort(owner,link):
           [...owner.querySelectorAll('[data-uml-member]')].find(node=>declares(node,edge));
         for (const node of [focusCard,target,label,field,stroke]) if (node) this.traced.add(node);
       }
@@ -1700,11 +1707,10 @@ globalThis.ZephyrClassDiagram = (() => {
     // end at unrelated members. Only inspect the current batch (at most six).
     offPageFields(fields,node,start,end) {
       const page=relationshipPages(this.index,this.focus)[this.page];
-      if (page?.groups.length!==1) return;
-      const links=page.groups[0][1];
-      if (links.some(({edge},i)=>edge.from!==node.id || edge.from===edge.to ||
-        !Number.isInteger(edge.member) || !node.members[edge.member] ||
-        (i && edge.member<=links[i-1].edge.member))) return;
+      if (!page) return;
+      const links=page.groups.flatMap(([,batch])=>batch).filter(({edge})=>
+        edge.from===node.id && edge.to!==node.id && Number.isInteger(edge.member) && node.members[edge.member])
+        .sort((a,b)=>a.edge.member-b.edge.member || a.index-b.index);
       const earlier=[];
       for (const {edge,index} of links) {
         const {member}=edge;
@@ -1714,7 +1720,7 @@ globalThis.ZephyrClassDiagram = (() => {
           if (this.stale || !this.grid.contains(jump)) return;
           this.locateMember({focus:node.id,member,edgeIndex:index,key:'edge:'+index});
         },'uml-off-page');
-        jump.dataset.fieldPort=member;
+        jump.dataset.fieldPort=member;jump.dataset.portEdge=index;
         jump.disabled=this.stale;
         jump.title=this.t('定位声明','Locate declaration')+' · #'+(member+1)+' · '+name;
         jump.setAttribute('aria-label',jump.title);
@@ -1799,7 +1805,7 @@ globalThis.ZephyrClassDiagram = (() => {
       this.grid.append(lane);
       if (!self) {
         target.style.setProperty('--uml-row',String(row));
-        target.style.setProperty('--uml-ports',String(relations.length));
+        this.fans.set(target,this.connections.slice(-relations.length));
         this.grid.append(target);
       }
     }
@@ -1812,10 +1818,16 @@ globalThis.ZephyrClassDiagram = (() => {
       const focus=this.card(nodes.get(this.focus));this.grid.append(focus);
       const page=relationshipPages(this.index,this.focus)[this.page];
       const visible=page?.groups || [];
-      focus.style.setProperty('--uml-ports',String(page?.count || 0));
+      this.fans=new Map([[focus,this.connections]]);
       focus.style.setProperty('--uml-rows',String(Math.max(1,visible.length)));
       this.grid.classList.toggle('uml-single',!visible.length);
       visible.forEach((group,index)=>this.groupRow(group,index+1,focus,nodes));
+      // Keep type-only arrows separate even after a link to the last field.
+      for (const [card,links] of this.fans) {
+        card.style.setProperty('--uml-ports',String(links.length));
+        const last=links.findLastIndex(({edge,self})=>!self && edge.from===card.dataset.owner && Number.isInteger(edge.member));
+        if (last>=0) card.style.setProperty('--uml-tail',String(links.length-1-last));
+      }
       this.wires=svg('svg',{'class':'uml-wires','aria-hidden':'true'});
       this.grid.prepend(this.wires);this.applyScale();this.highlight();
       if(active) [...this.grid.querySelectorAll('button[data-pick]')].find(b=>b.dataset.pick===active)?.focus({preventScroll:true});
@@ -1839,41 +1851,58 @@ globalThis.ZephyrClassDiagram = (() => {
       for (const kind of ['composition','inheritance','association']) defs.append(marker(this.diagramId+kind,kind,ink,paper));
       const paths=document.createDocumentFragment();
       const ports=this.fieldPorts(dims,stacked);
-      this.connections.forEach((connection,i)=>this.wire(connection,dims,i,stacked,paths,ports?.[i]));
+      this.connections.forEach((connection,i)=>this.wire(connection,dims,i,stacked,paths,ports));
       this.wires.replaceChildren(defs,paths);
     }
 
-    // Anchor a parallel fan to the actual declarations whenever they form
-    // distinct ordered ports. Shared or hidden fields need separate tracks.
+    // Each side of a card has its own fan. Reserve the declaration rows
+    // first and distribute type-only ends between their nearest anchors.
     fieldPorts(dims,stacked) {
-      const {edge,focusCard,target,self,total}=this.connections[0];
-      const forward=edge.from===this.focus;
-      if (self || total!==this.connections.length || (stacked && forward)) return;
-      const owner=forward?focusCard:target,ports=[];
-      for (const link of this.connections) {
-        if (link.edge.from!==edge.from || !Number.isInteger(link.edge.member)) return;
-        const field=owner.querySelector('[data-member-index="'+link.edge.member+'"],[data-field-port="'+link.edge.member+'"]');
-        if (!field) return;
-        const {y,h}=dims(field),port=y+h/2;
-        if (ports.length && port<=ports.at(-1)) return;
-        ports.push(port);
+      const focus=this.connections[0].focusCard,ports=new Map();
+      for (const [card,links] of this.fans) {
+        if (stacked && card===focus) continue;
+        const {y,h}=dims(card),rows=new Map(),positions=[];
+        const labels=links.map(link=>dims(link.label));
+        // All elbows on one side use the same gutter, independent of the
+        // varying label widths. Ordered rows then keep their bend order.
+        const gutter=card===focus?Math.min(...labels.map(box=>box.x)):Math.max(...labels.map(box=>box.x+box.w));
+        links.forEach((link,i)=>{
+          if (link.self || link.edge.from!==card.dataset.owner || !Number.isInteger(link.edge.member)) return;
+          const field=declarationPort(card,link);
+          if (!field) return;
+          if (!rows.has(field)) rows.set(field,[]);
+          rows.get(field).push(i);
+        });
+        for (const [field,indices] of rows) {
+          const box=dims(field);
+          indices.forEach((i,j)=>{positions[i]=box.y+box.h*(j+1)/(indices.length+1);});
+        }
+        let previous=-1,top=y+10;
+        for (let i=0;i<=links.length;i++) {
+          const bottom=i===links.length?y+h-10:positions[i];
+          if (bottom===undefined) continue;
+          for (let j=previous+1;j<i;j++) positions[j]=top+(bottom-top)*(j-previous)/(i-previous);
+          previous=i;top=bottom;
+        }
+        ports.set(card,{positions,gutter});
       }
       return ports;
     }
 
-    wire({edge,index,label,focusCard,target,self,order,total},dims,slot,stacked,paths,portY) {
+    wire({edge,index,label,focusCard,target,self,order,total},dims,slot,stacked,paths,ports) {
       const a=dims(focusCard),b=dims(target),mid=dims(label);
       const forward=edge.from===this.focus;
-      const sy=forward && portY!==undefined?portY:a.y+10+(a.h-20)*(slot+1)/(this.connections.length+1);
-      const ey=self?Math.min(a.y+a.h-3,sy+12):!forward && portY!==undefined?portY:b.y+10+(b.h-20)*(order+1)/(total+1);
+      const left=ports.get(focusCard),right=ports.get(target);
+      const sy=stacked?a.y+a.h:left.positions[slot];
+      const ey=self?Math.min(a.y+a.h-3,sy+12):right.positions[order];
       const lx=a.x+a.w,rx=self?lx:b.x,cy=mid.y+mid.h/2;
       // Keep long vertical segments on separate tracks so parallel relations never read as a shared bus.
       const lane=(this.connections.length-slot)/(this.connections.length+1);
       // Reverse the bend order above the receiving port. Otherwise a fan
       // of parallel links crosses itself just before reaching an empty card.
-      const turn=lx+(mid.x-lx)*(.18+.64*(sy<cy?lane:1-lane));
+      const turn=stacked?undefined:lx+(left.gutter-lx)*(.18+.64*(sy<cy?lane:1-lane));
       const track=(ey>cy?total-order:order+1)/(total+1);
-      const other=self?mid.x+mid.w+16:mid.x+mid.w+(rx-mid.x-mid.w)*(.2+.6*track);
+      const other=self?mid.x+mid.w+16:right.gutter+(rx-right.gutter)*(.2+.6*track);
       let points;
       if (stacked) {
         // Space the diamonds along the bottom before narrowing into the left gutter.

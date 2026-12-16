@@ -117,7 +117,7 @@
 .uml-wire.uml-traced {stroke:var(--uml-action);stroke-width:3;}
 .uml-wires:has(.uml-traced) .uml-wire:not(.uml-traced) {stroke-opacity:.55;}
 .uml-card {container-type:inline-size; align-self:center; grid-column:3; z-index:1; overflow:clip; display:flex; flex-direction:column; min-width:0;
-  min-height:calc(34px + 14px * var(--uml-ports,0));
+  min-height:calc(34px + 14px * var(--uml-ports,0)); padding-block-end:calc(11px * var(--uml-tail,0));
   border:1px solid var(--uml-border); border-radius:5px; background:var(--vscode-editor-background);}
 .uml-layout :is(.uml-card,.uml-lane) {grid-row:var(--uml-row);}
 .uml-card.uml-focus {grid-column:1; grid-row:1 / span var(--uml-rows); align-self:start; border-color:var(--uml-action);}
@@ -174,7 +174,7 @@
 [data-direction="incoming"] .uml-kind::before {content:'\2190';}
 [data-direction="self"] .uml-kind::before {content:'\21bb';}
 .uml-card.uml-traced,.uml-lane button.uml-traced {border-color:var(--uml-action);}
-.uml-card.uml-traced .uml-heading,.uml-workspace .uml-layout button.uml-traced[data-pick]:enabled {
+.uml-card.uml-traced .uml-heading,.uml-workspace .uml-layout button.uml-traced:is([data-pick],[data-port-edge]):enabled {
   background:color-mix(in srgb,var(--uml-action) 13%,var(--vscode-editor-background,Canvas));
   box-shadow:inset 3px 0 var(--uml-action);}
 .uml-lane button.uml-traced .uml-kind {color:var(--uml-action);}
@@ -184,7 +184,7 @@
 @media (max-width:700px) {.uml-layout {padding:12px;} .uml-tools {gap:2px;} .uml-tools select {max-width:min(100%,17em);}}
 @container (width < 660px) {
   .uml-layout:not(.uml-single,.empty) {--uml-stacked:1; min-width:260px; grid-template-columns:minmax(116px,.8fr) minmax(0,1fr); padding:12px; row-gap:32px;}
-  .uml-layout .uml-card.uml-focus {grid-area:1 / 1 / 2 / -1; min-height:0;}
+  .uml-layout .uml-card.uml-focus {grid-area:1 / 1 / 2 / -1; min-height:0; padding-block-end:0;}
   .uml-layout .uml-card:not(.uml-focus) {grid-column:2; grid-row:calc(var(--uml-row) + 1);}
   .uml-layout .uml-lane {grid-column:1; grid-row:calc(var(--uml-row) + 1); padding:4px 14px 4px 28px;}
   .uml-layout .uml-lane.uml-self {grid-column:1 / -1;}
