@@ -987,6 +987,50 @@ test('ascending through direct callers returns one list at a time with the same 
   });
 });
 
+test('direct call paging probes a real next match and reuses only a complete narrowed page',browser_required,t=>{
+  const workers=Array.from({length:144},(_,i)=>'void worker_'+i+'(void) { target(); }');
+  return runStudio(t,application({
+    'main.c':['int main(void) { worker_0(); return 0; }'],
+    'worker.c':workers,
+    'leaf.c':['void target(void) {}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Workers',trusted:true});receive(model);
+    const target=model.functions.find(fn=>fn.name==='target');
+    receive({type:'projectLocation',uri:target.uri,line:target.line,column:target.column});
+    const req=messages.findLast(m=>m.op==='controlFlow');
+    receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const q=s=>path.querySelector(s),sites=()=>[...path.querySelectorAll('.call-site')];
+    q('.call-up').click();
+    const filter=value=>{
+      const input=q('.call-filter');
+      input.value=value;input.dispatchEvent(new Event('input'));
+    };
+    let outside=0;
+    for (const fn of model.functions.filter(fn=>fn.name.startsWith('worker_'))) {
+      const site=fn.calls[0],line=site.line;
+      if (line>24) Object.defineProperty(site,'line',{get(){outside++;return line;}});
+    }
+    filter('L1-24');
+    check(outside>=120 && sites().length===24 && !q('.call-more-results'),'no empty next page');
+    sites().at(-1).click();
+    check(q('.call-match-next').disabled,'stop on the last matching group');
+    outside=0;
+    filter('L1-24 worker_1');
+    check(sites().length===11 && !outside,'literal narrowing only checks the 24 earlier candidates');
+    filter('L2');filter('L25');
+    check(sites().length===1 && q('.call-name').textContent==='worker_24','a different coordinate starts a new search');
+    filter('L1-25');
+    check(sites().length===24 && q('.call-more-results'),'the 25th match is deferred');
+    q('.call-more-results').click();
+    check(sites().length===25 && !q('.call-more-results'),'consume the deferred row once');
+    filter('L1-25 worker_24');
+    check(sites().length===1 && q('.call-name').textContent==='worker_24','a narrow query can include a later page');
+  });
+});
+
 test('large caller and entry lists can be filtered beyond the initial page',browser_required,t=>{
   const names=Array.from({length:40},(_,i)=>'worker_'+i);
   const sources={'main.c':['int main(void) { target(); return 0; }'],'leaf.c':['void target(void) { tick(); }']};

@@ -12,6 +12,12 @@ globalThis.ZephyrCallSources=(()=>{
 
   const {locationRange,inLocationRange:within}=ThreadStudioUI;
 
+  // Extending a literal can only remove results. Coordinates such as L4 and
+  // L42 are independent, even though one is a text prefix of the other.
+  function narrows(previous,tokens) {
+    return previous.every((word,i)=>word===tokens[i] || (!/^l[\dl:-]*$/.test(word) && tokens[i]?.startsWith(word)));
+  }
+
   // Source-order batches use four bytes per site, allocated on the first
   // location query. Unordered groups retain their original presentation order.
   function lineSlice(row,recent,{first,last}) {
@@ -468,9 +474,7 @@ globalThis.ZephyrCallSources=(()=>{
         const hit=recent.hits.get(query);
         if (hit) return hit.sites;
         for (const prior of recent.hits.values()) {
-          // L4 and L42 are independent exact coordinates, not nested searches.
-          if (prior.sites.length<sites.length && prior.tokens.every((word,i)=>
-            word===tokens[i] || (!/^l[\dl:-]*$/.test(word) && tokens[i]?.startsWith(word)))) sites=prior.sites;
+          if (prior.sites.length<sites.length && narrows(prior.tokens,tokens)) sites=prior.sites;
         }
       }
       // Each position, argument and condition must belong to one call.
@@ -1048,7 +1052,7 @@ globalThis.ZephyrCallSources=(()=>{
       const direct=list.classList.contains('call-direct-list'),ordered=list.classList.contains('call-ordered');
       if (direct) body.addEventListener('keydown',event=>this.moveSite(event));
       const choice=list.classList.contains('call-choice-list') && this.choices.at(-1);
-      let parked,undoPage,previous,previousText;
+      let parked,undoPage,previous,previousText,candidates;
       const render=()=>{
         const terms=this.query.trim().split(/\s+/);
         const query=(direct?terms.join(' '):this.query.trim()).toLowerCase();
@@ -1080,7 +1084,7 @@ globalThis.ZephyrCallSources=(()=>{
           if (controls) controls.remove();
           previous=query;
           const saved=cleared ? parked : undoPage?.query===query ? undoPage : undefined;
-          if (cleared) parked=undefined;
+          if (cleared) parked=candidates=undefined;
           else if (undoPage && !query.startsWith(undoPage.query+' ')) undoPage=undefined;
           if (this.canRestore(saved,active)) {
             body.replaceChildren(...saved.children);
@@ -1103,12 +1107,15 @@ globalThis.ZephyrCallSources=(()=>{
         const routes=query && rows===this.entryRows ? this.trace.filterEntries(query) : undefined;
         let visible=query && choice?choice.filter.rows:rows;
         if (routes) visible=rows.filter(row=>routes.via.has(row.entry));
-        let cursor=0,more;
-        const append=()=>{
-          more?.remove();
-          let remaining=firstPage;
-          firstPage=pageSize;
-          while (cursor<visible.length && remaining) {
+        // Retain at most one complete result page of group references. Never
+        // narrow from a partial page or bypass per-site argument checks.
+        // Async work labels use contiguous text, so only append to a query.
+        const collect=query && direct && !ordered && rows.length>pageSize;
+        if (collect && candidates && query.startsWith(candidates.query) && narrows(candidates.tokens,tokens))
+          visible=candidates.rows;
+        let cursor=0,more,pending;
+        const next=()=>{
+          while (cursor<visible.length) {
             const row=visible[cursor++];
             let sites=row.sites;
             if (query && row.direct) sites=this.matchingSites(row,tokens);
@@ -1117,13 +1124,27 @@ globalThis.ZephyrCallSources=(()=>{
               if (!sites) continue;
             }
             if (sites && !sites.length) continue;
-            body.append(row.build(sites,routes?.via.get(row.entry)));
-            remaining--;
+            return {row,sites};
           }
-          if (cursor<visible.length) {
+        };
+        const append=()=>{
+          const matches=collect && !more && firstPage<=pageSize ? [] : undefined;
+          more?.remove();
+          let remaining=firstPage;
+          firstPage=pageSize;
+          // Probe one actual match ahead. A tail of excluded groups should
+          // not leave a dead Show more button or enable the next arrow.
+          pending??=next();
+          while (pending && remaining--) {
+            const {row,sites}=pending;
+            matches?.push(row);
+            body.append(row.build(sites,routes?.via.get(row.entry)));
+            pending=next();
+          }
+          if (pending) {
             more=this.action(t('显示更多','Show more'),append,'call-more-results');
             body.append(more);
-          }
+          } else if (matches) candidates={query,tokens,rows:matches};
           if (!body.childElementCount) body.append(el('small','call-empty',t('没有匹配项','No matches')));
           nav.highlight();
         };
