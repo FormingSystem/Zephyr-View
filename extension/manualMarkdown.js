@@ -119,7 +119,7 @@ function indexMarkdown(text, fallback, emit, exampleLimit) {
   const starts = lineOffsets(source);
   const tokens = [], env = {};
   md.block.parse(source,md,env,tokens);
-  let title=fallback, heading=false, depth=0, line=0, ranges=[], examples=[], quotes=0;
+  let title=fallback, heading=false, depth=0, line=0, ranges=[], examples=[], tables=[], quotes=0;
   const markers=[];
 
   function flush(end) {
@@ -140,9 +140,10 @@ function indexMarkdown(text, fallback, emit, exampleLimit) {
     if (examples.length) examples.at(-1).end=Math.min(examples.at(-1).end,body.length);
     const oversized=ranges.some(range=>range.table?.oversized);
     if (body.trim()) emit({title,heading,depth,line:line+1,body,markdown:{ranges,references:env.references,oversized,examples,
-      ...(markers.length && {original})}});
+      ...(tables.length && {tables}),...(markers.length && {original})}});
     ranges=[];
     examples=[];
+    tables=[];
     markers.length=0;
   }
 
@@ -163,6 +164,12 @@ function indexMarkdown(text, fallback, emit, exampleLimit) {
     if (token.type==='fence') {
       const block=fencedExample(token,source,starts,line,exampleLimit,quotes,markers);
       if (block) examples.push(block);
+    }
+    // Remember actual pipe-table blocks, including tables inside lists and
+    // block quotes. Pipes in a fenced example never produce a table token.
+    if (token.type==='table_open') {
+      const [first,last]=token.map;
+      tables.push({from:starts[first]-starts[line],to:(starts[last] ?? source.length)-starts[line]});
     }
     if (token.level || !token.map) continue;
     const [first,last]=token.map;

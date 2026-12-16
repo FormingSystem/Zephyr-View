@@ -882,10 +882,11 @@
   }
   scopeButton('@example',t('示例内','In examples'));
   scopeButton('@outside',t('示例外','Outside examples'));
+  scopeButton('@table',t('表格内','In tables'));
   function syncScopes(counts) {
     if (scopes.hidden) return;
     const words=matchFilter.value.trim().split(/\s+/).filter(Boolean);
-    const kept=words.filter(word=>!/^@(example|outside)$/i.test(word));
+    const kept=words.filter(word=>!/^@(example|outside|table)$/i.test(word));
     for (const control of scopes.children) {
       const key=control.dataset.scope;
       const pressed=words.some(word=>word.toLowerCase()===key);
@@ -1199,9 +1200,11 @@
     recentPages.set(key,data);
     if (recentPages.size>8) recentPages.delete(recentPages.keys().next().value);
     pendingList=undefined;
-    scopes.hidden=!item || !data.exampleCount;
+    scopes.hidden=!item || !(data.exampleCount || data.tableCount);
     if (!scopes.hidden) {
-      syncScopes(data.scopeCounts ?? {example:data.exampleCount,outside:listScope.total-data.exampleCount});
+      for (const control of scopes.children)
+        control.hidden=control.dataset.scope==='@table' ? !data.tableCount : !data.exampleCount;
+      syncScopes(data.scopeCounts ?? {example:data.exampleCount,outside:listScope.total-data.exampleCount,table:data.tableCount});
     }
     showCompanions(data.companions);
     matchRows.replaceChildren();
@@ -1648,7 +1651,13 @@
   }
 
   function labelColumns(table) {
-    const labels=[...table.querySelectorAll('thead th')].map(cell=>cell.textContent);
+    const headers=[...table.querySelectorAll('thead th')];
+    const labels=headers.map(cell=>cell.textContent);
+    const active=table.querySelector('tbody td .current-hit')?.closest('td');
+    if (active) {
+      active.classList.add('md-active-cell');
+      headers[active.cellIndex]?.classList.add('md-active-column');
+    }
     for (const row of table.querySelectorAll('tbody tr')) {
       for (const cell of row.cells) cell.dataset.label=labels[cell.cellIndex] || '';
     }

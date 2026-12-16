@@ -1299,6 +1299,38 @@ test('example scopes classify Markdown fences and RST directives once and keep o
   }
 });
 
+test('Markdown table matches follow parsed rows, retain exact columns and share the text ranking',()=>{
+  const index=new ManualIndex();
+  index.add('doc','driver.md',['# Device','fifo outside @tables','','| Name | Value |','| --- | --- |',
+    '| fifo | fifo RX |','| TX | fifo |','','~~~c','fifo(); /* RX | fifo */','~~~','',
+    '> | Name | Value |','> | --- | --- |','> | RX | fifo |','','## Next','fifo'].join('\n'));
+  const item=index.search({query:'fifo'}).items.find(x=>x.title==='Device');
+  const page=filter=>index.matchPage(item,0,filter,6);
+  assert.equal(page('').tableCount,4);
+  const rx=page('RX');
+  assert.deepEqual(rx.scopeCounts,{example:2,outside:3,table:3});
+  const table=page('@table RX');
+  assert.equal(table.scopeCounts,rx.scopeCounts);
+  assert.equal(table.retained,2);
+  assert.deepEqual(table.rows.map(r=>[r.at,r.line,r.column]),[[1,6,2],[2,6,9],[6,15,9]]);
+  assert.equal(index.occurrence(item,1,false,'@table RX').point.at,2);
+  assert.equal(page('L6:10 @TABLE').rows[0].at,2);
+  assert.equal(page('@table @example').total,0);
+  assert.equal(page('@outside @table').total,4);
+  assert.equal(page('@outside').total,5);
+  assert.equal(page('@example').total,2);
+  assert.equal(page('@table outside').scopeCounts.table,0);
+  assert.equal(page('@tables').rows[0].at,0);
+  assert.equal(index.active.inside.byteLength,item.point.total);
+  const other=index.search({query:'fifo'}).items.find(x=>x.title==='Next');
+  assert.equal(index.matchPage(other,0,'@table').total,0);
+  const only=new ManualIndex();
+  only.add('guide','queue.md',['| Mode | Value |','| --- | --- |','| RX | fifo |','| TX | fifo |'].join('\n'));
+  const queue=only.search({query:'fifo'}).items[0];
+  assert.equal(only.matchPage(queue,0,'@table TX').total,1);
+  assert.equal(only.active.inside,undefined);
+});
+
 test('scoped matches keep ranks across pages, edits and filters that find only prose',()=>{
   const index=new ManualIndex();
   const code=Array.from({length:40},(_,i)=>'  fifo('+(i%2?'RX':'TX')+');');
@@ -2765,7 +2797,17 @@ function exercise(markdown) {
     check(body?.querySelector('blockquote strong')?.textContent==='Warning','blockquote emphasis');
     check(body.querySelector('ol')?.start===3 && body.querySelector('ul em'),'ordered and nested lists');
     check(body.querySelector('td')?.dataset.label==='Task','label columns on small screens');
-    check(body.querySelector('td code .current-hit')?.textContent==='CONFIG_LED','locate in inline code');
+    check(body.querySelector('td.md-active-cell code .current-hit')?.textContent==='CONFIG_LED' &&
+      body.querySelector('th.md-active-column')?.textContent==='Value','pair the current cell with its column header');
+    pickMatches();
+    send({...messages.at(-1),start:0,total:5,tableCount:1,rows:matchPage.rows});
+    const tableOnly=scopes.querySelector('[data-scope="@table"]');
+    check(!scopes.hidden && !tableOnly.hidden && codeOnly.hidden && tableOnly.textContent.endsWith('1'),'only table filter applies');
+    tableOnly.click();
+    check(messages.at(-1).filter==='@table','filter to real table rows');
+    send({...messages.at(-1),start:0,total:1,tableCount:1,scopeCounts:{table:1},rows:[matchPage.rows[0]]});
+    check(tableOnly.getAttribute('aria-pressed')==='true' && !picker.querySelector('.apply-subset').hidden,'apply table hits as selection');
+    picker.dispatchEvent(new Event('cancel',{cancelable:true}));
     check(!body.querySelector('img,script,iframe') && body.querySelector('.md-alt')?.textContent==='preview',
       'literal HTML and blocked remote images');
     check(body.querySelector('li .manual-example pre')?.textContent==='if (a < b) print(&a);','copy nested code without list indentation');
@@ -2776,7 +2818,8 @@ function exercise(markdown) {
     check(messages.at(-1).type==='copyExample' && messages.at(-1).index===0,'copy complete fence');
     send({type:'occurrence',item:markdown.second,session:5,sequence:37});
     check(document.querySelector('.md-source-hit .current-hit')?.textContent==='CONFIG_LED','hidden path lookup');
-    check(document.querySelectorAll('.preview .current-hit').length===1,'one active source match');
+    check(document.querySelectorAll('.preview .current-hit').length===1 && !document.querySelector('.md-active-column'),
+      'hidden URL hit clears the previous table selection');
     const excerpt={...markdown.second,clipped:true,expandable:true};
     send({type:'occurrence',item:excerpt,session:5,sequence:37});
     const expansion=()=>document.querySelector('.example-context');

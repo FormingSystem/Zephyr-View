@@ -441,30 +441,39 @@ function occurrencesBefore(offsets,position) {
 // editor coordinates. The end column includes a hit starting there.
 const sectionAddress=/^l(\d+)(?::(\d+)(?:-(?:l?(\d+):)?(\d+))?|-l?(\d+))?$/;
 
-// Use the same ranges as the copyable examples, including indentation,
-// with one byte per hit only for a section that mixes both kinds.
-function markExamples(blocks,offsets) {
-  let exampleCount=0,inside;
-  for (const {from,to} of blocks) {
-    const first=occurrencesBefore(offsets,from),end=occurrencesBefore(offsets,to);
-    if (first===end) continue;
-    exampleCount+=end-first;
-    (inside??=new Uint8Array(offsets.length)).fill(1,first,end);
+// Copyable examples and Markdown tables are disjoint parser ranges. Share
+// one byte per occurrence across scopes, and none for homogeneous results.
+const exampleHit=1,tableHit=2;
+function markScopes(blocks,tables,offsets) {
+  let inside;
+  function mark(ranges,kind) {
+    let count=0;
+    for (const {from,to} of ranges) {
+      const first=occurrencesBefore(offsets,from),end=occurrencesBefore(offsets,to);
+      if (first===end) continue;
+      count+=end-first;
+      if (count!==offsets.length) (inside??=new Uint8Array(offsets.length)).fill(kind,first,end);
+    }
+    return count;
   }
-  if (exampleCount===offsets.length) inside=undefined;
-  return {exampleCount,inside};
+  const exampleCount=mark(blocks,exampleHit),tableCount=mark(tables || [],tableHit);
+  if (exampleCount===offsets.length || tableCount===offsets.length) inside=undefined;
+  return {exampleCount,tableCount,inside};
 }
 
-// Count both destinations against the same words and source range. Keep
-// the base in the existing LRU so switching scope never needs another
-// line scan while it is resident. Derived entries retain only the counts.
+// Count each destination against the same words and source range. Reuse
+// the base indices so switching scope does not scan the same lines again.
 function textPositions(row,positions,filter) {
   const ids=filterPositions(row,positions,filter);
   const entry={filter,ids};
   if (positions.inside) {
-    let example=0;
-    for (let i=0;i<ids.length;i++) example+=positions.inside[ids[i]];
-    entry.counts={example,outside:ids.length-example};
+    let example=0,table=0;
+    for (const id of ids) {
+      const kind=positions.inside[id];
+      if (kind===exampleHit) example++;
+      else if (kind===tableHit) table++;
+    }
+    entry.counts={example,outside:ids.length-example,...(positions.tableCount && {table})};
   }
   return entry;
 }
@@ -472,20 +481,25 @@ function textPositions(row,positions,filter) {
 function scopedPositions(row,positions,filter) {
   const terms=filter.split(' ');
   const example=terms.includes('@example'),outside=terms.includes('@outside');
-  if (!example && !outside) return textPositions(row,positions,filter);
-  const {inside,exampleCount,offsets,recent}=positions;
-  const key=terms.filter(term=>term!=='@example' && term!=='@outside').join(' ');
+  const table=!!row.markdown && terms.includes('@table');
+  if (!example && !outside && !table) return textPositions(row,positions,filter);
+  const {inside,exampleCount,tableCount,offsets,recent}=positions;
+  const key=terms.filter(term=>term!=='@example' && term!=='@outside' && !(table && term==='@table')).join(' ');
   const base=key ? reuseReading(recent,key,()=>textPositions(row,positions,key)) : undefined;
   const candidates=base?.ids;
   const length=candidates?.length ?? offsets.length;
-  const code=inside ? exampleCount : exampleCount ? length : 0;
-  const counts=base?.counts ?? {example:code,outside:length-code};
-  const count=example && outside ? 0 : example ? counts.example : counts.outside;
+  // Without flags every hit belongs to the same scope, including after a text filter.
+  const scopedCount=total=>inside ? total : total && length;
+  const code=scopedCount(exampleCount);
+  const counts=base?.counts ?? {example:code,outside:length-code,...(tableCount && {table:scopedCount(tableCount)})};
+  if (example && (outside || table)) return {filter,ids:new Uint32Array(),counts};
+  const count=table ? counts.table ?? 0 : example ? counts.example : counts.outside;
   const ids=new Uint32Array(count);
   if (ids.length) {
     for (let i=0,j=0;i<length;i++) {
       const index=candidates ? candidates[i] : i;
-      if (!inside || Boolean(inside[index])===example) ids[j++]=index;
+      const hit=inside?.[index];
+      if (!inside || (table ? hit===tableHit : (hit===exampleHit)===example)) ids[j++]=index;
     }
   }
   return {filter,ids,counts};
@@ -561,7 +575,7 @@ function filterPositions(row,positions,filter) {
   // Only an all-text prefix can be narrowed. L1 can become L10 or L1x.
   let candidates;
   for (const [prefix,entry] of positions.recent) {
-    if (filter.startsWith(prefix) && !prefix.split(' ').some(term=>sectionAddress.test(term) || term==='@example' || term==='@outside') &&
+    if (filter.startsWith(prefix) && !prefix.split(' ').some(term=>sectionAddress.test(term) || term==='@example' || term==='@outside' || term==='@table') &&
         (!candidates || entry.ids.length<candidates.length)) candidates=entry.ids;
   }
   positions.lines ??= matchLines(offsets,starts);
@@ -1321,8 +1335,8 @@ class ManualIndex {
       let i=0, match;
       while ((match=re.exec(row.body))) offsets[i++]=match.index;
       if (i!==offsets.length) return;
-      const examples=row.block ? {exampleCount:offsets.length} : markExamples(this.examplesFor(row),offsets);
-      current={offsets,starts:lineStarts(row.body),...examples};
+      const scopes=row.block ? {exampleCount:offsets.length} : markScopes(this.examplesFor(row),row.markdown?.tables,offsets);
+      current={offsets,starts:lineStarts(row.body),...scopes};
     }
     if (filter) matchingPositions(row,current,filter);
     current.bytes=current.offsets.byteLength+current.starts.byteLength+
@@ -1367,7 +1381,8 @@ class ManualIndex {
     }
     const result={start,rows,total,filter};
     if (positions.inside) {
-      result.exampleCount=positions.exampleCount;
+      if (positions.exampleCount) result.exampleCount=positions.exampleCount;
+      if (positions.tableCount) result.tableCount=positions.tableCount;
       if (filter) result.scopeCounts=positions.filtered.counts;
     }
     if (anchor!==undefined) {
