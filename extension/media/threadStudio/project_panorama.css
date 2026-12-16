@@ -46,6 +46,23 @@
 }
 .pan-step-search input:focus,.pan-relation-search input:focus {outline:1px solid var(--diagram-accent);outline-offset:-1px;}
 .pan-step-search {flex:none;gap:.2em;}
+.pan-page-field {position:relative;display:flex;flex:1;min-width:0;}
+.pan-page-field .pan-page-note:not([hidden]) {
+  position:absolute;inset:0;align-content:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+  padding-inline:.45em;pointer-events:none;background:var(--vscode-input-background,var(--diagram-paper));
+  color:var(--vscode-textLink-foreground,LinkText);font-family:var(--vscode-editor-font-family,monospace);
+}
+.pan-page-count {display:grid;justify-items:center;align-items:center;flex:none;}
+.pan-page-count:has(input:not([hidden])) {min-width:5.1em;}
+.pan-page-count input[type=range] {
+  width:0;min-width:100%;height:1em;cursor:pointer;
+  accent-color:var(--diagram-accent);margin:0;padding:0;border:0;
+}
+.pan-page-count input[type=range]::-webkit-slider-runnable-track {
+  height:4px;border-radius:2px;background:var(--vscode-scrollbarSlider-background,GrayText);
+}
+.pan-page-count input[type=range]::-webkit-slider-thumb {margin-top:-6px;}
+.pan-page-count input[hidden],.pan-page-field .pan-page-note[hidden] {display:none;}
 .pan-step-search .pan-restore-filter[hidden],.pan-relation-search .pan-restore-filter[hidden] {display:none;}
 .pan-inspector .pan-relation-search .pan-restore-filter,.pan-tools .pan-step-search .pan-restore-filter {
   color:var(--vscode-textLink-foreground,LinkText);border-color:transparent;
@@ -74,7 +91,7 @@
 @container step-picker (max-width:27em) {
   /* Keep the last digits of a line or case visible beside translated actions. */
   .pan-step-search {display:grid;grid-template-columns:1fr auto auto auto;}
-  .pan-step-search input {grid-column:1 / -1;}
+  .pan-step-search .pan-page-field {grid-column:1 / -1;}
   .pan-step-search .pan-step-context {justify-self:start;}
 }
 .pan-tools .pan-step-search .pan-step-nearby {padding-inline:.25em;}

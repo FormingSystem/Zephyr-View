@@ -254,6 +254,18 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       const lookup=()=>canvas.info.querySelector('.pan-relation-search input');
       const narrow=text=>{lookup().focus();lookup().value=text;lookup().dispatchEvent(new Event('input'));};
       check(relations().length===8,'only the first inspector page is mounted');
+      const slide=(control,value,commit=true)=>{
+        control.value=value;control.dispatchEvent(new Event('input'));
+        if (commit) control.dispatchEvent(new Event('change'));
+      };
+      const relationPages=canvas.info.querySelector('.pan-relation-search input[type=range]');
+      const beforePage=relations()[0];
+      slide(relationPages,relationPages.max,false);
+      check(relationPages.getAttribute('aria-valuetext').includes('33–') && relations()[0]===beforePage,'preview never mounts intermediate rows');
+      relationPages.dispatchEvent(new Event('change'));
+      check(relations()[0]!==beforePage && relations().length<8 && events.length===issued,'go to last inspector page without source activity');
+      slide(relationPages,1);
+      check(relations().length===8,'restore inspector page');
       narrow('routes.c L3');
       check(relations().length===1 && relations()[0].textContent.includes('case 0'),'line 3 does not match 30');
       narrow('L33:1');
@@ -327,6 +339,18 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       const terms=word=>{field().value=word;field().dispatchEvent(new Event('input'));};
       const menu=canvas.flowSteps.menu,obsolete=branches()[0];
       check(branches().length===8 && field()===document.activeElement,'bounded branch picker');
+      const branchPages=root.querySelector('.pan-step-search input[type=range]');
+      check(branchPages.max==='5','page count follows the switch arms');
+      branchPages.focus();slide(branchPages,4,false);
+      check(menu.start===0 && branches()[0]===obsolete && branchPages.title.includes('case 24'),'preview endpoints without switching');
+      press('Escape');branchPages.dispatchEvent(new Event('change'));
+      check(branchPages.value==='1' && field().isConnected && branches()[0]===obsolete,'cancel drag and keep picker open');
+      slide(branchPages,5);
+      check(menu.start===32 && branches()[0].textContent.includes('case 32') && events.length===issued,'seek without committing an arm');
+      slide(branchPages,1);
+      slide(branchPages,3,false);terms('case 3');branchPages.dispatchEvent(new Event('change'));
+      check(branchPages.hidden && menu.start===0 && branches().length===1,'a filter invalidates the pending seek');
+      field().focus();
       check(!root.querySelector('.step-recent'),'new function forgets the old decision');
       terms('case 3');
       check(branches().length===1 && branches()[0].textContent.includes('return 103'),'case number excludes other labels and positions');
