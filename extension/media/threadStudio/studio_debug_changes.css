@@ -187,6 +187,10 @@
 #commands .studio-watch-chip.studio-value-change .studio-pin-reveal {
   grid-template-columns:minmax(0,max-content) repeat(2,auto minmax(0,max-content));
 }
+#commands .studio-watch-chip .studio-pin-reveal[aria-pressed=true] {
+  background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);
+  box-shadow:inset 0 -2px 0 var(--vscode-focusBorder,Highlight);
+}
 .studio-watch-chip .studio-pin-reveal code {overflow:hidden;text-overflow:ellipsis;max-inline-size:22em;}
 .studio-pin-reveal code:last-child {font-weight:600;color:var(--vscode-debugTokenExpression-value,inherit);}
 .studio-watch-error .studio-pin-reveal code:last-child {color:var(--vscode-errorForeground);}

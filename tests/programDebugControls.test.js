@@ -2565,6 +2565,9 @@ test('pinned watches stay visible across filters and steps, reveal the full row 
         control(1).click();control(0).click();
         const count=pin(0);
         expect(count.textContent==='count = 21 → 22' && pin(1).textContent==='count * 2 = 42 → 44','pin order');
+        const samples=Array.from(pinBar.querySelectorAll('code'));
+        bar.update(ready);
+        expect(samples.every(node=>node.isConnected),'same-value refresh preserves the displayed pin nodes');
         panel.querySelector('[data-values=variables]').click();
         search.value='sample_';search.dispatchEvent(new Event('input'));
         panel.scrollTop=440;
@@ -2575,6 +2578,19 @@ test('pinned watches stay visible across filters and steps, reveal the full row 
         expect(visit.innerText.includes('Outside filter') && document.activeElement.textContent==='Back to pin','visit');
         document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
         expect(document.activeElement===count && Math.abs(panel.scrollTop-top)<2 && table.isConnected && visit.hidden,'return');
+        count.click();pin(1).click();
+        expect(count.getAttribute('aria-pressed')==='false' && pin(1).getAttribute('aria-pressed')==='true' &&
+          pin(1).title.includes('Click again to return') && visit.hidden,'only the active pin offers the return action');
+        bar.update(ready);
+        expect(pin(1).getAttribute('aria-pressed')==='true' && document.activeElement.textContent==='Back to pin',
+          'a same-view update keeps the visit open');
+        document.activeElement.click();
+        expect(Math.abs(panel.scrollTop-top)<2 && document.activeElement===pin(1) && !panel.querySelector('.studio-located-watch'),
+          'back from the second pin restores the first reading position');
+        pin(1).click();count.click();count.click();
+        expect(Math.abs(panel.scrollTop-top)<2 && document.activeElement===count && count.title.startsWith('Reveal watch') &&
+          !pinBar.querySelector('[aria-pressed=true]') && search.value==='sample_' && visit.hidden,
+          'clicking the same pin again restores the reading position and search');
         filter.click();
         expect(pinBar.childElementCount===2 && control(1).getAttribute('aria-pressed')==='true','pins outside changes');
         bar.update({active:true,sessionId:next.sessionId,token:'running'});

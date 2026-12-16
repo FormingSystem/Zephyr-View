@@ -1995,15 +1995,25 @@ globalThis.ZephyrStudioToolbar = (() => {
       const {item,reveal}=pin;
       const before=row?.previous;
       const value=this.rowValue(row);
-      const delta=before===undefined ? value : before+' → '+value;
       reveal.disabled=!row || this.inputs.disabled;
-      reveal.title=this.t('定位监视 ','Reveal watch ')+expression+' = '+delta;
-      reveal.setAttribute('aria-label',reveal.title);
+      item.classList.toggle('studio-value-change',before!==undefined);
+      item.classList.toggle('studio-watch-error',Boolean(row?.error || row?.invalidated));
+      // History and availability can change while the displayed value stays
+      // the same. Keep the existing code elements and their text selection.
+      if (pin.value===value && pin.before===before) return;
+      pin.value=value;
+      pin.before=before;
+      const delta=before===undefined ? value : before+' → '+value;
+      reveal.setAttribute('aria-label',this.t('定位监视 ','Reveal watch ')+expression+' = '+delta);
       reveal.replaceChildren(el('code','',expression), ' = ');
       if (before!==undefined) reveal.append(el('code','studio-value-before',before),' → ');
       reveal.append(el('code','',value));
-      item.classList.toggle('studio-value-change',before!==undefined);
-      item.classList.toggle('studio-watch-error',Boolean(row?.error || row?.invalidated));
+      this.markPin(reveal,this.watchVisit?.quick===reveal);
+    }
+    markPin(reveal,active) {
+      reveal.setAttribute('aria-pressed',String(active));
+      reveal.title=active ? this.t('再次点击返回原位置','Click again to return')+' · '+reveal.textContent :
+        reveal.getAttribute('aria-label');
     }
     revealVariable(expression,link) {
       // The host only supplies a quick watch for a unique evaluateName in
@@ -2051,17 +2061,22 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     revealWatch(expression,quick,prior) {
       if (this.variableVisit?.quick===quick) return this.endVariableVisit(true);
+      const pinned=quick.classList.contains('studio-pin-reveal');
+      // Comparing several pins is one trip away from the original variable.
+      const origin=pinned ? this.watchVisit?.top ?? this.variableVisit?.top : undefined;
       this.endVariableVisit(false);
+      if (pinned && !prior && this.watchVisit?.quick===quick) return this.endWatchVisit(true);
       this.endWatchVisit(false);
       const item=this.watched.get(expression)?.item;
       if (!item || !quick.isConnected) return;
-      this.watchVisit={expression,item,quick,top:prior?.top ?? this.panel.scrollTop,hidden:item.hidden};
+      this.watchVisit={expression,item,quick,top:prior?.top ?? origin ?? this.panel.scrollTop,hidden:item.hidden};
       if (item.hidden) item.prepend(this.outside);
       item.hidden=false;
       item.classList.add('studio-located-watch');
-      const pinned=quick.classList.contains('studio-pin-reveal');
-      if (pinned) item.prepend(this.back);
-      else item.append(this.back);
+      if (pinned) {
+        this.markPin(quick,true);
+        item.prepend(this.back);
+      } else item.append(this.back);
       this.back.textContent=quick===this.watch ? this.t('返回输入框','Back to input') :
         pinned ? this.t('返回固定栏','Back to pin') : this.t('返回变量','Back to variable');
       this.back.title=this.back.textContent+' · Esc';
@@ -2075,6 +2090,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (!this.watchVisit) return;
       const {item,quick,top,hidden}=this.watchVisit;
       this.watchVisit=undefined;
+      if (quick.classList.contains('studio-pin-reveal')) this.markPin(quick,false);
       this.back.remove();this.outside.remove();
       item.classList.remove('studio-located-watch');
       item.hidden=hidden;
