@@ -857,6 +857,7 @@
   currentLine.className='match-current-line';
   function syncLineFilter() {
     syncScopes();
+    syncColumns(matchFilter.value);
     const item=listScope?.item;
     currentLine.hidden=!item;
     if (!item) return;
@@ -884,32 +885,74 @@
   scopeButton('@outside',t('示例外','Outside examples'));
   scopeButton('@table',t('表格内','In tables'));
   const columnSelect=el('select','match-column');
-  columnSelect.hidden=true;
-  columnSelect.setAttribute('aria-label',t('筛选表格列','Filter table column'));
-  function columnFilter(value) {
-    const words=matchFilter.value.trim().split(/\s+/).filter(word=>word && !/^@col:\d+$/i.test(word));
-    return [value,...words.filter(word=>!value || word.toLowerCase()!=='@example')].filter(Boolean).join(' ');
+  const columnBar=el('div','match-columns');
+  columnBar.setAttribute('role','group');
+  const columnLabel=t('筛选表格列','Filter table column');
+  for (const control of [columnSelect,columnBar]) {
+    control.hidden=true;
+    control.setAttribute('aria-label',columnLabel);
   }
-  columnSelect.addEventListener('change',()=>{
-    const filter=columnFilter(columnSelect.value);
-    if (filter.length<=matchFilter.maxLength) previewFilter(filter);
+  function columnTerms(filter) {
+    const words=filter.trim().split(/\s+/).filter(Boolean);
+    const active=words.find(word=>/^@col:\d+$/i.test(word));
+    const kept=words.filter(word=>!/^@col:\d+$/i.test(word));
+    const suffix=kept.filter(word=>word.toLowerCase()!=='@example').join(' ');
+    return {active:active?.toLowerCase() || '',all:kept.join(' '),suffix:suffix ? ' '+suffix : ''};
+  }
+  function chooseColumn(control) {
+    const {all,suffix}=columnTerms(matchFilter.value);
+    const filter=control.value ? control.value+suffix : all;
+    if (filter.length>matchFilter.maxLength || filter===matchFilter.value.trim()) return;
+    previewFilter(filter);
+    control.focus({preventScroll:true});
+  }
+  columnSelect.addEventListener('change',()=>chooseColumn(columnSelect));
+  columnBar.addEventListener('keydown',event=>{
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const choices=[...columnBar.querySelectorAll('button:enabled')];
+    const index=choices.indexOf(event.target);
+    if (index<0) return;
+    const target={Home:0,End:choices.length-1,ArrowLeft:index-1,ArrowRight:index+1}[event.key];
+    if (!Number.isInteger(target)) return;
+    event.preventDefault();
+    choices[target]?.click();
   });
+  // Keep common tables one click away. A long list belongs in one picker.
   function showColumns(columns,filter) {
-    columnSelect.hidden=!columns;
+    const compact=columns && columns.length<=4;
+    columnBar.hidden=!compact;
+    columnSelect.hidden=!columns || compact;
     if (!columns) return;
+    const picker=compact ? columnBar : columnSelect;
     const key=JSON.stringify(columns);
-    if (columnSelect.dataset.key!==key) {
-      columnSelect.dataset.key=key;
-      columnSelect.replaceChildren(new Option(t('全部列','All columns'),''));
-      for (const [number,name] of columns) {
-        const label=t('第 '+number+' 列','Column '+number);
-        columnSelect.add(new Option(name?label+' · '+name:label,'@col:'+number));
+    if (picker.dataset.key!==key) {
+      picker.dataset.key=key;
+      picker.replaceChildren();
+      for (const [number,name] of [[0,''],...columns]) {
+        const label=number ? t('第 '+number+' 列','Column '+number) : t('全部列','All columns');
+        const title=name ? label+' · '+name : label;
+        const value=number ? '@col:'+number : '';
+        if (compact) {
+          const choice=button(name ? number+' · '+name : label,()=>chooseColumn(choice));
+          choice.dataset.column=number;
+          choice.title=title;
+          choice.setAttribute('aria-label',title);
+          choice.value=value;
+          picker.append(choice);
+        } else picker.add(new Option(title,value));
       }
     }
-    const active=filter.toLowerCase().split(/\s+/).find(term=>/^@col:\d+$/.test(term));
-    columnSelect.value=active || '';
-    if (columnSelect.selectedIndex<0) columnSelect.selectedIndex=0;
-    for (const option of columnSelect.options) option.disabled=columnFilter(option.value).length>matchFilter.maxLength;
+    syncColumns(filter);
+  }
+  function syncColumns(filter) {
+    if (columnBar.hidden && columnSelect.hidden) return;
+    const {active,suffix}=columnTerms(filter);
+    const picker=columnBar.hidden ? columnSelect : columnBar;
+    if (picker===columnSelect) picker.value=active;
+    for (const choice of picker.children) {
+      choice.disabled=!!choice.value && choice.value.length+suffix.length>matchFilter.maxLength;
+      if (picker===columnBar) choice.setAttribute('aria-pressed',String(choice.value===active));
+    }
   }
   function syncScopes(counts) {
     if (scopes.hidden) return;
@@ -932,7 +975,7 @@
   matchHeading.id='match-heading';
   matchHeader.append(matchHeading,dismiss);
   matchDialog.setAttribute('aria-labelledby',matchHeading.id);
-  matchSearch.append(columnSelect);
+  matchSearch.append(columnBar,columnSelect);
   matchDialog.append(matchHeader,matchSearch,scopes,terms,companions,matchRows,matchPages,applySubset);
   main.append(matchDialog);
   let listScope,pendingList,lastMatches,matchTimer;
@@ -1035,7 +1078,7 @@
     if (!matchDialog.open) return;
     matchDialog.close();
     matchFilter.value='';
-    scopes.hidden=columnSelect.hidden=true;
+    scopes.hidden=columnSelect.hidden=columnBar.hidden=true;
     matchCount.textContent='';
     terms.replaceChildren();
     companions.replaceChildren();

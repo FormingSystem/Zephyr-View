@@ -2839,16 +2839,27 @@ function exercise(markdown) {
     check(messages.at(-1).filter==='@table','filter to real table rows');
     send({...messages.at(-1),start:0,total:2,tableCount:2,columns,scopeCounts:{table:2},rows:matchPage.rows});
     const column=picker.querySelector('.match-column');
-    const valueColumn=column.options[2];
-    check(!column.hidden && valueColumn.text.endsWith('Value'),'table columns are named');
-    column.value='@col:2';
-    column.dispatchEvent(new Event('change'));
+    const bar=picker.querySelector('.match-columns');
+    const valueColumn=bar.querySelector('[data-column="2"]');
+    check(column.hidden && !bar.hidden && valueColumn.title.endsWith('Value'),'small tables show named columns directly');
+    valueColumn.click();
     check(messages.at(-1).filter==='@col:2 @table','refine by column without losing table scope');
     send({...messages.at(-1),start:0,total:1,tableCount:2,columns,scopeCounts:{table:2},rows:[matchPage.rows[0]]});
-    check(column.options[2]===valueColumn && column.value==='@col:2','keep the same options when filtering');
+    check(document.activeElement===valueColumn && valueColumn.getAttribute('aria-pressed')==='true','keep selected column focused');
+    const beforeRestore=messages.length;
+    valueColumn.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));
+    check(messages.length===beforeRestore && bar.firstChild.getAttribute('aria-pressed')==='true' &&
+      picker.querySelector('.match-filter').value==='@table','restore table scope from cache');
+    bar.firstChild.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}));
+    check(messages.length===beforeRestore && document.activeElement===valueColumn,'end restores last column locally');
+    bar.firstChild.click();
+    bar.children[1].click();
+    const wideTable=[...columns,[3,'Field'],[4,'Value'],[5,'Notes']];
+    send({...messages.at(-1),start:0,total:1,tableCount:2,columns:wideTable,scopeCounts:{table:2},rows:[matchPage.rows[0]]});
+    check(!column.hidden && bar.hidden && column.options.length===6 && column.value==='@col:1','wide tables use a single picker');
     column.value='';
     column.dispatchEvent(new Event('change'));
-    check(picker.querySelector('.match-filter').value==='@table','restore prior filter');
+    check(picker.querySelector('.match-filter').value==='@table' && !bar.hidden,'restore prior filter and controls');
     check(tableOnly.getAttribute('aria-pressed')==='true' && !picker.querySelector('.apply-subset').hidden,'apply table hits as selection');
     picker.dispatchEvent(new Event('cancel',{cancelable:true}));
     check(!body.querySelector('img,script,iframe') && body.querySelector('.md-alt')?.textContent==='preview',

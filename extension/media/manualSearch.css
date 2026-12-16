@@ -178,7 +178,14 @@ details[open] .where {display:none;}
 .match-search {display:flex;align-items:center;gap:.6em;margin:.4em .25em;}
 .match-search small {white-space:nowrap;font-variant-numeric:tabular-nums;}
 .match-search input {min-width:0;}
-.match-search:has(.match-column:not([hidden])) {flex-wrap:wrap;}
+.match-search:has(:is(.match-column,.match-columns):not([hidden])) {flex-wrap:wrap;row-gap:.4em;}
+.match-columns {display:flex;gap:.15em;width:100%;min-width:0;}
+.match-columns button {
+  flex:1 1 0;min-width:0;padding:.25em .35em;border-color:var(--rule);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.match-columns button:first-child {flex:0 1 auto;max-width:30%;}
+.match-columns button[aria-pressed=true] {border-color:var(--vscode-contrastActiveBorder,transparent);}
 .match-search .match-column {
   width:100%;min-width:0;max-width:100%;font:inherit;padding:.2em .35em;
   color:var(--vscode-dropdown-foreground,CanvasText);background:var(--vscode-dropdown-background,Canvas);
