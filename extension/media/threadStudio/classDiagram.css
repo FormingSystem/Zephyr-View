@@ -151,6 +151,8 @@
 .uml-field-choices button:is(.uml-traced,[aria-pressed=true]) {border-color:var(--uml-action);
   background:color-mix(in srgb,var(--uml-action) 13%,var(--vscode-editor-background,Canvas));}
 .uml-field-choices button[aria-pressed=true] {text-decoration:underline; text-underline-offset:.18em;}
+.uml-field-choices button[data-field-step] {border-style:dashed;}
+.uml-field-choices button[data-field-step]:hover:enabled {background:var(--vscode-list-hoverBackground); text-decoration:underline;}
 .uml-card .uml-range {padding:.25em .75em; font-variant-numeric:tabular-nums;}
 :is(.uml-member-pages,.uml-member-walk) {display:grid; grid-template-columns:1.75em minmax(0,1fr) 1.75em 1.75em; border-bottom:1px solid var(--uml-border);}
 .uml-workspace :is(.uml-member-pages,.uml-member-walk) button {padding:.35em .15em; text-align:center; color:var(--uml-action); font-variant-numeric:tabular-nums; outline-offset:-2px;}

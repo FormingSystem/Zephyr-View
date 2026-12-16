@@ -65,7 +65,15 @@ globalThis.ZephyrClassDiagram = (() => {
         first.set(other,pages.length);
         for (let start=0;start<links.length;start+=compactMembers) {
           const batch=links.slice(start,start+compactMembers);
-          pages.push({groups:[[other,batch]],count:batch.length,start,total:links.length});
+          const slice={groups:[[other,batch]],count:batch.length,start,total:links.length};
+          // A single declaration can straddle a batch boundary. Cache only
+          // its immediate neighbours; source line equality is insufficient.
+          const key=fieldKey(batch[0].edge);
+          if (start && key && key===fieldKey(links[start-1].edge)) {
+            slice.before=links[start-1];
+            pages.at(-1).after=batch[0];
+          }
+          pages.push(slice);
         }
         page=undefined;
       } else {
@@ -987,7 +995,9 @@ globalThis.ZephyrClassDiagram = (() => {
         const next=this.grid.contains(item)?item:undefined;
         if (next!==this.preview) this.traceRelationship(next);
       };
-      this.grid.addEventListener('pointerover',event=>preview(event.target));
+      this.grid.addEventListener('pointerover',event=>{
+        if (!this.holdWire) preview(event.target);
+      });
       this.grid.addEventListener('pointerout',event=>preview(event.relatedTarget));
       this.grid.addEventListener('pointercancel',()=>preview());
       this.grid.addEventListener('focusin',event=>{
@@ -1001,6 +1011,7 @@ globalThis.ZephyrClassDiagram = (() => {
         view.setPointerCapture(e.pointerId);view.classList.add('dragging');
       });
       view.addEventListener('pointermove',e=>{
+        if (this.holdWire) {this.holdWire=false;preview(e.target);}
         if (drag) view.scrollTo(drag.left+drag.x-e.clientX,drag.top+drag.y-e.clientY);
       });
       view.addEventListener('lostpointercapture',()=>{drag=undefined;view.classList.remove('dragging');});
@@ -1730,30 +1741,38 @@ globalThis.ZephyrClassDiagram = (() => {
       fields.prepend(...earlier);
     }
 
-    // A shared row still opens its source. Only the visible declarators
-    // below it choose individual wires, even if the owner is a neighbour.
+    // A shared row still opens its source. Its choices locate the visible
+    // wires or continue across the batch boundary without pivoting types.
     fieldChoices(links) {
       const row=el('div','uml-field-choices');
       row.setAttribute('role','group');
       row.setAttribute('aria-label',this.t('此声明的关系','Links from this declaration'));
-      for (const {edge,index} of links) {
+      for (const {edge,index,step} of links) {
         const name=edge.label || this.index.labels.get(edge.to);
-        const action=button(name,()=>{
+        const action=button(step<0?'‹ '+name:step>0?name+' ›':name,event=>{
           if (this.stale || !this.grid.contains(action)) return;
+          // Paging places a different field under the stationary pointer.
+          // Keep the requested wire traced until the reader actually moves.
+          this.holdWire=Boolean(step && event.detail);
           const key='edge:'+index;
-          if (!this.followMemberMatch(key,'wire') && !this.followAdjacent(key,'wire') && !this.followPath(key,'wire')) {
-            if (this.selected!==key) {
-              this.remember(this.back);this.forward=[];
-              this.selected=key;this.controls();this.highlight();
-            }
+          const followed=step?this.followAdjacent(key,'wire'):
+            this.followMemberMatch(key,'wire') || this.followAdjacent(key,'wire') || this.followPath(key,'wire');
+          if (!followed && (step || this.selected!==key)) {
+            this.remember(this.back);this.forward=[];
+            this.selected=key;
+            if (step) {this.page+=step;this.render();}
+            else {this.controls();this.highlight();}
           }
           this.locator.prefer('wire');
           const label=this.grid.querySelector('button[data-uml-edge="'+index+'"]');
           label.focus({preventScroll:true});
           this.revealInCanvas(label,label);
         });
-        action.dataset.fieldEdge=index;
-        action.title=this.t('定位连线','Locate connection')+' · '+name+' → '+this.index.labels.get(edge.to);
+        if (step) action.dataset.fieldStep=step;
+        else action.dataset.fieldEdge=index;
+        const title=step<0?this.t('上一组同声明字段','Previous field in this declaration'):
+          step>0?this.t('下一组同声明字段','Next field in this declaration'):this.t('定位连线','Locate connection');
+        action.title=title+' · '+name+' → '+this.index.labels.get(edge.to);
         action.setAttribute('aria-label',action.title);
         action.disabled=this.stale;
         row.append(action);
@@ -1778,6 +1797,13 @@ globalThis.ZephyrClassDiagram = (() => {
         const id=link.edge.member;
         if (!shared.has(id)) shared.set(id,[]);
         shared.get(id).push(link);
+      }
+      const page=relationshipPages(this.index,this.focus)[this.page];
+      for (const [link,step] of [[page?.before,-1],[page?.after,1]]) {
+        if (link?.edge.from!==node.id) continue;
+        const choices=shared.get(link.edge.member);
+        if (step<0) choices?.unshift({...link,step});
+        else choices?.push({...link,step});
       }
       for (let i=start;i<end;i++) {
         const member=members[i];

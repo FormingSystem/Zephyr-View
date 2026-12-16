@@ -1020,6 +1020,29 @@ function check_group_ports(check,t) {
     'choose the reverse link while reading from the referenced type');
   view.update({nodes:[driver,...nodes.slice(1)],edges:next},true,'file:///driver.h',2);
   check(choose(2).disabled,'disable shared field choices on stale diagrams');
+
+  // Two separate declarations on one line. The first crosses two batch
+  // boundaries; the second must not be offered as part of the first.
+  const labels=Array.from({length:11},(_,i)=>'tx'+i);
+  const owner={...driver,members:[{name:'struct Queue *'+labels.join(', *'),line:22},{name:'struct Queue *other',line:22}]};
+  const batch=labels.concat('other').map((label,i)=>({...edges[2],member:i<11?0:1,label,line:22}));
+  view.update({nodes:[owner,nodes[2]],edges:batch},false,'file:///batch.h',3);
+  const step=n=>q('[data-field-step="'+n+'"]');
+  check(view.page===0 && !step(-1) && step(1).textContent.includes('tx5'),'offer the first field of the next batch');
+  choose(4).click();step(1).click();
+  check(view.page===1 && view.selected==='edge:5' && document.activeElement===q('button[data-uml-edge="5"]') &&
+    step(-1).textContent.includes('tx4') && step(1).textContent.includes('tx10'),'track both neighbours of the middle batch');
+  step(1).click();
+  check(view.page===2 && view.selected==='edge:10' && !step(1) && step(-1).textContent.includes('tx9') &&
+    choose(10) && !choose(11),'keep the last singleton visible and exclude the unrelated declaration on that line');
+  q('.uml-back').click();
+  check(view.page===1 && view.selected==='edge:5','undo a declaration page hop');
+  q('[data-uml-pivot="Queue"]').click();
+  step(-1).click();
+  check(view.page===0 && view.focus==='Queue' && view.selected==='edge:4' && !jumps.length,
+    'follow the previous batch from the receiving type without switching focus or opening the editor');
+  view.update({nodes:[owner,nodes[2]],edges:batch.slice(0,5).concat(batch[11])},false,'file:///batch.h',4);
+  check(!step(1) && !step(-1),'a break between declarations never creates a cross-page shortcut');
   view.dispose();view.root.remove();
 }
 
