@@ -1659,13 +1659,28 @@ test('preview both compared cards without changing the pin, editor or filtered r
       };
       const unrelated=q('.concurrency-side:last-child .concurrency-site');
       unrelated.getBoundingClientRect=()=>{throw Error('unrelated card measured');};
+      const cardBox=panel.card_box.bind(panel);
+      let measured=0;
+      panel.card_box=card=>{measured++;return cardBox(card);};
       trigger.click();
       const bar=q('.concurrency-graph-sites'),first=bar.firstElementChild;
-      check(centered(marker.card) && document.activeElement===first.nextElementSibling &&
-        first.nextElementSibling.textContent.includes('L82:'),'locate the last comparison at reading size');
+      const shared=bar.querySelector('.concurrency-locate-object'),other=bar.querySelector('button:last-of-type[aria-pressed]');
+      const arrows=()=>[...q('.concurrency-graph-sites').querySelectorAll('.concurrency-graph-arrow')].map(n=>n.dataset.flow).join();
+      const center=pair.primary.access.link.to;
+      check(centered(marker.card) && document.activeElement===other && other.textContent.includes('L82:') &&
+        other.textContent.includes('read_79') && first.textContent.includes('post') && shared.textContent.includes('done') &&
+        arrows()==='forward,forward','show the giving function, common object and exact taking function at reading size');
+      shared.click();
+      check(centered(center) && document.activeElement===shared && shared.getAttribute('aria-pressed')==='true' &&
+        other.getAttribute('aria-pressed')==='false' && !sent.length && pair.scope===scope && panel.pinned===pin,
+        'locate the distant shared object without inspecting it or measuring unrelated cards');
       first.click();
       check(centered(pair.primary.access.card) && first.getAttribute('aria-pressed')==='true' &&
         panel.root.scrollWidth<=panel.root.clientWidth+1,'switch to current without measuring the lane');
+      check(measured===3,'alternating between both endpoints and object measures each once');
+      delete unrelated.getBoundingClientRect;
+      panel.draw_wires();shared.click();
+      check(measured===4 && centered(center),'a new wire layout invalidates the shared object bounds');
       viewport.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Escape'}));
       check(!bar.isConnected && document.activeElement===trigger && camera.scale===1.35 && camera.x===-125 && camera.y===101 &&
         !sent.length && scope===pair.scope && pin===panel.pinned && marker===pair.marker &&
@@ -1677,9 +1692,18 @@ test('preview both compared cards without changing the pin, editor or filtered r
       check(!q('.concurrency-graph-sites') && camera.scale===1.35,'detached controls are inert');
       locate().click();
       check(q('.concurrency-graph-sites small') && pair.primary.access===pair.peer.access &&
-        pair.peer.index!==pair.primary.index,'different occurrences can belong to the same card');
+        pair.peer.index!==pair.primary.index && arrows()==='forward,reverse' &&
+        q('.concurrency-graph-sites button:first-child').textContent.includes('L2:'+(pair.primary.row.column+1)) &&
+        q('.concurrency-graph-sites button:last-of-type[aria-pressed]').textContent.includes('L2:'+(pair.peer.row.column+1)),
+        'two gives point into the object even when the card is shared');
       pair.toggle.click();
       check(!q('.concurrency-graph-sites') && !sent.length,'ending comparison releases the preview');
+      panel.inspect(marker.link.key);
+      pair.toggle.click();locate().click();
+      check(arrows()==='reverse,reverse' && panel.pinned===marker.link.key,
+        'keep the inspector order when pinned to the receiving wire');
+      pair.tags.querySelector('[data-kind=take]').click();locate().click();
+      check(arrows()==='reverse,forward' && !sent.length,'two takes both point out from the common object');
     }});
 });
 

@@ -2587,22 +2587,49 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const {x,y,scale,fitted}=camera;
       const bar=this.graphBar=el('div','concurrency-graph-sites');
       const live=()=>this.live() && panel.info.contains(bar);
-      const select=(target,other,label)=>{
-        const {access,row}=target;
-        const pick=button(label+' · '+position(row),()=>{
+      // Keep the inspector's order. Two readers (or two writers) point
+      // away from (or into) the same object, not from one site to another.
+      const {card,link}=primary.access,object=link.from===card?link.to:link.from;
+      // Cache at most three scene-space boxes for this preview. Panning
+      // and zooming keep them valid. A layout redraw replaces the wires.
+      const boxes=new Map();
+      let drawing=panel.wires;
+      const bounds=node=>{
+        if (drawing!==panel.wires) {
+          drawing=panel.wires;
+          boxes.clear();
+        }
+        if (!boxes.has(node)) boxes.set(node,panel.card_box(node));
+        return boxes.get(node);
+      };
+      const select=(label,name,title,first,second=first)=>{
+        const pick=button(el('span','',label),()=>{
           if (!live()) return;
-          for (const node of [current,comparison]) node.setAttribute('aria-pressed',String(node===pick));
-          const first=panel.card_box(access.card);
-          const second=other.access===access?first:panel.card_box(other.access.card);
+          for (const node of [current,shared,comparison]) node.setAttribute('aria-pressed',String(node===pick));
+          const a=bounds(first),b=bounds(second);
           camera.scale=1;
-          camera.centerPair(first,second);
+          camera.centerPair(a,b);
           pick.focus({preventScroll:true});
           bar.scrollIntoView({block:'end'});
         });
-        pick.title=access.fn.name+' · '+row.name+' · '+row.path+' · '+position(row);
+        pick.append(el('code','',name));
+        pick.title=title;
         return pick;
       };
-      const current=select(primary,peer,t('当前','Current')),comparison=select(peer,primary,t('对照','Compare'));
+      const site=({access,row,kind},other,label)=>{
+        const caption=[label,t(...accessLabels[kind]),position(row)].join(' · ');
+        return select(caption,access.fn.name,[access.fn.name,row.name,row.path,position(row)].join(' · '),
+          access.card,other.access.card);
+      };
+      const arrow=({access,kind},left)=>{
+        const node=el('span','concurrency-graph-arrow');
+        node.dataset.flow=kind==='access'?'neutral':(access.link.to===object)===left?'forward':'reverse';
+        node.setAttribute('aria-hidden','true');
+        return node;
+      };
+      const current=site(primary,peer,t('当前','Current')),comparison=site(peer,primary,t('对照','Compare'));
+      const shared=select(t('共用对象','Shared object'),object.label,object.node.dataset.tip,object);
+      shared.className='concurrency-locate-object';
       const back=button(t('返回对照','Back to comparison'),()=>{
         if (!live()) return;
         bar.remove();this.graphBar=undefined;
@@ -2610,9 +2637,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (fitted) camera.fit();else camera.apply();
         origin.focus({preventScroll:true});origin.scrollIntoView({block:'nearest'});
       },'concurrency-return-pair');
-      bar.append(current,comparison);
-      if (primary.access===peer.access) bar.append(el('small','',t('同一张卡片','Same card')));
-      bar.append(back);
+      bar.append(current,arrow(primary,true),shared,arrow(peer,false),comparison);
+      const same=primary.access===peer.access?el('small','',t('同一张卡片','Same card')):undefined;
+      bar.append(el('div','concurrency-graph-back',same,back));
       panel.info.prepend(bar);
       (item===primary?current:comparison).click();
     }

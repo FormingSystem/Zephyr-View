@@ -432,11 +432,27 @@
 .concurrency-compare-title code {min-width:0;font-family:var(--vscode-editor-font-family,monospace);}
 .concurrency-compare-title button {padding:.15em 0;}
 .concurrency-graph-sites {
-  flex:1 0 100%;display:flex;flex-wrap:wrap;gap:.35em .55em;align-items:center;
+  flex:1 0 100%;display:grid;gap:.3em;align-items:stretch;
+  grid-template-columns:minmax(0,1fr) auto minmax(0,.8fr) auto minmax(0,1fr);
   min-width:0;font-variant-numeric:tabular-nums;
 }
-.concurrency-graph-sites button[aria-pressed] {padding:.22em .45em;border-color:var(--diagram-accent);}
-.concurrency-graph-sites button:nth-child(2) {border-color:var(--diagram-irq);border-style:dashed;}
+.concurrency-graph-sites button[aria-pressed] {
+  display:grid;align-content:center;gap:.14em;text-align:center;padding:.3em .45em;border-color:var(--diagram-accent);
+}
+.concurrency-graph-sites button[aria-pressed] span {font-size:.9em;}
+.concurrency-graph-sites code {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 1em var(--vscode-editor-font-family,monospace);}
+.concurrency-graph-sites .concurrency-locate-object[aria-pressed] {border-color:var(--diagram-io);}
+.concurrency-graph-sites button[aria-pressed]:last-of-type {border-color:var(--diagram-irq);border-style:dashed;}
+.concurrency-graph-arrow {align-self:center;justify-self:center;font-size:1.2em;line-height:1;color:var(--diagram-accent);}
+.concurrency-graph-arrow:last-of-type {color:var(--diagram-irq);}
+.concurrency-graph-arrow::before {content:'─';}
+.concurrency-graph-arrow[data-flow=forward]::before {content:'→';}
+.concurrency-graph-arrow[data-flow=reverse]::before {content:'←';}
+.concurrency-graph-back {grid-column:1/-1;display:flex;align-items:center;}
+@container (max-width:440px) {
+  .concurrency-graph-sites {grid-template-columns:minmax(0,1fr);gap:.08em;}
+  .concurrency-graph-arrow {transform:rotate(90deg);}
+}
 .concurrency-graph-sites button[aria-pressed=true] {
   background:var(--vscode-list-activeSelectionBackground,var(--diagram-accent));
   color:var(--vscode-list-activeSelectionForeground,Canvas);
