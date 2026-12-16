@@ -53,6 +53,7 @@ globalThis.ZephyrCallSources=(()=>{
       this.action=nav.action.bind(nav);
       this.descriptions=new WeakMap();
       this.positions=new WeakMap();
+      this.siteLists=new WeakMap();
       this.sequences=new WeakMap();
       this.filters=new WeakMap();
       this.sourceOrder=false;
@@ -261,7 +262,7 @@ globalThis.ZephyrCallSources=(()=>{
       let cursor=-1,first=0,end=0;
       const count=ThreadStudioUI.el('span','call-site-count');
       count.setAttribute('aria-live','polite');
-      const jump=(index,keyboard=false)=>{
+      const jump=index=>{
         const site=sites[index];
         if (!site) return;
         const direction=index>cursor?'next':'previous';
@@ -272,7 +273,7 @@ globalThis.ZephyrCallSources=(()=>{
         const key=index===0?'next':index===sites.length-1?'previous':direction;
         const control=item.closest('.call-group')?.querySelector('.call-site-'+key) ||
           item.closest('.call-ordered')?.querySelector('.call-site-'+key);
-        (keyboard || !control ? item : control).focus({preventScroll:true});
+        (control || item).focus({preventScroll:true});
       };
       const arrow=(label,key,delta)=>{
         const button=this.action(delta<0?'↑':'↓',()=>jump(cursor+delta),'call-site-'+key);
@@ -347,19 +348,46 @@ globalThis.ZephyrCallSources=(()=>{
         next.disabled=index===sites.length-1;
         count.textContent=(index<0?'–':index+1)+' / '+sites.length;
       }
-      choices.addEventListener('keydown',event=>{
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
-        const item=event.target.closest('.call-site');
-        if (!item) return;
-        const index=Number(item.dataset.index);
-        const to={ArrowUp:index-1,ArrowDown:index+1,Home:0,End:sites.length-1}[event.key];
-        if (to===undefined) return;
-        event.preventDefault();
-        event.stopPropagation();
-        jump(to,true);
-      });
       follow(selected);
       return {follow,has:site=>indices.has(site)};
+    }
+
+    adjacentGroup(item,forward) {
+      let row=item.closest('.call-group');
+      if (!row) return; // Source order is already one sequence.
+      const sibling=forward?'nextElementSibling':'previousElementSibling';
+      // Reuse the drawer's paging and filter. Async rows have no call sites.
+      while (row[sibling]) {
+        if (row[sibling].matches('.call-more-results')) row[sibling].click();
+        row=row[sibling];
+        if (!row) return;
+        if (row.matches('.call-group')) return this.siteLists.get(row.querySelector('.call-sites'));
+      }
+    }
+
+    // Use the filtered group, not just its mounted page. A previous group
+    // can end on a page which has never been painted.
+    moveSite(event) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+      const {nav}=this;
+      const item=event.target.closest('.call-site');
+      if (!item || !nav.root.contains(item) || nav.root.hidden || nav.model!==nav.view.model) return;
+      let group=this.siteLists.get(item.closest('.call-sites'));
+      if (!group) return;
+      const index=Number(item.dataset.index);
+      const to={ArrowUp:index-1,ArrowDown:index+1,Home:0,End:group.sites.length-1}[event.key];
+      if (!Number.isInteger(to)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      let site=group.sites[to];
+      if (!site) {
+        const forward=to>=0;
+        group=this.adjacentGroup(item,forward);
+        if (!group) return;
+        site=group.sites.at(forward?0:-1);
+      }
+      group.activate(site);
+      nav.buttons.get(site)?.focus({preventScroll:true});
     }
 
     matchingSites(row,tokens) {
@@ -460,6 +488,7 @@ globalThis.ZephyrCallSources=(()=>{
         ...bySite,direct:true,
         build:sites=>{
           const choices=el('div','call-sites call-occurrences');
+          this.siteLists.set(choices,{sites,activate});
           nav.groups.add(this.occurrences({sites,name:t('按源码','Source order'),choices,header,
             activate,makeSite,selected:nav.selectedSite}));
           return choices;
@@ -818,6 +847,7 @@ globalThis.ZephyrCallSources=(()=>{
     rows(list,rows,count=rows.length,firstPage=this.restoreCount || pageSize) {
       const {el}=ThreadStudioUI,{nav,t}=this;
       const body=el('div','call-results');
+      if (list.classList.contains('call-direct-list')) body.addEventListener('keydown',event=>this.moveSite(event));
       const choice=list.classList.contains('call-choice-list') && this.choices.at(-1);
       const render=()=>{
         nav.buttons.clear();
@@ -956,8 +986,8 @@ globalThis.ZephyrCallSources=(()=>{
       const go=this.action('↵',()=>locate(true),'call-match-go');
       go.title=t('选中匹配的调用','Select matching call')+' · Enter';
       go.setAttribute('aria-label',go.title);
-      search.title+=t('。↓ 聚焦匹配的调用，Enter 选中，Esc 返回筛选框。',
-        '. ↓ focuses the matching call. Enter selects it. Esc returns to the filter.');
+      search.title+=t('。↓ 聚焦匹配的调用，Enter 选中。聚焦后用 ↑↓ 逐处查看，Esc 返回筛选框。',
+        '. ↓ focuses the matching call. Enter selects it. Use ↑↓ to step through call sites. Esc returns to the filter.');
       search.setAttribute('aria-label',search.title);
       bar.append(go);
       search.addEventListener('keydown',event=>{

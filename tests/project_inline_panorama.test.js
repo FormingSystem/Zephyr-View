@@ -859,6 +859,14 @@ test('caller file scope distinguishes equal basenames and retains a specific sit
       q('.call-site[aria-pressed=true]')?.dataset.site===id && messages.length===before,'restore exact site locally');
     choose(1);
     check(!q('.call-filter-back'),'new file selection ends the preview');
+    const [first,second]=all('.call-group');
+    const last=first.querySelectorAll('.call-site')[1],next=second.querySelector('.call-site');
+    last.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+    check(q('.call-site[aria-pressed=true]')===next && document.activeElement===next &&
+      picker.selectedIndex===1 && messages.length===before,'next caller previews its path within the file');
+    next.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}));
+    check(q('.call-site[aria-pressed=true]')===last && document.activeElement===last && messages.length===before,
+      'return to the preceding caller’s last site without opening its function');
     q('.call-origins').click();
     check(!q('.call-file-scope') && q('.call-origin'),'entry search is independent of a direct caller file');
     q('.call-direct').click();
@@ -1301,6 +1309,55 @@ test('switch between function groups and source order without moving the editor 
       'retain the exact occurrence when returning within a large function group');
   }));
 
+test('direct groups step across single sites, unmounted occurrences and filtered result pages',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {','  first();',...Array(55).fill('  repeated();'),
+      ...Array.from({length:27},(_,i)=>'  read_'+i+'();'),'  return 0;','}'],
+    'drivers/sensors/platform/long_directory_name/peripheral_callbacks.c':['void first(void) {}','void repeated(void) {}',
+      ...Array.from({length:27},(_,i)=>'void read_'+i+'(void) {}')]
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Groups',trusted:true});receive(model);
+    const request=messages.findLast(m=>m.op==='controlFlow');
+    receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    const {calls}=model.functions.find(fn=>fn.id===request.id);
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const q=s=>path.querySelector(s),all=s=>[...path.querySelectorAll(s)];
+    q('.call-down').click();
+    const step=(key,extra={})=>document.activeElement.dispatchEvent(
+      new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...extra}));
+    const at=i=>q('.call-site[aria-pressed=true]')?.dataset.site===String(calls[i].id) &&
+      document.activeElement===q('.call-site[aria-pressed=true]') && messages.at(-1).id===calls[i].id;
+    const first=q('.call-site'),before=messages.length;
+    first.focus();
+    step('ArrowUp');step('ArrowDown',{isComposing:true});step('ArrowDown',{ctrlKey:true});
+    check(messages.length===before && document.activeElement===first,'stop at the top and respect modified keys');
+    step('ArrowDown');
+    check(at(1),'a single site can advance to a group');
+    all('.call-group')[2].querySelector('.call-site').focus();
+    step('ArrowUp');
+    check(at(55) && all('.call-group')[1].querySelectorAll('.call-site').length<=24,
+      'previous group lands on its last occurrence without expanding intermediate pages');
+    step('Home');check(at(1),'Home stays within the current function');
+    step('End');step('ArrowDown');check(at(56),'End followed by Down reaches the next function');
+    const search=q('.call-filter');
+    search.value='read_';search.dispatchEvent(new Event('input'));
+    check(all('.call-group').length===24 && q('.call-more-results'),'defer groups beyond the first page');
+    const firstMatch=q('.call-site');
+    all('.call-site').at(-1).focus();
+    step('ArrowDown');
+    check(at(80) && q('.call-site')===firstMatch && all('.call-group').length===27 &&
+      !q('.call-more-results') && search.value==='read_','continue within the filtered results without rebuilding');
+    step('ArrowDown');step('ArrowDown');
+    const end=messages.length;
+    step('ArrowDown');
+    check(at(82) && messages.length===end && messages.slice(before).every(m=>m.op==='reveal'),
+      'stop at the final single site without entering a function');
+    step('ArrowUp');check(at(81),'step between two single sites');
+    step('Escape');check(document.activeElement===search,'return to the same filtered list');
+  }));
+
 test('a heavily repeated call pages its locations and follows the editor outside the first batch',browser_required,t=>
   runStudio(t,application({
     'main.c':['int main(void) {',...Array.from({length:65},(_,i)=>'  emit('+i+');'),'  return 0;','}'],
@@ -1383,7 +1440,7 @@ test('work submission and handler jumps cross an async boundary and return to th
     'main.c':[
       'static void save_work_fn(struct k_work *item) { commit_config(); }',
       'static K_WORK_DEFINE(save_work,save_work_fn);',
-      'void key_isr(void) { k_work_submit(&save_work); k_work_submit(&save_work); }',
+      'void key_isr(void) { k_work_submit(&save_work); k_work_submit(&save_work); clear_irq(); }',
       'int main(void) { IRQ_CONNECT(18,1,key_isr,0,0); k_work_submit(&save_work); return 0; }'
     ],
     'storage.c':['void commit_config(void) { save_config(); }','void save_config(void) {','  persist();','}']
@@ -1431,6 +1488,12 @@ test('work submission and handler jumps cross an async boundary and return to th
     click('.call-up');click('.call-async');click('.work-submit');click('.call-down');
     const buttons=all('.work-handler');
     check(buttons.length===2 && buttons[0].getAttribute('aria-pressed')==='true','active site highlighted');
+    const [direct]=all('.call-site'),before=messages.length;
+    check(all('.call-site').length===1 && direct.dataset.site===String(isr.calls[2].id),'only the IRQ clear is synchronous');
+    direct.focus();
+    direct.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}));
+    check(document.activeElement===direct && messages.length===before && levels()===String(isr.id),
+      'the preceding async handlers are not targets of a synchronous step');
     buttons[1].click();
     check(levels()===String(handler.id) && messages.at(-1).id===handler.id,'independent handler flow');
     answer();

@@ -352,8 +352,12 @@ globalThis.ZephyrCallNavigation=(()=>{
       const list=item.closest('.call-direct-list .call-results');
       if (!list?.isConnected) return;
       // Follow the editor inside the drawer without scrolling the flow canvas.
-      const area=list.getBoundingClientRect(),box=item.getBoundingClientRect();
-      const header=item.closest('.call-group')?.querySelector('.call-site-header');
+      const area=list.getBoundingClientRect();
+      const row=item.closest('.call-group');
+      const header=row?.querySelector('.call-site-header');
+      // A single guarded site may wrap below its function name in a split editor.
+      const single=row && !header && row.getBoundingClientRect();
+      const box=single && single.height<=area.height ? single : item.getBoundingClientRect();
       const top=area.top+(header?.offsetHeight || 0);
       if (box.bottom>area.bottom) list.scrollTop+=box.bottom-area.bottom;
       else if (box.top<top) list.scrollTop-=top-box.top;
@@ -576,6 +580,7 @@ globalThis.ZephyrCallNavigation=(()=>{
         this.openSite(site);
       };
       const makeSite=(site,index=0)=>this.siteButton(site,index,detailed,activate);
+      this.sources.siteLists.set(choices,{sites,activate});
       if (sites.length===1) choices.append(makeSite(sites[0]));
       else this.groups.add(this.sources.occurrences({sites,name,choices,header,activate,makeSite,selected:chosen()}));
       row.append(choices);
@@ -593,6 +598,7 @@ globalThis.ZephyrCallNavigation=(()=>{
       this.buttons.set(site,item);
       item.dataset.site=site.id;
       item.dataset.index=index;
+      item.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown Home End');
       item.title=site.path+' · '+position(site);
       if (detailed) {
         const {expression,guards}=this.sources.describe(site);

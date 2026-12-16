@@ -382,6 +382,9 @@
 .call-list>.call-warning {display:block;padding:.4em .55em;}
 .call-empty {color:var(--diagram-muted);}
 .call-group {flex-wrap:wrap;padding:.25em .1em;border-bottom:1px solid color-mix(in srgb,var(--diagram-border) 65%,transparent);}
+.call-direct-list .call-group:has(.call-site:focus-visible) {
+  background:color-mix(in srgb,var(--diagram-accent) 6%,transparent);
+}
 .call-name,.call-file {min-width:0;max-width:100%;overflow-wrap:anywhere;}
 .pan-call-path .call-name {white-space:normal;text-align:left;}
 .call-file {color:var(--diagram-muted);}
@@ -421,6 +424,8 @@
 .call-site-count {color:var(--diagram-muted);font-variant-numeric:tabular-nums;}
 .call-site-controls button {border-color:var(--diagram-border);padding:.18em .45em;}
 @container (max-width:34em) {
+  .call-group>.call-name {flex:1 1 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .call-group>.call-file {order:1;flex:1 0 100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .call-site-header .call-file {display:none;}
   .call-site-header .call-prompt {flex-basis:100%;}
   .call-site-header {flex-wrap:wrap;}
