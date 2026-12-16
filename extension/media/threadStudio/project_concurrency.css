@@ -85,6 +85,7 @@
 .concurrency-action[data-kind=irq] {border-color:var(--diagram-irq);}
 .concurrency-origin-panel {padding-block:.38rem .2rem;}
 .concurrency-origin-tools {padding-block:.3rem;}
+.concurrency-return-results::before {content:"↶ ";}
 .concurrency-page-seek {
   display:grid;grid-template-columns:minmax(3rem,1fr) auto minmax(0,1.3fr);
   align-items:center;gap:.4rem;flex:1 1 100%;min-width:0;

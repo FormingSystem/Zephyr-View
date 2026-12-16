@@ -189,9 +189,13 @@ test('IRQ bindings page exact vectors, handler sources and same-line registratio
       check(panel.data.interrupts.get(panel.selected)===irq,'source echo preserves inspected registration');
       type('SERIAL_IRQ');
       check(!q(pick) && !q('.concurrency-irq-locate').hidden,'reveal affordance when hidden by combined filters');
+      const prior=list.matches;
       q('.concurrency-irq-locate').click();
       check(input.value==='' && list.start===78 && document.activeElement===q(pick+'[aria-pressed=true]') &&
         q('.irq-binding code').textContent==='unknown','reveal exact last-page row and retain unresolved handlers');
+      q('.concurrency-irq-locate.concurrency-return-results').click();
+      check(!q(pick) && list.matches===prior && document.activeElement===input && input.value==='SERIAL_IRQ' && list.repeatOnly &&
+        panel.data.interrupts.get(panel.selected)===irq && sent.length===1,'restore empty repeated-IRQ results without losing the exact selection');
       check(restore() && input.value==='IRQ 7 TIMER timers.c L84:32' && all(pick).length===1,'restore original search with graph history');
       all('.concurrency-inspector button').find(b=>/返回中断绑定|Back to IRQ list/.test(b.textContent)).click();
       check(document.activeElement===q(pick) && input.value,'return preserves matching filters');
@@ -353,7 +357,10 @@ test('thread groups filter by registration and follow exact calls without rebuil
       locate.click();
       check(next.disabled && input.value==='' && q('.concurrency-origin[aria-pressed=true]').textContent.includes('worker_29'),
         'reveal a selected entry outside the current filter on its original page');
-      previous.click();locate.click();
+      locate.click();
+      check(input.value==='missing' && !q('.concurrency-origin') && document.activeElement===input &&
+        q('.concurrency-route-choice')===route,'return to the masked origin search without recomputing the route');
+      locate.click();previous.click();locate.click();
       check(next.disabled && sent.length===messages && q('.concurrency-site')===diagram,'paging and locating leave the source and diagram alone');
       check(panel.root.scrollWidth<=panel.root.clientWidth+1,'the expanded list fits the narrowest panel');
       panel.update({...model,revision:8});
@@ -2688,7 +2695,19 @@ test('large site and comparison entry lists filter by registration while keeping
       locate.click();
       check(path===q('.concurrency-route-end') && !input.value && document.activeElement.textContent.includes('worker_79'),
         'locate clears only the masking filter and restores the selected page');
+      locate.click();
+      check(!entries().length && input.value==='no-such-entry' && document.activeElement===input &&
+        q('[data-entry-kind=thread][aria-pressed=true]'),'back retains both query and thread filter');
+      query(input,'worker_1');
+      q('.concurrency-site-origins .concurrency-origin-pages button:nth-child(2)').click();
+      const prior=panel.finder.comparison.current.filter.matches,head=entries()[0].textContent;
+      locate.click();locate.click();
+      check(input.value==='worker_1' && panel.finder.comparison.current.filter.matches===prior &&
+        entries()[0].textContent===head && path===q('.concurrency-route-end') && !sent.length,
+        'restore the exact matched page without rescanning or changing the route');
+      locate.click();
       query(input,'worker_79');
+      check(locate.hidden && !locate.classList.contains('concurrency-return-results'),'a new search discards the old return location');
       q('.concurrency-compare').click();
       const right=q('.concurrency-compare-side:last-child .concurrency-entry-search');
       query(right,'reader');key(right,'Enter');
@@ -2780,7 +2799,16 @@ test('revisit comparison groups and locate either registration without aligning 
       group('shared');locators()[0].click();
       check(field().value==='Worker_' && selected().length===1 && document.activeElement===selected()[0] &&
         selected()[0].textContent.includes('worker_76'),'keep a compatible filter and focus the current registration');
-      filter('IRQ 7');locators()[1].click();
+      locators()[0].click();
+      const back=q('.concurrency-entry-comparison .concurrency-return-results');
+      back.click();
+      check(picker.filter.matches===matches && field().value==='Worker_' && first().textContent.includes('worker_30') &&
+        document.activeElement===field() && locators().length===2 && !sent.length,
+        'visiting both registrations returns to the same filtered page in one step');
+      filter('IRQ 7');back.click();
+      check(field().value==='IRQ 7' && !q('.concurrency-entry-comparison .concurrency-return-results'),
+        'a detached return button cannot replace the new search');
+      locators()[1].click();
       check(!field().value && selected()[0].textContent.includes('worker_0') && document.activeElement===selected()[0] &&
         locators().length===1 && !sent.length && panel.pinned===pin && chain.length===2 &&
         chain.every((node,i)=>node===all('.concurrency-route-end')[i]),'unmask the other side without changing either path');

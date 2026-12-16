@@ -313,6 +313,38 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
   }
 
+  // A locate action is a temporary detour inside one list. Reuse its
+  // button while the located page is active, without adding a history visit.
+  class registration_locator {
+    constructor(t,label,visit,style) {
+      this.label=label;
+      this.node=button(label,()=>{
+        if (this.node.hidden || !this.node.isConnected) return;
+        if (this.back) {
+          const restore=this.back;
+          this.update(false);
+          restore();
+          return;
+        }
+        const back=visit();
+        if (!back) return;
+        this.back=back;
+        this.node.textContent=t('返回结果','Back to results');
+        this.node.classList.add('concurrency-return-results');
+        this.node.hidden=false;
+      },style);
+    }
+
+    update(hidden) {
+      if (this.back) {
+        this.back=undefined;
+        this.node.textContent=this.label;
+        this.node.classList.remove('concurrency-return-results');
+      }
+      this.node.hidden=hidden;
+    }
+  }
+
   class origin_filter {
     constructor(finder) {
       this.finder=finder;
@@ -341,18 +373,25 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.counter.setAttribute('aria-label',t('匹配的来源','Matching origins'));
       this.previous=button(t('上一页','Previous page'),()=>this.page(this.offset-result_page),'concurrency-origin-prev');
       this.next=button(t('下一页','Next page'),()=>this.page(this.offset+result_page),'concurrency-origin-next');
-      this.locate=button(t('定位已选来源','Locate selected origin'),()=>{
-        const index=this.matches.indexOf(this.selected);
+      this.locator=new registration_locator(t,t('定位已选来源','Locate selected origin'),()=>{
+        if (!this.selected || !this.matches) return;
+        const {query,kind,offset}=this.snapshot(),matches=this.matches;
+        const index=matches.indexOf(this.selected);
         if (index<0) {
           this.search.value='';this.kind='all';
           this.filter(this.rows.indexOf(this.selected));
         } else this.page(index);
         this.controls.get(this.selected)?.focus();
+        return ()=>{
+          this.search.value=query;this.kind=kind;
+          this.filter(offset,matches);
+          this.search.focus();
+        };
       },'concurrency-origin-locate');
       this.seek=new registration_seek(t,t('跳到来源页','Jump to origin page'),()=>this.matches,
         index=>this.page(index),item=>item.entry);
       this.tools=el('div','concurrency-origin-tools',this.search,this.types,
-        el('div','concurrency-origin-pages',this.previous,this.counter,this.next),this.locate,this.seek.root);
+        el('div','concurrency-origin-pages',this.previous,this.counter,this.next),this.locator.node,this.seek.root);
       this.list=el('div','concurrency-origin-list');
       this.body=el('section','concurrency-origin-panel',el('small','concurrency-note',
         t('按静态调用关系统计，同一访问可属于多个入口。','Static calls only. The same access can belong to multiple entries.')),this.tools,
@@ -423,14 +462,14 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
     }
 
-    filter(offset=0) {
+    filter(offset=0,restored) {
       if (!this.rows || this.finder.panel.finder!==this.finder) return;
       const query=this.search.value.toLowerCase().trim();
       if (!this.matches || this.query!==query || this.category!==this.kind) {
         const {exact,terms,accepts}=registration_terms(query);
         const base=this.matches && !this.exact && this.category===this.kind && query.startsWith(this.query)?this.matches:this.rows;
-        this.matches=base.filter(({kind,entry,text})=>(this.kind==='all' || kind===this.kind) &&
-          accepts(entry) && terms.every(word=>text.includes(word)));
+        this.matches=restored || (!query && this.kind==='all'?this.rows:base.filter(({kind,entry,text})=>
+          (this.kind==='all' || kind===this.kind) && accepts(entry) && terms.every(word=>text.includes(word))));
         this.query=query;this.category=this.kind;this.exact=exact;
         for (const tag of this.types.children) tag.setAttribute('aria-pressed',String(tag.dataset.kind===this.kind));
       }
@@ -447,7 +486,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.previous.disabled=!this.offset;this.next.disabled=end===total;
       this.counter.textContent=total>result_page?(this.offset+1)+'–'+end+' / '+total:total+' / '+this.rows.length;
       const visible=this.matches.slice(this.offset,end);
-      this.locate.hidden=!this.selected || visible.includes(this.selected);
+      this.locator.update(!this.selected || visible.includes(this.selected));
       if (visible.length===this.visible?.length && visible.every((row,i)=>this.visible[i]===row)) return;
       this.visible=visible;
       this.controls.clear();this.list.replaceChildren();
@@ -511,7 +550,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.controls.get(this.selected)?.setAttribute('aria-pressed','false');
       this.selected=origin;
       if (!origin?.entry) this.allObjects=false;
-      this.locate.hidden=!origin || this.controls.has(origin);
+      this.locator.update(!origin || this.controls.has(origin));
       this.clear.hidden=!origin;
       this.calls=undefined;
       if (!origin) return;
@@ -985,6 +1024,14 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.seek=new registration_seek(t,t('跳到入口页','Jump to entry page')+' · '+placeholder,()=>this.matches,refresh);
       this.root=el('div','concurrency-entry-filter',this.input,this.kinds,this.handlers,this.seek.root);
       this.root.hidden=true;
+      this.returnTo=start=>{
+        const saved={...this.snapshot(),matches:this.matches};
+        return ()=>{
+          this.show(this.entries,saved);
+          refresh(start);
+          this.input.focus();
+        };
+      };
       this.update=(kind,group=this.group)=>{
         if (!finder.panel.info.contains(this.root) || this.root.hidden) return;
         this.filter(kind,group);
@@ -1133,12 +1180,14 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.count=el('strong','');
       this.prev=button(t('上一页','Previous page'),()=>this.page(this.start-result_page));
       this.next=button(t('下一页','Next page'),()=>this.page(this.start+result_page));
-      this.locate=button(t('定位已选入口','Locate selected entry'),()=>{
+      this.locator=new registration_locator(t,t('定位已选入口','Locate selected entry'),()=>{
         if (!this.origin || !this.access) return;
+        const back=this.filter.returnTo(this.start);
         this.locate_entry(this.origin.entry);
         this.list.querySelector('[aria-pressed=true]')?.focus();
-      });
-      this.pager=el('div','concurrency-origin-pages',this.prev,this.next,this.locate);
+        return back;
+      },'concurrency-entry-locate');
+      this.pager=el('div','concurrency-origin-pages',this.prev,this.next,this.locator.node);
       this.follow=button(t('跟踪该入口','Follow this entry'),()=>{
         if (this.origin && panel.info.contains(this.root)) finder.follow(this);
       },'concurrency-follow-entry');
@@ -1183,6 +1232,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (this.access!==access || saved) this.byHandler=undefined;
       if (!access) {
         this.access=this.item=undefined;
+        this.locator.update(true);
         this.set_entry();
         this.visible=undefined;
         this.filter.show();
@@ -1222,7 +1272,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         }
       }
       this.set_entry(entry);
-      this.locate.hidden=true;
+      this.locator.update(true);
       for (const node of this.list.children) node.setAttribute('aria-pressed',String(node===pick));
       this.path.show(this.origin,this.item,false,via);
       if (!remember) return;
@@ -1259,8 +1309,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.prev.hidden=this.next.hidden=size<=result_page;
       this.prev.disabled=this.start===0;this.next.disabled=end===size;
       const visible=entries.slice(this.start,end);
-      this.locate.hidden=!this.origin || visible.includes(this.origin.entry);
-      this.pager.hidden=this.prev.hidden && this.locate.hidden;
+      this.locator.update(!this.origin || visible.includes(this.origin.entry));
+      this.pager.hidden=this.prev.hidden && this.locator.node.hidden;
       if (size && visible.length===this.visible?.length && visible.every((entry,i)=>entry===this.visible[i])) {
         visible.forEach((entry,i)=>this.list.children[i].setAttribute('aria-pressed',String(entry===this.origin?.entry)));
         return;
@@ -1761,6 +1811,14 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     locate(entry) {
+      // Visiting both sides in succession still returns to the original page.
+      let back=this.locations.querySelector('.concurrency-return-results');
+      if (!back) {
+        const restore=this.filter.returnTo(this.start);
+        back=button(this.pair.panel.t('返回结果','Back to results'),()=>{
+          if (this.pair.live() && this.locations.contains(back)) restore();
+        },'concurrency-return-results');
+      }
       let index=this.filter.matches.indexOf(entry);
       if (index<0) {
         index=this.filter.entries.indexOf(entry);
@@ -1768,6 +1826,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         this.filter.show(this.filter.entries);
       }
       this.page(index-index%result_page);
+      this.locations.append(back);
       this.options.get(entry)?.focus();
     }
 
@@ -3092,11 +3151,18 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.count.setAttribute('aria-label',t('匹配的中断绑定','Matching IRQ bindings'));
       this.prev=button(t('上一页','Previous page'),()=>this.page(this.start-result_page));
       this.next=button(t('下一页','Next page'),()=>this.page(this.start+result_page));
-      this.locate=button(t('定位已选中断','Locate selected IRQ'),()=>this.reveal(),'concurrency-irq-locate');
+      this.locator=new registration_locator(t,t('定位已选中断','Locate selected IRQ'),()=>{
+        const saved=this.snapshot(),matches=this.matches;
+        this.reveal();
+        return ()=>{
+          this.restore(saved,matches);
+          this.search.focus();
+        };
+      },'concurrency-irq-locate');
       this.list=el('div','concurrency-irq-list');
       this.seek=new registration_seek(t,t('跳到中断绑定页','Jump to IRQ binding page'),()=>this.matches,index=>this.page(index));
       const tools=el('div','concurrency-entry-tools concurrency-irq-tools',el('h3','',t('中断绑定','Interrupt bindings')),
-        this.search,this.only,el('div','concurrency-origin-pages',this.prev,this.count,this.next),this.locate,this.seek.root);
+        this.search,this.only,el('div','concurrency-origin-pages',this.prev,this.count,this.next),this.locator.node,this.seek.root);
       panel.interrupts.append(tools,this.list);
       this.search.onkeydown=event=>{
         if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
@@ -3128,21 +3194,21 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return this[key].get(value) || [];
     }
 
-    filter(start=0) {
+    filter(start=0,restored) {
       if (this.panel.irqList!==this) return;
       const query=this.search.value.trim().toLowerCase().replace(/^(\d+)(?=\s|$)/,'irq $1');
       const {terms,at,irq,location}=registration_terms(query);
       const words=terms.filter(word=>word!==at);
       const base=irq?this.exact('numbers',irq[1]):at?this.exact('lines',at.slice(1).split(':')[0]):
         this.repeatOnly?this.repeated:this.bindings;
-      this.matches=!query?base:base.filter(row=>{
+      this.matches=restored || (!query?base:base.filter(row=>{
         if (this.repeatOnly && !row.peers.length || !location(row)) return false;
         if (!words.length) return true;
         if (!this.text.has(row)) this.text.set(row,[irq_name(row),row.number,row.irqAlias,row.handler,row.expression,
           row.api,row.path,this.endpoint(row)?.path].join(' ').toLowerCase());
         const text=this.text.get(row);
         return words.every(word=>text.includes(word));
-      });
+      }));
       this.only.setAttribute('aria-pressed',String(!!this.repeatOnly));
       this.page(start);
     }
@@ -3151,10 +3217,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return {query:this.search.value,repeated:!!this.repeatOnly,start:this.start};
     }
 
-    restore({query='',repeated=false,start=0}={}) {
+    restore({query='',repeated=false,start=0}={},matches) {
       this.search.value=this.search.hidden?'':query;
       this.repeatOnly=!this.only.hidden && repeated;
-      this.filter(start);
+      this.filter(start,matches);
     }
 
     reveal() {
@@ -3176,7 +3242,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     mark(selected) {
-      this.locate.hidden=!selected || this.visible.includes(selected);
+      this.locator.update(!selected || this.visible.includes(selected));
       for (const [i,node] of this.list.querySelectorAll('.concurrency-irq-pick').entries())
         node.setAttribute('aria-pressed',String(this.visible[i]===selected));
     }
