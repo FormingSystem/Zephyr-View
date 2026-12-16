@@ -1684,13 +1684,32 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return {a:this.left[match.start+i],b:this.right[match.peerStart+i]};
     }
 
+    // Keep a compact walk cheap: only the offset survives until expansion.
+    // An already open list or a saved query owns its own reading position.
+    compactLabel(match,toggle) {
+      const {t}=this.pair.panel;
+      const label=match.prefix?t('浏览共用路径','Browse shared path'):t('查看共用调用段','Browse shared calls');
+      const row=match.resume===undefined?null:this.left[match.start+match.resume].row;
+      const hint=row?' · '+row.name+' · '+position(row):'';
+      toggle.textContent='… +'+(match.size-2)+hint;
+      toggle.title=label+hint;
+      toggle.setAttribute('aria-label',toggle.title+' · '+match.size);
+    }
+
     // A compact summary keeps the whole segment addressable, even when
     // only the ends are shown. A filtered page supplies its own call order.
     callResult(source,owner,match,index,page) {
       const locate=button('◎',()=>{
         if (owner.hidden || !owner.isConnected || !owner.contains(locate)) return;
         const route={match,index,...(page || {
-          size:match.size,at:i=>this.callAt(match,i),reveal:()=>locate,summary:true
+          size:match.size,at:i=>this.callAt(match,i),summary:true,
+          reveal:i=>{
+            if (match.size>3 && !match.open && !match.browse?.query) {
+              match.resume=i>0 && i<match.size-1?i:undefined;
+              this.compactLabel(match,owner.querySelector('[aria-expanded=false]'));
+            }
+            return locate;
+          }
         })};
         const {a,b}=route.at(index);
         this.linkPaths(a,b,locate,owner,route);
@@ -1915,6 +1934,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     browse(match,chain=this.chain) {
       const {pair}=this,{t}=pair.panel;
       const state=match.browse??={value:'',start:0,unfiltered:0};
+      if (match.resume!==undefined) {
+        state.anchor=match.resume;
+        state.start=state.unfiltered=state.anchor-state.anchor%result_page;
+        match.resume=undefined;
+      }
       const input=el('input','concurrency-entry-search');
       input.type='search';
       input.value=state.value;
@@ -2032,7 +2056,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const call=i=>{
         const {row}=this.left[start+i];
         const source=this.source('',row.name,row,'concurrency-shared-call',this.chain);
-        this.chain.append(this.callResult(source,this.chain,match,i));
+        const result=this.callResult(source,this.chain,match,i);
+        if (expanded && i===match.resume) result.setAttribute('aria-current','location');
+        this.chain.append(result);
       };
       const label=t('共用调用段','Shared calls');
       this.chain.append(el('strong','',label+' · '+size));
@@ -2040,21 +2066,23 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         for (let i=0;i<size;i++) call(i);
         return;
       }
-      const toggle=button(expanded?t('收起','Collapse'):'… +'+(size-2),()=>{
+      const toggle=button(expanded?t('收起','Collapse'):'',()=>{
         if (!this.pair.live() || !this.chain.contains(toggle)) return;
         this.calls(!expanded);
-        const target=this.chain.querySelector(expanded?'[aria-expanded]':'.concurrency-shared-call');
+        const target=expanded?this.chain.querySelector('[aria-expanded]'):
+          this.chain.querySelector('[aria-current=location] .concurrency-shared-call') || this.chain.querySelector('.concurrency-shared-call');
         (target || this.chain.querySelector('input')).focus();
       });
       toggle.setAttribute('aria-expanded',String(expanded));
-      toggle.title=expanded?t('收起共用调用段','Collapse shared calls'):t('查看共用调用段','Browse shared calls');
-      toggle.setAttribute('aria-label',toggle.title);
       if (!expanded) {
+        this.compactLabel(match,toggle);
         call(0);
         this.chain.append(toggle);
         call(size-1);
         return;
       }
+      toggle.title=t('收起共用调用段','Collapse shared calls');
+      toggle.setAttribute('aria-label',toggle.title);
       if (size>result_page) this.browse(match);
       else for (let i=0;i<size;i++) call(i);
       this.chain.append(toggle);
@@ -2349,7 +2377,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     // The same entry can have dozens of identical calls before the first
     // split. Use the same indexed browser as a later rejoined segment.
-    prefixBrowser(match,label) {
+    prefixBrowser(match) {
       const {joins,pair}=this,{t}=pair.panel;
       const root=el('div','concurrency-shared-calls');
       const toggle=button('',()=>{
@@ -2362,11 +2390,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       },'concurrency-browse-prefix');
       const draw=()=>{
         root.replaceChildren();
-        toggle.textContent=match.open?t('收起','Collapse'):label;
-        toggle.title=match.open?t('收起共用路径','Collapse shared path'):t('浏览共用路径','Browse shared path');
-        toggle.setAttribute('aria-label',toggle.title+' · '+match.size);
         toggle.setAttribute('aria-expanded',String(!!match.open));
-        if (match.open) joins.browse(match,root);
+        if (!match.open) return joins.compactLabel(match,toggle);
+        toggle.textContent=t('收起','Collapse');
+        toggle.title=t('收起共用路径','Collapse shared path');
+        toggle.setAttribute('aria-label',toggle.title+' · '+match.size);
+        joins.browse(match,root);
       };
       root.onkeydown=event=>{
         if (event.key!=='Escape' || event.isComposing) return;
@@ -2407,7 +2436,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         call(0);
         const label='… +'+(count-2);
         if (match) {
-          browser=this.prefixBrowser(match,label);
+          browser=this.prefixBrowser(match);
           append(browser.button);
         } else append(el('span','concurrency-note',label));
         call(count-1);

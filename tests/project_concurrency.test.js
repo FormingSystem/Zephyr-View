@@ -2906,10 +2906,25 @@ test('reuse the current pair of shared call sites across a long path and ignore 
       q('.concurrency-return-fork').click();
       check(document.activeElement===short[0] && fold.getAttribute('aria-expanded')==='false' && !joined.browse,
         'return to the unchanged compact summary without initializing search or paged rows');
+      const summary=()=>q('.concurrency-shared-calls [aria-expanded]');
+      check(summary().textContent.includes('stage_23') && summary().title.includes('L29:23'),
+        'the existing expansion control identifies the hidden call without mounting a list');
       short[1].click();
       check(q('.concurrency-route-seek input').value==='48' && q('.concurrency-located-call').textContent.includes('dispatch'),
         'the last shortcut starts at the physical tail');
       q('.concurrency-return-fork').click();
+      check(!summary().textContent.includes('stage_23'),'returning at an exposed end removes the hidden marker');
+      short[1].click();
+      const fromTail=q('.concurrency-route-seek input');
+      fromTail.value='24';fromTail.dispatchEvent(new Event('change'));
+      q('.concurrency-return-fork').click();summary().click();
+      const resumed=q('.concurrency-shared-result[aria-current=location]');
+      check(joined.browse.start===18 && !joined.browse.index && resumed.contains(document.activeElement) &&
+        resumed.textContent.includes('stage_23') && all('.concurrency-shared-call').length===6,
+        'opening from a compact walk loads only the page containing the hidden call');
+      const unfiltered=q('.concurrency-shared-calls input[type=range]');
+      unfiltered.value='1';unfiltered.dispatchEvent(new Event('change'));
+      summary().click();
       let reads=0;
       for (const side of [pair.current,pair.other]) for (const step of side.path.steps) {
         const caller=step.caller;
@@ -3017,9 +3032,16 @@ test('reuse the current pair of shared call sites across a long path and ignore 
       check(!pair.root.classList.contains('concurrency-folded'),'leave manually expanded paths open');
       common('.concurrency-common-toggle').click();
       check(prefix() && !pair.origins.joins.prefixView.browse,'defer indexing the merged prefix');
+      common('.concurrency-locate-summary').click();
+      const prefixSeek=q('.concurrency-route-seek input');
+      prefixSeek.value='26';prefixSeek.dispatchEvent(new Event('change'));
+      q('.concurrency-return-fork').click();
+      check(prefix().title.includes('stage_23') && !pair.origins.joins.prefixView.browse,
+        'compact prefixes retain the matching offset despite their different depth');
       prefix().click();
       const field=common('input[type=search]');
-      check(field===document.activeElement && all('.concurrency-common .concurrency-shared-call').length===6,
+      check(field===document.activeElement && all('.concurrency-common .concurrency-shared-call').length===6 &&
+        marked()?.textContent.includes('stage_23') && common('input[type=range]').value==='5',
         'open a single page without expanding the full paths');
       field.value='stage_23';field.dispatchEvent(new Event('input'));
       const location=common('.concurrency-locate-call'),subset=pair.origins.joins.prefixView.browse.hits;
