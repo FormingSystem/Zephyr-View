@@ -88,7 +88,12 @@ small,.context,.empty {font-size:.95em;color:var(--vscode-descriptionForeground,
   display:flex;align-items:stretch;margin-inline-start:auto;border:1px solid var(--rule);
   border-radius:5px;font-variant-numeric:tabular-nums;
 }
-.directory-walk {align-items:center;gap:.35em;white-space:nowrap;}
+.directory-walk {align-items:center;gap:.15em;white-space:nowrap;max-width:100%;}
+.directory-walk .directory-swap {border-inline-start:1px solid var(--rule);border-radius:0;min-width:4.6em;}
+@media (max-width:380px) {
+  .directory-walk {gap:0;flex-wrap:wrap;justify-content:center;}
+  .directory-walk button[type=button] {padding-inline:.28em;}
+}
 .directory-walk .directory-position {font-size:.94em;color:inherit;}
 .directory-position::after {content:'▾';margin-inline-start:.35em;}
 .directory-position[aria-expanded=true],.chapter-picker button[aria-current=page] {

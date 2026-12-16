@@ -4330,6 +4330,20 @@ function exercise(markdown) {
     readSibling(markdown.picked,4);
     check(!siblings.hidden && siblings.textContent.includes('10 / 11') && later.title.includes('v19.md'),
       'skip filtered directory entries, preserving the authored order');
+    const swap=siblings.querySelector('.directory-swap');
+    check(swap.disabled,'no previous chapter before the first sibling jump');
+    const notes=document.querySelectorAll('.hit summary')[1];
+    const section=markdown.picked.items[1].markdown;
+    section.images=[null];
+    section.pictures=[0];
+    section.tokens.unshift({tag:'img',index:0,alt:'Configuration'});
+    notes.click();
+    observed.at(-1)();
+    send({...messages.at(-1),src:response.src});
+    document.querySelector('.md-picture img').style.height='323px';
+    const height=document.querySelector('.md-picture').getBoundingClientRect().height;
+    const scroller=wide ? document.querySelector('.reader') : document.scrollingElement;
+    scroller.scrollTop=215;
     const beforeStep=messages.length;
     later.click();
     earlier.click();
@@ -4338,10 +4352,21 @@ function exercise(markdown) {
     readSibling(markdown.companion,5);
     check(later.disabled && document.activeElement===earlier && siblings.textContent.includes('11 / 11'),
       'the edge of a directory keeps the available control reachable');
+    check(swap.textContent==='⇄ #10' && swap.title.includes('v18.md'),'switch points to the last visited chapter');
     key(earlier,'ArrowLeft');
     readSibling(markdown.picked,6);
-    later.click();
+    check(document.querySelector('.hit[open] summary').textContent.includes('Notes') &&
+      Math.abs(scroller.scrollTop-215)<1,'restore the selected section and reading offset');
+    const reserved=document.querySelector('.md-picture[data-picture]');
+    check(height>=323 && reserved?.getBoundingClientRect().height===height,
+      'reserve space for the delayed illustration without retaining its old contents');
+    observed.at(-1)();
+    send({...messages.at(-1),src:undefined});
+    check(reserved.className==='md-alt' && !reserved.style.height,'release the reserved space if the image disappeared');
+    swap.click();
+    check(messages.at(-1).within==='doc/build/variable/v19.md','swap previous chapter without reopening directory');
     readSibling(markdown.companion,7);
+    check(document.activeElement===swap && swap.title.includes('v18.md'),'one control continues alternating chapters');
     key(window,'ArrowLeft',{altKey:true});
     send({...directoryPage,sequence:8});
     check(siblings.hidden && document.activeElement.title.includes('v19.md') &&
@@ -4380,7 +4405,9 @@ function exercise(markdown) {
     siblingChoices[10].click();
     check(chapterPanel.hidden && messages.length===priorCount+1,'discard the picker on document updates');
     readSibling(markdown.picked,11);
-    check(siblings.hidden,'do not follow a stale chapter list after an edit');
+    const afterEdit=messages.length;
+    swap.click();
+    check(siblings.hidden && messages.length===afterEdit,'do not follow a stale chapter list after an edit');
     send({type:'index',session:23,root:'/catalog'});
     send({type:'query',query:'Compare',kind:'doc',page:0});
     send({...walkPage,...markdown.pages,session:23,sequence:1,kind:'doc',query:'Compare'});
@@ -4479,7 +4506,8 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     const internal=display(guides.search({query:'jump'}).items[0]);
     const catalog=new ManualIndex();
     catalog.add('doc','doc/build/index.rst','Variables\n=========\n\n.. toctree::\n   :glob:\n\n   variable/*');
-    for (let i=0;i<20;i++) catalog.add('doc','doc/build/variable/v'+i+'.md','# Item '+i);
+    for (let i=0;i<20;i++) catalog.add('doc','doc/build/variable/v'+i+'.md','# Item '+i+
+      (i===18 ? '\n\n# Notes\n\n'+('Long description for this section.\n\n').repeat(60) : ''));
     const directory=catalog.search({kind:'doc',query:'variable/*'});
     const picked=catalog.search({kind:'doc',within:'doc/build/variable/v18.md'});
     const companion=catalog.search({kind:'doc',within:'doc/build/variable/v19.md'});

@@ -149,7 +149,12 @@
   directory.hidden=true;
   directory.setAttribute('role','group');
   directory.setAttribute('aria-label',t('浏览同一目录','Browse this directory'));
-  directory.append(previousChapter,directoryPosition,nextChapter);
+  const swapChapter=button('',()=>{
+    const origin=currentDirectory();
+    if (origin?.last!==undefined) stepChapter(origin.last-origin.at,swapChapter);
+  });
+  swapChapter.className='directory-swap';
+  directory.append(previousChapter,directoryPosition,nextChapter,swapChapter);
   directory.addEventListener('keydown',event=>{
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.key==='ArrowLeft') previousChapter.click();
@@ -1555,6 +1560,7 @@
     apiPanel?.close();
     clearPictures();
     const box=previewOf(item,previous,prior);
+    reservePictures(box,position);
     document.querySelector('.preview').replaceWith(box);
     restoreApi(item,box,api);
     row.querySelector('.where').textContent=(within ? '' : item.file+' · ')+'L'+item.line;
@@ -2030,7 +2036,13 @@
       if (!target.isConnected) return;
       const alt=target.textContent;
       const refresh=()=>{if (target===active && lightbox.open) show(target);};
+      const release=()=>{
+        if (!target.style.height) return;
+        target.style.removeProperty('height');
+        if (!target.style.length) target.removeAttribute('style');
+      };
       const unavailable=()=>{
+        release();
         target.className='md-alt';
         target.textContent=alt+' · '+t('图片不可用','Image unavailable');
         refresh();
@@ -2040,6 +2052,7 @@
       image.alt=alt;
       image.decoding='async';
       image.addEventListener('error',unavailable,{once:true});
+      if (target.style.height) image.addEventListener('load',release,{once:true});
       image.src=data.src;
       target.className='md-picture';
       if (target.closest('.md-link')) return target.replaceChildren(image);
@@ -2294,6 +2307,11 @@
       return;
     }
     const {entries,at}=origin;
+    const last=entries[origin.last];
+    swapChapter.disabled=!last;
+    swapChapter.textContent=last ? '⇄ #'+(origin.last+1) : '⇄';
+    swapChapter.title=t('切回上次阅读的文章','Switch to the last chapter read')+(last ? ' · '+last.title : '');
+    swapChapter.setAttribute('aria-label',swapChapter.title);
     directoryPosition.textContent=t('同目录','Contents')+' '+(at+1)+' / '+entries.length;
     directoryPosition.setAttribute('aria-label',directoryName+' · '+directoryPosition.textContent);
     for (const [control,entry] of [[previousChapter,entries[at-1]],[nextChapter,entries[at+1]]]) {
@@ -2338,6 +2356,33 @@
     }
   }
 
+  // Keep only small reading positions. The host still supplies the live
+  // chapter and its source actions, even on a return trip. Two links to
+  // separate headings in one file have independent positions.
+  const chapterPositions=new Map();
+  function saveChapter(entry) {
+    const item=selectedItem();
+    if (!item || !Number.isInteger(fileIndex)) return;
+    const heights=Array.from(document.querySelectorAll('.preview [data-illustration]'),
+      node=>node.classList.contains('md-picture') ? node.getBoundingClientRect().height : 0);
+    chapterPositions.delete(entry);
+    chapterPositions.set(entry,{index:fileIndex,selected,wide:wide.matches,inSection:item.inSection,
+      width:window.innerWidth,heights,
+      scroll:matches.scrollTop,offset:wide.matches ? reader.scrollTop : window.scrollY});
+    if (chapterPositions.size>8) chapterPositions.delete(chapterPositions.keys().next().value);
+  }
+
+  // Without a placeholder, restoring a deep scroll skips over the thumbnail
+  // and the intersection observer can never request the image again.
+  function reservePictures(box,position) {
+    if (position?.width!==window.innerWidth || !position.heights?.length) return;
+    box.querySelectorAll('[data-illustration]').forEach((node,i)=>{
+      if (!position.heights[i] || !node.hasAttribute('data-picture')) return;
+      node.className='md-picture';
+      node.style.height=position.heights[i]+'px';
+    });
+  }
+
   function stepChapter(delta,control) {
     const origin=currentDirectory();
     if (!origin || directory.hidden || !current || current.loading) return;
@@ -2345,10 +2390,13 @@
     const next=origin.entries[at];
     if (!next) return;
     // Siblings share one Back step. Return to the last link read.
-    history.at(-1).origin={...origin,at,index:next.index,title:next.title,moved:true};
+    saveChapter(origin.entries[origin.at]);
+    const position=chapterPositions.get(next);
+    history.at(-1).origin={...origin,last:origin.at,at,index:next.index,title:next.title,moved:true};
     rememberSearch();
     within=next.chapter.file;
-    showIndex(next.chapter.index);
+    showIndex(position?.index ?? next.chapter.index);
+    if (position) Object.assign(restore,position);
     restore.chapterControl=control || (delta>0 ? nextChapter : previousChapter);
   }
 
@@ -2796,7 +2844,10 @@
       reader.append(box);
       reader.scrollTop=0;
     } else row.append(box);
-    if (restore?.selected===selected && !restore.at && !restore.inSection) restoreApi(item,box,restore.api);
+    if (restore?.selected===selected && !restore.at && !restore.inSection) {
+      reservePictures(box,restore);
+      restoreApi(item,box,restore.api);
+    }
     else if (last===row) restoreApi(item,box,activeApi);
     if (scroll) {
       // Keep the setting and the first paragraph together on a narrow split.
@@ -2990,6 +3041,7 @@
     } else if (data.type==='index') {
       signatures.clear();
       chapterRows=undefined;
+      chapterPositions.clear();
       if (session!==undefined) openFirst=false;
       session=data.session;
       page=0;
@@ -3008,6 +3060,7 @@
     } else if (data.type==='updating' && data.session===session) {
       signatures.clear();
       chapterRows=undefined;
+      chapterPositions.clear();
       closePicker();
       closeMatchList();
       clearPickerPages();
