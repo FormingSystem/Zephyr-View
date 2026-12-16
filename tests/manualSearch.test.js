@@ -2157,6 +2157,28 @@ test('Zephyr thread diagrams following a list render while literal directives st
   assert.ok(item.markdown.tokens.some(t=>t.text?.includes('.. image:: sample.svg')));
 });
 
+test('indented scheduling illustrations and list prose preserve source locations and reject nested samples',()=>{
+  const index=new ManualIndex(), file='doc/kernel/scheduling.rst';
+  const text=['Scheduling','==========','','Some explanation.','','  .. image:: cooperative.svg','     :align: center',
+    '','* Choose a queue','','  The :kconfig:option:\x60CONFIG_WAITQ_SIMPLE\x60 option','  selects a linked list.',
+    '','  A second **paragraph**.','','* Example::','','  .. image:: sample.svg','','.. comment','','  .. image:: ignored.svg',
+    '','.. code-block:: rst','','   .. image:: syntax.svg','','.. image:: timeslicing.svg'].join('\n');
+  index.add('doc',file,text);
+  const view=index.search({within:file,kind:'doc',query:'CONFIG_WAITQ_SIMPLE'}).items[0];
+  assert.deepEqual(view.markdown.images,['cooperative.svg','timeslicing.svg']);
+  assert.equal(view.point.offset,text.indexOf('CONFIG_WAITQ_SIMPLE'));
+  const tokens=view.markdown.tokens;
+  assert.ok(tokens.some(t=>t.tag==='code' && t.offset===view.point.offset));
+  assert.ok(tokens.some(t=>t.text==='paragraph'));
+  assert.equal(view.examples[0].code,'.. image:: syntax.svg');
+  assert.equal(index.rstPictures.get(index.rows[0]).size,2);
+  const large='Example::\n\n'+'   text\n'.repeat(600)+'   .. image:: hidden.svg\n';
+  index.add('doc','doc/literal.rst',large);
+  const clipped=index.search({within:'doc/literal.rst',kind:'doc',query:'hidden.svg'}).items[0];
+  assert.ok(clipped.clipped);
+  assert.deepEqual(clipped.markdown.images,[]);
+});
+
 test('RST references follow indexed headings across edits without guessing duplicate or external destinations',async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'rst-chapters-'));
   const index=new ManualIndex();

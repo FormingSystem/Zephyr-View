@@ -315,9 +315,26 @@ function codeExamples(blocks,text,begin,offset) {
   return examples;
 }
 
+// A clipped excerpt may start inside a literal example. Resolve image
+// directives against the original section, once per row that contains one.
+function rstPictureLines(body) {
+  const offsets=new Set();
+  let literal;
+  for (const {0:line,index} of body.matchAll(/^.*$/gm)) {
+    if (!line.trim()) continue;
+    const {width,length}=rstIndent(line);
+    if (literal!==undefined && width>literal) continue;
+    literal=undefined;
+    const text=line.slice(length);
+    if (/^\.\.[ \t]+(?:image|figure)::[ \t]+\S/i.test(text)) offsets.add(index);
+    else if (/::[ \t]*$/.test(text) || /^\.\.(?:$|[ \t])/.test(text)) literal=width;
+  }
+  return offsets;
+}
+
 // Build only reader-owned elements. Offsets refer to the untouched RST
 // excerpt, including role prefixes, indentation and heading underlines.
-function rstWindow(preview,begin,examples,resolve) {
+function rstWindow(preview,begin,examples,resolve,isPicture) {
   const tokens=[], images=[];
   const open=tag=>tokens.push({tag,nesting:1});
   const close=tag=>tokens.push({tag,nesting:-1});
@@ -367,7 +384,6 @@ function rstWindow(preview,begin,examples,resolve) {
   while (i<lines.length) {
     const line=lines[i][0],start=lines[i].index;
     if (!line.trim()) {i++;continue;}
-    const followsList=list;
     const prefix=bullet.exec(line)?.[0];
     if (list && !prefix) close('ul');
     if (!list && prefix) open('ul');
@@ -384,8 +400,8 @@ function rstWindow(preview,begin,examples,resolve) {
       while (i<lines.length && /^[ \t]+:[\w-]+:/.test(lines[i][0])) i++;
       continue;
     }
-    const picture=/^\.\.[ \t]+(?:image|figure)::[ \t]+(.+?)\s*$/i.exec(followsList ? line.trimStart() : line);
-    if (picture) {
+    const picture=/^[ \t]*\.\.[ \t]+(?:image|figure)::[ \t]+(.+?)\s*$/i.exec(line);
+    if (picture && isPicture(begin+start,line.length)) {
       const index=images.push(picture[1])-1;
       const token={tag:'img',index,alt:picture[1].split('/').pop()};
       i++;
@@ -429,6 +445,22 @@ function rstWindow(preview,begin,examples,resolve) {
     const end=lines[i-1].index+lines[i-1][0].length;
     if (literal) text(start,end);
     else inline(start+(prefix?.length ?? 0),end);
+    // A blank line in a list item can precede another paragraph aligned
+    // with its first word. Keep code, directives and nested lists separate.
+    if (prefix) {
+      const indent=rstIndent(' '+prefix.slice(1)).width;
+      const continuation=line=>rstIndent(line).width===indent && !/^(?:\.\.|[|+*-]\s)/.test(line.trimStart());
+      while (i<lines.length && !/::\s*$/.test(lines[i-1][0])) {
+        let first=i;
+        while (first<lines.length && !lines[first][0].trim()) first++;
+        if (first===lines.length || !continuation(lines[first][0])) break;
+        i=first+1;
+        while (i<lines.length && lines[i][0].trim() && continuation(lines[i][0])) i++;
+        open('p');
+        inline(lines[first].index+rstIndent(lines[first][0]).length,lines[i-1].index+lines[i-1][0].length);
+        close('p');
+      }
+    }
     close(tag);
   }
   if (list) close('ul');
@@ -865,6 +897,7 @@ class ManualIndex {
     this.positionTables=new Map();
     this.contexts = new Map();
     this.rstWindows = new Map();
+    this.rstPictures = new WeakMap();
     this.windowLinks = new WeakMap();
     this.blocks = new WeakMap();
     this.signatureHits=new WeakMap();
@@ -1817,7 +1850,12 @@ class ManualIndex {
       // A full section and its leading excerpt both start at offset zero.
       const key=[id,begin,preview.length,...examples.map(sample=>sample.start)].join(':');
       formatted=reuseReading(this.rstWindows,key,()=>rstWindow(preview,begin,examples,
-        (role,content)=>this.rstChapter(file,role,content)));
+        (role,content)=>this.rstChapter(file,role,content),
+        (start,length)=>{
+          if (start+length<body.length && body[start+length]!=='\n') return false;
+          if (!this.rstPictures.has(row)) this.rstPictures.set(row,rstPictureLines(body));
+          return this.rstPictures.get(row).has(start);
+        }));
     }
     const {references,settings,apis}=this.previewLinks(row,formatted,preview,begin);
     for (const sample of examples) {
