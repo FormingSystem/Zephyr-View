@@ -1952,12 +1952,32 @@ globalThis.ZephyrStudioToolbar = (() => {
       action?.focus({preventScroll:true});
       revealRow(host.panel,host.tools,cell);
     }
+    watchPage(expression,start,returning=false) {
+      const {model,token,inputs,panel}=this.inspector;
+      if (this.root.hidden || inputs.disabled || panel.hidden || model.editStale || !this.page) return;
+      if (!this.form.hidden) this.edit(false,false);
+      this.request={token,frame:model.frameId,ref:model.path.at(-1).ref,start,
+        expression,returning,origin:this.page.start};
+      this.pending=this.label;
+      this.inspector.visit(model,'arrayPage',start,true);
+    }
     finish() {
       if (!this.request || this.inspector.inputs.disabled) return;
       const request=this.request;
       this.request=undefined;
-      if (this.page?.start===request.start && document.activeElement===this.label)
-        this.reveal(request.index);
+      if (this.page?.start!==request.start || document.activeElement!==this.label) return;
+      if (!request.expression) return this.reveal(request.index);
+      const host=this.inspector;
+      const entry=host.watched.get(request.expression);
+      if (!entry?.link) return;
+      if (!request.returning) {
+        host.revealVariable(request.expression,entry.link,request.origin);
+        return;
+      }
+      const pin=host.pins.get(request.expression);
+      if (entry.item.hidden && pin) return host.revealWatch(request.expression,pin.reveal);
+      entry.link.focus({preventScroll:true});
+      revealRow(host.panel,host.tools,entry.item);
     }
     visit(page,control) {
       const {model,inputs}=this.inspector;
@@ -2261,7 +2281,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       reveal.title=active ? this.t('再次点击返回原位置','Click again to return')+' · '+reveal.textContent :
         reveal.getAttribute('aria-label');
     }
-    revealVariable(expression,link) {
+    revealVariable(expression,link,returnPage) {
       // The host only supplies a quick watch for a unique evaluateName in
       // this view. Never guess from a display name or evaluate an expression.
       const quick=this.watchButtons.get(expression);
@@ -2280,7 +2300,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.values.hidden=false;
       term.hidden=cell.hidden=false;
       row.classList.add('studio-located-variable');
-      this.variableVisit={expression,link,quick,row,hidden,outside,top};
+      this.variableVisit={expression,link,quick,row,hidden,outside,top,returnPage};
       quick.textContent=this.t('返回监视','Back to watch');
       quick.title=quick.textContent+' · '+expression+' · Esc';
       quick.setAttribute('aria-label',quick.title);
@@ -2291,7 +2311,7 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     endVariableVisit(restore) {
       if (!this.variableVisit) return;
-      const {expression,link,quick,row,hidden,outside,top}=this.variableVisit;
+      const {expression,link,quick,row,hidden,outside,top,returnPage}=this.variableVisit;
       this.variableVisit=undefined;
       this.values.hidden=this.group==='watches';
       this.values.classList.remove('studio-watch-origin');
@@ -2302,6 +2322,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       quick.removeAttribute('aria-keyshortcuts');
       this.labelWatch(expression,this.watched.has(expression));
       if (!restore || !link.isConnected) return;
+      if (returnPage!==undefined) return this.pages.watchPage(expression,returnPage,true);
       this.panel.scrollTop=top;
       link.focus({preventScroll:true});
     }
@@ -2358,7 +2379,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (entry.row.error) this.watch.value=pending.expression;
       this.revealWatch(pending.expression,this.watch,pending);
     }
-    visit(model,op,index) {
+    visit(model,op,index,cachedOnly=false) {
       const key=this.locationKey;
       if (!this.model || this.model.busy || model.viewId!==this.model.viewId) return;
       if (key) {
@@ -2367,7 +2388,9 @@ globalThis.ZephyrStudioToolbar = (() => {
           expanded:op==='expand' ? index : undefined});
         if (this.locations.size>32) this.locations.delete(this.locations.keys().next().value);
       }
-      this.send(op,{frameId:model.frameId,viewId:model.viewId,index},this.thread);
+      const id={frameId:model.frameId,viewId:model.viewId,index};
+      if (cachedOnly) id.cachedOnly=true;
+      this.send(op,id,this.thread);
     }
     showPath(model) {
       const {t}=this;
@@ -2926,9 +2949,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.values.append(table);
       return changed;
     }
-    watchEntry(row) {
+    watchEntry(row,page) {
       const {t,send}=this;
-      const {expression}=row,entry={row};
+      const {expression}=row,entry={row,page};
       const pin=button('',()=>{
         if (pin.isConnected) this.togglePin(entry.row,pin);
       },'studio-pin-watch');
@@ -2939,12 +2962,16 @@ globalThis.ZephyrStudioToolbar = (() => {
           if (this.watchVisit?.item===entry.item) this.endWatchVisit(true);
           send('watchRemove',expression);
         }),pin);
-      if (this.watchButtons.has(expression)) {
+      const local=this.watchButtons.has(expression);
+      if (local || Number.isSafeInteger(page)) {
         const link=button(expression,event=>{
           event.stopPropagation();
-          this.revealVariable(expression,link);
+          if (!link.isConnected) return;
+          if (local) this.revealVariable(expression,link);
+          else this.pages.watchPage(expression,page);
         },'studio-watch-link');
-        link.title=t('定位已加载的变量 ','Reveal loaded variable ')+expression;
+        link.title=(local ? t('定位已加载的变量 ','Reveal loaded variable ') :
+          t('定位已缓存的数组元素 ','Reveal cached array element '))+expression;
         link.setAttribute('aria-label',link.title);
         entry.link=link;
       }
@@ -2955,11 +2982,12 @@ globalThis.ZephyrStudioToolbar = (() => {
     renderWatches(watches) {
       const watched=new Map();
       let changed=0;
-      for (const row of watches) {
+      for (const [index,row] of watches.entries()) {
+        const page=this.model.watchPages?.[index];
         const existing=this.watched.get(row.expression),old=existing?.row;
-        const unchanged=old && old.value===row.value && old.previous===row.previous &&
+        const unchanged=old && existing.page===page && old.value===row.value && old.previous===row.previous &&
           old.invalidated===row.invalidated && old.error===row.error;
-        const entry=unchanged ? existing : this.watchEntry(row);
+        const entry=unchanged ? existing : this.watchEntry(row,page);
         if (entry.link) entry.link.disabled=Boolean(this.model.editStale);
         if (this.pins.has(row.expression)) this.refreshPin(row.expression,row);
         if (!existing) this.labelWatch(row.expression,true);

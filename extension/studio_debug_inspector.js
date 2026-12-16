@@ -24,6 +24,30 @@ function variableKey({ref,page}) {
   return page ? ref+'@'+page.start : ref;
 }
 
+// Index only pages that were actually displayed. Reuse their validated DAP
+// names, never infer an array or an offset by parsing watch expressions.
+function cachedWatchPages(cache,index,model) {
+  const item=model.path.at(-1);
+  if (!item?.page || !model.watches.length || model.editStale) return;
+  const pages=[];
+  for (const [key,rows] of cache) {
+    if (rows===model.variables || typeof key!=='string' || !key.startsWith(item.ref+'@')) continue;
+    const page=index.get(rows);
+    if (page) pages.push(page);
+  }
+  if (!pages.length) return;
+  return model.watches.map(({expression,error,invalidated})=>{
+    if (error || invalidated) return null;
+    let start=null;
+    for (const page of pages) {
+      if (!page.names.has(expression)) continue;
+      if (start!==null) return null;
+      start=page.start;
+    }
+    return start;
+  });
+}
+
 function childKey(rows,index,parent) {
   const row=rows[index];
   if (!row?.name || !row.type || row.presentationHint?.lazy || !(row.variablesReference>0) ||
@@ -163,6 +187,7 @@ class StudioDebugInspector {
   constructor(reportWatches) {
     this.reportWatches=reportWatches;
     this.watches=new Set();
+    this.arrayIndex=new WeakMap();
     this.roots=new Map();
     this.nextViewId=0;
   }
@@ -251,6 +276,11 @@ class StudioDebugInspector {
         candidateRows=model.variables;
         localValues=stepDelta=undefined;
         model.watchCandidates=watchCandidates(model.variables);
+        const page=model.path.at(-1)?.page;
+        if (page && !this.arrayIndex.has(model.variables)) {
+          const names=new Set(model.watchCandidates.filter(Boolean));
+          this.arrayIndex.set(model.variables,{start:page.start,names});
+        }
         delete model.editStale;
         if (record.capabilities?.supportsSetVariable) model.blockedEdits=blockedEdits(model.variables);
         this.candidateVersion=this.cache.version;
@@ -260,6 +290,9 @@ class StudioDebugInspector {
           if (rows.some(row=>row.previous!==undefined)) compared=rows;
         }
       }
+      if (this.cache.version===record.valueVersion && model.path.at(-1)?.page)
+        model.watchPages=cachedWatchPages(this.cache,this.arrayIndex,model);
+      else delete model.watchPages;
       const display=()=>compared ? publish({...model,variables:compared,comparedFrameId:base.id}) : publish(model);
       delete model.watchStep;
       if (!context || this.sample!==context || context.version!==record.valueVersion ||
@@ -378,8 +411,10 @@ class StudioDebugInspector {
     }
     if (op!=='arrayPage') this.stopFollowing();
     const ref=variableKey(path.at(-1));
-    if (cache.version!==this.version() || !cache.has(ref))
+    if (cache.version!==this.version() || !cache.has(ref)) {
+      if (id.cachedOnly) return;
       return this.read(async()=>({path,variables:await this.variables(path)}));
+    }
     // A cache hit needs neither a busy state nor another copy of the old rows.
     const variables=cache.get(ref);
     cache.delete(ref);cache.set(ref,variables);

@@ -3977,6 +3977,77 @@ test('array index jump validates the exact row, restores filters and drops late 
     }});
 });
 
+async function twoArrayPages(t) {
+  const h=await pagedRing(t);
+  const {token,inspection:{frameId,path}}=h.first;
+  await h.controls.handle({op:'watchVariable',threadId:4,token,
+    id:{frameId,ref:path.at(-1).ref,index:71,expression:'ring[71]'}});
+  await h.browse('arrayPage',2000);
+  h.last=h.state();
+  return h;
+}
+
+test('cross-page array watches point only to retained pages of this stop and expire on eviction',async t=>{
+  const h=await twoArrayPages(t);
+  assert.deepEqual(h.last.inspection.watchPages,[0]);
+  const reads=h.calls('variables').length,evals=h.calls('evaluate').length;
+  const jump=async index=>{
+    const {token,inspection:{frameId,viewId}}=h.state();
+    await h.controls.handle({op:'arrayPage',threadId:4,token,id:{frameId,viewId,index,cachedOnly:true}});
+  };
+  await jump(1300);
+  assert.equal(h.state(),h.last,'a missing destination must not read target memory');
+  await jump(0);
+  assert.equal(h.state().inspection.watchCandidates[71],'ring[71]');
+  await jump(2000);
+  assert.equal(h.calls('variables').length,reads);
+  assert.equal(h.calls('evaluate').length,evals);
+  for (let index=100;index<=800;index+=100) await h.browse('arrayPage',index);
+  const evicted=h.state();
+  assert.equal(evicted.inspection.watchPages?.[0] ?? null,null);
+  await jump(0);assert.equal(h.state(),evicted);
+  await h.browse('arrayPage',0);
+  assert.equal(h.state().inspection.watchCandidates[71],'ring[71]');
+  await h.browse('arrayPage',2000);assert.deepEqual(h.state().inspection.watchPages,[0]);
+  await h.step();
+  await h.browse('expand',0);
+  assert.equal(h.state().inspection.watchPages?.[0] ?? null,null);
+});
+
+test('a cached watch jumps to the other array page and Escape returns to the watched row and filter',
+  browser_required,async t=>{
+    const h=await twoArrayPages(t);
+    await h.browse('arrayPage',0);const origin=h.state();
+    await h.browse('arrayPage',2000);const back=h.state();
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial:h.initial,last:h.last,origin,back},
+      exercise:({initial,last,origin,back})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();bar.update(last);
+        const {panel,search}=bar.inspector;
+        panel.style.width='290px';
+        const check=(ok,label)=>{if (!ok) throw Error(label);};
+        const link=()=>panel.querySelector('.studio-watch-link');
+        panel.querySelector('[data-values=watches]').click();
+        search.value='ring[71]';search.dispatchEvent(new Event('input'));
+        const old=link();
+        check(old?.textContent==='ring[71]' && old.title.includes('cached'),'cached link');
+        old.click();
+        check(actions.at(-1).op==='arrayPage' && actions.at(-1).id.index===0 && actions.at(-1).id.cachedOnly,'seek');
+        bar.update(origin);
+        const row=panel.querySelector('.studio-located-variable');
+        check(row?.querySelector('dt').textContent==='71' && row.contains(document.activeElement),'focused row');
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+        check(actions.at(-1).id.index===2000 && actions.at(-1).id.cachedOnly,'return');
+        bar.update(back);
+        check(document.activeElement===link() && search.value==='ring[71]' && bar.inspector.values.hidden,
+          'restore watch group, filter and focus');
+        old.click();
+        check(actions.length===3 && panel.scrollWidth<=panel.clientWidth,'stale links have no effect');
+      }});
+  });
+
 async function packetTree(t,size=40) {
   const h=inspecting(t);
   const child=(name,ref)=>({name,value:'{…}',variablesReference:ref});
