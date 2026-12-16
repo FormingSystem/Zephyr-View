@@ -549,6 +549,76 @@ test('access overview searches exact objects, callers and directions without red
     }});
 });
 
+test('access searches distinguish same-line argument and branch evidence and reuse it in a pinned comparison',browser_required,async t=>{
+  const model=view([file('src/events.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void worker(void){',
+    '  if (armed) { if (ready) k_sem_take(&done, K_NO_WAIT); else k_sem_take(&done, K_FOREVER); }',
+    '  k_sem_take(&done, K_MSEC(15));',
+    ...Array(6).fill('  k_sem_give(&done);'),
+    '}',
+    'K_THREAD_DEFINE(reader,512,worker,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,worker,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const sent=[],panel=ZephyrProjectConcurrency.mount({t:(_,en)=>en,send:(op,x)=>sent.push({op,...x})});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const [immediate,wait,timed]=model.functions[0].calls;
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const type=(input,text)=>{input.value=text;input.dispatchEvent(new Event('input'));};
+      const search=query=>type(q('.concurrency-find'),query);
+      const rows=()=>all('.concurrency-results .concurrency-match');
+      const guards=ZephyrProjectDiagram.guard_text;
+      let reads=0;
+      ZephyrProjectDiagram.guard_text=(...args)=>{reads++;return guards(...args);};
+      search('k_sem_take L3');
+      const [a,b]=rows();
+      check(rows().length===2 && reads===2,'only visible calls require full evidence');
+      check(a.innerText.includes('K_NO_WAIT') && a.innerText.includes('True · if (ready)') &&
+        b.innerText.includes('K_FOREVER') && b.innerText.includes('False · if (ready)') && b.title.includes('if (armed)'),
+        'show the nearest guard and arguments and retain outer conditions in the tooltip');
+      search('k_sem_take L3-');
+      search('k_sem_take L3-4');
+      check(rows().length===3 && reads===2,'finishing a range widens a partial query');
+      const range='L3:'+(wait.column+1)+'-L4:'+(timed.column+1);
+      search(range);
+      check(rows().length===2 && panel.finder.items[0].row===wait,'range uses one-based inclusive coordinates');
+      search('src\\events.c armed ready false K_FOREVER '+range);
+      check(rows().length===1 && panel.finder.items[0].row===wait && !sent.length,'combine file, guards, args and range');
+      search('k_no_wait');
+      rows()[0].click();
+      const pin=panel.pinned;
+      check(sent.length===1 && sent[0].id===immediate.id,'open only the selected column');
+      q('.concurrency-compare').click();
+      q('.concurrency-choose-peer').click();
+      const input=q('.concurrency-peer-picker input[type=search]');
+      const candidates=()=>all('.concurrency-peer-picker .concurrency-match');
+      type(input,'K_FOREVER IRQ 7 L3:1-2');
+      check(!candidates().length,'exclude the peer outside a same-line column range');
+      type(input,'K_FOREVER IRQ 7 L3:1-'+(wait.column+1));
+      check(candidates().length===1 && candidates()[0].innerText.includes('False · if (ready)') &&
+        candidates()[0].innerText.includes('IRQ 7'),'combine the exact registration and source evidence');
+      candidates()[0].click();
+      const notes=all('.concurrency-compare-title .concurrency-access-note');
+      check(panel.pinned===pin && panel.finder.comparison.peer.row===wait && sent.length===1 &&
+        notes[0].textContent.includes('K_NO_WAIT') && notes[1].textContent.includes('K_FOREVER'),'keep both columns visible without a source jump');
+      check(reads===2,'reuse evidence across scopes ('+reads+' reads)');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'fit compact panes with an active comparison filter');
+      const before=panel.evidence(wait);
+      wait.args='&done, '+('LONG_TIMEOUT_'.repeat(50));
+      panel.update({...model,revision:8});
+      search('K_FOREVER');
+      check(!rows().length && panel.evidence(wait)!==before,'a new revision invalidates cached source evidence');
+      search('long_timeout_');
+      check(rows().length===1 && rows()[0].title.includes(wait.args) && rows()[0].clientHeight<180 &&
+        panel.root.scrollWidth<=panel.root.clientWidth+1,'long arguments keep their full text in bounded results');
+    }});
+});
+
 test('filtered match navigation crosses objects and pages and restores the query and entry controls',browser_required,async t=>{
   const model=view([file('src/events.c',[
     'K_SEM_DEFINE(sensor_ready,0,1);',
@@ -2081,7 +2151,7 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
       const locate=q('.concurrency-locate-fork'),sides=all('.concurrency-compare-side');
       const points=all('.concurrency-fork-point'),[first,second]=fn('route').calls;
       const pos=site=>'L'+site.line+':'+(site.column+1);
-      const evidence=panel.finder.comparison.origins.joins.callEvidence;
+      const evidence=panel.callEvidence;
       const held=evidence.get(second);
       const distinct=(node,row,call,guard)=>node.querySelector('code').textContent.includes(call) &&
         node.querySelector('.concurrency-route-guard').textContent.includes(guard) &&

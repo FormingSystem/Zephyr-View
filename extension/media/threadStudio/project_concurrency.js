@@ -652,6 +652,35 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     return site.args?name+'('+site.args+')':name;
   }
 
+  function matches_evidence(panel,row,word) {
+    if (!row.args && !row.guards?.length && !row.macros?.length) return false;
+    const details=panel.evidence(row);
+    details.search??=(details.expression+' '+details.title).toLowerCase().replaceAll('\\','/');
+    return details.search.includes(word);
+  }
+
+  function access_note(panel,row) {
+    const args=row.args && row.args!=='&'+row.object && row.args!==row.object;
+    if (!args && !row.guards?.length) return;
+    const {expression,branch,title}=panel.evidence(row);
+    const note=el('span','concurrency-access-note');
+    if (args) note.append(codeLabel('code','','('+row.args+')',row.path));
+    if (branch) note.append(el('span','',branch));
+    note.title=[expression,title].filter(Boolean).join('\n');
+    return note;
+  }
+
+  function access_terms(terms) {
+    const words=[],ranges=[];
+    for (const token of terms) {
+      const range=ThreadStudioUI.locationRange(token);
+      if (range) ranges.push(range);
+      else words.push(token);
+    }
+    const location=row=>ranges.every(range=>ThreadStudioUI.inLocationRange(row,range));
+    return {words,location,exact:ranges.length>0};
+  }
+
   class call_choices {
     constructor(path,fn,sites,choose,edit,draft) {
       const {t}=path.finder.panel;
@@ -1530,7 +1559,6 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.links=el('div','concurrency-route-line');
       this.heading=el('strong','');
       this.recentChains=new Map();
-      this.callEvidence=new WeakMap();
       this.chain=el('div','concurrency-shared-calls');
       this.fork=el('div','concurrency-fork');
       this.root=el('section','concurrency-joins',this.heading,this.walk,this.links,this.chain,this.fork);
@@ -1625,23 +1653,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.marked=this.forks=this.incoming=this.boundaryLink=undefined;
     }
 
-    // The same site can be the outgoing split and then an incoming call
-    // at the next join. Share the text with the inline peer preview.
-    evidence(row) {
-      let details=this.callEvidence.get(row);
-      if (details) return details;
-      const {t}=this.pair.panel,guard=row.guards?.at(-1);
-      details={expression:call_label(row.name,row),title:D.guard_text(row,t),
-        branch:guard && D.branch_label(guard.branch,t)+' · '+guard.label};
-      this.callEvidence.set(row,details);
-      return details;
-    }
-
     comparedSource(label,name,row,peer,incoming=false) {
       const style=incoming?'concurrency-join-source':'concurrency-fork-source';
       if (!peer || row.name!==peer.name || (row.args===peer.args && !row.guards?.length && !peer.guards?.length))
         return this.source(label,name,row,style);
-      const {expression,branch,title}=this.evidence(row);
+      const {expression,branch,title}=this.pair.panel.evidence(row);
       const node=this.source(label,incoming?name+' → '+expression:expression,row,style);
       node.classList.add('concurrency-call-evidence');
       if (branch) node.append(el('small','concurrency-route-guard',branch));
@@ -1834,7 +1850,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     // Keep the opposite call visible when the other column is off-screen.
     // Only materialize distinct calls the reader visits, local to this walk.
     peerPreview({row,caller}) {
-      const {expression,branch,title:details}=this.evidence(row);
+      const {expression,branch,title:details}=this.pair.panel.evidence(row);
       const label=caller.name+' → '+expression;
       const body=el('span','concurrency-peer-preview',el('code','',label));
       if (branch) body.append(el('small','concurrency-route-guard',branch));
@@ -2562,7 +2578,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     firstSplit(match,peer) {
       const {t}=this.pair.panel,{row}=peer?match.b:match.a;
       const side=peer?t('对照','Comparison'):t('当前','Current');
-      const {expression,branch,title}=this.joins.evidence(row);
+      const {expression,branch,title}=this.pair.panel.evidence(row);
       const locate=button(el('small','',side),()=>this.joins.fromBoundary(match,locate,this.note,peer),
         peer?'concurrency-first-peer':'concurrency-first-split');
       locate.classList.add('concurrency-call-evidence');
@@ -2622,7 +2638,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.pair=pair;
       this.input=el('input','concurrency-entry-search');
       this.input.type='search';
-      this.input.placeholder=t('函数、接口、文件、L12:3、线程或 IRQ 7','Function, API, file, L12:3, thread or IRQ 7');
+      this.input.placeholder=t('函数、实参、条件、线程或 IRQ 7','Function, argument, guard, thread or IRQ 7');
+      this.input.title=t('可组合接口、实参、判断条件、入口和文件范围，如 K_FOREVER IRQ 7 L12-30',
+        'Combine API, argument, condition, entry and file range, e.g. K_FOREVER IRQ 7 L12-30');
       this.input.setAttribute('aria-label',pair.choose.textContent+' · '+this.input.placeholder);
       this.input.oninput=()=>this.filter();
       this.count=el('output','concurrency-match-count');
@@ -2684,7 +2702,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     describe({pick,origins,label},entry=origins[0]) {
       label.textContent=this.pair.panel.finder.origin.label({entry})+(origins.length>1?' +'+(origins.length-1):'');
-      pick.title=[...pick.children].map(node=>node.textContent).join(' · ');
+      pick.title=[...pick.children].map(node=>node.title || node.textContent).join(' · ');
       if (entry) pick.title+=' · '+entry.path+' · '+position(entry);
     }
 
@@ -2757,8 +2775,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         Object.assign(this,{group,query},cached);
         return;
       }
-      const {at,irq,terms,location,interrupt,exact}=registration_terms(query);
-      const words=terms.filter(word=>word!==at);
+      const {irq,terms,interrupt}=registration_terms(query);
+      const {words,location,exact:positioned}=access_terms(terms);
+      const exact=!!irq || positioned;
       const reuse=group===this.group && !exact && !this.exact && query.startsWith(this.query);
       const sites=reuse && this.matches?this.matches:group;
       this.group=group;this.query=query;this.exact=exact;
@@ -2771,7 +2790,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         const {row,access,kind}=item;
         if (item===pair.primary || !location(row)) return false;
         item.text??=[access.fn.name,row.name,row.path,position(row),...accessLabels[kind]].join(' ').toLowerCase().replaceAll('\\','/');
-        const rest=words.filter(word=>!item.text.includes(word));
+        const rest=words.filter(word=>!item.text.includes(word) && !matches_evidence(pair.panel,row,word));
         if (!rest.length && !irq) return true;
         const entries=access.entries;
         if (!origins.has(entries)) origins.set(entries,new Map());
@@ -2830,6 +2849,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           pair.move(i,origins);
         },'concurrency-match');
         pick.append(el('strong','',access.fn.name+' · '+row.name),label,el('small','',row.path+' · '+position(row)));
+        const note=access_note(pair.panel,row);
+        if (note) pick.append(note);
         if (pair.peer===item) this.peerRow={pick,origins,label};
         else {
           this.describe({pick,origins,label});
@@ -3275,7 +3296,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (this.live() && this.root.contains(locate)) this.preview(item,locate);
       },'concurrency-locate-access');
       locate.setAttribute('aria-label',locate.textContent+' · '+label+' · '+position(row));
-      const heading=el('div','concurrency-compare-title',el('strong','',label),badge,el('code','',access.fn.name+' · '+row.name),jump,locate);
+      const heading=el('div','concurrency-compare-title',el('strong','',label),badge,el('code','',access.fn.name+' · '+row.name),
+        jump,locate,access_note(panel,row));
       if (!available(row)) heading.append(el('small','',t('编译条件未生效或待确认','Inactive or unresolved build condition')));
       if (!active && this.combined(item)) heading.append(el('small','',t('同一处读写','Same read-modify-write')));
       return heading;
@@ -3359,7 +3381,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
   function search_rows(data) {
     const scopes=new Map(),sites=new WeakMap();
     function item(key,row,kind,label,detail,extra) {
-      const text=[label,detail,extra,row.path,position(row),...accessLabels[kind]].join(' ').toLowerCase();
+      const text=[label,detail,extra,row.path,position(row),...accessLabels[kind]].join(' ').toLowerCase().replaceAll('\\','/');
       return {key,row,kind,label,detail,text};
     }
     function access(obj,site) {
@@ -3534,7 +3556,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.panel=panel;
       this.input=el('input','concurrency-find');
       this.input.type='search';
-      this.input.placeholder=t('搜索对象、接口、函数或文件','Find object, API, function or file');
+      this.input.placeholder=t('搜索对象、接口、函数、实参或条件','Find object, API, function, argument or guard');
+      this.input.title=t('可组合文件、实参、条件和行列范围，如 main.c K_NO_WAIT L12:3-L20:8',
+        'Combine file, argument, guard and source range, e.g. main.c K_NO_WAIT L12:3-L20:8');
       this.input.setAttribute('aria-label',this.input.placeholder);
       this.toggle=button(t('访问总览','Access overview'),()=>this.show(this.body.hidden),'concurrency-overview');
       this.back=button(t('返回原访问','Back to original site'),()=>this.return_to_site(),'concurrency-back-site');
@@ -3706,11 +3730,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         recent.unshift(hit);
         return hit;
       }
-      const terms=query.split(/\s+/);
-      const at=terms.find(word=>/^l\d+(?::\d+)?$/.test(word));
-      const base=same && !this.at && this.matched && query.startsWith(this.query)?this.matched:this.rows(scope);
-      const matched=base.filter(({row,text})=>(allObjects || !calls || calls.has(row)) &&
-        (!at || at==='l'+row.line || at===position(row).toLowerCase()) && terms.every(word=>text.includes(word)));
+      const {words,location,exact:at}=access_terms(query.split(/\s+/));
+      // Completing L2-10 can add rows that were absent for L2-1.
+      const base=same && !this.at && !at && this.matched && query.startsWith(this.query)?this.matched:this.rows(scope);
+      const matched=base.filter(({row,text,fn})=>(allObjects || !calls || calls.has(row)) && location(row) &&
+        words.every(word=>text.includes(word) || fn && matches_evidence(this.panel,row,word)));
       const groups=new Map([['all',matched]]);
       for (const item of matched) {
         if (!groups.has(item.kind)) groups.set(item.kind,[]);
@@ -3732,7 +3756,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const {panel}=this,{t}=panel;
       const {selected:origin,allObjects}=this.origin;
       const scope=allObjects?panel.data.access.related(origin.entry):(this.local || origin?panel.selected:undefined);
-      const query=this.input.value.toLowerCase().trim();
+      const query=this.input.value.toLowerCase().trim().replaceAll('\\','/');
       const same=this.scopeKey===scope && (allObjects || this.source===origin);
       this.source=origin;
       if (this.rows && this.query===query && same) return this.select(this.kind,offset);
@@ -3820,7 +3844,9 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         },'concurrency-match');
         hit.dataset.kind=kind;
         hit.append(el('strong','',label),el('span','',detail),el('small','',row.path+' · '+position(row)));
-        hit.title=[label,detail,row.path,position(row)].join(' · ');
+        const note=item.fn && access_note(panel,row);
+        if (note) hit.append(note);
+        hit.title=[label,detail,row.path,position(row),note?.title].filter(Boolean).join(' · ');
         this.list.append(hit);
       }
       if (items.length>result_page) {
@@ -4175,8 +4201,20 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.bookmark();
     }
 
+    // A single column can appear in the overview, the comparison picker and
+    // both paths. Keep source evidence by row identity for this revision only.
+    evidence(row) {
+      if (!this.callEvidence.has(row)) {
+        const {t}=this,guard=row.guards?.at(-1);
+        this.callEvidence.set(row,{expression:call_label(row.name,row),title:guard || row.macros?.length?D.guard_text(row,t):'',
+          branch:guard && D.branch_label(guard.branch,t)+' · '+guard.label});
+      }
+      return this.callEvidence.get(row);
+    }
+
     update(model) {
       this.source_nodes.clear();this.model=model;
+      this.callEvidence=new WeakMap();
       this.finder=this.irqList=undefined;
       this.picker=this.entryRows=this.entryList=this.expandedEntry=this.activeCall=this.siteIndex=undefined;
       this.entrySearch=this.entryFilter=this.entryCount=undefined;
