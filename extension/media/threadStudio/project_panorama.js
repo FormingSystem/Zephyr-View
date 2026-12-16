@@ -125,6 +125,9 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.controls.setAttribute('aria-label',t('沿执行流程阅读','Follow control flow'));
       this.choices=el('div','pan-step-choices');
       this.choices.setAttribute('role','group');
+      this.choices.addEventListener('keydown',event=>this.navigate(event));
+      this.choices.addEventListener('pointerleave',()=>this.preview(document.activeElement));
+      this.choices.addEventListener('focusout',event=>this.preview(event.relatedTarget));
       view.camera.controls.before(this.controls);
       tools.append(this.choices);
       this.reset();
@@ -132,8 +135,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
     reset() {
       this.trail=[];
       this.at=this.layout=undefined;
-      this.controls.hidden=this.choices.hidden=true;
-      this.choices.replaceChildren();
+      this.controls.hidden=true;
+      this.dismiss();
     }
     paths(layout) {
       // A remote return is drawn as a local terminal. It still reaches the function exit.
@@ -205,12 +208,12 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (this.at!==key) this.trail=[];
       this.at=key;
       this.controls.hidden=false;
-      this.choices.hidden=true;
-      this.choices.replaceChildren();
+      this.dismiss();
       this.previous.disabled=!edge && !this.trail.length && !this.incoming.get(key)?.length;
       this.next.disabled=!edge && !this.outgoing.get(key)?.length;
     }
     step(direction) {
+      if (this.direction===direction) return this.dismiss();
       const edge=this.selectedEdge();
       if (edge) {
         if (direction>0) return this.move(edge,1);
@@ -222,8 +225,54 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (choices.length===1) return this.move(choices[0],direction);
       if (choices.length>1) this.choose(choices,direction);
     }
+    dismiss() {
+      this.preview();
+      this.options=undefined;
+      this.direction=undefined;
+      this.choices.hidden=true;
+      this.choices.replaceChildren();
+      for (const control of [this.previous,this.next]) control.removeAttribute('aria-expanded');
+    }
+    navigate(event) {
+      if (!this.options || event.altKey || event.ctrlKey || event.metaKey) return;
+      const current=event.target,first=this.choices.querySelector('button'),last=this.choices.lastElementChild;
+      let target;
+      switch (event.key) {
+        case 'Escape':
+          target=this.direction>0?this.next:this.previous;
+          this.dismiss();
+          break;
+        case 'Home': target=first;break;
+        case 'End': target=last;break;
+        case 'ArrowLeft': case 'ArrowUp': target=current===first?last:current.previousElementSibling;break;
+        case 'ArrowRight': case 'ArrowDown': target=current===last?first:current.nextElementSibling;break;
+        default: return;
+      }
+      event.preventDefault();event.stopPropagation();
+      target.focus({preventScroll:true});
+      if (this.options) target.scrollIntoView({block:'nearest',inline:'nearest',container:'nearest'});
+    }
+    // The viewport replaces its visible SVG and cards while panning. Keep only keys.
+    paintPreview(active=true) {
+      if (!this.highlight) return;
+      const {pair,key,choice}=this.highlight;
+      choice.classList.toggle('step-preview',active);
+      this.view.paths?.get(pair.key)?.classList.toggle('step-preview',active);
+      this.view.cards?.get(key)?.classList.toggle('step-preview',active);
+    }
+    preview(choice) {
+      const option=this.options?.get(choice);
+      if (option===this.highlight) return;
+      this.paintPreview(false);
+      this.highlight=option;
+      this.paintPreview();
+    }
     choose(pairs,direction) {
+      this.dismiss();
+      this.direction=direction;
+      this.options=new Map();
       const {data,t}=this.view,forward=direction>0;
+      (forward?this.next:this.previous).setAttribute('aria-expanded','true');
       const prompt=forward?t('选择下一条路径','Choose the next path'):t('选择上一步来源','Choose the preceding path');
       this.choices.setAttribute('aria-label',prompt);
       this.choices.replaceChildren(el('span','',prompt));
@@ -232,11 +281,23 @@ globalThis.ZephyrProjectPanorama=(()=>{
         const detail=pair.links[0].detail;
         const step=forward && detail?detail+' → '+target.name:target.name;
         const label=step+' · '+sourcePosition(target.row);
-        const choice=button(label,()=>this.move(pair,direction));
+        const choice=button(label,()=>{
+          if (this.options?.has(choice)) this.move(pair,direction);
+        });
+        const route=pair.routeColor ?? pair.links[0].routeColor;
+        if (route!==undefined) choice.dataset.flowRoute=route;
+        this.options.set(choice,{pair,key:target.key,choice});
+        choice.addEventListener('focus',()=>this.preview(choice));
+        choice.addEventListener('pointerenter',()=>{
+          if (!this.options?.has(choice)) return;
+          if (this.choices.contains(document.activeElement)) choice.focus({preventScroll:true});
+          else this.preview(choice);
+        });
         choice.title=this.view.edgeName(pair)+' · '+target.row.path+' · '+sourcePosition(target.row);
         this.choices.append(choice);
       }
       this.choices.hidden=false;
+      this.choices.scrollTop=0;
       this.choices.querySelector('button').focus({preventScroll:true});
     }
     move(pair,direction) {
@@ -247,13 +308,17 @@ globalThis.ZephyrProjectPanorama=(()=>{
     }
     visit(key) {
       const view=this.view,hadChoiceFocus=this.choices.contains(document.activeElement);
+      const control=this.direction<0?this.previous:this.next;
       this.at=key;
       const box=view.layout.positions.get(key),camera=view.camera;
       const x=camera.x+box.x*camera.scale,y=camera.y+box.y*camera.scale;
       if (x<0 || y<0 || x+box.w*camera.scale>view.viewport.clientWidth || y+box.h*camera.scale>view.viewport.clientHeight)
         camera.center(box,true);
       view.select(key);
-      if (hadChoiceFocus) (this.next.disabled?this.previous:this.next).focus({preventScroll:true});
+      if (hadChoiceFocus) {
+        const fallback=control===this.previous?this.next:this.previous;
+        (control.disabled?fallback:control).focus({preventScroll:true});
+      }
       view.reveal(view.data.nodes.get(key).row,true);
     }
   }
@@ -998,6 +1063,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const pair=this.layout?.pairs.get(this.edge),node=this.data?.nodes.get(this.selected);
       const adjacent=new Set((this.layout?.adjacent.get(this.selected) || []).map(([key])=>key));
       this.markPane(this,pair,node,adjacent);
+      this.flowSteps?.paintPreview();
       for (const {bus,group,ink,traced} of this.returnPaths?.values() || []) {
         let member;
         if (pair?.returnBus && pair.to===bus.to) member=pair;
