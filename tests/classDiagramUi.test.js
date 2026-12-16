@@ -345,6 +345,11 @@ function check_class_finder(check,t) {
   choices()[0].click();
   check(member('.uml-evidence').dataset.memberIndex==='4888' && selectedWire.classList.contains('picked') && events.length===count,
     'highlight the chosen field and wire without opening an editor');
+  const shared=member('.uml-evidence');
+  shared.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
+  check(view.grid.querySelectorAll('button[data-uml-edge].uml-traced').length===2 && view.selected==='edge:1',
+    'a shared declaration previews both visible relationships without guessing one');
+  shared.dispatchEvent(new PointerEvent('pointerout',{bubbles:true}));
   member('[data-member-page=prev]').click();searchMembers();
   filterMembers('missing');q('.uml-member-current').click();
   check(q('.uml-member-dialog [aria-current]').dataset.result==='edge:1','recover the selection after browsing another page');
@@ -956,10 +961,29 @@ async function exercise() {
     check(q('[data-uml-member="struct card *owner"]').classList.contains('uml-evidence'),'edge highlights the declaring member');
     check(q('path[data-uml-edge="0"]').getAttribute('d')!==reverse.getAttribute('d'),'separate reciprocal paths');
     check(q('[marker-start]') && q('[marker-end]'),'edge direction markers');
+    const label=q('button[data-uml-edge="5"]'),peer=q('button[data-uml-edge="1"]');
+    const traced=()=>[...canvas.querySelectorAll('button[data-uml-edge].uml-traced')].map(n=>n.dataset.umlEdge).join(',');
+    const preview=(target,type)=>target.dispatchEvent(new PointerEvent(type,{bubbles:true}));
+    check(label.dataset.direction==='incoming' && traced()==='5' && q('.uml-evidence.uml-traced') &&
+      q('[data-owner="card"].uml-traced') && q('[data-owner="function"].uml-traced'),'mark both actual endpoints and owner field');
+    const geo=bounds('.uml-layout');
+    preview(peer,'pointerover');
+    check(traced()==='1' && q('[data-owner="channel"].uml-traced') && !q('[data-owner="function"].uml-traced') &&
+      reverse.classList.contains('picked') && line===30 && q('.uml-back').disabled &&
+      bounds('.uml-layout').height===geo.height,'preview the other end without selecting, navigating or displacing the diagram');
+    preview(peer,'pointerout');
+    check(traced()==='5' && !q('.uml-layout.uml-previewing'),'restore selected link when the pointer leaves');
+    preview(q('path[data-uml-edge="0"]'),'pointerover');
+    check(traced()==='0' && q('.uml-wire.uml-traced[marker-start]'),'the stroke previews the correct composition');
+    preview(q('path[data-uml-edge="0"]'),'pointerout');
+    peer.focus();
+    check(traced()==='1' && line===30,'keyboard focus previews without a source jump');
+    peer.blur();check(traced()==='5','blur restores the selected relationship');
     const pivot=id=>q('[data-uml-pivot="'+id+'"]').click();
     const back=()=>q('.uml-back').click(),forward=()=>q('.uml-forward').click();
     pivot('function');
     check(picker.value==='function' && q('.uml-hit.picked').dataset.umlEdge==='5','keep exact edge across reciprocal relationships');
+    check(q('button[data-uml-edge="5"]').dataset.direction==='outgoing' && traced()==='5','reverse the direction cue at the other end');
     check(q('.uml-back').title.includes('card') && line===30,'show the origin without navigating source');
     back();
     check(picker.value==='card' && q('.uml-forward').title.includes('function'),'back to the original type');
@@ -969,8 +993,18 @@ async function exercise() {
     const before=q('.uml-zoom output').textContent;
     q('.uml-canvas').dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-10,cancelable:true}));
     check(before!==q('.uml-zoom output').textContent,'zoom');
+    check(q('.uml-wire.uml-traced')?.nextElementSibling.dataset.umlEdge==='5','rebind the traced stroke after zoom');
+    preview(q('button[data-uml-edge="0"]'),'pointerover');
+    check(canvas.querySelectorAll('.uml-wire.uml-traced').length===1 &&
+      q('.uml-wire.uml-traced').nextElementSibling.dataset.umlEdge==='0','replace the exact stroke after a redraw');
+    preview(q('button[data-uml-edge="0"]'),'pointerout');
     q('.uml-footer button:last-of-type').click();check(q('path[data-line="33"]'),'self relation on next page');
     check(!q('[data-uml-pivot="card"]'),'no pivot to the same type');
+    const loop=q('button[data-uml-edge="6"]');
+    preview(loop,'pointerover');
+    check(loop.dataset.direction==='self' && canvas.querySelectorAll('.uml-card.uml-traced').length===1,
+      'a self relation only has one participating type');
+    preview(loop,'pointerout');
     q('button[data-uml-edge="4"]').click();
     canvas.style.maxHeight='160px';canvas.scrollTop=90;
     const scroll=canvas.scrollTop,zoom=q('.uml-zoom output').textContent;

@@ -791,11 +791,18 @@ globalThis.ZephyrClassDiagram = (() => {
     };
   }
 
+  function declares(item,edge) {
+    if (!edge || !item.hasAttribute('data-uml-member')) return false;
+    if (edge.member!==undefined) return item.dataset.pick===edge.from+':member:'+edge.member;
+    return Number(item.dataset.line)===edge.line && item.closest('.uml-card')?.dataset.owner===edge.from &&
+      item.dataset.umlMember.split(/[^\w]+/).includes(edge.label);
+  }
+
   class ClassDiagram {
     constructor({t,onLine,onExportClassDiagram}) {
       this.t=t;this.onLine=onLine;this.export=onExportClassDiagram;this.scale=1;this.page=0;
       this.terms={association:t('关联','Association'),composition:t('组合','Composition'),inheritance:t('继承','Inheritance')};
-      this.openCards=new Map();this.connections=[];
+      this.openCards=new Map();this.connections=[];this.traced=new Set();
       this.back=[];this.forward=[];
       this.toolbar=el('div','uml-tools');this.grid=el('div','uml-layout');
       this.canvas=el('div','uml-canvas',this.grid);this.canvas.tabIndex=0;
@@ -817,6 +824,18 @@ globalThis.ZephyrClassDiagram = (() => {
 
     bindCanvas() {
       const view=this.canvas;
+      const preview=target=>{
+        const item=target?.closest?.('[data-uml-edge],[data-member-index]');
+        const next=this.grid.contains(item)?item:undefined;
+        if (next!==this.preview) this.traceRelationship(next);
+      };
+      this.grid.addEventListener('pointerover',event=>preview(event.target));
+      this.grid.addEventListener('pointerout',event=>preview(event.relatedTarget));
+      this.grid.addEventListener('pointercancel',()=>preview());
+      this.grid.addEventListener('focusin',event=>{
+        if (event.target.matches(':focus-visible')) preview(event.target);
+      });
+      this.grid.addEventListener('focusout',()=>preview());
       let drag;
       view.addEventListener('pointerdown',e=>{
         if(e.button || e.target.closest('button,select,path[data-uml-edge]')) return;
@@ -853,6 +872,7 @@ globalThis.ZephyrClassDiagram = (() => {
       }
       if (!diagram.nodes.length) {
         this.diagram=diagram;this.focus=undefined;this.connections=[];this.selected=undefined;this.openCards.clear();
+        this.traceRelationship();
         this.index=undefined;this.picker=undefined;this.back=[];this.forward=[];
         this.toolbar.replaceChildren();this.foot.replaceChildren();
         this.grid.classList.add('empty');
@@ -1308,6 +1328,29 @@ globalThis.ZephyrClassDiagram = (() => {
       this.onLine(line,file);
     }
 
+    // Work only with the visible fan (at most six wires), including
+    // every candidate of a shared declaration. Never pick a source line.
+    traceRelationship(item) {
+      this.preview=item;
+      const links=item && !this.stale ? this.connections.filter(link=>
+        link.label.dataset.pick===item.dataset.pick || declares(item,link.edge)) : [];
+      this.grid.classList.toggle('uml-previewing',links.length>0);
+      if (!links.length) {
+        const chosen=this.connections.find(link=>link.label.dataset.pick===this.selected);
+        if (chosen) links.push(chosen);
+      }
+      for (const node of this.traced) node.classList.remove('uml-traced');
+      this.traced.clear();
+      for (const link of links) {
+        const {edge,focusCard,target,label,stroke}=link;
+        const owner=edge.from===this.focus?focusCard:target;
+        const field=edge.member!==undefined?owner.querySelector('[data-member-index="'+edge.member+'"]'):
+          [...owner.querySelectorAll('[data-uml-member]')].find(node=>declares(node,edge));
+        for (const node of [focusCard,target,label,field,stroke]) if (node) this.traced.add(node);
+      }
+      for (const node of this.traced) node.classList.add('uml-traced');
+    }
+
     highlight() {
       const key=this.selected;
       this.syncMemberMatch();
@@ -1317,17 +1360,14 @@ globalThis.ZephyrClassDiagram = (() => {
       for (const item of this.grid.querySelectorAll('[data-pick]')) {
         const picked=item.dataset.pick===key;
         item.classList.toggle('picked',picked);
-        const declaration=edge && item.hasAttribute('data-uml-member') && (edge.member!==undefined?
-          item.dataset.pick===edge.from+':member:'+edge.member:
-          Number(item.dataset.line)===edge.line && item.closest('.uml-card')?.dataset.owner===edge.from &&
-          item.dataset.umlMember.split(/[^\w]+/).includes(edge.label));
-        item.classList.toggle('uml-evidence',Boolean(declaration));
+        item.classList.toggle('uml-evidence',declares(item,edge));
         if (item.tagName==='BUTTON') {
           item.setAttribute('aria-pressed',String(picked));
           const match=this.adjacentWalk?.position(item.dataset.pick) ?? this.pathBar?.edgeFor(item.dataset.pick);
           item.classList.toggle('uml-link-hit',match>=0);
         }
       }
+      this.traceRelationship();
     }
 
     link(text,kind,value,line,key,conditional,file) {
@@ -1523,6 +1563,7 @@ globalThis.ZephyrClassDiagram = (() => {
         const label=this.link(name,'Edge',String(index),edge.line,key,edge.conditional,nodes.get(edge.from).file);
         label.title=nodes.get(edge.from).name+' · '+this.terms[edge.kind]+' → '+nodes.get(edge.to).name+' · '+label.title;
         label.setAttribute('aria-label',label.title);
+        label.dataset.direction=self?'self':edge.from===this.focus?'outgoing':'incoming';
         label.prepend(el('small','uml-kind',this.terms[edge.kind]));
         lane.append(label);
         this.connections.push({edge,index,label,focusCard,target,self,order:lane.children.length-1,total:relations.length});
@@ -1625,6 +1666,13 @@ globalThis.ZephyrClassDiagram = (() => {
       if (!forward) points.reverse();
       const d=points.map(([x,y],i)=>(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)).join(' ');
       const path=svg('path',{d,'class':'uml-wire'+(edge.conditional?' conditional':'')});
+      const link=this.connections[slot];
+      this.traced.delete(link.stroke);
+      link.stroke=path;
+      if (this.traced.has(label)) {
+        this.traced.add(path);
+        path.classList.add('uml-traced');
+      }
       path.setAttribute(edge.kind==='composition'?'marker-start':'marker-end','url(#'+this.diagramId+edge.kind+')');
       const hit=svg('path',{d,'class':'uml-hit','data-uml-edge':index,'data-line':edge.line,'data-pick':'edge:'+index});
       hit.classList.toggle('picked',this.selected==='edge:'+index);
