@@ -1666,8 +1666,30 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
   let request = workerData.request;
   let scanning = true, updating = false;
   const dirty = new Set();
+  // A Markdown window owns immutable source, tokens and resource URLs.
+  // Keep only its identity across messages. Both the host and the reader
+  // must still have the window (rapid F3 can overtake an earlier reply).
+  const windows=new WeakMap(), delivered=new Map();
+  let serial=0;
+  function readingItem(item,shown) {
+    if (!item.markdown) {
+      delivered.delete(item.id);
+      return item;
+    }
+    if (!windows.has(item.markdown)) windows.set(item.markdown,++serial);
+    const windowId=windows.get(item.markdown);
+    const reuse=shown===windowId && delivered.get(item.id)===windowId;
+    delivered.set(item.id,windowId);
+    if (!reuse) return {...item,windowId};
+    const {markdown,preview,...location}=item;
+    return {...location,windowId};
+  }
   const reply = () => {
-    if (!updating && !dirty.size) parentPort.postMessage({...index.search(request),loading:scanning,sequence:request.sequence});
+    if (updating || dirty.size) return;
+    const results=index.search(request);
+    delivered.clear();
+    const items=results.items.map(item=>readingItem(item));
+    parentPort.postMessage({...results,items,loading:scanning,sequence:request.sequence});
   };
   async function flushChanges() {
     if (scanning || updating) return;
@@ -1706,7 +1728,7 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
         return;
       }
       const item=index.occurrence(original,next.at,next.inSection===true,next.filter);
-      if (item) parentPort.postMessage({type:'occurrence',sequence:request.sequence,item});
+      if (item) parentPort.postMessage({type:'occurrence',sequence:request.sequence,item:readingItem(item,next.windowId)});
       return;
     }
     request = next;

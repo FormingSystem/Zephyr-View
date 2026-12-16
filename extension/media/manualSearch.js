@@ -777,7 +777,7 @@
     const {id}=item;
     if (pendingList?.action==='column') closeMatchList();
     pendingPoint={id,at,position,inSection,filter};
-    host.postMessage({type:'occurrence',session,sequence:current.sequence,id,at,inSection,filter});
+    host.postMessage({type:'occurrence',session,sequence:current.sequence,id,at,inSection,filter,windowId:item.windowId});
   }
 
   function revealPoint() {
@@ -1418,6 +1418,11 @@
         pendingPoint.at!==(item.narrow?.at ?? item.point?.at ?? 0) ||
         Boolean(pendingPoint.inSection)!==Boolean(item.inSection))) return;
     const prior=current.items[index];
+    if (item.windowId && !item.markdown) {
+      if (prior.windowId!==item.windowId) return;
+      item.markdown=prior.markdown;
+      item.preview=prior.preview;
+    }
     current.items[index]=item;
     if (selected!==identity(item)) return;
     const position=pendingPoint?.position;

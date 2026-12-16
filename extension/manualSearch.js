@@ -209,8 +209,17 @@ function createManual(api,context,target) {
         const {item,sequence}=data;
         if (sequence!==request.sequence || !items.has(item.id)) return;
         if (section?.item.id===item.id) section=undefined;
-        items.set(item.id,item);
-        post({...data,item:displayItem(item),session});
+        // Keep the verified link destinations in the host. A compact reply
+        // changes only the hit, never the resources available to the reader.
+        if (item.windowId && !item.markdown) {
+          const prior=items.get(item.id);
+          if (prior.windowId!==item.windowId) return;
+          items.set(item.id,{...item,markdown:prior.markdown,preview:prior.preview});
+          post({...data,session});
+        } else {
+          items.set(item.id,item);
+          post({...data,item:displayItem(item),session});
+        }
         return;
       }
       publishPage(active,data).catch(fail);
@@ -324,7 +333,11 @@ function createManual(api,context,target) {
       if (message.type==='matchPage') {
         if (item.point?.total>1)
           worker?.postMessage({type:'matchPage',id,at,sequence,filter,anchor:message.anchor});
-      } else worker?.postMessage({type:'occurrence',id,at,sequence,filter,inSection:Boolean(canExpand && message.inSection===true)});
+      } else {
+        const windowId=message.windowId===item.windowId ? item.windowId : undefined;
+        worker?.postMessage({type:'occurrence',id,at,sequence,filter,windowId,
+          inSection:Boolean(canExpand && message.inSection===true)});
+      }
       return;
     }
     if (message.type==='compareSettings') {

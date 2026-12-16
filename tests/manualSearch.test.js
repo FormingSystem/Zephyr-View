@@ -1988,13 +1988,20 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(secondLink.point.at,1);
   assert.deepEqual(secondLink.markdown.images,[null]);
   assert.equal(secondLink.markdown.links,undefined);
+  assert.ok(entry.windowId && entry.windowId!==secondLink.windowId);
+  await listeners.receive({...walk,windowId:secondLink.windowId});
+  for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  const compact=queue.shift().item;
+  assert.equal(compact.markdown,undefined);
+  assert.equal(compact.preview,undefined);
+  assert.deepEqual({...compact,preview:secondLink.preview,markdown:secondLink.markdown},filteredLink);
   await listeners.receive(resourceLink);
   await listeners.receive({...resourceLink,at:1,sequence:links.sequence-1});
   await listeners.receive({...resourceLink,at:1,session:links.session-1});
   assert.equal(warnings.length,0,'stale resource requests have no side effects');
   await listeners.receive({...resourceLink,at:1});
   assert.deepEqual(resources,['https://example.org/one','https://example.org/two']);
-  await listeners.receive({...resourceLink,type:'occurrence',at:1,inSection:true});
+  await listeners.receive({...resourceLink,type:'occurrence',at:1,inSection:true,windowId:secondLink.windowId});
   for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
   const fullSection=queue.shift().item;
   assert.ok(fullSection.inSection && !fullSection.clipped);
@@ -2002,7 +2009,9 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.deepEqual(fullSection.markdown.images,[null,null]);
   await listeners.receive({...resourceLink,at:1});
   assert.equal(resources.length,2,'a stale excerpt link cannot open another resource');
-  await listeners.receive({...resourceLink,type:'occurrence',at:1,inSection:false});
+  // The earlier excerpt still exists in the worker cache but is no
+  // longer current in the host. A late request must get the full text.
+  await listeners.receive({...resourceLink,type:'occurrence',at:1,inSection:false,windowId:secondLink.windowId});
   for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
   assert.deepEqual(queue.shift().item,secondLink);
   api.workspace.isTrusted=false;
@@ -3039,12 +3048,16 @@ function exercise(markdown) {
     // source offsets, link targets and headings attached to the new item.
     send({type:'index',session:8,root:'/table'});
     send({type:'query',query:'bus',kind:'guide',page:0});
-    send({...walkPage,session:8,sequence:46,kind:'guide',items:[markdown.cells[0]]});
+    send({...walkPage,session:8,sequence:46,kind:'guide',items:[{...markdown.cells[0],windowId:27}]});
     if (!wide) document.querySelector('summary').click();
     const originalTable=document.querySelector('.manual-markdown table');
     const visitCell=at=>{
       check(!key(document.body,'F3') && messages.at(-1).at===at,'next cell '+at);
-      send({type:'occurrence',item:markdown.cells[at],session:8,sequence:46});
+      check(messages.at(-1).windowId===27,'request the visible window');
+      const {preview,markdown:tokens,...patch}=markdown.cells[at];
+      send({type:'occurrence',item:{...patch,windowId:14},session:8,sequence:46});
+      check(document.querySelector('.match-walk').textContent.includes(at+' / 5'),'ignore mismatched window');
+      send({type:'occurrence',item:{...patch,windowId:27},session:8,sequence:46});
     };
     visitCell(1);
     check(originalTable.isConnected && originalTable.querySelector('.md-active-column').textContent==='Right' &&
