@@ -161,13 +161,16 @@ function fieldComparison([left,operator,right],lists) {
   if (equals) return {field,equals};
   // A board often has a revision and one or more qualifiers. Only
   // accept literal fragments, never execute a vendor pattern as JS.
-  const fragment=/^(\^)?([\w/@-]+)(\$)?$/.exec(value);
+  // Anchors must cover the entire choice. In ^a|b$ they bind to different
+  // arms, so only accept alternatives inside a single literal group.
+  const fragment=/^(\^)?(?:([\w/@-]+)|\(([\w/@-]+(?:\|[\w/@-]+)+)\))(\$)?$/.exec(value);
   if (!fragment) return;
-  const [,start,text,end]=fragment;
-  if (start && end) return {field,equals:[text]};
-  if (start) return {field,prefix:text};
-  if (end) return {field,suffix:text};
-  return {field,contains:text};
+  const [,start,text,group,end]=fragment;
+  const choices=group ? group.split('|') : [text];
+  if (start && end) return {field,equals:choices};
+  if (start) return {field,prefix:choices};
+  if (end) return {field,suffix:choices};
+  return {field,contains:choices};
 }
 
 function* conditionTerms(args) {
@@ -225,9 +228,9 @@ function condition({names,terms,expression,negative,field,equals,contains,prefix
     const text=shadowed.has(field) ? undefined : facts.config?.get(field);
     if (text!==undefined) {
       if (equals) value=equals.includes(text);
-      else if (prefix) value=text.startsWith(prefix);
-      else if (suffix) value=text.endsWith(suffix);
-      else value=text.includes(contains);
+      else if (prefix) value=prefix.some(part=>text.startsWith(part));
+      else if (suffix) value=suffix.some(part=>text.endsWith(part));
+      else value=contains.some(part=>text.includes(part));
     }
   } else if (expression) value=flagValue(expression,facts,triple,shadowed);
   else if (terms?.length) {

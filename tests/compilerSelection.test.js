@@ -606,6 +606,13 @@ test('SDK image guards distinguish board qualifiers, prefixes and exact names wi
   const board=pattern=>pick('CONFIG_BOARD_TARGET MATCHES "'+pattern+'"');
   for (const pattern of ['^kit@','/cpu0$','^kit@2/mcu/cpu0$','/mcu/']) assert.equal(board(pattern),'qualified');
   for (const pattern of ['^mcu','^kit$','cpu1$','kit@2/mcu$']) assert.equal(board(pattern),'standard');
+  for (const pattern of ['^(dev|kit@)','(/cpu0|/cpu1)$','(/dsp/|/mcu/)','^(kit@2/mcu/cpu0|other)$'])
+    assert.equal(board(pattern),'qualified',pattern);
+  for (const pattern of ['^(dev|mcu)','(/mcu|/cpu1)$','(m4|cpu3)','^(kit|cpu0)$'])
+    assert.equal(board(pattern),'standard',pattern);
+  for (const pattern of ['(kit|)','^(kit|m.*)','(kit|mcu)0','^(kit|(mcu|cpu))','^(kit|mcu$)'])
+    assert.equal(board(pattern),undefined,pattern);
+  assert.equal(pick('NOT CONFIG_SOC_FAMILY MATCHES "^(other|vendor_)"'),'standard');
   for (const pattern of ['^kit.*','^kit|mcu$','[0-9]$','^${VAR}','cpu.$','^','$$']) assert.equal(board(pattern),undefined);
   assert.equal(pick('ARCH STREQUAL arm AND "${CONFIG_SOC_FAMILY}" MATCHES "^vendor_"'),'qualified');
   assert.equal(pick('NOT CONFIG_SOC_FAMILY MATCHES "_m4$"'),'standard');
