@@ -134,6 +134,35 @@ test('ARM automatic debug resolves LLVM host gdb against the configured SDK and 
   assert.equal(await debuggerPath(),legacy);
 });
 
+test('IAR and ArmClang images can reuse their own SDK debugger without launching a vendor mdb',async t=>{
+  const {root,target,cache,configure,binary,sdk,host}=await automaticTarget(t);
+  const mdb=await binary('armclang/bin/mdb');
+  const multi=await binary('tools/gdb-multiarch');
+  const missing=path.join(root,'uninstalled','arm-zephyr-eabi-gdb');
+  const debuggerPath=async()=> (await configure()).gdbPath;
+  cache.delete('TOOLCHAIN_VARIANT_COMPILER');
+  for (const [variant,recorded] of [['iar','CMAKE_GDB-NOTFOUND'],['armclang',mdb]]) {
+    cache.set('ZEPHYR_TOOLCHAIN_VARIANT',variant);
+    cache.set('CMAKE_GDB',recorded);
+    target.runnerData.config.gdb=recorded;
+    assert.equal(await debuggerPath(),sdk);
+    target.runnerData.config.gdb=host;
+    assert.equal(await debuggerPath(),sdk,'a native host gdb is not preferred over SDK ARM GDB');
+    target.runnerData.config.gdb=multi;
+    assert.equal(await debuggerPath(),multi,'keep a recorded multiarch debugger');
+    target.runnerData.config.gdb=missing;
+    cache.set('CMAKE_GDB',multi);
+    assert.equal(await debuggerPath(),multi,'recover the cached debugger after a runner moves');
+    cache.set('CMAKE_GDB',missing);
+    target.commandDefinitions=['CMAKE_GDB'];
+    await assert.rejects(debuggerPath,/CMAKE_GDB is unavailable/);
+    target.commandDefinitions=[];
+  }
+  await fs.unlink(sdk);
+  cache.set('CMAKE_GDB',mdb);
+  await assert.rejects(debuggerPath,/-DCMAKE_GDB/,'do not launch mdb or use a different SDK');
+});
+
 test('ARM emulator discovery matches current and legacy host tool directories',()=>{
   const sdk=path.resolve('sdk');
   assert.deepEqual(qemu_directories(sdk,'win32'),[path.join(sdk,'hosttools/qemu')]);

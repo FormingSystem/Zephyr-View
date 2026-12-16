@@ -62,26 +62,40 @@ async function arm_debugger(target,tr) {
       '指定的 CMAKE_GDB 不可用。请填写 ARM GDB 可执行文件的绝对路径，然后重新配置。'));
     return chosen;
   }
-  const recorded=target.runnerData?.config?.gdb || cache.get('CMAKE_GDB');
-  // LLVM can record the host's native gdb (for example, MinGW on Windows).
-  // Prefer the ARM debugger in this image's SDK, never an unrelated PATH
-  // entry. Explicit definitions and named cross/multiarch drivers win.
-  const generic=!recorded || recorded==='CMAKE_GDB-NOTFOUND' ||
-    (typeof recorded==='string' && /^gdb(?:\.exe)?$/i.test(path.basename(recorded)));
-  if (generic && cache.get('ZEPHYR_TOOLCHAIN_VARIANT')==='zephyr' && cache.get('TOOLCHAIN_VARIANT_COMPILER')==='llvm') {
-    const root=image_sdk(cache);
-    if (root) {
-      const bin=path.join('arm-zephyr-eabi','bin');
-      const driver=await findProgram('arm-zephyr-eabi-gdb',{
-        directories:[path.join(root,'gnu',bin),path.join(root,bin)],includeHostPath:false
-      });
-      if (driver) return driver;
+  const variant=cache.get('ZEPHYR_TOOLCHAIN_VARIANT');
+  const vendor=variant==='iar' || variant==='armclang';
+  const llvm=variant==='zephyr' && cache.get('TOOLCHAIN_VARIANT_COMPILER')==='llvm';
+  let generic;
+  // ArmClang's bintools can put mdb in CMAKE_GDB. It is not a GDB/MI
+  // driver. IAR can miss plain SDK GDB when its Python build is absent.
+  for (const recorded of new Set([target.runnerData?.config?.gdb,cache.get('CMAKE_GDB')])) {
+    if (typeof recorded!=='string' || !path.isAbsolute(recorded)) continue;
+    const name=path.basename(recorded);
+    if (variant==='armclang' && /^mdb(?:\.exe)?$/i.test(name)) continue;
+    if ((vendor || llvm) && /^gdb(?:\.exe)?$/i.test(name)) {
+      generic??=recorded;
+      continue;
     }
+    // The SDK's Python GDB can require a separate host Python DLL on Windows.
+    const plain=recorded.replace(/-gdb-py(?=\.exe$|$)/i,'-gdb');
+    const driver=(plain!==recorded && await recorded_program(plain)) || await recorded_program(recorded);
+    if (driver) return driver;
   }
-  if (typeof recorded!=='string') return;
-  // The SDK's optional Python GDB can require a separate host Python DLL on Windows.
-  const plain=recorded.replace(/-gdb-py(?=\.exe$|$)/i,'-gdb');
-  return (plain!==recorded && await recorded_program(plain)) || recorded_program(recorded);
+  // LLVM may record a host-only gdb (e.g. MinGW). Prefer the image's SDK
+  // over it, without searching PATH or another toolchain installation.
+  const root=(vendor || llvm) && image_sdk(cache);
+  if (root) {
+    const bin=path.join('arm-zephyr-eabi','bin');
+    const driver=await findProgram('arm-zephyr-eabi-gdb',{
+      directories:[path.join(root,'gnu',bin),path.join(root,bin)],includeHostPath:false
+    });
+    if (driver) return driver;
+  }
+  const fallback=await recorded_program(generic);
+  if (vendor && !fallback) throw Error(tr(
+    'This image needs an ARM GDB/MI debugger. Set -DCMAKE_GDB to its absolute path and reconfigure.',
+    '当前镜像需要支持 GDB/MI 的 ARM 调试器。请将 -DCMAKE_GDB 设置为其绝对路径，然后重新配置。'));
+  return fallback;
 }
 
 async function image_file(target) {
