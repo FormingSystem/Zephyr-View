@@ -633,6 +633,35 @@ function check_adjacent_picker(check,t) {
   check(rows().length===3 && !q('.uml-peer-back').hidden && q('.uml-peer-back').textContent.includes('Type24') &&
     dialog().querySelector('[aria-current]').dataset.result==='edge:26' && progress().endsWith('3 / 3'),
     'back and forward restore a peer walk by identity');
+  select('incoming');filter('L5101 #6');rows()[1].click();
+  const swap=()=>q('.uml-peer-swap').click(),pair=view.adjacentWalk.rows,positions=view.adjacentWalk.positions;
+  swap();
+  check(view.focus==='n24' && view.page===0 && view.selected==='edge:26' &&
+    progress()===t('传出','Outgoing')+' 2 / 2' && view.adjacentFilter.query==='L5101 #1' &&
+    view.adjacentFilter.peer==='n0' && view.adjacentWalk.rows[1].detail.startsWith('#1 · ') &&
+    view.adjacentWalk.positions===positions && !view.index.adjacent.has('n24') && !view.index.rows && !jumps.length,
+    'swap the focused type and filtered direction, retaining the exact field without indexing the reverse hub');
+  check(document.activeElement===q('.uml-peer-swap') && bar().scrollWidth<=bar().clientWidth+1 &&
+    bar().querySelector('.uml-adjacent-find span').textContent.startsWith('backup'),
+    'keep the active field readable and the swap control focused in a narrow split');
+  step(1).click();
+  check(view.selected==='edge:25' && q('.uml-evidence').dataset.memberIndex==='5000','continue with the first field on the new side');
+  swap();
+  check(view.focus==='n0' && view.page===5 && view.selected==='edge:25' && view.adjacentWalk.rows===pair &&
+    view.adjacentFilter.query==='L5101 #6' && progress()===t('传入','Incoming')+' 1 / 2',
+    'reverse again with the original match array, coordinates and a new active field');
+  q('[data-uml-pivot="n24"]').click();open();
+  check(rows().length===2 && dialog().querySelector('input').value==='L5101 #1' &&
+    dialog().querySelector('[data-kind=outgoing]').getAttribute('aria-pressed')==='true',
+    'the header pivot resumes the same scoped walk even at a single-page peer');
+  rows()[1].click();
+  check(view.adjacentFilter.peer==='n0' && !!q('.uml-peer-swap'),'choosing a new field at the single peer retains the swap');
+  bar().querySelector('button:last-child').click();
+  check(!bar() && document.activeElement===q('button.picked'),'closing on a single page leaves focus on the selected link');
+  q('.uml-back').click();q('.uml-back').click();
+  check(view.focus==='n0' && view.adjacentFilter.peer==='n24' && progress().endsWith('1 / 2'),
+    'back restores the original perspective and field after a pivot and another selection');
+  open();
   types();byType();
   filter('');select('outgoing');rows()[0].click();
   const crossing=step(-1),trail=view.back.length;
@@ -745,7 +774,8 @@ function check_parallel_fields(check,t) {
   q('[data-link-step="1"]').click();
   check(q('.uml-hit.picked').dataset.umlEdge==='1195' && seek().value==='1','walk just the final batch and synchronize the slider');
   q('[data-uml-pivot="port"]').click();
-  check(view.page===239 && q('.uml-hit.picked').dataset.umlEdge==='1195','pivot to the reverse page of a parallel pair');
+  check(view.page===239 && q('.uml-hit.picked').dataset.umlEdge==='1195' && q('.uml-peer-swap') &&
+    q('.uml-adjacent-walk output').textContent.endsWith('1 / 5'),'pivot to the reverse page and keep the walk on a single pair');
   q('.uml-back').click();
   check(view.page===239 && q('.uml-adjacent-walk output').textContent.endsWith('1 / 5'),'restore the filtered group in history');
   check(view.follow_line(105,uri) && view.page===1 && q('.uml-hit.picked').dataset.umlEdge==='5' &&

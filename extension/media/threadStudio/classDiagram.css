@@ -181,8 +181,14 @@
 .uml-adjacent-walk {display:grid; grid-template-columns:2em minmax(0,1fr) 2em 2em; width:min(38rem,100%); min-width:0;
   align-items:stretch; border-radius:4px; background:var(--vscode-sideBar-background,var(--vscode-editor-background));}
 .uml-adjacent-walk button {min-width:0; padding:.4em .15em; color:var(--uml-action);}
+.uml-adjacent-walk:has(.uml-peer-swap) {
+  --action-width:clamp(24px,7.5%,2em);
+  grid-template-columns:var(--action-width) minmax(0,1fr) repeat(3,var(--action-width));
+}
+.uml-adjacent-walk .uml-peer-swap {border-inline-start:1px solid var(--uml-border); border-radius:0;}
 .uml-adjacent-walk button:hover {background:var(--vscode-list-hoverBackground);}
 .uml-adjacent-walk .uml-adjacent-find {display:flex; align-items:center; gap:.65em; text-decoration:none;}
+.uml-adjacent-walk:has(.uml-peer-swap) .uml-adjacent-find {gap:.3em;}
 .uml-adjacent-walk output {flex:none; white-space:nowrap; text-decoration:underline dotted; text-underline-offset:.2em;}
 .uml-adjacent-walk span {overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--uml-ink);
   font: .95em/1.4 var(--vscode-editor-font-family,monospace);}

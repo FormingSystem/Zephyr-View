@@ -378,9 +378,11 @@ globalThis.ZephyrClassDiagram = (() => {
       const file=owner.file || uri,line=edge.line ?? member?.line ?? owner.line;
       const kind=edge.from===edge.to?'self':edge.from===focus?'outgoing':'incoming';
       const name=index.labels.get(edge.from)+(edge.label?'.'+edge.label:'')+' → '+index.labels.get(edge.to);
-      const detail=['#'+(page+1),terms[edge.kind],edge.conditional?t('条件','Conditional'):'',
+      // Only an explicit #group filter follows the local page number.
+      const evidence=[terms[edge.kind],edge.conditional?t('条件','Conditional'):'',
         fileName(file),'L'+line].filter(Boolean).join(' · ');
-      const text=[name,detail,member?.name,fileName(index.nodes.get(edge.to).file)].join(' ').toLowerCase();
+      const detail='#'+(page+1)+' · '+evidence;
+      const text=[name,evidence,member?.name,fileName(index.nodes.get(edge.to).file)].join(' ').toLowerCase();
       entries.push({focus,peer,page,kind,key:'edge:'+id,edge,name,detail,file,line,start:member?.line,text});
       counts[kind]++;
     });
@@ -560,8 +562,8 @@ globalThis.ZephyrClassDiagram = (() => {
     const neighbors=adjacent && !adjacent.declaration && index.groups.get(adjacent.focus).length;
     const directions=directionLabels(t);
     function setPeers(overview,id) {
-      if (!byType) return;
       grouped=overview;peer=id;
+      if (!byType) return;
       const heading=grouped?t('相邻类型','Adjacent types')+' · '+index.labels.get(adjacent.focus):title;
       header.firstElementChild.textContent=heading;
       dialog.setAttribute('aria-label',heading);
@@ -940,16 +942,42 @@ globalThis.ZephyrClassDiagram = (() => {
     if (key) positions.set(key,positions.has(key)?-1:id);
   }
 
+  function reverseDirection(kind) {
+    return kind==='incoming'?'outgoing':kind==='outgoing'?'incoming':kind;
+  }
+
+  // A peer walk's order and edge identities are identical at both ends.
+  // Reuse the matched rows on return without indexing the other hub.
+  const reverseLists=new WeakMap();
+  function reversedPeers(rows,shift) {
+    if (reverseLists.has(rows)) return reverseLists.get(rows);
+    const reversed=rows.map(row=>{
+      const page=row.page+shift;
+      return {...row,focus:row.peer,peer:row.focus,kind:reverseDirection(row.kind),page,
+        detail:row.detail.replace(/^#\d+/,'#'+(page+1))};
+    });
+    reverseLists.set(rows,reversed);
+    reverseLists.set(reversed,rows);
+    return reversed;
+  }
+
+  function reverseFilter(filter,focus,page) {
+    const shift=page-filter.page;
+    const query=shift?filter.query.replace(/(^|\s)#(\d+)(?=\s|$)/g,(_,space,n)=>space+'#'+(Number(n)+shift)):filter.query;
+    return {...filter,query,page,kind:reverseDirection(filter.kind),peer:filter.declaration?undefined:focus};
+  }
+
   // Reuse the footer for the active list. The controls stay in the same
   // position as labels change, even when the next edge is on another page.
-  function adjacentWalk(view,chosen) {
+  function adjacentWalk(view,chosen,positions) {
     const {t}=view;
     const {declaration,kind,query,peer}=view.adjacentFilter;
     const scope=declaration && declarationRows(view,declaration);
+    const swapPeer=peer!==undefined && peer!==view.focus;
     let match=scope?.match;
     if (!match || match.query!==query || (chosen && chosen!==match.rows)) {
       const rows=chosen || matchedRows((scope || peerScope(adjacentRows(view),peer)).entries,kind,query,{adjacent:true});
-      match={query,rows};
+      match={query,rows,positions};
       if (scope) scope.match=match;
     }
     const {rows}=match;
@@ -973,7 +1001,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const action=view.action(by<0?'chevron-left':'chevron-right',title,event=>{
         const {at}=view.adjacentFilter;
         view.locateAdjacent(rows,(at+by+rows.length)%rows.length,view.adjacentFilter,by);
-        if (declaration) view.holdSelection(event);
+        if (declaration || swapPeer) view.holdSelection(event);
       });
       action.dataset.linkStep=String(by);
       return action;
@@ -986,23 +1014,35 @@ globalThis.ZephyrClassDiagram = (() => {
       view.adjacentWalk=view.adjacentFilter=undefined;
       view.highlight();
       view.relationshipControls();
-      view.foot.querySelector('.uml-adjacent-find').focus({preventScroll:true});
+      (view.foot.querySelector('.uml-adjacent-find') || view.grid.querySelector('button.picked') || view.picker).focus({preventScroll:true});
     });
     close.title=declaration?t('结束字段浏览','End field navigation'):t('结束关系浏览','End relationship navigation');
     close.setAttribute('aria-label',close.title);
     const prev=declaration?t('上一个匹配字段','Previous matching field'):t('上一条关系','Previous relationship');
     const next=declaration?t('下一个匹配字段','Next matching field'):t('下一条关系','Next relationship');
     const bar=el('div','uml-adjacent-walk',step(-1,prev),find,step(1,next),close);
+    if (swapPeer) {
+      const swap=button('⇄',event=>{
+        if (view.stale || !view.foot.contains(bar)) return;
+        view.visit(peer,true);
+        view.holdSelection(event);
+        view.foot.querySelector('.uml-peer-swap')?.focus({preventScroll:true});
+      },'uml-peer-swap');
+      swap.title=t('切换到关系另一端','Switch to the other type')+' · '+view.index.labels.get(peer);
+      swap.setAttribute('aria-label',swap.title);
+      close.before(swap);
+    }
     const jump=declaration?t('定位匹配字段','Go to matching field'):t('定位匹配关系','Go to matching relationship');
     const seek=relationshipSeek(view,rows.length,jump,at=>rows[at].name,at=>{
       view.locateAdjacent(rows,at,view.adjacentFilter,'seek');
     });
     if (seek) seek.slider.dataset.linkStep='seek';
-    return {bar,rows,position,seek,update(at){
+    return {bar,rows,position,seek,get positions(){return match.positions;},update(at){
       seek?.update(at);
       const current=rows[at];
       count.textContent=direction+' '+(at+1)+' / '+rows.length;
-      name.textContent=current.name;
+      name.textContent=swapPeer && current.edge.label?
+        current.edge.label+(current.kind==='incoming'?' ← ':' → ')+view.index.labels.get(peer):current.name;
       const title=declaration?t('查找同声明字段','Find fields in this declaration'):t('查找相邻关系','Find adjacent relationships');
       find.title=[title,view.adjacentFilter.query,current.name,current.detail].filter(Boolean).join(' · ');
       find.setAttribute('aria-label',count.textContent+' · '+find.title);
@@ -1494,7 +1534,7 @@ globalThis.ZephyrClassDiagram = (() => {
 
     visit(id,viaCard=false) {
       if (id===this.focus || !this.index.nodes.has(id)) return;
-      const filter=this.adjacentFilter;
+      const {focus,adjacentFilter:filter,adjacentWalk:walk}=this;
       this.remember(this.back);this.forward=[];
       let selected,keepLink;
       if (viaCard) {
@@ -1510,13 +1550,12 @@ globalThis.ZephyrClassDiagram = (() => {
       } else this.page=0;
       this.focus=id;
       this.selected=selected?'edge:'+selected.index:undefined;
-      if (keepLink && filter?.declaration && filter.key===this.selected) {
-        // The same five-field batches follow a different number of groups
-        // on the reverse side. Remap #group without changing the old visit.
-        const shift=this.page-filter.page;
-        const query=shift?filter.query.replace(/(^|\s)#(\d+)(?=\s|$)/g,(_,space,n)=>space+'#'+(Number(n)+shift)):filter.query;
-        this.adjacentFilter={...filter,query,page:this.page};
-        if (filter.total>1) this.adjacentWalk=adjacentWalk(this);
+      if (keepLink && filter?.key===this.selected && (filter.declaration || filter.peer===id)) {
+        this.adjacentFilter=reverseFilter(filter,focus,this.page);
+        if (walk) {
+          const reversed=filter.declaration?undefined:reversedPeers(walk.rows,this.page-filter.page);
+          this.adjacentWalk=adjacentWalk(this,reversed,walk.positions);
+        }
       }
       if (selected?.edge.member!==undefined) this.followMemberPage(selected.edge.from,selected.edge.member);
       this.render();this.canvas.scrollTo(0,0);
@@ -1588,6 +1627,9 @@ globalThis.ZephyrClassDiagram = (() => {
     locateAdjacent(rows,at,{kind,query,peer},step) {
       const {focus,key,page,declaration}=rows[at];
       if (this.stale || focus!==this.focus) return;
+      // A single neighbor has no By type picker. Its whole walk already
+      // belongs to this pair, including a filtered group of parallel links.
+      if (!declaration && this.index.groups.get(focus).length===1) peer=rows[at].peer;
       const moved=this.page!==page;
       if (!step && (moved || this.selected!==key || this.path || this.memberMatch ||
           peer!==this.adjacentFilter?.peer || declaration!==this.adjacentFilter?.declaration ||
@@ -2178,7 +2220,7 @@ globalThis.ZephyrClassDiagram = (() => {
       if (node.id!==this.focus) {
         const pivot=this.action('type-hierarchy',this.t('聚焦此类型','Focus this type')+' · '+this.index.labels.get(node.id),event=>{
           this.visit(node.id,true);
-          if (this.adjacentFilter?.declaration) this.holdSelection(event);
+          if (this.adjacentFilter) this.holdSelection(event);
         });
         pivot.dataset.umlPivot=node.id;
         heading.append(pivot);
