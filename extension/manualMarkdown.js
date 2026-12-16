@@ -115,11 +115,14 @@ function fencedExample(token,source,starts,line,limit,quotes,markers) {
     ...(prefixes.some(n=>n!==indent) && {prefixes})};
 }
 
-function columnLabel(content,env) {
-  if (!content.includes('<')) return content.slice(0,64);
+function cellLabel(content,env) {
   const parts=md.parseInline(content,env)[0].children;
   return parts.map(part=>part.type==='text' ? part.content.replace(cellBreak,' ') : part.content)
-    .join('').slice(0,64);
+    .join('');
+}
+
+function columnLabel(content,env) {
+  return (content.includes('<') ? cellLabel(content,env) : content).slice(0,64);
 }
 
 // The block pass knows about fences, Setext headings and reference definitions
@@ -462,4 +465,4 @@ function markdownWindow(row,found,limit) {
   return result;
 }
 
-module.exports={indexMarkdown,markdownWindow};
+module.exports={indexMarkdown,markdownWindow,cellLabel};

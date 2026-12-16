@@ -200,4 +200,45 @@ function tablePage(tables,found) {
   }
 }
 
-module.exports={tablesFor,tablePage};
+function pipeStart(body,start,quotes) {
+  for (let n=0;n<=quotes;n++) {
+    while (body[start]===' ' || body[start]==='\t') start++;
+    if (n<quotes && body[start]==='>') start++;
+  }
+  return body[start]==='|' ? start+1 : start;
+}
+
+// The column index needs only a two-byte rank per hit. Decode the adjacent
+// cells lazily for the match list, never for the entire Markdown document.
+function pipeRow(row,positions,line) {
+  const {body,markdown:{tables}}=row;
+  const {starts}=positions;
+  const start=starts[line],end=(starts[line+1] ?? body.length+1)-1;
+  if (end-start>8192) return;
+  const recent=positions.pipeRows??=new Map();
+  if (recent.has(line)) return recent.get(line);
+  let low=0,high=tables.length;
+  while (low<high) {
+    const mid=(low+high)>>>1;
+    if (tables[mid].to<=start) low=mid+1;
+    else high=mid;
+  }
+  const table=tables[low];
+  if (!table || start<table.bodyFrom || table.headers.length>64) return;
+  const cells=[];
+  let left=pipeStart(body,start,table.quotes);
+  for (let i=left;i<=end;i++) {
+    if (i!==end && (body[i]!=='|' || body[i-1]==='\\')) continue;
+    const value=body.slice(left,i).trim();
+    const at=left+(value ? body.slice(left,i).indexOf(value) : 0);
+    cells.push({start:at,end:at+value.length});
+    if (cells.length===table.headers.length) break;
+    left=i+1;
+  }
+  const record={cells,markdown:row.markdown};
+  if (recent.size===48) recent.delete(recent.keys().next().value);
+  recent.set(line,record);
+  return record;
+}
+
+module.exports={tablesFor,tablePage,pipeStart,pipeRow};

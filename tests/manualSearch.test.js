@@ -1623,6 +1623,37 @@ test('table column selection skips prose and code, follows quoted and escaped pi
   assert.deepEqual(index.matchPage(matrix,0,'@col:2').columns,[[1,'RX'],[2,'']]);
 });
 
+test('Markdown match lists show the cell and its row label and reuse only recent visible rows',()=>{
+  const index=new ManualIndex();
+  const lines=['# Channels','Bus outside','','> | Device | Mode |','> | --- | --- |',
+    '> | **Port** \\| `RX` | **Bus**<br>receive |',
+    '> | [I2C](i2c.md) | `Bus` |',
+    '> | [Label](Bus.md) | Idle |',
+    '> | Input | Bus Bus |','', 'Name | State','--- | ---',
+    ...Array.from({length:60},(_,i)=>'Device '+i+' | Bus')];
+  index.add('doc','doc/channels.md',lines.join('\r\n'));
+  const [item]=index.search({query:'Bus'}).items;
+  const page=(at=0,filter='')=>index.matchPage(item,at,filter).rows;
+  const result=page();
+  assert.equal(result[0].context,undefined);
+  assert.deepEqual(result[1],{at:1,line:6,column:lines[5].indexOf('Bus'),context:'Port | RX',
+    before:'',match:'Bus',after:' receive'});
+  assert.equal(result[2].context,'I2C');
+  assert.equal(result[2].after,'');
+  assert.equal(result[3].before,'[Label](');
+  assert.equal(result[3].after,'.md)');
+  assert.equal(result[4].after,' Bus');
+  assert.equal(result[5].before,'Bus ');
+  const cache=index.active.pipeRows,first=cache.get(5);
+  assert.equal(page(0,'@col:2 RX')[0].context,'Port | RX');
+  assert.equal(cache.get(5),first);
+  for (let i=12;i<66;i+=12) page(i);
+  assert.equal(cache.size,48);
+  assert.ok(!cache.has(5));
+  assert.deepEqual(page(),result);
+  assert.notEqual(cache.get(5),first);
+});
+
 test('table ranks stay bounded across sparse columns and large sections',()=>{
   const index=new ManualIndex();
   const table=['# Bus','| Name | Mode | Status |','| --- | --- | --- |'];

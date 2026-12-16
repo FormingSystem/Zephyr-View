@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {parentPort, workerData} = require('node:worker_threads');
 
-const {tablesFor,tablePage}=require('./manualTables');
+const {tablesFor,tablePage,pipeStart,pipeRow}=require('./manualTables');
 
 const aliases = new Map(Object.entries({
   互斥锁:'mutex', 信号量:'semaphore', 消息队列:'message queue', 工作队列:'workqueue',
@@ -827,13 +827,8 @@ function tableColumns(row,{offsets,starts}) {
       const hit=offsets[i];
       if (hit>=stop) {
         const line=rankAtOrBefore(starts,hit);
-        start=starts[line];
+        start=pipeStart(body,starts[line],quotes);
         stop=starts[line+1] ?? body.length;
-        for (let n=0;n<=quotes;n++) {
-          while (body[start]===' ' || body[start]==='\t') start++;
-          if (n<quotes && body[start]==='>') start++;
-        }
-        if (body[start]==='|') start++;
         column=1;
       }
       if (hit<start) continue;
@@ -865,13 +860,59 @@ function cellText(body,cell) {
   return cell.parts ? cell.parts.map(p=>body.slice(p.start,p.end)).join(' ') : body.slice(cell.start,cell.end);
 }
 
+// The display string can differ from the stored source (links, entities,
+// inline code, line breaks). Only substitute unambiguous visible text.
+function matchSnippet(body,starts,line,offset,end,record,col) {
+  const logical=record?.cells[col-1];
+  const cell=logical?.parts ? logical.parts.find(p=>p.end>offset) : logical;
+  let first=Math.max(starts[line],cell?.start ?? 0);
+  let last=Math.min(cell?.end ?? Infinity,(starts[line+1] ?? body.length+1)-1);
+  const match=body.slice(offset,end);
+  if (cell && cell.end-cell.start<=160 && offset>=cell.start && end<=cell.end) {
+    const raw=body.slice(cell.start,cell.end);
+    if (record.markdown) {
+      const shown=pipeLabel(record,cell,raw);
+      const at=shown.indexOf(match);
+      if (at>=0 && at===shown.lastIndexOf(match) && raw.indexOf(match)===raw.lastIndexOf(match)) {
+        return snippetAround(shown,0,at,at+match.length,shown.length);
+      }
+    } else {
+      const label=/^:[\w-]+:`([^`\n]+)`$/.exec(raw)?.[1];
+      if (label && offset>=cell.end-1-label.length && end<cell.end) {
+        first=cell.end-1-label.length;
+        last=cell.end-1;
+      }
+    }
+  }
+  return snippetAround(body,first,offset,end,last);
+}
+
+function snippetAround(body,first,offset,end,last) {
+  const prefix=body.slice(Math.max(first,offset-28),offset);
+  return {
+    before:(offset-first>28 && !/^\s/.test(prefix)?'…':'')+prefix.trimStart(),
+    match:body.slice(offset,end),
+    after:body.slice(end,Math.min(last,end+56)).trimEnd()+(last>end+56?'…':'')
+  };
+}
+
+function pipeLabel(record,cell,raw) {
+  return cell.plain ??=require('./manualMarkdown').cellLabel(
+    raw.replaceAll('\\|','|'),{references:record.markdown.references});
+}
+
 function companionCell(body,record,column) {
   const cell=record.cells.find((c,i)=>i!==column-1 && (c.parts ? c.parts.length : c.start<c.end));
   if (!cell) return;
+  if (cell.label!==undefined) return cell.label;
   const raw=cellText(body,cell);
-  const value=raw.slice(0,160).replace(/:[\w-]+:`([^`]+)`/g,'$1')
-    .replace(/``([^`]+)``/g,'$1').trim().replace(/\s+/g,' ');
-  return value.length>76 || raw.length>160 ? value.slice(0,75)+'…' : value;
+  const snippet=raw.slice(0,160);
+  const label=record.markdown
+    ? pipeLabel(record,cell,snippet)
+    : snippet.replace(/:[\w-]+:`([^`]+)`/g,'$1').replace(/``([^`]+)``/g,'$1').replaceAll('|br|',' ');
+  const value=label.trim().replace(/\s+/g,' ');
+  cell.label=value.length>76 || raw.length>160 ? value.slice(0,75)+'…' : value;
+  return cell.label;
 }
 
 const columnTerm=/^@col:(\d+)$/;
@@ -1925,29 +1966,11 @@ class ManualIndex {
       const index=ids ? ids[i] : i;
       const offset=offsets[index],end=offset+item.match.length;
       const {line,column}=sourcePoint(starts,offset);
-      const record=dataRow(positions,index);
       const col=positions.columns?.[index];
-      const logical=record?.cells[col-1];
-      const cell=logical?.parts ? logical.parts.find(p=>p.end>offset) : logical;
-      let first=Math.max(starts[line],cell?.start ?? 0);
-      let last=Math.min(cell?.end ?? Infinity,(starts[line+1] ?? row.body.length+1)-1);
-      // Hide a standalone role wrapper only when the entire hit is
-      // inside its label. Searching for the role itself must still work.
-      if (cell && cell.end-cell.start<=160) {
-        const label=/^:[\w-]+:`([^`\n]+)`$/.exec(row.body.slice(cell.start,cell.end))?.[1];
-        if (label && offset>=cell.end-1-label.length && end<cell.end) {
-          first=cell.end-1-label.length;
-          last=cell.end-1;
-        }
-      }
-      const prefix=row.body.slice(Math.max(first,offset-28),offset);
-      rows.push({
-        at:index,line:row.line+line,column,
+      const record=col && row.markdown ? pipeRow(row,positions,line) : dataRow(positions,index);
+      rows.push({at:index,line:row.line+line,column,
         ...(record && {context:companionCell(row.body,record,col)}),
-        before:(offset-first>28 && !/^\s/.test(prefix)?'…':'')+prefix.trimStart(),
-        match:row.body.slice(offset,end),
-        after:row.body.slice(end,Math.min(last,end+56)).trimEnd()+(last>end+56?'…':'')
-      });
+        ...matchSnippet(row.body,starts,line,offset,end,record,col)});
     }
     const result={start,rows,total,filter};
     if (positions.options?.length>1) {
