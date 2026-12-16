@@ -4023,6 +4023,22 @@ function exercise(markdown) {
       document.querySelector('th.md-active-column').textContent==='Type','match after a shared label keeps its header');
     document.querySelector('.match-column-toggle').click();
     check(messages.at(-1).filter==='@col:2','column filter after a shared board label');
+    send({type:'index',session:18,root:'/packet'});
+    send({type:'query',query:'bus',kind:'doc',page:0});
+    send({...walkPage,session:18,sequence:1,kind:'doc',items:[markdown.bytes]});
+    if (!wide) document.querySelector('summary').click();
+    const packet=document.querySelector('.manual-markdown'),grid=packet.querySelector('.md-byte-grid');
+    const word=grid.querySelector('.md-active-cell');
+    packet.style.width='18em';
+    check(word.dataset.label==='8–11' && getComputedStyle(grid.tHead).display==='none' &&
+      getComputedStyle(word,'::before').display==='block','narrow byte layout shows the field range');
+    const marker=document.createElement('mark');
+    grid.tHead.rows[0].cells[9].append(marker);
+    check(getComputedStyle(grid.tHead).display!=='none','keep a matched header visible');
+    marker.remove();
+    packet.style.width='34em';
+    check(getComputedStyle(grid.tHead).display!=='none' && grid.querySelectorAll('th.md-active-column').length===4,
+      'wide byte layout restores every header in range');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -4101,7 +4117,13 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     boards.add('doc','doc/ports.rst',['Ports','=====','','+-------+-------+','| Board | Type  |',
       '+=======+=======+','| k1    | bus   |','|       +-------+','|       | bus   |','+-------+-------+'].join('\n'));
     const shared=display(boards.occurrence(boards.search({query:'bus'}).items[0],1));
-    const markdown=JSON.stringify({shared,first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,mixed,
+    const packet=new ManualIndex();
+    const rule='   +'+'---+'.repeat(16);
+    packet.add('doc','doc/packet.rst',['Format','======','','.. table:: Record','',rule,
+      '   |'+Array.from({length:16},(_,i)=>String(i).padEnd(3)+'|').join(''),rule.replaceAll('-','='),
+      '   |'+'value'.padEnd(31)+'|'+'bus'.padEnd(15)+'|'+'flag'.padEnd(15)+'|',rule].join('\n'));
+    const bytes=display(packet.search({query:'bus'}).items[0]);
+    const markdown=JSON.stringify({bytes,shared,first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,nested,internal,mixed,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));

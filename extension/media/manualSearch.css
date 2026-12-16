@@ -662,6 +662,24 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
       & td[rowspan]:not([colspan]):first-child {min-width:min(12cqi,4.5ch);}
     }
   }
+  /* Keep the byte ranges with their fields if the 16 individual byte
+     numbers would crowd the identifiers. Never hide a header match. */
+  @container (width < 25em) {
+    &.md-byte-grid:not(:has(thead :is(mark,button))) {
+      table-layout:auto;
+      & thead {display:none;}
+      & td {padding:.35em .12em;}
+      & td::before {
+        content:attr(data-label);
+        display:block;
+        white-space:nowrap;
+        font-size:.88em;
+        font-weight:600;
+        color:var(--vscode-descriptionForeground,GrayText);
+      }
+      & td.md-active-cell::before {color:var(--vscode-textLink-foreground,LinkText);}
+    }
+  }
   &:not(:has(thead)) td:not([colspan]), & td[colspan="2"] {
     font-size:clamp(.83em,3.8cqi,1em);
   }
