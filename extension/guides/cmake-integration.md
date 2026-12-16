@@ -52,6 +52,8 @@
 
   对于 ARM 镜像，若配置时显式传入 `-DCMAKE_GDB:FILEPATH=绝对路径`，**自动调试**会使用指定的 GDB，包括带 Python 的版本。文件不可用时，请修正路径并重新配置。若未指定 GDB，使用 Zephyr SDK 的 LLVM 编译器构建时，构建只记录了通用 `gdb` 或没有找到 GDB，扩展会优先查找同一套 SDK 的 `arm-zephyr-eabi-gdb`。带工具链前缀的 GDB 和 `gdb-multiarch` 保留原有优先级。
 
+  在 ARM QEMU 目标上，**自动调试**优先使用该镜像记录的模拟器。如果显式传入的 `-DQEMU` 路径不可用，请改正路径并重新配置。没有可用记录时，若设置了 `QEMU_BIN_PATH`，只在指定目录查找 `qemu-system-arm`。否则优先查找当前镜像所用 SDK 的主机工具，再检查系统搜索路径。
+
   对于在 `target.cmake` 末尾直接追加到 `TOOLCHAIN_C_FLAGS` 的 `--config` 参数，列表还会核对 SDK 的 `cmake/zephyr/llvm/` 下明确指定的配置文件，例如 `clang_compiler_rt.cfg`。缺文件时，补齐后重新检测。条件参数和自定义路径由 CMake 解析。
 
   如果当前映像的 `.config` 中有 `CONFIG_CPP=y`，扩展还会在该 SDK 编译器目录下查找同目标的 `g++` 或 `clang++`。缺少对应驱动时，该工具链不会出现在候选列表里。未启用 C++ 或仅选了开发板时，按 C 编译器检查。
