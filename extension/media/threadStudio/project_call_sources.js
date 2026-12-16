@@ -998,40 +998,58 @@ globalThis.ZephyrCallSources=(()=>{
     rows(list,rows,count=rows.length,firstPage=this.restoreCount || pageSize) {
       const {el}=ThreadStudioUI,{nav,t}=this;
       const body=el('div','call-results');
-      if (list.classList.contains('call-direct-list')) body.addEventListener('keydown',event=>this.moveSite(event));
+      const direct=list.classList.contains('call-direct-list'),ordered=list.classList.contains('call-ordered');
+      if (direct) body.addEventListener('keydown',event=>this.moveSite(event));
       const choice=list.classList.contains('call-choice-list') && this.choices.at(-1);
-      const grouped=list.matches('.call-direct-list:not(.call-ordered)');
-      let parked,previous;
+      let parked,broader,previous;
+      const updateGo=query=>{
+        const go=list.querySelector('.call-match-go');
+        if (!go) return;
+        go.hidden=!query;
+        go.disabled=!body.querySelector('.call-site');
+      };
       const render=()=>{
-        const query=this.query.trim().toLowerCase();
-        if (grouped) {
+        const terms=this.query.trim().split(/\s+/);
+        const query=(direct?terms.join(' '):this.query.trim()).toLowerCase();
+        if (direct) {
+          const undo=list.querySelector('.call-filter-undo');
+          if (undo) {
+            undo.hidden=terms.length<2;
+            if (!undo.hidden) {
+              undo.title=t('移除最后一个筛选词','Remove last filter term')+' · '+terms.at(-1);
+              undo.setAttribute('aria-label',undo.title);
+            }
+          }
           if (previous===query) return;
           const active=nav.drawer==='up'?nav.path.at(-1)?.via:nav.selectedSite;
-          // Park just one unfiltered drawer. Its live cursors own expanded
-          // batches and seek controls, so a search need not recreate them.
-          if (previous==='') {
-            parked=this.park(body,active);
-            if (parked) parked.children=[...body.children];
+          // Keep the unfiltered drawer and a single broader query. Typing
+          // more characters in the last term must not displace its parent.
+          const controls=ordered && list.querySelector('.call-site-controls');
+          if (previous==='' || (previous && query.startsWith(previous+' '))) {
+            const page=this.park(body,active);
+            const saved=page && {...page,query:previous,children:[...body.children],controls};
+            if (previous) broader=saved;
+            else parked=saved;
           }
+          if (controls) controls.remove();
           const cleared=previous && !query;
           previous=query;
-          if (cleared) {
-            const saved=parked;
-            parked=undefined;
-            if (this.canRestore(saved,active)) {
-              body.replaceChildren(...saved.children);
-              list.querySelector('.call-match-go').hidden=true;
-              this.restoreDrawer(saved,body,active);
-              return;
-            }
-            // A new selection beyond the parked page must stay reachable.
-            this.promote(list,rows,active);
+          const saved=cleared ? parked : broader?.query===query ? broader : undefined;
+          if (cleared) parked=undefined;
+          if (broader && !query.startsWith(broader.query+' ')) broader=undefined;
+          if (this.canRestore(saved,active)) {
+            body.replaceChildren(...saved.children);
+            if (saved.controls) list.querySelector('.call-summary').append(saved.controls);
+            updateGo(query);
+            this.restoreDrawer(saved,body,active);
+            return;
           }
+          // A new selection beyond the parked page must stay reachable.
+          if (cleared && !ordered) this.promote(list,rows,active);
         }
         nav.buttons.clear();
         nav.groups.clear();
         body.replaceChildren();
-        if (list.classList.contains('call-ordered')) list.querySelector('.call-site-controls')?.remove();
         const tokens=query.split(/\s+/);
         // The most recent filtered batch belongs to this fork. Going back
         // reuses the result without retaining controls from the old list.
@@ -1063,11 +1081,7 @@ globalThis.ZephyrCallSources=(()=>{
             body.append(more);
           }
           if (!body.childElementCount) body.append(el('small','call-empty',t('没有匹配项','No matches')));
-          const go=list.querySelector('.call-match-go');
-          if (go) {
-            go.hidden=!query;
-            go.disabled=!body.querySelector('.call-site');
-          }
+          if (direct) updateGo(query);
           nav.highlight();
         };
         append();
@@ -1169,7 +1183,14 @@ globalThis.ZephyrCallSources=(()=>{
       search.title+=' Shift+Enter · '+(nav.drawer==='up'?t('上溯','Go to caller'):t('进入函数','Enter function'));
       search.setAttribute('aria-keyshortcuts','ArrowDown Enter Shift+Enter Escape');
       search.setAttribute('aria-label',search.title);
-      bar.append(go);
+      const undo=this.action('↶',()=>{
+        if (undo.hidden) return;
+        search.value=search.value.trimEnd().replace(/\s+\S+$/,' ');
+        search.dispatchEvent(new Event('input'));
+        search.focus({preventScroll:true});
+        search.setSelectionRange(search.value.length,search.value.length);
+      },'call-filter-undo');
+      bar.append(undo,go);
       search.addEventListener('keydown',event=>{
         if (!search.value.trim() || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
         if (event.shiftKey && event.key!=='Enter') return;
