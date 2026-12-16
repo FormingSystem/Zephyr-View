@@ -1645,6 +1645,78 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
   }
 
+  // Refer to the cached local indices and the short list of watch hits.
+  // Seeking a value never needs to rescan text or rebuild variable controls.
+  class ValueMatches {
+    constructor(inspector) {
+      this.inspector=inspector;
+      const {t,search}=inspector;
+      this.root=el('div','studio-value-nav');
+      this.root.hidden=true;
+      for (const [delta,key,label] of [[-1,'ArrowUp',t('上一项匹配值','Previous matching value')],
+        [1,'ArrowDown',t('下一项匹配值','Next matching value')]]) {
+        const action=button(delta<0?'↑':'↓',()=>this.move(delta));
+        action.title=label+' · '+action.textContent;
+        action.setAttribute('aria-label',label);
+        action.setAttribute('aria-keyshortcuts',key);
+        this.root.append(action);
+      }
+      const step=event=>{
+        if (this.root.hidden || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+            event.isComposing || !['ArrowUp','ArrowDown'].includes(event.key)) return;
+        event.preventDefault();event.stopPropagation();
+        this.move(event.key==='ArrowUp'?-1:1);
+      };
+      search.addEventListener('keydown',step);
+      this.root.addEventListener('keydown',step);
+    }
+    select(rank) {
+      for (const node of this.row?.nodes || []) node.classList.remove('studio-current-value');
+      this.rank=rank;
+      this.row=undefined;
+      if (rank===undefined) return;
+      const {rows,matches,broaden}=this.inspector;
+      const index=rank<this.locals.length ? this.locals[rank] : this.watches[rank-this.locals.length];
+      this.row=rows[index];
+      for (const node of this.row.nodes) node.classList.add('studio-current-value');
+      const label=(rank+1)+' / '+this.count;
+      if (broaden.parentNode) {
+        broaden.textContent='↶ '+label;
+        broaden.setAttribute('aria-label',broaden.title+' · '+label);
+      }
+      else matches.textContent=label;
+    }
+    reset() {
+      this.select();
+      this.result=this.locals=this.watches=undefined;
+      this.root.hidden=true;
+    }
+    update(result,watches,count) {
+      const {group,onlyChanges,rows}=this.inspector;
+      if (!result.query || onlyChanges || count<2) return this.reset();
+      // A partial watch refresh can reorder or remove watch hits. Never
+      // silently transfer the highlight to a different expression.
+      let rank=this.result===result && this.group===group ? this.rank : undefined;
+      if (rank!==undefined && rank>=this.locals.length) {
+        const i=watches.findIndex(index=>rows[index].expression===this.row.expression);
+        rank=i<0 ? undefined : this.locals.length+i;
+      }
+      this.result=result;this.group=group;this.count=count;
+      this.locals=group==='watches'?[]:result.indices;
+      this.watches=watches;
+      this.root.hidden=false;
+      this.select(rank);
+    }
+    move(delta) {
+      const {panel,tools}=this.inspector;
+      if (this.root.hidden || panel.hidden) return;
+      this.inspector.endVariableVisit(false);
+      this.inspector.endWatchVisit(false);
+      this.select(((this.rank ?? (delta<0 ? 0 : -1))+delta+this.count)%this.count);
+      revealRow(panel,tools,this.row.nodes.at(-1));
+    }
+  }
+
   class DebugInspector {
     constructor(t,send) {
       this.t=t;this.send=send;
@@ -1704,7 +1776,8 @@ globalThis.ZephyrStudioToolbar = (() => {
           event.preventDefault();event.stopPropagation();this.clearFilters();
         }
       });
-      const searchBar=el('div','studio-inspector-input',this.search,this.matches,this.clear);
+      this.valueMatches=new ValueMatches(this);
+      const searchBar=el('div','studio-inspector-input',this.search,this.matches,this.clear,this.valueMatches.root);
       this.group='all';
       this.groups=el('div','studio-value-groups');
       this.groups.setAttribute('role','group');
@@ -2036,22 +2109,21 @@ globalThis.ZephyrStudioToolbar = (() => {
       return [row.name,row.evaluateName,row.type,row.expression,row.value,row.previous,row.error].filter(Boolean).join('\n').toLowerCase();
     }
     indexRow(row,...nodes) {
-      const item={nodes,changed:row.previous!==undefined,text:this.rowText(row)};
+      const item={nodes,changed:row.previous!==undefined,text:this.rowText(row),expression:row.expression};
       if (item.changed) this.jump.index(item,row);
       this.rows.push(item);
     }
     filterRows(start,end,terms,exclude=false) {
-      const changed=[];
-      let count=0;
+      const changed=[],indices=[];
       for (let i=start;i<end;i++) {
         const row=this.rows[i];
         const matches=(!this.onlyChanges || row.changed) && terms.every(term=>row.text.includes(term));
-        if (matches) count++;
+        if (matches) indices.push(i);
         const hidden=exclude || !matches;
         if (row.changed && !hidden) row.index=changed.push(row)-1;
         for (const node of row.nodes) if (node.hidden!==hidden) node.hidden=hidden;
       }
-      return {count,changed};
+      return {count:indices.length,changed,indices};
     }
     updateGroups(locals,watches,terms) {
       const groups={
@@ -2093,6 +2165,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         control.setAttribute('aria-label',control.title+' · '+summary);
         if (!control.parentNode) this.matches.replaceChildren(control);
       }
+      this.valueMatches.update(locals,watches.indices,count);
     }
     filterChanges(enabled,refocus=false,keepVariable=false) {
       if (!keepVariable) this.endVariableVisit(false);
@@ -2222,6 +2295,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.clearReadback();
         this.editing=undefined;
         this.jump.reset();
+        this.valueMatches.reset();
         this.endWatchVisit(false);
         this.localFilters=undefined;
         this.rows=[];

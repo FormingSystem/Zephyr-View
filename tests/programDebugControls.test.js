@@ -3298,6 +3298,54 @@ test('filter variables and watches locally, combine with changes and keep the qu
       }});
   });
 
+test('ordinary value matches navigate cached locals and watches without requesting another inspection',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,a)=>actions.push(a.op));
+      const frame={id:5,name:'process',line:10,path:'src/main.c'};
+      const state={active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],thread:{id:9}};
+      const variables=Array.from({length:400},(_,i)=>({name:'sensor_'+i,type:i%2?'int':'bool',value:'ok',
+        previous:i%3===0?'wait':undefined}));
+      const show=(viewId,expressions)=>bar.update({...state,inspection:{frameId:5,viewId,previousLine:9,
+        variables,scopes:[],path:[],watches:expressions.map(expression=>({expression,value:'int ok'}))}});
+      bar.trust(true);bar.update(state);bar.panelButtons.inspector.click();show(1,['sensor_x','sensor_y']);
+      const {panel,search,rows,valueMatches,filter,matches,broaden}=bar.inspector;
+      const {root}=valueMatches,[prev,next]=root.children;
+      const query=text=>{search.value=text;search.dispatchEvent(new Event('input'));};
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      const arrow=options=>search.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,...options}));
+      panel.style.width='min(100%,280px)';
+      check(root.hidden,'unfiltered table needs no extra controls');
+      query('sensor int');search.focus();
+      let reads=0;
+      for (const row of rows.slice(0,400)) {
+        const text=row.text;
+        Object.defineProperty(row,'text',{get(){reads++;return text;}});
+      }
+      arrow({isComposing:true});arrow({shiftKey:true});
+      check(!valueMatches.row && !root.hidden,'ignore composition and modified arrows');
+      arrow();
+      check(valueMatches.row===rows[1] && document.activeElement===search && matches.textContent.includes('1 / 202'),
+        'first visible local and original input focus');
+      prev.click();
+      check(valueMatches.row===rows[401] && panel.scrollTop>0 && panel.scrollWidth<=panel.clientWidth,'wrap to the last watch');
+      show(1,['sensor_y','sensor_x']);
+      check(valueMatches.row===rows[400] && matches.textContent.includes('201 / 202'),'late watch results track the expression');
+      prev.click();
+      check(valueMatches.row===rows[399] && !reads && actions.join()==='inspect','return to the last local without rescanning');
+      panel.querySelector('[data-values=watches]').click();next.click();
+      check(valueMatches.row===rows[400] && !reads,'restrict navigation to the selected group');
+      show(1,['sensor_x','sensor_z']);
+      check(!valueMatches.row,'never transfer selection to a different watch');
+      panel.querySelector('[data-values=variables]').click();filter.click();
+      check(root.hidden && !panel.querySelector('.studio-current-value'),'changed values use their own navigator');
+      filter.click();next.click();broaden.click();
+      check(search.value.trim()==='sensor' && !valueMatches.row,'broaden without retaining a wrong ordinal');
+      next.click();show(2,[]);
+      check(!valueMatches.row && !panel.querySelector('.studio-current-value') && actions.join()==='inspect','new view invalidates selection');
+    }}));
+
 test('combined value filters narrow just the candidates and undo locally without retaining a previous view',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',exercise:()=>{
