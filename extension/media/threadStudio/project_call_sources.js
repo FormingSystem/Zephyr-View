@@ -54,6 +54,7 @@ globalThis.ZephyrCallSources=(()=>{
       this.descriptions=new WeakMap();
       this.positions=new WeakMap();
       this.siteLists=new WeakMap();
+      this.promotions=new WeakMap();
       this.sequences=new WeakMap();
       this.filters=new WeakMap();
       this.sourceOrder=false;
@@ -432,11 +433,15 @@ globalThis.ZephyrCallSources=(()=>{
     enter(fn,site) {
       const item=this.nav.buttons.get(site);
       const list=item?.closest('.call-direct-list .call-results');
+      // Restore full batches: a short filtered last batch can still have
+      // nonmatching rows behind it, which must not create a false “more”.
+      const limit=list && Math.ceil(this.shown(list)/pageSize)*pageSize;
       // Source order and paging are reading context even with an empty search.
       // Keep a short, unfiltered function list on the simple back-to-chart path.
-      const reading=list && (this.query.trim() || list.closest('.call-ordered') ||
+      const reading=list && (limit>pageSize || this.query.trim() || list.closest('.call-ordered') ||
         item.closest('.call-group')?.querySelector('.call-site-seek') || list.scrollTop>0) ? {
         query:this.query,sourceOrder:this.sourceOrder,
+        limit,promoted:this.promotions.get(list.closest('.call-direct-list')),
         offset:item.getBoundingClientRect().top-list.getBoundingClientRect().top
       } : undefined;
       this.nav.enter(fn,site,[],reading);
@@ -448,7 +453,12 @@ globalThis.ZephyrCallSources=(()=>{
       this.query=reading.query;
       this.sourceOrder=reading.sourceOrder;
       nav.drawer='down';
-      nav.render();
+      this.returning=reading;
+      try {
+        nav.render();
+      } finally {
+        this.returning=undefined;
+      }
       const item=nav.buttons.get(site);
       if (!item) return;
       const list=item.closest('.call-results');
@@ -607,7 +617,6 @@ globalThis.ZephyrCallSources=(()=>{
         return list;
       }
       if (scope) list.append(el('div','call-scope',scope.picker));
-      const active=callers?this.nav.path.at(-1)?.via:this.nav.selectedSite;
       const rows=groups.map(group=>({
         key:words(group.name,group.fn?.path,group.sites[0].path),
         sites:group.sites,
@@ -622,11 +631,17 @@ globalThis.ZephyrCallSources=(()=>{
         return list;
       }
       const combined=asynchronous.concat(rows);
+      // Keep the ordering seen before descending. Re-promoting the returning
+      // site would put a later result first and break stepping to its neighbour.
+      const active=this.returning ? this.returning.promoted : callers?this.nav.path.at(-1)?.via:this.nav.selectedSite;
       if (active && combined.length>pageSize) {
         const selected=combined.findIndex(row=>row.sites.includes(active));
-        if (selected>=pageSize) combined.unshift(...combined.splice(selected,1));
+        if (selected>=pageSize) {
+          this.promotions.set(list,active);
+          combined.unshift(...combined.splice(selected,1));
+        }
       }
-      this.rows(list,combined,count+jobs.length);
+      this.rows(list,combined,count+jobs.length,this.returning?.limit);
       return list;
     }
 

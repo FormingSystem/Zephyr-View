@@ -1355,7 +1355,37 @@ test('direct groups step across single sites, unmounted occurrences and filtered
     check(at(82) && messages.length===end && messages.slice(before).every(m=>m.op==='reveal'),
       'stop at the final single site without entering a function');
     step('ArrowUp');check(at(81),'step between two single sites');
-    step('Escape');check(document.activeElement===search,'return to the same filtered list');
+    const current=()=>q('.call-site[aria-pressed=true]');
+    const order=()=>all('.call-site').map(button=>button.dataset.site).join();
+    const offset=()=>current().getBoundingClientRect().top-q('.call-results').getBoundingClientRect().top;
+    const roundTrip=()=>{
+      const site=current().dataset.site,top=offset(),prior=order();
+      current().closest('.call-group').querySelector('.call-name').click();
+      const request=messages.findLast(m=>m.op==='controlFlow');
+      receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+      q('.call-parent').click();
+      check(current()?.dataset.site===site && document.activeElement===current() && order()===prior &&
+        Math.abs(offset()-top)<2,'restore the exact neighbours, location and scroll after returning');
+    };
+    roundTrip();
+    step('ArrowUp');check(at(80) && q('.call-filter').value==='read_','resume in the filtered second page');
+    step('Escape');check(document.activeElement===q('.call-filter'),'return to the same filtered list');
+    step('Escape');
+    q('.call-more-results').click();
+    all('.call-group').at(-1).querySelector('.call-site').click();
+    roundTrip();
+    step('ArrowUp');check(at(81),'resume in an unfiltered later group');
+    q('.call-down').click();q('.call-down').click();
+    check(q('.call-site')===current(),'opening from the editor still promotes the later active group');
+    q('.call-more-results').click();
+    all('.call-group').at(-1).querySelector('.call-site').click();
+    roundTrip();
+    check(q('.call-site').dataset.site===String(calls[81].id),'retain the initial promotion, not the last chosen function');
+    q('.call-filter').value='read_1';
+    q('.call-filter').dispatchEvent(new Event('input'));
+    all('.call-site').at(-1).click();
+    roundTrip();
+    check(!q('.call-more-results'),'a short filtered batch has no spurious page on return');
   }));
 
 test('a heavily repeated call pages its locations and follows the editor outside the first batch',browser_required,t=>
