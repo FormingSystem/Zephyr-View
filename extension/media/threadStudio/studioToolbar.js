@@ -828,10 +828,14 @@ globalThis.ZephyrStudioToolbar = (() => {
       },'studio-frame-source');
       inspector.frameSlot.replaceChildren(this.back,this.previous,this.next,this.matches,this.choice,this.source);
     }
-    enabled() {
+    canPreviewStack() {
+      // Watch history hides the frame controls but still owns a live inspection.
       const {inspector}=this;
       return inspector.framePicker===this && !inspector.frameSlot.disabled && !inspector.panel.hidden &&
-        inspector.history.root.hidden && this.thread===inspector.thread && this.index>=0;
+        this.thread===inspector.thread && this.index>=0;
+    }
+    enabled() {
+      return this.canPreviewStack() && this.inspector.history.root.hidden;
     }
     inspect(index) {
       const frame=this.frames[index];
@@ -2309,16 +2313,23 @@ globalThis.ZephyrStudioToolbar = (() => {
         return this.close_panel();
       }
       const picker=this.inspector.framePicker;
-      if (key!=='stack' || this.openPanel!=='inspector' || !picker?.enabled())
+      if (key!=='stack' || this.openPanel!=='inspector' || !picker?.canPreviewStack())
         return this.set_panel(this.openPanel===key?undefined:key);
-      this.preview={length:picker.options.length,frameId:this.inspector.frameId,
+      this.preview={length:picker.options.length,frameId:this.inspector.frameId,depth:picker.index,
         query:this.stack.search.value,expanded:this.stack.expanded,top:this.inspector.panel.scrollTop};
-      this.backToInspector.textContent=this.t('‹ 返回检查 #','‹ Back to inspection #')+picker.index;
+      this.labelPreviewReturn();
       this.stack.search.value='';
       this.stack.expanded=false;
       this.render_panels();
       this.stack.update(this.state,this.trusted);
       this.stack.locate(picker.index);
+    }
+    labelPreviewReturn() {
+      const label=this.inspector.history.root.hidden ? this.t('‹ 返回检查 #','‹ Back to inspection #')+this.preview.depth :
+        this.t('‹ 返回监视历史','‹ Back to watch history');
+      if (this.backToInspector.textContent===label) return;
+      this.backToInspector.textContent=label;
+      this.backToInspector.title=label+' · Esc';
     }
     endPreview() {
       if (!this.preview) return;
@@ -2335,7 +2346,10 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.render_panels();
       const change=id!==undefined && id!==preview.frameId;
       this.inspector.panel.scrollTop=change ? 0 : preview.top;
-      this.panelButtons.stack.focus({preventScroll:true});
+      const {history}=this.inspector;
+      const focus=change || history.root.hidden ? this.panelButtons.stack :
+        history.root.querySelector('[aria-current]') || history.back;
+      focus.focus({preventScroll:true});
       if (change) this.dispatch('inspect',id,this.state.thread.id);
     }
     close_panel() {
@@ -2415,6 +2429,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.backToStack.hidden=true;
       }
       this.inspector.update(state,this.trusted,Boolean(this.preview));
+      if (this.preview) this.labelPreviewReturn();
       const active=Boolean(state.active),stopped=Boolean(state.paused || state.phase==='stopped');
       const starting=state.phase==='starting';
       this.start.hidden=active || starting || Boolean(state.stopping);this.start.disabled=!this.trusted || starting || Boolean(state.stopping);

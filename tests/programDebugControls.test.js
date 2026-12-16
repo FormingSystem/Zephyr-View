@@ -2554,6 +2554,59 @@ test('watch history returns to current source without losing a historical pair o
       }});
   });
 
+test('stack preview preserves the active watch comparison and returns to the same source and history row',
+  browser_required,async t=>{
+    const h=await pausedCounter(t);
+    h.results.evaluate=()=>({result:String(h.line)});
+    await h.act('watchAdd','peer');
+    const ready=h.state(),steps=[];
+    for (let i=0;i<10;i++) {await h.step();steps.push(h.state());}
+    const current=h.state();
+    await h.step({threadId:9});
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial:h.initial,ready,steps,current,other:h.state()},
+      exercise:({initial,ready,steps,current,other})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);bar.panelButtons.inspector.click();
+        bar.update(ready);
+        const {panel,history}=bar.inspector,{stack,backToInspector}=bar;
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+host.innerText.slice(0,320));};
+        panel.style.width=stack.panel.style.width='min(100%,300px)';
+        for (const pin of panel.querySelectorAll('.studio-pin-watch')) pin.click();
+        for (const step of steps) bar.update(step);
+        panel.querySelector('.studio-history-button').click();
+        history.together.click();history.older.click();
+        const alignment=history.aligned;
+        history.list.querySelectorAll('.studio-pair-watch')[1].click();
+        history.changes.click();
+        const selected=history.list.lastElementChild.querySelector('button');
+        selected.click();panel.scrollTop=panel.scrollHeight;
+        const top=panel.scrollTop;
+        const preview=()=>bar.panelButtons.stack.click();
+        preview();
+        expect(panel.hidden && !stack.panel.hidden && !backToInspector.hidden &&
+          backToInspector.textContent.includes('Back to watch history') && stack.panel.scrollWidth<=stack.panel.clientWidth,
+          'show an explicit way back instead of closing inspection');
+        stack.rows[1].source.click();
+        bar.update(current);backToInspector.click();
+        expect(top>0 && panel.scrollTop===top && history.review?.peer.expression==='peer' && history.pair===1 &&
+          selected.hasAttribute('aria-current') && document.activeElement===selected && history.aligned===alignment,
+          'preserve comparison, focus and scroll through a stack source visit');
+        preview();
+        stack.panel.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+        preview();bar.panelButtons.inspector.click();
+        preview();stack.rows[0].inspect.click();
+        expect(!panel.hidden && history.comparing && history.aligned===alignment &&
+          actions.map(a=>a.op).join()==='inspect,watchSource,frame','all return paths reuse the same stopped frame');
+        preview();stack.rows[1].inspect.click();
+        expect(actions.length===4 && actions[3].op==='inspect' && actions[3].id===current.frames[1].id,
+          'only an explicit different frame needs an inspection');
+        preview();bar.update(other);backToInspector.click();
+        expect(backToInspector.hidden && history.root.hidden && !history.aligned,'drop the preview when the stop changes');
+      }});
+  });
+
 test('paired pins match exact stops across loop iterations, late pins and gaps without reading the debugger',
   browser_required,async t=>{
     const h=await pausedCounter(t),frames=h.frames;
