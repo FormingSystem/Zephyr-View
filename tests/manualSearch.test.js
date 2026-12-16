@@ -2845,6 +2845,36 @@ test('indented scheduling illustrations and list prose preserve source locations
   assert.deepEqual(clipped.markdown.images,[]);
 });
 
+test('local RST contents resolve Markdown and RST titles while retaining paths and source offsets',()=>{
+  const index=new ManualIndex();
+  const home='doc/kernel/index.rst';
+  const lines=['Kernel','======','','.. toctree::','   :maxdepth: 1','   :caption: Read next','',
+    '   ../start','   Thread guide<threads.rst>','   unknown','   https://example.org','   ambiguous',
+    '   /../../escape','   generated/*','','.. toctree::','   :hidden:','','   threads.rst',
+    '','.. code-block:: rst','','   .. toctree::','','      threads.rst'];
+  index.add('doc',home,lines.join('\r\n'));
+  index.add('doc','doc/start.md','# Introduction');
+  const target='doc/kernel/threads.rst';
+  index.add('doc',target,'.. _threads:\n\nThreads\n=======');
+  index.add('doc','doc/kernel/ambiguous.md','# Other');
+  index.add('doc','doc/kernel/ambiguous.rst','Another\n=======');
+  const read=()=>index.search({query:'threads.rst',within:home,kind:'doc'}).items[0];
+  const item=read(),tokens=item.markdown.tokens;
+  assert.deepEqual(tokens.filter(t=>t.chapter).map(t=>[t.chapter.file,t.chapter.title,t.chapter.line]),
+    [['doc/start.md','Introduction',1],[target,'Threads',3]]);
+  assert.equal(tokens.filter(t=>t.contents).length,1);
+  assert.ok(tokens.some(t=>t.text==='Thread guide'));
+  assert.ok(tokens.some(t=>t.text==='threads.rst' && t.offset===item.point.offset));
+  assert.deepEqual(item.markdown.links,[]);
+  assert.equal(item.line,9);
+  assert.equal(item.point.column,lines[8].indexOf('threads.rst'));
+  for (const token of tokens) if (token.offset!==undefined)
+    assert.equal(item.preview.slice(token.offset,token.offset+token.text.length),token.text);
+  assert.equal(read().markdown,item.markdown);
+  index.add('doc','doc/kernel/unknown.md','# Newly indexed');
+  assert.equal(read().markdown.tokens.filter(t=>t.chapter).length,3);
+});
+
 test('RST references follow indexed headings across edits without guessing duplicate or external destinations',async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'rst-chapters-'));
   const index=new ManualIndex();

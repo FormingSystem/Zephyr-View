@@ -649,6 +649,60 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isMarkup) {
     if (list) close('ul');
     close('blockquote');
   }
+  // Link only explicit entries already present in the local manual. Keep
+  // paths visible so identical titles and source matches remain distinct.
+  function renderContents() {
+    const start=begin+lines[i].index;
+    if (start && body[start-1]!=='\n') return false;
+    let next=i+1,caption,reverse=false;
+    while (next<lines.length && lines[next][0].trim()) {
+      const line=lines[next];
+      const option=/^[ \t]+:(maxdepth|caption|titlesonly|glob|reversed):[ \t]*(.*?)\s*$/i.exec(line[0]);
+      if (!option) return false;
+      const name=option[1].toLowerCase();
+      if (name==='caption' && option[2]) caption={end:line.index+line[0].trimEnd().length,length:option[2].length};
+      if (name==='reversed') reverse=true;
+      next++;
+    }
+    const entries=[];
+    let indent;
+    for (;next<lines.length;next++) {
+      const {0:line,index}=lines[next];
+      if (!line.trim()) continue;
+      if (!/^[ \t]/.test(line)) break;
+      const value=line.trim(),at=index+line.length-line.trimStart().length;
+      indent??=at-index;
+      if (at-index!==indent || value.startsWith('.. ') || entries.length>=128) return false;
+      // A clipped last line can be a valid *different* chapter name.
+      if (begin+index+line.length<body.length && body[begin+index+line.length]!=='\n') return false;
+      const link=value==='self' || /[*?]/.test(value) ? undefined : resolve('doc',value);
+      entries.push({value,at,link});
+    }
+    if (!entries.some(entry=>entry.link)) return false;
+    if (caption) {
+      open('strong');
+      text(caption.end-caption.length,caption.end);
+      close('strong');
+    }
+    tokens.push({tag:'ul',nesting:1,contents:true});
+    for (const {value,at,link} of reverse ? entries.reverse() : entries) {
+      open('li');
+      if (link) {
+        const {chapter,caption}=link;
+        tokens.push({tag:'a',nesting:1,chapter});
+        if (caption) text(at,at+caption.length);
+        else tokens.push({text:chapter.title});
+        open('small');
+        text(caption ? at+value.indexOf('<')+1 : at,at+value.length-(caption?1:0));
+        close('small');
+        close('a');
+      } else text(at,at+value.length);
+      close('li');
+    }
+    close('ul');
+    i=next;
+    return true;
+  }
   let list=false;
   while (i<lines.length) {
     const line=lines[i][0],start=lines[i].index;
@@ -668,6 +722,7 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isMarkup) {
       while (i<lines.length && lines[i].index<blocks.get(start)) i++;
       continue;
     }
+    if (/^\.\.[ \t]+toctree::[ \t]*$/i.test(line) && renderContents()) continue;
     // The outline supplies navigation. Matches on hidden markup still
     // get the reader's original-source excerpt.
     if (/^\.\.[ \t]+contents::[ \t]*$/i.test(line)) {
@@ -2241,7 +2296,7 @@ class ManualIndex {
   // Resolve only destinations present in the current documentation index.
   // File-relative section numbers survive edits to unrelated chapters.
   rstChapter(file,role,content) {
-    const named=/^([^<>]+?)\s+<([^<>]+)>$/.exec(content);
+    const named=/^([^<>]+?)\s*<([^<>]+)>$/.exec(content);
     const target=(named?.[2] ?? content).trim();
     let index;
     if (role==='ref') {

@@ -433,6 +433,14 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
 .manual-markdown p {margin:.7em 0;}
 .manual-markdown :is(ul,ol) {padding-inline-start:1.65em;margin:.5em 0;}
 .manual-markdown li+li {margin-top:.34em;}
+.manual-markdown ul.md-contents {list-style:none;padding:0;}
+.manual-markdown .md-contents li {margin:0;border-bottom:1px solid var(--rule);}
+.md-contents .md-link {
+  display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;
+  gap:.18em 1em;width:100%;padding:.38em .45em;text-decoration:none;
+}
+.md-contents .md-link small {color:var(--vscode-descriptionForeground,GrayText);overflow-wrap:anywhere;min-width:0;}
+.md-contents .md-link:hover {background:var(--vscode-list-hoverBackground,rgba(128,128,128,.08));text-decoration:underline;}
 .manual-markdown li::marker {color:var(--vscode-descriptionForeground,GrayText);}
 .manual-markdown blockquote {
   margin:.85em 0;
