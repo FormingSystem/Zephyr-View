@@ -4,6 +4,7 @@
  * changes the selected function, chart, editor location or navigation history. */
 globalThis.ZephyrCallSources=(()=>{
   const pageSize=24;
+  const occurrencePages=3;
   const traceLimit=4;
   const at=site=>'L'+site.line+':'+(site.column+1);
   const byLocation=(a,b)=>a.site.line-b.site.line || a.site.column-b.site.column;
@@ -322,6 +323,17 @@ globalThis.ZephyrCallSources=(()=>{
       const controls=ThreadStudioUI.el('span','call-site-controls');
       controls.append(prev,count,next);
       const sync=sites.length>pageSize ? this.seekSite(controls,sites,name,activate) : undefined;
+      if (sync) {
+        // Keep the selected page and its nearest explicitly expanded neighbours.
+        // A trail stores just these ordinals, never the old controls or closures.
+        this.siteLists.get(choices).range=index=>{
+          if (end-first<=pageSize) return;
+          const page=Math.floor(index/pageSize);
+          const latest=Math.ceil(end/pageSize)-occurrencePages;
+          const start=Math.max(first,Math.min(page-1,latest)*pageSize);
+          return {index,start,end:Math.min(end,start+occurrencePages*pageSize)};
+        };
+      }
       // Scope rows to the current group and filter. Only mounted buttons
       // participate in highlight, focus and source selection.
       const recent=sync && new Map();
@@ -338,13 +350,13 @@ globalThis.ZephyrCallSources=(()=>{
         }
         const node=makeSite(site,index);
         recent.set(index,{node,button:nav.buttons.get(site),state,color});
-        if (recent.size>pageSize*3) recent.delete(recent.keys().next().value);
+        if (recent.size>pageSize*occurrencePages) recent.delete(recent.keys().next().value);
         return node;
       };
       header.append(controls);
       const earlier=this.action('',()=>extend(true),'call-more-sites');
       const later=this.action('',()=>extend(false),'call-more-sites');
-      function extend(back) {
+      function extend(back,until=end+pageSize) {
         earlier.remove();
         later.remove();
         if (back) {
@@ -354,7 +366,7 @@ globalThis.ZephyrCallSources=(()=>{
             choices.prepend(row(first));
           }
         } else {
-          const limit=Math.min(sites.length,end+pageSize);
+          const limit=Math.min(sites.length,until);
           while (end<limit) {
             choices.append(row(end));
             end++;
@@ -383,6 +395,11 @@ globalThis.ZephyrCallSources=(()=>{
         prev.disabled=index<=0;
         next.disabled=index===sites.length-1;
         count.textContent=(index<0?'–':index+1)+' / '+sites.length;
+      }
+      const range=this.returning?.range;
+      if (range && selected && sites[range.index]===selected) {
+        first=end=range.start;
+        extend(false,range.end);
       }
       follow(selected);
       return {follow,has:site=>indices.has(site)};
@@ -501,6 +518,7 @@ globalThis.ZephyrCallSources=(()=>{
       const reading=list && (limit>pageSize || this.query.trim() || list.closest('.call-ordered') ||
         item.closest('.call-group')?.querySelector('.call-site-seek') || list.scrollTop>0) ? {
         query:this.query,sourceOrder:this.sourceOrder,
+        range:this.siteLists.get(item.closest('.call-sites'))?.range?.(Number(item.dataset.index)),
         limit,promoted:this.promotions.get(list.closest('.call-direct-list')),
         offset:item.getBoundingClientRect().top-list.getBoundingClientRect().top
       } : undefined;

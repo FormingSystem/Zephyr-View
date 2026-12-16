@@ -1427,6 +1427,56 @@ test('Shift+Enter follows one precise resolved call from the filter or a site wi
     check(messages.at(-1).id===calls[1].id,'go up to the exact focused invocation, independent of the selected call');
   }));
 
+test('returning to expanded call sites retains the local pages, filter and exact source position',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {',...Array.from({length:130},(_,i)=>'  emit('+i+');'),'  finish();','  return 0;','}'],
+    'x.c':['void emit(int n) {}','void finish(void) {}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    receive({type:'openProjectStudio',application:'Many',trusted:true});receive(model);answer();
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const q=s=>path.querySelector(s),sites=()=>[...path.querySelectorAll('.call-site')];
+    const depth=()=>sites().map(item=>Number(item.dataset.index));
+    const selected=()=>q('.call-site[aria-pressed=true]');
+    const offset=item=>item.getBoundingClientRect().top-q('.call-results').getBoundingClientRect().top;
+    const back=(index,ordered=false)=>{
+      const item=sites().find(node=>Number(node.dataset.index)===index),site=item.dataset.site;
+      item.click();
+      q('.call-results').scrollTop+=offset(item)-42;
+      const top=offset(item);
+      const enter=ordered ? item.parentNode.querySelector('.call-enter-site') : q('.call-name');
+      const before=messages.length;
+      enter.click();
+      if (messages.slice(before).some(m=>m.op==='controlFlow')) answer();
+      q('.call-parent').click();
+      check(selected()?.dataset.site===site && document.activeElement===selected() &&
+        Math.abs(offset(selected())-top)<2 && q('.call-filter').value==='emit','keep the anchor, focus and offset');
+    };
+    q('.call-down').click();
+    const filter=q('.call-filter');
+    filter.value='emit';filter.dispatchEvent(new Event('input'));
+    q('.call-more-sites').click();
+    const first=depth().join();
+    back(32);
+    check(depth().join()===first && sites().length===48,'two explicit batches survive a grouped descent');
+    q('.call-order-source').click();
+    for (let i=0;i<6 && q('.call-more-sites');i++) q('.call-more-sites').click();
+    back(82,true);
+    check(q('.call-ordered') && sites().length===72 && depth()[0]===48 && depth().at(-1)===119,
+      'a long source list restores at most three nearest explicit pages');
+    const previous=selected();
+    q('.call-more-sites').click();
+    check(previous===selected() && sites().length===96 && depth()[0]===24,'earlier page extends the recovered window');
+    q('.call-more-sites:last-child').click();
+    back(126,true);
+    check(depth()[0]===72 && depth().at(-1)===129,'a partial final batch includes two preceding pages');
+  }));
+
 test('call ordering restores expanded groups and source positions while following the latest selection',browser_required,t=>
   runStudio(t,application({
     'main.c':['int main(void) {',...Array(55).fill('  emit(2);'),'  finish();','  return 0;','}'],
