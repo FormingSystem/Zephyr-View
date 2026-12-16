@@ -59,7 +59,7 @@ If a preview mentions both `CONFIG_SERIAL` and `CONFIG_UART_CONSOLE`, choose **S
 
 When the same term appears several times in a section, use `↑` and `↓` in the preview to move between matches. Select the counter to return to the current match. **Open file** selects that text in the editor. With focus on these buttons, use `Home` and `End` to reach the first and last matches. API results still open the declaration.
 
-To explore related sections after finding `k_mutex_lock`, choose **Contents** in a document preview or **Header APIs** in an API preview. These buttons appear for files with multiple indexed entries. Sections or declarations appear in source order. Type to search just that file, press `Esc` to clear the filter, or choose **Back to results** to restore the original category, page and match. With focus on a result heading, use `↑` and `↓` to move across pages.
+To explore related sections after finding `k_mutex_lock`, choose **Contents** in a document preview or **Header APIs** in an API preview. These buttons appear for files with multiple indexed entries. Sections or declarations appear in source order. Type to search just that file. For multiword searches, sections containing the full phrase come first. Header declarations stay in source order. Press `Esc` to clear the filter, or choose **Back to results** to restore the original category, page and match. With focus on a result heading, use `↑` and `↓` to move across pages.
 
 If a documented group in the same header has at least two indexed APIs, choose **API group** beside a declaration. Browse in declaration order or type to search just that group. For example, search for `unlock` in the mutex group to find the release operation. Press `Esc` to clear the query. With the box empty, press `Esc` to return to the previous results.
 
@@ -70,6 +70,8 @@ In **Examples**, open the second `k_mutex_lock` sample and choose **Show context
 If a Markdown preview shows an excerpt, choose **Expand section** to read the surrounding steps. **Collapse section** returns to the same match. For sections longer than 65,536 characters, choose **Open file**.
 
 The preview highlights the current match on its line in indented Markdown code and code blocks inside quotes. For hidden markup such as a link destination, the preview shows a separate source excerpt.
+
+While reading a section, press `F3` for the next match or `Shift+F3` for the previous one. Navigation wraps within the active filter and keeps expanded examples in context. If focus is in an input, dropdown or dialog, return to the text first.
 
 When a section has multiple matches, click the list icon beside the match arrows to open **Matches in this section**. Each page shows up to 12 excerpts. Line and column numbers distinguish matches on the same line. Click an excerpt to jump there. An expanded section stays open. Use `↑` and `↓` to select a row, `Enter` to jump or `Esc` to close.
 

@@ -61,6 +61,8 @@
   如果 SDK 用 `${ARCH}-${CONFIG_SOC_TOOLCHAIN_NAME}_zephyr-elf` 等模板拼接目标名，选择器会按当前镜像的架构和芯片配置解析。若所需字段缺失或包含路径分隔符，目标名会保持未确定，避免误选其他镜像的工具链。
 
   选择器会用当前镜像的板卡和芯片名称判断固定前缀或后缀。例如 `CONFIG_BOARD_TARGET MATCHES "/cpu0$"` 只匹配以 `/cpu0` 结尾的目标。若脚本改写了相关字段，选择器会将依赖原值的判断标为未确定。
+
+  板卡和 SoC 条件还可以列出一组固定候选值。例如 `CONFIG_BOARD_TARGET MATCHES "(/cpu0|/cpu1)$"` 匹配以 `/cpu0` 或 `/cpu1` 结尾的目标。括号外的锚点对整组生效。带通配符或嵌套分组的条件仍需核对构建结果。
 - **仅为当前应用和板使用 Clang。** 若只有 LLVM 适用，看到「采用 LLVM / Clang」可直接点击。GNU 和 LLVM 都可用时，选中 LLVM 并点「应用」。保留「自动」时，推荐项不会覆盖工程选择。配置后，若能从 SDK 规则和当前构建的 `.config` 确认目标，编译器列表会显示类似 `LLVM · Clang · armv7m-none-eabi` 的名称。条件不明时只显示 `LLVM · Clang`。列表优先采用 SDK 在 `CMAKE_C_COMPILER_TARGET` 中明确设置的 C 目标，包括通过 `triple` 传入的目标。 如果 SDK 用 `OR` 并列多个架构名，扩展会逐一识别，再根据当前构建的配置判断架构分支内的 `AND` 和 `OR` 条件。
 - **并存多个版本。** 将工作区的 `ZEPHYR_SDK_INSTALL_DIR` 指向多个 `zephyr-sdk-*` 子目录的共同父目录。按子目录名区分同名编译器，选中一项并应用，构建命令会带入具体 SDK 目录和工具链。若工程已用 `-DZEPHYR_SDK_INSTALL_DIR` 指定目录，优先使用工程指定的位置。
 - **切换后验证。** 要恢复原工程参数，选「自动」并应用。切换工具链或 SDK 后，使用新构建目录，或确认当前应用与目标后点「清除配置」。重新配置，核对 `CMakeCache.txt` 中的 `CMAKE_C_COMPILER` 和 `compile_commands.json` 中当前源文件的命令。
