@@ -256,7 +256,7 @@
 #commands .studio-watch-history .studio-inspector-header > button,
 #commands .studio-value-groups .studio-pair-pivot:enabled,
 .studio-stop-list button > span:not(.studio-pair-values) {color:var(--vscode-textLink-foreground,LinkText);}
-#commands .studio-stop-list button:where(:not(.studio-pair-watch,.studio-pair-steady)) {
+#commands .studio-stop-list button:where(:not(.studio-pair-watch,.studio-pair-steady,.studio-compare-step)) {
   display:grid;grid-template-columns:3.5em minmax(4em,max-content) minmax(0,1fr);
   gap:.6em;align-items:baseline;text-align:start;width:100%;font-variant-numeric:tabular-nums;
   border-radius:0;border-block-end-color:var(--vscode-panel-border,#64767955);
@@ -273,6 +273,9 @@
   gap:.5em;align-items:stretch;border-block-end:1px solid var(--vscode-panel-border,#64767955);
 }
 .studio-stop-pair > b {align-self:center;color:var(--vscode-descriptionForeground);}
+#commands .studio-stop-pair .studio-compare-step {
+  align-self:center;white-space:nowrap;padding:.25em .35em;color:var(--vscode-textLink-foreground,LinkText);
+}
 #commands .studio-stop-pair button {
   border-block-end:none;grid-template-columns:3.5em auto minmax(0,1fr);
 }
@@ -307,6 +310,7 @@
 #commands .studio-change-nav button:disabled {color:var(--vscode-disabledForeground,GrayText);}
 .studio-inspector.studio-stack-content {max-height:min(22rem,max(33dvh,14rem),65dvh);}
 @container (max-width:32rem) {
+  .studio-watch-history .studio-inspector-header > code {flex-basis:min(9em,50%);}
   #commands .studio-history-source {max-width:100%;}
   .studio-step-changes {column-gap:.25rem;}
   #commands .studio-step-changes button {padding:.15em .3em;}

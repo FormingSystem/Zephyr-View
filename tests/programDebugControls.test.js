@@ -2607,6 +2607,53 @@ test('stack preview preserves the active watch comparison and returns to the sam
       }});
   });
 
+test('compare a historical change directly, keeping repeated loop stops, keyboard columns and the cached list',
+  browser_required,async t=>{
+    const h=await pausedCounter(t),frames=h.frames;
+    h.frames=()=>{const rows=frames();rows[0].line=20;return rows;};
+    h.results.evaluate=({expression})=>({result:String(h.line*(expression==='peer'?10:1))});
+    await h.act('watchAdd','peer');
+    const ready=h.state(),steps=[];
+    for (let i=0;i<12;i++) {await h.step();steps.push(h.state());}
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial:h.initial,ready,steps},
+      exercise:({initial,ready,steps})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);bar.panelButtons.inspector.click();bar.update(ready);
+        const {panel,history}=bar.inspector;
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(0,320));};
+        const key=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+        panel.style.width='min(100%,300px)';
+        for (const pin of panel.querySelectorAll('.studio-pin-watch')) pin.click();
+        for (const step of steps.slice(0,11)) bar.update(step);
+        panel.querySelector('.studio-history-button').click();
+        history.changes.click();
+        const links=history.list.querySelectorAll('.studio-compare-step');
+        const target=links[9];
+        expect(links.length===11 && target.title.includes('−10 L20 → −9 L20') &&
+          panel.scrollWidth<=panel.clientWidth,'disambiguate same-line changes at narrow widths');
+        links[8].focus();key('ArrowDown');expect(document.activeElement===target,'follow comparison column');
+        key('ArrowLeft');expect(document.activeElement===target.previousElementSibling,'older source');
+        key('ArrowRight');expect(document.activeElement===target.nextElementSibling,'newer source');
+        panel.scrollTop=panel.scrollHeight;
+        const top=panel.scrollTop;
+        target.click();
+        const index=history.aligned;
+        expect(history.pair===9 && history.list.lastElementChild.textContent==='peer210→220' &&
+          history.back.textContent.includes('Back to changes') && actions.length===1,'compare the exact pair without revealing source');
+        history.newer.click();history.list.lastElementChild.click();history.back.click();
+        expect(history.pair===8 && history.aligned===index,'return from a nested peer to the browsed step');
+        key('Escape');
+        expect(target.isConnected && document.activeElement===target && panel.scrollTop===top && history.pair===9,
+          'restore the original change without rebuilding it');
+        target.click();expect(history.aligned===index,'retain one comparison alignment');
+        bar.update(steps[11]);target.click();
+        expect(!target.isConnected && !history.changeOrigin && history.pair===0 && history.aligned!==index &&
+          actions.length===1,'a new stop releases the old action and rows');
+      }});
+  });
+
 test('paired pins match exact stops across loop iterations, late pins and gaps without reading the debugger',
   browser_required,async t=>{
     const h=await pausedCounter(t),frames=h.frames;

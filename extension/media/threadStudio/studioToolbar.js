@@ -466,6 +466,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.focusPeer(peer.expression);
     }
     leave() {
+      if (!this.review && this.changeOrigin) return this.show(true);
       if (!this.review) return this.close(true);
       const {peer,top}=this.review;
       this.review=undefined;
@@ -485,11 +486,12 @@ globalThis.ZephyrStudioToolbar = (() => {
       const sites=[...this.list.querySelectorAll('button:enabled')];
       const index=sites.indexOf(event.target);
       if (index<0) return;
-      const width=this.comparing ? 2 : 1, column=index%width;
+      const width=this.stepLinks ? 3 : this.comparing ? 2 : 1;
+      const column=index%width;
       const next={ArrowUp:index-width,ArrowDown:index+width,Home:column,End:sites.length-width+column};
       if (this.comparing) {
         next.ArrowLeft=index-column;
-        next.ArrowRight=index-column+1;
+        next.ArrowRight=index-column+width-1;
       }
       const target=sites[next[event.key]];
       if (!target) return;
@@ -532,8 +534,6 @@ globalThis.ZephyrStudioToolbar = (() => {
     refreshMode(comparing,together) {
       const {inspector}=this,pin=this.review?.peer || this.pin;
       const {t}=inspector;
-      this.back.textContent=this.review?t('‹ 返回对照','‹ Back to comparison'):t('‹ 返回检查','‹ Back to inspector');
-      this.back.title=this.back.textContent+' · Esc';
       this.together.hidden=!!this.review || this.pinCount<2;
       this.pivot.hidden=!this.review || pin===this.pin;
       this.name.textContent=this.name.title=pin.expression;
@@ -548,7 +548,14 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     show(comparing=false,together=false) {
       if (!this.pin || this.root.hidden) return;
+      const {t,panel}=this.inspector;
+      const origin=this.changeOrigin;
+      if (!this.review && !together) this.changeOrigin=undefined;
+      this.back.textContent=this.review ? t('‹ 返回对照','‹ Back to comparison') :
+        this.changeOrigin ? t('‹ 返回变化','‹ Back to changes') : t('‹ 返回检查','‹ Back to inspector');
+      this.back.title=this.back.textContent+' · Esc';
       this.comparing=comparing;
+      this.stepLinks=comparing && !this.review && this.pinCount>1;
       this.all.setAttribute('aria-pressed',String(!comparing && !together));
       this.changes.setAttribute('aria-pressed',String(comparing));
       this.together.setAttribute('aria-pressed',String(together));
@@ -557,14 +564,25 @@ globalThis.ZephyrStudioToolbar = (() => {
       // Only a new anchor or publication can change the observed stop pairs.
       if (together) return this.aligned ? this.movePair(0) : this.preparePairs();
       this.stops.replaceChildren();
+      if (origin && this.stepLinks) {
+        this.pair=origin.index;
+        this.selected=origin.selected;
+        this.list.replaceChildren(...origin.rows);
+        panel.scrollTop=origin.top;
+        origin.link.focus({preventScroll:true});
+        const rect=origin.link.getBoundingClientRect();
+        if (rect.top<this.title.getBoundingClientRect().bottom || rect.bottom>panel.getBoundingClientRect().bottom)
+          revealRow(panel,this.title,origin.link);
+        return;
+      }
       const {samples}=this.review?.peer || this.pin;
       this.list.replaceChildren();
       for (const [index,sample] of samples.entries()) {
         const changed=sample.changed && index+1<samples.length;
         if (!comparing) this.list.append(this.site(index,changed));
         else if (changed) {
-          const arrow=el('b','','→');
-          arrow.setAttribute('aria-hidden','true');
+          const arrow=this.stepLinks ? this.compareStep(index) : el('b','','→');
+          if (!this.stepLinks) arrow.setAttribute('aria-hidden','true');
           const before=this.site(index+1,false),after=this.site(index,true);
           if (this.review?.after===sample) {
             before.classList.add('studio-pair-stop');
@@ -580,7 +598,27 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (current) revealRow(this.inspector.panel,this.title,current);
       else this.inspector.panel.scrollTop=0;
     }
+    stepRange(index) {
+      const stop=i=>(i?'−'+i:this.inspector.t('当前','Now'))+' L'+this.pin.samples[i].line;
+      return stop(index+1)+' → '+stop(index);
+    }
+    compareStep(index) {
+      const {t,panel}=this.inspector;
+      const link=button(t('对照 →','Compare →'),()=>{
+        if (!link.isConnected || panel.hidden || this.root.hidden || this.inspector.inputs.disabled) return;
+        // Retain only the active change list (at most eleven transitions).
+        // Repeated lines can refer to different stops, so use the exact pair.
+        this.changeOrigin={index,link,rows:[...this.list.children],top:panel.scrollTop,selected:this.selected};
+        this.pair=index;
+        this.show(false,true);
+        this.together.focus({preventScroll:true});
+      },'studio-compare-step');
+      link.title=t('对照这一步的固定监视','Compare pinned watches at this step')+' · '+this.stepRange(index);
+      link.setAttribute('aria-label',link.title);
+      return link;
+    }
     clearPairs() {
+      this.changeOrigin=undefined;
       this.aligned=undefined;
       this.changedPairs=[];
       this.previousTarget=this.nextTarget=undefined;
@@ -614,13 +652,12 @@ globalThis.ZephyrStudioToolbar = (() => {
         }
       }
       this.track.hidden=counts.length<2;
-      const stop=i=>(i?'−'+i:t('当前','Now'))+' L'+samples[i].line;
       for (let i=counts.length-1;i>=0;i--) {
         const {changed,recorded,preview}=counts[i],missing=pins.size-recorded;
         const jump=button(!changed && missing?'–':String(changed),()=>{
           if (jump.isConnected && i!==this.pair) this.movePair(i-this.pair);
         });
-        const range=stop(i+1)+' → '+stop(i);
+        const range=this.stepRange(i);
         jump.title=range+' · '+t('变化项 ','Changed ')+changed+'/'+recorded+
           (missing?' · '+t('未记录 ','Not recorded ')+missing:'')+
           (changed?'\n'+preview.join('\n')+(changed>preview.length?'\n…':''):'');
