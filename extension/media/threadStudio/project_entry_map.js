@@ -258,6 +258,62 @@ globalThis.ZephyrEntryMap=(()=>{
     }};
   }
 
+  function pageControls(sources,entries,size,go) {
+    const {t,action,nav,mapPage:page}=sources;
+    const total=entries.length,pages=Math.ceil(total/size);
+    const turn=(text,delta,disabled)=>{
+      const button=action(text,()=>go(page+delta,'button:enabled'),'call-map-turn');
+      button.disabled=disabled;
+      return button;
+    };
+    const range=index=>(index*size+1)+'–'+Math.min((index+1)*size,total)+' / '+total;
+    const count=el('span','',range(page));
+    const bar=el('span','call-map-pages',turn(t('上一页','Previous'),-1,!page),count,
+      turn(t('下一页','Next'),1,page===pages-1));
+    if (pages<3) return bar;
+
+    // Preview two labels only. Do not build trees or evict a cached page
+    // while the pointer passes over intervening pages.
+    const seek=el('input','call-map-seek');
+    seek.type='range';
+    seek.min=1;
+    seek.max=pages;
+    seek.value=page+1;
+    seek.setAttribute('aria-label',t('跳到入口页','Jump to entry page'));
+    const label=el('small','call-map-preview');
+    const preview=()=>{
+      const next=seek.valueAsNumber-1;
+      const first=next*size,last=Math.min(first+size,total)-1;
+      const name=i=>sources.entryLabel(entries[i]).caption;
+      count.textContent=range(next);
+      label.textContent=first===last?name(first):name(first)+' … '+name(last);
+      label.hidden=next===page;
+      label.title=label.textContent;
+      seek.title=range(next)+' · '+label.textContent;
+      seek.setAttribute('aria-valuetext',seek.title);
+    };
+    preview();
+    const cancel=()=>{
+      seek.value=page+1;
+      preview();
+    };
+    seek.addEventListener('input',preview);
+    seek.addEventListener('pointercancel',cancel);
+    seek.addEventListener('keydown',event=>{
+      if (event.key!=='Escape' || event.isComposing || seek.valueAsNumber===page+1) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    });
+    seek.addEventListener('change',()=>{
+      if (!nav.root.contains(seek) || nav.model!==nav.view.model) return;
+      const next=seek.valueAsNumber-1;
+      if (next!==page) go(next,'.call-map-seek');
+    });
+    bar.append(seek,label);
+    return bar;
+  }
+
   function draw(sources,list,size) {
     const {t,action,trace}=sources;
     list.classList.add('call-map-view');
@@ -299,19 +355,12 @@ globalThis.ZephyrEntryMap=(()=>{
       const legend=el('div','call-map-legend',el('small','',t('最短路径 ↓','Shortest paths ↓')));
       if (!tree?.count) legend.append(el('strong','',sources.nav.view.by_id.get(sources.nav.view.selected).name));
       if (matches.length>size) {
-        const turn=(text,delta,disabled)=>{
-          const button=action(text,()=>{
-            sources.mapPage+=delta;
-            render();
-            list.scrollTop=0;
-            body.querySelector('.call-map-pages button:enabled').focus({preventScroll:true});
-          },'call-map-turn');
-          button.disabled=disabled;
-          return button;
-        };
-        legend.append(el('span','call-map-pages',turn(t('上一页','Previous'),-1,!page),
-          el('span','',(start+1)+'–'+Math.min(start+size,matches.length)+' / '+matches.length),
-          turn(t('下一页','Next'),1,start+size>=matches.length)));
+        legend.append(pageControls(sources,matches,size,(next,focus)=>{
+          sources.mapPage=next;
+          render();
+          list.scrollTop=0;
+          body.querySelector('.call-map-pages '+focus).focus({preventScroll:true});
+        }));
       }
       body.append(legend);
       if (tree?.count) body.append(branch(sources,tree,result));

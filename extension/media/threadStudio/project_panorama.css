@@ -143,6 +143,9 @@
 }
 .call-map-legend {color:var(--diagram-muted);justify-content:space-between;padding:.25em .18em;}
 .call-map-pages {font-variant-numeric:tabular-nums;}
+.call-map-pages:has(.call-map-seek) {flex:1 1 21em;min-width:0;justify-content:center;}
+.call-map-pages .call-map-seek {flex:1 1 6em;min-width:4em;width:0;margin:0;accent-color:var(--vscode-focusBorder);cursor:pointer;}
+.call-map-preview {flex-basis:100%;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;}
 .call-map-node {--rail:var(--muted-rail);position:relative;}
 .call-map-fork {--inset:min(1.6em,5cqi);padding-inline-start:var(--inset);}
 .call-map-fork .call-map-fork .call-map-fork {--inset:1.65cqi;}

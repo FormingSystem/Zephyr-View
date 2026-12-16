@@ -2342,15 +2342,64 @@ test('entry map joins precise shared calls only and walks the suffix without inv
     check(messages.at(-1).id===irq.calls[1].id,'manual choice adopts exact second IRQ call');
   }));
 
-test('entry map pages bound entries before drawing and unfolds long private runs on demand',browser_required,t=>{
-  const readers=Array.from({length:26},(_,i)=>'reader_'+i);
-  const files={
+function entryMapFiles(count) {
+  const readers=Array.from({length:count},(_,i)=>'reader_'+i);
+  return {
     'main.c':['int main(void) { checkpoint(); return 0; }'],
     'worker.c':readers.flatMap((name,i)=>['void '+name+'(void) { '+(i===25?'phase0':'checkpoint')+'(); }',
       'K_THREAD_DEFINE(thread_'+i+', 1024, '+name+', 0, 0, 0, 5, 0, 0);']),
     'helpers.c':[...Array.from({length:7},(_,i)=>'void phase'+i+'(void) { '+(i===6?'checkpoint':'phase'+(i+1))+'(); }')],
     'storage.c':['void checkpoint(void) {','  flush();','}']
   };
+}
+
+test('entry map seeks by page without rebuilding intermediate trees',browser_required,t=>{
+  const files=entryMapFiles(78);
+  return runStudio(t,application(files),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    const answer=()=>{
+      const req=messages.findLast(m=>m.op==='controlFlow');
+      receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    };
+    const fn=name=>model.functions.find(f=>f.name===name);
+    receive({type:'openProjectStudio',application:'Paging entries',trusted:true});receive(model);answer();
+    receive({type:'projectLocation',uri:fn('checkpoint').uri,line:2,column:3});answer();
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const all=s=>[...path.querySelectorAll(s)],one=s=>path.querySelector(s),click=s=>one(s).click();
+    const search=query=>{
+      const input=one('.call-filter');
+      input.value=query;
+      input.dispatchEvent(new Event('input'));
+    };
+    const start=messages.length;
+    click('.call-up');click('.call-origins');click('.call-origin-map');
+    const seek=one('.call-map-seek'),first=one('.call-map-entry');
+    check(seek.min==='1' && seek.max==='4' && seek.value==='1','slider covers four pages');
+    seek.value=3;
+    seek.dispatchEvent(new Event('input'));
+    seek.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(seek.value==='1' && first===one('.call-map-entry') && one('.call-map-preview').hidden,'Escape cancels the preview');
+    for (const page of [2,3,4]) {
+      seek.value=page;
+      seek.dispatchEvent(new Event('input'));
+      check(first===one('.call-map-entry') && !one('.call-map-preview').hidden,'preview keeps the current page mounted');
+    }
+    check(seek.getAttribute('aria-valuetext').startsWith('73–79 / 79 · thread_72 → reader_72'),'range and entry labels');
+    seek.dispatchEvent(new Event('change'));
+    check(all('.call-map-entry').length===7 && one('.call-map-seek')===document.activeElement &&
+      one('.call-map-preview').hidden,'commit mounts just the requested page and keeps focus');
+    seek.value=2;
+    seek.dispatchEvent(new Event('change'));
+    check(one('.call-map-seek').value==='4','a stale slider cannot move the page');
+    search('reader_1');
+    check(!one('.call-map-seek') && all('.call-map-entry').length===11 && messages.length===start,
+      'narrowing resets the page and removes the slider locally');
+  });
+});
+
+test('entry map pages bound entries before drawing and unfolds long private runs on demand',browser_required,t=>{
+  const files=entryMapFiles(26);
   return runStudio(t,application(files),({model,graphs})=>{
     const check=(ok,why)=>{if (!ok) throw Error(why);};
     const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
