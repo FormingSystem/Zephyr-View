@@ -3166,6 +3166,8 @@ function exercise(markdown) {
     send({type:'query',query:'bus',kind:'doc',page:0});
     send({...walkPage,session:11,sequence:49,kind:'doc',items:[markdown.rst[0]]});
     if (!wide) document.querySelector('summary').click();
+    check(document.querySelector('.hit summary .excerpt')?.textContent.startsWith('A bus is ready.'),
+      'leave result space for the passage below the RST heading');
     for (const [at,selector,column] of [[3,'li code',15],[1,'p em',8],[2,'li strong',4],[0,'.preview-title',0]]) {
       document.querySelector('.preview '+selector+' mark[data-rank]').click();
       check(messages.at(-1).type==='occurrence' && messages.at(-1).at===at,'jump to RST '+selector);

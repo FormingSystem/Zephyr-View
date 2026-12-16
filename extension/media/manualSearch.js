@@ -1888,6 +1888,7 @@
       return;
     }
     const body=el('div','manual-markdown');
+    if (item.file.endsWith('.rst')) body.classList.add('rst');
     const refs=new Set(item.references), noRefs=new Set();
     const examples=new Map(item.examples?.map((sample,i)=>[sample.start,i]));
     const prose=new Map();
@@ -2250,9 +2251,18 @@
     head.append(el('small','kind '+item.kind,tag),name);
     if (item.parents?.length) head.append(sectionPath(item.parents.map(parent=>parent.title).join(' › ')));
     if (!within || input.value) {
-      const snippet = el('div','excerpt');
-      highlight(snippet,item.snippet,item.match);
-      head.append(snippet);
+      // RST excerpts can start with the same heading shown above. Keep
+      // both lines of the result for the passage that follows it.
+      let passage=item.snippet;
+      if (item.kind==='doc' && item.file.endsWith('.rst') && item.preview?.startsWith(item.title+'\n') &&
+          (passage===item.title || passage.startsWith(item.title+' '))) {
+        passage=passage.slice(item.title.length).trimStart();
+      }
+      if (passage) {
+        const snippet = el('div','excerpt');
+        highlight(snippet,passage,item.match);
+        head.append(snippet);
+      }
     } else if (item.outline?.depth) head.dataset.level=Math.min(3,item.outline.depth);
     head.append(el('small','where',(within ? '' : item.file+' · ')+'L'+item.line));
     head.addEventListener('click',event=>{

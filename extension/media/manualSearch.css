@@ -422,6 +422,10 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
   border-inline-start:3px solid var(--vscode-textBlockQuote-border,var(--rule));
   background:var(--vscode-textBlockQuote-background,rgba(128,128,128,.08));
 }
+.manual-markdown.rst blockquote > strong:first-child {
+  color:var(--vscode-descriptionForeground,GrayText);
+  text-transform:capitalize;
+}
 .manual-markdown hr {border:none;border-top:1px solid var(--rule);margin:1em 0;}
 .manual-markdown code,.md-source-hit {
   font: .96em/1.55 var(--vscode-editor-font-family,monospace);
