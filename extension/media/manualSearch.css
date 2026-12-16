@@ -27,7 +27,9 @@ header {position:sticky;top:0;z-index:2;padding:1em 0 .5em;background:var(--vsco
 .history-panel input {flex:none;}
 .history-list {overflow:auto;overscroll-behavior:contain;padding:2px;}
 .history-list button {width:100%;text-align:start;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:.6em;}
-.history-list span {align-self:center;grid-row:span 2;}
+.history-list button>span {align-self:center;grid-row:span 2;}
+.history-list button:has(.section-path)>span {grid-row:span 3;}
+.history-list button small:last-child {font-variant-numeric:tabular-nums;}
 .history-list strong,.history-list small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .history-list strong {font-weight:600;color:var(--vscode-editor-foreground,CanvasText);}
 button,input {font:inherit;color:inherit;border:1px solid transparent;border-radius:4px;padding:.34em .65em;}

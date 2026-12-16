@@ -95,7 +95,7 @@
   historyPanel.setAttribute('aria-label',historyName);
   const historyFilter=el('input','history-filter');
   historyFilter.type='search';
-  historyFilter.placeholder=t('按关键词、标题或文件查找','Filter by query, title or file');
+  historyFilter.placeholder=t('查关键词、章节、文件或 #序号','Filter by query, section, file or #rank');
   historyFilter.setAttribute('aria-label',historyFilter.placeholder);
   const historyList=el('div','history-list');
   historyPanel.append(historyFilter,historyList);
@@ -289,7 +289,7 @@
   });
   // Keep the source position stable when a header edit shifts result IDs.
   const identity = item => JSON.stringify([item.kind,item.file,item.title,item.point?.firstLine ?? item.line]);
-  const history = [], future = [];
+  const history = [], future = [], visits=[];
   let selected, restore, automatic=true, editing=false;
   function navigationButtons() {
     closeHistory();
@@ -311,9 +311,12 @@
   function bookmark() {
     if (restore?.query!==undefined) return restore;
     const item=selectedItem();
-    const line=item ? 'L'+item.line+(item.point ? ':'+(item.point.column+1) : '') : undefined;
+    const point=item?.linkRef || item?.typeRef || item?.point;
+    const line=item ? 'L'+item.line+(point ? ':'+(point.column+1) : '') : undefined;
+    const rank=item ? (current.start || 0)+current.items.indexOf(item)+1 : undefined;
+    const parents=item?.parents?.map(parent=>parent.title).join(' › ');
     return {query:current?.query ?? input.value,kind,page,within,group,subset,fileIndex,selected,section:comparisonView(),
-      title:item?.title,file:item?.file ?? within,line,at:item?.point?.at,narrow:item?.narrow,inSection:item?.inSection,api:apiPanel?.position(),
+      title:item?.title,file:item?.file ?? within,line,rank,parents,at:item?.point?.at,narrow:item?.narrow,inSection:item?.inSection,api:apiPanel?.position(),
       scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
   function closeHistory() {
@@ -321,6 +324,7 @@
     historyPanel.hidden=true;
     historyToggle.setAttribute('aria-expanded','false');
     historyList.replaceChildren();
+    visits.length=0;
     historyFilter.value='';
   }
   function toggleHistory() {
@@ -331,8 +335,8 @@
     historyFilter.focus({preventScroll:true});
   }
   function listVisits() {
-    const words=historyFilter.value.toLowerCase().trim().split(/\s+/);
-    historyList.replaceChildren();
+    // A visit is immutable while the picker is open. Prepare labels and
+    // buttons once. Filtering reuses these without querying the worker.
     for (const [from,to,arrow,direction] of [
       [history,future,'←',t('后退','Back')],[future,history,'→',t('前进','Forward')]
     ]) {
@@ -340,25 +344,35 @@
         const visit=from.at(-distance);
         const name=visit.query || t('目录','Contents');
         const title=visit.title && visit.title!==name ? name+' · '+visit.title : name;
-        const detail=[kinds[visit.kind],visit.subset,visit.line,visit.file?.split(/[\\/]/).pop()].filter(Boolean).join(' · ');
-        const label=[direction+' '+title,kinds[visit.kind],visit.subset,visit.file,visit.line].filter(Boolean).join(' · ');
-        const haystack=label.toLowerCase();
-        if (!words.every(word=>haystack.includes(word))) continue;
+        const rank=visit.rank && '#'+visit.rank;
+        const fields=[rank,visit.line,kinds[visit.kind],visit.subset,visit.narrow?.filter];
+        const detail=[...fields,visit.file?.split(/[\\/]/).pop()].filter(Boolean).join(' · ');
+        const label=[direction+' '+title,visit.parents,...fields,visit.file].filter(Boolean).join(' · ');
         const choice=button('',()=>{
-          if (from.at(-distance)!==visit) return;
+          if (!historyList.contains(choice) || from.at(-distance)!==visit) return;
           navigate(from,to,distance);
           historyToggle.focus({preventScroll:true});
         });
         choice.title=label;
         choice.setAttribute('aria-label',label);
-        choice.append(el('span','',arrow),el('strong','',title),el('small','',detail));
-        historyList.append(choice);
+        choice.append(el('span','',arrow),el('strong','',title));
+        if (visit.parents) choice.append(sectionPath(visit.parents));
+        choice.append(el('small','',detail));
+        visits.push({choice,rank,search:label.toLowerCase()});
       }
     }
+    filterVisits();
+  }
+  function filterVisits() {
+    if (historyPanel.hidden) return;
+    const words=historyFilter.value.trim().toLowerCase().split(/\s+/);
+    const visible=visits.filter(({search,rank})=>words.every(word=>
+      /^#\d+$/.test(word) ? rank===word : search.includes(word)));
+    historyList.replaceChildren(...visible.map(row=>row.choice));
     if (!historyList.childElementCount) historyList.append(el('small','empty',t('没有匹配的记录','No matching visits')));
     historyList.scrollTop=0;
   }
-  historyFilter.addEventListener('input',listVisits);
+  historyFilter.addEventListener('input',filterVisits);
   historyPanel.addEventListener('keydown',event=>{
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const row=event.target.closest('button');
@@ -366,6 +380,8 @@
       closeHistory();
       historyToggle.focus({preventScroll:true});
     } else if (event.key==='Enter' && !row) historyList.querySelector('button')?.click();
+    else if (row && event.key==='Home') historyList.firstElementChild.focus();
+    else if (row && event.key==='End') historyList.lastElementChild.focus();
     else if (event.key==='ArrowDown') (row ? row.nextElementSibling : historyList.querySelector('button'))?.focus();
     else if (event.key==='ArrowUp') (row?.previousElementSibling || historyFilter).focus();
     else return;

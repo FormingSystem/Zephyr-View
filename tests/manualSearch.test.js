@@ -2804,7 +2804,8 @@ function exercise(markdown) {
     const filter=document.querySelector('.history-filter');
     function visit(query,sequence) {
       send({type:'query',query,kind:'all',page:0});
-      send({...data,session:6,query,sequence,items:[{...item,title:query+' <code>',line:sequence}]});
+      const parents=[{title:'Devices and communication in the kernel'},{title:query==='old'?'Receiver':'Sender'}];
+      send({...data,session:6,query,sequence,start:query==='old'?20:0,items:[{...item,parents,title:query+' <code>',line:sequence}]});
       if (!document.querySelector('.hit[open]')) document.querySelector('summary').click();
     }
     visit('old',40);
@@ -2818,9 +2819,18 @@ function exercise(markdown) {
     key(document.activeElement,'Escape');
     check(visitPanel.hidden && document.activeElement===visits,'escape restores focus');
     visits.click();
+    const oldVisit=visitPanel.querySelectorAll('button')[1];
+    check(oldVisit.querySelector('.section-path').title.endsWith(' › Receiver') && oldVisit.textContent.includes('#21'),'distinguish history by parent and absolute rank');
+    filter.value='receiver #2';
+    filter.dispatchEvent(new Event('input'));
+    check(!visitPanel.querySelector('button'),'rank is exact');
+    filter.value='receiver #21';
+    filter.dispatchEvent(new Event('input'));
+    check(visitPanel.querySelector('button')===oldVisit && visitPanel.scrollWidth<=visitPanel.clientWidth,'reuse history control on parent and rank search');
     filter.value='absent';
     filter.dispatchEvent(new Event('input'));
     check(visitPanel.querySelector('.empty') && !visitPanel.querySelector('button'),'empty history filter');
+    oldVisit.click();check(!visitPanel.hidden,'hidden history rows cannot navigate');
     filter.value='KERNEL.h OLD L40';
     filter.dispatchEvent(new Event('input'));
     check(visitPanel.querySelectorAll('button').length===1 && !visitPanel.querySelector('code'),'match file, title and line as text');
