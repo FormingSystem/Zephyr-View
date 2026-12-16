@@ -264,7 +264,25 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       terms('missing');check(!branches().length,'no matching branch');
       terms('routes.c L33: case 30');
       check(branches().length===1 && branches()[0].textContent.includes('130'),'filter by file, case and line');
+      const nearby=root.querySelector('.pan-step-nearby');
+      check(!nearby.hidden && nearby.textContent==='Nearby','offer context for an exact match');
+      nearby.click();
+      const hit=branches()[6];
+      check(menu.start===24 && hit.classList.contains('step-hit') && document.activeElement===hit &&
+        hit.querySelector('strong').textContent==='case 30' && hit.querySelector('.step-location').textContent.includes('L33:12'),
+        'context focuses the exact match and separates the label and position');
+      press('ArrowRight');
+      check(document.activeElement===branches()[7] && events.length===issued,'preview an adjacent arm without navigation');
+      press('PageDown');
+      nearby.click();
+      check(branches().length===1 && document.activeElement===branches()[0] && field().value.includes('case 30'),
+        'match only returns from another page without retyping');
+      nearby.click();terms('L3-5');
+      check(nearby.hidden && branches().length===3 && !root.querySelector('.step-hit'),'editing clears nearby mode');
+      terms('routes.c L33: case 30');
       field().focus();press('Escape');next.click();
+      nearby.click();
+      check(events.length===issued && branches().length===1 && field()===document.activeElement,'stale toggle cannot affect a reopened picker');
       check(canvas.flowSteps.menu===menu && field().value.includes('case 30') && events.length===issued,'resume this decision without rebuilding its text');
       press('Enter');at(routes,33);
       previous.click();check(canvas.selected===from,'back to the same decision');
@@ -275,7 +293,13 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       press('ArrowDown');
       check(document.activeElement===branches()[6],'enter the list at the previous choice on a later page');
       press('Escape');next.click();press('Enter');at(routes,33);
-      previous.click();
+      previous.click();next.click();terms('case 30');
+      root.querySelector('.pan-step-nearby').click();
+      branches()[7].click();at(routes,34);
+      previous.click();next.click();
+      check(branches()[6].classList.contains('step-hit') && branches()[7].classList.contains('step-recent'),
+        'the search match remains distinct from the path actually taken');
+      press('Enter');at(routes,34);previous.click();
       narrow('routes.c L3-5');check(relations().length===3,'inspector shares the location parser');
       narrow('case 3');check(relations().length===1 && relations()[0].textContent.includes('103'),'same exact case in inspector');
       narrow('routes.c L33 case 30');press('Enter');

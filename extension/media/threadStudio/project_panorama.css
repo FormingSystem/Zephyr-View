@@ -24,11 +24,18 @@
 .pan-step-controls,.pan-step-choices {display:flex;align-items:center;flex-wrap:wrap;gap:.25rem;}
 .pan-step-controls button {white-space:nowrap;}
 .pan-step-controls button:disabled {color:var(--vscode-disabledForeground,GrayText);cursor:default;background:transparent;}
-.pan-step-choices {flex-basis:100%;max-height:22vh;overflow:auto;align-content:start;overflow-anchor:none;}
-.pan-step-choices span {color:var(--diagram-muted);margin-inline-end:.3rem;}
-.pan-step-list {display:contents;}
+.pan-step-choices {
+  flex:1 1 100%;min-width:0;flex-flow:column nowrap;align-items:stretch;max-height:max(22vh,7em);
+}
+.pan-step-choices > span,.pan-step-search span {color:var(--diagram-muted);font-variant-numeric:tabular-nums;}
+.pan-step-list {
+  display:grid;gap:.22rem;min-width:0;overflow:auto;overflow-anchor:none;overscroll-behavior:contain;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,18em),1fr));
+}
+.pan-step-list:empty {display:none;}
+.pan-step-search button {white-space:nowrap;}
 .pan-step-search,.pan-relation-search {
-  position:sticky;top:0;flex:1 0 100%;min-width:0;display:flex;align-items:center;gap:.28em;
+  min-width:0;display:flex;align-items:center;gap:.28em;
   background:var(--diagram-paper);padding-block:.15em;font-variant-numeric:tabular-nums;
 }
 .pan-step-search input,.pan-relation-search input {
@@ -37,15 +44,29 @@
   border:1px solid var(--vscode-input-border,var(--diagram-border));
 }
 .pan-step-search input:focus,.pan-relation-search input:focus {outline:1px solid var(--diagram-accent);outline-offset:-1px;}
-.pan-step-choices:has(.pan-step-search) {scroll-padding-top:2.5em;}
+.pan-step-search {flex:none;gap:.2em;}
+.pan-step-search span {font-size:.9em;white-space:nowrap;}
+.pan-tools .pan-step-search .pan-step-nearby {padding-inline:.25em;}
+.pan-relation-search {position:sticky;top:0;flex:1 0 100%;}
 .pan-tools .pan-step-search button,.pan-inspector .pan-relation-search button {min-width:2em;border:1px solid var(--diagram-border);}
 .pan-tools .pan-step-list button {
   border-color:var(--diagram-border);border-inline-start:3px solid var(--flow-route-color,var(--diagram-border));
-  overflow-wrap:anywhere;max-width:100%;text-align:start;
+  display:flex;align-items:center;gap:.5em;justify-content:space-between;min-width:0;
+  color:var(--diagram-text,CanvasText);overflow-wrap:anywhere;text-align:start;
 }
-.pan-step-list .step-recent small {
+.pan-step-list .step-statement {min-width:0;font-family:var(--vscode-editor-font-family,monospace);}
+.pan-step-list strong {color:var(--vscode-textLink-foreground,var(--diagram-accent));}
+.pan-step-list .step-location {
+  display:grid;justify-items:end;gap:.08em;font-variant-numeric:tabular-nums;
+  color:var(--diagram-muted);font-size:.94em;white-space:nowrap;
+}
+.pan-step-list .step-location small {
   display:inline-block;padding:.05em .4em;border-radius:3px;font-size:.9em;
   background:var(--vscode-badge-background,Highlight);color:var(--vscode-badge-foreground,HighlightText);
+}
+.pan-step-list .step-hit .step-location small:first-child {
+  background:var(--vscode-editor-findMatchHighlightBackground,color-mix(in srgb,var(--diagram-accent) 18%,var(--diagram-paper)));
+  color:var(--diagram-text);
 }
 .pan-tools .pan-step-choices button.step-preview {
   background:var(--vscode-list-hoverBackground,var(--diagram-paper));

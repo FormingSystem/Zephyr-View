@@ -347,7 +347,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     dismiss() {
       this.preview();
       this.menu=this.filter=this.list=this.options=undefined;
-      this.range=this.left=this.right=undefined;
+      this.range=this.left=this.right=this.nearby=undefined;
       this.direction=undefined;
       this.choices.hidden=true;
       this.choices.replaceChildren();
@@ -367,7 +367,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (!rows.length) return;
       if (typing && event.key==='Enter') {
         event.preventDefault();event.stopPropagation();
-        (this.list.querySelector('.step-recent') || this.list.firstElementChild).click();
+        (this.preferred() || this.list.firstElementChild).click();
         return;
       }
       if (!option && !['PageDown','PageUp','ArrowDown','ArrowUp'].includes(event.key)) return;
@@ -380,7 +380,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         case 'PageDown': at=Math.min(rows.length-1,index+stepPageSize);break;
         case 'ArrowLeft': case 'ArrowUp': at=(index+rows.length-1)%rows.length;break;
         case 'ArrowRight': case 'ArrowDown':
-          at=option?(index+1)%rows.length:this.options.get(this.list.querySelector('.step-recent'))?.index ?? start;
+          at=option?(index+1)%rows.length:this.options.get(this.preferred())?.index ?? start;
           break;
         default: return;
       }
@@ -409,13 +409,12 @@ globalThis.ZephyrProjectPanorama=(()=>{
     // Keep text and reading position, never offscreen buttons or source handles.
     pathMenu(pairs,forward) {
       if (this.menus.has(pairs)) return this.menus.get(pairs);
-      const all=pairs.map(pair=>{
+      const all=pairs.map((pair,index)=>{
         const target=this.view.data.nodes.get(forward?pair.to:pair.from);
         const detail=pair.links[0].detail;
         const step=forward && detail?detail+' → '+target.name:target.name;
-        const position=sourcePosition(target.row);
-        const label=step+' · '+position;
-        return {pair,key:target.key,label,...pathKey(target.row,step+' '+target.row.path,pair.links[0])};
+        return {pair,index,key:target.key,detail:forward && detail,statement:target.name,
+          ...pathKey(target.row,step+' '+target.row.path,pair.links[0])};
       });
       const menu={all,rows:all,start:0,query:''};
       this.menus.set(pairs,menu);
@@ -434,35 +433,39 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.choices.append(pairs.length>stepPageSize?this.searchTools(prompt):el('span','',prompt),this.list);
       this.choices.hidden=false;
       this.showChoices(this.menu.start);
-      const focus=this.filter || this.list.querySelector('.step-recent') || this.list.firstElementChild;
+      const focus=this.filter || this.preferred() || this.list.firstElementChild;
       focus.focus({preventScroll:true});
       this.filter?.select();
-      this.revealRecent();
+      this.revealPreferred();
     }
-    revealRecent() {
-      const last=this.list.querySelector('.step-recent');
-      if (!last || this.choices.scrollHeight<=this.choices.clientHeight) return;
-      // Keep the arm and nearby alternatives below the sticky filter, even
-      // if the button wraps. Only scroll this picker, never the outer view.
-      const bounds=this.choices.getBoundingClientRect();
-      const top=this.filter?.parentElement.getBoundingClientRect().bottom ?? bounds.top;
-      const box=last.getBoundingClientRect();
-      this.choices.scrollTop+=Math.min(box.top-top,(box.top+box.bottom-top-bounds.bottom)/2);
+    preferred() {
+      const match=this.list.querySelector('.step-hit'),last=this.list.querySelector('.step-recent');
+      return this.menu.followed ? last || match : match || last;
+    }
+    revealPreferred() {
+      const last=this.preferred();
+      if (!last || this.list.scrollHeight<=this.list.clientHeight) return;
+      // The field stays put even when the browser reveals its text caret.
+      const bounds=this.list.getBoundingClientRect(),box=last.getBoundingClientRect();
+      this.list.scrollTop+=Math.min(box.top-bounds.top,(box.top+box.bottom-bounds.top-bounds.bottom)/2);
     }
     searchTools(prompt) {
       const {t}=this.view,menu=this.menu;
       const input=this.filter=el('input','');
       input.type='search';
       input.value=menu.query;
+      input.title=t('可输入 case 3、L20-40 或 L33:12','Try case 3, L20-40 or L33:12');
       input.placeholder=t('筛选分支、语句或行号','Filter branches, statements or lines');
       input.setAttribute('aria-label',prompt+' · '+input.placeholder);
       input.addEventListener('input',()=>{
         if (this.filter!==input) return;
+        menu.near=undefined;
+        menu.followed=false;
         menu.query=input.value;
         const tests=pathFilters(menu.query);
         menu.rows=tests.length?menu.all.filter(row=>tests.every(test=>test(row))):menu.all;
         this.showChoices(!tests.length && menu.recent ? menu.recent.index : 0);
-        if (!tests.length) this.revealRecent();
+        if (!tests.length) this.revealPreferred();
       });
       const turn=(sign,label)=>{
         const control=button(sign<0?'‹':'›',()=>{
@@ -478,7 +481,25 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.range.setAttribute('role','status');
       this.left=turn(-1,t('上一页','Previous page'));
       this.right=turn(1,t('下一页','Next page'));
-      return el('div','pan-step-search',input,this.left,this.range,this.right);
+      // Keep the query and the exact arm while browsing the original order.
+      // Reading nearby paths must not change the execution trail or editor.
+      this.nearby=button('',()=>{
+        if (this.filter!==input) return;
+        menu.followed=false;
+        if (menu.near) {
+          menu.rows=[menu.near];
+          menu.near=undefined;
+        } else {
+          if (menu.rows.length!==1) return;
+          menu.near=menu.rows[0];
+          menu.rows=menu.all;
+        }
+        this.showChoices(menu.near?.index ?? 0);
+        const focus=this.preferred() || this.list.firstElementChild;
+        focus.focus({preventScroll:true});
+        this.revealPreferred();
+      },'pan-step-nearby');
+      return el('div','pan-step-search',input,this.nearby,this.left,this.range,this.right);
     }
     showChoices(at) {
       const {rows}=this.menu,{t,data}=this.view;
@@ -488,18 +509,31 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.options.clear();
       this.list.replaceChildren();
       if (this.filter) {
+        const around=Boolean(this.menu.near);
+        this.nearby.hidden=!around && rows.length!==1;
+        this.nearby.textContent=around?t('仅匹配','Match only'):t('相邻','Nearby');
+        this.nearby.title=around?t('只看匹配的路径','Show only the matching path'):t('查看相邻路径','Show nearby paths');
         this.left.disabled=start===0;
         this.right.disabled=end===rows.length;
         this.range.textContent=rows.length?(start+1)+'–'+end+' / '+rows.length:t('无匹配','No matches');
       }
       for (let index=start;index<end;index++) {
-        const {pair,key,label}=rows[index],target=data.nodes.get(key);
-        const choice=button(label,()=>{
+        const {pair,key,detail,statement}=rows[index],target=data.nodes.get(key);
+        const text=el('span','step-statement');
+        if (detail) text.append(el('strong','',detail),' → ');
+        text.append(statement);
+        const choice=button(text,()=>{
           if (this.options?.has(choice)) this.move(pair,this.direction);
         });
+        const meta=el('span','step-location',sourcePosition(target.row));
+        choice.append(' ',meta);
+        if (rows[index]===this.menu.near) {
+          choice.classList.add('step-hit');
+          meta.append(' ',el('small','',t('匹配','Match')));
+        }
         if (pair===this.menu.recent?.pair) {
           choice.classList.add('step-recent');
-          choice.prepend(el('small','',t('上次路径','Last path')),' ');
+          meta.append(' ',el('small','',t('上次路径','Last path')));
         }
         const route=pair.routeColor ?? pair.links[0].routeColor;
         if (route!==undefined) choice.dataset.flowRoute=route;
@@ -513,7 +547,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         choice.title=this.view.edgeName(pair)+' · '+target.row.path+' · '+sourcePosition(target.row);
         this.list.append(choice);
       }
-      this.choices.scrollTop=0;
+      this.list.scrollTop=0;
     }
     move(pair,direction) {
       // Remember the exact arm (two cases can share a destination). Reading
@@ -521,6 +555,9 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const branches=this.outgoing.get(pair.from);
       if (branches?.length>1) {
         const menu=this.pathMenu(branches,true);
+        // Reopening the picker follows the arm actually taken, even when
+        // the user selected a neighbour of the original search hit.
+        menu.followed=true;
         if (menu.recent?.pair!==pair) {
           menu.indices??=new Map(branches.map((branch,i)=>[branch,i]));
           const index=menu.indices.get(pair);
