@@ -1293,15 +1293,20 @@ globalThis.ZephyrClassDiagram = (() => {
       if (scale===this.scale) return;
       // Keep a visible declaration or label under the reader's eye, even
       // when a split goes from side-by-side cards to a vertical stack.
-      if (anchor===undefined) anchor=this.selection() || this.locator.group();
+      const group=anchor===undefined ? this.locator.group() : undefined;
+      if (anchor===undefined) anchor=this.selection() || group;
+      const atTop=group && this.canvas.scrollTop===0;
       const old=anchor?.getBoundingClientRect(),area=anchor && this.canvas.getBoundingClientRect();
       this.scale=scale;
       this.applyScale();
       this.locator.update();
       if (!old || old.bottom<=area.top || old.top>=area.bottom || old.right<=area.left || old.left>=area.right) return;
       const next=anchor.getBoundingClientRect();
-      this.canvas.scrollBy(next.left-old.left+(next.width-old.width)/2,next.top-old.top+(next.height-old.height)/2);
-      this.revealInCanvas(anchor,anchor);
+      // A group can grow around its middle and push the first label above
+      // the viewport. Keep the header at the top until the group needs room.
+      this.canvas.scrollBy(next.left-old.left+(next.width-old.width)/2,atTop?0:next.top-old.top+(next.height-old.height)/2);
+      if (group) this.revealGroup();
+      else this.revealInCanvas(anchor,anchor);
     }
 
     applyScale() {
@@ -1772,12 +1777,7 @@ globalThis.ZephyrClassDiagram = (() => {
           this.alignGroupMembers(next);
           if (!pair) this.canvas.scrollTo(0,0);
           this.render(pair);
-          if (pair) {
-            const first=this.connections[0].label,last=this.connections.at(-1).label;
-            const fits=last.getBoundingClientRect().bottom-first.getBoundingClientRect().top<=this.canvas.clientHeight;
-            if (fits) this.revealInCanvas(first,last);
-            else this.revealInCanvas(this.connections[Math.floor(this.connections.length/2)].label);
-          }
+          if (pair) this.revealGroup();
           const active=this.foot.querySelector(selector) || this.foot.querySelector('button:enabled');
           active?.focus({preventScroll:true});
         };
@@ -1943,6 +1943,13 @@ globalThis.ZephyrClassDiagram = (() => {
       if (member) this.locator.prefer('source');
       this.revealInCanvas(visible(row.key),member && visible(member));
       return true;
+    }
+
+    revealGroup() {
+      const first=this.connections[0].label,last=this.connections.at(-1).label;
+      const fits=last.getBoundingClientRect().bottom-first.getBoundingClientRect().top<=this.canvas.clientHeight;
+      if (fits) this.revealInCanvas(first,last);
+      else this.revealInCanvas(this.connections[Math.floor(this.connections.length/2)].label);
     }
 
     // Keep the line label and the declaring field together if they fit. Pan

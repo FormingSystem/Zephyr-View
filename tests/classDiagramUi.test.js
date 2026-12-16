@@ -1120,8 +1120,26 @@ function check_parallel_fields(check,t) {
   // both in a stacked split and between two side-by-side cards.
   view.update({nodes:[{...nodes[0],members:members.slice(0,60)},nodes[1]],edges:edges.slice(0,60)},
     false,'file:///scroll.h',8);
-  view.canvas.style.maxHeight='270px';
+  const priorStyle=view.canvas.style.cssText;
+  Object.assign(view.canvas.style,{width:'791px',minHeight:'680px',maxHeight:'680px'});
   q('[data-more="hub"]').click();
+  view.canvas.scrollTop=0;
+  const visibleGroup=()=>{
+    const top=view.canvas.getBoundingClientRect().top;
+    return view.connections.length===5 && view.connections.every(({label})=>{
+      const rect=label.getBoundingClientRect();
+      return rect.top>=top-1 && rect.bottom<=top+view.canvas.clientHeight+1;
+    });
+  };
+  check(visibleGroup(),'start with all five unselected relationships in view');
+  q('.uml-zoom button:nth-of-type(2)').click();
+  q('.uml-zoom button:nth-of-type(2)').click();
+  check(!view.selected && visibleGroup() && view.canvas.scrollTop===0,
+    'keep the header and all five unselected labels fully visible after toolbar zoom');
+  q('.uml-zoom button:last-child').click();
+  view.canvas.style.cssText=priorStyle;
+  view.canvas.style.maxHeight='270px';
+  view.drawWires();
   const cards=[...view.grid.querySelectorAll('[data-owner]')];
   const rowsBefore=[...view.grid.querySelectorAll('[data-member-index]')];
   const laneCenter=()=>{
