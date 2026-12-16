@@ -1758,8 +1758,8 @@ test('filtered caller arrows can leave a recursive occurrence without adding it 
 test('group jumps return to each exact filtered call without paging through repeated positions',browser_required,t=>
   runStudio(t,application({
     'main.c':['int main(void) {','  read_sensor(1); read_sensor(2);',...Array(55).fill('  read_sensor(0);'),
-      '  read_clock(1); read_clock(2);','  return 0;','}'],
-    'device.c':['void read_sensor(int n) {}','void read_clock(int n) {}']
+      '  read_clock(1); read_clock(2);','  reset_bus();','  return 0;','}'],
+    'device.c':['void read_sensor(int n) {}','void read_clock(int n) {}','void reset_bus(void) {}']
   }),({model,graphs})=>{
     const check=(ok,why)=>{if (!ok) throw Error(why);};
     const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
@@ -1772,7 +1772,7 @@ test('group jumps return to each exact filtered call without paging through repe
     const filter=value=>{
       const field=q('.call-filter');field.value=value;field.dispatchEvent(new Event('input'));
     };
-    q('.call-down').click();filter('r');
+    q('.call-down').click();filter('rea');
     const prev=q('.call-group-previous'),next=q('.call-group-next');
     const first=all('.call-site')[1],last=all('.call-site').at(-1);
     first.click();
@@ -1781,7 +1781,7 @@ test('group jumps return to each exact filtered call without paging through repe
     next.click();
     check(active()===all('.call-site').at(-2) && next.disabled && !prev.disabled && document.activeElement===prev &&
       messages.length===before+1,'jump over 55 sites to the first occurrence of the other function');
-    for (const word of ['re','rea','read','read_']) filter(word);
+    for (const word of ['read','read_','read','rea','read_']) filter(word);
     check(first.isConnected && last.isConnected && messages.length===before+1,
       'refining a common function fragment preserves every cursor without repainting or opening source');
     last.click();prev.click();
@@ -1797,6 +1797,13 @@ test('group jumps return to each exact filtered call without paging through repe
     filter('read_c');
     check(!first.isConnected && all('.call-site').length===2 && q('.call-site').textContent.includes('read_clock'),
       'a refinement that removes a group must rebuild results');
+    filter('re');
+    check(all('.call-group').length===3,'broadening past the proven prefix must reveal previously excluded groups');
+    prev.click();
+    check(active()?.dataset.site===first.dataset.site,'rebuild a hidden group at the exact previously visited column');
+    filter('read_ L3-58');
+    all('.call-site').at(-1).click();prev.click();
+    check(active()?.textContent.includes('L3:3'),'a hidden position falls back to the first matching call');
     q('.call-order-source').click();
     check(q('.call-group-next').hidden,'source order is a single sequence');
   }));

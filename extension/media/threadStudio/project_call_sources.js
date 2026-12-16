@@ -450,9 +450,12 @@ globalThis.ZephyrCallSources=(()=>{
         }
         group=row && this.siteLists.get(row.querySelector('.call-sites'));
         if (!group) return;
-        // A group jump resumes the exact occurrence last visited in that
-        // filtered list. Single stepping still crosses at the nearer edge.
-        site=across?group.sites[group.last ?? 0]:group.sites.at(forward?0:-1);
+        // A restored drawer owns its cursor. A rebuilt group can recover the
+        // same site by identity, never by its ordinal in a different subset.
+        if (across) {
+          const index=group.last ?? this.positions.get(group.sites)?.get(group.source?.lastSite);
+          site=group.sites[index ?? 0];
+        } else site=group.sites.at(forward?0:-1);
       }
       group.activate(site);
       return this.nav.buttons.get(site);
@@ -1079,11 +1082,10 @@ globalThis.ZephyrCallSources=(()=>{
           }
           previousText=this.query;
           if (previous===query) return;
-          // Extending a single name/file fragment cannot introduce another
-          // group. If every complete row still matches by its header, all
-          // sites keep their order, including unmounted pages and cursors.
-          if (candidates?.full && candidates.query===previous && terms.length===1 &&
-              query.startsWith(previous) && narrows(candidates.tokens,[query]) && !locationRange(query) &&
+          // Backspacing within the shortest proven fragment cannot introduce
+          // a missing group. If every row is present, check the headers alone.
+          if (query && candidates?.prefix && candidates.query===previous && terms.length===1 &&
+              (candidates.rows.length===rows.length || narrows([candidates.prefix],[query])) && !locationRange(query) &&
               candidates.version===this.evidenceVersion && candidates.data===nav.plot.data &&
               candidates.rows.every(row=>row.key.includes(query))) {
             previous=candidates.query=query;
@@ -1157,7 +1159,10 @@ globalThis.ZephyrCallSources=(()=>{
           while (pending && remaining--) {
             const {row,sites}=pending;
             matches?.push(row);
-            body.append(row.build(sites,routes?.via.get(row.entry)));
+            const node=row.build(sites,routes?.via.get(row.entry));
+            if (direct && !ordered && row.direct && row.sites.length>1)
+              this.siteLists.get(node.querySelector('.call-sites')).source=row;
+            body.append(node);
             pending=next();
           }
           if (pending) {
@@ -1166,7 +1171,7 @@ globalThis.ZephyrCallSources=(()=>{
           } else if (matches) {
             const full=matches.length && tokens.length===1 && !locationRange(query) &&
               matches.every(row=>row.direct && row.key.includes(query));
-            candidates={query,tokens,rows:matches,full,version:this.evidenceVersion,data:nav.plot.data};
+            candidates={query,tokens,rows:matches,prefix:full?query:undefined,version:this.evidenceVersion,data:nav.plot.data};
           }
           if (!body.childElementCount) body.append(el('small','call-empty',t('没有匹配项','No matches')));
           nav.highlight();
@@ -1309,10 +1314,11 @@ globalThis.ZephyrCallSources=(()=>{
         // Only repeated groups have occurrence cursors. No list scan is
         // needed to decide whether a group jump differs from one step.
         priorGroup.hidden=nextGroup.hidden=!multiple || !nav.groups.size;
+        const group=item?.matches('.call-site') && this.siteLists.get(item.closest('.call-sites'));
+        if (group?.source) group.source.lastSite=group.sites[Number(item.dataset.index)];
         current=multiple && item?.matches('.call-site') ? item : undefined;
         if (!multiple) return;
         previous.disabled=!current || (current===first && !Number(current.dataset.index));
-        const group=current && this.siteLists.get(current.closest('.call-sites'));
         const after=current && this.adjacentRow(current,true);
         if (group) group.last=Number(current.dataset.index);
         next.disabled=Boolean(group && group.last===group.sites.length-1 && !after);
