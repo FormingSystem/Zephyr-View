@@ -1245,6 +1245,31 @@ test('recent sections reuse offsets including blank lines and same-line matches 
   assert.equal(index.active,undefined);
 });
 
+test('counting Markdown hits seeds bounded offsets across tabs, keeping example and source ranks separate',()=>{
+  const index=new ManualIndex();
+  index.add('doc','doc/guide.md','# Results\n\nİ TEST+ TEST+ TEST+\n\n```c\ntest+ test+\n```');
+  const query='test+';
+  const first=index.search({query}).items[0];
+  assert.equal(first.point.total,5);
+  const counted=[...index.firstHits.values()][0];
+  assert.equal(index.positionTables.size,0);
+  const doc=index.search({query,kind:'doc'}).items[0];
+  assert.equal(index.firstHits.size,1);
+  assert.equal(index.occurrence(doc,2).point.column,14);
+  assert.equal(index.active.offsets,counted.offsets);
+  const sample=index.search({query,kind:'example'}).items[0];
+  assert.equal(sample.point.total,2);
+  assert.equal(index.occurrence(sample,1).point.column,6);
+  assert.notEqual(index.active.offsets,counted.offsets);
+  index.add('doc','doc/dense.rst','Dense\n=====\n\n'+'target '.repeat(4097));
+  assert.equal(index.firstHits.size,0);
+  const dense=index.search({query:'target'}).items[0];
+  assert.equal([...index.firstHits.values()][0].offsets,undefined);
+  assert.equal(index.occurrence(dense,4096).point.column,4096*7);
+  for (let id=0;id<70;id++) index.countMatches(id,'target target','target',false);
+  assert.equal(index.firstHits.size,64);
+});
+
 test('manual position tables promote recent sections and account for typed filter arrays',()=>{
   const index=new ManualIndex();
   for (let i=0;i<5;i++) index.add('guide',i+'.md','# Chapter\nhit hit');

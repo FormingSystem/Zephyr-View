@@ -1308,7 +1308,7 @@ function matchingPositions(row,positions,filter) {
 
 // Keep recent reading data separate from the rendered result pages. Paging a
 // filtered header only needs ordered row IDs, not another pass over its text.
-function reuseReading(cache,key,create) {
+function reuseReading(cache,key,create,capacity=8) {
   if (cache.has(key)) {
     const value=cache.get(key);
     cache.delete(key);
@@ -1316,7 +1316,7 @@ function reuseReading(cache,key,create) {
     return value;
   }
   const value=create();
-  if (cache.size>=8) cache.delete(cache.keys().next().value);
+  if (cache.size>=capacity) cache.delete(cache.keys().next().value);
   cache.set(key,value);
   return value;
 }
@@ -1329,6 +1329,7 @@ class ManualIndex {
     this.pageRankings = new WeakMap();
     this.sectionPaths=new WeakMap();
     this.fileHits = new Map();
+    this.firstHits=new Map();
     this.positionTables=new Map();
     this.contexts = new Map();
     this.rstWindows = new Map();
@@ -1405,6 +1406,7 @@ class ManualIndex {
     this.cache.clear();
     this.pages.clear();
     this.fileHits.clear();
+    this.firstHits.clear();
     this.positionTables.clear();
     this.contexts.clear();
     this.rstWindows.clear();
@@ -1760,7 +1762,7 @@ class ManualIndex {
         return preview;
       }
       const id=hit;
-      const {kind,body}=this.rowFor(id);
+      const {kind,body,search,file,block}=this.rowFor(id);
       if (references) {
         const {name,line,column,snippet}=this.rows[id].links.get(symbol);
         const preview=this.preview(id,name,Math.max(0,body.indexOf(name)));
@@ -1775,7 +1777,9 @@ class ManualIndex {
         return preview;
       }
       const words = kind === 'guide' ? terms : translated;
-      const lower = body.toLowerCase();
+      // Example rows carry their parent search string. A Unicode fold can
+      // also change length. Only slice when the indexed boundary is exact.
+      const lower=!block && search.length===file.length+1+body.length ? search.slice(file.length+1) : body.toLowerCase();
       let match = words.join(' ');
       let found = setting ? lower.search(setting) : lower.indexOf(match);
       const exact = exactExample || (!!setting && found>=0);
@@ -1786,12 +1790,9 @@ class ManualIndex {
       // API descriptions are normalized Doxygen text. Only the declaration
       // has a reliable source location.
       if (kind==='api' || !match || found<0) return this.preview(id,match,found);
-      const re=matchPattern(match,exact);
-      const first=re.exec(body);
-      if (!first) return this.preview(id,match,found);
-      let total=1;
-      while (re.test(body)) total++;
-      return this.preview(id,match,first.index,{at:0,total,exact});
+      const counted=this.countMatches(id,body,match,exact);
+      if (!counted) return this.preview(id,match,found);
+      return this.preview(id,match,counted.first,{at:0,total:counted.total,exact});
     });
     if (exactExample && !examples) {
       for (const item of items)
@@ -2026,6 +2027,23 @@ class ManualIndex {
     });
   }
 
+  // Keep the offsets we already pass while counting. This small cache is
+  // separate so a search cannot evict the four active, filtered chapters.
+  // At most 64 x 4096 uint32 offsets (1 MiB), never sent to the webview.
+  countMatches(id,body,match,exact) {
+    return reuseReading(this.firstHits,JSON.stringify([id,match,exact]),()=>{
+      const re=matchPattern(match,exact);
+      const first=re.exec(body)?.index;
+      if (first===undefined) return;
+      let total=1;
+      const offsets=[first];
+      while (re.test(body)) {
+        if (++total<=4096) offsets.push(re.lastIndex-match.length);
+      }
+      return {first,total,offsets:total===offsets.length?Uint32Array.from(offsets):undefined};
+    },64);
+  }
+
   // Stepping, paging and returning to a chapter share worker-local offsets.
   // Keep no preview objects here. A selection larger than 2 MiB stands alone.
   positions(item,row,filter) {
@@ -2039,11 +2057,15 @@ class ManualIndex {
         !(needsColumns && current.tableCount && !current.columns)) return current;
     if (current) tables.delete(key);
     else {
-      const offsets=new Uint32Array(item.point.total);
-      const re=matchPattern(item.match,item.point.exact);
-      let i=0, match;
-      while ((match=re.exec(row.body))) offsets[i++]=match.index;
-      if (i!==offsets.length) return;
+      let offsets=this.firstHits.get(JSON.stringify([item.id,item.match,item.point.exact]))?.offsets;
+      if (!offsets) {
+        offsets=new Uint32Array(item.point.total);
+        const re=matchPattern(item.match,item.point.exact);
+        let i=0, match;
+        while ((match=re.exec(row.body))) offsets[i++]=match.index;
+        if (i!==offsets.length) return;
+      }
+      if (offsets.length!==item.point.total) return;
       const scopes=row.block ? {exampleCount:offsets.length} : markScopes(this.examplesFor(row),tablesFor(row),offsets);
       current={offsets,starts:lineStarts(row.body),...scopes};
     }
