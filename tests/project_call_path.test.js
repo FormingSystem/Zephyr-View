@@ -5,6 +5,7 @@ const assert=require('node:assert/strict');
 const {inspect_buffer}=require('../extension/liveSourceGraph');
 const {build_project_flow}=require('../extension/studio_project_flow');
 require('../extension/media/threadStudio/project_call_path');
+require('../extension/media/threadStudio/ui');
 require('../extension/media/threadStudio/project_call_sources');
 
 function file(path,source,inBuild=true) {

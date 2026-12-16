@@ -15,6 +15,22 @@ globalThis.ThreadStudioUI = (() => {
     return node;
   }
 
+  // As in the handbook, a range includes both ends. Only the start
+  // of a source location counts, with one-based columns as displayed in the editor.
+  function locationRange(token) {
+    const match=/^l(\d+)(?::(\d+)(?:-(?:l?(\d+):)?(\d+))?|-l?(\d+))?$/.exec(token);
+    if (!match) return;
+    if (match.slice(1).some(n=>n!==undefined && (!Number.isSafeInteger(+n) || +n<1))) return {first:1,last:0};
+    const [,line,column,endLine,endColumn,through]=match;
+    return {first:+line,last:+(through ?? endLine ?? line),
+      from:column ? +column-1 : 0,to:column ? +(endColumn ?? column)-1 : Infinity};
+  }
+
+  function inLocationRange(site,{first,last,from,to}) {
+    const {line,column=0}=site;
+    return line>=first && line<=last && (line!==first || column>=from) && (line!==last || column<=to);
+  }
+
   function codeLabel(tag, className, text, file, kind) {
     const node=el(tag,className,text);
     return globalThis.ZephyrDiagramSyntax?.mark(node,file,kind) || node;
@@ -72,5 +88,5 @@ globalThis.ThreadStudioUI = (() => {
     pre.tabIndex = 0;
     return pre;
   }
-  return {el, button, select, icon, toolIcon, section, details, codeBlock, codeLabel};
+  return {el, button, select, icon, toolIcon, section, details, codeBlock, codeLabel, locationRange, inLocationRange};
 })();

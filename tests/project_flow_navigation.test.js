@@ -243,6 +243,14 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       const menu=canvas.flowSteps.menu,obsolete=branches()[0];
       check(branches().length===8 && field()===document.activeElement,'bounded branch picker');
       check(!root.querySelector('.step-recent'),'new function forgets the old decision');
+      terms('case 3');
+      check(branches().length===1 && branches()[0].textContent.includes('return 103'),'case number excludes other labels and positions');
+      terms('routes.c L3-5');
+      check(branches().length===3,'inclusive line range');
+      terms('L3:11-L5:10');
+      check(branches().length===2 && branches()[0].textContent.includes('case 0'),'range with columns');
+      terms('L3:13-14');check(!branches().length,'compare the statement start');
+      terms('L5-3');check(!branches().length,'reversed range cannot choose a path');
       terms('routes.c L3');
       check(branches().length===1 && branches()[0].textContent.includes('case 0'),'L3 excludes L30 through L39');
       terms('L33:1');
@@ -268,6 +276,8 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       check(document.activeElement===branches()[6],'enter the list at the previous choice on a later page');
       press('Escape');next.click();press('Enter');at(routes,33);
       previous.click();
+      narrow('routes.c L3-5');check(relations().length===3,'inspector shares the location parser');
+      narrow('case 3');check(relations().length===1 && relations()[0].textContent.includes('103'),'same exact case in inspector');
       narrow('routes.c L33 case 30');press('Enter');
       check(canvas.data.nodes.get(canvas.selected).row.line===33,'one result opens the matching step');
       select(routes,42,'end');

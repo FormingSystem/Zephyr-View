@@ -10,21 +10,7 @@ globalThis.ZephyrCallSources=(()=>{
   const byLocation=(a,b)=>a.site.line-b.site.line || a.site.column-b.site.column;
   const words=(...parts)=>parts.join(' ').toLowerCase();
 
-  // As in the handbook, a range includes both ends. Only the start
-  // of a call counts, with one-based columns as displayed in the editor.
-  function locationRange(token) {
-    const match=/^l(\d+)(?::(\d+)(?:-(?:l?(\d+):)?(\d+))?|-l?(\d+))?$/.exec(token);
-    if (!match) return;
-    if (match.slice(1).some(n=>n!==undefined && (!Number.isSafeInteger(+n) || +n<1))) return {first:1,last:0};
-    const [,line,column,endLine,endColumn,through]=match;
-    return {first:+line,last:+(through ?? endLine ?? line),
-      from:column ? +column-1 : 0,to:column ? +(endColumn ?? column)-1 : Infinity};
-  }
-
-  function within(site,{first,last,from,to}) {
-    const {line,column=0}=site;
-    return line>=first && line<=last && (line!==first || column>=from) && (line!==last || column<=to);
-  }
+  const {locationRange,inLocationRange:within}=ThreadStudioUI;
 
   // Source-order batches use four bytes per site, allocated on the first
   // location query. Unordered groups retain their original presentation order.

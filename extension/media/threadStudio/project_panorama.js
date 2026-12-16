@@ -116,18 +116,24 @@ globalThis.ZephyrProjectPanorama=(()=>{
   }
   const stepPageSize=8;
 
-  // Both relationship lists and branch choices use the editor's 1-based
-  // location. A bare L3 matches every column on that line, never L30.
+  // Keep the search keys independent of the editor and of rendered cards.
+  function pathKey(row,text,link) {
+    return {text:text.toLowerCase().replaceAll('\\','/'),line:row.line,column:row.column,
+      position:sourcePosition(row).toLowerCase(),arm:link?.role==='case'?String(link.label).toLowerCase():undefined};
+  }
+
   function pathFilters(query) {
     const words=query.trim().toLowerCase().replaceAll('\\','/').split(/\s+/);
     if (!words[0]) return [];
-    return words.map(word=>{
-      if (/^l\d+:?$/.test(word)) {
-        const prefix=word.endsWith(':')?word:word+':';
-        return ({line})=>line===word || line.startsWith(prefix);
-      }
-      if (/^l\d+:\d+$/.test(word)) return ({line})=>line===word;
-      return ({text,line})=>text.includes(word) || line.includes(word);
+    return words.map((word,i)=>{
+      // Match the label itself. Neither a return value nor a source line
+      // should turn "case 3" into a match for "case 30".
+      if (words[i-1]==='case' && /^[+-]?(?:0x[\da-f]+|0b[01]+|\d+)[ul]*$/.test(word))
+        return ({arm})=>arm===word;
+      const range=ThreadStudioUI.locationRange(/^l\d+:$/.test(word)?word.slice(0,-1):word);
+      if (range) return row=>(range.to===Infinity || Number.isInteger(row.column)) &&
+        ThreadStudioUI.inLocationRange(row,range);
+      return ({text,position})=>text.includes(word) || position.includes(word);
     });
   }
 
@@ -203,7 +209,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (matches.length) {
         state.keys??=items.map(item=>{
           const [row,...fields]=describe(item);
-          return {line:sourcePosition(row).toLowerCase(),text:[row.path,...fields].join(' ').toLowerCase().replaceAll('\\','/')};
+          return pathKey(row,[row.path,...fields].join(' '),item.links?.[0] || item);
         });
         state.matches=items.filter((_,index)=>matches.every(test=>test(state.keys[index])));
       } else state.matches=undefined;
@@ -409,8 +415,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         const step=forward && detail?detail+' → '+target.name:target.name;
         const position=sourcePosition(target.row);
         const label=step+' · '+position;
-        const text=(label+' '+target.row.path).toLowerCase().replaceAll('\\','/');
-        return {pair,key:target.key,label,text,line:position.toLowerCase()};
+        return {pair,key:target.key,label,...pathKey(target.row,step+' '+target.row.path,pair.links[0])};
       });
       const menu={all,rows:all,start:0,query:''};
       this.menus.set(pairs,menu);
