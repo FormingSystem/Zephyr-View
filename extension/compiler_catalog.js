@@ -155,9 +155,15 @@ function architectureTest([left,operator,right],lists) {
     field=a || b;
     const literal=/^(?:"([\w-]+)"|([\w-]+))$/.exec(a ? right : left);
     if (literal) values=[literal[1] || literal[2]];
-  } else if (a && operator==='IN_LIST') values=lists?.get(right);
+  } else if (a && operator==='IN_LIST') return listTest(a,right,lists);
   else if (a && operator==='MATCHES') values=fixedMatches(right);
-  if (values) return field==='ARCH' ? {names:[...values]} : {field,equals:[...values]};
+  if (values) return field==='ARCH' ? {names:values} : {field,equals:values};
+}
+
+// Updates replace the Set. Every guard before the next edit shares a snapshot.
+function listTest(field,name,lists) {
+  const members=lists?.get(name);
+  if (members) return {field,members};
 }
 
 // Recognize complete literal matches only. Never compile an SDK expression
@@ -203,11 +209,7 @@ function fieldComparison([left,operator,right],lists) {
   if (operator==='STREQUAL' && targetField(right)) [left,right]=[right,left];
   const field=targetField(left);
   if (!field || typeof right!=='string') return;
-  if (operator==='IN_LIST') {
-    const values=lists.get(right);
-    if (values) return {field,equals:[...values]};
-    return;
-  }
+  if (operator==='IN_LIST') return listTest(field,right,lists);
   if (!right.startsWith('"')) return;
   const value=literal(right);
   if (operator==='STREQUAL' && (/^[\w./@+-]+$/.test(value) ||
@@ -272,7 +274,7 @@ function targetCondition(args,lists) {
   return alternatives && names.length ? {names} : {terms};
 }
 
-function condition({names,terms,expression,negative,field,revision,equals,contains,prefix,suffix},facts,triple,shadowed) {
+function condition({names,terms,expression,negative,field,revision,members,equals,contains,prefix,suffix},facts,triple,shadowed) {
   let value;
   if (names) {
     if (!shadowed.has('ARCH')) value=names.includes(facts.arch);
@@ -280,6 +282,7 @@ function condition({names,terms,expression,negative,field,revision,equals,contai
     const text=identityValue(field,facts,shadowed);
     if (text!==undefined) {
       if (revision) value=revision(text);
+      else if (members) value=members.has(text);
       else if (equals) value=equals.includes(text);
       else if (prefix) value=prefix.some(part=>text.startsWith(part));
       else if (suffix) value=suffix.some(part=>text.endsWith(part));
@@ -366,6 +369,7 @@ function* cmakeCommands(script) {
 function requiresArchitecture(test) {
   if (test.negative) return false;
   if (test.names || (test.field==='CONFIG_ARCH' && test.equals?.length)) return true;
+  if (test.members?.size && (test.field==='ARCH' || test.field==='CONFIG_ARCH')) return true;
   if (!test.terms) return false;
   const {terms}=test;
   let required=requiresArchitecture(terms[0]);
@@ -545,26 +549,36 @@ function updateLiteralList(lists,command,args,nested) {
     return;
   }
   if (list && !previous) return;
+  const operation=list && args[0];
+  if (list && args.length===2 && ['REMOVE_DUPLICATES','REVERSE','SORT'].includes(operation)) return;
   lists.delete(name);
-  if (nested || command==='unset' || (list && !['APPEND','PREPEND'].includes(args[0]))) return;
+  const remove=operation==='REMOVE_ITEM';
+  if (nested || command==='unset' || (list && !remove && !['APPEND','PREPEND'].includes(operation))) return;
   // Membership ignores order and duplicates. Copy only previously settled
   // local values, never expand a generator, environment or computed name.
   const entries=list ? new Set(previous) : new Set();
+  const apply=value=>remove ? entries.delete(value) : entries.add(value);
   let budget=4096;
   for (const word of args.slice(list ? 2 : 1)) {
+    // Quoted removal is a single argument. A membership set cannot
+    // reconstruct the original order and duplicates of a quoted variable.
+    if (remove && typeof word==='string' && word.startsWith('"')) {
+      if (word.includes('$') || word.includes('\\')) return;
+      if (word.includes(';')) continue;
+    }
     for (const token of literal(word).split(';')) {
       const reference=/^\$\{(\w+)\}$/.exec(token)?.[1];
       if (reference) {
         const source=reference===name ? previous : lists.get(reference);
         if (!source || (budget-=source.size)<0) return;
-        for (const value of source) entries.add(value);
+        for (const value of source) apply(value);
       } else {
         if (--budget<0 || !/^[\w./@+-]+$/.test(token) || ['CACHE','PARENT_SCOPE'].includes(token)) return;
-        entries.add(token);
+        apply(token);
       }
     }
   }
-  if (entries.size && entries.size<=4096) lists.set(name,entries);
+  if ((entries.size || list) && entries.size<=4096) lists.set(name,entries);
 }
 
 function* commandsWithLists(script) {

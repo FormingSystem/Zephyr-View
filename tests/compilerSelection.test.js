@@ -1487,6 +1487,37 @@ test('vendor IN_LIST gates follow literal declarations, compound tests and check
   assert.deepEqual(choices.options.map(option=>option.variant),['zephyr/gnu','zephyr/llvm']);
 });
 
+test('SDK membership survives vendor pruning, order changes and later appends without leaking stale members',async t=>{
+  const {base,root,sdk}=await fixture(t);
+  const vendor='cmake/toolchain/custom/generic.cmake';
+  const variants=async commands=>{
+    await put(root,vendor,['set(drivers llvm iar gnu llvm armclang)','set(skip llvm gnu)',commands,
+      'if(TOOLCHAIN_VARIANT_COMPILER IN_LIST drivers)','endif()'].join('\n'));
+    return catalog.toolchain_variants(base,root);
+  };
+  const pruned=['custom','custom/armclang','custom/iar'];
+  for (const names of ['llvm gnu','"llvm" gnu','llvm;gnu','${skip}']) {
+    assert.deepEqual(await variants('list(REMOVE_ITEM drivers '+names+')\nlist(REMOVE_DUPLICATES drivers)\nlist(SORT drivers)\nlist(REVERSE drivers)'),pruned);
+  }
+  assert.deepEqual(await variants('list(REMOVE_ITEM drivers "llvm;gnu")'),[...pruned,'custom/gnu','custom/llvm'].sort());
+  for (const mutation of ['list(REMOVE_ITEM drivers ${UNKNOWN})','list(REMOVE_ITEM drivers "${skip}")',
+    'if(NATIVE)\nlist(REMOVE_ITEM drivers llvm)\nendif()','list(REMOVE_AT drivers 1)'])
+    assert.deepEqual(await variants(mutation),['custom']);
+  const program=['set(cores arm arm64)','if(ARCH IN_LIST cores AND CONFIG_FAST)','set(triple fast)','endif()',
+    'list(REMOVE_ITEM cores arm)','if(CONFIG_ARCH IN_LIST cores AND NOT CONFIG_FAST)','set(triple standard)','endif()',
+    'list(REMOVE_ITEM cores arm64)','list(APPEND cores xtensa)','if(ARCH IN_LIST cores)','set(triple dsp)','endif()'].join('\n');
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  await put(sdk,'cmake/zephyr/llvm/target.cmake',program);
+  for (const [arch,fast,expected] of [['arm',true,'fast'],['arm',false,undefined],['arm64',false,'standard'],['xtensa',false,'dsp']]) {
+    const config=new Map([['CONFIG_ARCH',arch]]);
+    if (fast) config.set('CONFIG_FAST','y');
+    const facts={arch,config};
+    const {options}=await catalog.sdk_catalog(sdk,base,facts);
+    assert.equal(options.find(row=>row.family==='llvm')?.label,expected && 'LLVM · Clang · '+expected);
+    assert.equal(catalog.sdk_triplet(program.replaceAll('set(triple','set(CROSS_COMPILE_TARGET_'+arch),facts),expected);
+  }
+});
+
 test('do not offer dynamic, invalidated, negated or reversed compiler lists',async t=>{
   const {base,root}=await fixture(t);
   const lines=[];
