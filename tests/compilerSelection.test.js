@@ -598,6 +598,77 @@ test('target identity guards follow the selected image independently of the SDK 
   }
 });
 
+test('board and revision selectors follow each generated image without using its board target as a substitute',async t=>{
+  const {s,root,sdk,base}=await fixture(t);
+  s.setup.cacheStatus='current';
+  s.target.generated=true;
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const script=[
+    'set(newer "2.0;2.1.0")',
+    'if(ARCH STREQUAL arm)',
+    '  if(CONFIG_BOARD STREQUAL "kit" AND ("" STREQUAL "${CONFIG_BOARD_REVISION}"))',
+    '    set(triple kit-original)',
+    '  elseif("kit" STREQUAL "${CONFIG_BOARD}" AND CONFIG_BOARD_REVISION IN_LIST newer)',
+    '    set(triple kit-new)',
+    '  elseif(CONFIG_BOARD STREQUAL "kit" AND CONFIG_BOARD_REVISION STREQUAL "1.0.2")',
+    '    set(triple "${CONFIG_BOARD}-${CONFIG_BOARD_REVISION}")',
+    '  else()','    set(triple arm-default)','  endif()','endif()'
+  ].join('\n');
+  await put(sdk,'cmake/zephyr/llvm/target.cmake',script);
+  const gnu=script.replaceAll('set(triple','set(CROSS_COMPILE_TARGET_arm');
+  await put(sdk,'cmake/zephyr/gnu/target.cmake',gnu);
+  const cases=[
+    ['kit','""','kit-original'],['kit','"1.0.2"','kit-1.0.2'],['kit','"2.1.0"','kit-new'],
+    ['kit','"1.0.20"','arm-default'],['other','""','arm-default'],['kit',undefined],['kit','']
+  ];
+  await Promise.all(cases.map(async([board,raw,expected],i)=>{
+    const buildDir=uri(path.join(root,'image-'+i));
+    await put(buildDir.fsPath,'zephyr/.config',[
+      'CONFIG_ARCH="arm"','CONFIG_BOARD="'+board+'"','CONFIG_BOARD_TARGET="kit@1.0.2/soc/cpu"',
+      'CONFIG_BOARD_DEPRECATED_RELEASE="not-a-selector"','CONFIG_APP_TEXT="private"',
+      raw===undefined?'':'CONFIG_BOARD_REVISION='+raw
+    ].join('\n'));
+    const facts=await catalog.board_facts({...s,target:{...s.target,buildDir}},s.environment);
+    assert.equal(facts.config.get('CONFIG_BOARD'),board);
+    assert.equal(facts.config.get('CONFIG_BOARD_REVISION'),raw?JSON.parse(raw):undefined);
+    assert.equal(facts.config.get('CONFIG_BOARD_DEPRECATED_RELEASE'),'');
+    assert.equal(facts.config.get('CONFIG_APP_TEXT'),'');
+    const {triplet,options}=await catalog.sdk_catalog(sdk,base,facts);
+    assert.equal(triplet,expected,'image '+i);
+    assert.equal(options.find(row=>row.family==='llvm')?.label,expected?'LLVM · Clang · '+expected:'LLVM · Clang');
+  }));
+});
+
+test('revision conditions distinguish literal dots, unset values and CMake rewrites from empty strings',()=>{
+  const pick=(guard,prefix='',revision='1.2.0')=>{
+    const config=new Map([['CONFIG_BOARD','kit'],['CONFIG_ARCH','arm']]);
+    if (revision!==null) config.set('CONFIG_BOARD_REVISION',revision);
+    return catalog.sdk_triplet([prefix,'if('+guard+')','set(CROSS_COMPILE_TARGET_arm hit)','else()',
+      'set(CROSS_COMPILE_TARGET_arm miss)','endif()'].join('\n'),{arch:'arm',config});
+  };
+  const empty='CONFIG_BOARD_REVISION STREQUAL ""';
+  assert.equal(pick(empty,'',''),'hit');
+  assert.equal(pick(empty),'miss');
+  assert.equal(pick(empty,'',null),undefined);
+  assert.equal(pick('NOT CONFIG_BOARD_REVISION','',null),undefined);
+  assert.equal(pick('NOT CONFIG_BOARD_REVISION','',''),'hit');
+  assert.equal(pick('CONFIG_BOARD STREQUAL ""'),undefined);
+  assert.equal(pick('CONFIG_BOARD_REVISION MATCHES "^1[.]2[.]0$"'),'hit');
+  const exact='CONFIG_BOARD_REVISION MATCHES "^(1\\\\.2\\\\.0|2\\\\.1)$"';
+  assert.equal(pick(exact),'hit');
+  assert.equal(pick(exact,'','1a2b0'),'miss');
+  for (const guard of ['CONFIG_BOARD_REVISION MATCHES "^1.2.0$"','CONFIG_BOARD_REVISION MATCHES "^1.*"',
+    'ARCH MATCHES "^arm[.]v7$"','ARCH MATCHES "^arm\\\\.v7$"','CONFIG_BOARD_REVISION STREQUAL "${VALUE}"'])
+    assert.equal(pick(guard),undefined,guard);
+  for (const guard of [empty,exact,'DEFINED CONFIG_BOARD_REVISION','CONFIG_BOARD_REVISION'])
+    for (const edit of ['set(CONFIG_BOARD_REVISION "1.2.0")','unset(CONFIG_BOARD_REVISION)',
+      'if(VENDOR_FLAG)\nset(CONFIG_BOARD_REVISION "")\nendif()'])
+      assert.equal(pick(guard,edit),undefined,guard+' after '+edit);
+  assert.equal(pick('CONFIG_BOARD STREQUAL "kit"','unset(CONFIG_BOARD)'),undefined);
+  assert.equal(pick('ARCH STREQUAL arm AND ('+exact+' OR '+empty+')','if(CONFIG_OFF)\nunset(CONFIG_BOARD_REVISION)\nendif()'),'hit');
+  assert.equal(pick('ARCH STREQUAL arm OR '+empty,'unset(CONFIG_BOARD_REVISION)'),'hit');
+});
+
 test('SDK image guards distinguish board qualifiers, prefixes and exact names without running patterns',()=>{
   const config=new Map([['CONFIG_BOARD_TARGET','kit@2/mcu/cpu0'],['CONFIG_SOC_FAMILY','vendor_m4']]);
   const pick=(guard,prefix='')=>catalog.sdk_triplet([prefix,'if('+guard+')',

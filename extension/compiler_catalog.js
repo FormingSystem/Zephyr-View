@@ -77,8 +77,9 @@ async function platform_architecture(record, board) {
 
 // Keep only target identity strings and flag states. Never retain arbitrary
 // application strings just because a toolchain script names a Kconfig key.
-const targetFields=new Set(['CONFIG_ARCH','CONFIG_BOARD_TARGET','CONFIG_SOC_TOOLCHAIN_NAME',
-  'CONFIG_SOC','CONFIG_SOC_SERIES','CONFIG_SOC_FAMILY']);
+const boardFields=new Set(['CONFIG_BOARD','CONFIG_BOARD_REVISION']);
+const targetFields=new Set(['CONFIG_ARCH',...boardFields,'CONFIG_BOARD_TARGET',
+  'CONFIG_SOC_TOOLCHAIN_NAME','CONFIG_SOC','CONFIG_SOC_SERIES','CONFIG_SOC_FAMILY']);
 
 async function buildFacts(file) {
   const version=await metadataVersion(file);
@@ -89,6 +90,9 @@ async function buildFacts(file) {
     const selected=new Map();
     for (const [,name,raw] of output.matchAll(/^(CONFIG_\w+)=(.*)$/gm)) {
       const value=raw.trim();
+      // Only an explicit string is evidence of an empty board revision.
+      // A missing key or a partial write must not select the unversioned SDK.
+      if (boardFields.has(name) && !/^"[^"]*"$/.test(value)) continue;
       if (targetFields.has(name))
         selected.set(name,value.replace(/^"(.*)"$/,'$1'));
       else selected.set(name,value==='y' ? 'y' : '');
@@ -155,7 +159,8 @@ function fieldComparison([left,operator,right],lists) {
   }
   if (!right.startsWith('"')) return;
   const value=literal(right);
-  if (operator==='STREQUAL' && /^[\w./@+-]+$/.test(value)) return {field,equals:[value]};
+  if (operator==='STREQUAL' && (/^[\w./@+-]+$/.test(value) ||
+      (field==='CONFIG_BOARD_REVISION' && right==='""'))) return {field,equals:[value]};
   if (operator!=='MATCHES') return;
   const equals=fixedMatches(right);
   if (equals) return {field,equals};
@@ -163,7 +168,11 @@ function fieldComparison([left,operator,right],lists) {
   // accept literal fragments, never execute a vendor pattern as JS.
   // Anchors must cover the entire choice. In ^a|b$ they bind to different
   // arms, so only accept alternatives inside a single literal group.
-  const fragment=/^(\^)?(?:([\w/@-]+)|\(([\w/@-]+(?:\|[\w/@-]+)+)\))(\$)?$/.exec(value);
+  // A quoted revision pattern can spell a literal dot as [.] or \\.
+  // Bare dots are wildcards. Keep ARCH and compiler-family patterns strict.
+  const parts=field==='CONFIG_BOARD_REVISION' ? value.split(/\\\\\.|\[\.\]/) : [value];
+  if (parts.some(part=>part.includes('.'))) return;
+  const fragment=/^(\^)?(?:([\w./@-]+)|\(([\w./@-]+(?:\|[\w./@-]+)+)\))(\$)?$/.exec(parts.join('.'));
   if (!fragment) return;
   const [,start,text,group,end]=fragment;
   const choices=group ? group.split('|') : [text];
@@ -254,6 +263,7 @@ function flagValue(expression,facts,triple,shadowed) {
   if (facts.config) {
     if (defined) return facts.config.has(flag);
     const value=facts.config.get(flag);
+    if (value===undefined && boardFields.has(flag)) return;
     if (targetFields.has(flag)) return Boolean(value) && !/^(?:0|off|no|false|n|ignore|notfound|.*-notfound)$/i.test(value);
     return value==='y';
   }
