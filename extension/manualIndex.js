@@ -2118,10 +2118,13 @@ class ManualIndex {
         !item.markdown?.tokens.some(token=>Number.isInteger(token.offset) || token.tag==='pre')) return;
     const row=this.rowFor(item.id);
     if (!row || (!row.markdown && !row.file.endsWith('.rst'))) return;
-    // Search sends up to twenty first hits. Scan only their small excerpts
-    // so an unopened chapter cannot evict the active position tables.
+    // Reuse the chapter's exact word boundaries, including a word cut
+    // by the preview edge. Opening a result list must not evict chapters
+    // already in use, even when it contains twenty first-hit previews.
     const limit=2048;
-    if (item.point.at===0 && !row.markdown?.original) {
+    const initial=item.point.at===0;
+    let offsets=initial && this.firstHits.get(JSON.stringify([item.id,item.match,item.point.exact]))?.offsets;
+    if (!offsets && initial && !row.markdown?.original) {
       const pattern=matchPattern(item.match,item.point.exact);
       pattern.lastIndex=item.point.offset;
       const matches=[];
@@ -2129,12 +2132,12 @@ class ManualIndex {
       while (matches.length<limit && (hit=pattern.exec(item.preview))) matches.push(hit.index);
       return {first:0,matches};
     }
-    const positions=this.positions(item,row);
-    if (!positions) return;
-    const {offsets}=positions;
+    if (!offsets) offsets=this.positions(item,row)?.offsets;
+    if (!offsets) return;
     const begin=offsets[item.point.at]-item.point.offset;
-    const first=occurrencesBefore(offsets,begin);
-    const end=Math.min(first+limit,occurrencesBefore(offsets,begin+item.preview.length));
+    const first=initial ? 0 : occurrencesBefore(offsets,begin);
+    const lastStart=begin+item.preview.length-item.match.length;
+    const end=Math.min(first+limit,occurrencesBefore(offsets,lastStart+1));
     const matches=[];
     for (let i=first;i<end;i++) matches.push(offsets[i]-begin);
     return {first,matches};

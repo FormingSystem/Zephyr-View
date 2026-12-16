@@ -495,6 +495,23 @@ test('Markdown text ranks include repeated terms and hidden URLs without indexin
   assert.equal(index.occurrence(item,1,false,'use').line,6);
 });
 
+test('first preview ranks respect whole settings and clipped words without filling the reading cache',()=>{
+  const index=new ManualIndex();
+  index.add('doc','bus.md','# Source\n\nCONFIG_BUS CONFIG_BUS_FAST CONFIG_BUS');
+  const [item]=index.search({query:'CONFIG_BUS'}).items;
+  assert.equal(item.point.exact,true);
+  assert.equal(item.point.total,2);
+  const clipped=end=>index.markdownMatches({...item,preview:item.preview.slice(0,end)});
+  const first=item.point.offset,last=item.preview.lastIndexOf('CONFIG_BUS');
+  assert.deepEqual(clipped(item.preview.indexOf('_FAST')),{first:0,matches:[first]});
+  assert.deepEqual(clipped(last+9),{first:0,matches:[first]});
+  assert.deepEqual(index.markdownMatches(item),{first:0,matches:[first,last]});
+  assert.equal(index.positionTables.size,0);
+  index.firstHits.clear();
+  assert.deepEqual(index.markdownMatches(item),{first:0,matches:[first,last]});
+  assert.equal(index.positionTables.size,0);
+});
+
 test('table click ranks follow source matches across hidden links, escaped cells and clipped windows',()=>{
   const index=new ManualIndex();
   const lines=['# Status','[label](bus.md)','', 'Left | Right','--- | ---',
