@@ -62,6 +62,9 @@
 }
 .studio-value-tools .studio-inspector-input {min-width:0;flex:1 1 21rem;}
 .studio-value-tools [role=status] {color:var(--vscode-descriptionForeground);font-variant-numeric:tabular-nums;}
+#commands .studio-value-tools .studio-broaden-filter {
+  white-space:nowrap;font-variant-numeric:tabular-nums;padding:.1rem .25rem;
+}
 .studio-value-groups {display:flex;flex-wrap:wrap;min-width:0;gap:.15rem;}
 .studio-value-groups span {font-variant-numeric:tabular-nums;}
 #commands .studio-value-groups button {white-space:nowrap;padding:.16em .4em;}

@@ -2831,6 +2831,54 @@ test('filter variables and watches locally, combine with changes and keep the qu
       }});
   });
 
+test('combined value filters narrow just the candidates and undo locally without retaining a previous view',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,a)=>actions.push(a.op));
+      const frame={id:5,name:'process',line:10,path:'src/main.c'};
+      const state={active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],thread:{id:9}};
+      const variables=Array.from({length:400},(_,i)=>({name:'sensor_'+i,type:i%2?'int':'bool',value:'ok',
+        previous:i%3===0?'wait':undefined}));
+      const show=(viewId,value,rows=variables)=>bar.update({...state,inspection:{frameId:5,viewId,previousLine:9,
+        variables:rows,scopes:[],path:[],watches:[{expression:'sensor_18',value}]}});
+      bar.trust(true);bar.update(state);host.querySelector('[data-debug-panel=inspector]').click();show(1,'pending');
+      const {panel,search,filter,broaden,rows,jump}=bar.inspector;
+      panel.style.width='min(100%,285px)';
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      const query=text=>{search.value=text;search.dispatchEvent(new Event('input'));};
+      const group=kind=>panel.querySelector('[data-values="'+kind+'"]');
+      const count=()=>panel.querySelectorAll('dd:not([hidden])').length;
+      let reads=0;
+      for (const row of rows.slice(0,variables.length)) {
+        const text=row.text;
+        Object.defineProperty(row,'text',{get(){reads++;return text;}});
+      }
+      query('sensor_18');
+      check(count()===11 && reads===400,'initial scan');
+      reads=0;query('Sensor_18   INT');
+      check(count()===5 && reads<=22 && broaden.title.endsWith('INT'),'narrow only earlier candidates');
+      group('variables').click();filter.click();
+      check(count()===2 && jump.visible.length===2,'changes in the narrowed group');
+      query('Sensor_18   INT missing');reads=0;
+      check(!count() && broaden.textContent.includes('No matches') && panel.scrollWidth<=panel.clientWidth,
+        'recover from no matches at narrow widths');
+      broaden.click();
+      check(!reads && count()===2 && search.value==='Sensor_18   INT ' && document.activeElement===search &&
+        search.selectionStart===search.value.length && filter.getAttribute('aria-pressed')==='true' &&
+        group('variables').getAttribute('aria-pressed')==='true','undo term without rereading or changing group');
+      filter.click();
+      check(!reads && count()===5 && jump.visible.every((row,i)=>row.index===i),'reuse earlier change indices');
+      broaden.click();broaden.click();
+      check(!reads && !broaden.isConnected && count()===11 && search.value.trim()==='Sensor_18','reuse broad result');
+      query('sensor_18 pending');group('all').click();reads=0;show(1,'done');
+      check(!reads && group('watches').textContent==='Watches 0','watch updates bypass the local cache');
+      query('sensor_18');show(2,'done',[{name:'replacement',type:'int',value:'new'}]);
+      check(!count() && !rows[18].nodes[0].isConnected,'new variable view drops cached hits');
+      for (let i=0;i<30;i++) query('replacement '+i);
+      check(bar.inspector.localFilters.recent.length<=8 && actions.join()==='inspect','bounded view, no new request');
+    }}));
+
 test('locate an added or existing watch without rebuilding siblings, re-evaluation or stealing focus',
   browser_required,async t=>{
     await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],

@@ -1286,6 +1286,58 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
   }
 
+  // Only locals are stable for a viewId. Keep ordered row numbers rather
+  // than copies of values or DOM nodes, and never cache pending watches.
+  class LocalFilters {
+    constructor(rows,size) {
+      this.rows=rows;
+      this.all=Array.from({length:size},(_,i)=>i);
+      this.recent=[];
+    }
+    match(terms,enabled) {
+      const query=terms.join(' ');
+      if (this.current?.query===query && this.current.enabled===enabled) return this.current;
+      const at=this.recent.findIndex(item=>item.query===query && item.enabled===enabled);
+      const indices=at>=0 ? this.recent.splice(at,1)[0].indices : this.find(query,terms,enabled);
+      this.recent.unshift({query,enabled,indices});
+      if (this.recent.length>8) this.recent.pop();
+      this.updateVisibility(this.current?.indices || this.all,indices);
+      const changed=[];
+      for (const index of indices) {
+        const row=this.rows[index];
+        if (row.changed) row.index=changed.push(row)-1;
+      }
+      return this.current={query,enabled,indices,count:indices.length,changed};
+    }
+    find(query,terms,enabled) {
+      if (!query && !enabled) return this.all;
+      let candidates=this.all;
+      // Extending a term or adding one can only remove matches. A change
+      // filter, however, must not restrict a subsequent all-values query.
+      for (const item of this.recent) {
+        if (item.indices.length<candidates.length && (enabled || !item.enabled) && query.startsWith(item.query))
+          candidates=item.indices;
+      }
+      return candidates.filter(index=>{
+        const row=this.rows[index];
+        return (!enabled || row.changed) && terms.every(term=>row.text.includes(term));
+      });
+    }
+    updateVisibility(before,after) {
+      // The two results have the same source order. Touch only rows that
+      // entered or left the result, even when undoing a filter.
+      for (let i=0,j=0;i<before.length || j<after.length;) {
+        const previous=before[i] ?? Infinity,next=after[j] ?? Infinity;
+        if (previous!==next) {
+          const row=this.rows[Math.min(previous,next)];
+          for (const node of row.nodes) node.hidden=previous<next;
+        }
+        if (previous<=next) i++;
+        if (next<=previous) j++;
+      }
+    }
+  }
+
   class DebugInspector {
     constructor(t,send) {
       this.t=t;this.send=send;
@@ -1323,6 +1375,14 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.search.title=t('组合查找名称、类型、前值和现值，如 count int 42',
         'Combine name, type, previous and current values, e.g. count int 42');
       this.matches=el('span');this.matches.setAttribute('role','status');
+      this.broaden=button('',()=>{
+        if (!this.broaden.isConnected || this.panel.hidden || !this.model) return;
+        this.search.value=this.search.value.trimEnd().replace(/\S+$/,'');
+        this.applyFilter(this.onlyChanges);
+        this.search.focus({preventScroll:true});
+        const end=this.search.value.length;
+        this.search.setSelectionRange(end,end);
+      },'studio-broaden-filter');
       this.clear=button(t('清除筛选','Clear filters'),()=>this.clearFilters());
       this.search.addEventListener('input',()=>this.applyFilter(this.onlyChanges));
       this.search.addEventListener('keydown',event=>{
@@ -1683,7 +1743,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       }
       return {count,changed};
     }
-    updateGroups(locals,watches) {
+    updateGroups(locals,watches,terms) {
       const groups={
         all:{count:locals.count+watches.count,total:this.rows.length,changes:this.variableChanges+this.watchChanges},
         variables:{count:locals.count,total:this.model.variables.length,changes:this.variableChanges},
@@ -1705,8 +1765,16 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.values.hidden=this.group==='watches' && !this.variableVisit;
       this.watchForm.hidden=this.group==='variables';
       this.clear.hidden=!this.onlyChanges && !this.search.value && this.group==='all';
-      this.matches.textContent=!count && (this.onlyChanges || this.search.value.trim()) ?
+      const summary=!count && (this.onlyChanges || this.search.value.trim()) ?
         this.t('无匹配项','No matches') : count+' / '+total;
+      if (terms.length<2) this.matches.textContent=summary;
+      else {
+        const control=this.broaden;
+        control.textContent='↶ '+summary;
+        control.title=this.t('移除最后一个筛选词','Remove last filter term')+' · '+terms.at(-1);
+        control.setAttribute('aria-label',control.title+' · '+summary);
+        if (!control.parentNode) this.matches.replaceChildren(control);
+      }
     }
     filterChanges(enabled,refocus=false,keepVariable=false) {
       if (!keepVariable) this.endVariableVisit(false);
@@ -1714,16 +1782,14 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (this.baseDepth!==undefined && this.group==='watches') enabled=false;
       this.onlyChanges=enabled;
       this.filter.setAttribute('aria-pressed',String(enabled));
-      const query=this.search.value.trim().toLowerCase();
+      const query=this.search.value.trim();
       const terms=query ? query.split(/\s+/) : [];
+      const lower=terms.map(term=>term.toLowerCase());
       const size=this.model.variables.length;
-      // Watch replies reuse the variable table. Keep only its last filter
-      // result so switching groups does not visit thousands of local cells.
-      if (this.localMatches?.query!==query || this.localMatches.enabled!==enabled)
-        this.localMatches={query,enabled,...this.filterRows(0,size,terms)};
-      const locals=this.localMatches;
-      const watches=this.filterRows(size,this.rows.length,terms,this.group==='variables');
-      this.updateGroups(locals,watches);
+      this.localFilters??=new LocalFilters(this.rows,size);
+      const locals=this.localFilters.match(lower,enabled);
+      const watches=this.filterRows(size,this.rows.length,lower,this.group==='variables');
+      this.updateGroups(locals,watches,terms);
       if (this.values.hidden || this.preview.cell?.hidden) this.preview.close();
       const variables=this.group==='watches' ? [] : locals.changed;
       for (const row of watches.changed) row.index+=variables.length;
@@ -1839,7 +1905,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.editing=undefined;
         this.jump.reset();
         this.endWatchVisit(false);
-        this.localMatches=undefined;
+        this.localFilters=undefined;
         this.offsets.clear();
         this.rows=[];
         this.values.replaceChildren();this.watchRows.replaceChildren();
