@@ -59,14 +59,26 @@ function create_ide_context(vscode, context, provider, options) {
     return entry;
   }
 
-  async function read() {
+  function read() {
     const current = current_entry();
+    // The status bar and sidebar request the same presentation in a burst.
+    // Share the pending work, never a completed task or debugger state.
+    current.pending ??= read_model(current);
+    return current.pending;
+  }
+
+  async function read_model(current) {
     const data = await current.target;
+    current.pending = undefined;
     if (current !== current_entry()) return read();
     const folders = (vscode.workspace.workspaceFolders || []).map(root => ({id:root.uri.toString(),label:root.name}));
     const model = {folder:current.id, folders, app:'', board:'', buildDir:'', method:'', state:'',
       busy:false, rows:[], launches:[], available:current.visible};
-    if (!data) return {...model, state:current.visible ? vscode.l10n.t('Unable to read build target') : ''};
+    if (!data) {
+      // Do not let a transient filesystem failure poison later refreshes.
+      if (current.visible) entry = undefined;
+      return {...model, state:current.visible ? vscode.l10n.t('Unable to read build target') : ''};
+    }
     const {folder, build, setup} = data.snapshot;
     const busy = options.busy(build);
     const method = options.method(folder,data.westDefault);
@@ -85,7 +97,7 @@ function create_ide_context(vscode, context, provider, options) {
     if (typeof id !== 'string' || !folder || folder !== current.id) return;
     const data = await current.target;
     const command = data?.commands.get(id);
-    if (disposed || current !== current_entry() || !command) return;
+    if (!command || disposed || current !== current_entry()) return;
     return vscode.commands.executeCommand(command.command,...(command.arguments || []));
   }
 
