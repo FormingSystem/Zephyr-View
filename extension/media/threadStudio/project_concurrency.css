@@ -391,10 +391,10 @@
 .concurrency-common:empty,.concurrency-common .concurrency-route-line[hidden],.concurrency-joins[hidden] {display:none;}
 .concurrency-common .concurrency-route-line,.concurrency-joins .concurrency-route-line {flex:1 1 16rem;}
 .concurrency-common strong,.concurrency-joins strong {font-size:.92em;}
-.concurrency-common-step,.concurrency-joins :is(.concurrency-join-source,.concurrency-shared-call,.concurrency-fork-source) {
+.concurrency-common-step,:is(.concurrency-common,.concurrency-joins) :is(.concurrency-join-source,.concurrency-shared-call,.concurrency-fork-source) {
   display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:.35em;
 }
-.concurrency-common-step code,.concurrency-joins code {font-family:var(--vscode-editor-font-family,monospace);min-width:0;}
+.concurrency-common-step code,:is(.concurrency-common,.concurrency-joins) code {font-family:var(--vscode-editor-font-family,monospace);min-width:0;}
 .concurrency-common .concurrency-common-toggle {margin-inline-start:auto;}
 .concurrency-entry-comparison .concurrency-sync,.concurrency-entry-comparison .concurrency-current {border-color:var(--diagram-accent);}
 .concurrency-joins {
@@ -405,7 +405,7 @@
 .concurrency-shared-calls,.concurrency-fork {
   display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;flex-basis:100%;min-width:0;
 }
-.concurrency-shared-calls:empty,.concurrency-shared-calls .concurrency-origin-pages[hidden] {display:none;}
+.concurrency-shared-calls:empty,.concurrency-shared-calls[hidden],.concurrency-shared-calls .concurrency-origin-pages[hidden] {display:none;}
 .concurrency-shared-results {display:contents;}
 .concurrency-shared-result {display:inline-flex;min-width:0;max-width:100%;}
 .concurrency-shared-result .concurrency-shared-call {min-width:0;border-end-end-radius:0;border-start-end-radius:0;}
@@ -418,7 +418,7 @@
 }
 .concurrency-joins strong {overflow-wrap:anywhere;}
 .concurrency-joins small {font-variant-numeric:tabular-nums;}
-.concurrency-joins .concurrency-shared-call {border-color:var(--diagram-io);}
+.concurrency-shared-calls .concurrency-shared-call {border-color:var(--diagram-io);}
 .concurrency-joins .concurrency-fork-source {border-inline-start:3px solid var(--diagram-accent);}
 .concurrency-joins .concurrency-fork-source:nth-child(3) {border-inline-start:3px dashed var(--diagram-irq);}
 .concurrency-joins .concurrency-locate-fork {border-color:var(--concurrency-border);}

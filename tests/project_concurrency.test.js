@@ -2766,6 +2766,29 @@ test('reuse the current pair of shared call sites across a long path and ignore 
         'changing filters reuses the same index without walking either route');
       q('.concurrency-sync').click();
       check(!!q('.concurrency-common-step') && !q('.concurrency-join-source'),'aligned entries share a long prefix');
+      const prefix=()=>q('.concurrency-browse-prefix'),common=s=>q('.concurrency-common '+s);
+      check(prefix() && !pair.origins.joins.prefixView.browse,'defer indexing the merged prefix');
+      prefix().click();
+      const field=common('input[type=search]');
+      check(field===document.activeElement && all('.concurrency-common .concurrency-shared-call').length===6,
+        'open a single page without expanding the full paths');
+      field.value='stage_23';field.dispatchEvent(new Event('input'));
+      const location=common('.concurrency-locate-call'),subset=pair.origins.joins.prefixView.browse.hits;
+      location.click();
+      check(all('.concurrency-located-call').length===2 &&
+        all('.concurrency-located-call').every(n=>n.getClientRects().length && n.textContent.includes('stage_23')) &&
+        !pair.root.classList.contains('concurrency-folded'),'temporarily reveal the two matching columns');
+      q('.concurrency-other-fork').click();q('.concurrency-shared-split').click();
+      check(all('.concurrency-split.concurrency-located-call').length===2,'jump to the first split after the prefix');
+      q('.concurrency-return-fork').click();
+      check(location===document.activeElement && pair.root.classList.contains('concurrency-folded'),
+        'resume the prefix result and merge both paths again');
+      prefix().click();location.click();prefix().click();
+      check(!q('.concurrency-located-call') && common('input').value==='stage_23' &&
+        pair.origins.joins.prefixView.browse.hits===subset,'reuse prefix filters without reviving expired links');
+      const key=()=>common('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      key();key();
+      check(prefix()===document.activeElement && !common('input'),'Escape clears then closes the prefix search');
       let middleReads=0;
       // The summary links still need the first call and the one entering dispatch.
       for (const side of [pair.current,pair.other]) for (const step of side.path.steps.slice(1,-3)) {

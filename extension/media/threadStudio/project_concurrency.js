@@ -1561,6 +1561,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.unmark();
       for (const match of this.matches) match.fold?.remove();
       this.left=left;this.right=right;this.distinct=distinct;
+      this.prefixView=undefined;
       this.links.replaceChildren();this.chain.replaceChildren();this.fork.replaceChildren();
       this.matches=[];
       // Cache the common calls too. Leave the mutable access endpoints
@@ -1596,10 +1597,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     clearContext(restore=true) {
       this.context?.remove();this.context=undefined;
       if (!this.located) return;
-      const {a,b,fold}=this.located;
+      const {a,b,fold,prefix}=this.located;
       this.located=undefined;
       for (const step of [a,b]) step.node.classList.remove('concurrency-located-call');
       if (restore) fold?.display(false);
+      if (prefix) this.pair.root.classList.add('concurrency-folded');
     }
 
     unmark() {
@@ -1610,10 +1612,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.marked=this.forks=this.incoming=undefined;
     }
 
-    source(label,name,row,style) {
+    source(label,name,row,style,owner=this.root) {
       const {pair}=this;
       const node=button(label?el('small','',label):undefined,()=>{
-        if (pair.live() && this.root.contains(node)) pair.panel.finder.origin.reveal(row,node);
+        if (pair.live() && owner.isConnected && owner.contains(node)) pair.panel.finder.origin.reveal(row,node);
       },style);
       node.append(el('code','',name),el('small','',position(row)));
       node.title=[label,name,row.path,position(row)].filter(Boolean).join(' · ');
@@ -1656,14 +1658,14 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
     }
 
-    markShared(a,b) {
-      const {fold}=this.matches[this.at];
+    markShared(a,b,{fold,prefix}) {
+      if (prefix) this.pair.root.classList.remove('concurrency-folded');
       const opened=fold?.sides[0].body.hidden && fold.sides[0].body.contains(a.node);
       if (opened) fold.display(true);
       if (this.located) {
         for (const step of [this.located.a,this.located.b]) step.node.classList.remove('concurrency-located-call');
       }
-      this.located={a,b,fold:opened?fold:this.located?.fold};
+      this.located={a,b,prefix,fold:opened?fold:this.located?.fold};
       for (const step of [a,b]) step.node.classList.add('concurrency-located-call');
     }
 
@@ -1671,10 +1673,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     // calls on the same line. Move just one shortcut between those steps.
     linkPaths(a,b,locate,owner=this.fork,route) {
       const {pair}=this,{t}=pair.panel;
-      const live=()=>pair.live() && owner.contains(locate);
+      const live=()=>pair.live() && owner.isConnected && owner.contains(locate);
       if (!live()) return;
       this.clearContext();
-      if (route) this.markShared(a,b);
+      if (route) this.markShared(a,b,route.match);
       const move=(here,there,focus=other)=>{
         if (!live() || !here.node.isConnected) return;
         const label=there===b?t('查看对照','Show comparison'):t('查看当前','Show current');
@@ -1706,7 +1708,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (!live() || !context.isConnected) return;
         const current=pair.current.root.contains(context);
         ({a,b}=point);
-        this.markShared(a,b);
+        this.markShared(a,b,route.match);
         if (current) move(a,b,focus);
         else move(b,a,focus);
       });
@@ -1720,7 +1722,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     routeControls(route,context,show) {
-      const {t}=this.pair.panel,match=this.matches[this.at];
+      const {t}=this.pair.panel,{match}=route;
       let walk;
       // The split is the first different step after the entire segment.
       // Keep its position independent of the last visited search result.
@@ -1776,8 +1778,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     // Only a visited, paged segment needs a search index. Keep the page and
     // query on that segment, never on the access endpoint or a detached DOM.
-    browse(match) {
-      const {chain,pair}=this,{t}=pair.panel;
+    browse(match,chain=this.chain) {
+      const {pair}=this,{t}=pair.panel;
       const state=match.browse??={value:'',start:0,unfiltered:0};
       const input=el('input','concurrency-entry-search');
       input.type='search';
@@ -1809,7 +1811,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         }));
       chain.append(el('div','concurrency-entry-filter',input,count,pages),seek.root,results);
       const page=(start,focus=false)=>{
-        if (!chain.contains(input)) return;
+        if (!chain.contains(input) || (focus && !chain.isConnected)) return;
         const size=state.hits?.length ?? match.size;
         const end=Math.min(start+result_page,size);
         state.start=start;
@@ -1824,8 +1826,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (!size) results.append(el('small','concurrency-note',t('没有匹配的调用点。','No matching call sites.')));
         for (let i=start;i<end;i++) {
           const {a,b}=at(i);
-          const {row}=a,source=this.source('',row.name,row,'concurrency-shared-call');
-          const locate=button('◎',()=>this.linkPaths(a,b,locate,chain,{index:i,size,at,reveal}),'concurrency-locate-call');
+          const {row}=a,source=this.source('',row.name,row,'concurrency-shared-call',chain);
+          const locate=button('◎',()=>this.linkPaths(a,b,locate,chain,{match,index:i,size,at,reveal}),'concurrency-locate-call');
           locate.title=t('在路径中定位','Locate in paths')+' · '+source.title;
           locate.setAttribute('aria-label',locate.title);
           results.append(el('span','concurrency-shared-result',source,locate));
@@ -1833,7 +1835,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (focus) results.querySelector('button')?.focus();
       };
       input.oninput=()=>{
-        if (!chain.contains(input)) return;
+        if (!chain.isConnected || !chain.contains(input)) return;
         state.value=input.value;
         const query=input.value.trim().toLowerCase().replaceAll('\\','/');
         if (state.query===query) return;
@@ -2158,6 +2160,38 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.shortcuts.append(pick);
     }
 
+    // The same entry can have dozens of identical calls before the first
+    // split. Use the same indexed browser as a later rejoined segment.
+    prefixBrowser(size,label) {
+      const {joins,pair}=this,{t}=pair.panel;
+      const match=joins.prefixView??={prefix:true,start:0,peerStart:0,size,fn:joins.left[0].caller,
+        a:joins.left[size],b:joins.right[size],split:joins.left[size].caller.name,diverges:true};
+      const root=el('div','concurrency-shared-calls');
+      const toggle=button('',()=>{
+        if (!pair.live() || !this.common.contains(toggle) || this.expanded) return;
+        if (joins.located?.prefix) joins.clearContext();
+        match.open=!match.open;
+        draw();
+        if (match.open) root.querySelector('input').focus();
+        else toggle.focus();
+      },'concurrency-browse-prefix');
+      const draw=()=>{
+        root.replaceChildren();
+        toggle.textContent=match.open?t('收起','Collapse'):label;
+        toggle.title=match.open?t('收起共用路径','Collapse shared path'):t('浏览共用路径','Browse shared path');
+        toggle.setAttribute('aria-label',toggle.title+' · '+size);
+        toggle.setAttribute('aria-expanded',String(!!match.open));
+        if (match.open) joins.browse(match,root);
+      };
+      root.onkeydown=event=>{
+        if (event.key!=='Escape' || event.isComposing) return;
+        event.stopPropagation();event.preventDefault();
+        toggle.click();
+      };
+      draw();
+      return {root,button:toggle};
+    }
+
     // A prefix is shared only through identical call sites, never by matching
     // function names. Keep the original branches intact for independent edits.
     prefix(entry,steps,count) {
@@ -2178,24 +2212,32 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (entry.api!=='main') link(entry,entry.name || irq_name(entry));
       link(steps[0].caller,steps[0].caller.name);
       const call=i=>link(steps[i].row,steps[i+1].caller.name);
+      let browser;
       if (count>3) {
         call(0);
-        append(el('span','concurrency-note','… +'+(count-2)));
+        const label='… +'+(count-2);
+        if (this.joins.left===steps) {
+          browser=this.prefixBrowser(count,label);
+          append(browser.button);
+        } else append(el('span','concurrency-note',label));
         call(count-1);
       } else for (let i=0;i<count;i++) call(i);
       const toggle=button('',()=>{
         if (!this.pair.live() || !this.common.contains(toggle)) return;
+        if (this.joins.located?.prefix) this.joins.clearContext();
         this.expanded=!this.expanded;
         apply();
       },'concurrency-common-toggle');
       const apply=()=>{
         this.pair.root.classList.toggle('concurrency-folded',!this.expanded);
         line.hidden=this.expanded;
+        if (browser) browser.root.hidden=this.expanded;
         toggle.setAttribute('aria-expanded',String(this.expanded));
         toggle.textContent=this.expanded?t('合并共用路径','Merge shared path'):t('展开两侧路径','Expand both paths');
       };
       apply();
       this.common.append(el('strong','',t('共用路径','Shared path')),line,toggle);
+      if (browser) this.common.append(browser.root);
     }
 
     compare() {
