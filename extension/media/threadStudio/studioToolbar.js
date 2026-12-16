@@ -22,7 +22,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.search.setAttribute('aria-label',t('筛选已加载栈帧','Filter loaded frames'));
       this.search.title=this.search.placeholder+' · main.c #2 L15 · '+
         t('↑ ↓ 选择匹配帧，Enter 打开源码','↑ ↓ Select a match, Enter opens source');
-      this.matches=el('span');this.matches.setAttribute('role','status');
+      this.context=button('',()=>this.toggleContext(),'studio-stack-context');
+      this.matches=el('span','',this.context);this.matches.setAttribute('role','status');
       this.navigation=el('div','studio-stack-nav');
       for (const [direction,label] of [[-1,t('上一个匹配帧','Previous matching frame')],[1,t('下一个匹配帧','Next matching frame')]]) {
         const move=button(direction<0?'↑':'↓',()=>this.move(direction));
@@ -60,6 +61,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.rows=[];
     }
     select(row,reveal=false) {
+      // Viewing a neighbour's source must not replace the search anchor.
+      if (row && this.filtered?.items && row.rank===undefined) return;
       this.selected?.node.classList.remove('studio-stack-match');
       this.selected=row;
       if (!row) {
@@ -73,13 +76,52 @@ globalThis.ZephyrStudioToolbar = (() => {
     move(direction,from) {
       const items=this.filtered?.items;
       if (!items?.length) return;
-      const index=(from || this.selected)?.rank ?? (direction<0 ? 0 : -1);
+      const index=from?.rank ?? this.selected?.rank ?? (direction<0 ? 0 : -1);
       const row=items[(index+direction+items.length)%items.length];
       if (from) (row.source.disabled ? this.search : row.source).focus({preventScroll:true});
       this.select(row,true);
     }
     clearFilter() {
       this.search.value='';this.filter(true);this.search.focus();
+    }
+    toggleContext() {
+      if (this.panel.hidden || !this.rows.length) return;
+      const {items,excluded}=this.filtered;
+      if (!items) return this.select(this.current || this.rows[0],true);
+      if (!items.length) return;
+      // Keep both the search and its order. Only the neighbours change
+      // visibility. Paging can append new matches while context is open.
+      if (excluded.length) {
+        this.expanded=!this.expanded;
+        for (const row of excluded) row.node.hidden=!this.expanded;
+        this.updateCount();
+      }
+      this.select(this.selected || items[0],true);
+    }
+    updateCount() {
+      const {t,context,rows,current}=this;
+      const {items,excluded}=this.filtered;
+      const total=rows.length+(this.hasMore ? '+' : '');
+      const count=items?.length ?? rows.length;
+      let text=count+' / '+total;
+      let title=count ? t('定位匹配帧','Reveal matching frame') : t('没有匹配帧','No matching frames');
+      if (count && excluded.length) {
+        text=(this.expanded ? t('仅匹配','Matches') : t('上下文','Context'))+' '+text;
+        title=this.expanded ? t('返回筛选结果','Return to matches') :
+          t('在已加载的调用栈中查看匹配帧','Show matching frame in the loaded stack');
+        context.setAttribute('aria-expanded',String(Boolean(this.expanded)));
+      } else {
+        context.removeAttribute('aria-expanded');
+        if (count && !items) {
+          text=(current?.depth || '#0')+' / '+total;
+          title=current ? t('定位检查帧','Reveal inspected frame') : t('定位栈顶','Reveal top frame');
+        }
+      }
+      if (context.textContent!==text) context.textContent=text;
+      context.disabled=!count;
+      context.title=title;
+      context.setAttribute('aria-label',title+' · '+text);
+      return count;
     }
     filter(resetScroll) {
       // The stack only grows within this stop. A status update or another
@@ -88,6 +130,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       let anchor;
       if (this.filtered?.query!==query) {
         if (resetScroll && !query) anchor=this.selected;
+        if (resetScroll) this.expanded=false;
         this.select();
         const terms=query.toLowerCase().replaceAll('\\','/').split(/\s+/).filter(Boolean);
         const checks=terms.map(term=>{
@@ -95,18 +138,19 @@ globalThis.ZephyrStudioToolbar = (() => {
           if (/^l\d+$/.test(term)) return row=>row.line===term;
           return row=>row.text.includes(term);
         });
-        this.filtered={query,checks,items:terms.length ? [] : undefined,length:0};
+        this.filtered={query,checks,items:terms.length ? [] : undefined,excluded:[],length:0};
       }
       const result=this.filtered;
       while (result.length<this.rows.length) {
         const row=this.rows[result.length++];
-        const hidden=!result.checks.every(matches=>matches(row));
-        if (!hidden && result.items) row.rank=result.items.push(row)-1;
+        const matched=result.checks.every(matches=>matches(row));
+        row.rank=matched && result.items ? result.items.push(row)-1 : undefined;
+        if (!matched) result.excluded.push(row);
+        const hidden=!matched && !this.expanded;
         if (row.node.hidden!==hidden) row.node.hidden=hidden;
       }
-      const count=result.items?.length ?? this.rows.length;
+      const count=this.updateCount();
       this.navigation.hidden=!result.items || count<2;
-      this.matches.textContent=count+' / '+this.rows.length+(this.hasMore ? '+' : '');
       this.clear.hidden=!this.search.value;
       this.notice.textContent=this.status || (count ? '' : this.rows.length ?
         this.t('已加载的栈帧中没有匹配项','No match in loaded frames') : this.t('没有可用栈帧','No frames available'));
@@ -143,6 +187,7 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     locate(depth) {
       this.current=this.rows[depth];
+      this.updateCount();
       const {node,inspect}=this.current;
       node.setAttribute('aria-current','true');
       inspect.focus({preventScroll:true});
@@ -164,11 +209,12 @@ globalThis.ZephyrStudioToolbar = (() => {
         const switching=sameStop && threadId!==this.threadId && !this.panel.hidden;
         if (switching && state.restoredStack && this.previousThread?.id===threadId) restore=this.previousThread;
         this.previousThread=switching ? {id:this.threadId,query:this.search.value,scroll:this.panel.scrollTop,
-          selected:this.selected?.node.value} : undefined;
+          selected:this.selected?.node.value,expanded:this.expanded} : undefined;
         focusThread=switching && this.threadSlot.contains(document.activeElement);
         this.select();
         this.token=state.token;this.session=state.sessionId;this.threadId=threadId;this.enabled=enabled;
         this.search.value=restore?.query || '';
+        this.expanded=Boolean(restore?.expanded);
         this.list.replaceChildren();this.rows=[];this.filtered=undefined;
         this.threadSlot.replaceChildren();
         this.panel.scrollTop=0;
@@ -2102,9 +2148,10 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (key!=='stack' || this.openPanel!=='inspector' || !picker?.enabled())
         return this.set_panel(this.openPanel===key?undefined:key);
       this.preview={length:picker.options.length,frameId:this.inspector.frameId,
-        query:this.stack.search.value,top:this.inspector.panel.scrollTop};
+        query:this.stack.search.value,expanded:this.stack.expanded,top:this.inspector.panel.scrollTop};
       this.backToInspector.textContent=this.t('‹ 返回检查 #','‹ Back to inspection #')+picker.index;
       this.stack.search.value='';
+      this.stack.expanded=false;
       this.render_panels();
       this.stack.update(this.state,this.trusted);
       this.stack.locate(picker.index);
@@ -2112,6 +2159,8 @@ globalThis.ZephyrStudioToolbar = (() => {
     endPreview() {
       if (!this.preview) return;
       this.stack.search.value=this.preview.query;
+      if (this.stack.expanded!==this.preview.expanded) this.stack.filtered=undefined;
+      this.stack.expanded=this.preview.expanded;
       this.stack.clearLocation();
       this.preview=undefined;
     }
@@ -2130,7 +2179,7 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     inspectCaller(id,control) {
       if (this.preview) return this.resumeInspection(id);
-      this.returnFrame={control,scroll:this.stack.panel.scrollTop};
+      this.returnFrame={control,scroll:this.stack.panel.scrollTop,anchor:this.stack.selected};
       this.set_panel('inspector',id);
       this.inspector.panel.scrollTop=0;
       this.backToStack.focus({preventScroll:true});
@@ -2151,7 +2200,10 @@ globalThis.ZephyrStudioToolbar = (() => {
         if (target?.control.isConnected) {
           this.stack.panel.scrollTop=target.scroll;
           target.control.focus({preventScroll:true});
-          if (this.stack.filtered.items) this.stack.select(this.stack.rows[target.control.closest('li').value]);
+          if (this.stack.filtered.items) {
+            const row=this.stack.rows[target.control.closest('li').value];
+            this.stack.select(row.rank===undefined ? target.anchor : row);
+          }
           // A split may have changed width while the inspector was open.
           const rect=target.control.getBoundingClientRect();
           if (rect.top<this.stack.tools.getBoundingClientRect().bottom || rect.bottom>this.stack.panel.getBoundingClientRect().bottom)

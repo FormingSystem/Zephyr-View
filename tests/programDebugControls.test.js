@@ -280,6 +280,57 @@ test('filtered stacks walk loaded matches, open sources in place and reveal neig
       q('[data-frame="47"]').click();check(panel.hidden,'unfiltered source still closes the panel');
     }}));
 
+test('stack context toggles neighbours without losing search, selection or appended frames',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const root=document.getElementById('commands'),actions=[];
+      const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,a)=>actions.push(a));
+      const frames=Array.from({length:64},(_,i)=>({id:63-i,name:i%4?'call':'relay',path:'src/io.c',line:i+1}));
+      const show=(count,token='s1',inspection)=>bar.update({active:true,paused:true,token,sessionId:'gdb',
+        thread:{id:1,name:'sensor'},frame:frames[0],frames:frames.slice(0,count),hasMore:count<64,inspection});
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      const q=s=>root.querySelector(s),panel=q('.studio-stack'),search=q('.studio-stack input');
+      const context=q('.studio-stack-context'),tools=q('.studio-stack-tools');
+      const type=value=>{search.value=value;search.dispatchEvent(new Event('input'));};
+      const visible=()=>panel.querySelectorAll('li:not([hidden])').length;
+      const centered=node=>node.getBoundingClientRect().top>=tools.getBoundingClientRect().bottom-1 &&
+        node.getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom+1;
+      bar.trust(true);show(32);q('[data-debug-panel=stack]').click();
+      panel.style.width='min(100%,280px)';
+      panel.scrollTop=9999;context.click();
+      check(centered(q('[data-frame="63"]')) && context.textContent==='#0 / 32+','locate stack top locally');
+      type('relay');q('.studio-stack-nav button').click();
+      const row=q('.studio-stack-match');
+      check(row.value===28 && visible()===8 && context.textContent==='Context 8 / 32+','select deep match');
+      context.click();
+      check(visible()===32 && centered(row) && search.value==='relay' && !actions.length &&
+        context.getAttribute('aria-expanded')==='true' && panel.scrollWidth<=panel.clientWidth,'show neighbourhood');
+      q('[data-frame="36"]').click();
+      check(actions.at(-1).id===36 && q('.studio-stack-match')===row,'neighbour source preserves anchor');
+      show(64);
+      check(visible()===64 && context.textContent==='Matches 16 / 64','new frames join expanded results');
+      context.click();
+      check(visible()===16 && centered(row) && q('.studio-stack-match')===row && actions.length===1,'restore exact match');
+      q('.studio-stack-nav button:last-child').click();
+      check(q('.studio-stack-match').value===32,'continue in loaded order');
+      context.click();type('#61');
+      check(visible()===1 && context.getAttribute('aria-expanded')==='false','new filter leaves context mode');
+      context.click();
+      check(q('.studio-stack-match').value===61 && visible()===64,'first match works without navigation arrows');
+      const neighbour=q('[data-frame="3"]').parentNode.querySelector('.studio-inspect-frame');
+      neighbour.click();
+      show(64,'s1',{frameId:3,viewId:1,path:[],scopes:[],variables:[],watches:[]});
+      q('[data-debug-panel=stack]').click();type('#61');
+      check(visible()===1 && context.getAttribute('aria-expanded')==='false','preview has independent filter');
+      q('.studio-back-inspector').click();q('.studio-back-stack').click();
+      check(visible()===64 && q('.studio-stack-match').value===61 && document.activeElement===neighbour &&
+        actions.map(a=>a.op).join()==='frame,inspect,inspectClose','restore search context after inspecting a neighbour');
+      type('#99');check(context.disabled && !visible(),'no empty context');
+      show(32,'s2');
+      check(!search.value && !row.isConnected && !context.hasAttribute('aria-expanded') && actions.length===3,
+        'new stop invalidates the context');
+    }}));
+
 test('only a confirmed stack return restores that thread’s search, scroll and selector focus',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',exercise:()=>{
@@ -344,6 +395,9 @@ test('the stack toolbar reveals the inspected frame in context without replacing
       check(current.getBoundingClientRect().top>=q('.studio-stack-tools').getBoundingClientRect().bottom &&
         current.getBoundingClientRect().bottom<=stack.getBoundingClientRect().bottom &&
         stack.scrollWidth<=stack.clientWidth,'highlight fits below sticky search');
+      stack.scrollTop=0;q('.studio-stack-context').click();
+      check(stack.scrollTop>0 && q('.studio-stack-match')===current && q('.studio-stack-context').textContent==='#45 / 64',
+        'return to inspected depth without another read');
       type(search,'relay');show(45);back.click();
       check(panel.scrollTop===86 && !panel.hidden && table===q('.studio-debug-values') && query.value==='item' &&
         choice.value==='18' && search.value==='#4' && !current.hasAttribute('aria-current'),'restore both views');
