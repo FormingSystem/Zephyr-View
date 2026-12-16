@@ -905,7 +905,8 @@
     matchHeading.textContent=item?.title ?? ((edit ? editLabel : findResult)+' · '+kinds[kind]);
     matchHeading.title=item?.file ?? (group || within || input.value);
     matchFilter.placeholder=item ? t('行内文字、L98:41 或 L20-40','Line text, L98:41 or L20-40')
-      : kind==='example' ? t('标题、文件、#序号或 @接口名','Title, file, #number or @API')
+      : kind==='example' ? t('标题、上级章节、文件、#序号或 @接口名','Title, parent section, file, #number or @API')
+      : ['all','doc','guide'].includes(kind) ? t('标题、上级章节、文件或 #序号','Title, parent section, file or #number')
       : t('标题、文件名或 #序号','Title, file or #number');
     matchFilter.setAttribute('aria-label',matchFilter.placeholder);
     matchFilter.title=item ? t('按命中起点筛选，可组合行内文字、L7:5-18 或 L7:5-L9:12',
@@ -1020,6 +1021,15 @@
     const anchor=item && !filter ? undefined : listScope.index;
     host.postMessage({type,session,sequence:current.sequence,id:item?.id,at,filter,edit:listScope.edit,anchor});
   }
+  function sectionPath(label) {
+    const path=el('small','section-path');
+    path.title=label;
+    // Reserve space for the closest parent when the entire path cannot fit.
+    const split=label.lastIndexOf(' › ');
+    if (split>0) path.append(el('span','',label.slice(0,split)));
+    path.append(el('span','',split>0 ? label.slice(split) : label));
+    return path;
+  }
   function resultChoice(row,rank) {
     const choice=button('',()=>{
       if (listScope.edit && !/(^|\s)#\d+(\s|$)/.test(lastMatches.filter)) {
@@ -1033,7 +1043,9 @@
       stepResult(0,row.at);
     });
     const detail=el('span','result-location');
-    detail.append(el('strong','',row.title),el('small','',row.file+' · L'+row.line));
+    detail.append(el('strong','',row.title));
+    if (row.sectionPath) detail.append(sectionPath(row.sectionPath));
+    detail.append(el('small','',row.file+' · L'+row.line));
     choice.append(el('span','','#'+(row.at+1)),detail);
     return choice;
   }
@@ -1884,6 +1896,7 @@
     highlight(name,item.title,item.match);
     const tag=within ? String(current.start+index+1) : kinds[item.kind];
     head.append(el('small','kind '+item.kind,tag),name);
+    if (item.parents?.length) head.append(sectionPath(item.parents.map(parent=>parent.title).join(' › ')));
     if (!within || input.value) {
       const snippet = el('div','excerpt');
       highlight(snippet,item.snippet,item.match);

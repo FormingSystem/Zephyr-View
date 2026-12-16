@@ -4,6 +4,48 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {ManualIndex}=require('../extension/manualIndex');
 
+test('section paths are lazy, shared by siblings and independent of global ranking',()=>{
+  const index=new ManualIndex();
+  index.add('guide','driver.md',['# Drivers','## Serial','### Usage','~~~c','tx_write(); rx_read();','~~~',
+    '### Status','tx_write','## Radio','### Usage','~~~c','tx_write(); rx_read();','~~~'].join('\n'));
+  index.add('doc','driver.rst',['Kernel','######','Semaphores','**********','Usage','=====','tx_write',
+    'Mutexes','*******','Usage','=====','tx_write'].join('\n'));
+  index.add('api','driver.h','/** Write frame. */ int tx_write(void);\n/** Read. */ int rx_read(void);');
+  const req={query:'tx_write'};
+  const initial=index.search(req);
+  const [api,serial,status]=initial.items;
+  assert.equal(api.title,'tx_write');
+  assert.equal(serial.parents,status.parents);
+  assert.equal(index.sectionPaths.has(serial.parents),false);
+  assert.equal(index.search({query:'serial',kind:'guide'}).counts.guide,1,'parents do not expand main search');
+  const page=index.resultPage(req,0);
+  assert.equal('sectionPath' in page.rows[0],false);
+  assert.deepEqual(page.rows.slice(1).map(row=>row.sectionPath),
+    ['Drivers › Serial','Drivers › Serial','Drivers › Radio','Kernel › Semaphores','Kernel › Mutexes']);
+  const path=index.sectionPaths.get(serial.parents);
+  assert.equal(path.key,'drivers › serial');
+  assert.equal(index.sectionPath(status.parents),path);
+  const filter='KERNEL usage mutexes .rst';
+  const located=index.resultPage(req,0,filter,5);
+  assert.equal(located.retained,0);
+  assert.equal(located.rows[0].at,5);
+  assert.equal(index.resultPage(req,0,'#5 '+filter).total,0);
+  assert.equal(index.resultPage(req,0,'#6 '+filter).rows[0].line,10);
+  assert.deepEqual(index.search({...req,subset:filter}).originalRanks,[5]);
+  assert.deepEqual(index.search({...req,within:'driver.md',subset:'Radio Usage'}).originalRanks,[2]);
+  assert.equal(index.search(req),initial);
+  const examples={...req,kind:'example'};
+  index.resultPage(examples,0); // Build the existing exact-name index once.
+  const rowFor=index.rowFor.bind(index);
+  index.rowFor=id=>{
+    assert.equal(typeof id,'number','use section metadata without rebuilding example bodies');
+    return rowFor(id);
+  };
+  const narrowed=index.resultPage(examples,0,'@rx_read RADIO');
+  assert.deepEqual(narrowed.rows.map(row=>[row.at,row.sectionPath,row.line]),[[1,'Drivers › Radio',12]]);
+  assert.equal(index.resultPage(examples,0,'@RX_READ Radio').total,0);
+});
+
 test('manual error pages share filtered positions until the header index changes',()=>{
   const index=new ManualIndex();
   const header=Array.from({length:64},(_,i)=>

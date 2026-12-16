@@ -618,6 +618,7 @@ class ManualIndex {
     this.cache = new Map();
     this.pages = new Map();
     this.pageRankings = new WeakMap();
+    this.sectionPaths=new WeakMap();
     this.fileHits = new Map();
     this.positionTables=new Map();
     this.contexts = new Map();
@@ -1089,6 +1090,25 @@ class ManualIndex {
     return result;
   }
 
+  // The result picker only needs metadata. Example IDs point to a block in
+  // the parent section, while type hits carry their declaration's row ID.
+  resultRowId(hit) {
+    return typeof hit==='string' ? parseInt(hit,10) : hit.id ?? hit;
+  }
+
+  // Siblings share the same immutable ancestor array. Updating a file gives
+  // its new headings fresh keys, while unrelated edits can reuse this text.
+  sectionPath(parents) {
+    if (!parents?.length) return;
+    let path=this.sectionPaths.get(parents);
+    if (!path) {
+      const label=parents.map(parent=>parent.title).join(' › ');
+      path={label,key:normalize(label)};
+      this.sectionPaths.set(parents,path);
+    }
+    return path;
+  }
+
   // Page objects already own the lifetime of these rankings. Only materialize
   // titles for the visible picker rows; never render all intermediate pages.
   resultPage(request,at,filter='',anchor,edit=false) {
@@ -1107,14 +1127,16 @@ class ManualIndex {
     for (let i=start;i<Math.min(start+12,total);i++) {
       const index=indices ? indices[i] : i;
       const hit=ids[index];
-      const row=this.rowFor(hit.id ?? hit);
+      const row=this.rowFor(this.resultRowId(hit));
+      const sectionPath=this.sectionPath(row.parents)?.label;
       const source=!edit && ranking.original ? ranking.original[index] : index;
       let line=row.line;
       if (ranking.lines) line=ranking.lines[source];
       else if (request.kind==='type' && hit.type) line+=hit.type.delta;
       else if (request.kind==='error') line=row.errors?.get(ranking.code)?.line ?? line;
       else if (request.kind==='backlink') line=row.links?.get(ranking.symbol)?.line ?? line;
-      rows.push({at:index,title:row.title.slice(0,180),file:row.file,line,kind:row.kind});
+      rows.push({at:index,title:row.title.slice(0,180),file:row.file,line,kind:row.kind,
+        ...(sectionPath && {sectionPath})});
     }
     const result={start,rows,total,filter};
     if (edit) result.edit=true;
@@ -1276,10 +1298,10 @@ class ManualIndex {
         if (groups.some(group=>retainedRank(group,index)===undefined)) continue;
         if (!words.length) {indices.push(index);continue;}
         const hit=ids[index];
-        // Examples use "section:block" and type hits carry their declaration ID.
-        const row=this.rows[typeof hit==='string' ? parseInt(hit,10) : hit.id ?? hit];
+        const row=this.rows[this.resultRowId(hit)];
         const path=this.sources.get(row.file).pathKey;
-        if (words.every(word=>row.name.includes(word) || path.includes(word))) indices.push(index);
+        if (words.every(word=>row.name.includes(word) || path.includes(word) ||
+            this.sectionPath(row.parents)?.key.includes(word))) indices.push(index);
       }
       return {indices:Uint32Array.from(indices)};
     });

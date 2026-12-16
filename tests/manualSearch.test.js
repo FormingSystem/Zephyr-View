@@ -1056,6 +1056,32 @@ test('find a result by absolute number, title or path without constructing other
   assert.equal(index.resultPage(request,0,'#1').rows[0].file,'more.rst');
 });
 
+test('filter duplicate headings across pages, preserve absolute ranks and retire renamed parents on save',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-ancestors-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const index=new ManualIndex();
+  const file='driver.md';
+  const text=['# 设备','## 串口',...Array(24).fill('### 操作\nneedle'),
+    '## 蓝牙',...Array(27).fill('### 操作\nneedle')].join('\n');
+  index.add('doc',file,text);
+  index.add('doc','other.md','# Other\n## 操作\nneedle');
+  const req={query:'needle',kind:'doc'};
+  const radio={...req,subset:'蓝牙'};
+  const page=index.resultPage(req,24,'蓝牙 操作',49);
+  assert.equal(page.total,27);
+  assert.equal(page.retained,25);
+  assert.deepEqual(page.rows.map(r=>r.at),[48,49,50]);
+  assert.deepEqual(index.search({...radio,page:1}).originalRanks,[44,45,46,47,48,49,50]);
+  assert.equal(index.resultPage(radio,0,'蓝牙',49,true).retained,25);
+  const unchanged=index.rows.at(-1).parents;
+  const cached=index.sectionPath(unchanged);
+  await fs.writeFile(path.join(root,file),text.replace('## 蓝牙','## 总线'));
+  assert.ok(await index.updateFile(root,file));
+  assert.equal(index.resultPage(req,0,'蓝牙').total,0);
+  assert.equal(index.resultPage(req,0,'总线').rows[0].sectionPath,'设备 › 总线');
+  assert.equal(index.sectionPath(index.rows.at(-1).parents),cached);
+});
+
 test('read a filtered ranking across pages and return to original positions without rescanning',()=>{
   const index=new ManualIndex();
   for (const name of ['alpha','beta']) {
@@ -2309,6 +2335,10 @@ function exercise(markdown) {
     send(initial);
     if (!wide) document.querySelector('summary').click();
     const parents=[...document.querySelectorAll('.chapter-parents button')];
+    const pathLabel=entry.parents.map(parent=>parent.title).join(' › ');
+    const summaryPath=document.querySelector('.hit summary .section-path');
+    check(summaryPath?.title===pathLabel && summaryPath.textContent===pathLabel &&
+      summaryPath.lastChild.getBoundingClientRect().width>0,'keep the nearest parent and full summary path');
     check(parents.length===2 && parents[1].title.endsWith('L30') && document.documentElement.scrollWidth<=innerWidth,
       'nested sections have a compact source path');
     parents[1].click();
@@ -2348,8 +2378,12 @@ function exercise(markdown) {
     resultToggle.click();
     const listRequest=messages.at(-1);
     check(listRequest.type==='resultPage' && listRequest.at===20 && document.activeElement===lineSearch,'start at the current result');
-    send({...listRequest,total:21,start:12,rows:Array.from({length:9},(_,i)=>({title:'<img>',file:'guide.md',line:1,at:12+i}))});
+    send({...listRequest,total:21,start:12,rows:Array.from({length:9},(_,i)=>({
+      title:'<img>',file:'guide.md',line:1,at:12+i,sectionPath:pathLabel+' › <img>'}))});
     check(!picker.querySelector('img') && picker.querySelector('[aria-current=true]'),'result titles are plain text');
+    const pickerPath=picker.querySelector('.result-location .section-path');
+    check(pickerPath.title===pathLabel+' › <img>' && lineSearch.placeholder.includes('上级章节') &&
+      picker.scrollWidth<=picker.clientWidth,'compact plain-text paths in result picker');
     const scrub=picker.querySelector('.match-seek');
     const requestsBeforeDrag=messages.length;
     scrub.value='1';
