@@ -308,7 +308,8 @@ function condition({names,terms,expression,negative,field,revision,members,equal
 }
 
 function enabledValue(value) {
-  return Boolean(value) && !/^(?:0|off|no|false|n|ignore|notfound|.*-notfound)$/i.test(value);
+  // CMake folds boolean keywords, but its NOTFOUND suffix is case sensitive.
+  return Boolean(value) && !/^(?:0|off|no|false|n|ignore)$/i.test(value) && !/(?:^|-)NOTFOUND$/.test(value);
 }
 
 function flagValue(expression,facts,triple,shadowed) {
@@ -324,7 +325,11 @@ function flagValue(expression,facts,triple,shadowed) {
     if (value!==undefined) return !!defined || enabledValue(value);
     return;
   }
-  if (!flag.startsWith('CONFIG_') || shadowed.has(flag)) return;
+  if (!flag.startsWith('CONFIG_')) return;
+  if (shadowed.has(flag)) {
+    const value=shadowed.get(flag);
+    return value===undefined ? undefined : !!defined || value;
+  }
   if (facts.config) {
     if (defined) return facts.config.has(flag);
     const value=facts.config.get(flag);
@@ -391,14 +396,16 @@ function requiresArchitecture(test) {
 
 function targetRules(script) {
   const steps=[];
-  let direct=false;
+  let direct=false,indirect=0;
   for (const {command,args,lists} of commandsWithLists(script)) {
-    if (command==='if' || command==='elseif') {
+    if (['function','macro','block','foreach','while'].includes(command)) indirect++;
+    else if (['endfunction','endmacro','endblock','endforeach','endwhile'].includes(command)) indirect--;
+    else if (command==='if' || command==='elseif') {
       const test=targetCondition(args,lists);
       steps.push({command,guard:requiresArchitecture(test),...test});
     } else if (command==='set' || command==='unset') {
       if (literal(args[0])==='CMAKE_C_COMPILER_TARGET') direct=true;
-      steps.push({command,args});
+      steps.push({command,args,indirect:indirect!==0});
     } else if (command==='else' || command==='endif') steps.push({command});
   }
   return {steps,variable:direct?'CMAKE_C_COMPILER_TARGET':'triple'};
@@ -429,9 +436,17 @@ function targetValue(word,facts,triple,shadowed) {
   if (token.length<=255 && /^[\w.-]+$/.test(token) && token!=='.' && token!=='..') return token;
 }
 
+// A literal set(CONFIG_* OFF) masks the generated flag but remains DEFINED.
+// Only keep boolean values, and never mutate the cached build configuration.
+function localFlag(word) {
+  if (word==='""') return false;
+  const value=literal(word);
+  if (/^(?:0|1|on|off|yes|no|true|false|y|n|ignore|notfound)$/i.test(value)) return enabledValue(value);
+}
+
 function targetSelection(rules, facts, variable) {
   if (!facts.arch) return {};
-  const branches=[], candidates=new Set(), shadowed=new Set();
+  const branches=[], candidates=new Set(), shadowed=new Map();
   let triple,guarded=false,assigned=false;
   function branch(taken,step) {
     const matches=step.command==='else' ? true : condition(step,facts,triple,shadowed);
@@ -456,7 +471,12 @@ function targetSelection(rules, facts, variable) {
         const alias=source && command==='set' && !extra.length &&
           literal(triplet)==='${'+source+'}' && branches.every(branch=>branch.active);
         if (alias) shadowed.delete(name);
-        else shadowed.add(name);
+        else shadowed.set(name,undefined);
+        continue;
+      }
+      if (/^CONFIG_\w+$/.test(name)) {
+        const local=command==='set' && !step.indirect && !extra.length && branches.every(branch=>branch.active);
+        shadowed.set(name,local ? localFlag(triplet) : undefined);
         continue;
       }
       if (name==='CROSS_COMPILE_TARGET_${ARCH}' && !shadowed.has('ARCH'))

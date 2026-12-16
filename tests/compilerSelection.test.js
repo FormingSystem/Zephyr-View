@@ -584,6 +584,39 @@ test('a guarded LLVM helper cannot enable a disabled C target',async t=>{
   assert.equal(await label('arm',off),'LLVM · Clang · arm-none-eabi','legacy metadata still declares the target directly');
 });
 
+test('LLVM target guards follow local CONFIG flags instead of stale build values',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const on=new Map([['CONFIG_64BIT','y']]),off=new Map();
+  const label=async(edit,config,guard='CONFIG_64BIT')=>{
+    await put(sdk,'cmake/zephyr/llvm/target.cmake',[
+      'if(ARCH STREQUAL riscv)',edit,'if('+guard+')','set(triple riscv64-none-elf)',
+      'else()','set(triple riscv32-none-elf)','endif()','endif()',
+      'if(DEFINED triple)','set(CMAKE_C_COMPILER_TARGET ${triple})','endif()'
+    ].join('\n'));
+    return (await catalog.sdk_catalog(sdk,base,{arch:'riscv',config})).options.find(o=>o.family==='llvm')?.label;
+  };
+  const rv64='LLVM · Clang · riscv64-none-elf',rv32='LLVM · Clang · riscv32-none-elf';
+  assert.equal(await label('set(CONFIG_64BIT OFF)',on),rv32);
+  assert.equal(await label('set(CONFIG_64BIT "y")',off),rv64);
+  assert.equal(await label('set(CONFIG_64BIT 0)',on),rv32);
+  assert.equal(await label('set(CONFIG_64BIT NOTFOUND)',on),rv32);
+  assert.equal(await label('set(CONFIG_64BIT NotFound)',off),rv64);
+  assert.equal(await label('set(CONFIG_64BIT "")',on),rv32);
+  assert.equal(await label('set(CONFIG_64BIT "")',off,'DEFINED CONFIG_64BIT'),rv64);
+  const conditional='if(CONFIG_FORCE_SMALL)\nset(CONFIG_64BIT n)\nendif()';
+  assert.equal(await label(conditional,new Map([...on,['CONFIG_FORCE_SMALL','y']])),rv32);
+  assert.equal(await label(conditional,on),rv64);
+  assert.equal(await label('set(CONFIG_64BIT OFF)\nset(CONFIG_64BIT ON)',off),rv64);
+  for (const edit of ['set(CONFIG_64BIT ${VENDOR})','unset(CONFIG_64BIT)','set(CONFIG_64BIT)',
+    'set(CONFIG_64BIT ON CACHE BOOL "flag")','set(CONFIG_64BIT OFF PARENT_SCOPE)',
+    'if(VENDOR)\nset(CONFIG_64BIT n)\nendif()','macro(choose_cpu)\nset(CONFIG_64BIT n)\nendmacro()',
+    'foreach(cpu IN LISTS cores)\nset(CONFIG_64BIT n)\nendforeach()']) {
+    assert.equal(await label(edit,on),'LLVM · Clang',edit);
+  }
+  assert.equal(on.get('CONFIG_64BIT'),'y','no decision mutates the shared image facts');
+});
+
 test('SDK rules reuse parsed programs, never board decisions, and follow edits and explicit refresh',async t=>{
   const {sdk,base}=await fixture(t);
   const {sdkTargetRules}=require('../extension/toolchainDiscoveryCache');
