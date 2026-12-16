@@ -1596,6 +1596,10 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
     clearContext(restore=true) {
       this.context?.remove();this.context=undefined;
+      this.clearLocation(restore);
+    }
+
+    clearLocation(restore=true) {
       if (!this.located) return;
       const {a,b,fold,prefix}=this.located;
       this.located=undefined;
@@ -1653,13 +1657,16 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         this.source(t('当前','Current'),a.row.name,a.row,'concurrency-fork-source'),
         this.source(t('对照','Comparison'),b.row.name,b.row,'concurrency-fork-source'));
       if (!same) {
-        const locate=button(t('在路径中定位','Locate in paths'),()=>this.linkPaths(a,b,locate),'concurrency-locate-fork');
+        const locate=button(t('在路径中定位','Locate in paths'),()=>this.fromSplit(match,locate),'concurrency-locate-fork');
         this.fork.append(locate);
       }
     }
 
     markShared(a,b,{fold,prefix}) {
-      if (prefix) this.pair.root.classList.remove('concurrency-folded');
+      if (prefix) {
+        prefix=this.located?.prefix || this.pair.root.classList.contains('concurrency-folded');
+        this.pair.root.classList.remove('concurrency-folded');
+      }
       const opened=fold?.sides[0].body.hidden && fold.sides[0].body.contains(a.node);
       if (opened) fold.display(true);
       if (this.located) {
@@ -1669,6 +1676,18 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       for (const step of [a,b]) step.node.classList.add('concurrency-located-call');
     }
 
+    // A split links to the immediately preceding call, even if a summary
+    // filter excludes it. Walk the confirmed steps without building a list.
+    fromSplit(match,locate,owner=this.fork) {
+      const {a,b,start,peerStart,size}=match;
+      const route=size?{
+        match,size,index:size-1,fromSplit:true,atSplit:true,
+        at:i=>({a:this.left[start+i],b:this.right[peerStart+i]}),
+        reveal:()=>locate
+      }:undefined;
+      this.linkPaths(a,b,locate,owner,route);
+    }
+
     // The indexed steps already have exact DOM anchors, including two
     // calls on the same line. Move just one shortcut between those steps.
     linkPaths(a,b,locate,owner=this.fork,route) {
@@ -1676,7 +1695,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const live=()=>pair.live() && owner.isConnected && owner.contains(locate);
       if (!live()) return;
       this.clearContext();
-      if (route) this.markShared(a,b,route.match);
+      if (route && !route.atSplit) this.markShared(a,b,route.match);
       const move=(here,there,focus=other)=>{
         if (!live() || !here.node.isConnected) return;
         const label=there===b?t('查看对照','Show comparison'):t('查看当前','Show current');
@@ -1690,7 +1709,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         here.node.scrollIntoView({block:'center'});
         context.scrollIntoView({block:'nearest'});
       };
-      const label=route?t('返回共用调用段','Back to shared calls'):t('返回分歧','Back to split');
+      const label=route?.fromSplit?t('返回摘要','Back to summary'):
+        route?t('返回共用调用段','Back to shared calls'):t('返回分歧','Back to split');
       const back=button(label,()=>{
         if (!live() || !context.isConnected) return;
         this.clearContext();
@@ -1708,14 +1728,15 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (!live() || !context.isConnected) return;
         const current=pair.current.root.contains(context);
         ({a,b}=point);
-        this.markShared(a,b,route.match);
+        if (route.fromSplit && route.atSplit) this.clearLocation();
+        else this.markShared(a,b,route.match);
         if (current) move(a,b,focus);
         else move(b,a,focus);
       });
       context.onkeydown=event=>{
         if (event.key!=='Escape' || event.isComposing) return;
         event.stopPropagation();event.preventDefault();
-        if (route?.atSplit) route.toggle.click();
+        if (route && !!route.atSplit!==!!route.fromSplit) route.toggle.click();
         else back.click();
       };
       move(a,b);
@@ -1730,7 +1751,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         const describe=row=>row.name+' · '+position(row);
         const label=t('查看分歧','Show split');
         const title=label+' · '+match.split+' → '+describe(match.a.row)+' / '+describe(match.b.row);
-        const toggle=route.toggle=button(label,()=>{
+        const origin=route.fromSplit?t('上一个共用调用','Previous shared call'):label;
+        const toggle=route.toggle=button(origin,()=>{
           if (context!==this.context || !context.isConnected) return;
           route.atSplit=!route.atSplit;
           const point=route.atSplit?match:route.at(route.index);
@@ -1739,7 +1761,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           toggle.title=route.atSplit?toggle.textContent+' · '+describe(route.at(route.index).a.row):title;
           show(point,toggle);
         },'concurrency-shared-split');
-        toggle.title=title;
+        toggle.title=route.fromSplit?origin+' · '+describe(route.at(route.index).a.row):title;
         context.prepend(toggle);
       }
       if (route.size>1) {
@@ -1764,6 +1786,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           hint(next,route.index+1,t('下一个共用调用','Next shared call'));
         };
         walk=el('span','concurrency-walk',prev,count,next);
+        walk.hidden=!!route.atSplit;
         context.prepend(walk);
         update();
         context.addEventListener('keydown',event=>{
@@ -2268,7 +2291,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         // The first split need not lead to any shared callee. Use the
         // original call anchors even if the common segment is folded.
         const locate=button(position(a.row)+' / '+position(b.row),
-          ()=>this.joins.linkPaths(a,b,locate,this.note),'concurrency-first-split');
+          ()=>this.joins.fromSplit({a,b,start:0,peerStart:0,size:complete && i===this.joins.prefix?i:0,
+            prefix:true,split:a.caller.name,diverges:true},locate,this.note),'concurrency-first-split');
         locate.title=t('在两侧路径中定位首处分歧','Locate the first split in both paths');
         locate.setAttribute('aria-label',locate.title+' · '+a.caller.name+' · '+locate.textContent);
         this.note.replaceChildren(t('静态路径分歧','Selected static paths diverge at')+' · '+a.caller.name+' · ',locate);

@@ -2764,9 +2764,40 @@ test('reuse the current pair of shared call sites across a long path and ignore 
       check(browse.index===index && all('.concurrency-shared-call').length===1 &&
         q('.concurrency-shared-call').textContent.includes('dispatch') && !reads,
         'changing filters reuses the same index without walking either route');
+      const backFromSplit=()=>q('.concurrency-shared-split');
+      const located=name=>all('.concurrency-located-call').length===2 &&
+        all('.concurrency-located-call').every(n=>n.getClientRects().length && n.textContent.includes(name));
+      const split=q('.concurrency-locate-fork'),fold=q('.concurrency-fold-toggle');
+      split.click();q('.concurrency-other-fork').click();
+      check(backFromSplit().title.includes('dispatch') && fold.getAttribute('aria-expanded')==='false',
+        'offer the adjacent call without expanding a long segment');
+      backFromSplit().click();
+      check(located('dispatch') && pair.other.root.contains(backFromSplit()),'start at the last shared call on the chosen side');
+      q('.concurrency-shared-prev').click();
+      check(located('stage_0') && input.value==='dispatch' && fold.getAttribute('aria-expanded')==='true',
+        'a physical predecessor remains reachable outside the current filter');
+      backFromSplit().click();
+      check(!q('.concurrency-located-call') && fold.getAttribute('aria-expanded')==='false',
+        'return to the split and restore a temporary fold');
+      backFromSplit().click();
+      check(located('stage_0'),'resume the same call');
+      q('.concurrency-return-fork').click();
+      check(document.activeElement===split && fold.getAttribute('aria-expanded')==='false' && browse.index===index,
+        'keep the original summary anchor, fold and search index');
       q('.concurrency-sync').click();
       check(!!q('.concurrency-common-step') && !q('.concurrency-join-source'),'aligned entries share a long prefix');
       const prefix=()=>q('.concurrency-browse-prefix'),common=s=>q('.concurrency-common '+s);
+      const firstSplit=q('.concurrency-first-split');
+      firstSplit.click();backFromSplit().click();
+      check(located('dispatch') && !pair.root.classList.contains('concurrency-folded'),'step back into a merged prefix');
+      const escape=()=>backFromSplit().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      escape();
+      check(pair.root.classList.contains('concurrency-folded') && backFromSplit(),'Escape resumes the original split first');
+      escape();
+      check(document.activeElement===firstSplit && !backFromSplit(),'Escape returns to the split summary');
+      common('.concurrency-common-toggle').click();firstSplit.click();backFromSplit().click();q('.concurrency-return-fork').click();
+      check(!pair.root.classList.contains('concurrency-folded'),'leave manually expanded paths open');
+      common('.concurrency-common-toggle').click();
       check(prefix() && !pair.origins.joins.prefixView.browse,'defer indexing the merged prefix');
       prefix().click();
       const field=common('input[type=search]');
