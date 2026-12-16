@@ -48,6 +48,8 @@ For the same query, **Types**, **Members**, **Relationships** and other filters 
 
 Select a field in the class diagram search, then search for and select another member. Choose **Back** and open **Find** to see the first field’s search text, category, page and scroll position. **Forward** and **Diagram history** also restore the corresponding search. Closing the dialog without choosing a result leaves the saved search intact.
 
+Hover over a field, line or label to highlight the declaring field and both endpoint types. If a field links to several types, all its visible links light up together. You can also focus a field or label with the keyboard. **Incoming**, **Outgoing** and **Self** refer to the focused type. Moving away restores your selection.
+
 To navigate from code, open **UML class diagram** under **Project source** and click the first line of a member declaration in the editor. The diagram opens the matching page, reveals the member and highlights its link. If several members share a line, choose **Find · 2** (the count varies) and pick the member. Clear the search field to search the whole diagram.
 
 Select the `host_props` relationship on `sd_card` to read the member declaration in `sd.h`. Select its target, `sdhc_host_props`, to see the host controller properties in `sdhc.h`. Use the source pane’s back button to return to `sd.h`. If a header is open with unsaved edits, the diagram reads the editor buffer.
@@ -255,6 +257,8 @@ A bare `return;` ends its branch at the source statement. Open **Entry and exit 
 
 Select **Next step** to follow an arrow. At a decision or loop, choose a path from the branches and line numbers in the toolbar. You can also select an arrow and use **Next step** to reach its destination. **Previous step** retraces the path you took, including the branch you followed into a merge.
 
+With the branch list open, hover over a choice or use the arrow keys to preview its line and destination on the canvas. Use `Home` and `End` for the first and last choices. Click or press `Enter` to take a step. Press `Esc` to cancel and keep your editor and canvas positions.
+
 Use **Fill editor pane** to enlarge the canvas while reading the source alongside it. Select **Restore canvas** or press Esc to return to the original layout. The **Center current selection** icon restores 100% zoom and centers the selected node or edge. With no selection it returns to the entry. **Reading size** goes directly to the entry.
 
 Click ▸ on a call to open its callee at that occurrence, including functions defined in other files. Two occurrences of the same function expand independently. Click ▾ on a condition or loop to fold its block, or click the statement count to restore it. A recursive call has a ↩ button leading to its existing entry. Select a library call to see its archive in the details.
@@ -302,7 +306,7 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
 
    Choose **Swap accesses** to switch the two access sites and their paths. Swap them back immediately to restore the original filter, page and positions.
 
-   Choose **Locate in graph** on either side to view that access at 100%. Both cards appear together if they fit. Select **Current** or **Compare** below the graph to switch between them. Choose **Back to comparison** or press `Esc` in the graph to restore the previous zoom, position and focus.
+   Choose **Locate in graph** on either side to view that access at 100%. Both cards appear together if they fit. Select **Current**, **Shared object** or **Compare** below the graph to move between the access sites and their shared object. Arrows show the direction of access. A plain line means the direction is unknown. The three controls stack vertically in a narrow pane. Choose **Back to comparison** or press `Esc` in the graph to restore the previous zoom, position and focus.
 
    When two paths diverge at different calls in a shared function, choose **Locate in paths** beside the split. Use **Show comparison** and **Show current** to compare source positions, including two calls on the same line. Choose **Back to split** or press `Esc` on the switch controls to return to the summary.
 
@@ -431,6 +435,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
 3. Filter loaded frames by function, file, depth or line, for example `read_fifo #12 L31`. A `+` beside the count indicates more frames are available. Select a function name for its source or **Inspect** for its variables. Choose **Back to stack** or press `Esc` to restore the filter and position. The studio requests up to 32 frames at a time. Choose **More frames** to inspect a deeper stack. Optimization and debug symbols affect the frames and source locations available. Choose **Step into**, **Step over** or **Step out**, then compare the new stop.
 
    To compare several frames for the same function, filter the list and use **↑** and **↓** or the arrow keys to cycle through matches. Press `Enter` or select a function name to open its source while keeping the list open. Choose **Clear** or press `Esc` in the search field to show all loaded frames with the selected frame in view.
+
+   Choose **Context** to see the loaded frames around a match. The arrow keys still move between matches. Choose **Matches** to restore your filtered list and position. With no filter, click the frame number to locate the frame under inspection or the top of the stack.
 4. Open **Inspect state**, select a frame under **Inspect frame**, enter an expression and choose **Add watch**. After stepping or changing frames, locals appear first. A watch showing `…` is still being evaluated. Adding a watch evaluates only the new expression. Choosing **Remove** leaves the other watches unchanged.
 
    **Reading watches 1/2** means one of two evaluations has returned. Its value or error appears immediately in the list and on the pin, while pending rows show `…`. Changes and history update when all evaluations finish. Writing a variable during the read marks affected results as **Value invalidated**.
