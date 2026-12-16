@@ -64,6 +64,8 @@ When at least two other locations are available, open **Diagram history** with t
 
 To see which types reference the current type, choose the page number or the **Links** count below the diagram. In **Find adjacent relationships**, select **Incoming**. Use **Outgoing** for types referenced by this type or **Self** for self-references. Only directions with matches appear. Filter by field name or a line such as `L42`. Select a result to highlight its field and connector while keeping the same type in focus.
 
+For incoming links, select a marked field or connector to open the file declaring the field. Move the editor cursor to another matching field to update the link and match number while keeping the focus type and filter.
+
 Select one of several matching links. Use **Previous relationship** and **Next relationship** below the diagram to cycle across groups. Select the count to reopen the filtered list. Choosing a connector or an unambiguous field on the diagram updates the position. Choose **×** to end relationship navigation and restore group paging with the current link highlighted.
 
 To share the diagram, choose **Export PlantUML…** and save a `.puml` file. It contains the resolved types and relationships for the current file. If PlantUML is installed, choose **Preview with PlantUML** after saving to use its configured local or server renderer. The built-in view and export both work offline. [PlantUML extension guide](https://marketplace.visualstudio.com/items?itemName=jebbs.plantuml)
@@ -172,7 +174,7 @@ Suppose `main` and the work handler `save_work_fn` both reach `save_config` thro
 - Hover over an entry or focus it with the keyboard to highlight its path to the target. Select the entry name to use that path and keep the target and viewport in place.
 - Choose **Show 6 calls** to inspect the intermediate steps, then **Collapse 6 calls** to return to the overview. The number depends on the path. While the map stays open, it remembers expanded chains on the last four pages as you page or filter.
 - Enter `helpers.c phase4` in the entry list or map to find entries that pass through `phase4` in that file. The map expands and highlights the matching call. All terms must match one entry or call site. Add a line and column to narrow the results. Pending routes are searchable by entry details only.
-- The search box stays at the top of the map. In the box, use `↓` or `↑` to move through matches on this page, or use `F3` and `Shift+F3`. Press `Enter` to focus the source link and press it again to open the file.
+- The search box stays at the top of the map. Use the arrows or press `F3` and `Shift+F3` to move across pages. The count beside the page number covers visible matches on that page, counting each shared call once. Press `Enter` to focus the source link and press it again to open the file.
 - Select a file, line and column to start a walkthrough. On a shared section, the walkthrough follows only the known path from that call to the target, leaving the entry unspecified. Choose **Back to entry map** to return to the target statement and call site with the same filter, page and expanded segments. Trace the entries again if the build information has changed.
 - For equally short paths or multiple call sites, select the entry under **Needs confirmation · Choose call site**, then choose by line and column. Use **Change entry** or **Previous choice** to try another route.
 
@@ -315,6 +317,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
 
    When both entries use the same handler, **Shared handler** shows each registration separately. Follow **Shared calls** to **Paths diverge** to see where each path goes next. Click a source position to open it and keep both selections. For more than three shared calls, select **… +N** to see the intervening calls, six per page. Press `Esc` in the expanded list to collapse it.
 
+   For an expanded segment with more than six calls, combine a callee, argument, file or location, such as `stage_1 L7:22`. Press `Enter` or `↓` to focus a result. Click to open its source. In the search field, press `Esc` to clear the filter and return to the original page, then press it again to collapse the segment.
+
    When paths merge and share more than 6 consecutive call sites, both columns show the first and last calls of that run. Choose **Expand shared calls** on either side to show the intermediate calls in both columns and locate the corresponding segment below. `+7` means 7 hidden calls. Press `Esc` inside the expanded segment or choose **Collapse shared calls** to return to the compact view.
 
    Select **Change** to revisit the previous call and choose a different upstream path. Later choices that remain reachable after the paths merge are retained. Choose again at any new fork. Select **Cancel change** or press `Esc` to restore the original path. If the search field contains text, the first `Esc` clears it.
@@ -429,6 +433,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
    Use **−16** and **+16** to inspect adjacent 16-byte pages. Choose **Base** to return to the variable address. The open preview keeps up to eight pages and labels reused data **Cached**. Select **Refresh** to clear those pages and read the current location again.
 
    During the same pause, select **Refresh** at the same address and offset to highlight bytes that changed since the previous read. Select the changed byte count to see each offset and its old and new values.
+
+   Choose **Offset** and enter a byte offset from the variable’s base address, such as `+0x103` or `-1`. Select **Go** or press `Enter`. Press `Esc` to cancel. An outline marks the target byte and underlines show changes after a refresh.
 
    Use **Previous frame** and **Next frame** to move through loaded frames in numerical order. Click the file and line to see the inspected frame in the editor with the inspector open. Choose **Reveal pause location** on the toolbar to see the source for frame `#0`.
 

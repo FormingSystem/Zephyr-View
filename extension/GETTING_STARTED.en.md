@@ -69,6 +69,8 @@ In **Examples**, open the second `k_mutex_lock` sample and choose **Show context
 
 If a Markdown preview shows an excerpt, choose **Expand section** to read the surrounding steps. **Collapse section** returns to the same match. For sections longer than 65,536 characters, choose **Open file**.
 
+The preview highlights the current match on its line in indented Markdown code and code blocks inside quotes. For hidden markup such as a link destination, the preview shows a separate source excerpt.
+
 When a section has multiple matches, click the list icon beside the match arrows to open **Matches in this section**. Each page shows up to 12 excerpts. Line and column numbers distinguish matches on the same line. Click an excerpt to jump there. An expanded section stays open. Use `↑` and `↓` to select a row, `Enter` to jump or `Esc` to close.
 
 Use words from the same source line to filter across all pages. Enter `L98` to restrict results to line 98, or `L98:41 FIFO` to find a match at column 41 of that line when the line contains `FIFO`. Lines and columns start at 1. Clear the filter to show all matches in the section.
@@ -77,7 +79,7 @@ Enter `L20-40 FIFO` to find matches on lines that contain `FIFO` between source 
 
 For several matches on one line, select the line number beside the filter (such as `L7`) to show that line alone. Select it again to remove the line filter and keep your keywords. Use `L7:5-18` for columns 5 through 18 on line 7, or `L7:5-L9:12` for a range across lines. The start of the match must fall within the range, including either endpoint.
 
-When a keyword occurs both in copyable examples and elsewhere, choose **In examples** (`@example`) or **Outside examples** (`@outside`). Select the same button again to remove that restriction and keep your keywords and line or column filters.
+When a keyword occurs both in copyable examples and elsewhere, choose **In examples** (`@example`) or **Outside examples** (`@outside`). Both counts follow your keywords and source range. Even at zero matches, select the active button again to remove the restriction and keep the other filters.
 
 Suppose 3 of 12 matches in the section share a line with `FIFO`. Enter `FIFO` and choose **Show only 3 matches**. Use `↑` and `↓` to visit those three matches or `Home` and `End` to reach the first and last. The current match stays selected if it qualifies. Otherwise you start at the first match. Reopen the list to change the filter or press `Esc` to cancel an edit. Choose **×** beside the filter to restore all matches at the same file position.
 
