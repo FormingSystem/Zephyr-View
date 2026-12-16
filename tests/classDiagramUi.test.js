@@ -1047,6 +1047,35 @@ function check_group_ports(check,t) {
   q('.uml-adjacent-dialog .uml-find-bar button').click();
   q('.uml-back').click();
   check(view.page===0 && view.selected==='edge:4','undo the entire jump in a single step');
+  const prior=view.back.length;
+  findFields();
+  const search=q('.uml-adjacent-dialog input[type="search"]');
+  search.value='tx1';search.dispatchEvent(new Event('input'));
+  q('.uml-adjacent-dialog [data-result="edge:10"]').click();
+  const walk=q('.uml-adjacent-walk'),advance=walk.querySelector('[data-link-step="1"]'),matched=view.adjacentWalk.rows;
+  const progress=()=>walk.querySelector('output').textContent;
+  check(progress()===t('同声明字段','Fields')+' 2 / 2' && matched.length===2,'retain just the matching fields across groups');
+  advance.click();
+  check(view.selected==='edge:1' && view.page===0 && document.activeElement===advance && progress().endsWith('1 / 2'),
+    'step past the end to the first match without opening the source');
+  walk.querySelector('[data-link-step="-1"]').click();
+  check(view.selected==='edge:10' && view.page===2 && view.adjacentWalk.rows===matched && view.back.length===prior+1,
+    'reuse the filtered walk and avoid per-step history entries');
+  q('.uml-adjacent-find').click();
+  check(q('.uml-adjacent-dialog input').value==='tx1' && q('.uml-adjacent-dialog [aria-current]').dataset.result==='edge:10',
+    'the count reopens this declaration at the active filtered result');
+  q('.uml-adjacent-dialog .uml-find-bar button').click();
+  q('.uml-back').click();
+  check(view.page===0 && view.selected==='edge:4' && !view.adjacentWalk,'leave the whole field walk in one Back');
+  q('.uml-forward').click();
+  check(view.page===2 && view.selected==='edge:10' && q('.uml-adjacent-walk output').textContent.endsWith('2 / 2') &&
+    view.index.declaration===cached && !view.index.adjacent,'restore the exact walk without indexing unrelated neighbours');
+  q('.uml-adjacent-walk button:last-child').click();
+  q('.uml-adjacent-find').click();
+  check(q('.uml-adjacent-dialog input').value==='' && q('.uml-adjacent-dialog output').textContent.endsWith('/ 12'),
+    'ending the field walk restores every adjacent link including a sibling on the same line');
+  q('.uml-adjacent-dialog .uml-find-bar button').click();
+  q('.uml-back').click();
   step(1).dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,screenX:80,screenY:200}));
   check(view.page===1 && view.selected==='edge:5' && document.activeElement===q('button[data-uml-edge="5"]') &&
     step(-1).textContent.includes('tx4') && step(1).textContent.includes('tx10'),'track both neighbours of the middle batch');
@@ -1079,6 +1108,9 @@ function check_group_ports(check,t) {
   q('.uml-adjacent-dialog [data-result="edge:10"]').click();
   check(view.page===2 && view.focus==='Queue' && view.selected==='edge:10' && !jumps.length,
     'pick a distant field by mouse from the receiving type');
+  q('[data-link-step="1"]').click();
+  check(view.page===0 && view.focus==='Queue' && view.selected==='edge:0' && !jumps.length &&
+    q('.uml-adjacent-walk output').textContent.endsWith('1 / 11'),'wrap only inside the selected incoming declaration');
   view.update({nodes:[owner,nodes[2]],edges:batch.slice(0,5).concat(batch[11])},false,'file:///batch.h',4);
   check(!step(1) && !step(-1) && !q('.uml-declaration-find'),'a break between declarations never creates a cross-page shortcut');
   view.dispose();view.root.remove();
