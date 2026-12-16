@@ -246,6 +246,8 @@ function check_class_finder(check,t) {
   check(view.follow_line(4902,uri) && q('.uml-card')===card && view.back.length===history,'nearby cursor moves reuse the card');
   check(!view.follow_line(5004,uri) && q('.uml-card')===card && !q('.picked'),'ordinary code clears selection in place');
   check(document.activeElement===editor && events.length===1,'keep editor focus without sending a new line request');
+  const center=()=>q('.uml-zoom button:last-child'),enlarge=()=>q('.uml-zoom button:nth-of-type(2)').click();
+  check(center().title===t('定位当前类型','Center current type'),'retain type navigation without a selection');
 
   const many={nodes:[large,nodes[1]],edges:[{from:'a',to:'bus',member:4999,label:'slot4999',line:5001,kind:'association'}]};
   view.update(many,false,uri,4);
@@ -271,6 +273,12 @@ function check_class_finder(check,t) {
   check(view.follow_line(2501,uri) && q('.uml-card .picked').dataset.memberIndex==='2499' &&
     q('.uml-member-find').textContent.includes('2497–2508 / 5000') && document.activeElement===editor,
     'source follows an open member page without focusing its controls');
+  go('prev');
+  check(!q('.uml-card .picked'),'manual member paging can hide the editor selection');
+  center().click();
+  check(q('.uml-card .picked')?.dataset.memberIndex==='2499' && events.length===2,
+    'center restores the selected field page without a source request');
+  editor.focus();
 
   const linked={nodes:[{...nodes[0],members:[...members,{name:'Buffer *next',line:104}]},...nodes.slice(1)],
     edges:[...edges,{from:'a',to:'buffer',kind:'association',member:73,line:105,label:'next'}]};
@@ -296,7 +304,26 @@ function check_class_finder(check,t) {
   locate('source','.uml-evidence');
   check(q('.uml-hit.picked')===selected && view.back.length===1 && events.length===total && window.scrollY===outer &&
     q('.uml-zoom output').textContent===zoom,'locate either end without a redraw, source jump or history entry');
+  const inView=selector=>{
+    const box=q(selector).getBoundingClientRect(),area=canvas.getBoundingClientRect();
+    return box.top>=area.top-2 && box.bottom<=area.bottom+2;
+  };
+  check(center().title===t('定位当前选中项','Center selection') && center().title===center().getAttribute('aria-label'),
+    'the target explains which location it restores');
+  enlarge();
+  check(inView('.uml-evidence') && q('.uml-zoom output').textContent==='115%','zoom keeps the chosen field in sight');
+  canvas.scrollTop=0;center().click();
+  check(inView('.uml-evidence') && q('.uml-zoom output').textContent==='100%' && view.back.length===1 &&
+    events.length===total && window.scrollY===outer,'restore the latest endpoint at 100% without a jump or a new history entry');
+  const savedWire=q('.uml-hit.picked');
+  canvas.scrollTop=0;center().click();
+  check(savedWire===q('.uml-hit.picked') && inView('.uml-evidence'),'no wire rebuild for a pan at reading scale');
+  locate('target','[data-owner="buffer"] .uml-heading');
+  enlarge();canvas.scrollTop=0;center().click();
+  check(inView('[data-owner="buffer"] .uml-heading'),'center the chosen endpoint across a scale change');
   check(!q('.uml-finder') && view.follow_line(104,uri) && view.back.length===1,'same declaration has one history entry');
+  canvas.scrollTop=0;center().click();
+  check(inView('.uml-evidence') && events.length===total,'recent editor navigation takes precedence over a prior target');
   q('.uml-back').click();
   check(bar.hidden && !q('[data-uml-edge="6"]') && q('[data-more]').getAttribute('aria-expanded')==='false' &&
     q('.uml-zoom output').textContent===zoom,'return to the compact first page at reading scale');

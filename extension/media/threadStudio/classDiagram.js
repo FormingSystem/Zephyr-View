@@ -844,16 +844,21 @@ globalThis.ZephyrClassDiagram = (() => {
   // The owner can be on either side after pivoting to the referenced type.
   function linkLocator(view) {
     const {t,canvas}=view;
-    let current;
+    let current,preferred;
+    function point(reveal) {
+      if (!current || !preferred) return;
+      if (reveal && preferred==='source' && current.edge.member!==undefined && !view.grid.querySelector('.uml-evidence')) {
+        view.revealField(current.edge,true);
+        view.highlight();
+      }
+      return parts(current)[preferred];
+    }
     function endpoint(name) {
       const item=button('',()=>{
         const link=current;
         if (!link || view.stale || root.hidden) return;
-        if (name==='source' && link.edge.member!==undefined && !view.grid.querySelector('.uml-evidence')) {
-          view.revealField(link.edge,true);
-          view.highlight();
-        }
-        view.revealInCanvas(link.label,parts(link)[name]);
+        preferred=name;
+        view.revealInCanvas(link.label,point(true));
       });
       item.dataset.end=name;
       return item;
@@ -876,14 +881,14 @@ globalThis.ZephyrClassDiagram = (() => {
     }
     function update() {
       const link=!view.stale && view.connections.find(item=>item.label.dataset.pick===view.selected);
-      if (!link) {root.hidden=true;current=undefined;return;}
+      if (!link) {root.hidden=true;preferred=current=undefined;return;}
       const {edge}=link,points=parts(link);
       const hiddenField=edge.member!==undefined && !points.source.classList.contains('uml-evidence');
       const boxes=Object.values(points).map(node=>node.getBoundingClientRect());
       const span=(a,b)=>Math.max(...boxes.map(box=>box[b]))-Math.min(...boxes.map(box=>box[a]));
       root.hidden=!hiddenField && span('top','bottom')<=canvas.clientHeight && span('left','right')<=canvas.clientWidth;
-      if (root.hidden || current===link) return;
-      current=link;
+      if (current===link) return;
+      current=link;preferred=undefined;
       const {nodes,labels}=view.index;
       const suffix=edge.kind!=='inheritance' && edge.label?'.'+edge.label:'';
       set(source,nodes.get(edge.from).name,t('定位声明','Locate declaration')+' · '+labels.get(edge.from)+suffix);
@@ -891,7 +896,7 @@ globalThis.ZephyrClassDiagram = (() => {
       set(wire,view.terms[edge.kind]+' →',t('定位连线','Locate connection')+' · '+link.label.title);
       set(target,nodes.get(edge.to).name,t('定位目标类型','Locate target type')+' · '+labels.get(edge.to));
     }
-    return {root,update};
+    return {root,update,point,prefer(name){preferred=name;}};
   }
 
   class ClassDiagram {
@@ -950,17 +955,51 @@ globalThis.ZephyrClassDiagram = (() => {
       view.addEventListener('lostpointercapture',()=>{drag=undefined;view.classList.remove('dragging');});
       view.addEventListener('wheel',e=>{
         if (!e.ctrlKey) return;
-        e.preventDefault();this.zoom(this.scale+(e.deltaY<0?.15:-.15));
+        e.preventDefault();
+        this.zoom(this.scale+(e.deltaY<0?.15:-.15),e.target.closest('button[data-pick]') || undefined);
       },{passive:false});
     }
 
-    zoom(value) {
-      const previous=this.scale;
-      this.scale=Math.max(.55,Math.min(1.75,value));
+    selection(reveal=false) {
+      if (!this.selected || this.stale) return;
+      const target=this.locator.point(reveal) || this.grid.querySelector('button.picked');
+      if (target || !reveal) return target;
+      // The reader may have paged a long member card away from the cursor.
+      const field=this.selected.match(/^(.*):member:(\d+)$/);
+      if (field && this.index.nodes.has(field[1])) {
+        this.revealField({from:field[1],member:Number(field[2])},true);
+        this.highlight();
+        return this.grid.querySelector('button.picked');
+      }
+    }
+
+    centerSelection() {
+      this.zoom(1,null);
+      const target=this.selection(true);
+      if (target) this.revealInCanvas(target,target,true);
+      else this.canvas.scrollTo(0,0);
+    }
+
+    zoom(value,anchor) {
+      const scale=Math.max(.55,Math.min(1.75,value));
+      if (scale===this.scale) return;
+      // Keep a visible declaration or label under the reader's eye, even
+      // when a split goes from side-by-side cards to a vertical stack.
+      if (anchor===undefined) anchor=this.selection();
+      const old=anchor?.getBoundingClientRect(),area=anchor && this.canvas.getBoundingClientRect();
+      this.scale=scale;
+      this.applyScale();
+      this.locator.update();
+      if (!old || old.bottom<=area.top || old.top>=area.bottom || old.right<=area.left || old.left>=area.right) return;
+      const next=anchor.getBoundingClientRect();
+      this.canvas.scrollBy(next.left-old.left+(next.width-old.width)/2,next.top-old.top+(next.height-old.height)/2);
+      this.revealInCanvas(anchor,anchor);
+    }
+
+    applyScale() {
       this.grid.style.zoom=String(this.scale);
       this.percent.textContent=Math.round(this.scale*100)+'%';
       this.drawWires();
-      if (previous!==this.scale) this.locator.update();
     }
 
     update(diagram,stale,uri,version) {
@@ -1323,14 +1362,11 @@ globalThis.ZephyrClassDiagram = (() => {
       this.history.className='uml-history';
       this.history.setAttribute('aria-haspopup','dialog');
       const history=el('div','uml-type-nav',this.previousType,this.nextType,this.history,picker,find);
-      const fit=this.action('target',t('定位当前类型','Center current type'),()=>{
-        this.zoom(1);
-        this.canvas.scrollTo(0,0);
-      });
+      this.center=this.action('target','',()=>this.centerSelection());
       this.percent=el('output','',Math.round(this.scale*100)+'%');
       const tools=el('div','uml-zoom',
         this.action('zoom-out',t('缩小','Zoom out'),()=>this.zoom(this.scale-.15)),this.percent,
-        this.action('zoom-in',t('放大','Zoom in'),()=>this.zoom(this.scale+.15)),fit);
+        this.action('zoom-in',t('放大','Zoom in'),()=>this.zoom(this.scale+.15)),this.center);
       const children=[history,tools];
       if (this.export) {
         const item=button(t('导出 PlantUML…','Export PlantUML…'),()=>{if (!this.stale) this.export();});
@@ -1419,6 +1455,7 @@ globalThis.ZephyrClassDiagram = (() => {
       if (this.stale) return;
       if (this.ambiguous) this.showCandidates();
       const origin=key.startsWith('edge:')?'wire':'field';
+      if (origin==='wire') this.locator.prefer('wire');
       if (this.followMemberMatch(key,origin) || this.followAdjacent(key,origin) || this.followPath(key,origin)) {
         this.onLine(line,file);
         return;
@@ -1457,6 +1494,8 @@ globalThis.ZephyrClassDiagram = (() => {
 
     highlight() {
       const key=this.selected;
+      const title=key && !this.stale?this.t('定位当前选中项','Center selection'):this.t('定位当前类型','Center current type');
+      this.center.title=title;this.center.setAttribute('aria-label',title);
       this.syncMemberMatch();
       this.syncAdjacentWalk();
       if (this.pathBar && !this.pathBar.select(key?.startsWith('edge:')?Number(key.slice(5)):undefined)) this.endPath();
@@ -1508,19 +1547,23 @@ globalThis.ZephyrClassDiagram = (() => {
         return false;
       }
       if (this.ambiguous) this.showCandidates();
-      if (this.followAdjacent(row.key,'source') || this.followPath(row.key,'source')) return true;
-      if (row.key!==this.selected && this.followMemberMatch(row.key,'source')) return true;
+      if (this.followAdjacent(row.key,'source') || this.followPath(row.key,'source') ||
+          (row.key!==this.selected && this.followMemberMatch(row.key,'source'))) {
+        if (row.member!==undefined) this.locator.prefer('source');
+        return true;
+      }
       const visible=key=>this.grid.querySelector('button[data-pick="'+CSS.escape(key)+'"]');
       const member=row.member===undefined?undefined:row.focus+':member:'+row.member;
       if (!visible(row.key) || (member && !visible(member))) this.reveal(row);
       else if (row.key!==this.selected) {this.selected=row.key;this.highlight();}
+      if (member) this.locator.prefer('source');
       this.revealInCanvas(visible(row.key),member && visible(member));
       return true;
     }
 
     // Keep the line label and the declaring field together if they fit. Pan
     // just the canvas, never the enclosing webview or source pane.
-    revealInCanvas(label,field) {
+    revealInCanvas(label,field,center=false) {
       const canvas=this.canvas;
       if (!canvas.clientWidth || !canvas.clientHeight) return;
       const box=canvas.getBoundingClientRect(),wire=label.getBoundingClientRect();
@@ -1536,6 +1579,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const delta=(start,end,size)=>{
         const first=Math.min(target[start],wire[start]),last=Math.max(target[end],wire[end]);
         const left=last-first<=size?first:target[start],right=last-first<=size?last:target[end];
+        if (center) return (left+right-size)/2-box[start];
         return Math.min(0,left-box[start])+Math.max(0,right-box[start]-size);
       };
       canvas.scrollBy(delta('left','right',canvas.clientWidth),delta('top','bottom',canvas.clientHeight));
@@ -1693,7 +1737,7 @@ globalThis.ZephyrClassDiagram = (() => {
       this.grid.classList.toggle('uml-single',!visible.length);
       visible.forEach((group,index)=>this.groupRow(group,index+1,focus,nodes));
       this.wires=svg('svg',{'class':'uml-wires','aria-hidden':'true'});
-      this.grid.prepend(this.wires);this.zoom(this.scale);this.highlight();
+      this.grid.prepend(this.wires);this.applyScale();this.highlight();
       if(active) [...this.grid.querySelectorAll('button[data-pick]')].find(b=>b.dataset.pick===active)?.focus({preventScroll:true});
     }
 
