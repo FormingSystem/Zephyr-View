@@ -652,6 +652,33 @@ function check_parallel_fields(check,t) {
   check(list.firstElementChild.dataset.result==='edge:21' && !list.scrollTop,'discard every previous page on query changes');
   query.value='';query.dispatchEvent(new Event('input'));tab('members');
   check(q('.uml-finder[open] .uml-find-seek').value==='1','clearing search starts a fresh comparison');
+  tab('relations');
+  query.value='rx_';query.dispatchEvent(new Event('input'));
+  const slider=q('.uml-finder[open] .uml-find-seek');
+  slider.value=slider.max;slider.dispatchEvent(new Event('change'));
+  list.scrollTop=140;
+  const visible=list.querySelector('[data-result="edge:1194"]');
+  visible.scrollIntoView({block:'nearest'});
+  const offset=list.scrollTop;
+  visible.click();
+  q('.uml-find').click();
+  check(list.scrollTop===offset && offset>0,'reopen at the chosen row with surrounding context');
+  tab('members');query.value='L106';query.dispatchEvent(new Event('input'));
+  list.querySelector('[data-result="edge:6"]').click();
+  const last=list.firstElementChild;
+  q('.uml-back').click();
+  check(view.selected==='edge:1194' && last===list.firstElementChild,'history does not repaint a closed finder');
+  q('.uml-find').click();
+  check(query.value==='rx_' && slider.value==='120' && list.scrollTop===offset &&
+    q('[data-kind=relations]').getAttribute('aria-pressed')==='true' && list.querySelector('[aria-current]').dataset.result==='edge:1194',
+    'back restores the query, category, page, selected relationship and its exact offset');
+  q('.uml-finder[open] .uml-find-bar button').click();q('.uml-forward').click();q('.uml-find').click();
+  check(query.value==='L106' && q('[data-kind=members]').getAttribute('aria-pressed')==='true' &&
+    list.querySelector('[aria-current]').dataset.result==='edge:6','forward restores a separate member search');
+  q('.uml-finder[open] .uml-find-bar button').click();q('.uml-history').click();
+  q('[data-history-step="-2"]').click();
+  check(view.selected==='edge:5','jump back across both committed searches');
+  q('.uml-find').click();query.value='';query.dispatchEvent(new Event('input'));
   list.style.maxHeight='';tab('types');
   check(q('.uml-finder[open] .uml-find-seek').hidden,'short categories stay compact');
   const path=q('[data-result="type:port"]').nextElementSibling;

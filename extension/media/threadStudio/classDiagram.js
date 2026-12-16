@@ -396,13 +396,21 @@ globalThis.ZephyrClassDiagram = (() => {
     view.root.append(dialog);
     // One query only. Keep row references and positions, never inactive DOM pages.
     const positions=new Map();
-    let kind='all',page=0,matches=entries,scope,previous;
+    let kind='all',page=0,matches=entries,scope,previous,position,pending;
+    // Bind a committed search to its diagram location. A later draft or
+    // cancelled search must not overwrite the previous history entry.
+    function choose(run) {
+      const next=scope ? undefined : {value:search.value,kind,page,top:results.scrollTop};
+      dismiss();
+      run();
+      if (next) position=next;
+    }
     function typeRow(row,choice) {
       const tree=pathsFrom(view.index,view.focus),distance=tree.get(row.focus)?.depth;
       const label=distance?t('路径','Path')+' · '+distance:distance===0?t('当前','Current'):t('未连接','No path');
       const path=button(label,()=>{
         if (!dialog.open) return;
-        dialog.close();view.trace(pathTo(tree,row.focus));
+        choose(()=>view.trace(pathTo(tree,row.focus)));
       },'uml-trace');
       path.disabled=!distance;
       const from=view.index.labels.get(view.focus),to=view.index.labels.get(row.focus);
@@ -455,6 +463,7 @@ globalThis.ZephyrClassDiagram = (() => {
         const name=members?'#'+(row.member+1)+' · '+row.name:route?route.segment(row.edgeIndex):row.name;
         const choice=button(el('span','',name),()=>{
           if (!dialog.open) return;
+          if (!local && !route) return choose(()=>view.locate(row,kind));
           dismiss();
           if (route) view.showPathLink(row.edgeIndex);
           else if (adjacent) view.locateAdjacent(matches,start+i,kind,search.value.trim());
@@ -462,7 +471,7 @@ globalThis.ZephyrClassDiagram = (() => {
             const query=search.value.trim();
             const match=query || linked?{id:members.node.id,query,linked,rows:matches,at:start+i}:undefined;
             view.locateMember(row,match);
-          } else view.locate(row,kind);
+          }
         });
         choice.append(el('small','',route?route.field(row.edgeIndex,fileName(row.file)):row.detail));
         choice.title=row.file+' · L'+row.line;
@@ -549,7 +558,7 @@ globalThis.ZephyrClassDiagram = (() => {
       }
       if (adjacent && kinds.childElementCount<=2) kinds.remove();
     }
-    search.oninput=()=>{positions.clear();scope=undefined;previous=undefined;filter();};
+    search.oninput=()=>{positions.clear();scope=previous=pending=undefined;filter();};
     search.onkeydown=event=>{
       if (event.isComposing) return;
       const first=results.querySelector('button');
@@ -557,7 +566,10 @@ globalThis.ZephyrClassDiagram = (() => {
       if (event.key==='ArrowDown' && first) {event.preventDefault();first.focus();}
     };
     return {
+      get position(){return position;},
+      restore(saved){position=pending=saved;},
       open(ambiguous){
+        let top;
         if (adjacent) {
           const last=view.adjacentFilter;
           const resume=last && last.key===view.selected && last.page===view.page;
@@ -580,11 +592,19 @@ globalThis.ZephyrClassDiagram = (() => {
           scope=ambiguous;
           search.value='L'+scope.line;
           positions.clear();markKind('all');filter();
-        } else if (scope) {
-          scope=undefined;search.value=previous.value;
-          positions.clear();markKind(previous.kind);filter(previous.page);previous=undefined;
+        } else if (pending || scope) {
+          // Rebuild only when Find opens. History retains no filtered rows.
+          const saved=pending || previous;
+          const sameQuery=!scope && search.value===saved.value;
+          const rows=sameQuery && (kind===saved.kind?matches:positions.get(saved.kind)?.matches);
+          if (!sameQuery) positions.clear();
+          scope=pending=previous=undefined;
+          search.value=saved.value;markKind(saved.kind);top=saved.top;
+          if (rows) {matches=rows;show(saved.page);}
+          else filter(saved.page);
         } else show(page);
         dialog.showModal();search.focus();search.select();
+        if (top!==undefined) results.scrollTop=top;
         if (local) dialog.addEventListener('close',()=>{
           dialog.remove();
           if (view.localPicker===this) view.localPicker=undefined;
@@ -829,7 +849,7 @@ globalThis.ZephyrClassDiagram = (() => {
         this.ambiguous=undefined;
         this.endPath();
         this.memberMatch=this.adjacentFilter=this.adjacentWalk=undefined;
-        for (const item of [...this.back,...this.forward]) item.path=item.memberMatch=item.adjacentFilter=undefined;
+        for (const item of [...this.back,...this.forward]) item.path=item.memberMatch=item.adjacentFilter=item.search=undefined;
       }
       if (!diagram.nodes.length) {
         this.diagram=diagram;this.focus=undefined;this.connections=[];this.selected=undefined;this.openCards.clear();
@@ -865,7 +885,8 @@ globalThis.ZephyrClassDiagram = (() => {
     remember(stack) {
       this.closeHistory();
       const {focus,page,selected,scale,canvas,path,memberMatch,adjacentFilter}=this;
-      stack.push({focus,page,selected,scale,path,memberMatch,adjacentFilter,openCards:new Map(this.openCards),left:canvas.scrollLeft,top:canvas.scrollTop});
+      stack.push({focus,page,selected,scale,path,memberMatch,adjacentFilter,search:this.finder?.position,
+        openCards:new Map(this.openCards),left:canvas.scrollLeft,top:canvas.scrollTop});
       if (stack.length>historyLimit) stack.shift();
       this.adjacentFilter=this.adjacentWalk=undefined;
       this.clearMemberMatch();
@@ -939,8 +960,9 @@ globalThis.ZephyrClassDiagram = (() => {
       // layout, even when it is dozens of types away.
       for (let i=1;i<distance;i++) opposite.push(from.pop());
       from.pop();
-      const {left,top,...state}=item;
+      const {left,top,search,...state}=item;
       Object.assign(this,state);
+      this.finder?.restore(search);
       // Keep only the small query and ordinal in each history snapshot.
       // Recreate the active list once when this location is revisited.
       if (this.adjacentFilter?.total>1) {
