@@ -922,6 +922,9 @@ function check_parallel_fields(check,t) {
   const extra={id:'local',name:'LocalPort',kind:'struct',line:3,members:[]};
   const prefix={from:'local',to:'port',kind:'association',line:4,label:'near'};
   view.update({nodes:[{...nodes[0],members:members.slice(0,26)},nodes[1],extra],edges:[prefix,...edges.slice(0,26)]},false,uri,4);
+  check(view.focus==='port' && view.follow_line(125,uri) && view.page===6 && view.focus==='port',
+    'a single declaration on a line follows the incoming group even after a file revision');
+  view.visit('hub');
   check(view.follow_line(125,uri) && view.page===5,'select a one-item remainder in the last batch');
   q('[data-uml-pivot="port"]').click();
   check(view.page===6 && q('.uml-hit.picked').dataset.umlEdge==='26','account for preceding groups on the reverse side');
@@ -959,6 +962,26 @@ function check_parallel_fields(check,t) {
   check(view.focus==='port' && view.page===240 && view.memberMatch.rows===results &&
     view.follow_line(219,uri) && view.page===24 && view.focus==='port' && progress().endsWith('1 / 2'),
     'Forward restores the incoming search and the editor follows another matching field on that side');
+  q('.uml-back').click();
+  const cursor=document.createElement('input');document.body.append(cursor);cursor.focus();
+  const cursorDepth=view.back.length;
+  check(view.follow_line(113,uri,13) && view.focus==='port' && view.page===3 &&
+    view.selected==='edge:14' && q('.uml-evidence').dataset.memberIndex==='13' && !view.memberMatch,
+    'without a filter, follow a unique incoming field to the receiver page with its own group offset');
+  const receiver=q('.uml-focus'),sender=q('[data-owner="hub"]'),anchor=q('button[data-uml-edge="12"]');
+  check(q('[data-field-port="11"]') && view.follow_line(111,uri) &&
+    q('.uml-evidence').dataset.memberIndex==='11' && view.selected==='edge:12' && view.focus==='port' &&
+    q('.uml-focus')===receiver && q('[data-owner="hub"]')===sender && q('button[data-uml-edge="12"]')===anchor,
+    'reveal the declaration across member pages without replacing either card or the wire control');
+  check(view.follow_line(111,uri) && view.back.length===cursorDepth+2 && document.activeElement===cursor &&
+    jumps.length===beforeSearch,'cursor echoes add no history, never open source and keep focus in the editor');
+  cursor.remove();
+  q('.uml-back').click();
+  check(view.focus==='port' && view.selected==='edge:14' && q('.uml-evidence').dataset.memberIndex==='13',
+    'Back restores the previous member page on the same incoming group');
+  q('.uml-forward').click();
+  check(view.focus==='port' && view.selected==='edge:12' && q('.uml-evidence').dataset.memberIndex==='11',
+    'Forward restores the member at the other side of the page break');
   view.dispose();view.root.remove();
 }
 

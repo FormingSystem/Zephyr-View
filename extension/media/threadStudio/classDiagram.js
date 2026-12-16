@@ -1396,8 +1396,8 @@ globalThis.ZephyrClassDiagram = (() => {
       (action.disabled?this.picker:action).focus({preventScroll:true});
     }
 
-    // A member search belongs to the declaring card. Keep reading incoming
-    // fields from the other end even when their wires are on a distant page.
+    // Member searches and source locations belong to the declaring card.
+    // Keep the receiver in focus when following one of its incoming wires.
     memberFocus(row) {
       return this.diagram.edges[row.edgeIndex]?.to===this.focus?this.focus:row.focus;
     }
@@ -1843,10 +1843,18 @@ globalThis.ZephyrClassDiagram = (() => {
       }
       const visible=key=>this.grid.querySelector('button[data-pick="'+CSS.escape(key)+'"]');
       const member=row.member===undefined?undefined:row.focus+':member:'+row.member;
-      if (!visible(row.key) || (member && !visible(member))) {
-        this.reveal(row,true,exact?this.memberFocus(row):row.focus);
-      }
-      else if (row.key!==this.selected) {this.selected=row.key;this.highlight();}
+      if (!visible(row.key)) {
+        this.reveal(row,true,member?this.memberFocus(row):row.focus);
+      } else if (member && !visible(member)) {
+        // A five-wire group can straddle two member pages. Keep both cards
+        // and the selected wire mounted while revealing the declaration.
+        if (row.key!==this.selected) {
+          this.remember(this.back);this.forward=[];
+          this.selected=row.key;this.controls();
+        }
+        this.revealField(this.diagram.edges[row.edgeIndex],true);
+        this.highlight();
+      } else if (row.key!==this.selected) {this.selected=row.key;this.highlight();}
       if (member) this.locator.prefer('source');
       this.revealInCanvas(visible(row.key),member && visible(member));
       return true;
