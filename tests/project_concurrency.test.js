@@ -1916,6 +1916,19 @@ test('shared registrations align both access paths and expose the first differen
       check(all('.concurrency-common-step').length===3 && all('.concurrency-route-change').every(node=>!node.getClientRects().length),
         'merge the exact selected call only once');
       const points=split(),sides=all('.concurrency-compare-side'),beforeLocate=sent.length;
+      const compact=q('.concurrency-common .concurrency-locate-summary');
+      check(all('.concurrency-locate-summary').length===1 && compact.title.includes('route'),
+        'only the shared call can be traced, not the registration or definition');
+      compact.click();
+      const traced=all('.concurrency-route-call.concurrency-located-call');
+      check(traced.length===2 && traced.every(n=>n.getClientRects().length && n.textContent===traced[0].textContent) &&
+        traced[0].textContent.includes('routeL5:') && !q('.concurrency-shared-next'),'one click finds the two identical call columns');
+      move().click();q('.concurrency-shared-split').click();
+      check(sides[1].contains(move()) && points.every(n=>n.classList.contains('concurrency-located-call')),
+        'reach the split on the same side from a one-step prefix');
+      q('.concurrency-return-fork').click();
+      check(document.activeElement===compact && traced.every(n=>!n.getClientRects().length) && sent.length===beforeLocate,
+        'return to the compact call with both paths merged');
       first().click();
       check(sides[0].contains(move()) && !q('.concurrency-locate-fork'),'no later shared callee is required');
       const follow=q('.concurrency-follow-split');
@@ -1932,6 +1945,8 @@ test('shared registrations align both access paths and expose the first differen
       check(document.activeElement===first() && !move() && sent.length===beforeLocate && panel.pinned===pin &&
         q('.concurrency-common-toggle').getAttribute('aria-expanded')==='false','return without a source jump or expanding the prefix');
       q('.concurrency-common-toggle').click();
+      compact.click();
+      check(!move(),'a hidden compact locator cannot restart the walk');
       check(all('.concurrency-route-change').every(node=>node.getClientRects().length),'both branches remain independently editable');
       q('.concurrency-common-toggle').click();
       group('shared').click();
@@ -2084,7 +2099,14 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
       check(document.activeElement===forks()[1] && q('.concurrency-shared-call').textContent.includes('dispatch') &&
         forks()[0].textContent.includes('post') && forks()[1].textContent.includes('wait'),
         'after rejoining at update, keep the same outgoing side and show the next fork at dispatch');
+      const direct=q('.concurrency-joins .concurrency-locate-summary');
+      direct.click();
+      check(all('.concurrency-located-call').length===2 && all('.concurrency-located-call').every(n=>n.textContent.includes('dispatch')) &&
+        direct.title.startsWith(innerWidth<700?'在路径中定位':'Locate in paths') && !q('.concurrency-shared-next'),
+        'trace one shared call after a rejoin in either language');
       key(forks()[1],'ArrowLeft');
+      direct.click();
+      check(!q('.concurrency-other-fork') && !q('.concurrency-located-call'),'a previous segment cannot restart a walk');
       const stale=links()[2];
       stale.focus();key(stale,'ArrowRight');stale.click();
       check(links()[2]===document.activeElement && links()[0].textContent.includes('update') && sent.length===messages+3,
@@ -2811,6 +2833,24 @@ test('reuse the current pair of shared call sites across a long path and ignore 
       check(definition.textContent.includes('stage_47') && q('.concurrency-joins output').textContent==='1 / 1',
         'look up shared functions by definition, not by name');
       const pair=panel.finder.comparison;
+      const short=all('.concurrency-joins .concurrency-locate-summary');
+      const joined=pair.origins.joins.matches[0],fold=q('.concurrency-fold-toggle');
+      check(short.length===2 && !joined.browse,'keep both end calls available without building a list');
+      short[0].click();
+      const seekDirect=q('.concurrency-route-seek input');
+      check(seekDirect.value==='1' && seekDirect.max==='48' && fold.getAttribute('aria-expanded')==='false',
+        'jump into the first call without exposing the folded middle');
+      q('.concurrency-other-fork').click();
+      seekDirect.value='24';seekDirect.dispatchEvent(new Event('change'));
+      check(all('.concurrency-located-call').every(n=>n.textContent.includes('stage_23') && n.getClientRects().length) &&
+        fold.getAttribute('aria-expanded')==='true' && pair.other.root.contains(seekDirect),'seek the hidden middle on the opposite side');
+      q('.concurrency-return-fork').click();
+      check(document.activeElement===short[0] && fold.getAttribute('aria-expanded')==='false' && !joined.browse,
+        'return to the unchanged compact summary without initializing search or paged rows');
+      short[1].click();
+      check(q('.concurrency-route-seek input').value==='48' && q('.concurrency-located-call').textContent.includes('dispatch'),
+        'the last shortcut starts at the physical tail');
+      q('.concurrency-return-fork').click();
       let reads=0;
       for (const side of [pair.current,pair.other]) for (const step of side.path.steps) {
         const caller=step.caller;
@@ -2851,7 +2891,7 @@ test('reuse the current pair of shared call sites across a long path and ignore 
       const backFromSplit=()=>q('.concurrency-shared-split');
       const located=name=>all('.concurrency-located-call').length===2 &&
         all('.concurrency-located-call').every(n=>n.getClientRects().length && n.textContent.includes(name));
-      const split=q('.concurrency-locate-fork'),fold=q('.concurrency-fold-toggle');
+      const split=q('.concurrency-locate-fork');
       split.click();q('.concurrency-other-fork').click();
       check(backFromSplit().title.includes('dispatch') && fold.getAttribute('aria-expanded')==='false',
         'offer the adjacent call without expanding a long segment');
@@ -2911,6 +2951,12 @@ test('reuse the current pair of shared call sites across a long path and ignore 
         'open a single page without expanding the full paths');
       field.value='stage_23';field.dispatchEvent(new Event('input'));
       const location=common('.concurrency-locate-call'),subset=pair.origins.joins.prefixView.browse.hits;
+      const edge=common('.concurrency-locate-summary');
+      edge.click();
+      check(located('left') && q('.concurrency-route-seek input').value==='1','the compact prefix still addresses the complete path');
+      q('.concurrency-return-fork').click();
+      check(document.activeElement===edge && location.isConnected && field.value==='stage_23' &&
+        pair.origins.joins.prefixView.browse.hits===subset,'preserve the open filtered prefix and its DOM');
       location.click();
       check(all('.concurrency-located-call').length===2 &&
         all('.concurrency-located-call').every(n=>n.getClientRects().length && n.textContent.includes('stage_23')) &&
