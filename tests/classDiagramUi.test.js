@@ -500,7 +500,8 @@ function check_adjacent_picker(check,t) {
   q('.uml-focus [data-member-index="1"]').click();
   check(progress().endsWith('2 / 25') && q('.uml-hit.picked').dataset.umlEdge==='1','follow a unique field to its active wire');
   q('button[data-uml-edge="2"]').click();
-  check(progress().endsWith('3 / 25') && jumps.length===2,'picking a visible link updates the active ordinal');
+  check(progress().endsWith('3 / 25') && jumps.length===2 && jumps[1][1]===nodes[0].file,
+    'picking a visible link updates the active ordinal and opens the declaring file');
   step(1).click();step(1).click();
   check(view.page===1 && q('.uml-hit.picked').dataset.umlEdge==='4' && view.back.length===trail && jumps.length===2,
     'continue from the picked relationship across pages without jumping into the editor');
@@ -508,7 +509,12 @@ function check_adjacent_picker(check,t) {
   check(!bar() && q('.uml-adjacent-find').textContent==='2 / 7' && document.activeElement===q('.uml-adjacent-find') &&
     q('.uml-hit.picked').dataset.umlEdge==='4','finish at the selected wire and recover ordinary group navigation');
   open();filter('device');rows()[0].click();q('[data-uml-type]').click();
-  check(!bar(),'stop the walk when selecting an unrelated declaration');
+  check(!bar() && !q('.uml-link-hit'),'stop the walk when selecting an unrelated declaration');
+  open();select('incoming');rows()[0].click();
+  q('.uml-hit[data-uml-edge="26"]').dispatchEvent(new MouseEvent('click'));
+  check(jumps.at(-1)[1]===nodes[24].file && view.follow_line(5101,nodes[24].file) && view.focus==='n0' &&
+    progress().endsWith('2 / 2') && !q('button[data-uml-edge="22"].uml-link-hit'),
+    'incoming wire uses its owner file and keeps the selected declarator on a shared line');
   for (let i=1;i<=7;i++) {view.visit('n'+i);open();close();}
   check(view.index.adjacent.size===6 && !view.index.adjacent.has('n0'),'evict older local indexes across types');
   open();view.update(graph,true,source,1);
@@ -598,6 +604,31 @@ function check_parallel_fields(check,t) {
   q('.uml-path-dialog [data-result="edge:1199"]').click();
   q('button[data-uml-edge].picked').click();
   check(view.page===239 && jumps.length===1 && jumps[0]===1299,'the route picker reaches every declaration, opening source only on click');
+  // The source index is keyed by declaring type. Browsing incoming links
+  // must still stay on the target, even as the editor changes groups.
+  view.visit('port',true);
+  q('.uml-adjacent-find').click();
+  q('.uml-adjacent-dialog [aria-current]').click();
+  const back=view.back.length,links=view.adjacentWalk.rows;
+  const rank=()=>q('.uml-adjacent-walk output')?.textContent;
+  const source=document.createElement('input');document.body.append(source);source.focus();
+  check(view.follow_line(122,uri) && view.focus==='port' && view.page===4 && rank()?.endsWith('23 / 1200') &&
+    document.activeElement===source && jumps.length===1 && view.back.length===back,
+    'follow an incoming field across groups without changing owner, history or editor focus');
+  source.remove();
+  q('[data-more]').click();
+  check(view.root.querySelectorAll('button[data-uml-edge].uml-link-hit').length===5 &&
+    view.root.querySelectorAll('button[data-member-index].uml-link-hit').length===12,
+    'distinguish matching relationships and their fields, including other groups');
+  q('[data-member-index="14"]').click();
+  check(rank().endsWith('15 / 1200') && view.adjacentWalk.rows===links && view.page===2 &&
+    q('.uml-evidence')===document.activeElement && jumps.at(-1)===114,
+    'jump back to a matching field and its wire without losing keyboard focus');
+  q('.uml-adjacent-walk button:last-child').click();
+  check(!q('.uml-link-hit') && q('.uml-hit.picked').dataset.umlEdge==='14','end the walk and remove match decoration');
+  const beforeMember=jumps.length;
+  view.visit('hub');
+
   // A card spans twelve fields, but a group shows only five links.
   // Manual picks, source changes and the navigation buttons share one walk.
   view.update({nodes,edges},false,uri,2);
@@ -616,7 +647,7 @@ function check_parallel_fields(check,t) {
     jumps.at(-1)===111,'clicking a matching wire reuses the mounted card');
   const editor=document.createElement('input');document.body.append(editor);editor.focus();
   check(view.follow_line(1299,uri) && document.activeElement===editor && view.page===239 &&
-    progress().endsWith('1200 / 1200') && view.back.length===history && jumps.length===3,
+    progress().endsWith('1200 / 1200') && view.back.length===history && jumps.length===beforeMember+2,
     'following a source match across pages keeps the filter without taking editor focus, jumping back or adding history');
   editor.remove();
   q('.uml-member-walk output').click();
@@ -624,7 +655,7 @@ function check_parallel_fields(check,t) {
     'reopen the exact match from the sticky count');
   q('.uml-member-dialog .uml-find-bar button:last-child').click();
   q('[data-match-step="1"]').click();
-  check(progress().endsWith('1 / 1200') && view.page===0 && jumps.length===3,'continue stepping from the source match');
+  check(progress().endsWith('1 / 1200') && view.page===0 && jumps.length===beforeMember+2,'continue stepping from the source match');
   q('.uml-back').click();q('.uml-forward').click();
   check(view.memberMatch.rows===filtered && progress().endsWith('1 / 1200'),'forward recovers the whole walk');
   q('[data-uml-type]').click();

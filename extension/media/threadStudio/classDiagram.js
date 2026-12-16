@@ -604,7 +604,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const {at}=view.adjacentFilter;
       if (rows[at].key===key || fieldKey(rows[at])===key) return at;
       // A click on a field with two declarators must not guess a wire.
-      // Build the reverse index only for manual picks, never for stepping.
+      // The active walk shares this reverse index across pages and source picks.
       if (!positions) {
         positions=new Map();
         rows.forEach((row,i)=>{
@@ -629,6 +629,7 @@ globalThis.ZephyrClassDiagram = (() => {
     count.setAttribute('aria-live','polite');
     const close=button('×',()=>{
       view.adjacentWalk=view.adjacentFilter=undefined;
+      view.highlight();
       view.relationshipControls();
       view.foot.querySelector('.uml-adjacent-find').focus({preventScroll:true});
     });
@@ -909,7 +910,7 @@ globalThis.ZephyrClassDiagram = (() => {
     }
 
     locateAdjacent(rows,at,kind,query,step) {
-      const {focus,key,page,edge}=rows[at];
+      const {focus,key,page}=rows[at];
       if (this.stale || focus!==this.focus) return;
       const moved=this.page!==page;
       if (!step && (moved || this.selected!==key || this.path || this.memberMatch ||
@@ -918,19 +919,38 @@ globalThis.ZephyrClassDiagram = (() => {
       }
       this.adjacentFilter={key,page,kind,query,at,total:rows.length};
       if (!step) this.adjacentWalk=rows.length>1?adjacentWalk(this,rows):undefined;
+      this.showAdjacent(rows[at],{step});
+    }
+
+    // Source rows use the declaring type's page. The same incoming wire
+    // can be on a different page when reading from the target type.
+    followAdjacent(key,origin) {
+      const walk=this.adjacentWalk;
+      if (!walk) return false;
+      const at=walk.position(key);
+      if (at<0) return false;
+      this.showAdjacent(walk.rows[at],{origin});
+      return true;
+    }
+
+    showAdjacent({page,key,edge},{step,origin}) {
+      const moved=this.page!==page;
       this.page=page;this.selected=key;
       if (moved) {
         if (edge.member!==undefined) this.followMemberPage(edge.from,edge.member,true);
         this.render();
       } else {
         this.revealField(edge,true);
-        if (!step) this.controls();
+        if (!origin && !step) this.controls();
         this.highlight();
       }
       const label=this.grid.querySelector('button[data-uml-edge].picked');
-      const active=step?this.foot.querySelector('[data-link-step="'+step+'"]'):label;
-      active.focus({preventScroll:true});
-      this.revealInCanvas(label,this.grid.querySelector('.uml-evidence'));
+      const field=this.grid.querySelector('.uml-evidence');
+      if (origin!=='source') {
+        const control=step && this.foot.querySelector('[data-link-step="'+step+'"]');
+        (control || (origin==='field'?field:label)).focus({preventScroll:true});
+      }
+      this.revealInCanvas(label,field);
     }
 
     syncAdjacentWalk() {
@@ -1179,21 +1199,13 @@ globalThis.ZephyrClassDiagram = (() => {
     pick(key,line,file) {
       if (this.stale) return;
       if (this.ambiguous) this.showCandidates();
-      if (this.followMemberMatch(key,key.startsWith('edge:')?'wire':'field')) {
+      const origin=key.startsWith('edge:')?'wire':'field';
+      if (this.followMemberMatch(key,origin) || this.followAdjacent(key,origin)) {
         this.onLine(line,file);
         return;
       }
       const match=this.memberMatch?.rows[this.memberMatch.at];
       if (match && key===match.focus+':member:'+match.member) key=match.key;
-      if (this.adjacentWalk) {
-        const link=this.adjacentWalk.rows[this.adjacentWalk.position(key)];
-        if (link && link.page!==this.page) {
-          this.selected=link.key;this.page=link.page;this.render();
-          this.onLine(line,file);
-          return;
-        }
-        if (link) key=link.key;
-      }
       this.selected=key;
       const edge=key.startsWith('edge:')?this.diagram.edges[Number(key.slice(5))]:undefined;
       this.revealField(edge);
@@ -1215,7 +1227,10 @@ globalThis.ZephyrClassDiagram = (() => {
           Number(item.dataset.line)===edge.line && item.closest('.uml-card')?.dataset.owner===edge.from &&
           item.dataset.umlMember.split(/[^\w]+/).includes(edge.label));
         item.classList.toggle('uml-evidence',Boolean(declaration));
-        if (item.tagName==='BUTTON') item.setAttribute('aria-pressed',String(picked));
+        if (item.tagName==='BUTTON') {
+          item.setAttribute('aria-pressed',String(picked));
+          item.classList.toggle('uml-link-hit',this.adjacentWalk?.position(item.dataset.pick)>=0);
+        }
       }
     }
 
@@ -1253,6 +1268,7 @@ globalThis.ZephyrClassDiagram = (() => {
         return false;
       }
       if (this.ambiguous) this.showCandidates();
+      if (this.followAdjacent(row.key,'source')) return true;
       if (row.key!==this.selected && this.followMemberMatch(row.key,'source')) return true;
       const visible=key=>this.grid.querySelector('button[data-pick="'+CSS.escape(key)+'"]');
       const member=row.member===undefined?undefined:row.focus+':member:'+row.member;
@@ -1408,7 +1424,7 @@ globalThis.ZephyrClassDiagram = (() => {
       lane.classList.toggle('uml-self',self);
       for (const {edge,index} of relations) {
         const key='edge:'+index, name=edge.label || nodes.get(edge.to).name;
-        const label=this.link(name,'Edge',String(index),edge.line,key,edge.conditional);
+        const label=this.link(name,'Edge',String(index),edge.line,key,edge.conditional,nodes.get(edge.from).file);
         label.title=nodes.get(edge.from).name+' · '+this.terms[edge.kind]+' → '+nodes.get(edge.to).name+' · '+label.title;
         label.setAttribute('aria-label',label.title);
         label.prepend(el('small','uml-kind',this.terms[edge.kind]));
@@ -1517,7 +1533,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const hit=svg('path',{d,'class':'uml-hit','data-uml-edge':index,'data-line':edge.line,'data-pick':'edge:'+index});
       hit.classList.toggle('picked',this.selected==='edge:'+index);
       const title=svg('title',{});title.textContent=label.title;hit.append(title);
-      if (!this.stale) hit.addEventListener('click',()=>this.pick('edge:'+index,edge.line));
+      if (!this.stale) hit.addEventListener('click',()=>this.pick('edge:'+index,edge.line,this.index.nodes.get(edge.from).file));
       paths.append(path,hit);
     }
   }

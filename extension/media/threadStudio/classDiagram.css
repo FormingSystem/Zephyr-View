@@ -125,7 +125,7 @@
 :is(.uml-member-pages,.uml-member-walk) button:hover:enabled {background:var(--vscode-list-hoverBackground);}
 .uml-member-walk {position:sticky; top:0; z-index:1; background:var(--vscode-sideBar-background,var(--vscode-editor-background));}
 .uml-member-walk output {font-size:.92em; overflow-wrap:anywhere; text-decoration:underline dotted; text-underline-offset:.2em;}
-.uml-card button.uml-member-hit:not(.picked,.uml-evidence) {box-shadow:inset 2px 0 var(--vscode-editor-findMatchBorder,var(--uml-action));}
+.uml-workspace button:is(.uml-member-hit,.uml-link-hit):not(.picked,.uml-evidence) {box-shadow:inset 2px 0 var(--vscode-editor-findMatchBorder,var(--uml-action));}
 .uml-lane {display:flex; flex-direction:column; align-items:center; align-self:center; padding:10px 26px; grid-column:2; gap:12px; pointer-events:none;}
 .uml-lane button[data-uml-edge] {z-index:1; pointer-events:auto; max-width:100%; overflow-wrap:anywhere; white-space:normal; font: .95em/1.3 var(--vscode-editor-font-family,monospace); text-align:center; padding:3px 6px; border:1px solid var(--uml-border); border-radius:4px; background:var(--vscode-editor-background);}
 .uml-kind {display:block; font:.88em var(--vscode-font-family); color:var(--vscode-descriptionForeground);}
