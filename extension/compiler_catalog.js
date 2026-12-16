@@ -552,8 +552,21 @@ function updateLiteralList(lists,command,args,nested) {
   const operation=list && args[0];
   if (list && args.length===2 && ['REMOVE_DUPLICATES','REVERSE','SORT'].includes(operation)) return;
   lists.delete(name);
+  if (nested || command==='unset') return;
+  if (operation==='FILTER') {
+    const [,,mode,syntax,pattern]=args;
+    if (args.length!==5 || syntax!=='REGEX' || !['INCLUDE','EXCLUDE'].includes(mode)) return;
+    // A full literal match is a membership test. Never compile a vendor
+    // expression or mutate an earlier IN_LIST guard's snapshot.
+    const names=fixedMatches(pattern);
+    if (!names || names.length>4096) return;
+    const selected=new Set(names),filtered=new Set();
+    for (const value of previous) if (selected.has(value)===(mode==='INCLUDE')) filtered.add(value);
+    lists.set(name,filtered);
+    return;
+  }
   const remove=operation==='REMOVE_ITEM';
-  if (nested || command==='unset' || (list && !remove && !['APPEND','PREPEND'].includes(operation))) return;
+  if (list && !remove && !['APPEND','PREPEND'].includes(operation)) return;
   // Membership ignores order and duplicates. Copy only previously settled
   // local values, never expand a generator, environment or computed name.
   const entries=list ? new Set(previous) : new Set();

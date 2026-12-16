@@ -1518,6 +1518,51 @@ test('SDK membership survives vendor pruning, order changes and later appends wi
   }
 });
 
+test('literal list filters retain exact vendor families and independent LLVM target guards',async t=>{
+  const {base,root,sdk}=await fixture(t);
+  const variants=async command=>{
+    await put(root,'cmake/toolchain/vendor/generic.cmake',[
+      'set(drivers llvm armclang armclang64 iar xt-clang llvm)',command,
+      'if(TOOLCHAIN_VARIANT_COMPILER IN_LIST drivers)','endif()'
+    ].join('\n'));
+    return catalog.toolchain_variants(base,root);
+  };
+  assert.deepEqual(await variants('list(FILTER drivers INCLUDE REGEX "^(llvm|armclang|xt-clang)$")'),
+    ['vendor','vendor/armclang','vendor/llvm','vendor/xt-clang']);
+  assert.deepEqual(await variants('list(FILTER drivers EXCLUDE REGEX ^armclang$)'),
+    ['vendor','vendor/armclang64','vendor/iar','vendor/llvm','vendor/xt-clang']);
+  assert.deepEqual(await variants('list(FILTER drivers INCLUDE REGEX "^absent$")\nlist(APPEND drivers iar)'),
+    ['vendor','vendor/iar']);
+  const script=[
+    'set(cores arm arm64 xtensa riscv)', 'list(FILTER cores INCLUDE REGEX "^(arm|arm64|xtensa)$")',
+    'if(ARCH IN_LIST cores AND CONFIG_FAST)', 'set(triple fast)', 'endif()',
+    'list(FILTER cores EXCLUDE REGEX "^(arm|xtensa)$")',
+    'if(CONFIG_ARCH IN_LIST cores AND NOT CONFIG_FAST)', 'set(triple standard)', 'endif()'
+  ].join('\n');
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  await put(sdk,'cmake/zephyr/llvm/target.cmake',script);
+  for (const [arch,fast,expected] of [['arm',true,'fast'],['arm',false,undefined],['arm64',false,'standard'],
+    ['xtensa',true,'fast'],['riscv',true,undefined]]) {
+    const config=new Map([['CONFIG_ARCH',arch]]);
+    if (fast) config.set('CONFIG_FAST','y');
+    const {options}=await catalog.sdk_catalog(sdk,base,{arch,config});
+    assert.equal(options.find(row=>row.family==='llvm')?.label,expected && 'LLVM · Clang · '+expected);
+  }
+});
+
+test('ambiguous or conditional list filters invalidate membership, including fallback targets',()=>{
+  for (const command of [
+    'list(FILTER cores INCLUDE REGEX "^arm|xtensa$")','list(FILTER cores INCLUDE REGEX "arm")',
+    'list(FILTER cores INCLUDE REGEX "^arm.*$")','list(FILTER cores EXCLUDE REGEX "^${ARCH}$")',
+    'list(FILTER cores EXCLUDE REGEX "^arm$" extra)','list(FILTER cores INCLUDE PREDICATE vendor)',
+    'if(UNKNOWN)\nlist(FILTER cores INCLUDE REGEX "^arm$")\nendif()'
+  ]) {
+    const script=['set(cores arm xtensa)',command,'if(ARCH IN_LIST cores)','set(CROSS_COMPILE_TARGET_arm yes)',
+      'else()','set(CROSS_COMPILE_TARGET_arm no)','endif()'].join('\n');
+    assert.equal(catalog.sdk_triplet(script,{arch:'arm',config:new Map()}),undefined,command);
+  }
+});
+
 test('do not offer dynamic, invalidated, negated or reversed compiler lists',async t=>{
   const {base,root}=await fixture(t);
   const lines=[];
