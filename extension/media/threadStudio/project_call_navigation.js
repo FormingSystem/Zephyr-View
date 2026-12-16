@@ -418,10 +418,15 @@ globalThis.ZephyrCallNavigation=(()=>{
 
     toggle(direction) {
       this.pendingList=undefined;
-      this.recursivePreview=undefined;
-      this.sources.cancel();
-      this.drawer=this.drawer===direction?undefined:direction;
-      this.render();
+      const next=this.drawer===direction?undefined:direction;
+      const switching=(this.drawer==='up' && next==='down') || (this.drawer==='down' && next==='up');
+      if (switching) this.sources.switchDirection(next);
+      else {
+        this.recursivePreview=undefined;
+        this.sources.cancel();
+        this.drawer=next;
+        this.render();
+      }
       const button=this.root.querySelector('.call-'+direction) || this.root.querySelector('.call-up');
       button.focus({preventScroll:true});
     }

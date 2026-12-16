@@ -69,6 +69,7 @@ globalThis.ZephyrCallSources=(()=>{
     }
 
     cancel() {
+      this.otherDirection=undefined;
       this.otherOrder=undefined;
       this.callers=undefined;
       this.asyncSources=false;
@@ -597,13 +598,38 @@ globalThis.ZephyrCallSources=(()=>{
         (active===saved.active || saved.buttons.has(active) || [...saved.groups].some(group=>group.has(active)));
     }
 
-    restoreDrawer(saved,body,active) {
+    restoreDrawer(saved,body,active,replaceBar=false) {
       const {nav}=this;
       nav.buttons=saved.buttons;
       nav.groups=saved.groups;
       body.scrollTop=saved.top;
-      nav.highlight();
+      if (replaceBar) nav.render({trailOnly:true});
+      else nav.highlight();
       if (active===saved.active) body.scrollTop=saved.top;
+    }
+
+    // Keep one opposite direction for the current function. Closing the
+    // drawer or leaving the function drops it along with the active page.
+    switchDirection(next) {
+      const {nav,file,query,scope,otherDirection:prior}=this;
+      const list=nav.root.querySelector('.call-list');
+      const body=list.querySelector('.call-results');
+      const direct=list.classList.contains('call-direct-list') && !list.querySelector('.call-filter-back');
+      const page=direct && this.park(body,nav.activeCall);
+      const target=nav.view.selected;
+      const saved=direct && {target,file,query,page:page && {...page,list,body,scope}};
+      this.cancel();
+      this.otherDirection=saved;
+      nav.recursivePreview=undefined;
+      nav.drawer=next;
+      if (!prior || prior.target!==target) return nav.render();
+      this.file=prior.file;
+      this.query=prior.query;
+      const active=nav.activeCall;
+      if (!this.canRestore(prior.page,active)) return nav.render();
+      this.scope=prior.page.scope;
+      list.replaceWith(prior.page.list);
+      this.restoreDrawer(prior.page,prior.page.body,active,true);
     }
 
     switchOrder(source) {

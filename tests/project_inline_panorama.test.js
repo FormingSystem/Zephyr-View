@@ -886,6 +886,53 @@ test('caller file scope distinguishes equal basenames and retains a specific sit
     check(all('.call-group').length===4,'a detached picker cannot change the current drawer');
   }));
 
+test('switching direct call directions keeps independent files, filters, pages and positions until closed',browser_required,t=>{
+  const workers=Array.from({length:36},(_,i)=>'void worker_'+i+'(void) { target(); }');
+  return runStudio(t,application({
+    'main.c':['int main(void) { worker_0(); return 0; }'],
+    'worker.c':workers,
+    'other.c':['void worker_latent(void) { target(); }'],
+    'leaf.c':['void target(void) {',...Array(56).fill('  emit();'),'}','void emit(void) {}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Workers',trusted:true});receive(model);
+    const target=model.functions.find(fn=>fn.name==='target');
+    receive({type:'projectLocation',uri:target.uri,line:target.line,column:target.column});
+    const req=messages.findLast(m=>m.op==='controlFlow');
+    receive({...req,type:'projectControlFlow',graph:graphs[req.id]});
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const q=s=>path.querySelector(s),all=s=>[...path.querySelectorAll(s)];
+    const filter=value=>{
+      const input=q('.call-filter');
+      input.value=value;input.dispatchEvent(new Event('input'));
+    };
+    q('.call-up').click();
+    all('.call-file-toggle').find(node=>node.textContent==='worker.c').click();
+    filter('worker_');q('.call-more-results').click();
+    const up=q('.call-results'),caller=all('.call-site').at(-1);
+    caller.click();
+    const upTop=up.scrollTop;
+    q('.call-down').click();
+    filter('emit');q('.call-more-sites').click();
+    const down=q('.call-results'),site=all('.call-site')[32];
+    site.click();
+    const downTop=down.scrollTop,before=messages.length;
+    for (let i=0;i<2;i++) {
+      q('.call-up').click();
+      check(up===q('.call-results') && upTop>0 && up.scrollTop===upTop && q('.call-filter').value==='worker_' &&
+        q('.call-file-scope').value && all('.call-group').length===36 && caller.getAttribute('aria-pressed')==='true',
+        'recover the caller page and file scope without rebuilding');
+      q('.call-down').click();
+      check(down===q('.call-results') && downTop>0 && down.scrollTop===downTop && q('.call-filter').value==='emit' &&
+        site.isConnected && site.getAttribute('aria-pressed')==='true','recover the exact expanded occurrence');
+    }
+    check(messages.length===before,'switching lists sends no reveals or graph requests');
+    q('.call-down').click();q('.call-up').click();
+    check(!q('.call-filter').value && !q('.call-file-scope').value && !up.isConnected,'closing discards both filters');
+  });
+});
+
 test('ascending through direct callers returns one list at a time with the same file, filter and exact site',browser_required,t=>{
   const workers=Array.from({length:35},(_,i)=>'void worker_'+String(i).padStart(2,'0')+'(void) { target(); }');
   return runStudio(t,application({
