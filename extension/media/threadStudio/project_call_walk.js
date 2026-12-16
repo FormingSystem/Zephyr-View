@@ -90,18 +90,21 @@ globalThis.ZephyrCallWalk=(()=>{
       if (this.find?.side!==this.side) return;
       const {levels,query}=this.find;
       const count=levels.length-Number(levels.at(-1)===path.length);
-      const cursor=levels.indexOf(this.index);
-      if (count<2 || cursor<0 || cursor>=count) return;
+      // An ordinary step can sit between two hits. Anchor both arrows to
+      // that step, without presenting an unrelated call as a search hit.
+      const cursor=levels.findLastIndex(level=>level<=this.index);
+      const hit=levels[cursor]===this.index;
+      if (!count || (count===1 && hit)) return;
       const {t,side}=this;
-      const previous=move('↑','match-prev',side,levels[cursor-1]);
+      const previous=move('↑','match-prev',side,levels[hit ? cursor-1 : cursor]);
       const next=move('↓','match-next',side,cursor+1<count ? levels[cursor+1] : undefined);
       for (const [button,label] of [[previous,t('上一处匹配调用','Previous matching call')],
         [next,t('下一处匹配调用','Next matching call')]]) {
         button.title=[label,query,button.title].filter(Boolean).join(' · ');
         button.setAttribute('aria-label',button.title);
       }
-      const position=el('span','call-walk-rank',t('匹配','Match')+' '+(cursor+1)+'/'+count);
-      position.title=query;
+      const position=el('span','call-walk-rank',t('匹配','Match')+' '+(hit ? cursor+1 : '–')+'/'+count);
+      position.title=hit ? query : t('当前调用未匹配','Current call does not match')+' · '+query;
       position.setAttribute('aria-live','polite');
       return el('span','call-walk-matches',previous,position,next);
     }
@@ -189,8 +192,8 @@ globalThis.ZephyrCallWalk=(()=>{
     field.title=t('走读匹配的调用','Walk the matched call')+' · Ctrl+Enter / ⌘↵';
     field.setAttribute('aria-keyshortcuts','Control+Enter Meta+Enter');
     const count=el('output','call-route-count');
-    const prev=nav.action('↑',()=>show(index-1),'call-route-prev');
-    const next=nav.action('↓',()=>show(index+1),'call-route-next');
+    const prev=nav.action('↑',()=>advance(-1),'call-route-prev');
+    const next=nav.action('↓',()=>advance(1),'call-route-next');
     prev.title=t('上一处匹配','Previous match')+' · Shift+Enter';
     next.title=t('下一处匹配','Next match')+' · Enter';
     for (const button of [prev,next]) button.setAttribute('aria-label',button.title);
@@ -215,6 +218,9 @@ globalThis.ZephyrCallWalk=(()=>{
       const room=list.clientHeight-tools.offsetHeight;
       list.scrollTop+=box.top-top-Math.max(0,(room-box.height)/2);
     };
+    // When reopening between hits, index holds the preceding match. Neither
+    // direction should skip a neighbour or move the viewport on open.
+    const advance=delta=>show(index+(!selected && delta<0 ? 0 : delta));
     const update=()=>{
       if (!nav.root.contains(list)) return;
       if (nav.pins.walk) nav.pins.walk.find=undefined;
@@ -246,22 +252,24 @@ globalThis.ZephyrCallWalk=(()=>{
         field.value='';update();field.focus({preventScroll:true});
       } else if (event.target===field && matches.length && ['Enter','ArrowUp','ArrowDown'].includes(event.key)) {
         const back=event.key==='ArrowUp' || event.key==='Enter' && event.shiftKey;
-        show(index+(back?-1:1));
+        advance(back?-1:1);
       } else return;
       event.preventDefault();event.stopPropagation();
     };
     // Carry the exact matches through a walk, not the old list or its
     // buttons. A fresh project index always ends the walk.
     const walk=nav.pins.walk,saved=walk?.find;
-    const cursor=saved && saved.side===walk.side?saved.levels.indexOf(walk.index):-1;
-    if (cursor>=0) {
+    if (saved && saved.side===walk.side) {
       field.value=saved.query;
       matches=saved.levels.map(level=>rows[level-1]);
+      index=saved.levels.findLastIndex(level=>level<=walk.index);
     }
     // The drawer itself scrolls to the active step after mounting.
-    show(cursor,false);
+    if (matches.length && matches[index]?.level!==walk.index)
+      count.textContent='– / '+matches.length;
+    else show(index,false);
     list.prepend(tools);
-    return button=>matches.some(row=>row.node===button)
+    return ()=>matches.length
       ? {query:field.value,side:walk?.side || 'left',levels:matches.map(row=>row.level)}
       : undefined;
   }
@@ -303,7 +311,7 @@ globalThis.ZephyrCallWalk=(()=>{
       }
       const go=()=>{
         // A cached graph can mount the walk bar synchronously inside move().
-        const find=matchingLevels?.(button);
+        const find=matchingLevels?.();
         if (!current) return nav.backTo(i,find);
         current.find=find;
         current.move(current.side,i+1);

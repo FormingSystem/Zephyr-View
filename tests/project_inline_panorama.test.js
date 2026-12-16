@@ -3040,8 +3040,23 @@ test('a collapsed path opens at its start, keeps the inspected caller in view an
       'skip straight to the first matching call without opening intervening functions');
     earlier.click();
     check(rank().textContent==='Match 1/11','detached controls cannot repeat navigation');
-    for(let i=0;i<3;i++){click('.call-walk-match-next');answer();}
-    check(rank().textContent==='Match 4/11' && requests().length===reads+3,'reuse cached graphs in reverse');
+    click('.call-walk-next');answer();
+    check(rank().textContent==='Match –/11' && one('.call-walk-match-prev').title.includes('stage_2 → stage_3') &&
+      one('.call-walk-match-next').title.includes('stage_20 → stage_21'),'single steps keep the two exact matching neighbours');
+    click('.call-route');
+    check(one('.call-route-find input').value==='stage_2' && !match() && count()==='– / 11',
+      'reopening between matches keeps the filter without marking a false hit');
+    one('.call-route-prev').click();
+    check(count()==='1 / 11','previous includes the closest match');
+    click('.call-route');click('.call-route');
+    one('.call-route-next').click();
+    check(count()==='2 / 11','next includes the closest match');
+    one('.call-route-hop').click();answer();
+    check(rank().textContent==='Match –/11' && one('.call-walk-match-prev').disabled &&
+      one('.call-walk-match-next').title.includes('stage_2 → stage_3'),'selecting an earlier nonhit keeps forward navigation');
+    const resumedReads=requests().length;
+    for(let i=0;i<4;i++){click('.call-walk-match-next');answer();}
+    check(rank().textContent==='Match 4/11' && requests().length===resumedReads,'reuse cached graphs in reverse');
     click('.call-route');
     check(inside(step()) && step().getAttribute('aria-current')==='step' && panel().scrollTop>0,
       'reopening a long route reveals the walked call');
