@@ -435,6 +435,13 @@ globalThis.ZephyrCallSources=(()=>{
       this.stepSite(item,event.key)?.focus({preventScroll:true});
     }
 
+    // An unmounted occurrence still has a precise source position. Hover
+    // and activation must resolve the same target without paging in rows.
+    groupTarget(group) {
+      const index=group.last ?? this.positions.get(group.sites)?.get(group.source?.lastSite);
+      return group.sites[index ?? 0];
+    }
+
     stepSite(item,key,across=false) {
       let group=this.siteLists.get(item.closest('.call-sites'));
       if (!group) return;
@@ -450,12 +457,7 @@ globalThis.ZephyrCallSources=(()=>{
         }
         group=row && this.siteLists.get(row.querySelector('.call-sites'));
         if (!group) return;
-        // A restored drawer owns its cursor. A rebuilt group can recover the
-        // same site by identity, never by its ordinal in a different subset.
-        if (across) {
-          const index=group.last ?? this.positions.get(group.sites)?.get(group.source?.lastSite);
-          site=group.sites[index ?? 0];
-        } else site=group.sites.at(forward?0:-1);
+        site=across?this.groupTarget(group):group.sites.at(forward?0:-1);
       }
       group.activate(site);
       return this.nav.buttons.get(site);
@@ -1300,17 +1302,27 @@ globalThis.ZephyrCallSources=(()=>{
       next.title=t('下一处匹配调用','Next matching call');
       const priorGroup=this.action('⇈',()=>move(false,true),'call-group-previous');
       const nextGroup=this.action('⇊',()=>move(true,true),'call-group-next');
-      priorGroup.title=t('上一组调用','Previous call group');
-      nextGroup.title=t('下一组调用','Next call group');
-      for (const control of [previous,next,priorGroup,nextGroup]) control.setAttribute('aria-label',control.title);
+      const priorLabel=t('上一组调用','Previous call group'),nextLabel=t('下一组调用','Next call group');
+      const preview=(button,label,row)=>{
+        button.disabled=!row;
+        const group=row && this.siteLists.get(row.querySelector('.call-sites'));
+        const site=group && this.groupTarget(group);
+        const title=site?[label,row.querySelector('.call-name').textContent,site.path,at(site)].join(' · '):label;
+        if (button.title===title) return;
+        button.title=title;
+        button.setAttribute('aria-label',title);
+      };
+      for (const control of [previous,next]) control.setAttribute('aria-label',control.title);
       bar.append(undo,go,previous,next,priorGroup,nextGroup);
       this.matchControls.set(bar,item=>{
         const query=search.value.trim();
-        const first=query && body.querySelector('.call-site');
+        // Once a call is selected, let the reader skip a repeated group
+        // without inventing a filter shared by otherwise unrelated names.
+        const first=(query || (item && nav.groups.size)) && body.querySelector('.call-site');
         const multiple=first && this.adjacentRow(first,true);
         go.hidden=!query || Boolean(multiple);
         go.disabled=!first;
-        previous.hidden=next.hidden=!multiple;
+        previous.hidden=next.hidden=!query || !multiple;
         // Only repeated groups have occurrence cursors. No list scan is
         // needed to decide whether a group jump differs from one step.
         priorGroup.hidden=nextGroup.hidden=!multiple || !nav.groups.size;
@@ -1322,8 +1334,10 @@ globalThis.ZephyrCallSources=(()=>{
         const after=current && this.adjacentRow(current,true);
         if (group) group.last=Number(current.dataset.index);
         next.disabled=Boolean(group && group.last===group.sites.length-1 && !after);
-        priorGroup.disabled=!current || first.closest('.call-group')===current.closest('.call-group');
-        nextGroup.disabled=!after;
+        if (!priorGroup.hidden) {
+          preview(priorGroup,priorLabel,current && this.adjacentRow(current,false));
+          preview(nextGroup,nextLabel,after);
+        }
       });
       search.addEventListener('keydown',event=>{
         if (!search.value.trim() || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;

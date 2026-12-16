@@ -1772,8 +1772,21 @@ test('group jumps return to each exact filtered call without paging through repe
     const filter=value=>{
       const field=q('.call-filter');field.value=value;field.dispatchEvent(new Event('input'));
     };
-    q('.call-down').click();filter('rea');
+    q('.call-down').click();
     const prev=q('.call-group-previous'),next=q('.call-group-next');
+    const unfiltered=all('.call-site')[1];
+    unfiltered.click();
+    check(!next.hidden && next.title.includes('read_clock') && next.title.includes('L58:3') &&
+      q('.call-match-next').hidden && !q('.call-filter').value,'a selected group previews the next call without filtering');
+    const initial=messages.length;
+    next.click();
+    check(prev.title.includes('read_sensor') && prev.title.includes('L2:19') &&
+      prev.getAttribute('aria-label')===prev.title && document.activeElement===next,
+      'the reverse arrow previews the exact previously selected column');
+    prev.click();
+    check(active()===unfiltered && document.activeElement===next && messages.length===initial+2,
+      'unfiltered group jumps resume in place and send one reveal each');
+    filter('rea');
     const first=all('.call-site')[1],last=all('.call-site').at(-1);
     first.click();
     const before=messages.length;
