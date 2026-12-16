@@ -34,6 +34,30 @@ test('relative Markdown links target indexed headings, reusing anchors until the
   assert.notEqual(index.sources.get(file).headings,anchors);
 });
 
+test('qualified RST labels in Markdown resolve within the named file and follow saves',async t=>{
+  const fs=require('node:fs/promises');
+  const root=await fs.mkdtemp(path.join(require('node:os').tmpdir(),'manual-rst-links-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const index=new ManualIndex(),from='doc/start.md',file='doc/api.rst';
+  index.add('doc',from,['# Start','probe [title](api.rst#shared) [alias](api.rst#DEV%3Aapi)',
+    '[duplicate](api.rst#again) [wrong file](api.rst#remote) [line](api.rst#L1)'].join('\n'));
+  index.add('doc','doc/other.rst','.. _shared:\n.. _remote:\nElsewhere\n=========');
+  index.add('doc',file,['.. _shared:','.. _L1:','Local','=====','','.. _again:','.. _dev:api:','','Detail','------',
+    '','.. _Again:','Other','-----'].join('\n'));
+  const read=()=>index.search({query:'probe',within:from}).items[0].markdown.tokens
+    .filter(t=>t.tag==='a' && t.nesting===1).map(t=>t.chapter);
+  const original=read();
+  assert.deepEqual(original,[{file,index:0,line:3,title:'Local'},{file,index:1,line:9,title:'Detail'},
+    undefined,undefined,undefined]);
+  assert.equal(index.rstChapter(file,'ref','shared'),undefined,'unqualified RST reference remains ambiguous');
+  assert.equal(index.sources.get('doc/other.rst').headings,undefined);
+  await fs.mkdir(path.join(root,'doc'));
+  await fs.writeFile(path.join(root,file),'.. _again:\nUpdated\n=======\n');
+  assert.ok(await index.updateFile(root,file));
+  assert.deepEqual(read(),[undefined,undefined,{file,index:0,line:2,title:'Updated'},undefined,undefined]);
+  assert.equal(original[1].title,'Detail');
+});
+
 test('Markdown outlines follow real headings and retain file-level link references',()=>{
   const index=new ManualIndex();
   const file='doc/read.md';

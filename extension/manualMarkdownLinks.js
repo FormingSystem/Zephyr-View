@@ -135,11 +135,14 @@ function lineOf(text,fragment) {
   const line=/^L([1-9]\d*)$/i.exec(fragment);
   if (line) return Number(line[1])<=text.lineCount ? Number(line[1])-1 : -1;
   const name=fragment.toLowerCase();
+  let match=-1;
   for (let i=0;i<text.lineCount;i++) {
-    const label=/^\s*\.\.\s+_([^:]+):\s*$/.exec(text.lineAt(i).text);
-    if (label?.[1].toLowerCase()===name) return i;
+    const label=/^\s*\.\.\s+_(.+):\s*$/.exec(text.lineAt(i).text);
+    if (label?.[1].toLowerCase()!==name) continue;
+    if (match!==-1) return -1;
+    match=i;
   }
-  return -1;
+  return match;
 }
 
 async function openManualLink(api,extensionUri,root,item,href,isCurrent) {

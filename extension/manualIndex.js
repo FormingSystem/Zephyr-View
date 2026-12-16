@@ -1816,6 +1816,18 @@ class ManualIndex {
     return headings;
   }
 
+  // A qualified link names one file, unlike :ref: which is project-wide.
+  // Only explicit labels attached to a section can open it in the reader.
+  rstHeadings(source) {
+    if (source.headings) return source.headings;
+    const labels=new Map();
+    for (const {labels:names,index} of source.anchors) {
+      for (const name of names) labels.set(name,labels.has(name) ? null : index);
+    }
+    source.headings=labels;
+    return labels;
+  }
+
   chapterLinks(row,markdown) {
     if (!markdown?.links.length) return markdown;
     const {localResource}=require('./manualMarkdownLinks');
@@ -1829,9 +1841,12 @@ class ManualIndex {
       const {file,fragment}=target;
       let index=source.firstHeading ?? 0;
       if (fragment) {
-        if (!file.endsWith('.md')) continue;
-        index=this.markdownHeadings(source).get(fragment.toLowerCase());
-        if (index===undefined) continue;
+        const name=fragment.toLowerCase();
+        if (file.endsWith('.md')) index=this.markdownHeadings(source).get(name);
+        else if (file.endsWith('.rst') && source.anchors && !/^l[1-9]\d*$/.test(name))
+          index=this.rstHeadings(source).get(name);
+        else continue;
+        if (!Number.isInteger(index)) continue;
       }
       const {title,line}=this.rows[source.start+index];
       targets.set(href,{file,index,title:title.slice(0,180),line});

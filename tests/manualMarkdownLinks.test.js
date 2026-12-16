@@ -101,7 +101,11 @@ test('local anchors use the current document, Markdown fragments, RST labels and
   assert.equal(calls[3].options.selection.line,1);
   assert.equal(await open('../notes.rst#missing'),false);
   assert.equal(await open('../../include/zephyr/kernel.h#L99'),false);
+  await fs.writeFile(path.join(root,'doc/notes.rst'),'.. _dev:api:\n.. _api:\n.. _API:');
+  assert.equal(await open('../notes.rst#api'),false,'duplicate targets cannot pick an arbitrary line');
   assert.equal(calls.length,4);
+  assert.ok(await open('../notes.rst#dev%3Aapi'));
+  assert.equal(calls[4].options.selection.line,0);
 });
 
 test('reject invalid targets, external paths and changed workspace or selection without triggering a jump',async t=>{
