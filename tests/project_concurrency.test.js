@@ -2787,6 +2787,80 @@ test('revisit comparison groups and locate either registration without aligning 
     }});
 });
 
+test('recover comparison groups and pages across peer revisits and direction swaps',browser_required,async t=>{
+  const model=view([file('src/queue.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); }',
+    'void consume(void) { k_sem_take(&done,K_FOREVER); }',
+    'void poll(void) { k_sem_take(&done,K_NO_WAIT); }',
+    'void dispatch(void) { post(); consume(); poll(); }',
+    ...Array.from({length:64},(_,i)=>'K_THREAD_DEFINE(worker_'+i+',1024,dispatch,0,0,0,5,0,0);'),
+    ...Array.from({length:20},(_,i)=>'K_THREAD_DEFINE(reader_'+i+',1024,consume,0,0,0,5,0,0);'),
+    ...Array.from({length:20},(_,i)=>'K_THREAD_DEFINE(writer_'+i+',1024,post,0,0,0,5,0,0);'),
+    'IRQ_CONNECT(7,1,dispatch,0,0);',
+    ...Array.from({length:10},(_,i)=>'void receive_'+i+'(void) { k_sem_take(&done,K_NO_WAIT); }\n'+
+      'K_THREAD_DEFINE(receiver_'+i+',1024,receive_'+i+',0,0,0,5,0,0);')
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,row)=>sent.push(row)});
+      document.body.append(panel.root);panel.update(model);
+      if (innerWidth<700) panel.root.style.width='260px';
+      const q=s=>panel.root.querySelector(s);
+      const group=name=>q('[data-group='+name+']').click();
+      const active=()=>q('[data-group][aria-expanded=true]')?.dataset.group;
+      const field=()=>q('.concurrency-entry-comparison input');
+      const find=value=>{field().value=value;field().dispatchEvent(new Event('input'));};
+      const first=()=>q('.concurrency-entry-option');
+      const page=()=>q('.concurrency-entry-options .concurrency-origin-pages button:last-child').click();
+      q('.concurrency-site').click();q('.concurrency-compare').click();
+      const pair=panel.finder.comparison,{origins}=pair,pin=panel.pinned;
+      group('shared');find('WORKER_');page();page();page();
+      const shared=origins.filter.matches,groups=origins.groups;
+      const stale=first();
+      check(stale.textContent.includes('worker_18'),'read a later shared page');
+      group('current');find('writer_');page();
+      group('peer');find('reader_');page();page();
+      const peer=origins.filter.matches;
+      pair.next.click();
+      check(!active() && !first() && !field().value,'new pair starts without inherited filters');
+      group('shared');find('IRQ 7');
+      check(first().textContent.includes('IRQ 7'),'another pair has its own shared group');
+      pair.prev.click();stale.click();
+      check(active()==='peer' && field().value==='reader_' && first().textContent.includes('reader_12') &&
+        groups===origins.groups && peer===origins.filter.matches && panel.pinned===pin,
+        'reuse the same partition and matched rows after returning to the first peer');
+      const exchange=()=>q('.concurrency-swap-accesses').click();
+      exchange();
+      check(active()==='current' && field().value==='reader_' && first().textContent.includes('reader_12') &&
+        groups===origins.groups && peer===origins.filter.matches,'exclusive group follows its real registration list across swaps');
+      group('peer');
+      check(field().value==='writer_' && first().textContent.includes('writer_6'),'reverse the other exclusive group independently');
+      group('shared');exchange();
+      check(active()==='shared' && field().value==='WORKER_' && first().textContent.includes('worker_18') &&
+        shared===origins.filter.matches && !sent.length && panel.pinned===pin,'shared filtering survives both directions without editor traffic');
+      group('shared');pair.next.click();
+      check(active()==='shared' && field().value==='IRQ 7','a new primary does not erase the unrelated pair');
+      pair.prev.click();
+      check(!active() && !first(),'an explicitly closed group stays closed');
+      group('shared');
+      check(first().textContent.includes('worker_18'),'closing keeps the saved page for the next explicit visit');
+      for (let i=0;i<10;i++) pair.next.click();
+      check(origins.recent.length===8 && !origins.recent.includes(groups),'evict least recently visited pairs');
+      for (let i=0;i<10;i++) pair.prev.click();
+      check(!active() && origins.groups!==groups,'a cold pair cannot pick up a different list');
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1 && !sent.length,'read locally without horizontal overflow');
+      pair.toggle.click();
+      check(!origins.recent.length && !origins.groups,'close releases all comparison partitions');
+      const large=Array.from({length:9000},(_,id)=>({id})),small=[large[0]];
+      const left=origins.groupsFor(large,small);
+      check(origins.groupsFor(small,large)===left,'an exchange reuses the large split without duplicating registrations');
+      const latest=origins.groupsFor(large,[large[1]]);
+      check(origins.recent.length===1 && origins.recent[0]===latest,'the registration budget can evict before the pair limit');
+    }});
+});
+
 test('shortest access paths preserve equal branches and stop at indirect and deferred work',browser_required,async t=>{
   const model=view([file('src/pipeline.c',[
     'K_SEM_DEFINE(done,0,1);',

@@ -1575,7 +1575,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.pair=pair;
       this.tabs=el('div','concurrency-origin-types');
       this.list=el('div','concurrency-entry-options');
-      this.visits=new Map();
+      this.recent=[];
       this.options=new Map();
       this.locations=el('div','concurrency-origin-types');
       this.filter=new entry_query(finder,this.list,()=>this.page(0),finder.panel.t('筛选本组入口','Filter this group'));
@@ -1591,53 +1591,88 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       };
     }
 
+    // Columns can share the exact same registration lists. Cache those lists
+    // as an unordered pair, not by their labels or the current screen side.
+    groupsFor(left,right) {
+      const index=this.recent.findIndex(item=>
+        (item.left===left && item.right===right) || (item.left===right && item.right===left));
+      let groups;
+      if (index>=0) [groups]=this.recent.splice(index,1);
+      else {
+        const rest=new Set(right),common=[],only=[];
+        for (const entry of left) (rest.delete(entry)?common:only).push(entry);
+        groups={left,right,common,only,other:[...rest],shared:new Set(common),visits:new Map()};
+      }
+      this.recent.unshift(groups);
+      // Keep at most eight pairs and 16k registrations, always allowing
+      // the active pair itself. No path nodes or controls are retained.
+      let total=0;
+      for (const [i,item] of this.recent.entries()) {
+        total+=item.left.length+item.right.length;
+        if (i && (i>=8 || total>16384)) {this.recent.length=i;break;}
+      }
+      return groups;
+    }
+
     show() {
       const {current,other,panel}=this.pair,{t}=panel;
       const left=current.access.entries,right=other.access.entries;
       if (this.left!==left || this.right!==right) {
-        this.reset();
+        this.reset(true);
         this.left=left;this.right=right;
         if (!left.length || !right.length) {
           this.note.textContent=t('有入口待确认，无法判断是否共用入口。','Unresolved entry. Shared reachability is unknown.');
           return;
         }
-        const rest=new Set(right),shared=[],only=[];
-        for (const entry of left) (rest.delete(entry)?shared:only).push(entry);
-        this.shared=new Set(shared);
-        this.group('shared',t('共同入口','Shared entries'),shared,[current,other]);
-        this.group('current',t('仅当前','Current only'),only,[current]);
-        this.group('peer',t('仅对照','Comparison only'),[...rest],[other]);
+        const groups=this.groups=this.groupsFor(left,right);
+        const reversed=groups.left!==left;
+        this.shared=groups.shared;
+        this.group('shared',t('共同入口','Shared entries'),groups.common,[current,other]);
+        this.group('current',t('仅当前','Current only'),reversed?groups.other:groups.only,[current]);
+        this.group('peer',t('仅对照','Comparison only'),reversed?groups.only:groups.other,[other]);
       }
       this.compare();
     }
 
-    reset() {
+    reset(retain=false) {
+      if (!retain) this.recent.length=0;
+      else if (this.groups) {
+        this.remember();
+        this.groups.open=this.active && this.filter.entries;
+      }
+      this.groups=undefined;
       this.clear_marks();
       this.pair.current.path.pending?.align();
       this.joins.show();
       this.filter.show();
       this.active=this.left=this.right=this.shared=undefined;
-      this.visits.clear();this.options.clear();this.locations.replaceChildren();
+      this.options.clear();this.locations.replaceChildren();
       this.markedEntries=this.sides=undefined;
       this.expanded=false;
       this.tabs.replaceChildren();this.list.replaceChildren();
     }
 
     group(kind,label,entries,sides) {
+      const open=()=>{
+        this.active=tab;
+        tab.setAttribute('aria-expanded','true');
+        this.sides=sides;
+        const saved=this.groups.visits.get(entries);
+        this.filter.show(entries,saved);
+        this.page(saved?.start || 0);
+      };
       const tab=button(label+' '+entries.length,()=>{
         if (!this.pair.live() || !this.tabs.contains(tab)) return;
         if (this.active===tab) return this.collapse();
         this.remember();
-        this.active=tab;
-        tab.setAttribute('aria-expanded','true');
-        this.sides=sides;
-        const saved=this.visits.get(tab);
-        this.filter.show(entries,saved);
-        this.page(saved?.start || 0);
+        open();
       });
       tab.dataset.group=kind;tab.disabled=!entries.length;
+      if (entries.length>result_page) tab.title=this.pair.panel.t('切回这对访问时恢复本组的筛选和页码',
+        'Return to this access pair to restore the group filter and page');
       tab.setAttribute('aria-expanded','false');
       this.tabs.append(tab);
+      if (this.groups.open===entries) open();
     }
 
     // At most three groups, all tied to the same registration lists.
@@ -1645,7 +1680,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     remember() {
       if (!this.active) return;
       this.active.setAttribute('aria-expanded','false');
-      if (!this.filter.root.hidden) this.visits.set(this.active,{
+      if (!this.filter.root.hidden) this.groups.visits.set(this.filter.entries,{
         ...this.filter.snapshot(),matches:this.filter.matches,start:this.start
       });
     }
