@@ -3110,28 +3110,53 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       finally {this.pendingPath=undefined;}
     }
 
+    // Keep row groups and lazy per-direction indexes together. Only the
+    // reachable-set view may share them between registrations of one handler.
+    results(scope,query,same) {
+      const {selected,calls,allObjects}=this.origin;
+      const source=allObjects?undefined:selected;
+      const recent=this.recentResults??=[];
+      const index=recent.findIndex(row=>row.scope===scope && row.source===source && row.query===query);
+      if (index>=0) {
+        const [hit]=recent.splice(index,1);
+        recent.unshift(hit);
+        return hit;
+      }
+      const terms=query.split(/\s+/);
+      const at=terms.find(word=>/^l\d+(?::\d+)?$/.test(word));
+      const base=same && !this.at && this.matched && query.startsWith(this.query)?this.matched:this.rows(scope);
+      const matched=base.filter(({row,text})=>(allObjects || !calls || calls.has(row)) &&
+        (!at || at==='l'+row.line || at===position(row).toLowerCase()) && terms.every(word=>text.includes(word)));
+      const groups=new Map([['all',matched]]);
+      for (const item of matched) {
+        if (!groups.has(item.kind)) groups.set(item.kind,[]);
+        groups.get(item.kind).push(item);
+      }
+      const result={scope,source,query,at,matched,groups,positions:new Map()};
+      if (query.length<=256 && matched.length<=maxSitesPerTarget) {
+        recent.unshift(result);
+        let size=0;
+        for (const [i,row] of recent.entries()) {
+          size+=row.matched.length;
+          if (i>=8 || size>maxSitesPerTarget*2) {recent.length=i;break;}
+        }
+      }
+      return result;
+    }
+
     filter(offset) {
       const {panel}=this,{t}=panel;
-      const {selected:origin,calls,allObjects}=this.origin;
+      const {selected:origin,allObjects}=this.origin;
       const scope=allObjects?panel.data.access.related(origin.entry):(this.local || origin?panel.selected:undefined);
       const query=this.input.value.toLowerCase().trim();
       const same=this.scopeKey===scope && (allObjects || this.source===origin);
       this.source=origin;
       if (this.rows && this.query===query && same) return this.select(this.kind,offset);
-      const terms=query.split(/\s+/);
-      const at=terms.find(word=>/^l\d+(?::\d+)?$/.test(word));
-      // Reuse the smaller candidate set as the reader refines the query.
       this.rows??=search_rows(panel.data);
-      const base=same && !this.at && this.matched && query.startsWith(this.query)?this.matched:this.rows(scope);
-      this.matched=base.filter(({row,text})=>(allObjects || !calls || calls.has(row)) &&
-        (!at || at==='l'+row.line || at===position(row).toLowerCase()) && terms.every(word=>text.includes(word)));
+      const {matched,at,groups,positions}=this.results(scope,query,same);
       this.query=query;this.scopeKey=scope;this.at=at;
-      this.groups=new Map([['all',this.matched]]);
-      this.positions=new Map();
-      for (const item of this.matched) {
-        if (!this.groups.has(item.kind)) this.groups.set(item.kind,[]);
-        this.groups.get(item.kind).push(item);
-      }
+      this.matched=matched;this.positions=positions;
+      this.groups=new Map(groups);
       if (origin && this.kind && !this.groups.has(this.kind)) this.groups.set(this.kind,[]);
       this.scope.setAttribute('aria-pressed',String(!!this.local));
       this.tags.replaceChildren(origin?this.origin.clear:this.scope);
@@ -3184,10 +3209,14 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.page(index-index%result_page);
     }
 
-    current() {
+    current_row() {
       const {panel}=this;
       const selected=panel.cards?.get(panel.pinned) || panel.links?.get(panel.pinned);
-      return this.indices.get(selected?.row || this.opening);
+      return selected?.row || this.opening;
+    }
+
+    current() {
+      return this.indices.get(this.current_row());
     }
 
     page(offset) {
@@ -3245,9 +3274,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         const at=Number.isInteger(row.column)?position(row):'L'+row.line;
         this.locate.title=[this.locate.textContent,label,row.path,at].join(' · ');
       }
-      // Browsing an unrelated page must not consume the pinned route's
-      // branch choices or a pending edit. Retain just one detached route.
-      if (!this.locate.hidden && this.origin.selected) {
+      // Browsing another page or filtering out the pin must not consume
+      // the chosen branch or a pending edit. Retain one detached route.
+      const masked=index===undefined && this.path.item && !this.path.preview &&
+        this.path.origin===this.origin.selected && this.path.item.row===this.current_row();
+      if ((!this.locate.hidden || masked) && this.origin.selected) {
         if (!this.preview) {
           this.preview=new access_path(this,item=>this.open(item));
           this.path.root.replaceWith(this.preview.root);

@@ -972,8 +972,24 @@ test('seek distant access pages and return to the pinned route without losing an
       check(slider.value==='1' && back.hidden && route()===selected && panel.finder.indices===indices &&
         document.activeElement===q('.concurrency-match[aria-pressed=true]') && panel.pinned===pin && sent.length===events,
         'return to the exact retained path and matching row without moving the editor');
+      const search=value=>input(q('.concurrency-find'),value);
+      search('notify');
+      check(route()?.textContent.includes('notify') && back.hidden,'preview an unrelated function when the pin is filtered out');
+      search('');
+      check(route()===selected && panel.pinned===pin && sent.length===events,
+        'clearing a filter restores the exact second call without opening the editor');
+      check(panel.finder.indices===indices,'restore the grouped access index with the pinned path');
       q('.concurrency-results .concurrency-route-change').click();
       const cancel=q('.concurrency-results .concurrency-route-cancel');
+      search('absent');
+      check(!route() && !q('.concurrency-match'),'allow an empty result during a branch edit');
+      search('notify');search('');
+      check(cancel===q('.concurrency-results .concurrency-route-cancel'),'a temporary filter preserves edits');
+      const rows=panel.finder.items;
+      search('publish L4');search('publish L40');
+      check(q('.concurrency-match').textContent.includes('L40:'),'extending an exact location expands the candidate set again');
+      search('');
+      check(panel.finder.items===rows && panel.finder.indices===indices,'reuse rows and positions on the same scope');
       input(slider,14);slider.dispatchEvent(new Event('change'));
       check(panel.root.scrollWidth<=panel.root.clientWidth+1,'access preview and locator fit narrow panels');
       back.click();
@@ -988,8 +1004,11 @@ test('seek distant access pages and return to the pinned route without losing an
       input(q('.concurrency-find'),'notify');
       check(back.hidden && slider.parentElement.hidden && all('.concurrency-match').length===2,
         'an excluded pin cannot replace a new search');
+      for (let i=0;i<18;i++) search('publish L'+(i+4));
+      check(panel.finder.recentResults.length<=8,'retain a bounded number of result sets');
       panel.update({...model,revision:8});back.click();
-      check(!panel.finder.rows && sent.length===visited,'detached actions cannot jump or index another revision');
+      check(!panel.finder.rows && !panel.finder.recentResults && sent.length===visited,
+        'detached actions cannot jump or index another revision');
     }});
 });
 
