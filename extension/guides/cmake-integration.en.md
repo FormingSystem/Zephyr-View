@@ -58,6 +58,8 @@ Under **Workspace → Environment setup**, check CMake, Ninja, a Python installa
 
   With multiple Zephyr SDK versions installed, Auto debug prefers the selected image’s `Zephyr-sdk_DIR`. If this entry is missing and the installation path is empty or points to a parent directory, `zephyr` and `iar` builds can use the absolute path of the image’s `arm-zephyr-eabi-objcopy` or `arm-zephyr-eabi-gcc` to locate the SDK for GDB and QEMU.
 
+  Auto debug also recognizes `zephyr/gnu`, `zephyr/llvm` and Zephyr builds that record `llvm` separately in `TOOLCHAIN_VARIANT_COMPILER`. If the SDK package path is missing, the Clang path under `llvm/bin` can identify a Zephyr SDK with an `sdk_version` marker. Reconfigure the image after changing SDKs to refresh its tool paths.
+
   For ARM QEMU targets, **Auto debug** uses the emulator recorded for the image first. If an explicit `-DQEMU` path fails, correct it and reconfigure. Without a usable record or an explicit path, setting `QEMU_BIN_PATH` limits the search for `qemu-system-arm` to the specified directories. Otherwise the search starts in the host tools of the SDK used for this image, then checks the system path.
 
   The picker also checks literal `--config` files under the SDK’s `cmake/zephyr/llvm/` directory, such as `clang_compiler_rt.cfg`, when `target.cmake` appends them directly to `TOOLCHAIN_C_FLAGS` at the end. Restore missing files and refresh the list. CMake resolves conditional flags and custom paths.

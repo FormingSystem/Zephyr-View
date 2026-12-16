@@ -42,6 +42,8 @@ To follow a type path in source, select a marked field or link, or select its de
 
 When a path has more than 10 field links, select the current link in the path bar to open **Find in type path**. Combine type, field, file, link number (`#3`) and line (`L42`) to filter the list. Each page shows up to 10 matches. Select **Current link** to clear the search and return to the selected link.
 
+If a path spans multiple steps and one step has parallel field links, choose **By step** in the search window. Each row shows how many fields match in each direction. Selecting a step restores its chosen field if it still matches, or the first matching field in that step. Choose **By link** to inspect individual links.
+
 When a class diagram or type path search spans at least three pages, drag the slider to preview a page’s result range and the first and last declaration lines. Release to change pages. The diagram stays in place until you select a result.
 
 For the same query, **Types**, **Members**, **Relationships** and other filters keep separate pages and scroll positions. Switch back to **Relationships** to continue from the last field you read. Changing the query or scope or rebuilding the index resets these positions.
@@ -265,6 +267,8 @@ When several calls match, use the arrows beside **Match** in the walkthrough bar
 
 When you step onto a call outside the matches, **Match** shows a dash. Its arrows jump to the nearest matching call in each direction. Reopen **Call path** to see the same search at the current level.
 
+With at least three matching calls, select the **Match** count to jump to one directly. Each row shows its original level, caller, callee and source position. Use `↑`, `↓`, `Home` or `End` to move, `Enter` to open and `Esc` to cancel.
+
 In a narrow split, the trail shows the direct caller, call site and current function on one line as you step through calls. Select **…** and its count to reveal earlier levels. Choose **Collapse levels** or press `Esc` in the trail to restore the compact view without losing your place.
 
 **Compare paths from one entry.** If `main` can also call `save_config` directly, choose a path on the row for `main` in the entry list.
@@ -395,6 +399,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
    In **Access overview** or **Choose comparison site**, enter `K_FOREVER ready L3-4` to match arguments and branch conditions on lines 3 and 4. Specify a column such as `L3:25` to distinguish calls on the same line. Hover to see the full condition.
 
    If a function accesses the same object more than 12 times in one direction, drag the slider to preview the source position, arguments and branch condition. Release it and choose **Compare with current** to keep your place in the editor. Choose **Open** or press `Enter` on the slider to visit the source. Select **Back to current** or press `Esc` to cancel the preview.
+
+   In a narrow split, click the two source positions to show the access controls. Click again or press `Esc` to collapse them. With the summary focused, use `←` and `→` to switch comparison sites while keeping both sets of entry points and conditions in view.
 
    After you select a result, **Previous comparison** and **Next comparison** visit only matching accesses. **Choose comparison site** reopens on the current page. If multiple entries reach the same access, check the entry name and registration location. After paging or filtering, choose **Locate selected comparison site** to check your selection. Choose **Back to results** or press `Esc` to return to the previous results page. Editing the query and closing without choosing a result keeps the prior filter. **Clear filter** preserves both positions. Changing the operation also clears the filter.
 
@@ -622,6 +628,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
 6. Choose **All**, **Variables** or **Watches** and optionally turn on **Changes only**. Combine names, types, previous values and current values with spaces, as in `count int 42`. Each row must match every term. Each scope remembers its scroll position. Stepping keeps the query. Press `Esc` in the filter box or choose **Clear filters** to clear the query, turn off **Changes only** and return to **All**. When the debugger provides a unique expression, choose **Watch** beside the variable to add it. **Reveal watch** moves to the corresponding expression, temporarily showing a hidden watch with the **Outside filter** label. Choose **Back to variable** or press `Esc` on that row to restore the original variable and scroll position.
 
    Select an underlined watch expression to reveal a loaded variable. A link appears only when the expression uniquely identifies a variable you can watch. Choose **Back to watch** or press `Esc` to restore the group, filter and scroll position. Neither action evaluates the expression or reads variables again.
+
+   After viewing an array element during a stop, you can follow an underlined watch such as `ring[71]` back to its cached page. Choose **Back to watch** to restore the page you came from. The link expires when the page leaves the cache or execution resumes.
 
    Separate filter terms with spaces. To replace the last term, click **↶** beside the result count. Focus returns to the search box with your group and **Changes only** or **Differences only** selection intact.
 

@@ -121,6 +121,8 @@ Chapter navigation is available for directories with 2 to 128 entries. A filter 
 
 A group name can have a nested list beneath it. If two chapters are called `Setup`, enter `USB Setup` above the directory to narrow the list. When you open a chapter, **Contents** lists only the matches and shows their group paths, such as `Drivers › USB`. Going back restores the filter and focuses the last link you read.
 
+In grouped directories with more than 12 chapters, use the group selector above the list. Choose `Drivers` to include its SPI and USB chapters, or `Drivers › USB` to search just that branch. The number beside a group is its total chapter count. In the filter box, press `Esc` to clear the text and again to restore all groups.
+
 To jump directly between chapters, select the number in **Contents**. Enter part of a title or path, or type `#3` to find the third entry in the filtered list. The current chapter is highlighted. Press `Esc` to dismiss the list without losing your place.
 
 To compare two chapters from the same directory, select **⇄ #number** to switch to the last one you read. Select it again to switch back. Hover to see the title. The reader remembers the section and reading position for up to eight recent directory entries. At the same pane width it reserves space for illustrations while they load. Updating the documents or rebuilding the index clears these positions.
