@@ -535,7 +535,7 @@ function check_adjacent_picker(check,t) {
   const rows=()=>dialog().querySelectorAll('.uml-find-results button');
   const select=kind=>dialog().querySelector('[data-kind="'+kind+'"]').click();
   const filter=s=>{const field=dialog().querySelector('input');field.value=s;field.dispatchEvent(new Event('input'));};
-  const close=()=>dialog().querySelector('.uml-find-bar button').click();
+  const close=()=>dialog().querySelector('.uml-find-bar button:last-child').click();
   check(!view.index.adjacent && q('.uml-adjacent-find').textContent==='1 / 7','relationship index stays lazy');
   open();
   check(dialog().open && rows().length===10 && dialog().scrollWidth<=dialog().clientWidth+1 &&
@@ -599,6 +599,41 @@ function check_adjacent_picker(check,t) {
   check(progress().endsWith('2 / 2') && q('.uml-hit.picked').dataset.umlEdge==='26','forward resumes the walk');
   open();check(dialog().querySelector('input').value==='L5101' && rows()[1].hasAttribute('aria-current'),
     'reopen at the exact match and filter');
+  const byType=()=>q('.uml-by-type').click(),types=()=>q('.uml-peer-back').click();
+  const peer=id=>q('[data-peer="'+id+'"]');
+  byType();
+  check(rows().length===1 && dialog().getAttribute('aria-label').includes(t('相邻类型','Adjacent types')) &&
+    peer('n24').hasAttribute('aria-current') &&
+    peer('n24').textContent.includes(t('传入','Incoming')+' 2'),'fold the two filtered reverse fields into one source type');
+  filter('');select('all');
+  check(rows().length===10 && dialog().querySelector('.uml-find-seek').max==='3','page the grouped types independently');
+  dialog().querySelector('.uml-find-bar:last-child button:last-child').click();
+  dialog().querySelector('.uml-find-bar:last-child button:last-child').click();
+  check(peer('n24').textContent.includes(t('传出','Outgoing')+' 1') && peer('n0').textContent.includes(t('自身','Self')+' 1'),
+    'keep reciprocal and self directions distinct and count a loop only once');
+  peer('n24').click();
+  check(rows().length===3 && q('.uml-peer-back').textContent.includes('Type24') && q('[data-kind=self]').disabled &&
+    dialog().scrollWidth<=dialog().clientWidth+1,'drill into a single peer, retaining its own direction totals');
+  types();
+  check(peer('n24')===document.activeElement && jumps.length===0 && view.back.length===before+1,
+    'return to the same type page and focus without touching the diagram or editor');
+  peer('n25').click();
+  {
+    const toggle=dialog().querySelector('.uml-find-current');
+    toggle.click();check(dialog().querySelector('[aria-current]').dataset.result==='edge:26','peek at a field beyond the chosen peer');
+    toggle.click();check(rows().length===1 && rows()[0].dataset.result==='edge:24','restore exact type scope after preview');
+  }
+  types();peer('n24').click();
+  rows()[1].click();
+  const scoped=view.adjacentWalk.rows;
+  step(-1).click();step(-1).click();
+  check(view.selected==='edge:26' && view.adjacentWalk.rows===scoped && progress().endsWith('3 / 3'),
+    'wrap within the selected type, not the entire hub');
+  q('.uml-back').click();q('.uml-forward').click();open();
+  check(rows().length===3 && !q('.uml-peer-back').hidden && q('.uml-peer-back').textContent.includes('Type24') &&
+    dialog().querySelector('[aria-current]').dataset.result==='edge:26' && progress().endsWith('3 / 3'),
+    'back and forward restore a peer walk by identity');
+  types();byType();
   filter('');select('outgoing');rows()[0].click();
   const crossing=step(-1),trail=view.back.length;
   crossing.click();
@@ -636,7 +671,18 @@ function check_adjacent_picker(check,t) {
   view.update(graph,false,source,3);view.visit('n0');open();
   check(rows().length===10 && !view.index.adjacent.has('n0') && !view.index.rows,
     'show oversized hubs a page at a time without retaining more than 2048 relationship rows');
+  byType();
+  check(rows().length===10 && dialog().querySelector('.uml-find-seek').max==='54' && !view.index.adjacent.has('n0'),
+    'group oversized hubs on demand without caching the hub');
   close();
+  nodes[27].name=nodes[26].name='SameName';nodes[27].file='file:///other.h';
+  view.update(graph,false,source,4);open();filter('SameName');byType();
+  check(rows().length===2 && peer('n27').textContent.includes('other.h'),'same-named types in different headers stay distinct');
+  peer('n27').click();rows()[0].click();
+  check(view.adjacentWalk.rows.length===4 && view.adjacentWalk.rows.every(row=>row.edge.from==='n27') &&
+    !view.index.adjacent.has('n0') && !view.index.rows,'field walk uses the peer identity, not the display name');
+  open();types();peer('n26').click();close();
+  check(view.adjacentFilter.peer==='n27','cancelling another peer search keeps the committed type walk');
   view.dispose();view.root.remove();
 }
 
