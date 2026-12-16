@@ -121,13 +121,14 @@ function resourceKind(file,bundled) {
 // distinct from ordinary Markdown links and from other west modules.
 const zephyrPrefix='zephyr-file:';
 function zephyrResource(target) {
-  const match=/^([\w./+-]+?)(?:#(L([1-9]\d*)(?:-L([1-9]\d*))?))?$/.exec(target);
+  const match=/^([\w.,/+-]+?)(?:#(L([1-9]\d*)(?:-L([1-9]\d*))?))?$/.exec(target);
   if (!match || (match[4] && Number(match[4])<Number(match[3]))) return;
   const file=match[1].replace(/\/$/,''),fragment=match[2] || '';
   if (file.split('/').some(part=>!part || part.startsWith('.') || part.endsWith('.'))) return;
   if (match[1].endsWith('/') && (fragment || path.posix.extname(file))) return;
   if (documentFile.test(file) && file.startsWith('doc/')) return {file,fragment,kind:fragment?'source':'document'};
-  if (source.test('/'+file) || /\.(?:py|sh|toml|txt|defconfig|in|tmpl)$/i.test(file) ||
+  if (/(?:^|\/)(?:Makefile|README(?:\.en)?\.rst)$/i.test(file) ||
+      source.test('/'+file) || /\.(?:py|sh|toml|txt|defconfig|in|tmpl)$/i.test(file) ||
       /^(?:VERSION|LICENSE)$/.test(file)) return {file,fragment,kind:'source'};
   if (!fragment && !path.posix.extname(file)) return {file,fragment,kind:'folder'};
 }

@@ -146,6 +146,19 @@ test('Markdown source ranges select through the end of the last line across C an
   assert.equal(calls.length,8);
 });
 
+test('Zephyr roles distinguish Makefiles, test READMEs and vendor-prefixed bindings from directories',async t=>{
+  const root=await checkout(t),{api,calls}=harness();
+  const item={kind:'doc',file:'doc/notes.rst'};
+  for (const name of ['doc/Makefile','tests/net/README.rst','dts/bindings/vendor,modem.yaml']) {
+    const target=path.join(root,name);
+    await fs.mkdir(path.dirname(target),{recursive:true});
+    await fs.writeFile(target,'text');
+    assert.ok(await openManualLink(api,file(extension),root,item,'zephyr-file:'+name,current));
+    assert.equal(calls.at(-1).uri.fsPath,target);
+    assert.equal(calls.at(-1).name,'source');
+  }
+});
+
 test('Zephyr file roles open only the active checkout with bounded lines or reveal a directory',async t=>{
   const root=await checkout(t),{api,calls}=harness();
   const item={kind:'doc',file:'doc/notes.rst'};

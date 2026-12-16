@@ -13,7 +13,7 @@ const {createManual,selectedTerm,markup} = require('../extension/manualSearch');
 
 test('Zephyr file roles retain captions, offsets, chapter navigation and literal code',()=>{
   const index=new ManualIndex();
-  const source=['Device samples','==============','','See :zephyr_file:\x60kernel/timer.c#L2-L4\x60 and :zephyr_file:\x60API<include/zephyr/kernel.h>\x60.',
+  const source=['Device samples','==============','','See :zephyr_file:\x60kernel/timer.c#L2-L4\x60 and :zephyr_file:\x60API\n <include/zephyr/kernel.h>\x60.',
     'Read :zephyr_file:\x60guide <doc/start.rst>\x60 and :zephyr_file:\x60tests/kernel/\x60.',
     'Ignore :zephyr_file:\x60../private.c\x60 and :zephyr_file:\x60other:src/user.c\x60.',
     '','.. code-block:: rst','','   :zephyr_file:\x60kernel/ignore.c\x60'].join('\n');

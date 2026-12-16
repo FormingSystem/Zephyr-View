@@ -353,7 +353,7 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
       if (!context) token.offset=from;
       tokens.push(token);
     };
-    const markup=/:([\w:.-]+):\x60([^\x60\n]+)\x60|\x60\x60([^\x60\n]+)\x60\x60|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^*\s\n][^*\n]*)\*(?!\w)/g;
+    const markup=/:([\w:.-]+):\x60([^\x60\n]+(?:\n[ \t]*<[^<>\x60\n]+>)?)\x60|\x60\x60([^\x60\n]+)\x60\x60|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^*\s\n][^*\n]*)\*(?!\w)/g;
     let at=offset;
     for (const match of source.matchAll(markup)) {
       const [full,role,value,literal,strong,emphasis]=match;
