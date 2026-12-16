@@ -1450,7 +1450,8 @@ test('checkout, package and compiler views share only current declarations acros
   assert.deepEqual(first[2],[sdk]);
   assert.deepEqual(first[3].options.map(row=>row.family),['gnu','llvm']);
   assert.deepEqual(await refresh(),first);
-  for (const file of [host,script,version,path.join(base,'cmake/toolchain/zephyr/generic.cmake')])
+  assert.equal(reads.get(script),2,'external integration is checked on each refresh');
+  for (const file of [host,version,path.join(base,'cmake/toolchain/zephyr/generic.cmake')])
     assert.equal(reads.get(file),1,file);
 
   await fs.writeFile(version,'0.9');
@@ -1923,6 +1924,28 @@ test('SDK choices reuse parsed checkout requirements and notice version and fami
   clearToolchainDiscovery();
   await choose();
   assert.equal(parses,5);
+});
+
+test('external SDK directives refresh even when a same-size rewrite shares the same file timestamps',async t=>{
+  const {base,root}=await fixture(t);
+  const rule=family=>'if(TOOLCHAIN_VARIANT_COMPILER STREQUAL '+family+')\nendif()';
+  const script=await put(root,'cmake/toolchain/vendor/generic.cmake',rule('gnu'));
+  const stat=fs.stat,read=fs.readFile;
+  const stamp=await stat(script,{bigint:true});
+  // Reproduce two writes in one clock tick without relying on filesystem timing.
+  t.mock.method(fs,'stat',async(file,...args)=>file===script ? stamp : stat(file,...args));
+  let reads=0;
+  t.mock.method(fs,'readFile',(file,...args)=>{
+    if (file===script) reads++;
+    return read(file,...args);
+  });
+  const variants=()=>catalog.toolchain_variants(base,root);
+  assert.deepEqual(await variants(),['vendor','vendor/gnu']);
+  await fs.writeFile(script,rule('iar'));
+  assert.equal((await stat(script,{bigint:true})).size,stamp.size);
+  const batch=await Promise.all(Array.from({length:8},variants));
+  assert.deepEqual(batch,Array.from({length:8},()=>['vendor','vendor/iar']));
+  assert.equal(reads,2,'one fresh vendor file per batch across concurrent requests');
 });
 
 test('variant pickers share parsed families by content but recheck each integration and checkout',async t=>{

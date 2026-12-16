@@ -832,7 +832,13 @@ async function toolchain_variants(base,root=base) {
     const pending=dirs.values();
     async function worker() {
       for(const name of pending) {
-        const integration=await declaration(path.join(location,name,'generic.cmake'));
+        const version=await metadataVersion(path.join(location,name,'generic.cmake'));
+        if (!version) continue;
+        // An external toolchain root can regenerate a selector in place
+        // (e.g. gnu -> iar) within one filesystem tick. Share pending I/O
+        // across pickers, then reuse only the parser keyed by actual text.
+        const integration=root===base ? await readDeclaration(version)
+          : await probeCompilerPath('external-variant',version.source,()=>text(version.source));
         if(!integration)continue;
         choices.add(name);
         if (!families || !integration.includes('TOOLCHAIN_VARIANT_COMPILER')) continue;
