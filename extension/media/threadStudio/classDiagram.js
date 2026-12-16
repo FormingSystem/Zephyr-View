@@ -362,10 +362,11 @@ globalThis.ZephyrClassDiagram = (() => {
       members?t('查找成员','Find member')+' · '+index.labels.get(members.node.id):
       route?t('在类型路径中查找','Find in type path'):t('在类图中查找','Find in class diagram');
     function dismiss() {
+      if (comparison) {comparison=undefined;positions.clear();}
       dialog.close();
       if (local) dialog.remove();
     }
-    const close=button(t('关闭','Close'),dismiss);
+    const close=button(t('关闭','Close'),cancel);
     const search=el('input','');
     search.type='search';
     search.placeholder=adjacent?t('类型、字段、文件、#组号或 L42','Type, field, file, #group or L42'):
@@ -386,7 +387,12 @@ globalThis.ZephyrClassDiagram = (() => {
     const hint=el('span','uml-find-preview',firstHint,lastHint);
     hint.setAttribute('aria-hidden','true');
     const footer=el('div','uml-find-bar',prev,seek,count,hint,next);
-    const dialog=el('dialog','uml-finder',header,search,kinds,results,footer);
+    const currentLabel=members?(view.memberIndex(members.node)===undefined?t('当前页','Current page'):t('当前成员','Current member')):
+      route?t('当前段','Current link'):t('当前项','Current item');
+    const current=button(currentLabel,toggleCurrent,members?'uml-member-current':route?'uml-path-current':'uml-find-current');
+    const queryRow=route || members?search:el('div','uml-find-query',search,current);
+    const dialog=el('dialog','uml-finder',header,queryRow,kinds,results,footer);
+    dialog.oncancel=cancel;
     const saved=members && view.memberMatch?.id===members.node.id?view.memberMatch:undefined;
     let linkToggle,linked=Boolean(saved?.linked);
     dialog.setAttribute('aria-label',title);
@@ -396,7 +402,44 @@ globalThis.ZephyrClassDiagram = (() => {
     view.root.append(dialog);
     // One query only. Keep row references and positions, never inactive DOM pages.
     const positions=new Map();
-    let kind='all',page=0,matches=entries,scope,previous,position,pending;
+    let kind='all',page=0,matches=entries,scope,previous,position,pending,comparison,currentRank;
+    // Index the unfiltered list once per scope. A preview swaps only the
+    // active row references, leaving the per-tab scroll positions intact.
+    function selectedIndex() {
+      if (members || !view.selected) return;
+      const owner=adjacent || route || index;
+      if (!owner.ranks) {
+        owner.ranks=new Map();
+        entries.forEach((row,i)=>owner.ranks.set(row.key,i));
+      }
+      return owner.ranks.get(view.selected);
+    }
+    function restoreResults() {
+      const {value,kind:id,linked:only,rows,number,top}=comparison;
+      comparison=undefined;
+      search.value=value;markKind(id);setLinked(only);
+      matches=rows;page=number;
+      return top;
+    }
+    function cancel() {
+      if (comparison && !local && !route) {
+        const top=restoreResults();
+        pending={value:search.value,kind,page,top};
+      }
+      dismiss();
+    }
+    function toggleCurrent() {
+      if (!dialog.open || view.stale || scope) return;
+      if (comparison) {
+        const top=restoreResults();
+        return show(page,top);
+      }
+      comparison={value:search.value,kind,linked,rows:matches,number:page,top:results.scrollTop};
+      search.value='';markKind('all');setLinked(false);
+      if (members) filter(0,true,true);
+      else {matches=entries;show(Math.floor((currentRank ?? 0)/resultPage));}
+      revealCurrent();
+    }
     // Bind a committed search to its diagram location. A later draft or
     // cancelled search must not overwrite the previous history entry.
     function choose(run) {
@@ -465,7 +508,7 @@ globalThis.ZephyrClassDiagram = (() => {
           if (!dialog.open) return;
           if (!local && !route) return choose(()=>view.locate(row,kind));
           dismiss();
-          if (route) view.showPathLink(row.edgeIndex);
+          if (route) {view.path.query=search.value;view.showPathLink(row.edgeIndex);}
           else if (adjacent) view.locateAdjacent(matches,start+i,kind,search.value.trim());
           else if (members) {
             const query=search.value.trim();
@@ -480,20 +523,22 @@ globalThis.ZephyrClassDiagram = (() => {
         return kind==='types' && !scope?typeRow(row,choice):choice;
       });
       results.replaceChildren(...buttons);
+      current.textContent=comparison?t('返回结果','Back to results'):currentLabel;
+      if (!members && !route) current.hidden=!comparison && (Boolean(scope) || currentRank===undefined || !!results.querySelector('[aria-current]'));
       if (!buttons.length) results.append(el('small','',t('没有匹配项','No matches')));
       results.scrollTop=top;
     }
-    function filter(number=0,follow=false,current=false) {
+    function filter(number=0,follow=false,preferSelection=false) {
       matches=matchedRows(scope?.rows || entries,kind,search.value,{members,route,adjacent,linked});
       if (route) view.path.query=search.value;
       if (adjacent && follow) {
-        const position=matches.findIndex(row=>row.page===view.page && row.key===view.selected);
+        const position=matches===entries?(currentRank ?? -1):matches.findIndex(row=>row.page===view.page && row.key===view.selected);
         const anchor=position<0?matches.findIndex(row=>row.page===view.page):position;
         number=Math.floor(Math.max(0,anchor)/resultPage);
       } else if (members && follow) {
         const {node,offsets}=members,start=view.openCards.get(node.id) || 0;
         const selected=view.memberIndex(node);
-        const anchor=selected!==undefined && (current || view.memberPage(selected)===start)?selected:start;
+        const anchor=selected!==undefined && (preferSelection || view.memberPage(selected)===start)?selected:start;
         let offset=offsets[anchor];
         if (anchor===selected) {
           for (let i=offset;i<offsets[anchor+1];i++) {
@@ -504,7 +549,7 @@ globalThis.ZephyrClassDiagram = (() => {
         if (offset<0) {search.value='';setLinked(false);return filter(0,true);}
         number=Math.floor(offset/resultPage);
       } else if (follow) {
-        const position=matches.findIndex(row=>row.key===view.selected);
+        const position=matches===entries?(currentRank ?? -1):matches.findIndex(row=>row.key===view.selected);
         if (position<0 && search.value) {search.value='';return filter(0,true);}
         number=Math.floor(Math.max(0,position)/resultPage);
       }
@@ -515,11 +560,12 @@ globalThis.ZephyrClassDiagram = (() => {
     }
     function markKind(id) {
       kind=id;
-      for (const item of kinds.children) item.setAttribute('aria-pressed',String(item.dataset.kind===id));
+      for (const item of kinds.children) if (item.dataset.kind) item.setAttribute('aria-pressed',String(item.dataset.kind===id));
     }
     function selectKind(id) {
       const active=linked?'linked':kind;
       if (id===active) return;
+      if (comparison) {comparison=undefined;positions.clear();}
       positions.set(active,{matches,page,top:results.scrollTop});
       if (members) setLinked(id==='linked');
       else markKind(id);
@@ -533,11 +579,6 @@ globalThis.ZephyrClassDiagram = (() => {
       linkToggle?.setAttribute('aria-pressed',String(value));
     }
     if (route || members) {
-      const label=members?(view.memberIndex(members.node)===undefined?t('当前页','Current page'):t('当前成员','Current member')):
-        t('当前段','Current link');
-      const current=button(label,()=>{
-        positions.clear();search.value='';setLinked(false);filter(0,true,true);revealCurrent();
-      },members?'uml-member-current':'uml-path-current');
       if (members?.links.length && members.links.length<entries.length) {
         linkToggle=button(t('仅看关系','Linked only')+' · '+members.links.length,()=>{
           selectKind(linked?'all':'linked');
@@ -558,7 +599,7 @@ globalThis.ZephyrClassDiagram = (() => {
       }
       if (adjacent && kinds.childElementCount<=2) kinds.remove();
     }
-    search.oninput=()=>{positions.clear();scope=previous=pending=undefined;filter();};
+    search.oninput=()=>{positions.clear();scope=previous=pending=comparison=undefined;filter();};
     search.onkeydown=event=>{
       if (event.isComposing) return;
       const first=results.querySelector('button');
@@ -569,6 +610,7 @@ globalThis.ZephyrClassDiagram = (() => {
       get position(){return position;},
       restore(saved){position=pending=saved;},
       open(ambiguous){
+        currentRank=selectedIndex();
         let top;
         if (adjacent) {
           const last=view.adjacentFilter;

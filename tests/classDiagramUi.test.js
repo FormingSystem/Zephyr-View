@@ -372,6 +372,10 @@ function check_class_finder(check,t) {
   shared.dispatchEvent(new PointerEvent('pointerout',{bubbles:true}));
   member('[data-member-page=prev]').click();searchMembers();
   filterMembers('missing');q('.uml-member-current').click();
+  check(q('.uml-member-current').textContent===t('返回结果','Back to results'),'the field shortcut can restore the search');
+  q('.uml-member-current').click();
+  check(q('.uml-member-dialog input').value==='missing' && !choices().length,'preserve an empty filter for editing');
+  q('.uml-member-current').click();
   check(q('.uml-member-dialog [aria-current]').dataset.result==='edge:1','recover the selection after browsing another page');
   q('.uml-member-dialog .uml-find-bar button:last-child').click();
   check(!member('.uml-evidence'),'closing the search leaves the displayed member range alone');
@@ -500,7 +504,16 @@ function check_adjacent_picker(check,t) {
   check(view.index.adjacent.get('n0')===cached && dialog().querySelector('input').value==='backup' &&
     rows()[0].hasAttribute('aria-current') && dialog().querySelector('[data-kind=incoming]').getAttribute('aria-pressed')==='true',
     'reuse the local index and resume the chosen search');
-  filter('active');rows()[0].click();
+  filter('active');
+  const peek=dialog().querySelector('.uml-find-current');
+  check(peek && !peek.hidden,'offer to revisit the selected link outside the filter');
+  peek.click();
+  check(dialog().querySelector('[aria-current]').dataset.result==='edge:26' && !view.index.rows &&
+    dialog().scrollWidth<=dialog().clientWidth+1,'show the exact incoming declarator without a global index');
+  peek.click();
+  check(dialog().querySelector('input').value==='active' && rows().length===1 && rows()[0].dataset.result==='edge:25' &&
+    dialog().querySelector('[data-kind=incoming]').getAttribute('aria-pressed')==='true','restore the incoming filter');
+  rows()[0].click();
   check(q('.uml-focus')===center && q('button[data-uml-edge="25"]')===wire && wire.classList.contains('picked'),
     'reuse cards and the exact parallel wire when the group stays visible');
   q('.uml-back').click();open();
@@ -663,6 +676,16 @@ function check_parallel_fields(check,t) {
   const top=list.scrollTop,node=list.firstElementChild;
   tab('relations');
   check(node===list.firstElementChild && top>0,'the active tab does not repaint or reset the list');
+  const peek=q('.uml-finder[open] .uml-find-current'),originalGrid=q('.uml-focus');
+  check(peek && !peek.hidden,'offer a way to compare a remote page with the selected relationship');
+  peek.click();
+  check(list.querySelector('[aria-current]').dataset.result==='edge:5' && peek.textContent===t('返回结果','Back to results') &&
+    view.selected==='edge:5' && q('.uml-focus')===originalGrid && !jumps.length,'preview just the active item without touching the diagram');
+  peek.click();
+  check(list.firstElementChild.dataset.result==='edge:1190' && list.scrollTop===top &&
+    q('[data-kind=relations]').getAttribute('aria-pressed')==='true','restore the exact page, scroll and tab');
+  peek.click();q('.uml-finder[open] .uml-find-bar button').click();q('.uml-find').click();
+  check(list.firstElementChild.dataset.result==='edge:1190' && list.scrollTop===top,'closing during comparison keeps the original result list');
   tab('members');q('.uml-finder[open] .uml-find-bar:last-child button:last-child').click();
   list.scrollTop=46;
   const memberTop=list.scrollTop,memberFirst=list.firstElementChild.dataset.result;
@@ -672,9 +695,12 @@ function check_parallel_fields(check,t) {
   tab('members');
   check(list.firstElementChild.dataset.result===memberFirst && memberTop>0 && list.scrollTop===memberTop,
     'independent member position survives a round trip');
-  const query=q('.uml-finder[open] input');
+  const query=q('.uml-finder[open] input'),lookup=view.index.ranks;
   query.value='rx_22';query.dispatchEvent(new Event('input'));tab('relations');
   check(list.firstElementChild.dataset.result==='edge:21' && !list.scrollTop,'discard every previous page on query changes');
+  peek.click();peek.click();
+  check(lookup && view.index.ranks===lookup && list.firstElementChild.dataset.result==='edge:21' && query.value==='rx_22',
+    'preview reuses the selection index and restores the filtered page');
   query.value='';query.dispatchEvent(new Event('input'));tab('members');
   check(q('.uml-finder[open] .uml-find-seek').value==='1','clearing search starts a fresh comparison');
   tab('relations');
@@ -712,6 +738,10 @@ function check_parallel_fields(check,t) {
   previewResults();
   const filter=q('.uml-path-dialog input');
   filter.value='L1299';filter.dispatchEvent(new Event('input'));
+  q('.uml-path-current').click();
+  check(q('.uml-path-dialog [aria-current]') && view.path.query==='L1299','preview the current link without clearing the path query');
+  q('.uml-path-current').click();
+  check(filter.value==='L1299','restore the path filter');
   q('.uml-path-dialog [data-result="edge:1199"]').click();
   const pathBar=q('.uml-path'),origin=view.back.length;
   const pathEditor=document.createElement('input');document.body.append(pathEditor);pathEditor.focus();

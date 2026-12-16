@@ -27,6 +27,9 @@
 .uml-find-bar,.uml-find-kinds {display:flex; align-items:center; gap:.2em;}
 .uml-find-bar {justify-content:space-between;}
 .uml-find-kinds {flex-wrap:wrap;}
+.uml-find-query {display:flex; align-items:center; gap:.25em;}
+.uml-finder .uml-find-query input {flex:1;}
+.uml-find-current {color:var(--uml-action); flex:none;}
 .uml-finder input {min-width:0; flex:none; font:inherit; border:1px solid var(--uml-border); border-radius:3px; padding:.38em .5em;
   color:var(--vscode-input-foreground,inherit); background:var(--vscode-input-background,var(--vscode-editor-background));}
 .uml-finder button {padding:.32em .5em;}
