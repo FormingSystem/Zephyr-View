@@ -162,7 +162,7 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       canvas.camera.scale=.45;canvas.camera.x=-3000;canvas.camera.apply();
       next.click();at(main,2);check(canvas.camera.scale===.45,'stepping preserves low zoom');
       const camera=[canvas.camera.x,canvas.camera.y].join();
-      const press=key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      const press=(key,shiftKey=false)=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,shiftKey,bubbles:true,cancelable:true}));
       const anchor=canvas.selected,count=events.length;
       next.click();
       const [yes,no]=options(),preview=()=>root.querySelector('.pan-edge.step-preview');
@@ -283,10 +283,35 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       check(branches().length===1 && document.activeElement===branches()[0] && field().value.includes('case 30'),
         'match only returns from another page without retyping');
       nearby.click();terms('L3-5');
-      check(nearby.hidden && branches().length===3 && !root.querySelector('.step-hit'),'editing clears nearby mode');
+      check(!nearby.hidden && branches().length===3 && !root.querySelector('.step-hit'),'editing clears nearby mode');
+      const seek=root.querySelector('.pan-step-matches');
+      check(seek.hidden,'compact filter before entering nearby mode');
+      terms('L7-32');
+      const matches=menu.rows;
+      field().focus();press('F3',true);
+      check(document.activeElement.textContent.includes('case 29') && menu.start===24,'previous wraps to last match');
+      nearby.click();
+      check(!seek.hidden && menu.start===24 && branches()[5].classList.contains('step-hit') &&
+        branches()[5].textContent.includes('26/26'),'context centered on a later filtered page');
+      const staleSeek=seek.firstChild;
+      seek.lastChild.click();
+      check(menu.start===0 && document.activeElement===branches()[4] && branches()[4].textContent.includes('1/26'),
+        'mouse wraps through filtered matches in source order');
+      const retained=branches();
+      press('F3');
+      check(branches().every((node,i)=>node===retained[i]) && root.querySelectorAll('.step-rank').length===1 &&
+        branches()[5].textContent.includes('2/26'),'same-page next moves the marker without replacing choices');
+      press('F3',true);press('F3',true);press('PageUp');nearby.click();
+      check(menu.rows===matches && menu.start===24 && document.activeElement===branches()[1] &&
+        document.activeElement.textContent.includes('case 29'),'restore filtered page even after paging away');
+      press('F3');check(document.activeElement===branches()[0] && menu.start===0,'next wraps to the first filtered choice');
+      terms('L10');terms('l7-32');
+      check(menu.rows===matches && menu.queries.size<=4,'bounded reuse without rescanning after edits');
+      terms('routes.c');
+      check(nearby.hidden && seek.hidden && events.length===issued,'no redundant context for the full list');
       terms('routes.c L33: case 30');
       field().focus();press('Escape');next.click();
-      nearby.click();
+      nearby.click();staleSeek.click();
       check(events.length===issued && branches().length===1 && field()===document.activeElement,'stale toggle cannot affect a reopened picker');
       check(canvas.flowSteps.menu===menu && field().value.includes('case 30') && events.length===issued,'resume this decision without rebuilding its text');
       press('Enter');at(routes,33);

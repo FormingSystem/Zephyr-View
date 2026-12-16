@@ -347,7 +347,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     dismiss() {
       this.preview();
       this.menu=this.filter=this.list=this.options=undefined;
-      this.range=this.left=this.right=this.nearby=undefined;
+      this.range=this.left=this.right=this.nearby=this.matchControls=undefined;
       this.direction=undefined;
       this.choices.hidden=true;
       this.choices.replaceChildren();
@@ -365,6 +365,11 @@ globalThis.ZephyrProjectPanorama=(()=>{
         return;
       }
       if (!rows.length) return;
+      if (event.key==='F3' && this.menu.matches.length>1 && this.menu.matches.length<this.menu.all.length) {
+        event.preventDefault();event.stopPropagation();
+        this.seekMatch(event.shiftKey?-1:1);
+        return;
+      }
       if (typing && event.key==='Enter') {
         event.preventDefault();event.stopPropagation();
         (this.preferred() || this.list.firstElementChild).click();
@@ -416,7 +421,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         return {pair,index,key:target.key,detail:forward && detail,statement:target.name,
           ...pathKey(target.row,step+' '+target.row.path,pair.links[0])};
       });
-      const menu={all,rows:all,start:0,query:''};
+      const menu={all,rows:all,matches:all,start:0,query:'',queries:new Map()};
       this.menus.set(pairs,menu);
       return menu;
     }
@@ -439,7 +444,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.revealPreferred();
     }
     preferred() {
-      const match=this.list.querySelector('.step-hit'),last=this.list.querySelector('.step-recent');
+      const match=this.list.querySelector('.step-hit,.step-anchor'),last=this.list.querySelector('.step-recent');
       return this.menu.followed ? last || match : match || last;
     }
     revealPreferred() {
@@ -448,6 +453,50 @@ globalThis.ZephyrProjectPanorama=(()=>{
       // The field stays put even when the browser reveals its text caret.
       const bounds=this.list.getBoundingClientRect(),box=last.getBoundingClientRect();
       this.list.scrollTop+=Math.min(box.top-bounds.top,(box.top+box.bottom-bounds.top-bounds.bottom)/2);
+    }
+    // The context view traverses source order. Keep the filtered index
+    // separately, even after paging beyond the highlighted branch.
+    focusMatch(at,around) {
+      const menu=this.menu;
+      const rows=around ? menu.all : menu.matches;
+      menu.followed=false;
+      menu.matchAt=at;
+      menu.near=around ? menu.matches[at] : undefined;
+      const index=menu.near?.index ?? at;
+      if (rows!==menu.rows || index<menu.start || index>=menu.start+stepPageSize) {
+        menu.rows=rows;
+        this.showChoices(index);
+      } else if (around) {
+        const old=this.list.querySelector('.step-hit');
+        old?.classList.remove('step-hit');
+        old?.querySelector('.step-rank')?.remove();
+        this.markMatch(this.list.children[index-menu.start]);
+      }
+      this.list.children[index-menu.start].focus({preventScroll:true});
+      this.revealPreferred();
+    }
+    markMatch(choice) {
+      const {matchAt,matches}=this.menu;
+      const rank=matches.length>1 ? ' '+(matchAt+1)+'/'+matches.length : '';
+      choice.classList.add('step-hit');
+      const meta=choice.querySelector('.step-location');
+      meta.insertBefore(el('small','step-rank',this.view.t('匹配','Match')+rank),meta.querySelector('small'));
+    }
+    seekMatch(delta) {
+      const {matches,matchAt,near,start}=this.menu;
+      const at=matchAt ?? (delta>0 ? start-1 : start);
+      this.focusMatch((at+delta+matches.length)%matches.length,!!near);
+    }
+    filterChoices(query) {
+      const {queries,all}=this.menu;
+      const key=query.trim().toLowerCase();
+      if (!key) return all;
+      if (queries.has(key)) return queries.get(key);
+      const tests=pathFilters(key);
+      const rows=all.filter(row=>tests.every(test=>test(row)));
+      if (queries.size>=4) queries.delete(queries.keys().next().value);
+      queries.set(key,rows);
+      return rows;
     }
     searchTools(prompt) {
       const {t}=this.view,menu=this.menu;
@@ -459,13 +508,12 @@ globalThis.ZephyrProjectPanorama=(()=>{
       input.setAttribute('aria-label',prompt+' · '+input.placeholder);
       input.addEventListener('input',()=>{
         if (this.filter!==input) return;
-        menu.near=undefined;
+        menu.near=menu.matchAt=undefined;
         menu.followed=false;
         menu.query=input.value;
-        const tests=pathFilters(menu.query);
-        menu.rows=tests.length?menu.all.filter(row=>tests.every(test=>test(row))):menu.all;
-        this.showChoices(!tests.length && menu.recent ? menu.recent.index : 0);
-        if (!tests.length) this.revealPreferred();
+        menu.matches=menu.rows=this.filterChoices(menu.query);
+        this.showChoices(menu.rows===menu.all && menu.recent ? menu.recent.index : 0);
+        if (menu.rows===menu.all) this.revealPreferred();
       });
       const turn=(sign,label)=>{
         const control=button(sign<0?'‹':'›',()=>{
@@ -481,25 +529,23 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.range.setAttribute('role','status');
       this.left=turn(-1,t('上一页','Previous page'));
       this.right=turn(1,t('下一页','Next page'));
-      // Keep the query and the exact arm while browsing the original order.
-      // Reading nearby paths must not change the execution trail or editor.
+      const seek=(delta,label,key)=>{
+        const control=button(delta<0?'↑':'↓',()=>{
+          if (this.filter===input && menu.near && menu.matches.length>1) this.seekMatch(delta);
+        });
+        control.title=label+' ('+key+')';
+        control.setAttribute('aria-label',control.title);
+        control.setAttribute('aria-keyshortcuts',key);
+        return control;
+      };
+      this.matchControls=el('div','pan-step-matches',
+        seek(-1,t('上一处匹配','Previous match'),'Shift+F3'),seek(1,t('下一处匹配','Next match'),'F3'));
       this.nearby=button('',()=>{
-        if (this.filter!==input) return;
-        menu.followed=false;
-        if (menu.near) {
-          menu.rows=[menu.near];
-          menu.near=undefined;
-        } else {
-          if (menu.rows.length!==1) return;
-          menu.near=menu.rows[0];
-          menu.rows=menu.all;
-        }
-        this.showChoices(menu.near?.index ?? 0);
-        const focus=this.preferred() || this.list.firstElementChild;
-        focus.focus({preventScroll:true});
-        this.revealPreferred();
+        if (this.filter!==input || !menu.matches.length || menu.matches.length===menu.all.length) return;
+        this.focusMatch(menu.matchAt ?? menu.start,!menu.near);
       },'pan-step-nearby');
-      return el('div','pan-step-search',input,this.nearby,this.left,this.range,this.right);
+      const group=el('div','pan-step-context',this.nearby,this.matchControls);
+      return el('div','pan-step-search',input,group,this.left,this.range,this.right);
     }
     showChoices(at) {
       const {rows}=this.menu,{t,data}=this.view;
@@ -510,7 +556,10 @@ globalThis.ZephyrProjectPanorama=(()=>{
       this.list.replaceChildren();
       if (this.filter) {
         const around=Boolean(this.menu.near);
-        this.nearby.hidden=!around && rows.length!==1;
+        const {matches,all}=this.menu;
+        this.nearby.hidden=!matches.length || matches.length===all.length;
+        this.matchControls.hidden=!around || matches.length<2;
+        if (!around && !(this.menu.matchAt>=start && this.menu.matchAt<end)) this.menu.matchAt=undefined;
         this.nearby.textContent=around?t('仅匹配','Match only'):t('相邻','Nearby');
         this.nearby.title=around?t('只看匹配的路径','Show only the matching path'):t('查看相邻路径','Show nearby paths');
         this.left.disabled=start===0;
@@ -527,10 +576,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
         });
         const meta=el('span','step-location',sourcePosition(target.row));
         choice.append(' ',meta);
-        if (rows[index]===this.menu.near) {
-          choice.classList.add('step-hit');
-          meta.append(' ',el('small','',t('匹配','Match')));
-        }
+        if (rows[index]===this.menu.near) this.markMatch(choice);
+        else if (!this.menu.near && index===this.menu.matchAt) choice.classList.add('step-anchor');
         if (pair===this.menu.recent?.pair) {
           choice.classList.add('step-recent');
           meta.append(' ',el('small','',t('上次路径','Last path')));
@@ -538,7 +585,15 @@ globalThis.ZephyrProjectPanorama=(()=>{
         const route=pair.routeColor ?? pair.links[0].routeColor;
         if (route!==undefined) choice.dataset.flowRoute=route;
         this.options.set(choice,{pair,key,choice,index});
-        choice.addEventListener('focus',()=>this.preview(choice));
+        choice.addEventListener('focus',()=>{
+          if (!this.options?.has(choice)) return;
+          if (!this.menu.near && this.menu.rows!==this.menu.all) {
+            this.list.querySelector('.step-anchor')?.classList.remove('step-anchor');
+            this.menu.matchAt=index;
+            choice.classList.add('step-anchor');
+          }
+          this.preview(choice);
+        });
         choice.addEventListener('pointerenter',()=>{
           if (!this.options?.has(choice)) return;
           if (this.options.has(document.activeElement)) choice.focus({preventScroll:true});
