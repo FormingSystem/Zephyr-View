@@ -440,7 +440,8 @@ globalThis.ZephyrCallSources=(()=>{
     // An unmounted occurrence still has a precise source position. Hover
     // and activation must resolve the same target without paging in rows.
     groupTarget(group) {
-      const index=group.last ?? this.positions.get(group.sites)?.get(group.source?.lastSite);
+      const site=group.recent?.get(group.key);
+      const index=site?this.positions.get(group.sites)?.get(site):group.last;
       return group.sites[index ?? 0];
     }
 
@@ -509,15 +510,10 @@ globalThis.ZephyrCallSources=(()=>{
 
     // One page of recently visited groups per reading point. Original site
     // identities survive a filter, whereas displayed ordinals do not.
-    rememberGroup(item,row,site) {
-      row.lastSite=site;
-      const list=item.closest('.call-direct-list');
-      let recent=this.groupReads.get(list);
-      if (!recent) {
-        recent=new Map();
-        this.groupReads.set(list,recent);
-      }
-      const key=row.sites[0];
+    rememberGroup(group,site) {
+      const key=group.key || group.targets?.get(site)?.groupKey;
+      if (!key) return;
+      const {recent}=group;
       recent.delete(key);
       recent.set(key,site);
       if (recent.size>pageSize) recent.delete(recent.keys().next().value);
@@ -532,7 +528,7 @@ globalThis.ZephyrCallSources=(()=>{
       const count=list && this.shown(list);
       const limit=list && (list.querySelector('.call-more-results')?count:Math.ceil(count/pageSize)*pageSize);
       const drawer=list?.closest('.call-direct-list'),recent=this.groupReads.get(drawer);
-      const neighbours=recent && (recent.size>1 || recent.values().next().value!==site);
+      const neighbours=recent?.size && (recent.size>1 || recent.values().next().value!==site);
       // Source order and paging are reading context even with an empty search.
       // Keep a short, unfiltered function list on the simple back-to-chart path.
       return list && (callers || neighbours || limit>pageSize || this.query.trim() || list.closest('.call-ordered') ||
@@ -590,7 +586,7 @@ globalThis.ZephyrCallSources=(()=>{
       if (!bySite) {
         const targets=new Map();
         for (const [i,{fn,reason,sites}] of groups.entries()) {
-          const target={fn,reason,key:rows[i].key};
+          const target={fn,reason,key:rows[i].key,groupKey:sites.length>1?sites[0]:undefined};
           for (const site of sites) targets.set(site,target);
         }
         const sites=[...targets.keys()].sort((a,b)=>a.line-b.line || a.column-b.column);
@@ -613,7 +609,8 @@ globalThis.ZephyrCallSources=(()=>{
         ...bySite,direct:true,
         build:sites=>{
           const choices=el('div','call-sites call-occurrences');
-          this.siteLists.set(choices,{sites,activate,enter:follow});
+          this.siteLists.set(choices,{sites,activate,enter:follow,targets:bySite.targets,
+            recent:this.groupReads.get(header.closest('.call-direct-list'))});
           nav.groups.add(this.occurrences({sites,name:t('按源码','Source order'),choices,header,
             activate,makeSite,selected:nav.selectedSite}));
           return choices;
@@ -678,10 +675,14 @@ globalThis.ZephyrCallSources=(()=>{
       const body=list.querySelector('.call-results'),active=nav.selectedSite;
       // A temporary out-of-filter preview owns its own return button.
       const saved=!list.querySelector('.call-filter-back') && this.park(body,active);
+      // A source-order site also belongs to a function group. Share only
+      // the bounded cursor map, including when the old page is too big to park.
+      const recent=this.groupReads.get(list);
       this.otherOrder=saved ? {...saved,list,body,query,source:this.sourceOrder} : undefined;
       this.sourceOrder=source;
       if (otherOrder?.source!==source || otherOrder.query!==query || !this.canRestore(otherOrder,active)) {
-        nav.render();
+        this.orderReads=recent;
+        try {nav.render();} finally {this.orderReads=undefined;}
         return;
       }
       list.replaceWith(otherOrder.list);
@@ -837,8 +838,7 @@ globalThis.ZephyrCallSources=(()=>{
         return list;
       }
       if (scope) list.append(el('div','call-scope',scope.picker));
-      const recent=this.returning?.recent;
-      if (recent) this.groupReads.set(list,new Map(recent));
+      this.groupReads.set(list,this.orderReads || new Map(this.returning?.recent));
       const rows=groups.map(group=>({
         name:group.name,
         key:words(group.name,group.fn?.path,group.sites[0].path),
@@ -1189,8 +1189,9 @@ globalThis.ZephyrCallSources=(()=>{
             matches?.push(row);
             const node=row.build(sites,routes?.via.get(row.entry));
             if (direct && !ordered && row.direct && row.sites.length>1) {
-              row.lastSite??=this.groupReads.get(list)?.get(row.sites[0]);
-              this.siteLists.get(node.querySelector('.call-sites')).source=row;
+              const group=this.siteLists.get(node.querySelector('.call-sites'));
+              group.key=row.sites[0];
+              group.recent=this.groupReads.get(list);
             }
             body.append(node);
             pending=next();
@@ -1201,10 +1202,12 @@ globalThis.ZephyrCallSources=(()=>{
             // only that row, while Show more and single-step keep full pages.
             if (direct && !ordered && pending.row.direct) {
               const {row,sites}=pending;
-              row.lastSite??=this.groupReads.get(list)?.get(row.sites[0]);
-              const index=this.positions.get(sites)?.get(row.lastSite);
-              const site=sites.length===1 || !row.lastSite?sites[0]:sites[index];
-              this.pendingGroups.set(more,{name:row.name,site,show:()=>append(1)});
+              const recent=this.groupReads.get(list),positions=this.positions.get(sites);
+              this.pendingGroups.set(more,{name:row.name,show:()=>append(1),
+                get site() {
+                  const last=recent.get(row.sites[0]);
+                  return sites.length===1 || !last?sites[0]:sites[positions?.get(last)];
+                }});
             }
             body.append(more);
           } else if (matches) {
@@ -1366,7 +1369,7 @@ globalThis.ZephyrCallSources=(()=>{
         // needed to decide whether a group jump differs from one step.
         priorGroup.hidden=nextGroup.hidden=!multiple || !nav.groups.size;
         const group=item?.matches('.call-site') && this.siteLists.get(item.closest('.call-sites'));
-        if (group?.source) this.rememberGroup(item,group.source,group.sites[Number(item.dataset.index)]);
+        if (group) this.rememberGroup(group,group.sites[Number(item.dataset.index)]);
         current=multiple && item?.matches('.call-site') ? item : undefined;
         if (!multiple) return;
         previous.disabled=!current || (current===first && !Number(current.dataset.index));

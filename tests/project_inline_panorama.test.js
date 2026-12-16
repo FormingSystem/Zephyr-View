@@ -1837,6 +1837,18 @@ test('group jumps return to each exact filtered call without paging through repe
     check(active().dataset.site===other,'both call groups resume independently after returning from the child');
     q('.call-order-source').click();
     check(q('.call-group-next').hidden,'source order is a single sequence');
+    const latest=all('.call-site').at(-3);
+    latest.click();
+    all('.call-site').at(-1).click();
+    q('.call-order-function').click();
+    check(restored.isConnected && restored.title.includes('L57:3'),
+      'a parked group previews the last site read in source order rather than its old cursor');
+    const reveals=messages.length;
+    restored.click();
+    check(active().dataset.site===latest.dataset.site && messages.length===reveals+1,
+      'one jump reaches the source-order choice on an unmounted page');
+    q('.call-group-next').click();
+    check(active().dataset.site===other,'the other group keeps its independent column after reordering');
   }));
 
 test('filtered call arrows cross repeated groups, keep the pointer steady and touch only changed selections',browser_required,t=>
