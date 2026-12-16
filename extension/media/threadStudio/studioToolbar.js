@@ -1857,6 +1857,71 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
   }
 
+  // Preview indices while dragging. Only the committed range requests
+  // variables, even when the thumb crosses thousands of array elements.
+  class ArrayPages {
+    constructor(inspector) {
+      this.inspector=inspector;
+      const {t}=inspector;
+      const move=(symbol,title,delta)=>{
+        const control=button(symbol,()=>this.visit(Number(this.seek.value)+delta,control));
+        control.title=title;control.setAttribute('aria-label',title);
+        return control;
+      };
+      this.previous=move('‹',t('上一组元素','Previous elements'),-1);
+      this.next=move('›',t('下一组元素','Next elements'),1);
+      this.seek=el('input');
+      this.seek.type='range';this.seek.min='0';
+      this.seek.setAttribute('aria-label',t('按数组下标翻页','Page by array index'));
+      this.seek.onpointerdown=()=>{this.dragView=inspector.model?.viewId;};
+      this.seek.oninput=()=>{if (this.page) this.preview();};
+      this.seek.onchange=()=>{
+        const view=this.dragView;
+        this.dragView=undefined;
+        if (view!==undefined && view!==inspector.model?.viewId) return this.update(inspector.model);
+        this.visit(Number(this.seek.value),this.seek);
+      };
+      this.seek.onpointercancel=this.seek.onkeydown=()=>{this.dragView=undefined;};
+      this.label=el('span');
+      this.root=el('div','studio-array-pages',this.previous,this.label,this.seek,this.next);
+      this.root.title=t('筛选当前页的元素和监视项','Filter elements on this page and watches');
+    }
+    visit(page,control) {
+      const {model,inputs}=this.inspector;
+      if (this.root.hidden || inputs.disabled || !this.page) return;
+      const start=page*this.page.size;
+      if (start<0 || start>=this.page.total || start===this.page.start) return;
+      this.pending=control;
+      this.inspector.visit(model,'arrayPage',start);
+    }
+    preview() {
+      const {size,total}=this.page;
+      const start=Number(this.seek.value)*size;
+      this.label.textContent=start+'–'+Math.min(total-1,start+size-1)+' / '+total;
+      this.seek.setAttribute('aria-valuetext',this.label.textContent);
+    }
+    update(model) {
+      this.page=model?.path.at(-1)?.page;
+      this.root.hidden=!this.page;
+      if (!this.page) {this.pending=undefined;return;}
+      const {start,size,total}=this.page;
+      const blocked=this.inspector.inputs.disabled || model.editStale;
+      this.previous.disabled=blocked || !start;
+      this.next.disabled=blocked || start+size>=total;
+      this.seek.disabled=Boolean(blocked);
+      this.seek.max=String(Math.floor((total-1)/size));
+      this.seek.value=String(start/size);
+      this.preview();
+      if (blocked || !this.pending) return;
+      const focus=this.pending.disabled ? this.seek : this.pending;
+      this.pending=undefined;
+      if (document.activeElement===document.body || this.root.contains(document.activeElement)) {
+        focus.focus({preventScroll:true});
+        return true;
+      }
+    }
+  }
+
   class DebugInspector {
     constructor(t,send) {
       this.t=t;this.send=send;
@@ -2532,6 +2597,11 @@ globalThis.ZephyrStudioToolbar = (() => {
       // watches refresh. Keep mutations locked in their own fieldset.
       this.frameSlot.disabled=!hasFrames || state.stopping || (model.busy && model.watchProgress===undefined);
       this.inputs.disabled=!trusted || !model || model.busy || state.stopping;
+      if (!this.pages && model?.path.at(-1)?.page) {
+        this.pages=new ArrayPages(this);
+        this.pathBar.after(this.pages.root);
+      }
+      const pageFocus=this.pages?.update(model);
       this.changes.hidden=true;
       this.memory.hidden=!caps.supportsReadMemoryRequest;this.assembly.hidden=!caps.supportsDisassembleRequest;
       this.addressRow.hidden=this.memory.hidden && this.assembly.hidden;
@@ -2589,7 +2659,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (restore) {
         this.panel.scrollTop=restore.top;
         this.trail.scrollLeft=this.trail.scrollWidth;
-        if (restore.automatic) return;
+        if (restore.automatic || pageFocus) return;
         const expanded=this.rows[restore.expanded]?.nodes[0].querySelector('button');
         const focus=expanded || this.trail.querySelector('[aria-current]') || this.values.querySelector('[aria-pressed=true]');
         focus?.focus({preventScroll:true});

@@ -237,7 +237,7 @@ class ProgramDebugControls {
         this.send({type:'debugState',token,sessionId:record.session.id,threadId,memoryPreview});
       return;
     }
-    if (this.inspecting && threadId===thread.id && ['scope','expand','parent','watchVariable','followPath','setValue'].includes(op))
+    if (this.inspecting && threadId===thread.id && ['scope','expand','parent','arrayPage','watchVariable','followPath','setValue'].includes(op))
       return this.inspector.act(op,id,record.capabilities);
     if (this.inspecting && ['watchAdd','watchRemove','memory','assembly'].includes(op))
       return this.inspector.act(op,id,record.capabilities);

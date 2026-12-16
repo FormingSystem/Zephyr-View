@@ -10,6 +10,20 @@ function localScope(model) {
 // Never replay a DAP reference or a row number at a later stop. Preserve
 // only adapter-supplied identities and limit automatic reads to four levels.
 const maxFollowDepth=4;
+const arrayPageSize=100;
+
+// Only our adapter guarantees that a reported array has no named siblings.
+// Other adapters may mix fields and indexed entries or ignore DAP ranges.
+function arrayPage(session,row,start=0) {
+  const total=row.indexedVariables;
+  if (session.type==='zephyr-gdb' && Number.isSafeInteger(total) && total>arrayPageSize && !row.namedVariables)
+    return {start,total,size:arrayPageSize};
+}
+
+function variableKey({ref,page}) {
+  return page ? ref+'@'+page.start : ref;
+}
+
 function childKey(rows,index,parent) {
   const row=rows[index];
   if (!row?.name || !row.type || row.presentationHint?.lazy || !(row.variablesReference>0) ||
@@ -164,7 +178,7 @@ class StudioDebugInspector {
     const {model,cache}=this;
     if (!frameReady(model) || model.error || !this.current() || this.session!==record.session ||
         !model.path.length || model.path.length>32 || cache.version!==record.valueVersion ||
-        cache.get(model.path.at(-1).ref)!==model.variables) return;
+        cache.get(variableKey(model.path.at(-1)))!==model.variables) return;
     const {frameId,viewId,scopes,path}=model;
     return {frameId,viewId,scopes,path,cache};
   }
@@ -255,7 +269,7 @@ class StudioDebugInspector {
       const locals=scope && (root || model.following || model.followFrom) && (localValues??=readings(model.variables));
       const watches=readings(model.watches);
       if (model.following) context.follow={viewId:model.viewId,values:locals,
-        steps:model.path.slice(1).map(({name,key})=>({name,key}))};
+        steps:model.path.slice(1).map(({name,key,page})=>({name,key,page}))};
       if (!model.busy && !model.error) {
         context.watches=watches;
         model.watchStep=watchStep(context,previous,model.watches);
@@ -278,7 +292,7 @@ class StudioDebugInspector {
         this.cache.version=record.valueVersion;
         this.cache.set(root.path[0].ref,root.variables);
       } else model.restoredViewId=saved.viewId;
-      model.variables=this.cache.get(model.path.at(-1).ref);
+      model.variables=this.cache.get(variableKey(model.path.at(-1)));
       if (this.watches.size) return this.readWatches(model);
       model.busy=false;
       return this.publish();
@@ -321,10 +335,15 @@ class StudioDebugInspector {
   }
 
   async variables(path) {
-    const ref=path.at(-1).ref, cache=this.cache, version=this.version();
+    const item=path.at(-1), cache=this.cache, version=this.version();
     if (cache.version!==version) {cache.clear();cache.version=version;}
-    const {variables=[]}=await this.session.customRequest('variables',{variablesReference:ref});
-    retain(cache,ref,variables,items=>items.length);
+    const args={variablesReference:item.ref};
+    if (item.page) {
+      const {start,total,size}=item.page;
+      Object.assign(args,{filter:'indexed',start,count:Math.min(total-start,size)});
+    }
+    const {variables=[]}=await this.session.customRequest('variables',args);
+    retain(cache,variableKey(item),variables,items=>items.length);
     return variables;
   }
 
@@ -333,7 +352,12 @@ class StudioDebugInspector {
     if (!id || id.frameId!==model.frameId || id.viewId!==model.viewId ||
         !Number.isSafeInteger(id.index) || id.index<0) return;
     let path;
-    if (op==='parent') {
+    if (op==='arrayPage') {
+      const item=model.path.at(-1),page=item?.page;
+      if (!page || this.candidateVersion!==this.version() || id.index>=page.total ||
+          id.index%page.size || page.start===id.index) return;
+      path=[...model.path.slice(0,-1),{...item,page:{...page,start:id.index}}];
+    } else if (op==='parent') {
       if (id.index>=model.path.length-1) return;
       path=model.path.slice(0,id.index+1);
     } else {
@@ -344,11 +368,13 @@ class StudioDebugInspector {
       if (!scope) {
         item.index=id.index;
         item.key=childKey(model.variables,id.index,model.path.at(-1));
+        const page=arrayPage(this.session,row);
+        if (page) item.page=page;
       }
       path=scope ? [item] : [...model.path,item];
     }
-    this.stopFollowing();
-    const ref=path.at(-1).ref;
+    if (op!=='arrayPage') this.stopFollowing();
+    const ref=variableKey(path.at(-1));
     if (cache.version!==this.version() || !cache.has(ref))
       return this.read(async()=>({path,variables:await this.variables(path)}));
     // A cache hit needs neither a busy state nor another copy of the old rows.
@@ -378,11 +404,15 @@ class StudioDebugInspector {
     if (!scope || localScope(model)!==scope || model.error) return 'scope';
     let variables=model.variables;
     const path=[...model.path];
-    for (const {name,key} of follow.steps) {
+    for (const {name,key,page} of follow.steps) {
       if (this.sample.version!==this.version()) return 'write';
       const index=variables.findIndex(row=>row.name===name);
       if (childKey(variables,index,path.at(-1))!==key) return 'missing';
-      path.push({name,index,key,ref:variables[index].variablesReference});
+      const item={name,index,key,ref:variables[index].variablesReference};
+      const fresh=arrayPage(this.session,variables[index],page?.start);
+      if (fresh?.total!==page?.total) return 'missing';
+      if (fresh) item.page=fresh;
+      path.push(item);
       variables=await this.variables(path);
       if (!valid()) return;
       if (this.sample.version!==this.version()) return 'write';
@@ -549,7 +579,7 @@ class StudioDebugInspector {
       this.publish(model);
       return;
     }
-    if (op==='scope' || op==='expand' || op==='parent') return this.navigate(op,id);
+    if (op==='scope' || op==='expand' || op==='parent' || op==='arrayPage') return this.navigate(op,id);
     if (op==='watchAdd' || op==='watchRemove') {
       if (typeof id!=='string' || !id.trim()) return;
       const expression=id.trim();

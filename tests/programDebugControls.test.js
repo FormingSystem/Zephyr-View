@@ -3825,6 +3825,108 @@ test('combine value terms and local or watch groups without losing scroll or lea
       }});
   });
 
+async function pagedRing(t,type='zephyr-gdb',namedVariables=0) {
+  const h=await pausedCounter(t);
+  await h.act('watchRemove','count * 2');
+  h.session.type=type;
+  h.total=2048;
+  h.tracker.onDidSendMessage({type:'response',command:'initialize',success:true,body:{supportsSetVariable:true}});
+  h.results.variables=({variablesReference:ref,start=0,count=h.total})=>{
+    if (ref===h.line+10) return {variables:[{name:'ring',type:'int [2048]',evaluateName:'ring',
+      indexedVariables:h.total,namedVariables,variablesReference:h.line*100}]};
+    return {variables:Array.from({length:count},(_,i)=>({name:String(start+i),type:'int',
+      value:String(h.edited ?? h.line),evaluateName:'ring['+(start+i)+']'}))};
+  };
+  await h.step();h.root=h.state();
+  await h.browse('expand',0);h.first=h.state();
+  return h;
+}
+
+test('Studio reads only visited GDB array pages, follows the offset and invalidates cached rows on write',async t=>{
+  const h=await pagedRing(t);
+  const request=()=>h.calls('variables').at(-1);
+  const read=start=>h.browse('arrayPage',start);
+  assert.deepEqual(request(),{variablesReference:2100,start:0,count:100,filter:'indexed'});
+  const stale=editRequest(h.first,0,'77');
+  const state=h.states.length;
+  for (const start of [-1,0,1,2048,2100,'100']) await read(start);
+  assert.equal(h.states.length,state);
+  await read(2000);
+  assert.deepEqual(request(),{variablesReference:2100,start:2000,count:48,filter:'indexed'});
+  assert.equal(h.state().inspection.watchCandidates.at(-1),'ring[2047]');
+  const count=h.calls('variables').length;
+  await read(0);await read(2000);
+  assert.equal(h.calls('variables').length,count);
+  await h.controls.handle(stale);
+  assert.equal(h.calls('setVariable').length,0);
+  const {token,inspection:{frameId,viewId}}=h.state();
+  await h.controls.handle({op:'followPath',threadId:4,token,id:{frameId,viewId,enabled:true}});
+  const next=await h.step();
+  assert.deepEqual(request(),{variablesReference:2200,start:2000,count:48,filter:'indexed'});
+  assert.equal(next.variables[0].previous,'21');
+  await read(0);await read(2000);
+  h.results.setVariable=({name,value})=>{assert.equal(name,'2047');h.edited=value;return {value};};
+  await h.controls.handle(editRequest(h.state(),47,'77'));
+  assert.equal(request().start,2000);
+  assert.equal(h.state().inspection.writeResult.index,47);
+  assert.equal(h.state().inspection.variables[47].value,'77');
+  await read(0);
+  assert.equal(request().start,0);
+  assert.equal(h.state().inspection.variables[0].value,'77');
+  await read(2000);
+  await h.act('inspect',23);
+  await h.controls.handle(frameReturn(h.state()));
+  assert.equal(h.state().inspection.variables[0].name,'2000');
+});
+
+test('Studio keeps mixed and third-party variable collections intact',async t=>{
+  for (const h of [await pagedRing(t,'other'),await pagedRing(t,'zephyr-gdb',1)]) {
+    assert.deepEqual(h.calls('variables').at(-1),{variablesReference:2100});
+    assert.equal(h.first.inspection.variables.length,2048);
+    await h.browse('arrayPage',100);
+    assert.equal(h.state(),h.first);
+  }
+});
+
+test('array scrubber previews indices without requests and restores the filtered page',browser_required,async t=>{
+  const h=await pagedRing(t);
+  const {initial,root,first}=h;
+  await h.browse('arrayPage',2000);const end=h.state();
+  await h.browse('arrayPage',0);const returned=h.state();
+  await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',input:{initial,root,first,end,returned},
+    exercise:({initial,root,first,end,returned})=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+      bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+      const {panel,search}=bar.inspector;
+      const check=(ok,label)=>{if (!ok) throw Error(label+' '+panel.innerText.slice(0,280));};
+      bar.update(root);check(!bar.inspector.pages,'root scope');
+      bar.update(first);
+      const {pages}=bar.inspector;
+      check(!pages.root.hidden && pages.previous.disabled && pages.label.textContent==='0–99 / 2048','first page');
+      search.value='71';search.dispatchEvent(new Event('input'));
+      const n=actions.length;
+      pages.seek.focus();
+      for (const index of [2,11,20]) {
+        pages.seek.value=index;pages.seek.dispatchEvent(new Event('input'));
+      }
+      check(actions.length===n && pages.label.textContent==='2000–2047 / 2048','preview');
+      pages.seek.dispatchEvent(new Event('change'));
+      check(actions.length===n+1 && actions.at(-1).op==='arrayPage' && actions.at(-1).id.index===2000,'commit');
+      bar.update(end);
+      check(!search.value && pages.next.disabled && panel.querySelectorAll('dt').length===48,'partial page');
+      check(panel.scrollWidth<=panel.clientWidth && document.activeElement===pages.seek,'layout and focus');
+      pages.previous.click();check(actions.at(-1).id.index===1900,'previous');
+      pages.seek.dispatchEvent(new PointerEvent('pointerdown'));
+      const before=actions.length;
+      bar.update(returned);
+      pages.seek.value=2;pages.seek.dispatchEvent(new Event('change'));
+      check(actions.length===before,'a stale drag cannot read a page in a different view');
+      check(search.value==='71' && pages.previous.disabled && pages.seek.value==='0','return');
+    }});
+});
+
 async function packetTree(t,size=40) {
   const h=inspecting(t);
   const child=(name,ref)=>({name,value:'{…}',variablesReference:ref});
