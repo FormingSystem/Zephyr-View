@@ -2767,6 +2767,59 @@ test('access origins revisit exact handler pages and bound repeated filter work 
     }});
 });
 
+test('entry filters share exact matches and keep comparison pages independent',browser_required,async t=>{
+  const model=view([file('src/multi.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'void post(void) { k_sem_give(&done); k_sem_give(&done); }',
+    'void fast(void) { post(); }',
+    'void slow(void) { post(); }',
+    ...Array.from({length:128},(_,i)=>'K_THREAD_DEFINE(worker_'+i+',1024,fast,0,0,0,5,0,0);'),
+    ...Array.from({length:64},(_,i)=>'K_THREAD_DEFINE(reader_'+i+',1024,slow,0,0,0,5,0,0);'),
+    'IRQ_CONNECT(7,1,fast,0,0);','IRQ_CONNECT(70,1,slow,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_diagram','project_concurrency'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?en:zh,send:op=>sent.push(op)});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      q('.concurrency-site').click();q('.concurrency-compare').click();
+      const sides=all('.concurrency-compare-side'),pair=panel.finder.comparison;
+      const group=(i,name)=>[...sides[i].querySelectorAll('.concurrency-handler-choice')].find(n=>n.textContent.includes(name)).click();
+      const type=(i,v)=>{
+        const input=sides[i].querySelector('.concurrency-entry-search');
+        input.value=v;input.dispatchEvent(new Event('input'));
+      };
+      const next=i=>sides[i].querySelector('.concurrency-site-origins .concurrency-steps .concurrency-origin-pages button:nth-child(2)').click();
+      const left=pair.current,right=pair.other;
+      group(0,'fast');group(1,'fast');
+      sides[0].querySelector('.concurrency-site-origin').click();
+      const pin=panel.pinned,selected=left.origin;
+      type(0,'worker_');type(1,'worker_');
+      check(left.filter.matches===right.filter.matches && left.filter.matches.length===128,
+        'two call sites with the same registrations reuse their exact handler search');
+      next(0);next(0);next(1);
+      group(0,'slow');
+      check(!left.filter.matches.length && left.start===0,'no matches for the other handler');
+      group(0,'fast');
+      sides[1].querySelector('[data-entry-kind=irq]').click();
+      sides[1].querySelector('[data-entry-kind=all]').click();
+      check(left.start===12 && right.start===6 && left.origin===selected && panel.pinned===pin,
+        'recent handler and type filters retain separate pages without a path change');
+      type(0,'worker_17');type(0,'worker_');
+      check(left.start===0 && right.start===6 && left.filter.matches===right.filter.matches,
+        'changing the query starts at the first result but keeps the other side intact');
+      for (let i=0;i<20;i++) type(0,'worker_'+i);
+      check(panel.finder.entryMatches.length<=8 && !sent.length,'bounded history stays local');
+      type(0,'IRQ 7');type(0,'IRQ 70');
+      check(!left.filter.matches.length,'exact IRQ does not leak from a different handler');
+      panel.update({...model,revision:8});
+      check(!panel.finder.entryMatches?.length,'no matches survive replacement of the model');
+    }});
+});
+
 test('large handler pickers materialize options only on demand and preserve filters across history',browser_required,async t=>{
   const model=view([file('src/busy.c',[
     'K_SEM_DEFINE(done,0,1);',
