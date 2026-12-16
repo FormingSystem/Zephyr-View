@@ -184,9 +184,10 @@
 @media (max-width:700px) {.uml-layout {padding:12px;} .uml-tools {gap:2px;} .uml-tools select {max-width:min(100%,17em);}}
 @container (width < 660px) {
   .uml-layout:not(.uml-single,.empty) {--uml-stacked:1; min-width:260px; grid-template-columns:minmax(116px,.8fr) minmax(0,1fr); padding:12px; row-gap:32px;}
-  .uml-layout .uml-card.uml-focus {grid-area:1 / 1 / 2 / -1; min-height:0; padding-block-end:0;}
+  .uml-layout:not(.uml-single) .uml-card.uml-focus {margin-right:calc(20px + var(--uml-tracks)); margin-bottom:var(--uml-tracks);}
+  .uml-layout .uml-card.uml-focus {grid-area:1 / 1 / 2 / -1;}
   .uml-layout .uml-card:not(.uml-focus) {grid-column:2; grid-row:calc(var(--uml-row) + 1);}
-  .uml-layout .uml-lane {grid-column:1; grid-row:calc(var(--uml-row) + 1); padding:4px 14px 4px 28px;}
+  .uml-layout .uml-lane {grid-column:1; grid-row:calc(var(--uml-row) + 1); padding:4px 18px 4px calc(4px + var(--uml-tracks));}
   .uml-layout .uml-lane.uml-self {grid-column:1 / -1;}
   .uml-lane button[data-uml-edge] {padding-inline:3px;}
   .uml-kind {font-size:.82em;}

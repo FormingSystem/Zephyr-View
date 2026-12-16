@@ -5,6 +5,7 @@ globalThis.ZephyrClassDiagram = (() => {
   const ns='http://www.w3.org/2000/svg';
   const perPage=4;
   const wiresPerPage=6;
+  const stackedPitch=7; // Keep each track's centre outside the next 11px hit stroke.
   const compactMembers=5;
   const autoExpandLimit=96;
   const memberPageSize=12;
@@ -1818,6 +1819,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const focus=this.card(nodes.get(this.focus));this.grid.append(focus);
       const page=relationshipPages(this.index,this.focus)[this.page];
       const visible=page?.groups || [];
+      this.grid.style.setProperty('--uml-tracks',Math.max(0,(page?.count || 0)-1)*stackedPitch+'px');
       this.fans=new Map([[focus,this.connections]]);
       focus.style.setProperty('--uml-rows',String(Math.max(1,visible.length)));
       this.grid.classList.toggle('uml-single',!visible.length);
@@ -1850,17 +1852,16 @@ globalThis.ZephyrClassDiagram = (() => {
       const ink='context-stroke',paper='var(--vscode-editor-background,Canvas)';
       for (const kind of ['composition','inheritance','association']) defs.append(marker(this.diagramId+kind,kind,ink,paper));
       const paths=document.createDocumentFragment();
-      const ports=this.fieldPorts(dims,stacked);
+      const ports=this.fieldPorts(dims);
       this.connections.forEach((connection,i)=>this.wire(connection,dims,i,stacked,paths,ports));
       this.wires.replaceChildren(defs,paths);
     }
 
     // Each side of a card has its own fan. Reserve the declaration rows
     // first and distribute type-only ends between their nearest anchors.
-    fieldPorts(dims,stacked) {
+    fieldPorts(dims) {
       const focus=this.connections[0].focusCard,ports=new Map();
       for (const [card,links] of this.fans) {
-        if (stacked && card===focus) continue;
         const {y,h}=dims(card),rows=new Map(),positions=[];
         const labels=links.map(link=>dims(link.label));
         // All elbows on one side use the same gutter, independent of the
@@ -1893,7 +1894,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const a=dims(focusCard),b=dims(target),mid=dims(label);
       const forward=edge.from===this.focus;
       const left=ports.get(focusCard),right=ports.get(target);
-      const sy=stacked?a.y+a.h:left.positions[slot];
+      const sy=left.positions[slot];
       const ey=self?Math.min(a.y+a.h-3,sy+12):right.positions[order];
       const lx=a.x+a.w,rx=self?lx:b.x,cy=mid.y+mid.h/2;
       // Keep long vertical segments on separate tracks so parallel relations never read as a shared bus.
@@ -1902,19 +1903,19 @@ globalThis.ZephyrClassDiagram = (() => {
       // of parallel links crosses itself just before reaching an empty card.
       const turn=stacked?undefined:lx+(left.gutter-lx)*(.18+.64*(sy<cy?lane:1-lane));
       const track=(ey>cy?total-order:order+1)/(total+1);
-      const other=self?mid.x+mid.w+16:right.gutter+(rx-right.gutter)*(.2+.6*track);
+      const other=self?mid.x+mid.w+16:right.gutter+(rx-right.gutter-(stacked?13:0))*(.2+.6*track);
       let points;
       if (stacked) {
-        // Space the diamonds along the bottom before narrowing into the left gutter.
-        const count=this.connections.length,track=count-slot-1;
-        const bottom=a.y+a.h, bend=bottom+13+18*lane;
-        const x=a.x+5+18*track/Math.max(1,count-1);
-        const port=count<3?x:a.x+5+track*Math.min(14,(a.w-36)/count);
-        points=[[port,bottom],[port,bend],[x,bend],[x,cy]];
+        // Fold the fan below the focus card in reverse bend order. The
+        // top field takes the outside turn and the nearest label, so
+        // parallel links never cross on the way into the label column.
+        const offset=(this.connections.length-1-slot)*stackedPitch;
+        const x=a.x-4+offset,turn=lx+16+offset;
+        const bottom=a.y+a.h,bend=bottom+12+offset;
+        points=[[lx,sy],[turn,sy],[turn,bend],[x,bend],[x,cy]];
         if (self) {
-          // A self-loop returns outside the other cards.
-          const right=lx+4+4*lane;
-          points.push([right,cy],[right,bottom+12],[lx-10,bottom+12],[lx-10,bottom]);
+          const right=lx+18+this.connections.length*stackedPitch+4*lane;
+          points.push([right,cy],[right,bottom+9],[lx-10,bottom+9],[lx-10,bottom]);
         } else points.push([other,cy],[other,ey],[rx,ey]);
       } else {
         points=self?[[lx,sy],[turn,sy],[turn,cy],[other,cy],[other,ey],[lx,ey]]:

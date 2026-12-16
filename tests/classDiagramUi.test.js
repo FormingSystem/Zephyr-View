@@ -894,7 +894,7 @@ function check_parallel_fields(check,t) {
       last=point.y;
     }
   };
-  if (canvas.width>660) align(12,24);
+  align(12,24);
   q('[data-uml-pivot="port"]').click();
   align(12,24);
   const beforeJump=jumps.length;
@@ -954,9 +954,7 @@ function check_group_ports(check,t) {
   const wire=i=>q('.uml-hit[data-uml-edge="'+i+'"]');
   const port=i=>wire(i).getPointAtLength(0).matrixTransform(wire(i).getScreenCTM());
   function align() {
-    const wide=view.canvas.clientWidth>=660;
     for (const [i,edge] of edges.entries()) {
-      if (!wide && edge.from===view.focus) continue;
       const card=q('[data-owner="'+edge.from+'"]');
       const field=card.querySelector('[data-member-index="'+edge.member+'"],[data-port-edge="'+i+'"]');
       const box=field.getBoundingClientRect();
@@ -964,6 +962,17 @@ function check_group_ports(check,t) {
     }
   }
   align();
+  if (view.canvas.clientWidth<660) {
+    const tracks=edges.map((_,i)=>wire(i).getAttribute('d').slice(1).split('L').map(pair=>pair.split(' ').map(Number)));
+    for (const [i,points] of tracks.entries()) {
+      // Compare paths in focus-to-neighbour order, including incoming arrows.
+      if (edges[i].from!==view.focus) points.reverse();
+      check(points[1][0]-points[0][0]>=13 && points.at(-1)[0]-points.at(-2)[0]>=13,
+        'a straight normal segment fits the complete marker at either end');
+      if (i) check(tracks[i-1][1][0]-points[1][0]>5.5 && tracks[i-1][2][1]-points[2][1]>5.5 &&
+        tracks[i-1][3][0]-points[3][0]>5.5,'each folded track can be pointed to without hitting another wire');
+    }
+  }
   const off=q('[data-port-edge="4"]');
   off.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
   check(off.classList.contains('uml-traced') && wire(4).previousElementSibling.classList.contains('uml-traced') &&
@@ -987,11 +996,9 @@ function check_group_ports(check,t) {
   q('[data-port-edge="5"]').click();
   check(view.selected==='edge:5' && q('.uml-evidence').dataset.memberIndex==='7' && !jumps.length,
     'the second declarator lands on its own wire');
-  if (view.canvas.clientWidth>=660) {
-    const field=q('.uml-evidence').getBoundingClientRect();
-    check(port(2).y>=field.top && port(5).y<=field.bottom && port(2).y<port(5).y,
-      'distinct ordered connectors stay inside the same declaration row');
-  }
+  const field=q('.uml-evidence').getBoundingClientRect();
+  check(port(2).y>=field.top && port(5).y<=field.bottom && port(2).y<port(5).y,
+    'distinct ordered connectors stay inside the same declaration row');
   view.dispose();view.root.remove();
 }
 
