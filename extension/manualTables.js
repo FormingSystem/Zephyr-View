@@ -404,7 +404,10 @@ function pipeRow(row,positions,line) {
     if (cells.length===table.headers.length) break;
     left=i+1;
   }
-  const record={cells,headers:table.headers,markdown:row.markdown};
+  // Keep repeated formatted values across row eviction, scoped to one
+  // search and its reference definitions. Never share them across edits.
+  const labels=positions.pipeLabels??=new Map();
+  const record={cells,headers:table.headers,markdown:row.markdown,labels};
   if (recent.size===48) recent.delete(recent.keys().next().value);
   recent.set(line,record);
   return record;

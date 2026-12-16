@@ -930,8 +930,15 @@ function snippetAround(body,first,offset,end,last) {
 }
 
 function pipeLabel(record,cell,raw) {
-  return cell.plain ??=require('./manualMarkdown').cellLabel(
-    raw.replaceAll('\\|','|'),{references:record.markdown.references});
+  if (cell.plain!==undefined) return cell.plain;
+  const {labels,markdown}=record;
+  let plain=labels.get(raw);
+  if (plain===undefined) {
+    plain=require('./manualMarkdown').cellLabel(raw.replaceAll('\\|','|'),{references:markdown.references});
+    if (labels.size>=128) labels.delete(labels.keys().next().value);
+    labels.set(raw,plain);
+  }
+  return cell.plain=plain;
 }
 
 function companionCell(body,record,column) {

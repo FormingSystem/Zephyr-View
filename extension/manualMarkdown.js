@@ -116,6 +116,7 @@ function fencedExample(token,source,starts,line,limit,quotes,markers) {
 }
 
 function cellLabel(content,env) {
+  if (!/[<\[`*_~&\\]/.test(content)) return content;
   const parts=md.parseInline(content,env)[0].children;
   return parts.map(part=>part.type==='text' ? part.content.replace(cellBreak,' ') : part.content)
     .join('');
@@ -124,8 +125,7 @@ function cellLabel(content,env) {
 function columnLabel(content,env) {
   // Render formatting and references once per heading. The picker uses
   // the same visible words as the table, with no destination URLs.
-  const label=/[<\[`*_~&\\]/.test(content) ? cellLabel(content,env) : content;
-  return label.trim().replace(/\s+/g,' ').slice(0,64);
+  return cellLabel(content,env).trim().replace(/\s+/g,' ').slice(0,64);
 }
 
 // The block pass knows about fences, Setext headings and reference definitions

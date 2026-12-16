@@ -1799,6 +1799,27 @@ test('Markdown match lists show the cell and its row label and reuse only recent
   assert.notEqual(cache.get(5),first);
 });
 
+test('repeated Markdown labels survive row eviction with a bounded cache local to that lookup',()=>{
+  const index=new ManualIndex();
+  const chapter=name=>['# Data','Device | Mode','--- | ---',
+    ...Array.from({length:192},(_,i)=>'**'+name+i+'** | **bus**<br>RX')].join('\n');
+  index.add('doc','rows.md',chapter('Port'));
+  index.add('doc','other.md',chapter('Channel'));
+  const item=index.search({query:'bus',within:'rows.md'}).items[0];
+  for (let at=0;at<192;at+=12) {
+    const first=index.matchPage(item,at).rows[0];
+    assert.equal(first.context,'Port'+at);
+    assert.equal(first.after,' RX');
+  }
+  const labels=index.active.pipeLabels;
+  assert.equal(labels.size,128);
+  assert.ok(!labels.has('**Port0**'));
+  assert.equal(index.matchPage(item,0).rows[0].context,'Port0');
+  const other=index.search({query:'bus',within:'other.md'}).items[0];
+  assert.equal(index.matchPage(other,0).rows[0].context,'Channel0');
+  assert.notEqual(index.active.pipeLabels,labels);
+});
+
 test('matching cells carry their own readable field across different Markdown and RST tables',()=>{
   const index=new ManualIndex();
   const source=['# Pins','','**Device** | [Send](tx.md) | `Receive`','---|---|---','A | bus | bus','',
