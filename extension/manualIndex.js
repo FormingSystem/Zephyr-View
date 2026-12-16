@@ -319,9 +319,9 @@ function codeExamples(blocks,text,begin,offset,rst) {
   return examples;
 }
 
-// A clipped excerpt may start inside a literal example. Resolve image
-// directives against the original section, once per row that contains one.
-function rstPictureLines(body) {
+// A clipped excerpt may start inside a literal example. Check indented
+// file references and images once against the original section.
+function rstMarkupLines(body) {
   const offsets=new Set();
   let literal;
   for (const {0:line,index} of body.matchAll(/^.*$/gm)) {
@@ -331,14 +331,19 @@ function rstPictureLines(body) {
     literal=undefined;
     const text=line.slice(length);
     if (/^\.\.[ \t]+(?:image|figure)::[ \t]+\S/i.test(text)) offsets.add(index);
-    else if (/::[ \t]*$/.test(text) || /^\.\.(?:$|[ \t])/.test(text)) literal=width;
+    else if (/^\.\.\s+(?:tabs?|csv-table|rst:role)::/.test(text)) continue;
+    else if (/^\.\.(?:$|[ \t])/.test(text) && !/^\.\.\s+\[[#\w.-]+\]\s+/.test(text)) literal=width;
+    else {
+      if (text.includes(':zephyr_file:')) offsets.add(index);
+      if (/::[ \t]*$/.test(text)) literal=width;
+    }
   }
   return offsets;
 }
 
 // Build only reader-owned elements. Offsets refer to the untouched RST
 // excerpt, including role prefixes, indentation and heading underlines.
-function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
+function rstWindow(body,preview,begin,examples,tables,page,resolve,isMarkup) {
   const tokens=[], images=[], links=[];
   const open=tag=>tokens.push({tag,nesting:1});
   const close=tag=>tokens.push({tag,nesting:-1});
@@ -671,7 +676,7 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
       continue;
     }
     const picture=/^[ \t]*\.\.[ \t]+(?:image|figure)::[ \t]+(.+?)\s*$/i.exec(line);
-    if (picture && isPicture(begin+start,line.length)) {
+    if (picture && isMarkup(begin+start,line.length)) {
       const index=images.push(picture[1])-1;
       const token={tag:'img',index,alt:picture[1].split('/').pop()};
       i++;
@@ -694,12 +699,25 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
     }
     // Keep unsupported directives and indented literals as source.
     const literal=/^(?:\.\.\s|\s|\||\+[-=])/.test(line);
-    const tag=prefix ? 'li' : literal ? 'pre' : 'p';
+    const first=i;
     do {i++;} while (i<lines.length && lines[i][0].trim() && !blocks.has(lines[i].index) &&
       !bullet.test(lines[i][0]) && !/^\.\.\s/.test(lines[i][0]));
+    // Definition lists and tab panels can indent an entire paragraph.
+    // Keep unsupported directives and literal examples as raw source.
+    let raw=literal;
+    if (raw && /^(?:\s|\.\.\s+\[)/.test(line)) {
+      for (let j=first;j<i;j++) {
+        const {0:value,index}=lines[j];
+        if (!value.includes(':zephyr_file:')) continue;
+        raw=!isMarkup(begin+index,value.length);
+        if (raw) break;
+      }
+    }
+    // CSV cells still need their original line breaks and quoting.
+    const tag=prefix ? 'li' : raw || /^\s+"/.test(line) ? 'pre' : 'p';
     open(tag);
     const end=lines[i-1].index+lines[i-1][0].length;
-    if (literal) text(start,end);
+    if (raw) text(start,end);
     else inline(start+(prefix?.length ?? 0),end);
     // A blank line in a list item can precede another paragraph aligned
     // with its first word. Keep code, directives and nested lists separate.
@@ -1333,7 +1351,7 @@ class ManualIndex {
     this.positionTables=new Map();
     this.contexts = new Map();
     this.rstWindows = new Map();
-    this.rstPictures = new WeakMap();
+    this.rstMarkup = new WeakMap();
     this.windowLinks = new WeakMap();
     this.blocks = new WeakMap();
     this.signatureHits=new WeakMap();
@@ -2390,8 +2408,8 @@ class ManualIndex {
         (role,content)=>this.rstChapter(file,role,content),
         (start,length)=>{
           if (start+length<body.length && body[start+length]!=='\n') return false;
-          if (!this.rstPictures.has(row)) this.rstPictures.set(row,rstPictureLines(body));
-          return this.rstPictures.get(row).has(start);
+          if (!this.rstMarkup.has(row)) this.rstMarkup.set(row,rstMarkupLines(body));
+          return this.rstMarkup.get(row).has(start);
         }));
     }
     const {references,settings,apis,markdown}=this.previewLinks(row,formatted,preview,begin);
