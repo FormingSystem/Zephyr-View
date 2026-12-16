@@ -56,7 +56,7 @@ const vscode = {
   }
 };
 
-let activate;
+let activate,automatic_configuration;
 const loader=Module._load;
 try {
   Module._load=function(name,parent,...rest) {
@@ -73,7 +73,51 @@ try {
     return loader.call(this,name,parent,...rest);
   };
   ({activate}=require('../extension/extension'));
+  ({automatic_configuration}=require('../extension/automatic_debug'));
 } finally {Module._load=loader;}
+
+test('ARM automatic debug resolves LLVM host gdb against the configured SDK and respects explicit tools',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'zephyr-arm-debug-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const binary=async name=>{
+    const file=path.join(root,name+(process.platform==='win32'?'.exe':''));
+    await fs.mkdir(path.dirname(file),{recursive:true});
+    await fs.writeFile(file,'tool',{mode:0o755});
+    return file;
+  };
+  const host=await binary('host/gdb'),qemu=await binary('host/qemu-system-arm');
+  const cross='arm-zephyr-eabi/bin/arm-zephyr-eabi-gdb';
+  const sdk=await binary('current/gnu/'+cross);
+  await binary('other/gnu/'+cross);
+  const buildDir=uri(path.join(root,'build'));
+  await fs.mkdir(path.join(buildDir.fsPath,'zephyr'),{recursive:true});
+  const header=Buffer.alloc(20);
+  header.set([0x7f,69,76,70,1,1]);header.writeUInt16LE(40,18);
+  await fs.writeFile(path.join(buildDir.fsPath,'zephyr','zephyr.elf'),header);
+  const cache=new Map([['ZEPHYR_TOOLCHAIN_VARIANT','zephyr'],['TOOLCHAIN_VARIANT_COMPILER','llvm'],
+    ['CMAKE_GDB',host],['QEMU',qemu],['Zephyr-sdk_DIR',path.join(root,'current','cmake')],
+    ['ZEPHYR_SDK_INSTALL_DIR',path.join(root,'other')]]);
+  const target={buildDir,cache,generated:true,board:'mps2/an386',runnerData:{config:{gdb:host}}};
+  const debuggerPath=async()=> (await automatic_configuration(vscode,{},{
+    target,setup:{app:root,cacheStatus:'current'}
+  })).gdbPath;
+  assert.equal(await debuggerPath(),sdk);
+  target.commandDefinitions=['CMAKE_GDB'];
+  assert.equal(await debuggerPath(),host,'an explicit -D definition wins');
+  target.commandDefinitions=[];
+  const multi=await binary('host/gdb-multiarch');
+  target.runnerData.config.gdb=multi;
+  assert.equal(await debuggerPath(),multi);
+  delete target.runnerData.config.gdb;
+  cache.set('ZEPHYR_TOOLCHAIN_VARIANT','cross-compile');
+  assert.equal(await debuggerPath(),host);
+  cache.set('ZEPHYR_TOOLCHAIN_VARIANT','zephyr');
+  await fs.unlink(sdk);
+  assert.equal(await debuggerPath(),host,'never pick a GDB from another installation');
+  cache.set('CMAKE_GDB','CMAKE_GDB-NOTFOUND');
+  const legacy=await binary('current/'+cross);
+  assert.equal(await debuggerPath(),legacy);
+});
 
 async function makeFolder(root,name) {
   const directory=path.join(root,name),build=path.join(directory,'build');

@@ -17,6 +17,32 @@ async function recorded_program(file) {
   if (typeof file === 'string' && path.isAbsolute(file) && await usableProgram(file,path.basename(file))) return file;
 }
 
+async function arm_debugger(target) {
+  const {cache,commandDefinitions}=target;
+  const recorded=target.runnerData?.config?.gdb || cache.get('CMAKE_GDB');
+  // LLVM can record the host's native gdb (for example, MinGW on Windows).
+  // Prefer the ARM debugger in this image's SDK, never an unrelated PATH
+  // entry. Explicit definitions and named cross/multiarch drivers win.
+  const generic=!recorded || recorded==='CMAKE_GDB-NOTFOUND' ||
+    (typeof recorded==='string' && /^gdb(?:\.exe)?$/i.test(path.basename(recorded)));
+  if (generic && !commandDefinitions?.includes('CMAKE_GDB') &&
+      cache.get('ZEPHYR_TOOLCHAIN_VARIANT')==='zephyr' && cache.get('TOOLCHAIN_VARIANT_COMPILER')==='llvm') {
+    const config=cache.get('Zephyr-sdk_DIR');
+    const root=config && path.basename(config)==='cmake' ? path.dirname(config) : cache.get('ZEPHYR_SDK_INSTALL_DIR');
+    if (root && path.isAbsolute(root)) {
+      const bin=path.join('arm-zephyr-eabi','bin');
+      const driver=await findProgram('arm-zephyr-eabi-gdb',{
+        directories:[path.join(root,'gnu',bin),path.join(root,bin)],includeHostPath:false
+      });
+      if (driver) return driver;
+    }
+  }
+  if (typeof recorded!=='string') return;
+  // The SDK's optional Python GDB can require a separate host Python DLL on Windows.
+  const plain=recorded.replace(/-gdb-py(?=\.exe$|$)/i,'-gdb');
+  return (plain!==recorded && await recorded_program(plain)) || recorded_program(recorded);
+}
+
 async function image_file(target) {
   const reported = target.runnerData?.config?.elf_file;
   const dir = path.join(target.buildDir.fsPath,'zephyr');
@@ -55,10 +81,7 @@ async function automatic_configuration(vscode, context, snapshot) {
   if (hc32 && !vscode.extensions.getExtension(cortex_debug)) throw Error(tr(
     'Install and enable Cortex-Debug (marus25.cortex-debug) in this workspace, then start debugging again.',
     '请在当前工作区安装并启用 Cortex-Debug（marus25.cortex-debug），然后重新启动调试。'));
-  const recorded = target.runnerData?.config?.gdb || target.cache.get('CMAKE_GDB');
-  // The SDK's optional Python GDB can require a separate host Python DLL on Windows.
-  const plain = recorded?.replace(/-gdb-py(?=\.exe$|$)/i,'-gdb');
-  const gdbPath = await recorded_program(plain) || await recorded_program(recorded);
+  const gdbPath = await arm_debugger(target);
   if (!gdbPath) throw Error(tr('Repair the ARM GDB recorded in runners.yaml and reconfigure the build.','请检查 runners.yaml 记录的 ARM GDB 路径，然后重新配置构建。'));
   const config = {type:'cortex-debug',name:`Zephyr · ${board} · ${path.basename(setup.app)}`,cwd:setup.app,
     executable,gdbPath,toolchainPath:path.dirname(gdbPath),toolchainPrefix:path.basename(gdbPath).replace(/-gdb(?:-py)?(?:\.exe)?$/i,'')};
