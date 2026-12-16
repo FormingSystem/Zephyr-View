@@ -829,6 +829,23 @@ globalThis.ZephyrClassDiagram = (() => {
     if (edge?.member!==undefined) return edge.from+':member:'+edge.member;
   }
 
+  // Expanded cards can expose declarations from other batches of the same
+  // pair. Index that pair once, in this direction, without building search
+  // results or inspecting declarations on unrelated cards.
+  function expandedFieldPages(pages,page) {
+    const first=page-pages[page].start/compactMembers;
+    const pair=pages[first];
+    if (pair.fieldPages) return pair.fieldPages;
+    const fields=new Map(),end=first+Math.ceil(pair.total/compactMembers);
+    for (let at=first;at<end;at++) {
+      for (const {edge} of pages[at].groups[0][1]) {
+        const key=fieldKey(edge);
+        if (key && !fields.has(key)) fields.set(key,at);
+      }
+    }
+    return pair.fieldPages=fields;
+  }
+
   // A shared declaration identifies a wire only if it was already selected.
   function indexField(positions,edge,id) {
     const key=fieldKey(edge);
@@ -995,9 +1012,13 @@ globalThis.ZephyrClassDiagram = (() => {
   // Cache exact identifier positions once per declaration. Repeated names
   // (e.g. an array bound) stay on the whole-row action.
   const fieldOffsets=new WeakMap();
-  function declarationLabel(view,member,links) {
+  function declarationLabel(view,member,links,key,related) {
     const text=member.name;
-    if (!links || links.length<2) return text;
+    if (!links && related?.has(key)) {
+      const {index,focus}=view;
+      links=declarationLinks({index,focus,page:related.get(key)},key).links;
+    }
+    if (!links || (links.length===1 && links[0].page===undefined)) return text;
     let offsets=fieldOffsets.get(member);
     if (!offsets) {
       offsets=new Map();
@@ -2022,13 +2043,17 @@ globalThis.ZephyrClassDiagram = (() => {
     locateFieldWire(index,step,event) {
       if (this.stale) return;
       const key='edge:'+index;
-      const followed=step?this.followAdjacent(key,'wire'):
-        this.followMemberMatch(key,'wire') || this.followAdjacent(key,'wire') || this.followPath(key,'wire');
+      const followed=this.followMemberMatch(key,'wire') || this.followAdjacent(key,'wire') || this.followPath(key,'wire');
       if (!followed && (step || this.selected!==key)) {
         this.remember(this.back);this.forward=[];
         this.selected=key;
-        if (step) {this.page+=step;this.render();}
-        else {this.controls();this.highlight();}
+        if (step) {
+          this.page+=step;
+          this.alignGroupMembers(relationshipPages(this.index,this.focus)[this.page]);
+          const edge=this.diagram.edges[index];
+          this.followMemberPage(edge.from,edge.member);
+          this.render();
+        } else {this.controls();this.highlight();}
       }
       this.holdSelection(event);
       this.locator.prefer('wire');
@@ -2093,7 +2118,8 @@ globalThis.ZephyrClassDiagram = (() => {
         if (!shared.has(id)) shared.set(id,[]);
         shared.get(id).push(link);
       }
-      const page=relationshipPages(this.index,this.focus)[this.page];
+      const pages=relationshipPages(this.index,this.focus),page=pages[this.page];
+      const related=expanded && page?.total && page.groups[0][0]!==this.focus?expandedFieldPages(pages,this.page):undefined;
       for (const [link,step] of [[page?.before,-1],[page?.after,1]]) {
         if (link?.edge.from!==node.id) continue;
         const choices=shared.get(link.edge.member);
@@ -2103,8 +2129,9 @@ globalThis.ZephyrClassDiagram = (() => {
       for (let i=start;i<end;i++) {
         const member=members[i];
         const choices=shared.get(i);
-        const field=this.link(member.name,'Member',member.name,member.line,node.id+':member:'+i,member.conditional,node.file,
-          declarationLabel(this,member,choices));
+        const key=node.id+':member:'+i;
+        const field=this.link(member.name,'Member',member.name,member.line,key,member.conditional,node.file,
+          declarationLabel(this,member,choices,key,related));
         field.dataset.memberIndex=String(i);
         fields.append(field);
         if (choices?.length>1) fields.append(this.fieldChoices(choices));

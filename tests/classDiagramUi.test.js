@@ -641,16 +641,17 @@ function check_adjacent_picker(check,t) {
 }
 
 function check_parallel_fields(check,t) {
-  const jumps=[],view=ZephyrClassDiagram.mount({t,onLine:line=>jumps.push(line)});
+  const jumps=[],columns=[],view=ZephyrClassDiagram.mount({t,onLine:(line,file,column)=>{jumps.push(line);columns.push(column);}});
   const q=s=>view.root.querySelector(s),uri='file:///ports.h';
   document.body.append(view.root);
   const members=Array.from({length:1200},(_,i)=>({name:'struct Port *rx_'+(i+1),line:i+100}));
   const nodes=[{id:'hub',name:'Controller',kind:'struct',line:1,members},
     {id:'port',name:'Port',kind:'struct',line:2,members:[]}];
   const edges=members.map(({line},i)=>({from:'hub',to:'port',member:i,line,label:'rx_'+(i+1),kind:'association'}));
+  edges[17].column=14;
   view.update({nodes,edges},false,uri,1);
   const plan=view.index.plans.get('hub');
-  check(plan.pages.length===240 && !view.index.rows && !view.index.adjacent && view.connections.length===5 &&
+  check(plan.pages.length===240 && !view.index.rows && !view.index.adjacent && !plan.pages[0].fieldPages && view.connections.length===5 &&
     view.grid.querySelectorAll('.uml-hit').length===5 && view.grid.clientHeight<1200,'bound a 1200-field pair before building search rows');
   const seek=()=>q('.uml-relationship-seek input');
   const preview=value=>{
@@ -1027,18 +1028,54 @@ function check_parallel_fields(check,t) {
   q('[data-uml-pivot="hub"]').click();preview(1);commit();q('.uml-back').click();
   check(view.focus==='port' && range()==='7–18 / 1200' && !ports(),'history restores the aligned page and its boundaries');
   pageMembers('prev');check(range()==='1–6 / 1200','restored windows retain the preceding short page');
+  pageMembers('next');
+
+  // The receiver has an extra leading group, so the same field has a
+  // different destination number at the other end of the relationship.
+  const remote=name=>q('[data-field-jump="'+name+'"]');
+  const cached=groupIndex.pages[1].fieldPages;
+  check(cached && remote(18).textContent==='rx_18' && !remote(15) &&
+    remote(18).title===t('定位连线并打开源码','Locate connection and open source')+' · #5 · rx_18',
+    'offer direct links only for fields missing from the current group');
+  const prior=view.back.length;
+  remote(18).click();
+  check(view.focus==='port' && view.page===4 && view.selected==='edge:18' && range()==='13–24 / 1200' &&
+    !ports() && jumps.at(-1)===117 && columns.at(-1)===14 && view.back.length===prior+1,
+    'open the exact column and show the full destination group in one incoming jump');
+  q('.uml-back').click();
+  check(range()==='7–18 / 1200' && view.selected==='edge:15' && view.memberMatch.query==='#15' &&
+    groupIndex.pages[1].fieldPages===cached,'restore the aligned page, selected field and query without rebuilding the pair');
+  q('.uml-forward').click();q('[data-uml-pivot="hub"]').click();
+  check(remote(14).dataset.fieldPage==='2','outgoing names use the local page plan');
+  remote(14).click();
+  check(view.focus==='hub' && view.page===2 && view.selected==='edge:14' && !ports() && range()==='7–18 / 1200' &&
+    jumps.length===beforeSearch+2,'a return jump keeps all five destination fields in view');
+
+  q('.uml-member-find').click();
+  const fieldQuery=q('.uml-member-dialog input');
+  fieldQuery.value='rx_1';fieldQuery.dispatchEvent(new Event('input'));q('.uml-member-dialog [data-result="edge:14"]').click();
+  const matches=view.memberMatch.rows,filterDepth=view.back.length;
+  remote(18).click();
+  check(view.memberMatch.rows===matches && view.selected==='edge:18' && view.back.length===filterDepth && jumps.at(-1)===117,
+    'a direct jump within a member filter continues the same walk');
 
   const peer={...nodes[1],members:members.slice(0,120).map((_,i)=>({name:'struct Controller *tx_'+i,line:i+1400}))};
   const mixed=edges.slice(0,5).concat(edges[5],edges[22],[8,26,27].map(member=>({
     from:'port',to:'hub',member,line:member+1400,label:'tx_'+member,kind:'association'
   })));
-  view.update({nodes:[nodes[0],peer],edges:mixed},false,uri,6);view.visit('hub');
+  view.update({nodes:[nodes[0],peer],edges:mixed},false,'file:///mixed.h',6);
   q('[data-more="hub"]').click();q('[data-more="port"]').click();
   q('[data-owner="hub"] [data-member-page=next]').click();
   q('.uml-footer button:last-child').click();
   check(view.openCards.get('hub')===12 && view.openCards.get('port')===24 &&
     !view.index.rows && !view.index.lines && !view.index.memberLists,
     'count both directions independently, retain the current page on ties and avoid building search indexes');
+  q('[data-owner="hub"] [data-member-page=prev]').click();
+  check(remote(0) && !remote(5) && !q('[data-member-index="9"] [data-field-jump]'),
+    'show shortcuts only on actual relationships, leaving uninvolved rows as source links');
+  remote(0).click();
+  check(view.selected==='edge:0' && !view.index.rows && !view.index.memberLists && !view.index.adjacent &&
+    !view.index.lines,'jump without formatting a search list or indexing the whole diagram');
   view.dispose();view.root.remove();
 }
 
