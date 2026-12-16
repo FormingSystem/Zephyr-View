@@ -3175,6 +3175,7 @@ function exercise(markdown) {
     if (!wide) document.querySelector('summary').click();
     check(document.querySelector('.preview-title mark').dataset.rank==='0' &&
       document.querySelector('li code mark.current-hit').dataset.rank==='4','use source offsets for prose');
+    const previousLink=document.querySelector('.md-link');
     const priorMessages=messages.length;
     document.querySelector('li strong mark').click();
     check(messages.length===priorMessages,'skip matches outside the active filter');
@@ -3186,13 +3187,17 @@ function exercise(markdown) {
     check(document.querySelector('blockquote mark.current-hit')?.dataset.filteredRank==='1','select quote');
     document.querySelector('.preview-tools > button').click();
     check(messages.at(-1).type==='open' && messages.at(-1).at===5,'open the absolute quote position');
-    document.querySelector('.md-link mark').click();
+    check(previousLink.isConnected,'reuse links across filtered Markdown hits');
+    previousLink.querySelector('mark').click();
     check(messages.at(-1).type==='manualLink' && messages.at(-1).at===5,'links retain their own action');
     // A long heading must scroll with the text, leaving the match controls visible.
     send({type:'index',session:10,root:'/plain'});
     send({type:'query',query:'bus',kind:'guide',page:0});
     send({...walkPage,session:10,sequence:48,kind:'guide',items:[markdown.plain[0]]});
     if (!wide) document.querySelector('summary').click();
+    const beforeRetiredLink=messages.length;
+    previousLink.click();
+    check(messages.length===beforeRetiredLink,'retired links cannot act on the next chapter');
     const originalText=document.querySelector('.manual-markdown');
     const titleMark=document.querySelector('.preview-title .current-hit');
     check(!titleMark.closest('.preview-tools'),'do not pin a whole heading above the reading area');
@@ -3240,6 +3245,21 @@ function exercise(markdown) {
     check(messages.at(-1).query==='bus' && !messages.at(-1).within,'back restores global RST result');
     send({...walkPage,session:11,sequence:51,kind:'doc',items:[markdown.rst[0]]});
     check(document.querySelector('.preview-title .current-hit')?.textContent==='Bus','back restores RST heading');
+    send({type:'index',session:12,root:'/rst-linked'});
+    send({type:'query',query:'bus',kind:'doc',page:0});
+    send({...walkPage,session:12,sequence:52,kind:'doc',items:[markdown.linked[0]]});
+    if (!wide) document.querySelector('summary').click();
+    const retainedLink=document.querySelector('.preview .md-link');
+    document.querySelector('.preview p mark[data-rank]').click();
+    const {markdown:bodyTree,preview:bodyRaw,...secondHit}=markdown.linked[1];
+    send({type:'occurrence',session:12,sequence:52,item:{...secondHit,windowId:31}});
+    check(retainedLink.isConnected,'retain an indexed reference across RST hits');
+    retainedLink.click();
+    check(messages.at(-1).within==='doc/next.rst','retained link opens the chapter');
+    send({...data,...messages.at(-1),...markdown.target,type:'results',session:12,sequence:53});
+    key(window,'ArrowLeft',{altKey:true});
+    send({...walkPage,session:12,sequence:54,kind:'doc',items:[markdown.linked[0]]});
+    check(messages.at(-1).type==='occurrence' && messages.at(-1).at===1,'back follows updated position');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -3298,7 +3318,10 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     const device=docs.search({query:'bus',kind:'doc'}).items[0];
     const rst=[0,1,2,3,4].map(i=>docs.occurrence(device,i));
     rst[0]={...rst[0],windowId:30,markdown:{...device.markdown,ranks:docs.markdownMatches(device)}};
-    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,rst,target,
+    docs.add('doc','doc/bus.rst','Bus\n===\n\nChoose :ref:\x60detail <next_target>\x60 from this bus.');
+    const bus=docs.search({query:'bus',kind:'doc',within:'doc/bus.rst'}).items[0];
+    const linked=[{...bus,windowId:31,markdown:{...bus.markdown,ranks:docs.markdownMatches(bus)}},docs.occurrence(bus,1)];
+    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,rst,target,linked,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));

@@ -1737,11 +1737,17 @@
     return group;
   }
 
-  function manualAction(item,type,index,label) {
-    const control=button(label,()=>{
-      if (current?.items.includes(item)) host.postMessage({type,index,id:item.id,inSection:item.inSection,
+  // A link belongs to its excerpt. Resolve the cursor at click time so
+  // stepping through the same prose never reuses an old match position.
+  function manualAction({id,markdown},type,{index,chapter}) {
+    const control=button('',()=>{
+      const item=selectedItem();
+      if (!control.isConnected || !item || item.id!==id || item.markdown!==markdown) return;
+      if (chapter) return browse(item,undefined,chapter);
+      host.postMessage({type,index,id,inSection:item.inSection,
         session,sequence:current.sequence,at:item.point?.at ?? 0});
     });
+    if (chapter) control.title=chapter.title+' · '+chapter.file+' · L'+chapter.line;
     control.disabled=current.loading;
     return control;
   }
@@ -1756,7 +1762,7 @@
     image.decoding='async';
     image.src=src;
     if (inLink) return image;
-    const view=manualAction(item,'manualImage',token.index);
+    const view=manualAction(item,'manualImage',token);
     view.className='md-image';
     view.title=t('打开大图','Open full-size image')+' · '+alt;
     view.append(image);
@@ -1907,7 +1913,7 @@
         continue;
       }
       const token=tokens[i];
-      const {tag,nesting,index}=token;
+      const {tag,nesting}=token;
       if (nesting<0) {
         if (tag==='a') inLink=false;
         if (tag==='table') {
@@ -1921,13 +1927,7 @@
         parent=parent.parentElement;
       } else if (nesting>0) {
         if (tag==='table') table={start:i,marks:new Map()};
-        const {chapter}=token;
-        const node=chapter ? button('',()=>browse(item,undefined,chapter)) :
-          tag==='a' ? manualAction(item,'manualLink',index) : el(tag,'');
-        if (chapter) {
-          node.disabled=current.loading;
-          node.title=chapter.title+' · '+chapter.file+' · L'+chapter.line;
-        }
+        const node=tag==='a' ? manualAction(item,'manualLink',token) : el(tag,'');
         if (tag==='a') {
           node.className='md-link';
           inLink=true;
@@ -1970,10 +1970,9 @@
       renderPassage(context,item,raw,at-start,noRefs,true);
       body.prepend(context);
     }
-    // Controls carry per-hit actions. Rebuild them for the new source
-    // position, even when their labels have not changed.
+    // Other controls, such as example actions, depend on per-hit data.
     const title=heading?.matches('h1,h2,h3,h4,h5,h6') ? heading : undefined;
-    if (prose.has(item.point?.offset) && !body.querySelector('table,button,img,.md-source-hit')) {
+    if (prose.has(item.point?.offset) && !body.querySelector('table,button:not(.md-link),img,.md-source-hit')) {
       previewHits.set(body,{item,body,heading:title,marks:prose});
     }
     if (title) {
