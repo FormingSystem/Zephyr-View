@@ -2262,17 +2262,29 @@ globalThis.ZephyrStudioToolbar = (() => {
       }
       this.rows.push(item);
     }
+    matchesWatch(terms,changed,text) {
+      return (!this.onlyChanges || changed) && terms.every(term=>text.includes(term));
+    }
     filterRows(start,end,terms,exclude=false) {
       const changed=[],indices=[];
       for (let i=start;i<end;i++) {
         const row=this.rows[i];
-        const matches=(!this.onlyChanges || row.changed) && terms.every(term=>row.text.includes(term));
+        const matches=this.matchesWatch(terms,row.changed,row.text);
+        row.matches=matches;
         if (matches) indices.push(i);
         const hidden=exclude || !matches;
         if (row.changed && !hidden) row.index=changed.push(row)-1;
         for (const node of row.nodes) if (node.hidden!==hidden) node.hidden=hidden;
       }
+      this.watchFilter={terms,count:indices.length};
       return {count:indices.length,changed,indices};
+    }
+    updateCounts(variables,watches) {
+      const counts={all:variables+watches,variables,watches};
+      for (const control of this.groups.children) {
+        const count=' '+counts[control.dataset.values];
+        if (control.lastChild.textContent!==count) control.lastChild.textContent=count;
+      }
     }
     updateGroups(locals,watches,terms) {
       const groups={
@@ -2280,11 +2292,9 @@ globalThis.ZephyrStudioToolbar = (() => {
         variables:{count:locals.count,total:this.model.variables.length,changes:this.variableChanges},
         watches:{count:watches.count,total:this.watched.size,changes:this.watchChanges}
       };
-      for (const control of this.groups.children) {
-        const key=control.dataset.values;
-        control.setAttribute('aria-pressed',String(key===this.group));
-        control.lastChild.textContent=' '+groups[key].count;
-      }
+      this.updateCounts(locals.count,watches.count);
+      for (const control of this.groups.children)
+        control.setAttribute('aria-pressed',String(control.dataset.values===this.group));
       const {count,total,changes}=groups[this.group];
       const line=this.model.previousLine,frames=this.baseDepth!==undefined;
       const pending=this.group!=='variables' && !this.watchStatus.hidden;
@@ -2376,18 +2386,33 @@ globalThis.ZephyrStudioToolbar = (() => {
           model.frameId!==frameId || model.viewId!==viewId || !(done>model.watchProgress)) return;
       // Keep the value table, focus and pins in place while the slower
       // watches are pending. Only the completed stop updates history.
+      const filter=this.watchFilter;
+      let changed=false;
       for (const {index,row} of updates) {
         if (model.watches[index]?.expression!==row.expression) continue;
         model.watches[index]=row;
         const entry=this.watched.get(row.expression);
         entry.row=row;
         entry.item.querySelector('code').replaceChildren(entry.link || row.expression,' = '+this.rowValue(row));
-        this.rows[model.variables.length+index].text=this.rowText(row);
+        const item=this.rows[model.variables.length+index];
+        const text=this.rowText(row);
+        item.text=text;
+        const matches=this.matchesWatch(filter.terms,item.changed,text);
+        if (matches!==item.matches) {
+          changed=true;
+          filter.count+=matches ? 1 : -1;
+          item.matches=matches;
+        }
         if (this.pins.has(row.expression)) this.refreshPin(row.expression,row);
       }
       model.watchProgress=done;
       this.showWatchProgress();
-      this.filterChanges(this.onlyChanges);
+      // Never cancel a drag through locals just because a watch resolved.
+      // In a mixed list a changed membership can shift ranks even when
+      // the total stays the same, so invalidate that preview as before.
+      if (!changed) return;
+      if (this.group==='variables') this.updateCounts(this.localFilters.current.count,filter.count);
+      else this.filterChanges(this.onlyChanges);
     }
     update(state,trusted,preview=false,stackSearch) {
       const {t,send}=this, model=state.inspection, caps=state.capabilities || {};
@@ -2449,6 +2474,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.valueMatches.reset();
         this.endWatchVisit(false);
         this.localFilters=undefined;
+        this.watchFilter=undefined;
         this.rows=[];
         this.values.replaceChildren();this.watchRows.replaceChildren();
         this.watchButtons.clear();this.watched.clear();

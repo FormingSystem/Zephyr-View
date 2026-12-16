@@ -1314,6 +1314,43 @@ test('a slow watch does not hide ready watches, pins, or filtered results while 
       }});
   });
 
+test('watch progress preserves a local seek and invalidates a mixed seek only if the visible order changes',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],bar=ZephyrStudioToolbar.mount(document.getElementById('commands'),(_,en)=>en,(_,a)=>actions.push(a.op));
+      const frame={id:5,name:'process',line:10,path:'src/main.c'};
+      const state={active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],thread:{id:9}};
+      const variables=Array.from({length:100},(_,i)=>({name:'sensor_'+i,type:'int',value:'ok'}));
+      const watches=Array.from({length:40},(_,i)=>({expression:'sensor_watch'+i,value:'…'}));
+      bar.trust(true);bar.update(state);bar.panelButtons.inspector.click();
+      bar.update({...state,inspection:{frameId:5,viewId:1,variables,watches,busy:true,watchProgress:0,scopes:[],path:[]}});
+      const {rows,panel,search,valueMatches:nav}=bar.inspector;
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      const batch=(done,index,value)=>bar.update({sessionId:'A',threadId:9,token:state.token,watchBatch:{
+        frameId:5,viewId:1,done,updates:[{index,row:{expression:watches[index].expression,value}}]}});
+      const drag=value=>{
+        nav.seek.dispatchEvent(new PointerEvent('pointerdown'));
+        nav.seek.value=value;
+        nav.seek.dispatchEvent(new Event('input'));
+      };
+      const release=()=>nav.seek.dispatchEvent(new Event('change'));
+      search.value='sensor int';search.dispatchEvent(new Event('input'));
+      const group=kind=>panel.querySelector('[data-values="'+kind+'"]');
+      group('variables').click();drag(81);
+      let reads=0;
+      const untouched=rows.at(-1),text=untouched.text;
+      Object.defineProperty(untouched,'text',{get(){reads++;return text;}});
+      for (let i=0;i<10;i++) batch(i+1,i,'int '+i);
+      check(!reads && nav.seeking && nav.preview.textContent.includes('sensor_80') && group('watches').textContent==='Watches 10' &&
+        group('all').textContent==='All 110','update other group counts without rescanning or disturbing the drag');
+      release();check(nav.row===rows[80] && nav.rank===80,'commit the requested local');
+      group('all').click();reads=0;drag(103);batch(11,10,'other');
+      check(!reads && nav.seeking && nav.preview.textContent.includes('sensor_watch2'),'unchanged membership preserves a mixed preview');
+      batch(12,11,'int 11');release();
+      check(!nav.seeking && !nav.row && nav.count===111 && !rows[111].nodes[0].hidden &&
+        actions.join()==='inspect','a changed order invalidates the pending release');
+    }}));
+
 test('fast watches have no progress traffic and obsolete batches cannot overwrite a new stop or a write',async t=>{
   const h=inspecting(t);
   h.event('stopped',{threadId:4});await turn();
