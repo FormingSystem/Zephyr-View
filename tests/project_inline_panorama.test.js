@@ -467,8 +467,10 @@ test('the panorama and UML activity show peer returns with private source links 
       for (const step of exits) {
         const row=links.find(r=>r.textContent.includes(step.name));
         check(row && row.textContent.includes('L'+step.line+':'),'each outcome has its own source location');
+        const sent=messages.length;
         button(row,'Open source').click();
-        check(messages.at(-1).step===step.id,'source selection from shared exit');
+        check(messages.length>sent && messages.at(-1).op==='flowLocation' && messages.at(-1).step===step.id,
+          'every shared exit keeps its own source action after the previous reveal');
       }
     }
     verify(q('.pan-path'));

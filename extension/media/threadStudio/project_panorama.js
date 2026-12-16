@@ -313,6 +313,11 @@ globalThis.ZephyrProjectPanorama=(()=>{
     const stepper=owner===items ? view.flowSteps : undefined;
     function rowFor(item,paged=false) {
       const row=render(item,paged);
+      // Only paged controls can be parked and later reattached. Plain exit
+      // links keep their own source locations across inspector refreshes.
+      if (paged) row.addEventListener('click',event=>{
+        if (!info.contains(row)) event.stopImmediatePropagation();
+      },true);
       if (item===marker?.item) {
         row.classList.add('relation-recent');
         row.prepend(el('small','',marker.label));
@@ -1932,22 +1937,15 @@ globalThis.ZephyrProjectPanorama=(()=>{
         const row=el('div','pan-link','←',
           button(name+' · '+sourcePosition(edge.row),locate),
           note.length?el('small','',note.join(' · ')):undefined,
-          button(this.t('打开源码','Open source'),()=>{
-            if (this.info.contains(row)) this.reveal(edge.row);
-          }));
+          button(this.t('打开源码','Open source'),()=>this.reveal(edge.row)));
         return this.traceRow(row,step.key);
       },edge=>[edge.row,edge.originalName ?? this.data.nodes.get(edge.from).name,edge.detail,buildCaption(edge,this.t)],marker);
     }
     messageRow(link) {
-      const row=el('div','pan-link',el('span','',[D.branch_label(link.branch,this.t),link.detail,buildCaption(link,this.t)].filter(Boolean).join(' · ')),
+      return el('div','pan-link',el('span','',[D.branch_label(link.branch,this.t),link.detail,buildCaption(link,this.t)].filter(Boolean).join(' · ')),
         D.guard_badges(link.row,this.t),el('small','',link.row.path+' · '+sourcePosition(link.row)),
-        button(this.t('打开源码','Open source'),()=>{
-          if (this.info.contains(row)) this.reveal(link.row);
-        }),
-        this.locateInProject && button(this.t('在工程全景中定位','Locate in project panorama'),()=>{
-          if (this.info.contains(row)) this.locateInProject(link);
-        }));
-      return row;
+        button(this.t('打开源码','Open source'),()=>this.reveal(link.row)),
+        this.locateInProject && button(this.t('在工程全景中定位','Locate in project panorama'),()=>this.locateInProject(link)));
     }
     inspect() {
       if (this.pathNav?.drawer==='saved') this.pathNav.highlight();
@@ -2013,9 +2011,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
           this.flowSteps?.followLink(p,n.key);
           this.select(target.key,true);
         }),
-          button(label(p) || this.t('查看关系','Inspect relationship'),()=>{
-            if (this.info.contains(row)) this.selectEdge(p);
-          }));
+          button(label(p) || this.t('查看关系','Inspect relationship'),()=>this.selectEdge(p)));
         if (paged) {
           const location=el('small','',sourcePosition(target.row));
           location.title=target.row.path;
