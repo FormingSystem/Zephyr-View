@@ -198,6 +198,66 @@ test('fixed C and C++ arrays page independently and edit only the requested elem
   assert.equal((await cli.request('variables', ref)).success, false);
 });
 
+test('C/C++ aggregate watches preserve member paths through arrays and GDB access groups without extra reads', async () => {
+  const cli = client();
+  await cli.request('launch', {stopOnEntry:true});
+  await cli.request('configurationDone');
+  const frame = (await cli.request('stackTrace', {threadId:3})).body.stackFrames[0];
+  const locals = (await cli.request('scopes', {frameId:frame.id})).body.scopes[0];
+  const target = cli.targets[0], commands = [];
+  target.command = async mi => {
+    commands.push(mi);
+    if (mi.startsWith('-stack-list-variables ')) return {variables:[
+      {name:'packet',type:'struct Packet'}, {name:'ptr',type:'Packet *',value:'0x1000'},
+      {name:'shadow',type:'Packet'}, {name:'shadow',type:'Packet'}
+    ]};
+    if (mi.startsWith('-var-create ')) return {name:mi.endsWith('"packet"') ? 'a' : 'b'};
+    if (mi === '-var-list-children --all-values "a"') return {children:[
+      {name:'a.code',exp:'code',type:'int',numchild:'0',value:'3'},
+      {name:'a.bad',exp:'x()',type:'int',numchild:'0',value:'1'},
+      {name:'a.base',exp:'Base',type:'Base',numchild:'1',value:'{...}'}
+    ]};
+    if (mi === '-var-list-children --all-values "b"')
+      return {children:[{name:'b.public',exp:'public',numchild:'1'}]};
+    if (mi === '-var-list-children --all-values "b.public"')
+      return {children:[{name:'b.public.bank',exp:'bank',numchild:'2',type:'Slot [2]',value:'[2]'}]};
+    if (mi === '-var-list-children --all-values "b.public.bank" 1 2')
+      return {children:[{name:'b.public.bank.1',exp:'1',numchild:'1',type:'Slot',value:'{...}'}]};
+    if (mi === '-var-list-children --all-values "b.public.bank.1"')
+      return {children:[{name:'b.public.bank.1.public',exp:'public',numchild:'1'}]};
+    if (mi === '-var-list-children --all-values "b.public.bank.1.public"')
+      return {children:[{name:'b.public.bank.1.public.samples',exp:'samples',numchild:'128',type:'int [128]',value:'[128]'}]};
+    if (mi === '-var-list-children --all-values "b.public.bank.1.public.samples" 127 128')
+      return {children:[{name:'b.public.bank.1.public.samples.127',exp:'127',numchild:'0',type:'int',value:'991'}]};
+    throw Error(mi);
+  };
+  const rows = async ({variablesReference}, range) => {
+    const result = await cli.request('variables', {variablesReference,...range});
+    assert.ok(result.success, result.message);
+    return result.body.variables;
+  };
+  const [packet, pointer, shadow] = await rows(locals, {count:3});
+  assert.equal(shadow.evaluateName, undefined);
+  assert.equal(shadow.variablesReference, 0);
+  const duplicate = {variablesReference:locals.variablesReference, name:'shadow'};
+  assert.equal((await cli.request('setVariable', {...duplicate, value:'42'})).success, false);
+  assert.equal((await cli.request('dataBreakpointInfo', duplicate)).body.dataId, null);
+  const [code, invalid, base] = await rows(packet);
+  assert.equal(code.evaluateName, 'packet.code');
+  assert.equal(invalid.evaluateName, undefined);
+  assert.equal(base.evaluateName, undefined);
+  const [group] = await rows(pointer);
+  assert.equal(group.evaluateName, undefined);
+  assert.deepEqual(group.presentationHint.attributes, ['readOnly']);
+  const [bank] = await rows(group);
+  const [slot] = await rows(bank, {start:1,count:1});
+  const [fields] = await rows(slot);
+  const [samples] = await rows(fields);
+  const [leaf] = await rows(samples, {start:127,count:1});
+  assert.equal(leaf.evaluateName, 'ptr->bank[1].samples[127]');
+  assert.equal(commands.length, 10, 'one stack read, two MI variable objects and seven child reads');
+});
+
 test('running disconnect emits the target stop event before termination; two disconnects produce one termination', async () => {
   const cli = client();
   await cli.request('launch', {});

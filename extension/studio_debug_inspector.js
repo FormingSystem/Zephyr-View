@@ -125,9 +125,12 @@ function watchStep(context,previous,rows) {
 function watchCandidates(variables) {
   const counts=new Map();
   for (const {evaluateName} of variables) counts.set(evaluateName,(counts.get(evaluateName)||0)+1);
-  return variables.map(({evaluateName:name,value,type,presentationHint})=>
+  return variables.map(({evaluateName:name,value,type,presentationHint,variablesReference})=>
     typeof name==='string' && counts.get(name)===1 && !presentationHint?.lazy &&
     /^(?:\$?[a-zA-Z_]\w*)(?:(?:\.|->|::)[a-zA-Z_]\w*|\[\d+\])*$/.test(name) &&
+    // GDB aggregate placeholders are not readings. Watch a real element
+    // instead of re-evaluating an entire array at every subsequent stop.
+    !(variablesReference>0 && /^(?:\{\.\.\.\}|\[\d+\])$/.test(value)) &&
     typeof value==='string' && value!==type && !/^(?:|…|\.\.\.|<.*>)$/.test(value) ? name : null);
 }
 

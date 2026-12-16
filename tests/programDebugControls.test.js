@@ -3423,9 +3423,13 @@ test('quick watch accepts named fields and registers but never guesses shadowed 
     {name:'x',evaluateName:'x',value:'1'},{name:'x',evaluateName:'x',value:'2'},
     {name:'field',value:'11'},{name:'first',evaluateName:'items[0].id',value:'5'},
     {name:'r0',evaluateName:'$r0',value:'0x114'},{name:'lazy',evaluateName:'lazy',value:'<optimized out>'},
-    {name:'call',evaluateName:'foo()',value:'0'},{name:'sub',evaluateName:'p->field',value:'9'}]});
+    {name:'call',evaluateName:'foo()',value:'0'},{name:'sub',evaluateName:'p->field',value:'9'},
+    {name:'bank',evaluateName:'ptr->bank',value:'[2]',variablesReference:53},
+    {name:'1',evaluateName:'ptr->bank[1]',value:'{...}',variablesReference:54},
+    {name:'127',evaluateName:'ptr->bank[1].samples[127]',value:'991'}]});
   h.event('stopped',{threadId:4});await turn();await h.act('inspect');
-  assert.deepEqual(h.state().inspection.watchCandidates,[null,null,null,'items[0].id','$r0',null,null,'p->field']);
+  assert.deepEqual(h.state().inspection.watchCandidates,[null,null,null,'items[0].id','$r0',null,null,'p->field',
+    null,null,'ptr->bank[1].samples[127]']);
 });
 
 test('filter variables and watches locally, combine with changes and keep the query only on the same thread',

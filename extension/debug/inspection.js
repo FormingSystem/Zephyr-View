@@ -38,6 +38,23 @@ function arrayIndex(entry, name) {
   if (entry.indexedVariables && /^(?:0|[1-9]\d*)$/.test(name) && Number(name) < entry.indexedVariables) return Number(name);
 }
 
+// Carry a verified path on the variable handle. GDB supplies the member name,
+// type and value with the child list, so a page needs no per-field MI queries.
+function memberPrefix(expression, type, value) {
+  if (!expression || !type || /[\[\]()<>]/.test(type)) return;
+  // A typedef can hide the star, but GDB still prints its pointer address.
+  return expression + (pointer(value) || /\*\s*(?:(?:const|volatile|restrict)\s*)*$/.test(type) ? '->' : '.');
+}
+
+function repeatedNames(variables) {
+  const seen = new Set(), repeated = new Set();
+  for (const {name} of variables) {
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  return repeated;
+}
+
 /** Frame and variable handles belong to one suspension, including while GDB requests are in flight. */
 class Inspection {
   constructor(session, allocateHandle) {
@@ -103,9 +120,26 @@ class Inspection {
     const canExpand = childCount !== undefined ? Number(childCount) > 0 :
       Boolean(expression && (value === undefined || /^[{[]/.test(value) || pointer(value)));
     const indexedVariables = canExpand ? arrayLength(type, childCount) : undefined;
+    const prefix = canExpand && !indexedVariables ? memberPrefix(expression, type, value) : undefined;
     return {name, value: value ?? type ?? expression ?? '', type, evaluateName: expression, indexedVariables,
       memoryReference: pointer(value),
-      variablesReference: canExpand ? this.ref('children', {frame, expression, object, indexedVariables}) : 0};
+      variablesReference: canExpand ? this.ref('children', {frame, expression, object, indexedVariables, prefix}) : 0};
+  }
+
+  member(entry, child) {
+    const {name: object, exp: name, type, value, numchild} = child;
+    const {frame, prefix} = entry;
+    // C++ access groups are synthetic. Descendants retain the enclosing
+    // object or pointer, without a ".public" segment or an editable group.
+    if (!type && /^(?:public|protected|private)$/.test(name) && Number(numchild) > 0) {
+      return {name, value: '', presentationHint: {kind:'virtual', attributes:['readOnly']},
+        variablesReference: this.ref('children', {frame, object, prefix})};
+    }
+    let expression;
+    const index = arrayIndex(entry, name);
+    if (index !== undefined && entry.expression) expression = entry.expression + '[' + index + ']';
+    else if (prefix && type && type !== name && /^[a-zA-Z_]\w*$/.test(name)) expression = prefix + name;
+    return this.variable(name, value, frame, expression, object, numchild, type);
   }
 
   async variables(args) {
@@ -113,8 +147,15 @@ class Inspection {
     const options = frameOptions(entry.frame);
     if (entry.kind === 'locals') {
       const result = await this.query('-stack-list-variables' + options + ' --simple-values');
-      return {variables: slice(result.variables, args.start, args.count).map(v =>
-        this.variable(v.name, v.value, entry.frame, v.name, undefined, undefined, v.type))};
+      // A local hidden by another declaration cannot be identified by
+      // its spelling. Check the complete scope even for a paged request.
+      entry.shadowed = repeatedNames(result.variables);
+      return {variables: slice(result.variables, args.start, args.count).map(v => {
+        const expression = !entry.shadowed.has(v.name) && /^[a-zA-Z_]\w*$/.test(v.name) ? v.name : undefined;
+        const row = this.variable(v.name, v.value, entry.frame, expression, undefined, undefined, v.type);
+        if (!expression) row.presentationHint = {attributes:['readOnly']};
+        return row;
+      })};
     }
     if (entry.kind === 'registers') {
       const names = (await this.query('-data-list-register-names'))['register-names'];
@@ -143,12 +184,7 @@ class Inspection {
     const end = size ? Math.min(size, first + (count || size)) : count && first + count;
     const range = end ? ' ' + first + ' ' + end : '';
     const result = await this.query('-var-list-children --all-values ' + quote(entry.object) + range);
-    const variables = (result.children || []).slice(range ? 0 : first).map(child => {
-      const index = arrayIndex(entry, child.exp);
-      const expression = index !== undefined && entry.expression && /^[A-Za-z_]\w*(?:\[\d+\])*$/.test(entry.expression)
-        ? entry.expression + '[' + index + ']' : undefined;
-      return this.variable(child.exp, child.value, entry.frame, expression, child.name, child.numchild, child.type);
-    });
+    const variables = (result.children || []).slice(range ? 0 : first).map(child => this.member(entry, child));
     return {variables};
   }
 
@@ -179,6 +215,7 @@ class Inspection {
       const result = await this.query('-var-assign ' + quote(child.name) + ' ' + quote(value));
       return {value: result.value, variablesReference: Number(child.numchild) ? this.ref('children', {object:child.name, frame:entry.frame}) : 0};
     }
+    if (entry.shadowed?.has(name)) throw new Error('Ambiguous local variable.');
     if (!['registers', 'locals'].includes(entry.kind) || !/^[A-Za-z_]\w*$/.test(name)) throw new Error('Unknown variable.');
     const expression = (entry.kind === 'registers' ? '$' : '') + name;
     const result = await this.query('-data-evaluate-expression' + frameOptions(entry.frame) + ' ' + quote(expression + ' = (' + value + ')'));
@@ -215,7 +252,8 @@ class Inspection {
   async dataBreakpointInfo({name, frameId, variablesReference}) {
     const entry = variablesReference ? this.handle(variablesReference) : undefined;
     const frame = entry?.frame || (frameId !== undefined ? this.handle(frameId, 'frame') : undefined);
-    if (!name || entry?.kind === 'registers') return {dataId: null, description: 'Select an addressable object.'};
+    if (!name || entry?.kind === 'registers' || entry?.shadowed?.has(name))
+      return {dataId: null, description: 'Select an addressable object.'};
     let expression = name;
     try {
       if (entry?.kind === 'children' && entry.object) {
