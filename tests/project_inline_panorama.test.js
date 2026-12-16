@@ -1772,7 +1772,7 @@ test('group jumps return to each exact filtered call without paging through repe
     const filter=value=>{
       const field=q('.call-filter');field.value=value;field.dispatchEvent(new Event('input'));
     };
-    q('.call-down').click();filter('read_');
+    q('.call-down').click();filter('r');
     const prev=q('.call-group-previous'),next=q('.call-group-next');
     const first=all('.call-site')[1],last=all('.call-site').at(-1);
     first.click();
@@ -1781,6 +1781,9 @@ test('group jumps return to each exact filtered call without paging through repe
     next.click();
     check(active()===all('.call-site').at(-2) && next.disabled && !prev.disabled && document.activeElement===prev &&
       messages.length===before+1,'jump over 55 sites to the first occurrence of the other function');
+    for (const word of ['re','rea','read','read_']) filter(word);
+    check(first.isConnected && last.isConnected && messages.length===before+1,
+      'refining a common function fragment preserves every cursor without repainting or opening source');
     last.click();prev.click();
     check(active()===first && document.activeElement===next && all('.call-site').length===26,
       'resume the second source column without mounting intervening occurrence pages');
@@ -1791,6 +1794,9 @@ test('group jumps return to each exact filtered call without paging through repe
     check(prev.hidden && next.hidden,'a single group only needs local stepping');
     filter('read_');prev.click();
     check(active()===first,'a restored filter retains its own cursor');
+    filter('read_c');
+    check(!first.isConnected && all('.call-site').length===2 && q('.call-site').textContent.includes('read_clock'),
+      'a refinement that removes a group must rebuild results');
     q('.call-order-source').click();
     check(q('.call-group-next').hidden,'source order is a single sequence');
   }));

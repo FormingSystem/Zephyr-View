@@ -1079,6 +1079,17 @@ globalThis.ZephyrCallSources=(()=>{
           }
           previousText=this.query;
           if (previous===query) return;
+          // Extending a single name/file fragment cannot introduce another
+          // group. If every complete row still matches by its header, all
+          // sites keep their order, including unmounted pages and cursors.
+          if (candidates?.full && candidates.query===previous && terms.length===1 &&
+              query.startsWith(previous) && narrows(candidates.tokens,[query]) && !locationRange(query) &&
+              candidates.version===this.evidenceVersion && candidates.data===nav.plot.data &&
+              candidates.rows.every(row=>row.key.includes(query))) {
+            previous=candidates.query=query;
+            candidates.tokens=[query];
+            return;
+          }
           const active=nav.activeCall;
           // The one undo slot holds either the broader query or, after
           // clearing, the last filtered page. Never chain query snapshots.
@@ -1118,7 +1129,7 @@ globalThis.ZephyrCallSources=(()=>{
         // Retain at most one complete result page of group references. Never
         // narrow from a partial page or bypass per-site argument checks.
         // Async work labels use contiguous text, so only append to a query.
-        const collect=query && direct && !ordered && rows.length>pageSize;
+        const collect=query && direct && !ordered;
         if (collect && candidates && query.startsWith(candidates.query) && narrows(candidates.tokens,tokens))
           visible=candidates.rows;
         let cursor=0,more,pending;
@@ -1152,7 +1163,11 @@ globalThis.ZephyrCallSources=(()=>{
           if (pending) {
             more=this.action(t('显示更多','Show more'),append,'call-more-results');
             body.append(more);
-          } else if (matches) candidates={query,tokens,rows:matches};
+          } else if (matches) {
+            const full=matches.length && tokens.length===1 && !locationRange(query) &&
+              matches.every(row=>row.direct && row.key.includes(query));
+            candidates={query,tokens,rows:matches,full,version:this.evidenceVersion,data:nav.plot.data};
+          }
           if (!body.childElementCount) body.append(el('small','call-empty',t('没有匹配项','No matches')));
           nav.highlight();
         };
