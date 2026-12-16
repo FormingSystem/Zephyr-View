@@ -2162,6 +2162,27 @@ test('shared handlers and calls identify the next distinct access without replac
         calls().length===2 && all('.concurrency-join').length===1,'one path can enter the other handler by a direct call');
       links[2].click();
       check(sent.at(-1).id===fn('entry').calls[0].id,'follow the distinct incoming call');
+      expand().click();find('stage_6');
+      const locate=q('.concurrency-locate-call'),folded=()=>all('.concurrency-fold-toggle').every(n=>n.getAttribute('aria-expanded')==='false');
+      const was=sent.length;
+      check(folded() && locate.title.includes('stage_6'),'the summary can locate an exact folded call');
+      locate.click();
+      const other=q('.concurrency-other-fork'),marked=all('.concurrency-located-call');
+      check(!folded() && marked.length===2 && marked.every(n=>n.textContent.includes('stage_6') && n.getClientRects().length) &&
+        document.activeElement===other,'locate the same call at distinct depths on both sides');
+      other.click();
+      check(q('.concurrency-compare-side:last-child').contains(other),'jump to peer at its exact call');
+      other.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      check(document.activeElement===locate && folded() && search().value==='stage_6' && !q('.concurrency-located-call') &&
+        panel.pinned===pin && sent.length===was,'return to the precise query without changing either source or pin');
+      const toggle=q('.concurrency-fold-toggle');
+      toggle.click();locate.click();q('.concurrency-return-fork').click();
+      check(!folded() && document.activeElement===locate,'keep an intentionally open route expanded');
+      locate.click();all('.concurrency-fold-toggle')[1].click();
+      check(folded() && !q('.concurrency-other-fork'),'manual collapse dismisses the hidden shortcut');
+      locate.click();find('signal');locate.click();
+      check(folded() && !q('.concurrency-other-fork') && !q('.concurrency-located-call') &&
+        panel.root.scrollWidth<=panel.root.clientWidth+1,'filter changes restore the fold and disable expired links');
       right()[1].click();
       check(!fork().length && !calls().length && !q('.concurrency-fork-point'),'clear the segment when one entry is deselected');
     }});

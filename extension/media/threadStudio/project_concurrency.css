@@ -407,6 +407,15 @@
 }
 .concurrency-shared-calls:empty,.concurrency-shared-calls .concurrency-origin-pages[hidden] {display:none;}
 .concurrency-shared-results {display:contents;}
+.concurrency-shared-result {display:inline-flex;min-width:0;max-width:100%;}
+.concurrency-shared-result .concurrency-shared-call {min-width:0;border-end-end-radius:0;border-start-end-radius:0;}
+.concurrency-shared-result .concurrency-locate-call {
+  flex:none;border-color:var(--diagram-io);border-inline-start:0;border-start-start-radius:0;border-end-start-radius:0;
+}
+.concurrency-route button.concurrency-located-call {
+  outline:2px solid var(--diagram-accent);outline-offset:1px;
+  background:color-mix(in srgb,var(--diagram-accent) 14%,var(--diagram-paper));
+}
 .concurrency-joins strong {overflow-wrap:anywhere;}
 .concurrency-joins small {font-variant-numeric:tabular-nums;}
 .concurrency-joins .concurrency-shared-call {border-color:var(--diagram-io);}
