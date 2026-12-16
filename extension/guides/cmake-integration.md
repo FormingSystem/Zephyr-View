@@ -184,6 +184,8 @@ cmake --build build/external-on --parallel 4
 
 `CROSS_COMPILE` 形如 `…/bin/arm-none-eabi-`。Zephyr 用这个前缀找到 gcc、ld 和 objcopy 等工具，`CMAKE_C_COMPILER` 记录最终选用的可执行文件。只有 gcc 而缺少工具链的其他部分，可能在链接或生成镜像时失败。[Zephyr 外部交叉编译器接口](https://docs.zephyrproject.org/latest/develop/toolchains/other_x_compilers.html)
 
+若不同板卡共用一个工作区，可按板设置前缀。例如，目标 `mps2/an386` 对应 `CROSS_COMPILE_mps2_an386`。推荐编译器时，先查当前构建的 CMake 缓存（含本次 `-D` 更新），再查环境变量。每一层都先查板级变量，再查通用的 `CROSS_COMPILE`。若板级前缀明确设为空，扩展不会据此推荐其他工具链。
+
 ## 已验证的结果与排查
 
 **Windows 上的 LLVM 链接失败。** 实测 Zephyr SDK 1.0.1 的 LLVM 19.1.7 在调用 `ld.lld.exe` 时可能报 `command failed due to signal`、堆损坏或 `0xC0000374`。遇到这些症状，可换一个全新的构建目录，在「附加 CMake 参数」填入 `CMAKE_EXE_LINKER_FLAGS_INIT=-Wl,--threads=1`，重新配置并构建。若已有这项设置或显式指定了 `CMAKE_EXE_LINKER_FLAGS`，在对应原值后加一个空格和 `-Wl,--threads=1`，保留原参数。`_INIT` 只在创建缓存时生效。此选项只限制链接器线程数，扩展不会自动添加。

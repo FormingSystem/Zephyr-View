@@ -109,11 +109,15 @@ If a term occurs both inside and outside a Markdown table, open **Matches in thi
 
 The same filters work in regular RST `list-table` directives in the Zephyr manual. Search for `sys_clock_idle_enter`, select the match under `something pending` in **Timer Drivers**, then choose **Open file** to see the corresponding call. Long table excerpts repeat the column headings. You can copy code examples directly from cells. Unsupported directives retain their source text.
 
+You can also search by column in rectangular grids drawn with `+` and `|`. Search for `command` in **Shell command line execute request** in `smp_group_9.rst`. In **Matches in this section**, enter `arguments @col:2` to find both the argument description and the optional argument. **Open file** takes you to the matched word even if the cell wraps across source lines. Grids with merged cells retain their source layout.
+
 In the Shell manual, search for `Ctrl+` in **Meta Keys Feature**. Open **Matches in this section** and type `cursor`. The filter checks other cells in the same table row even when the action spans several source lines. Choose `Ctrl+b` and open the source to go to the shortcut itself. A line filter such as `L702` applies to the original match location.
 
 In the West manual, search for `foo` in **Built-in Configuration Options**. Choose **In examples** to see configuration snippets. In **Matches in this section**, enter `@table @example manifest.project-filter` to limit hits to examples in that option’s row. In Markdown and RST code blocks, click a highlight to jump to the match. API links still open their declarations.
 
 In Markdown tables, `<br>` and `<br />` start a new line inside a cell. Inline code and escaped text remain literal.
+
+When several rows contain the same value, open **Matches in this section**. Matches in regular Markdown tables include text from another cell in the same row, such as the device name. Choose the value for the device you want to return to its cell.
 
 When matches span two to four data columns, click a column button to filter. For more columns, use the dropdown. The count beside each column shows how many hits match your words and source range. Columns with no matches are dimmed. After filtering by column or text, only matches within the filter stay highlighted. Click another highlight to update the line, column header and match number. Press `F3` to continue within the filter or choose **Open file** to see the source. Links still open their destinations. On a match in a data cell, choose **Only column 2** above the preview. The number follows the current cell. Press `F3` to search down that column. Choose **Column 2 ×** to restore all columns and keep your search terms and current match. For example, `@col:2 RX` keeps matches in the second column of rows containing `RX`. Columns count from 1 on the left. Headers and separators are excluded. If tables use different headings for the same column, only the number appears. Choose **All columns** to keep your other terms.
 

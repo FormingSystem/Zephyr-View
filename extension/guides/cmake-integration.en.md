@@ -184,6 +184,8 @@ cmake --build build/external-on --parallel 4
 
 `CROSS_COMPILE` looks like `…/bin/arm-none-eabi-`. Zephyr uses it to locate gcc, ld and objcopy. `CMAKE_C_COMPILER` records the executable CMake selected. A partial installation with only gcc may fail at link or image generation time. [Zephyr external cross-compiler interface](https://docs.zephyrproject.org/latest/develop/toolchains/other_x_compilers.html)
 
+For boards that share a workspace, you can set a separate prefix per board. For example, `mps2/an386` uses `CROSS_COMPILE_mps2_an386`. Compiler recommendations check the current CMake cache, including new `-D` values, before the environment. Each source gives the board variable priority over the general `CROSS_COMPILE` value. An explicitly empty board prefix prevents a fallback recommendation.
+
 ## Verify the result and troubleshoot
 
 **LLVM linking fails on Windows.** In tests with Zephyr SDK 1.0.1 and LLVM 19.1.7, `ld.lld.exe` could fail with `command failed due to signal`, heap corruption or `0xC0000374`. If you see these symptoms, try a fresh build directory. Enter `CMAKE_EXE_LINKER_FLAGS_INIT=-Wl,--threads=1` under **Additional CMake definitions**, then configure and build again. If this setting already has a value or the project explicitly sets `CMAKE_EXE_LINKER_FLAGS`, append a space and `-Wl,--threads=1` to the existing value. Keep the other flags. `_INIT` only takes effect when CMake creates the cache. This optional flag limits linker threads only. The extension does not add it automatically.
