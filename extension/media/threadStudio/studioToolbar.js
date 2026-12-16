@@ -1660,17 +1660,25 @@ globalThis.ZephyrStudioToolbar = (() => {
       const {t,search}=inspector;
       this.root=el('div','studio-value-nav');
       this.root.hidden=true;
+      this.reveal=button('◎',()=>this.visit(this.rank ?? 0));
+      this.reveal.setAttribute('aria-keyshortcuts','Enter');
       for (const [delta,key,label] of [[-1,'ArrowUp',t('上一项匹配值','Previous matching value')],
         [1,'ArrowDown',t('下一项匹配值','Next matching value')]]) {
         const action=button(delta<0?'↑':'↓',()=>this.move(delta));
         action.title=label+' · '+action.textContent;
         action.setAttribute('aria-label',label);
         action.setAttribute('aria-keyshortcuts',key);
+        if (delta===1) this.root.append(this.reveal);
         this.root.append(action);
       }
       const step=event=>{
         if (this.root.hidden || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
-            event.isComposing || !['ArrowUp','ArrowDown'].includes(event.key)) return;
+            event.isComposing || event.defaultPrevented) return;
+        if (event.target===search && event.key==='Enter') {
+          event.preventDefault();event.stopPropagation();
+          return this.visit(this.rank ?? 0);
+        }
+        if (!['ArrowUp','ArrowDown'].includes(event.key)) return;
         event.preventDefault();event.stopPropagation();
         this.move(event.key==='ArrowUp'?-1:1);
       };
@@ -1690,11 +1698,13 @@ globalThis.ZephyrStudioToolbar = (() => {
     index(rank) {
       return rank<this.locals.length ? this.locals[rank] : this.watches[rank-this.locals.length];
     }
-    describeSeek(rank) {
-      const index=rank>=0 ? this.index(rank) : undefined;
+    label(rank) {
+      const index=this.index(rank);
       const {model,rows}=this.inspector;
-      const text=index===undefined ? this.seek.getAttribute('aria-label')+' · '+this.count :
-        (rank+1)+' / '+this.count+' · '+(rows[index].expression ?? model.variables[index].name);
+      return (rank+1)+' / '+this.count+' · '+(rows[index].expression ?? model.variables[index].name);
+    }
+    describeSeek(rank) {
+      const text=rank>=0 && rank<this.count ? this.label(rank) : this.seek.getAttribute('aria-label')+' · '+this.count;
       this.preview.textContent=this.seek.title=text;
       this.seek.setAttribute('aria-valuetext',text);
     }
@@ -1713,6 +1723,12 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.rank=rank;
       this.row=undefined;
       this.syncSeek();
+      if (this.root.hidden) return;
+      const {t}=this.inspector;
+      const target=rank===undefined ? t('定位第一项匹配值','Reveal first matching value') :
+        t('定位当前匹配值','Reveal current matching value');
+      this.reveal.title=target+' · '+this.label(rank ?? 0)+' · Enter';
+      this.reveal.setAttribute('aria-label',this.reveal.title);
       if (rank===undefined) return;
       const {rows,matches,broaden}=this.inspector;
       this.row=rows[this.index(rank)];
@@ -1765,6 +1781,12 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (this.root.hidden || panel.hidden) return;
       this.inspector.endVariableVisit(false);
       this.inspector.endWatchVisit(false);
+      // Scrolling away doesn't invalidate this hit. Reuse its live cell and
+      // leave the highlight, slider and per-filter position untouched.
+      if (rank===this.rank) {
+        if (this.seeking) this.syncSeek();
+        return revealRow(panel,tools,this.row.nodes.at(-1));
+      }
       this.select(rank);
       // The bounded result cache owns one position per group. Store only a
       // local index or a watch expression, never an old control or DAP handle.

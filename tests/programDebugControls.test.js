@@ -3333,7 +3333,7 @@ test('ordinary value matches navigate cached locals and watches without requesti
         variables,scopes:[],path:[],watches:expressions.map(expression=>({expression,value:'int ok'}))}});
       bar.trust(true);bar.update(state);bar.panelButtons.inspector.click();show(1,['sensor_x','sensor_y']);
       const {panel,search,rows,valueMatches,filter,matches,broaden}=bar.inspector;
-      const {root}=valueMatches,[prev,next]=root.children;
+      const {root}=valueMatches,[prev,reveal,next]=root.children;
       const query=text=>{search.value=text;search.dispatchEvent(new Event('input'));};
       const check=(ok,why)=>{if (!ok) throw Error(why);};
       const arrow=options=>search.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,...options}));
@@ -3361,11 +3361,14 @@ test('ordinary value matches navigate cached locals and watches without requesti
       slide(201);show(1,['sensor_y','sensor_x']);seek.value=201;commit();
       check(seek.value==='0' && !valueMatches.row,'ignore a release after watches reorder');
       show(1,['sensor_x','sensor_y']);
-      arrow({isComposing:true});arrow({shiftKey:true});
+      arrow({isComposing:true});arrow({shiftKey:true});arrow({key:'Enter',isComposing:true});arrow({key:'Enter',ctrlKey:true});
       check(!valueMatches.row && !root.hidden,'ignore composition and modified arrows');
-      arrow();
+      check(reveal.title.includes('Reveal first matching value') && reveal.title.includes('sensor_1'),'first target');
+      arrow({key:'Enter'});
       check(valueMatches.row===rows[1] && document.activeElement===search && matches.textContent.includes('1 / 202'),
         'first visible local and original input focus');
+      arrow();
+      check(valueMatches.row===rows[3] && reveal.title.includes('sensor_3'),'advance from the revealed result');
       slide(201);commit();
       check(valueMatches.row===rows[400] && document.activeElement===seek && seek.getAttribute('aria-valuetext').includes('sensor_x') &&
         !reads && panel.scrollTop>top,'release once to reach a watch without rescanning');
@@ -3376,6 +3379,15 @@ test('ordinary value matches navigate cached locals and watches without requesti
       check(valueMatches.row===rows[401] && panel.scrollTop>0 && panel.scrollWidth<=panel.clientWidth,'wrap to the last watch');
       show(1,['sensor_y','sensor_x']);
       check(valueMatches.row===rows[400] && matches.textContent.includes('201 / 202'),'late watch results track the expression');
+      panel.scrollTop=0;
+      const picked=valueMatches.selection;
+      reveal.click();
+      check(panel.scrollTop>0 && picked===valueMatches.selection && reveal.title.includes('sensor_y') &&
+        reveal.title.includes('201 / 202') && !reads,'locate the same watch without changing selection or reading the locals');
+      panel.scrollTop=0;search.focus();arrow({key:'Enter'});
+      check(document.activeElement===search && panel.scrollTop>0 && seek.value==='201','Enter reveals without advancing');
+      slide(2);slide(201);commit();
+      check(!valueMatches.seeking && preview.hidden && picked===valueMatches.selection,'release a seek back on the current hit');
       prev.click();
       check(valueMatches.row===rows[399] && !reads && actions.join()==='inspect','return to the last local without rescanning');
       panel.querySelector('[data-values=watches]').click();next.click();
@@ -3390,6 +3402,8 @@ test('ordinary value matches navigate cached locals and watches without requesti
       check(!valueMatches.row,'never transfer selection to a different watch');
       panel.querySelector('[data-values=variables]').click();filter.click();
       check(root.hidden && !panel.querySelector('.studio-current-value'),'changed values use their own navigator');
+      reveal.click();arrow({key:'Enter'});
+      check(!valueMatches.row,'hidden locate action is inactive');
       filter.click();next.click();query('sensor int missing');reads=0;broaden.click();
       check(valueMatches.row===rows[1] && !reads,'undo a narrower search without rescanning local values');
       next.click();
