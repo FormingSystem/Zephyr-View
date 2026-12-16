@@ -598,6 +598,25 @@ test('target identity guards follow the selected image independently of the SDK 
   }
 });
 
+test('SDK image guards distinguish board qualifiers, prefixes and exact names without running patterns',()=>{
+  const config=new Map([['CONFIG_BOARD_TARGET','kit@2/mcu/cpu0'],['CONFIG_SOC_FAMILY','vendor_m4']]);
+  const pick=(guard,prefix='')=>catalog.sdk_triplet([prefix,'if('+guard+')',
+    'set(CROSS_COMPILE_TARGET_arm qualified)','else()','set(CROSS_COMPILE_TARGET_arm standard)','endif()'
+  ].join('\n'),{arch:'arm',config});
+  const board=pattern=>pick('CONFIG_BOARD_TARGET MATCHES "'+pattern+'"');
+  for (const pattern of ['^kit@','/cpu0$','^kit@2/mcu/cpu0$','/mcu/']) assert.equal(board(pattern),'qualified');
+  for (const pattern of ['^mcu','^kit$','cpu1$','kit@2/mcu$']) assert.equal(board(pattern),'standard');
+  for (const pattern of ['^kit.*','^kit|mcu$','[0-9]$','^${VAR}','cpu.$','^','$$']) assert.equal(board(pattern),undefined);
+  assert.equal(pick('ARCH STREQUAL arm AND "${CONFIG_SOC_FAMILY}" MATCHES "^vendor_"'),'qualified');
+  assert.equal(pick('NOT CONFIG_SOC_FAMILY MATCHES "_m4$"'),'standard');
+  assert.equal(pick('CONFIG_SOC MATCHES "^m"'),undefined);
+  for (const guard of ['DEFINED CONFIG_BOARD_TARGET','CONFIG_BOARD_TARGET','CONFIG_BOARD_TARGET MATCHES "^kit"'])
+    assert.equal(pick(guard,'set(CONFIG_BOARD_TARGET other)'),undefined);
+  assert.equal(pick('ARCH STREQUAL arm','unset(ARCH)'),undefined);
+  assert.equal(pick('ARCH STREQUAL arm OR CONFIG_BOARD_TARGET MATCHES "^kit"','unset(CONFIG_BOARD_TARGET)'),'qualified');
+  assert.equal(pick('CONFIG_BOARD_TARGET MATCHES "^kit"','if(CONFIG_OFF)\nunset(CONFIG_BOARD_TARGET)\nendif()'),'qualified');
+});
+
 test('SDK identity lists use immutable local membership and per-build facts for LLVM and GNU',async t=>{
   const {sdk,base}=await fixture(t);
   await put(sdk,'llvm/bin/clang'+exe,host_image);

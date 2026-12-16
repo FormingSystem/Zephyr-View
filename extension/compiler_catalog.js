@@ -159,8 +159,15 @@ function fieldComparison([left,operator,right],lists) {
   if (operator!=='MATCHES') return;
   const equals=fixedMatches(right);
   if (equals) return {field,equals};
-  // XC32 checks for literal family substrings such as "microchip".
-  if (/^[\w-]+$/.test(value)) return {field,contains:value};
+  // A board often has a revision and one or more qualifiers. Only
+  // accept literal fragments, never execute a vendor pattern as JS.
+  const fragment=/^(\^)?([\w/@-]+)(\$)?$/.exec(value);
+  if (!fragment) return;
+  const [,start,text,end]=fragment;
+  if (start && end) return {field,equals:[text]};
+  if (start) return {field,prefix:text};
+  if (end) return {field,suffix:text};
+  return {field,contains:text};
 }
 
 function* conditionTerms(args) {
@@ -210,17 +217,23 @@ function targetCondition(args,lists) {
   return alternatives && names.length ? {names} : {terms};
 }
 
-function condition({names,terms,expression,negative,field,equals,contains},facts,triple) {
+function condition({names,terms,expression,negative,field,equals,contains,prefix,suffix},facts,triple,shadowed) {
   let value;
-  if (names) value=names.includes(facts.arch);
-  else if (field) {
-    const text=facts.config?.get(field);
-    if (text!==undefined) value=equals ? equals.includes(text) : text.includes(contains);
-  } else if (expression) value=flagValue(expression,facts,triple);
+  if (names) {
+    if (!shadowed.has('ARCH')) value=names.includes(facts.arch);
+  } else if (field) {
+    const text=shadowed.has(field) ? undefined : facts.config?.get(field);
+    if (text!==undefined) {
+      if (equals) value=equals.includes(text);
+      else if (prefix) value=text.startsWith(prefix);
+      else if (suffix) value=text.endsWith(suffix);
+      else value=text.includes(contains);
+    }
+  } else if (expression) value=flagValue(expression,facts,triple,shadowed);
   else if (terms?.length) {
-    value=condition(terms[0],facts,triple);
+    value=condition(terms[0],facts,triple,shadowed);
     for (let i=1;i<terms.length;i+=2) {
-      const other=condition(terms[i+1],facts,triple);
+      const other=condition(terms[i+1],facts,triple,shadowed);
       const decisive=terms[i]==='OR';
       if (value===decisive || other===decisive) value=decisive;
       else if (value===undefined || other===undefined) value=undefined;
@@ -229,11 +242,12 @@ function condition({names,terms,expression,negative,field,equals,contains},facts
   return value===undefined || !negative ? value : !value;
 }
 
-function flagValue(expression,facts,triple) {
+function flagValue(expression,facts,triple,shadowed) {
   if (triple && /^DEFINED\s+triple$/.test(expression)) return true;
   const test=/^(DEFINED\s+)?(CONFIG_\w+)$/.exec(expression);
   if (!test) return;
   const [,defined,flag]=test;
+  if (shadowed.has(flag)) return;
   if (facts.config) {
     if (defined) return facts.config.has(flag);
     const value=facts.config.get(flag);
@@ -346,7 +360,7 @@ function targetSelection(rules, facts, variable) {
   const branches=[], candidates=new Set(), shadowed=new Set();
   let triple,supported=false;
   function branch(taken,step) {
-    const matches=step.command==='else' ? true : condition(step,facts,triple);
+    const matches=step.command==='else' ? true : condition(step,facts,triple,shadowed);
     const next=nextBranch(taken,matches);
     next.guarded=step.guard && next.active;
     branches.push(next);
