@@ -1278,7 +1278,7 @@ function check_parallel_fields(check,t) {
   // Click a distant declaration near the bottom edge of a split. The next
   // lane should fit with its peer even when only the clicked row was visible.
   view.canvas.style.width='557px';
-  view.canvas.style.maxHeight='625px';
+  Object.assign(view.canvas.style,{maxHeight:'625px',position:'fixed',top:'10px'});
   view.drawWires();
   const frame=view.canvas.getBoundingClientRect();
   const firstJump=jumps.length;
@@ -1304,6 +1304,27 @@ function check_parallel_fields(check,t) {
   remote(48).click();
   check(view.page===9 && view.canvas.scrollTop===atEnd && visibleGroup() && fullyVisible(view.connections[0].target),
     'keep the clicked field still when the whole destination fits without panning');
+
+  // The file header can leave part of the canvas below the webview fold.
+  // Only pan inside the canvas, even when the final field needs extra room.
+  const outer=window.scrollY;
+  view.canvas.style.top='calc(100vh - 485px)';
+  view.drawWires();
+  view.canvas.scrollTop+=remote(53).getBoundingClientRect().bottom-innerHeight+18;
+  const clipped=view.canvas.scrollTop;
+  remote(53).click();
+  const here=view.canvas.scrollTop;
+  const frameFits=()=>view.connections[0].target.getBoundingClientRect().bottom<=innerHeight &&
+    view.connections[0].label.getBoundingClientRect().top>=view.canvas.getBoundingClientRect().top;
+  check(frameFits() && window.scrollY===outer,'fit the peer inside the webview, not just the canvas');
+  q('.uml-back').click();
+  check(view.canvas.scrollTop===clipped,'return to the click before the clipped group');
+  q('.uml-forward').click();
+  check(view.canvas.scrollTop===here && frameFits(),'restore the group above the webview fold');
+  view.canvas.scrollTop+=remote(59).getBoundingClientRect().bottom-innerHeight+10;
+  remote(59).click();
+  check(view.page===11 && frameFits() && window.scrollY===outer,'keep the very last group above the fold');
+  Object.assign(view.canvas.style,{position:'',top:''});
 
   // Long field names must wrap inside their lane without blocking the wires.
   const grouped=edges.slice(0,5).map((edge,i)=>({...edge,label:'received_network_frame_queue_'+i}));

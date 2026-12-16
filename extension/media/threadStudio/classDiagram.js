@@ -1980,10 +1980,22 @@ globalThis.ZephyrClassDiagram = (() => {
       // sight. Pan only as far as needed to include the complete group.
       if (!center && !walk && this.fieldFrame && label.hasAttribute('data-uml-edge')) {
         const {top,bottom}=this.fieldFrame;
-        const room=canvas.clientHeight-(bottom-top);
+        // The editor header can leave part of this scrollport outside the
+        // webview. Keep the page stationary and use its visible intersection.
+        const start=box.top+canvas.clientTop;
+        const inset=Math.max(0,-start);
+        const end=Math.min(canvas.clientHeight,window.innerHeight-start);
+        const room=end-inset-(bottom-top);
         if (room>=0) {
           const pad=Math.min(6,room/2);
-          dy=Math.min(0,top-pad-canvas.scrollTop)+Math.max(0,bottom+pad-canvas.scrollTop-canvas.clientHeight);
+          const before=top-pad-inset,after=bottom+pad-end;
+          dy=Math.min(0,before-canvas.scrollTop)+Math.max(0,after-canvas.scrollTop);
+          // Allow the last rows to clear the fold. Keep this small tail for
+          // Back and Forward on the same pair, including zoomed sheets.
+          if (after>canvas.scrollHeight-canvas.clientHeight && end<canvas.clientHeight) {
+            const extend=after+canvas.clientHeight-this.sheet.getBoundingClientRect().height;
+            this.sheet.style.marginBottom=Math.ceil(extend/this.scale)+'px';
+          }
         }
       }
       canvas.scrollBy(delta('left','right',canvas.clientWidth),dy);
@@ -2300,6 +2312,7 @@ globalThis.ZephyrClassDiagram = (() => {
     }
 
     render(pair) {
+      if (!pair) this.sheet.style.marginBottom='';
       this.holdWire=undefined;
       const active=this.grid.contains(document.activeElement) && document.activeElement.dataset.pick;
       // Moving retained rows to a fragment can briefly shrink both cards
