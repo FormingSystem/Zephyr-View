@@ -2646,6 +2646,65 @@ test('retain downstream calls by exact definition when revising an earlier fork 
     }});
 });
 
+test('seek shared definitions across repeated splits without drawing intermediate summaries',browser_required,async t=>{
+  const model=view([file('src/joins.c',[
+    'K_SEM_DEFINE(ready,0,1);',
+    'void publish(void) { k_sem_give(&ready); }',
+    ...Array.from({length:8},(_,i)=>{
+      const next=i?'step_'+(i-1):'publish';
+      return 'void step_'+i+'(void) { '+next+'(); '+next+'(); }';
+    }),
+    ...Array.from({length:7},(_,i)=>'void bridge_'+i+'(void) { '+(i?'bridge_'+(i-1):'step_7')+'(); }'),
+    'K_THREAD_DEFINE(writer,1024,bridge_6,0,0,0,5,0,0);',
+    'IRQ_CONNECT(7,1,bridge_6,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_concurrency','project_diagram'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?zh:en,send:(op,msg)=>sent.push(msg)});
+      document.body.append(panel.root);panel.update(model);
+      if (innerWidth<700) panel.root.style.width='260px';
+      const q=s=>panel.root.querySelector(s);
+      q('.concurrency-site').click();
+      const pin=panel.pinned;
+      q('.concurrency-compare-entries').click();
+      const sides=[...panel.root.querySelectorAll('.concurrency-compare-side')];
+      for (let i=0;i<8;i++) sides.forEach((side,j)=>side.querySelectorAll('.concurrency-route-choice')[j].click());
+      const count=sent.length,joins=panel.finder.comparison.entries.joins;
+      const slider=q('.concurrency-join-seek input'),definition=()=>q('.concurrency-join-source');
+      const seek=i=>{slider.value=i;slider.dispatchEvent(new Event('input'));};
+      const commit=()=>slider.dispatchEvent(new Event('change'));
+      check(slider.max==='9' && slider.title.includes('bridge_6') && slider.title.includes('step_7') &&
+        slider.getAttribute('aria-label')===(innerWidth<700?'跳到共同调用的函数':'Jump to shared callee'),'identify the selected shared segment');
+      q('.concurrency-shared-calls [aria-expanded]').click();
+      const original=definition(),field=q('.concurrency-shared-calls input');
+      field.value='bridge_4';field.dispatchEvent(new Event('input'));
+      const held=q('.concurrency-locate-call');
+      let paints=0;
+      const draw=joins.calls.bind(joins);
+      joins.calls=(...args)=>{paints++;return draw(...args);};
+      slider.focus();seek(4);seek(9);
+      check(!paints && definition()===original && slider.title.includes('publish') && slider.title.includes('src/joins.c') &&
+        slider.title.includes('L2:') && slider.getAttribute('aria-valuetext')===slider.title,'drag previews only the destination');
+      slider.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      commit();
+      check(slider.value==='1' && held.isConnected && joins.at===0 && !paints,'cancel keeps the open comparison');
+      seek(9);commit();
+      check(paints===1 && joins.at===8 && definition().textContent.includes('publish') && q('.concurrency-locate-site') &&
+        document.activeElement===slider && joins.next.disabled,'commit only the chosen access summary');
+      joins.prev.click();
+      check(slider.value==='8' && definition().textContent.includes('step_0'),'adjacent arrows stay synchronized');
+      seek(1);commit();
+      check(paints===2 && held.isConnected && field.value==='bridge_4' && joins.prev.disabled &&
+        panel.pinned===pin && sent.length===count && panel.root.scrollWidth<=panel.root.clientWidth+1,
+        'return using the exact filtered page without a source jump');
+      for (const move of [...sides[1].querySelectorAll('.concurrency-route-prev')].slice(1)) move.click();
+      check(!slider.isConnected && joins.count.textContent==='1 / 2','two segments need only their original counter');
+      seek(2);commit();
+      check(joins.at===0,'a detached slider cannot change the new path');
+    }});
+});
+
 test('fold long shared calls in both paths and keep each split and selected column independent',browser_required,async t=>{
   const model=view([file('src/frame.c',[
     'K_SEM_DEFINE(frame_ready,0,1);',

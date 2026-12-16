@@ -2035,6 +2035,29 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.chain.append(toggle);
     }
 
+    // Index the already matched definitions, not their (possibly unequal)
+    // depths. During a drag the current chain and its open filter stay put.
+    showWalk(at) {
+      const {length}=this.matches,{t}=this.pair.panel;
+      this.walk.hidden=length===1;
+      this.prev.disabled=!at;
+      this.next.disabled=at===length-1;
+      this.walk.classList.toggle('concurrency-join-seek',length>=3);
+      if (length<3) {
+        this.seek?.root.replaceWith(this.count);
+        this.count.textContent=(at+1)+' / '+length;
+        return;
+      }
+      this.seek??=new page_seek(t,t('跳到共同调用的函数','Jump to shared callee'),
+        ()=>this.matches,i=>{if (this.pair.live()) this.select(i);},
+        ({fn,size,split})=>{
+          const label=fn.name+' · '+position(fn)+(size?' → '+split:'');
+          return {label,detail:label+' · '+fn.path};
+        },1);
+      this.count.replaceWith(this.seek.root);
+      this.seek.show(at);
+    }
+
     select(at) {
       const match=this.matches[at];
       if (!match) return;
@@ -2045,9 +2068,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.heading.textContent=!current && !other?t('共用处理函数','Shared handler'):t('共同调用的函数','Shared callees');
       this.marked=[current,other].filter(Boolean);
       for (const step of this.marked) step.node.classList.add('concurrency-join');
-      this.walk.hidden=this.matches.length===1;
-      this.prev.disabled=!at;this.next.disabled=at===this.matches.length-1;
-      this.count.textContent=(at+1)+' / '+this.matches.length;
+      this.showWalk(at);
       // The displayed calls depend only on the path pair. Reattach a
       // recent page intact, but keep expansion and filters after eviction.
       const saved=this.recentChains.get(match);
