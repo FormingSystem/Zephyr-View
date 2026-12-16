@@ -304,7 +304,15 @@
 }
 #commands .studio-step-changes .studio-change-source {display:inline;padding:.1em 0;font:inherit;}
 #commands .studio-change-source:enabled {text-decoration:underline;text-underline-offset:.16em;}
-.studio-change-nav {display:flex;align-items:center;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.studio-change-nav {
+  position:relative;display:flex;align-items:center;max-width:100%;font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+.studio-change-seek {min-width:0;width:clamp(5em,28cqi,14em);accent-color:var(--vscode-focusBorder);cursor:pointer;}
+.studio-change-preview {
+  position:absolute;top:100%;inset-inline-end:0;max-width:100%;pointer-events:none;overflow:hidden;
+  text-overflow:ellipsis;padding:.25em .4em;border:1px solid var(--vscode-focusBorder,Highlight);border-radius:3px;
+  color:var(--vscode-editor-foreground,CanvasText);background:var(--vscode-editorWidget-background,Canvas);
+}
 .studio-change-nav output {display:block;min-width:3em;text-align:center;}
 #commands .studio-change-nav button {padding-inline:.4em;}
 #commands .studio-change-nav button:disabled {color:var(--vscode-disabledForeground,GrayText);}

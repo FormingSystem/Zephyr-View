@@ -315,7 +315,10 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.next=button('↓',()=>this.move('ArrowDown'));
       this.position=el('output');
       this.reveal=button(this.position,()=>this.select(this.current || this.visible[0],true));
-      this.root=el('div','studio-change-nav',this.previous,this.reveal,this.next);
+      this.seek=el('input','studio-change-seek');
+      this.seek.type='range';
+      this.preview=el('small','studio-change-preview');
+      this.root=el('div','studio-change-nav',this.previous,this.reveal,this.next,this.seek,this.preview);
       this.root.setAttribute('role','group');
       this.setMode(false);
       this.reset();
@@ -325,6 +328,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.frames=frames;
       const {t}=this;
       this.root.setAttribute('aria-label',frames ? t('定位帧间差异','Navigate frame differences') : t('定位可见变化','Navigate visible changes'));
+      this.seek.setAttribute('aria-label',frames ? t('定位差异','Seek difference') : t('定位变化','Seek change'));
       for (const [item,label,key] of [
         [this.previous,frames ? t('上一项差异','Previous difference') : t('上一项变化','Previous change'),'ArrowUp'],
         [this.next,frames ? t('下一项差异','Next difference') : t('下一项变化','Next change'),'ArrowDown']
@@ -337,8 +341,32 @@ globalThis.ZephyrStudioToolbar = (() => {
     attach(panel,tools) {
       this.panel=panel;
       this.tools=tools;
+      // Snapshot the visible ordering only while seeking. A new stop, filter
+      // or late watch result must not reinterpret the same ordinal.
+      const {seek}=this;
+      const begin=()=>{this.seeking=this.visible;};
+      seek.addEventListener('pointerdown',begin);
+      seek.addEventListener('pointercancel',()=>this.syncSeek());
+      seek.addEventListener('keydown',event=>{
+        if (event.key!=='Escape') return begin();
+        if (!this.seeking) return;
+        event.preventDefault();event.stopPropagation();
+        this.syncSeek();
+      });
+      seek.addEventListener('input',()=>{
+        if (this.seeking!==this.visible) return this.syncSeek();
+        const row=this.visible[seek.valueAsNumber-1];
+        this.preview.hidden=!row || row===this.current;
+        this.describeSeek(row);
+      });
+      seek.addEventListener('change',()=>{
+        const row=this.visible[seek.valueAsNumber-1];
+        if (!row || this.seeking!==this.visible || panel.hidden || seek.hidden) return this.syncSeek();
+        this.select(row,true);
+        seek.focus({preventScroll:true});
+      });
       panel.addEventListener('keydown',event=>{
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing ||
+        if (event.target===seek || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing ||
             !(this.root.contains(event.target) || this.current?.cell===event.target) ||
             !['ArrowUp','ArrowDown','Home','End'].includes(event.key)) return;
         event.preventDefault();event.stopPropagation();this.move(event.key);
@@ -353,6 +381,24 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.cells=new WeakMap();
       this.visible=[];
       this.current=undefined;
+      this.syncSeek();
+    }
+    describeSeek(row) {
+      const text=row ? (row.index+1)+' / '+this.visible.length+' · '+row.key :
+        this.seek.getAttribute('aria-label')+' · '+this.visible.length;
+      this.preview.textContent=this.seek.title=text;
+      this.seek.setAttribute('aria-valuetext',text);
+    }
+    syncSeek() {
+      const {seek,current,visible}=this;
+      this.seeking=undefined;
+      this.preview.hidden=true;
+      seek.hidden=visible.length<12;
+      if (seek.hidden) return;
+      seek.min=current?1:0;
+      seek.max=visible.length;
+      seek.value=current ? current.index+1 : 0;
+      this.describeSeek(current);
     }
     index(row,value) {
       row.cell=row.nodes.at(-1);
@@ -365,6 +411,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.current?.cell.removeAttribute('aria-current');
       this.current=row;
       const total=this.visible.length;
+      this.syncSeek();
       this.position.textContent=(row ? row.index+1 : total ? '–' : '0')+' / '+total;
       this.reveal.disabled=!total;
       const current=this.frames ? this.t('定位当前差异','Reveal current difference') : this.t('定位当前变化','Reveal current change');

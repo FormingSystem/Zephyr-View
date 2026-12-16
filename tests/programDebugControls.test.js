@@ -2266,6 +2266,46 @@ test('move between visible changed locals and watches without re-rendering the l
       }});
   });
 
+test('seeking a long change list previews only and commits one visible local or watch in the same view',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,a)=>actions.push(a.op));
+      const frame={id:5,name:'process',line:10,path:'src/main.c'};
+      const state={active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],thread:{id:9}};
+      const variables=Array.from({length:500},(_,i)=>({name:'sensor_'+i,value:'ok',previous:i%2?'wait':undefined}));
+      const watches=[{expression:'queue_count',value:'10',previous:'5'}];
+      const show=viewId=>bar.update({...state,inspection:{frameId:5,viewId,variables,scopes:[],path:[],watches,previousLine:9}});
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      bar.trust(true);bar.update(state);bar.panelButtons.inspector.click();show(1);
+      const {panel,jump,search}=bar.inspector,{seek,preview}=jump,table=panel.querySelector('dl');
+      panel.style.width='min(100%,272px)';
+      const query=value=>{search.value=value;search.dispatchEvent(new Event('input'));};
+      const slide=value=>{
+        seek.dispatchEvent(new PointerEvent('pointerdown'));
+        seek.value=value;seek.dispatchEvent(new Event('input'));
+      };
+      const commit=()=>seek.dispatchEvent(new Event('change'));
+      const top=panel.scrollTop;
+      slide(224);
+      check(!seek.hidden && !preview.hidden && preview.textContent.includes('sensor_447') &&
+        !jump.current && panel.scrollTop===top && panel.scrollWidth<=panel.clientWidth,'preview only');
+      seek.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      seek.value=235;seek.dispatchEvent(new Event('input'));commit();
+      check(preview.hidden && !jump.current && seek.value==='0','ignore later events in a cancelled drag');
+      slide(251);commit();
+      check(jump.current.key==='Watch queue_count' && panel.scrollTop>top && document.activeElement===seek &&
+        seek.getAttribute('aria-valuetext').includes('251 / 251'),'one jump to the last watch');
+      query('sensor_1');
+      slide(12);commit();
+      check(jump.current===jump.visible[11] && jump.current.key==='Variable sensor_111' &&
+        table.isConnected && actions.join()==='inspect','filtered ordinal and table reuse');
+      slide(13);query('sensor_499');commit();
+      check(seek.hidden && !jump.current,'no seek control on a short result');
+      query('');slide(55);show(2);seek.value=56;commit();
+      check(!jump.current && seek.value==='0','a late release cannot select in a new view');
+    }}));
+
 test('quick watch reuses a verified displayed value once, rejects stale rows and evaluates on the next stop',async t=>{
   const h=await pausedCounter(t);
   const id={frameId:20,ref:30,index:1,expression:'count'};
