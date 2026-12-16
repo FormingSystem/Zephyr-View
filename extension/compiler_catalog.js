@@ -418,6 +418,8 @@ function targetRules(script) {
     else if (command==='if' || command==='elseif') {
       const test=targetCondition(args,lists);
       steps.push({command,guard:requiresArchitecture(test),...test});
+    } else if (command==='string' && ['APPEND','PREPEND'].includes(literal(args[0]))) {
+      steps.push({command:literal(args[0]),args:args.slice(1),indirect:indirect!==0});
     } else if (command==='set' || command==='unset') {
       if (literal(args[0])==='CMAKE_C_COMPILER_TARGET') direct=true;
       steps.push({command,args,indirect:indirect!==0});
@@ -449,6 +451,20 @@ function targetValue(word,facts,triple,shadowed) {
     return typeof value==='string' && value.length<=255 && /^[\w.-]+$/.test(value) ? value : '?';
   });
   if (token.length<=255 && /^[\w.-]+$/.test(token) && token!=='.' && token!=='..') return token;
+}
+
+// string(PREPEND) preserves the order of its arguments. Resolve each
+// fragment independently so separate words cannot form a new expansion.
+function extendTarget(current,step,facts,triple,shadowed) {
+  if (current===undefined || step.indirect) return;
+  let text='';
+  for (const word of step.args.slice(1)) {
+    if (word==='""') continue;
+    const part=targetValue(word,facts,triple,shadowed);
+    if (!part || current.length+text.length+part.length>255) return;
+    text+=part;
+  }
+  return step.command==='APPEND' ? current+text : text+current;
 }
 
 // A literal set(CONFIG_* OFF) masks the generated flag but remains DEFINED.
@@ -498,6 +514,16 @@ function targetSelection(rules, facts, variable) {
         name='CROSS_COMPILE_TARGET_'+facts.arch;
       const helper=variable==='CMAKE_C_COMPILER_TARGET' && name==='triple';
       if (!helper && name!==variable) continue;
+      if (command==='APPEND' || command==='PREPEND') {
+        const prior=helper ? triple : candidates.size===1 ? candidates.values().next().value : undefined;
+        const updated=branches.every(branch=>branch.active) ? extendTarget(prior,step,facts,triple,shadowed) : undefined;
+        if (helper) triple=updated;
+        else {
+          candidates.clear();
+          candidates.add(updated);
+        }
+        continue;
+      }
       // An architecture check around flags alone is not evidence of a
       // compiler target. A nested CPU choice may still await the first build.
       const writes=command==='set' && Boolean(triplet);

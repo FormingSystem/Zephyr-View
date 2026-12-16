@@ -584,6 +584,41 @@ test('a guarded LLVM helper cannot enable a disabled C target',async t=>{
   assert.equal(await label('arm',off),'LLVM · Clang · arm-none-eabi','legacy metadata still declares the target directly');
 });
 
+test('LLVM targets follow ordered string edits to an initialized triple',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const label=async(commands,config=new Map(),direct=true)=>{
+    await put(sdk,'cmake/zephyr/llvm/target.cmake',[
+      'if(ARCH STREQUAL riscv)',...commands,'endif()',
+      ...(direct?['if(DEFINED triple)','set(CMAKE_C_COMPILER_TARGET ${triple})','endif()']:[])
+    ].join('\n'));
+    return (await catalog.sdk_catalog(sdk,base,{arch:'riscv',config})).options.find(o=>o.family==='llvm')?.label;
+  };
+  const grow=['set(triple riscv)','if(CONFIG_64BIT)','string(APPEND triple 64 "-none" -elf)',
+    'else()','string(APPEND triple 32 -none-elf)','endif()'];
+  const rv64='LLVM · Clang · riscv64-none-elf',rv32='LLVM · Clang · riscv32-none-elf';
+  const wide=new Map([['CONFIG_64BIT','y']]);
+  assert.equal(await label(grow,wide),rv64);
+  assert.equal(await label(grow),rv32);
+  assert.equal(await label(['set(triple -none-elf)','string(PREPEND triple "${ARCH}" 64)']),rv64);
+  assert.equal(await label(['set(triple "")','string(APPEND triple riscv32 -none -elf)']),rv32);
+  assert.equal(await label(['set(triple riscv32-none-elf)','string(APPEND triple "")']),rv32);
+  assert.equal(await label(['set(triple riscv)','string(APPEND triple ${VENDOR})','set(triple riscv32-none-elf)']),rv32);
+  for (const edit of ['string(APPEND triple ${VENDOR})','string(PREPEND triple ../)',
+    'string(APPEND triple "'+'x'.repeat(256)+'")','if(VENDOR)\nstring(APPEND triple 64)\nendif()',
+    'foreach(item IN LISTS vendor)\nstring(APPEND triple 64)\nendforeach()'])
+    assert.equal(await label(['set(triple riscv)',edit]),'LLVM · Clang',edit);
+  assert.equal(await label(grow,wide,false),rv64,'legacy triple without a direct assignment');
+  const direct=grow.map(cmd=>cmd.replace('triple','CMAKE_C_COMPILER_TARGET'));
+  assert.equal(await label(direct,wide,false),rv64,'extend the final compiler target');
+  assert.equal(await label([...direct,'string(APPEND CMAKE_C_COMPILER_TARGET ${SDK_SUFFIX})'],wide,false),
+    'LLVM · Clang','an unconfirmed edit must invalidate the former target');
+  assert.equal(await label(['set(triple riscv)','string(APPEND triple 64)','string(PREPEND triple tool-)',
+    'string(APPEND triple -none-elf)']),'LLVM · Clang · tool-riscv64-none-elf');
+  const gnu='set(CROSS_COMPILE_TARGET_arm arm)\nstring(APPEND CROSS_COMPILE_TARGET_arm -zephyr -eabi)';
+  assert.equal(catalog.sdk_triplet(gnu,{arch:'arm'}),'arm-zephyr-eabi');
+});
+
 async function llvmFlagLabels(t) {
   const {sdk,base}=await fixture(t);
   await put(sdk,'llvm/bin/clang'+exe,host_image);
