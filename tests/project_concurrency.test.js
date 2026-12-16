@@ -2683,7 +2683,21 @@ test('reuse the current pair of shared call sites across a long path and ignore 
       const index=browse.index;
       check(index.length===48 && browse.hits.length===47 && all('.concurrency-shared-call').length===6,
         'index the segment only on first query and still render just one page');
+      const seek=q('.concurrency-shared-calls input[type=range]'),first=q('.concurrency-shared-call'),hits=browse.hits;
+      seek.value='8';seek.dispatchEvent(new Event('input'));
+      check(seek.max==='8' && seek.title.includes('stage_0') && q('.concurrency-shared-call')===first,
+        'only preview the two ends of a deep page while dragging');
+      seek.dispatchEvent(new Event('change'));
+      check(browse.start===42 && all('.concurrency-shared-call').length===5 &&
+        q('.concurrency-shared-call').textContent.includes('stage_4'),'jump into a partial filtered page');
       find('stage_2');find('stage_20');find('dispatch');
+      check(seek.parentElement.hidden && browse.start===0,'a short result needs no page seek');
+      find(' STAGE ');
+      check(browse.hits===hits && browse.start===42 && seek.value==='8' && !seek.parentElement.hidden,
+        'revisit the normalized filter and its precise page without rescanning');
+      find('stage_3');find('stage_4');find('stage_5');find('stage_6');
+      check(browse.recent.size===4 && !browse.recent.has('stage'),'evict the least recent shared subsets');
+      find('dispatch');
       check(browse.index===index && all('.concurrency-shared-call').length===1 &&
         q('.concurrency-shared-call').textContent.includes('dispatch') && !reads,
         'changing filters reuses the same index without walking either route');

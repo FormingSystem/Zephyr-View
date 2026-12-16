@@ -1704,13 +1704,22 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const next=button(t('下一页','Next page'),()=>page(state.start+result_page,true));
       const pages=el('div','concurrency-origin-pages',previous,next);
       const results=el('div','concurrency-shared-results');
-      chain.append(el('div','concurrency-entry-filter',input,count,pages),results);
+      // The unfiltered segment is already indexed by its exact steps.
+      // Dragging only needs two boundary rows, never a slice of the path.
+      const segment={length:match.size,at:i=>this.left[match.start+i]};
+      const seek=new page_seek(t,t('跳到共用调用页','Jump to shared call page')+' · '+match.fn.name,
+        ()=>state.hits || segment,start=>page(start),({row})=>({
+          label:row.name+' · '+position(row),detail:row.path+' · '+position(row)+' · '+call_label(row.name,row)
+        }));
+      chain.append(el('div','concurrency-entry-filter',input,count,pages),seek.root,results);
       const page=(start,focus=false)=>{
         if (!chain.contains(input)) return;
         const size=state.hits?.length ?? match.size;
         const end=Math.min(start+result_page,size);
         state.start=start;
         if (!state.hits) state.unfiltered=start;
+        else if (state.recent?.has(state.query)) state.recent.get(state.query).start=start;
+        seek.show(start);
         pages.hidden=size<=result_page;
         previous.disabled=!start;next.disabled=end===size;
         count.textContent=(end?start+1+'–'+end:'0')+' / '+size;
@@ -1727,17 +1736,25 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         state.value=input.value;
         const query=input.value.trim().toLowerCase().replaceAll('\\','/');
         if (state.query===query) return;
+        const saved=state.recent?.get(query);
         if (query) {
           const {terms,accepts,exact}=registration_terms(query);
           state.index??=this.left.slice(match.start,match.start+match.size).map(({row})=>({
             row,text:[call_label(row.name,row),row.path,position(row)].join(' ').toLowerCase().replaceAll('\\','/')
           }));
           const base=state.hits && !state.exact && query.startsWith(state.query)?state.hits:state.index;
-          state.hits=base.filter(({row,text})=>accepts(row) && terms.every(term=>text.includes(term)));
+          state.hits=saved?.hits || base.filter(({row,text})=>accepts(row) && terms.every(term=>text.includes(term)));
           state.exact=exact;
+          // Keep the last four pages and subsets local to this segment.
+          if (match.size<=maxSitesPerTarget && query.length<=256) {
+            const recent=state.recent??=new Map();
+            recent.delete(query);
+            recent.set(query,saved || {hits:state.hits,start:0});
+            if (recent.size>4) recent.delete(recent.keys().next().value);
+          }
         } else state.hits=undefined;
         state.query=query;
-        page(query?0:state.unfiltered);
+        page(query?saved?.start || 0:state.unfiltered);
       };
       input.onkeydown=event=>{
         if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
