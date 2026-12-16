@@ -261,6 +261,33 @@ test('C++ cross-compile choices require a usable g++ beside the exact external G
   assert.equal((await choices()).recommendedId,id,'C-only cross builds still accept GCC alone');
 });
 
+test('Windows casing aliases do not make an explicit cross compiler ambiguous', {skip:process.platform!=='win32'},async t=>{
+  const {s,context,cross}=await fixture(t);
+  const bin=path.dirname(cross),alias=path.join(path.dirname(bin),'BIN');
+  const drive=bin.replace(/^[A-Za-z]:/,value=>value===value.toUpperCase() ? value.toLowerCase() : value.toUpperCase());
+  s.environment.ZEPHYR_TOOLCHAIN_VARIANT='cross-compile';
+  s.environment.CROSS_COMPILE=catalog.cross_prefix(cross);
+  s.environment.PATH=[drive,alias].join(path.delimiter);
+  const matching=rows=>rows.filter(row=>row.label===path.basename(cross));
+  const accesses=[],access=fs.access;
+  t.mock.method(fs,'access',(file,...args)=>{
+    if (path.basename(file)===path.basename(cross)) accesses.push(file);
+    return access(file,...args);
+  });
+  const view=await selection.compiler_choices(context,s);
+  assert.equal(view.recommendedId,'cross:'+cross);
+  assert.deepEqual(matching(view.options).map(row=>row.path),[cross],'keep the explicit prefix spelling');
+  assert.deepEqual(accesses,[cross],'probe the driver only once');
+
+  // Case-sensitive Windows subtrees may resolve BIN and bin differently.
+  // Simulate two physical directories without needing elevated permissions.
+  await put(alias,path.basename(cross),host_image);
+  const realpath=fs.realpath;
+  t.mock.method(fs,'realpath',file=>file===alias ? Promise.resolve(alias) : realpath(file));
+  const distinct=await catalog.cross_catalog(s,{PATH:alias},s.environment.CROSS_COMPILE,[],undefined,{arch:'arm'});
+  assert.equal(matching(distinct).length,2,'do not persist a previous alias decision');
+});
+
 test('an unresolved requested GNU prefix cannot recommend another compiler simply because its architecture matches', async t=>{
   const {s,context,cross}=await fixture(t);
   s.environment.ZEPHYR_TOOLCHAIN_VARIANT='cross-compile';

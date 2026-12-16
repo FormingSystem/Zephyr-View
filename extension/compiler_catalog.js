@@ -971,12 +971,25 @@ async function readCandidateNames(dir, kind) {
   }
 }
 
+// PATH and an explicit prefix can spell the same Windows directory with
+// different casing. Only resolve collisions, since separate case-sensitive
+// installations must still be offered as separate choices.
+function crossDirectoryGroups(dirs) {
+  const groups=new Map();
+  for (const dir of dirs) {
+    const key=process.platform==='win32' ? dir.toLowerCase() : dir;
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(dir);
+  }
+  return [...groups.values()];
+}
+
 async function cross_catalog(s, env, prefix, sdk, triplet, facts) {
-  // Match the paths produced by join(dir, name), ignoring trailing separators
-  // and dot segments without folding case or resolving symlinks on disk.
+  // Prefer the spelling supplied by CROSS_COMPILE for a stable selection ID.
   const directory = dir=>path.join(dir,'.');
-  const dirs = new Set(hostBinDirectories(env).map(directory));
+  const dirs = new Set();
   if (prefix && path.isAbsolute(prefix)) dirs.add(directory(path.dirname(prefix)));
+  for (const dir of hostBinDirectories(env)) dirs.add(directory(dir));
   const roots = new Set([s.folder.uri.fsPath,s.manifest?.root?.fsPath].filter(Boolean).map(directory));
   for (const root of roots) {
     dirs.add(path.join(root,'bin'));
@@ -1002,13 +1015,24 @@ async function cross_catalog(s, env, prefix, sdk, triplet, facts) {
     }
     return items;
   }
+  async function scanGroup(group) {
+    if (group.length===1) return scan(group[0]);
+    const seen=new Set(), result=[];
+    for (const dir of group) {
+      const real=await physicalDirectory(dir);
+      if (real && seen.has(real)) continue;
+      if (real) seen.add(real);
+      result.push(...await scan(dir));
+    }
+    return result;
+  }
   // A large workspace can contribute hundreds of mostly absent bin paths.
   // Keep a limited number of reads in flight and preserve the search order.
-  const pending = [...dirs].entries(), rows = [];
+  const groups=crossDirectoryGroups(dirs), pending=groups.entries(), rows=[];
   async function worker() {
-    for (const [index,dir] of pending) rows[index] = await scan(dir);
+    for (const [index,group] of pending) rows[index]=await scanGroup(group);
   }
-  await Promise.all(Array.from({length:Math.min(8,dirs.size)},worker));
+  await Promise.all(Array.from({length:Math.min(8,groups.length)},worker));
   return [...new Map(rows.flat().map(row=>[path.normalize(row.path),row])).values()]
     .sort((a,b)=>a.label.localeCompare(b.label)||a.path.localeCompare(b.path));
 }
