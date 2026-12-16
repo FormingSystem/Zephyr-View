@@ -201,6 +201,37 @@ test('automatic ARM debugging recovers missing runner metadata from the image cr
   assert.equal(await debuggerPath(),host,'a later launch sees an uninstalled tool');
 });
 
+test('an SDK parent or absent package path resolves from image-specific ARM binutils for GDB and QEMU',async t=>{
+  const {root,target,cache,configure,binary,sdk,cross}=await automaticTarget(t);
+  cache.delete('Zephyr-sdk_DIR');
+  cache.delete('ZEPHYR_SDK_INSTALL_DIR');
+  cache.set('ZEPHYR_TOOLCHAIN_VARIANT','iar');
+  cache.set('CMAKE_GDB','CMAKE_GDB-NOTFOUND');
+  delete target.runnerData.config.gdb;
+  cache.delete('QEMU');
+  const emulator=await binary(path.join(path.relative(root,qemu_directories(path.join(root,'current'))[0]),'qemu-system-arm'));
+  cache.set('CMAKE_OBJCOPY',await binary('current/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-objcopy'));
+  const active=async()=>{const config=await configure({PATH:''});return [config.gdbPath,config.serverpath];};
+  assert.deepEqual(await active(),[sdk,emulator]);
+  cache.set('ZEPHYR_SDK_INSTALL_DIR',root);
+  assert.deepEqual(await active(),[sdk,emulator],'do not pick the other SDK under the same parent');
+  const other=path.join(root,'other');
+  cache.set('ZEPHYR_SDK_INSTALL_DIR',other);
+  await assert.rejects(active,/qemu-system-arm/,'a stale object tool outside the configured root is ignored');
+  cache.set('ZEPHYR_SDK_INSTALL_DIR',root);
+  cache.set('Zephyr-sdk_DIR',path.join(other,'cmake'));
+  await assert.rejects(active,/qemu-system-arm/,'the resolved package remains authoritative');
+  cache.delete('Zephyr-sdk_DIR');
+  cache.delete('CMAKE_OBJCOPY');
+  cache.set('ZEPHYR_TOOLCHAIN_VARIANT','zephyr');
+  cache.set('CMAKE_C_COMPILER',await binary('current/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc'));
+  await fs.unlink(sdk);
+  const legacy=await binary('current/'+cross);
+  assert.deepEqual(await active(),[legacy,emulator]);
+  cache.set('CMAKE_C_COMPILER',await binary('current/arm-zephyr-eabi/bin/gcc'));
+  await assert.rejects(active,/ARM GDB/,'plain host compiler is not evidence of SDK ownership');
+});
+
 test('ARM emulator discovery matches current and legacy host tool directories',()=>{
   const sdk=path.resolve('sdk');
   assert.deepEqual(qemu_directories(sdk,'win32'),[path.join(sdk,'hosttools/qemu')]);

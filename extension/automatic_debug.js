@@ -19,10 +19,26 @@ async function recorded_program(file) {
 }
 
 function image_sdk(cache) {
-  // ZEPHYR_SDK_INSTALL_DIR can be a parent containing several installations.
   const config=cache.get('Zephyr-sdk_DIR');
-  const sdk=config && path.basename(config)==='cmake' ? path.dirname(config) : cache.get('ZEPHYR_SDK_INSTALL_DIR');
-  return sdk && path.isAbsolute(sdk) ? sdk : undefined;
+  if (config && path.isAbsolute(config) && path.basename(config)==='cmake') return path.dirname(config);
+  const home=cache.get('ZEPHYR_SDK_INSTALL_DIR');
+  const sdk=home && path.isAbsolute(home) ? home : undefined;
+  // The install hint can be a container of SDKs. IAR uses the Zephyr ARM
+  // objcopy even when the compiler itself lives outside the SDK. Infer only
+  // from the image's target tools, never from a directory scan or host gcc.
+  if (['iar','zephyr'].includes(cache.get('ZEPHYR_TOOLCHAIN_VARIANT'))) {
+    for (const [key,name] of [['CMAKE_OBJCOPY','objcopy'],['CMAKE_C_COMPILER','gcc']]) {
+      const file=cache.get(key);
+      if (!file || !path.isAbsolute(file) ||
+          path.basename(file).replace(/\.exe$/i,'')!=='arm-zephyr-eabi-'+name) continue;
+      const bin=path.dirname(file),target=path.dirname(bin);
+      if (path.basename(bin)!=='bin' || path.basename(target)!=='arm-zephyr-eabi') continue;
+      const parent=path.dirname(target);
+      const root=path.basename(parent)==='gnu' ? path.dirname(parent) : parent;
+      if (!sdk || !path.relative(sdk,root) || !path.relative(sdk,path.dirname(root))) return root;
+    }
+  }
+  return sdk;
 }
 
 function qemu_directories(sdk,platform=process.platform,machine=os.machine()) {
