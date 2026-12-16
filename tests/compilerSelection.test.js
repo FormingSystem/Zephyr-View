@@ -706,6 +706,37 @@ test('SDK image guards distinguish board qualifiers, prefixes and exact names wi
   assert.equal(pick('CONFIG_BOARD_TARGET MATCHES "^kit"','if(CONFIG_OFF)\nunset(CONFIG_BOARD_TARGET)\nendif()'),'qualified');
 });
 
+test('exact CONFIG_ARCH guards can select LLVM only for the configured image',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const path='cmake/zephyr/llvm/target.cmake';
+  const select=async(arch,configured=arch)=>{
+    const config=new Map([['CONFIG_ARCH',configured]]);
+    const {options}=await catalog.sdk_catalog(sdk,base,{arch,config:configured ? config : undefined});
+    return options.find(row=>row.family==='llvm')?.label;
+  };
+  const rule=(guard,pre='')=>[pre,'set(cores arm xtensa)','if('+guard+')',
+    '  set(CMAKE_C_COMPILER_TARGET "${CONFIG_ARCH}-vendor")','endif()','list(APPEND cores riscv)'].join('\n');
+  for (const guard of ['CONFIG_ARCH STREQUAL arm','"arm" STREQUAL "${CONFIG_ARCH}"',
+    '${CONFIG_ARCH} MATCHES "^(arm|xtensa)$"','CONFIG_ARCH IN_LIST cores',
+    '(ARCH STREQUAL xtensa OR CONFIG_ARCH STREQUAL "arm") AND NOT CONFIG_DISABLED']) {
+    const script=rule(guard);
+    await put(sdk,path,script);
+    assert.equal(await select('arm'),'LLVM · Clang · arm-vendor',guard);
+    assert.equal(await select('arm',null),undefined,guard);
+    assert.equal(await select('riscv'),undefined,guard);
+    const gnu=script.replace('CMAKE_C_COMPILER_TARGET','CROSS_COMPILE_TARGET_arm');
+    assert.equal(catalog.sdk_triplet(gnu,{arch:'arm',config:new Map([['CONFIG_ARCH','arm']])}),'arm-vendor',guard);
+  }
+  await put(sdk,path,rule('CONFIG_ARCH IN_LIST cores','unset(ARCH)'));
+  assert.equal(await select('xtensa'),'LLVM · Clang · xtensa-vendor');
+  for (const script of [rule('CONFIG_ARCH MATCHES "^arm"'),rule('NOT CONFIG_ARCH STREQUAL "riscv"'),
+    rule('CONFIG_ARCH STREQUAL "arm" OR CONFIG_FAST'),rule('CONFIG_ARCH STREQUAL arm','unset(CONFIG_ARCH)')]) {
+    await put(sdk,path,script);
+    assert.equal(await select('arm'),undefined,script);
+  }
+});
+
 test('SDK identity lists use immutable local membership and per-build facts for LLVM and GNU',async t=>{
   const {sdk,base}=await fixture(t);
   await put(sdk,'llvm/bin/clang'+exe,host_image);

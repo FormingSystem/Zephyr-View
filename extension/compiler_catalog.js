@@ -140,15 +140,24 @@ async function board_facts(s, env) {
 
 // Interpret only the literal tests used by the SDK. Unknown CMake conditions
 // stay unknown, so an unconfigured board cannot silently inherit a fallback.
-const archReference=/^(?:ARCH|"\$\{ARCH\}"|\$\{ARCH\})$/;
+function architectureField(word) {
+  if (word==='ARCH' || word==='CONFIG_ARCH') return word;
+  return /^\$\{(ARCH|CONFIG_ARCH)\}$/.exec(literal(word))?.[1];
+}
 
-function testedArchitecture(expression) {
-  const parts=expression.split(/\s+STREQUAL\s+/);
-  if (parts.length!==2) return;
-  const [left,right]=parts;
-  if (archReference.test(left)===archReference.test(right)) return;
-  const literal=/^(?:"([\w-]+)"|([\w-]+))$/.exec(archReference.test(left) ? right : left);
-  if (literal) return literal[1] || literal[2];
+// CONFIG_ARCH is evidence only from this image. Do not fold it into ARCH
+// alternatives: a board hint or a local set() may give different answers.
+function architectureTest([left,operator,right],lists) {
+  const a=architectureField(left), b=architectureField(right);
+  let values,field=a;
+  if (operator==='STREQUAL') {
+    if (!!a===!!b) return;
+    field=a || b;
+    const literal=/^(?:"([\w-]+)"|([\w-]+))$/.exec(a ? right : left);
+    if (literal) values=[literal[1] || literal[2]];
+  } else if (a && operator==='IN_LIST') values=lists?.get(right);
+  else if (a && operator==='MATCHES') values=fixedMatches(right);
+  if (values) return field==='ARCH' ? {names:[...values]} : {field,equals:[...values]};
 }
 
 // Recognize complete literal matches only. Never compile an SDK expression
@@ -245,18 +254,10 @@ function targetCondition(args,lists) {
     if (negative) words.shift();
     let test;
     if (words.length===1 && Array.isArray(words[0])) test=targetCondition(words[0],lists);
-    else if (words.length===3 && (words[1]==='IN_LIST' || words[1]==='MATCHES') &&
-             typeof words[0]==='string' && archReference.test(words[0])) {
-      // Snapshot the list at the test. Later APPENDs must not change
-      // an earlier branch, even when several targets share this program.
-      const names=words[1]==='IN_LIST' ? lists?.get(words[2]) : fixedMatches(words[2]);
-      test=names ? {names:[...names]} : {};
-    } else if (!words.some(Array.isArray)) {
-      const expression=words.join(' ');
-      const arch=testedArchitecture(expression);
-      if (arch) test={names:[arch]};
-      else if (words.length===3) test=fieldComparison(words,lists);
-      test??={expression};
+    else if (!words.some(Array.isArray)) {
+      // Snapshot lists here. A later APPEND cannot change an earlier test.
+      if (words.length===3) test=architectureTest(words,lists) ?? fieldComparison(words,lists);
+      test??={expression:words.join(' ')};
     } else return {};
     if (negative) test.negative=true;
     terms.push(test);
@@ -364,7 +365,7 @@ function* cmakeCommands(script) {
 // must require it. Keep CMake's left-to-right order, including nested groups.
 function requiresArchitecture(test) {
   if (test.negative) return false;
-  if (test.names) return true;
+  if (test.names || (test.field==='CONFIG_ARCH' && test.equals?.length)) return true;
   if (!test.terms) return false;
   const {terms}=test;
   let required=requiresArchitecture(terms[0]);
