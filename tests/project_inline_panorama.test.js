@@ -1755,6 +1755,46 @@ test('filtered caller arrows can leave a recursive occurrence without adding it 
     check(active()===parent && messages.length===count && arrow.disabled,'preview the external caller and stop');
   }));
 
+test('group jumps return to each exact filtered call without paging through repeated positions',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {','  read_sensor(1); read_sensor(2);',...Array(55).fill('  read_sensor(0);'),
+      '  read_clock(1); read_clock(2);','  return 0;','}'],
+    'device.c':['void read_sensor(int n) {}','void read_clock(int n) {}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Groups',trusted:true});receive(model);
+    const request=messages.findLast(m=>m.op==='controlFlow');
+    receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const q=s=>path.querySelector(s),all=s=>[...path.querySelectorAll(s)];
+    const active=()=>q('.call-site[aria-pressed=true]');
+    const filter=value=>{
+      const field=q('.call-filter');field.value=value;field.dispatchEvent(new Event('input'));
+    };
+    q('.call-down').click();filter('read_');
+    const prev=q('.call-group-previous'),next=q('.call-group-next');
+    const first=all('.call-site')[1],last=all('.call-site').at(-1);
+    first.click();
+    const before=messages.length;
+    check(prev.disabled && !next.hidden && !next.disabled,'no previous group on the second column of the first group');
+    next.click();
+    check(active()===all('.call-site').at(-2) && next.disabled && !prev.disabled && document.activeElement===prev &&
+      messages.length===before+1,'jump over 55 sites to the first occurrence of the other function');
+    last.click();prev.click();
+    check(active()===first && document.activeElement===next && all('.call-site').length===26,
+      'resume the second source column without mounting intervening occurrence pages');
+    next.click();
+    check(active()===last && messages.length===before+4 && path.scrollWidth<=path.clientWidth+1,
+      'remember each group independently and preserve a narrow filter bar');
+    filter('read_ sensor');
+    check(prev.hidden && next.hidden,'a single group only needs local stepping');
+    filter('read_');prev.click();
+    check(active()===first,'a restored filter retains its own cursor');
+    q('.call-order-source').click();
+    check(q('.call-group-next').hidden,'source order is a single sequence');
+  }));
+
 test('filtered call arrows cross repeated groups, keep the pointer steady and touch only changed selections',browser_required,t=>
   runStudio(t,application({
     'main.c':['int main(void) {',...Array(55).fill('  read_sensor();'),'  read_clock();','  return 0;','}'],

@@ -435,14 +435,14 @@ globalThis.ZephyrCallSources=(()=>{
       this.stepSite(item,event.key)?.focus({preventScroll:true});
     }
 
-    stepSite(item,key) {
+    stepSite(item,key,across=false) {
       let group=this.siteLists.get(item.closest('.call-sites'));
       if (!group) return;
       const index=Number(item.dataset.index);
       const to={ArrowUp:index-1,ArrowDown:index+1,Home:0,End:group.sites.length-1}[key];
-      let site=group.sites[to];
+      let site=across?undefined:group.sites[to];
       if (!site) {
-        const forward=to>=0;
+        const forward=key==='ArrowDown';
         let row=this.adjacentRow(item,forward);
         if (row?.matches('.call-more-results')) {
           row.click();
@@ -450,7 +450,9 @@ globalThis.ZephyrCallSources=(()=>{
         }
         group=row && this.siteLists.get(row.querySelector('.call-sites'));
         if (!group) return;
-        site=group.sites.at(forward?0:-1);
+        // A group jump resumes the exact occurrence last visited in that
+        // filtered list. Single stepping still crosses at the nearer edge.
+        site=across?group.sites[group.last ?? 0]:group.sites.at(forward?0:-1);
       }
       group.activate(site);
       return this.nav.buttons.get(site);
@@ -1263,20 +1265,25 @@ globalThis.ZephyrCallSources=(()=>{
       // A single group already has a local cursor. With several groups,
       // leave a pair of controls under the pointer while the list scrolls.
       let current;
-      const move=forward=>{
-        const control=forward ? next : previous;
+      const move=(forward,across=false)=>{
+        const up=across?priorGroup:previous,down=across?nextGroup:next;
+        const control=forward ? down : up;
         if (control.hidden) return;
-        if (current) this.stepSite(current,forward?'ArrowDown':'ArrowUp');
+        if (current) this.stepSite(current,forward?'ArrowDown':'ArrowUp',across);
         else if (forward) locate(true);
-        const opposite=forward ? previous : next;
+        const opposite=forward ? up : down;
         (control.hidden ? go : control.disabled ? opposite : control).focus({preventScroll:true});
       };
       const previous=this.action('↑',()=>move(false),'call-match-previous');
       const next=this.action('↓',()=>move(true),'call-match-next');
       previous.title=t('上一处匹配调用','Previous matching call');
       next.title=t('下一处匹配调用','Next matching call');
-      for (const control of [previous,next]) control.setAttribute('aria-label',control.title);
-      bar.append(undo,go,previous,next);
+      const priorGroup=this.action('⇈',()=>move(false,true),'call-group-previous');
+      const nextGroup=this.action('⇊',()=>move(true,true),'call-group-next');
+      priorGroup.title=t('上一组调用','Previous call group');
+      nextGroup.title=t('下一组调用','Next call group');
+      for (const control of [previous,next,priorGroup,nextGroup]) control.setAttribute('aria-label',control.title);
+      bar.append(undo,go,previous,next,priorGroup,nextGroup);
       this.matchControls.set(bar,item=>{
         const query=search.value.trim();
         const first=query && body.querySelector('.call-site');
@@ -1284,11 +1291,18 @@ globalThis.ZephyrCallSources=(()=>{
         go.hidden=!query || Boolean(multiple);
         go.disabled=!first;
         previous.hidden=next.hidden=!multiple;
+        // Only repeated groups have occurrence cursors. No list scan is
+        // needed to decide whether a group jump differs from one step.
+        priorGroup.hidden=nextGroup.hidden=!multiple || !nav.groups.size;
         current=multiple && item?.matches('.call-site') ? item : undefined;
         if (!multiple) return;
         previous.disabled=!current || (current===first && !Number(current.dataset.index));
         const group=current && this.siteLists.get(current.closest('.call-sites'));
-        next.disabled=Boolean(group && Number(current.dataset.index)===group.sites.length-1 && !this.adjacentRow(current,true));
+        const after=current && this.adjacentRow(current,true);
+        if (group) group.last=Number(current.dataset.index);
+        next.disabled=Boolean(group && group.last===group.sites.length-1 && !after);
+        priorGroup.disabled=!current || first.closest('.call-group')===current.closest('.call-group');
+        nextGroup.disabled=!after;
       });
       search.addEventListener('keydown',event=>{
         if (!search.value.trim() || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
