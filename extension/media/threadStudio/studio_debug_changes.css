@@ -183,7 +183,10 @@
   flex:1 1 13rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;
 }
 .studio-watch-history small {color:var(--vscode-descriptionForeground);}
-.studio-history-source {max-width:35%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#commands .studio-history-source {
+  display:inline-flex;align-items:baseline;gap:.45em;max-width:max(42%,7em);white-space:nowrap;padding-inline:.3em;
+}
+.studio-history-source span {overflow:hidden;text-overflow:ellipsis;color:var(--vscode-descriptionForeground);}
 .studio-pair-nav {
   flex:1 1 100%;display:grid;grid-template-columns:2em minmax(0,1fr) 2em;align-items:center;
 }
@@ -304,6 +307,7 @@
 #commands .studio-change-nav button:disabled {color:var(--vscode-disabledForeground,GrayText);}
 .studio-inspector.studio-stack-content {max-height:min(22rem,max(33dvh,14rem),65dvh);}
 @container (max-width:32rem) {
+  #commands .studio-history-source {max-width:100%;}
   .studio-step-changes {column-gap:.25rem;}
   #commands .studio-step-changes button {padding:.15em .3em;}
   .studio-change-nav output {min-width:2.4em;}

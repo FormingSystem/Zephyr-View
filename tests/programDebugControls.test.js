@@ -2506,6 +2506,54 @@ test('pin history compares consecutive stops, skips plateaus and reveals either 
       }});
   });
 
+test('watch history returns to current source without losing a historical pair or realigning unchanged peers',
+  browser_required,async t=>{
+    const h=await pausedCounter(t);
+    h.results.evaluate=()=>({result:h.line<22?'4':'8'});
+    await h.act('watchAdd','peer');
+    const ready=h.state(),steps=[];
+    for(let i=0;i<4;i++) {await h.step();steps.push(h.state());}
+    await h.step({command:'continue'});
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:{initial:h.initial,ready,steps,interrupted:h.state()},
+      exercise:({initial,ready,steps,interrupted})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        bar.update(ready);
+        const {panel,history}=bar.inspector;
+        const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText.slice(0,320));};
+        panel.style.width='min(100%,300px)';
+        for (const pin of panel.querySelectorAll('.studio-pin-watch')) pin.click();
+        for (const step of steps.slice(0,3)) bar.update(step);
+        panel.querySelector('.studio-history-button').click();
+        history.together.click();history.older.click();
+        const alignment=history.aligned,marker=history.jumps.firstChild;
+        history.list.querySelectorAll('.studio-pair-watch')[1].click();
+        history.changes.click();
+        const selected=history.list.querySelector('button');
+        selected.click();
+        const top=panel.scrollTop;
+        expect(!history.list.innerText.includes('L23') && history.source.title.startsWith('Reveal current stop') &&
+          history.source.textContent.includes('Now L23'),'current plateau remains reachable from a historical pair');
+        history.source.click();
+        const jump=actions.at(-1);
+        expect(actions.length===3 && jump.op==='watchSource' && jump.id.stop===steps[2].token &&
+          jump.id.expression==='peer' && jump.id.viewId===steps[2].inspection.viewId &&
+          jump.id.frameId===steps[2].inspection.frameId && jump.threadId===4,'reveal the latest verified stop for the peer');
+        expect(selected.isConnected && selected.hasAttribute('aria-current') && history.comparing &&
+          panel.scrollTop===top && panel.scrollWidth<=panel.clientWidth,'leave the selected pair, filter and scroll in place');
+        history.back.click();
+        expect(history.pair===1 && history.aligned===alignment && history.jumps.firstChild===marker,
+          'reuse the alignment and markers on return');
+        bar.update(steps[3]);
+        expect(history.aligned!==alignment && !marker.isConnected && history.source.textContent.includes('Now L24'),
+          'a new stop rebuilds alignment and refreshes the shortcut');
+        bar.update(interrupted);history.source.click();
+        expect(actions.length===3 && !history.aligned && history.root.hidden,'discard stale source and marker data');
+      }});
+  });
+
 test('paired pins match exact stops across loop iterations, late pins and gaps without reading the debugger',
   browser_required,async t=>{
     const h=await pausedCounter(t),frames=h.frames;

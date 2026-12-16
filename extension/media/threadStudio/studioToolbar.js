@@ -342,7 +342,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.inspector=inspector;
       const {t}=inspector;
       this.name=el('code');
-      this.source=el('small','studio-history-source');
+      this.source=button('',()=>this.revealCurrent(),'studio-history-source');
       this.all=button('',()=>this.show(false));
       this.changes=button('',()=>this.show(true));
       this.changes.title=t('对照数值变化前后的停点，点任一侧定位源码',
@@ -456,6 +456,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const index=peer.samples.indexOf(after);
       if (index<0 || peer.samples[index+1]!==before || pin.samples[pair]?.stop!==after.stop ||
           pin.samples[pair+1]?.stop!==before.stop) return;
+      this.clearPairs();
       this.pin=peer;
       this.latest=peer.samples[0];
       this.pair=index;
@@ -508,12 +509,17 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (pin.history.hidden) return this.close(false);
       // One peer can become unavailable without the anchor or stop changing.
       if (!this.root.hidden && !this.dirty && this.pinCount===inspector.pins.size) return;
+      this.clearPairs();
       this.dirty=false;
       this.pinCount=inspector.pins.size;
       if (this.latest!==pin.samples[0]) {
         this.latest=pin.samples[0];
         this.selected=undefined;
         this.pair=0;
+        const {t,sourcePath}=inspector;
+        this.source.title=t('定位当前暂停行','Reveal current stop')+' · '+sourcePath+' L'+this.latest.line;
+        this.source.setAttribute('aria-label',this.source.title);
+        this.source.replaceChildren(t('当前 L','Now L')+this.latest.line,el('span','',sourcePath.split(/[\\/]/).pop()));
       }
       if (this.review && (this.review.peer.history.hidden || !this.review.peer.history.isConnected ||
           this.review.after.stop!==pin.samples[this.pair].stop || this.review.before.stop!==pin.samples[this.pair+1].stop)) {
@@ -531,8 +537,6 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.together.hidden=!!this.review || this.pinCount<2;
       this.pivot.hidden=!this.review || pin===this.pin;
       this.name.textContent=this.name.title=pin.expression;
-      this.source.title=inspector.sourcePath;
-      this.source.textContent=inspector.sourcePath.split(/[\\/]/).pop();
       // The host compared complete values. Identical clipped prefixes can
       // still represent a change, but an evicted predecessor cannot be shown.
       let count=0;
@@ -549,8 +553,10 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.changes.setAttribute('aria-pressed',String(comparing));
       this.together.setAttribute('aria-pressed',String(together));
       this.timeline.hidden=!together;
-      this.clearPairs();
-      if (together) return this.preparePairs();
+      // Reuse one alignment and its change markers while reviewing a peer.
+      // Only a new anchor or publication can change the observed stop pairs.
+      if (together) return this.aligned ? this.movePair(0) : this.preparePairs();
+      this.stops.replaceChildren();
       const {samples}=this.review?.peer || this.pin;
       this.list.replaceChildren();
       for (const [index,sample] of samples.entries()) {
@@ -730,6 +736,14 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.list.append(toggle);
       display(this.showSteady===true);
     }
+    revealCurrent() {
+      const {inspector}=this,pin=this.review?.peer || this.pin;
+      if (!pin || this.root.hidden || inspector.panel.hidden || inspector.inputs.disabled ||
+          pin.samples[0]?.stop!==inspector.token) return;
+      // Keep the selected historical row and pair as the reading position.
+      const {frameId,viewId}=inspector.model;
+      inspector.send('watchSource',{frameId,viewId,expression:pin.expression,stop:inspector.token},inspector.thread);
+    }
     site(index,changed,compact=false) {
       const {inspector,review}=this,{t}=inspector;
       const pin=review?.peer || this.pin;
@@ -766,6 +780,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.root.hidden=true;
       this.name.textContent=this.name.title='';
       this.source.textContent=this.source.title='';
+      this.source.removeAttribute('aria-label');
       this.list.replaceChildren();
       if (!restore) return;
       this.inspector.panel.scrollTop=this.scroll;
