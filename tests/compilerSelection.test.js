@@ -646,6 +646,17 @@ test('revision conditions distinguish literal dots, unset values and CMake rewri
     return catalog.sdk_triplet([prefix,'if('+guard+')','set(CROSS_COMPILE_TARGET_arm hit)','else()',
       'set(CROSS_COMPILE_TARGET_arm miss)','endif()'].join('\n'),{arch:'arm',config});
   };
+  const threshold='CONFIG_BOARD_REVISION VERSION_LESS "1.10"';
+  assert.equal(pick(threshold),'hit');
+  assert.equal(pick(threshold,'','1.10.1'),'miss');
+  assert.equal(pick(threshold,'set(CONFIG_BOARD_REVISION "1.2")'),undefined);
+  assert.equal(pick('"1.10" VERSION_GREATER "${CONFIG_BOARD_REVISION}"'),'hit');
+  assert.equal(pick('NOT CONFIG_BOARD_REVISION VERSION_EQUAL 1.02'),'miss');
+  assert.equal(pick('CONFIG_BOARD_REVISION VERSION_GREATER_EQUAL 1.2.0.0'),'hit');
+  assert.equal(pick('CONFIG_BOARD_REVISION VERSION_LESS_EQUAL "1.1.99"'),'miss');
+  for (const revision of [null,'','rev-A','1.2b','1.1.1.1.1','1234567890'])
+    assert.equal(pick(threshold,'',revision),undefined);
+  assert.equal(pick('CONFIG_BOARD_REVISION VERSION_GREATER "${MIN_REV}"'),undefined);
   const empty='CONFIG_BOARD_REVISION STREQUAL ""';
   assert.equal(pick(empty,'',''),'hit');
   assert.equal(pick(empty),'miss');

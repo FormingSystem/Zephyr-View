@@ -146,9 +146,31 @@ function targetField(word) {
   if (targetFields.has(name)) return name;
 }
 
+// Limit version ordering to dotted numeric revisions. A vendor's named
+// revision, absent value or expression cannot safely select a fallback.
+const numericRevision=/^\d{1,9}(?:\.\d{1,9}){0,3}$/;
+const revisionTests=new Map([
+  ['VERSION_LESS',order=>order<0],
+  ['VERSION_LESS_EQUAL',order=>order<=0],
+  ['VERSION_EQUAL',order=>order===0],
+  ['VERSION_GREATER_EQUAL',order=>order>=0],
+  ['VERSION_GREATER',order=>order>0]
+]);
+
 // A family test can refine an architecture-specific target. It cannot
 // by itself declare architecture support.
 function fieldComparison([left,operator,right],lists) {
+  const compare=revisionTests.get(operator);
+  if (compare) {
+    const field='CONFIG_BOARD_REVISION';
+    const reversed=targetField(right)===field;
+    const version=literal(reversed ? left : right);
+    if (targetField(reversed ? right : left)!==field || !numericRevision.test(version)) return;
+    return {field,revision:text=>{
+      if (!numericRevision.test(text)) return;
+      return compare(reversed ? compare_versions(version,text) : compare_versions(text,version));
+    }};
+  }
   if (operator==='STREQUAL' && targetField(right)) [left,right]=[right,left];
   const field=targetField(left);
   if (!field || typeof right!=='string') return;
@@ -229,14 +251,15 @@ function targetCondition(args,lists) {
   return alternatives && names.length ? {names} : {terms};
 }
 
-function condition({names,terms,expression,negative,field,equals,contains,prefix,suffix},facts,triple,shadowed) {
+function condition({names,terms,expression,negative,field,revision,equals,contains,prefix,suffix},facts,triple,shadowed) {
   let value;
   if (names) {
     if (!shadowed.has('ARCH')) value=names.includes(facts.arch);
   } else if (field) {
     const text=shadowed.has(field) ? undefined : facts.config?.get(field);
     if (text!==undefined) {
-      if (equals) value=equals.includes(text);
+      if (revision) value=revision(text);
+      else if (equals) value=equals.includes(text);
       else if (prefix) value=prefix.some(part=>text.startsWith(part));
       else if (suffix) value=suffix.some(part=>text.endsWith(part));
       else value=contains.some(part=>text.includes(part));
