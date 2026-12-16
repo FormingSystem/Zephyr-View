@@ -131,7 +131,10 @@ test('bare returns end their own branches, link exact source lines and resume th
 test('flow reader follows the chosen path, inline call instances, source locations and UML activity',browser_required,t=>
   exercise_webview(t,{scripts:['ui','project_diagram','project_panorama_model','project_panorama_layout','project_call_path','project_call_walk','project_path_comparison','project_path_pins','project_work_links','project_entry_map','project_call_sources','project_call_navigation',
     'flowRoutePalette','project_inline_flow','project_panorama','project_function_graph','project_flow','source_uml_model','source_uml_view'],
-    styles:['project_panorama','project_flow','project_diagram'],input:sources(),exercise:({model,graphs})=>{
+    styles:['project_panorama','project_flow','project_diagram'],input:sources({
+      'path.c':['int route(int x) {','  if (x) {',...Array.from({length:24},(_,i)=>'    x += '+(i+1)+';'),'  }','  return x;','}'],
+      'check.c':['void check(int x) {','  x++;','  x++;','  if (x) return;','}']
+    }),exercise:({model,graphs})=>{
       const check=(value,why)=>{if (!value) throw Error(why);};
       const t=(zh,en)=>en,events=[],send=(op,payload)=>events.push({op,...payload});
       const view=ZephyrProjectFlow.mount({t,send});
@@ -161,7 +164,8 @@ test('flow reader follows the chosen path, inline call instances, source locatio
         const n=[...canvas.data.nodes.values()].find(n=>n.row.id===owner.id && n.row.line===line && (!kind || n.kind===kind));
         check(n,'select '+line);canvas.select(n.key);
       };
-      canvas.select(canvas.main);check(previous.disabled,'entry has no previous step');
+      const advance=root.querySelector('.pan-step-forward');
+      canvas.select(canvas.main);check(previous.disabled && advance.hidden,'entry has just one step to the guard');
       canvas.camera.scale=.45;canvas.camera.x=-3000;canvas.camera.apply();
       next.click();at(main,2);check(canvas.camera.scale===.45,'stepping preserves low zoom');
       const camera=[canvas.camera.x,canvas.camera.y].join();
@@ -202,7 +206,10 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       choice('if · true');at(main,3);
       const tool=[...canvas.scene.querySelectorAll('.pan-disclosure')].find(b=>b.title.includes('Expand inc'));
       check(tool,'expand child');tool.click();reply(inc);
-      next.click();at(inc,1,'start');next.click();at(inc,2);next.click();at(inc,3,'end');
+      check(advance.hidden,'advance never bypasses an expanded call');
+      next.click();at(inc,1,'start');
+      check(advance.title.includes('L3'),'advance stops at the inline exit before resuming');
+      advance.click();at(inc,3,'end');previous.click();at(inc,2);next.click();at(inc,3,'end');
       next.click();at(main,7);previous.click();at(inc,3,'end');next.click();at(main,7);
       next.click();choice('Enter body');at(main,8);next.click();at(main,7);
       previous.click();at(main,8);next.click();at(main,7);
@@ -483,6 +490,24 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       relations()[0].querySelector('button').click();
       check(canvas.data.nodes.get(canvas.selected).row.line===33,'exit link returns to original code');
 
+      const route=fn('route');view.choose(route.id);reply(route);canvas.select(canvas.main);
+      next.click();at(route,2);
+      check(advance.hidden,'do not guess a branch');
+      next.click();choice('if · true');at(route,3);
+      const sent=events.length,zoom=canvas.camera.scale;
+      check(!advance.hidden && advance.title.includes('return x') && advance.textContent.includes('L28'),'name serial destination');
+      advance.click();at(route,28,'jump');
+      check(advance.hidden && document.activeElement===next && events.length===sent+1 && canvas.camera.scale===zoom,
+        'single reveal, no zoom or skipped return');
+      previous.click();at(route,26);
+      check(advance.hidden,'no duplicate one-step action');
+      previous.click();at(route,25);advance.click();at(route,28);
+      rewind.click();at(route,2);
+      next.click();check(document.activeElement.textContent.includes('if · true'),'same exact choice after jumping');press('Escape');
+      const guardFn=fn('check');view.choose(guardFn.id);reply(guardFn);canvas.select(canvas.main);
+      check(advance.title.includes('L4'),'new function resets serial targets');
+      advance.click();at(guardFn,4,'decision');
+      check(advance.hidden,'end at decision');
       const macro=fn('config');view.choose(macro.id);reply(macro);
       select(macro,2);next.click();at(macro,5);
       const many=fn('many');view.choose(many.id);reply(many);
