@@ -397,7 +397,14 @@ function rstWindow(preview,begin,examples) {
     close(tag);
   }
   if (list) close('ul');
-  return {begin,preview,markdown:{tokens,images:[],links:[]}};
+  // Derive result text from the same spans as the reading pane. Keep
+  // punctuation next to inline spans and separate adjacent block elements.
+  let summary='';
+  for (const token of tokens) {
+    if (token.text) summary+=token.text;
+    else if (token.tag!=='strong' && token.tag!=='em') summary+='\n';
+  }
+  return {begin,preview,summary,markdown:{tokens,images:[],links:[]}};
 }
 
 function excerpt(body, found) {
@@ -1746,7 +1753,9 @@ class ManualIndex {
       ? excerpt(body.slice(declaration+2),0).replace(/@(a|p|c)\s+(?=\w)/g,'') : '';
     const source=this.sources.get(file);
     const prose=formatted?.summary;
-    const snippet=prose ? excerpt(prose,prose.toLowerCase().indexOf(match)) : summary || excerpt(body,found);
+    const hit=prose ? prose.toLowerCase().indexOf(match) : -1;
+    // A directive or code sample can match only in the original RST.
+    const snippet=prose && (!rst || hit>=0) ? excerpt(prose,hit) : summary || excerpt(body,found);
     return {id, kind, file, title:title.slice(0,180), line:location, match,
       ...(group && {group}),
       ...(kind==='api' && this.backlinks.has(title) && {backlinks:this.backlinks.get(title)}),

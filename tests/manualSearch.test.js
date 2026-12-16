@@ -2067,6 +2067,8 @@ test('RST previews retain original offsets, raw directives and the exact code ex
   assert.ok(directive.markdown.tokens.some(t=>t.text?.includes('code-block:: c')));
   const hidden=index.search({query:'contents',kind:'doc'}).items[0];
   assert.equal(hidden.line,4);
+  assert.ok(hidden.snippet.includes('contents::'));
+  assert.ok(entry.snippet.includes('warning A bus is busy.'));
   assert.equal(hidden.preview.slice(hidden.point.offset,hidden.point.offset+8),'contents');
 });
 
@@ -3166,7 +3168,7 @@ function exercise(markdown) {
     send({type:'query',query:'bus',kind:'doc',page:0});
     send({...walkPage,session:11,sequence:49,kind:'doc',items:[markdown.rst[0]]});
     if (!wide) document.querySelector('summary').click();
-    check(document.querySelector('.hit summary .excerpt')?.textContent.startsWith('A bus is ready.'),
+    check(document.querySelector('.hit summary .excerpt')?.textContent==='A bus is ready. bus or bus and probe_device',
       'leave result space for the passage below the RST heading');
     for (const [at,selector,column] of [[3,'li code',15],[1,'p em',8],[2,'li strong',4],[0,'.preview-title',0]]) {
       document.querySelector('.preview '+selector+' mark[data-rank]').click();
