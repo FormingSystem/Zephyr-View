@@ -2702,6 +2702,71 @@ test('group thread and IRQ registrations by exact handler without losing a pinne
     }});
 });
 
+test('access origins revisit exact handler pages and bound repeated filter work per object',browser_required,async t=>{
+  const model=view([file('src/events.c',[
+    'K_SEM_DEFINE(done,0,1);',
+    'K_MUTEX_DEFINE(lock);',
+    'void post(void) { k_sem_give(&done); }',
+    'void wait(void) { k_mutex_lock(&lock,K_NO_WAIT); }',
+    ...Array.from({length:128},(_,i)=>'K_THREAD_DEFINE(worker_'+i+',1024,post,0,0,0,5,0,0);')
+  ].join('\n')),...['a','b'].map((name,i)=>file('src/'+name+'.c',[
+    'void post(void);',
+    'static void wake(void) { post(); }',
+    ...Array.from({length:64},(_,j)=>'K_THREAD_DEFINE(reader_'+name+'_'+j+',1024,wake,0,0,0,5,0,0);'),
+    'IRQ_CONNECT('+(i?70:7)+',1,wake,0,0);'
+  ].join('\n')))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_diagram','project_concurrency'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?en:zh,send:op=>sent.push(op)});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      q('.concurrency-origins').click();
+      const source=panel.finder.origin;
+      const groups=all('.concurrency-origin-panel .concurrency-handler-choice');
+      const group=name=>groups.find(node=>node.textContent.includes(name));
+      const search=text=>{source.search.value=text;source.search.dispatchEvent(new Event('input'));};
+      const first=()=>q('.concurrency-origin');
+      const card=q('.concurrency-site');
+      check(groups.length===3 && group('src/a.c').textContent.includes('65'),'show exact handler definitions and counts');
+      group('src/b.c').click();
+      check(source.matches===source.group.entries && !panel.finder.rows,'no text or access index for a handler bucket');
+      search('reader_b_1');
+      const matched=source.matches;
+      q('.concurrency-origin-next').click();
+      const page=first().title;
+      group('src/a.c').click();
+      check(!first(),'a homonymous definition cannot claim registrations');
+      group('src/b.c').click();
+      check(first().title===page && source.matches===matched,'switching back recovers the exact page and results');
+      search('reader_b_17');search('reader_b_1');
+      check(source.matches===matched && !source.offset,'backspacing reuses the subset from the first page');
+      search('IRQ 7');check(!first(),'exact IRQ number');
+      search('IRQ 70');check(first().textContent.includes('IRQ 70'),'growing the vector checks the entire handler');
+      first().click();
+      const path=q('.concurrency-results .concurrency-route-call');
+      group('src/a.c').click();source.locator.node.click();source.locator.node.click();
+      check(!first() && path && path===q('.concurrency-results .concurrency-route-call') &&
+        group('src/a.c').getAttribute('aria-pressed')==='true' && source.search.value==='IRQ 70',
+        'return from the selected origin restores a masked handler filter without changing the route');
+      const restore=panel.bookmark(true);
+      for (let i=0;i<20;i++) search('reader_a_'+i);
+      check(source.recent.size<=8 && ![...source.recent.values()].some(row=>row.matches===matched),
+        'evict older text filters rather than retaining all prefixes');
+      check(!sent.length && q('.concurrency-site')===card && panel.root.scrollWidth<=panel.root.clientWidth+1,
+        'filtering preserves the graph and fits narrow panels');
+      panel.choose([...panel.data.objects.values()].find(obj=>obj.name==='lock').key,false);
+      check(!source.recent.size,'switching objects drops the old result cache');
+      check(restore() && source.search.value==='IRQ 70' && !first() &&
+        q('.concurrency-origin-panel [aria-pressed=true].concurrency-handler-choice').title.includes('src/a.c'),
+        'history restores the exact handler rather than a similarly named registration');
+      source.search.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(!source.handler && !source.search.value && source.matches.length===258,'clear both handler and text');
+    }});
+});
+
 test('large handler pickers materialize options only on demand and preserve filters across history',browser_required,async t=>{
   const model=view([file('src/busy.c',[
     'K_SEM_DEFINE(done,0,1);',

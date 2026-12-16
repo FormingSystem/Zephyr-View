@@ -354,6 +354,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.toggle=button(t('访问来源','Access origins'),()=>this.show(this.body.hidden),'concurrency-origins');
       this.clear=button('',()=>this.pick(),'concurrency-origin-clear');
       this.controls=new Map();
+      this.recent=new Map();
+      this.handlers=el('div','concurrency-by-handler');
       this.search=el('input','concurrency-origin-search');
       this.search.type='search';
       this.search.placeholder=t('筛选来源：接口、线程、中断、函数或文件','Filter origins by API, thread, IRQ, function or file');
@@ -364,8 +366,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (event.key==='Enter') {
           const origin=this.matches[this.offset];
           if (origin) this.pick(origin);
-        } else if (event.key==='Escape' && (this.search.value || this.kind!=='all')) {
-          this.search.value='';this.kind='all';this.filter();
+        } else if (event.key==='Escape' && (this.search.value || this.kind!=='all' || this.handler)) {
+          this.search.value='';this.kind='all';this.handler=undefined;this.filter(0);
         } else if (event.key==='ArrowDown') this.list.querySelector('button')?.focus();
         else return;
         event.preventDefault();event.stopPropagation();
@@ -377,15 +379,15 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.next=button(t('下一页','Next page'),()=>this.page(this.offset+result_page),'concurrency-origin-next');
       this.locator=new registration_locator(t,t('定位已选来源','Locate selected origin'),()=>{
         if (!this.selected || !this.matches) return;
-        const {query,kind,offset}=this.snapshot(),matches=this.matches;
+        const {query,kind,handler,offset}=this.snapshot(),matches=this.matches;
         const index=matches.indexOf(this.selected);
         if (index<0) {
-          this.search.value='';this.kind='all';
+          this.search.value='';this.kind='all';this.handler=undefined;
           this.filter(this.rows.indexOf(this.selected));
         } else this.page(index);
         this.controls.get(this.selected)?.focus();
         return ()=>{
-          this.search.value=query;this.kind=kind;
+          this.search.value=query;this.kind=kind;this.handler=handler;
           this.filter(offset,matches);
           this.search.focus();
         };
@@ -393,7 +395,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.seek=new page_seek(t,t('跳到来源页','Jump to origin page'),()=>this.matches,
         index=>this.page(index),item=>registration_boundary(item.entry,t));
       this.tools=el('div','concurrency-origin-tools',this.search,this.types,
-        el('div','concurrency-origin-pages',this.previous,this.counter,this.next),this.locator.node,this.seek.root);
+        el('div','concurrency-origin-pages',this.previous,this.counter,this.next),this.locator.node,this.handlers,this.seek.root);
       this.list=el('div','concurrency-origin-list');
       this.body=el('section','concurrency-origin-panel',el('small','concurrency-note',
         t('按静态调用关系统计，同一访问可属于多个入口。','Static calls only. The same access can belong to multiple entries.')),this.tools,
@@ -413,6 +415,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.show(false);this.list.replaceChildren();this.controls.clear();
       this.search.value='';this.kind='all';this.offset=0;
       this.rows=this.matches=this.visible=undefined;
+      this.handler=this.group=this.groups=this.markHandler=this.activeFilter=undefined;
+      this.handlers.replaceChildren();this.recent.clear();
       this.select(undefined);
       this.origins=this.registration=undefined;
       this.clear.hidden=true;this.allObjects=false;
@@ -442,13 +446,23 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.rows=[...this.origins.values()];
       const labels={all:t('全部','All'),thread:t('线程','Threads'),irq:t('中断','IRQs'),main:'main',
         unresolved:t('待确认','Unresolved')};
-      const counts={all:this.rows.length};
+      const counts={all:this.rows.length},groups=new Map();
       for (const origin of this.rows) {
         const {entry}=origin;
+        if (entry && this.rows.length>result_page) add_registration(groups,this.finder.panel.data,entry,origin);
         origin.kind=origin_kind(entry);
         counts[origin.kind]=(counts[origin.kind] || 0)+1;
         origin.text??=[this.label(origin),entry?.api,entry?.path,entry && position(entry),...origin.apis,
           ...[...origin.functions].map(fn=>fn.name+' '+fn.path)].join(' ').toLowerCase();
+      }
+      if (groups.size>1 && groups.size<this.rows.length-(counts.unresolved || 0)) {
+        const handlers=[...groups.values()];
+        this.groups=new Map(handlers.map(group=>[location_key(group.fn,'handler'),group]));
+        this.markHandler=handler_controls(t,this.handlers,handlers,group=>{
+          if (this.body.hidden || this.finder.panel.finder!==this.finder) return;
+          this.handler=group?location_key(group.fn,'handler'):undefined;
+          this.filter();
+        });
       }
       if (!counts[this.kind]) this.kind='all';
       this.tools.hidden=this.rows.length<2 && !this.search.value;
@@ -464,15 +478,35 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       }
     }
 
-    filter(offset=0,restored) {
+    filter(offset,restored) {
       if (!this.rows || this.finder.panel.finder!==this.finder) return;
       const query=this.search.value.toLowerCase().trim();
-      if (!this.matches || this.query!==query || this.category!==this.kind) {
+      const group=this.groups?.get(this.handler);
+      if (!group) this.handler=undefined;
+      if (!this.matches || this.query!==query || this.category!==this.kind || group!==this.group) {
         const {exact,terms,accepts}=registration_terms(query);
-        const base=this.matches && !this.exact && this.category===this.kind && query.startsWith(this.query)?this.matches:this.rows;
-        this.matches=restored || (!query && this.kind==='all'?this.rows:base.filter(({kind,entry,text})=>
-          (this.kind==='all' || kind===this.kind) && accepts(entry) && terms.every(word=>text.includes(word))));
-        this.query=query;this.category=this.kind;this.exact=exact;
+        const key=JSON.stringify([group?.index,this.kind,query]);
+        const cached=this.recent.get(key);
+        if (!this.matches || group!==this.group) this.markHandler?.(group);
+        const rows=group?.entries || this.rows;
+        const narrow=this.matches && !this.exact && this.category===this.kind && group===this.group && query.startsWith(this.query);
+        const base=narrow?this.matches:rows;
+        this.matches=restored || cached?.matches;
+        if (!this.matches) {
+          this.matches=!query && this.kind==='all'?rows:base.filter(origin=>
+            (this.kind==='all' || origin.kind===this.kind) && accepts(origin.entry) && terms.every(word=>origin.text.includes(word)));
+        }
+        // A handler or type switch can revisit its own page. Text edits
+        // reuse the same matches but always begin with the first result.
+        if (this.query===query) offset??=cached?.offset;
+        this.activeFilter=undefined;
+        if (query.length<=256 && (this.matches===rows || this.matches.length<=maxSitesPerTarget)) {
+          this.recent.delete(key);
+          this.activeFilter={matches:this.matches};
+          this.recent.set(key,this.activeFilter);
+          if (this.recent.size>8) this.recent.delete(this.recent.keys().next().value);
+        }
+        this.query=query;this.category=this.kind;this.exact=exact;this.group=group;
         for (const tag of this.types.children) tag.setAttribute('aria-pressed',String(tag.dataset.kind===this.kind));
       }
       this.page(offset);
@@ -482,6 +516,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const {panel}=this.finder,{t}=panel;
       const total=this.matches.length;
       this.offset=index>=0 && index<total?index-index%result_page:0;
+      if (this.activeFilter) this.activeFilter.offset=this.offset;
       this.seek.show(this.offset);
       const end=Math.min(this.offset+result_page,total);
       this.previous.hidden=this.next.hidden=total<=result_page;
@@ -590,12 +625,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     snapshot() {
-      return {query:this.search.value,kind:this.kind,offset:this.offset,allObjects:this.allObjects};
+      return {query:this.search.value,kind:this.kind,handler:this.handler,offset:this.offset,allObjects:this.allObjects};
     }
 
     restore(key,open,state,entry) {
       if (key && !this.toggle.hidden && (!entry || open)) this.origins??=access_origins(this.object,this.finder.panel.data);
-      this.search.value=state.query;this.kind=state.kind;this.offset=state.offset;
+      this.search.value=state.query;this.kind=state.kind;this.handler=state.handler;this.offset=state.offset;
       let origin=this.origins?.get(key);
       if (entry && !origin) {
         // The graph already resolved this registration. Do not materialize
@@ -991,6 +1026,68 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
   }
 
+  // Object origins and individual sites share the same handler picker.
+  // Counts refer to registrations; each button selects one exact definition.
+  function handler_controls(t,container,groups,change) {
+    let current;
+    const label=t('按处理函数','By handler');
+    const heading=el('small','',label);
+    heading.title=t('数字为各函数的注册总数。筛选保留已选路径。','Counts include all registrations per handler. Filtering keeps the selected path.');
+    container.append(heading);
+    const caption=({fn,entries},full)=>fn.name+' · '+entries.length+(full?' · '+fn.path+' · '+position(fn):'');
+    if (groups.length>result_page) {
+      const all=t('全部处理函数','All handlers')+' · '+groups.length;
+      const pick=select(label,[['',all]],'',value=>{
+        if (container.contains(pick)) change(groups[value] || null);
+      });
+      container.append(pick);
+      // Avoid creating hundreds of options whenever the selected site changes.
+      const option=group=>{
+        const node=el('option','',caption(group,true));
+        node.value=String(group.index);
+        return node;
+      };
+      let expanded=false;
+      pick.onpointerdown=pick.onfocus=()=>{
+        if (expanded) return;
+        const options=document.createDocumentFragment();
+        for (const group of groups) options.append(option(group));
+        pick.replaceChildren(pick.firstElementChild,options);
+        pick.value=String(current?.index ?? '');
+        expanded=true;
+      };
+      return group=>{
+        current=group;
+        if (!expanded) {
+          pick.replaceChildren(pick.firstElementChild);
+          if (group) pick.append(option(group));
+        }
+        pick.value=String(group?.index ?? '');
+        pick.title=pick.selectedOptions[0].textContent;
+      };
+    }
+    const buttons=groups.map(group=>{
+      const duplicate=groups.some(other=>other!==group && other.fn.name===group.fn.name);
+      const pick=button(caption(group,duplicate),()=>{
+        if (container.contains(pick)) change(current===group?null:group);
+      },'concurrency-handler-choice');
+      pick.title=caption(group,true);
+      pick.setAttribute('aria-label',label+' · '+pick.title);
+      container.append(pick);
+      return pick;
+    });
+    return group=>{
+      current=group;
+      buttons.forEach((node,i)=>node.setAttribute('aria-pressed',String(groups[i]===group)));
+    };
+  }
+
+  function add_registration(groups,data,entry,row) {
+    const id=entry.targets[0];
+    if (!groups.has(id)) groups.set(id,{fn:data.functions.get(id),entries:[],index:groups.size});
+    groups.get(id).entries.push(row);
+  }
+
   // Each registration has exactly one confirmed target here. Group by
   // definition rather than name: static functions can share a spelling.
   function registration_groups(finder,entries) {
@@ -1000,9 +1097,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     const counts={all:entries.length,thread:0,irq:0,main:0},groups=new Map();
     for (const entry of entries) {
       counts[origin_kind(entry)]++;
-      const id=entry.targets[0];
-      if (!groups.has(id)) groups.set(id,{fn:finder.panel.data.functions.get(id),entries:[],index:groups.size});
-      groups.get(id).entries.push(entry);
+      add_registration(groups,finder.panel.data,entry,entry);
     }
     const handlers=groups.size>1 && groups.size<entries.length?[...groups.values()]:[];
     const index={counts,handlers};
@@ -1063,65 +1158,16 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         if (!this.root.hidden) {
           const {counts,handlers}=registration_groups(this.finder,entries);
           this.types(counts);
-          if (handlers.length) this.by_handler(handlers);
+          if (handlers.length) {
+            this.groups=handlers;
+            this.markHandler=handler_controls(this.finder.panel.t,this.handlers,handlers,group=>this.update(this.kind,group));
+          }
         }
       }
       this.input.value=this.root.hidden?'':saved?.query || '';
       const kind=[...this.kinds.children].some(node=>node.dataset.entryKind===saved?.kind)?saved.kind:'all';
       const group=saved?.handler && this.groups?.find(({fn})=>location_key(fn,'handler')===saved.handler);
       this.filter(kind,group || null,saved?.matches);
-    }
-
-    by_handler(groups) {
-      const {t}=this.finder.panel;
-      this.groups=groups;
-      const label=t('按处理函数','By handler');
-      const heading=el('small','',label);
-      heading.title=t('数字为各函数的注册总数。筛选保留已选路径。','Counts include all registrations per handler. Filtering keeps the selected path.');
-      this.handlers.append(heading);
-      const caption=({fn,entries},full)=>fn.name+' · '+entries.length+(full?' · '+fn.path+' · '+position(fn):'');
-      if (groups.length>result_page) {
-        const all=t('全部处理函数','All handlers')+' · '+groups.length;
-        const pick=select(label,[['',all]],'',value=>{
-          if (this.handlers.contains(pick)) this.update(this.kind,groups[value] || null);
-        });
-        this.handlers.append(pick);
-        // Avoid creating hundreds of options whenever the selected site changes.
-        const option=group=>{
-          const node=el('option','',caption(group,true));
-          node.value=String(group.index);
-          return node;
-        };
-        let expanded=false;
-        pick.onpointerdown=pick.onfocus=()=>{
-          if (expanded) return;
-          const options=document.createDocumentFragment();
-          for (const group of groups) options.append(option(group));
-          pick.replaceChildren(pick.firstElementChild,options);
-          pick.value=String(this.group?.index ?? '');
-          expanded=true;
-        };
-        this.markHandler=group=>{
-          if (!expanded) {
-            pick.replaceChildren(pick.firstElementChild);
-            if (group) pick.append(option(group));
-          }
-          pick.value=String(group?.index ?? '');
-          pick.title=pick.selectedOptions[0].textContent;
-        };
-        return;
-      }
-      const buttons=groups.map(group=>{
-        const duplicate=groups.some(other=>other!==group && other.fn.name===group.fn.name);
-        const pick=button(caption(group,duplicate),()=>{
-          if (this.handlers.contains(pick)) this.update(this.kind,this.group===group?null:group);
-        },'concurrency-handler-choice');
-        pick.title=caption(group,true);
-        pick.setAttribute('aria-label',label+' · '+pick.title);
-        this.handlers.append(pick);
-        return pick;
-      });
-      this.markHandler=group=>buttons.forEach((node,i)=>node.setAttribute('aria-pressed',String(groups[i]===group)));
     }
 
     types(counts) {
