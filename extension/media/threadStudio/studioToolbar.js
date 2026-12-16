@@ -886,7 +886,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (restore) this.toggle.focus({preventScroll:true});
       this.cell=this.box=this.toggle=this.output=this.navigation=this.origin=undefined;
       this.editor=this.seek=this.target=this.location=this.previous=this.next=undefined;
-      this.trail=this.cells=this.changes=undefined;
+      this.trail=this.cells=this.changes=this.pageFocus=undefined;
     }
     open(toggle,index) {
       const {t,inputs}=this.inspector;
@@ -908,11 +908,12 @@ globalThis.ZephyrStudioToolbar = (() => {
         parent.append(item);
         return item;
       };
-      this.previous=action('−16',t('前 16 字节','Previous 16 bytes'),()=>this.visit(this.offset-16));
+      const restore=t(' · 恢复该页上次选中的字节',' · Restore the last selection on that page');
+      this.previous=action('−16',t('前 16 字节','Previous 16 bytes')+restore,()=>this.turnPage(-1));
       this.origin=action(t('原址','Base'),t('回到变量原址','Return to variable address'),()=>{
         if (this.offset || this.target!==undefined) this.visit(0);
       });
-      this.next=action('+16',t('后 16 字节','Next 16 bytes'),()=>this.visit(this.offset+16));
+      this.next=action('+16',t('后 16 字节','Next 16 bytes')+restore,()=>this.turnPage(1));
       action(t('刷新','Refresh'),t('清空预览缓存并对比当前页','Clear preview cache and compare this page'),()=>this.read(this.offset,true));
       this.seek=action(t('偏移','Offset'),t('按相对原址的字节偏移定位','Go to byte offset from base'),()=>this.editOffset());
       this.seek.setAttribute('aria-expanded','false');
@@ -936,6 +937,22 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.cell.append(this.box);
       toggle.setAttribute('aria-expanded','true');
       this.read();
+    }
+    turnPage(direction,column) {
+      const offset=this.offset+direction*16;
+      if (!Number.isSafeInteger(offset)) return;
+      if (column===undefined) {
+        // A new visit will discard the forward branch. Only reuse a position
+        // on the current path, including a deliberate return to an unmarked page.
+        const {places,index}=this.trail;
+        const last=places.findLast((place,i)=>i<=index && place.offset===offset);
+        return this.visit(offset,last?.target);
+      }
+      // The focused cell disappears during the read. Park focus on the page
+      // control so a short or failed read still leaves a usable way to navigate.
+      this.pageFocus=direction<0?this.previous:this.next;
+      this.pageFocus.focus({preventScroll:true});
+      this.visit(offset,offset+column);
     }
     visit(offset,target) {
       // Remember positions only. Bytes and their lifetime belong to the
@@ -1024,6 +1041,10 @@ globalThis.ZephyrStudioToolbar = (() => {
       let index=Number(cell.value);
       if (event.type==='keydown') {
         if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key==='PageUp' || event.key==='PageDown') {
+          event.preventDefault();event.stopPropagation();
+          return this.turnPage(event.key==='PageUp'?-1:1,index);
+        }
         const dest={ArrowLeft:index-1,ArrowRight:index+1,ArrowUp:index-8,ArrowDown:index+8,
           Home:0,End:this.cells.length-1}[event.key];
         if (dest===undefined) return;
@@ -1046,8 +1067,11 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (this.busy || this.inspector.inputs.disabled || !this.cells?.[index]) return;
       this.cancelOffset();
       this.visit(this.offset,this.offset+index);
-      const cell=this.cells[index];
+      this.focusByte(this.cells[index]);
+    }
+    focusByte(cell,reveal=true) {
       cell.focus({preventScroll:true});
+      if (!reveal) return;
       const {panel,tools}=this.inspector;
       if (cell.getBoundingClientRect().top<tools.getBoundingClientRect().bottom) revealRow(panel,tools,cell);
       else this.reveal(cell);
@@ -1127,9 +1151,9 @@ globalThis.ZephyrStudioToolbar = (() => {
         cell.value=i;
         cell.tabIndex=-1;
         const description=t('字节偏移 ','Byte offset ')+label;
-        cell.title=description+' · ← → ↑ ↓ · Home / End';
+        cell.title=description+' · ← → ↑ ↓ · Home / End · Page Up / Page Down '+t('同位置翻页','Keep byte position');
         cell.setAttribute('aria-label',description);
-        cell.setAttribute('aria-keyshortcuts','ArrowLeft ArrowRight ArrowUp ArrowDown Home End');
+        cell.setAttribute('aria-keyshortcuts','ArrowLeft ArrowRight ArrowUp ArrowDown Home End PageUp PageDown');
         line.append(cell);
         this.cells.push(cell);
         if (changed) {
@@ -1208,6 +1232,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       else this.showBytes(memoryPreview);
       // An adapter may reply after the reader moved to a different row.
       const active=document.activeElement;
+      const cell=active===this.pageFocus && this.cells?.[this.target-this.offset];
+      this.pageFocus=undefined;
+      if (cell && !panel.hidden) return this.focusByte(cell,panel.scrollTop===this.top);
       if (!panel.hidden && panel.scrollTop===this.top && (active===this.toggle || this.navigation.contains(active)))
         this.reveal(active);
     }

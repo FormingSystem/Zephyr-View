@@ -1314,7 +1314,7 @@ test('memory offset seeks the exact signed byte and reuses the displayed page wi
       reply('ab'.repeat(15)+'cc');
       expect(target().textContent==='cc' && actions.length===count+3,'last byte before base');
       next.click();reply('aabb');
-      expect(!target() && actions.at(-1).id.offset===0,'paging clears target');
+      expect(!target() && actions.at(-1).id.offset===0,'paging to an unmarked page leaves it unmarked');
       submit('1');base.click();
       expect(!target() && actions.length===count+4,'base clears page-zero target locally');
       submit('9007199254740991');reply('aa');
@@ -1443,6 +1443,59 @@ test('select displayed bytes by pointer or arrows with one tab stop and no addit
       expect(info().endsWith('ASCII B') && box.querySelector('mark.studio-memory-target') &&
         box.querySelector('summary').textContent==='1 / 2 bytes changed' && actions.length===initial+1,
         'selection and change marks coexist without another read');
+    }}));
+
+test('memory paging restores the page selection while Page Up and Page Down follow the focused byte',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',
+    exercise:()=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+      const frame={id:4,name:'transform',line:16};
+      const state={phase:'stopped',active:true,paused:true,sessionId:'A',token:'A:2',frame,frames:[frame],
+        thread:{id:9},capabilities:{supportsReadMemoryRequest:true},inspection:{frameId:4,viewId:13,
+          variables:[{name:'ptr',value:'0x20000000',memoryReference:'ptr:1'}],
+          scopes:[],path:[{name:'Locals',ref:88}],watches:[]}};
+      bar.trust(true);bar.update(state);host.querySelector('[data-debug-panel=inspector]').click();
+      bar.update(state);
+      const {panel}=bar.inspector;
+      panel.querySelector('.studio-peek-memory').click();
+      const box=panel.querySelector('.studio-memory-preview');
+      const [previous,base,next,refresh,seek]=box.querySelectorAll('.studio-memory-nav > button');
+      const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText);};
+      const reply=(hex='0011223344556677',overrides={})=>bar.update({token:state.token,sessionId:'A',threadId:9,
+        memoryPreview:{...actions.at(-1).id,address:'0x20000000',hex,...overrides}});
+      const cell=i=>box.querySelectorAll('.studio-memory-cell')[i];
+      const info=()=>box.querySelector('.studio-memory-location').textContent;
+      const move=(key,extra)=>document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...extra}));
+      reply();cell(3).click();
+      const initial=actions.length;
+      next.click();reply();
+      expect(!info(),'new page does not guess a selection');
+      cell(7).click();previous.click();reply('001122ff',{cached:true});
+      expect(info().startsWith('+3 · ff') && box.innerText.includes('Cached'),'restore position with current page data');
+      next.click();reply();
+      expect(info().startsWith('+23 · 77') && actions.length===initial+3,'remember each page independently');
+      cell(5).click();
+      expect(move('PageUp',{ctrlKey:true}) && move('PageDown',{shiftKey:true}) && actions.length===initial+3,
+        'modified page keys stay with the host');
+      expect(!move('PageUp') && actions.at(-1).id.offset===0,'one aligned page request');
+      reply(undefined,{request:0});
+      expect(!cell(0),'ignore late replies');
+      reply();
+      expect(info().startsWith('+5 · 55') && document.activeElement===cell(5),'keyboard keeps byte and focus');
+      move('PageUp');reply();
+      expect(info().startsWith('-11 · 55') && document.activeElement===cell(5),'continue across base');
+      move('PageDown');seek.focus();reply();
+      expect(info().startsWith('+5 · 55') && document.activeElement===seek,'late reply does not steal focus');
+      cell(5).click();move('PageDown');reply('abcd');
+      expect(info()==='+21 · Unavailable' && document.activeElement===next && !box.querySelector('.studio-memory-target'),
+        'short page must not silently select another byte');
+      refresh.click();reply('0011223344aa');
+      expect(info().startsWith('+21 · aa') && document.activeElement===next,'refresh resolves target without moving focus');
+      base.click();reply();next.click();reply();previous.click();reply();
+      expect(!info(),'explicit base resets the remembered page-zero selection');
     }}));
 
 test('memory change navigation wraps among fresh bytes and keeps the comparison list local',
