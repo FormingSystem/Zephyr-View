@@ -234,6 +234,33 @@ test('Twister board defaults and external variant overrides follow the exact rev
   }
 });
 
+test('C++ cross-compile choices require a usable g++ beside the exact external GCC prefix',async t=>{
+  const {s,context,cross,other,root}=await fixture(t);
+  const prefix=catalog.cross_prefix(cross);
+  s.environment.ZEPHYR_TOOLCHAIN_VARIANT='cross-compile';
+  s.environment.CROSS_COMPILE=prefix;
+  s.target.buildDir=uri(path.join(root,'application-image'));
+  s.target.generated=true;
+  const config=await put(s.target.buildDir.fsPath,'zephyr/.config','CONFIG_ARCH="arm"\nCONFIG_CPP=y\n');
+  const choices=()=>selection.compiler_choices(context,s);
+  const id='cross:'+path.normalize(cross);
+  assert.equal((await choices()).recommendedId,id,'an unconfirmed image cannot impose a C++ requirement');
+  s.setup.cacheStatus='current';
+  await put(path.dirname(other),'powerpc-other-g++'+exe,host_image);
+  await put(root,'another/bin/arm-none-eabi-g++'+exe,host_image);
+  const missing=await choices();
+  assert.equal(missing.recommendedId,undefined,'neither another prefix nor another root supplies this driver');
+  assert.ok(!missing.options.some(row=>row.path===cross));
+  assert.ok(missing.options.some(row=>row.path===other),'a complete independent prefix remains available');
+  const driver=prefix+'g++'+exe;
+  await fs.writeFile(driver,host_image,{mode:0o755});
+  assert.equal((await choices()).recommendedId,id,'repair is observed immediately');
+  await fs.writeFile(driver,'not an executable');
+  assert.equal((await choices()).recommendedId,undefined,'recheck the companion even when GCC has not changed');
+  await fs.writeFile(config,'CONFIG_ARCH="arm"\n# CONFIG_CPP is not set\n');
+  assert.equal((await choices()).recommendedId,id,'C-only cross builds still accept GCC alone');
+});
+
 test('an unresolved requested GNU prefix cannot recommend another compiler simply because its architecture matches', async t=>{
   const {s,context,cross}=await fixture(t);
   s.environment.ZEPHYR_TOOLCHAIN_VARIANT='cross-compile';

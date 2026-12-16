@@ -894,6 +894,9 @@ function probe_image(file) {
   return file && executable(file,compilerImages);
 }
 
+const executableSuffix=process.platform==='win32' ? '.exe' : '';
+const requiresCpp=facts=>facts.config?.get('CONFIG_CPP')==='y';
+
 async function sdk_catalog(sdk, base, facts) {
   if (!sdk || !facts.arch || !base) return {options:[]};
   // Share an in-flight metadata query but resolve the triplet per build.
@@ -905,15 +908,14 @@ async function sdk_catalog(sdk, base, facts) {
   const {families,modern,gnuRules,llvmRules,split_arm} = metadata;
   const triplet = targetSelection(gnuRules,{...facts,split_arm},'CROSS_COMPILE_TARGET_'+facts.arch).target;
   const {supported,target}=targetSelection(llvmRules,facts,llvmRules.variable);
-  const extension = process.platform === 'win32' ? '.exe' : '';
   const options = [];
-  const gcc = triplet && path.join(sdk,modern?'gnu':'',triplet,'bin',triplet+'-gcc'+extension);
-  const clang = supported && path.join(sdk,'llvm','bin','clang'+extension);
+  const gcc = triplet && path.join(sdk,modern?'gnu':'',triplet,'bin',triplet+'-gcc'+executableSuffix);
+  const clang = supported && path.join(sdk,'llvm','bin','clang'+executableSuffix);
   // Match Zephyr's C++ driver lookup inside this exact package. A board
   // hint alone says nothing about the selected application's languages.
-  const cpp=facts.config?.get('CONFIG_CPP')==='y';
-  const gxx=cpp && gcc && path.join(path.dirname(gcc),triplet+'-g++'+extension);
-  const clangxx=cpp && clang && path.join(path.dirname(clang),'clang++'+extension);
+  const cpp=requiresCpp(facts);
+  const gxx=cpp && gcc && path.join(path.dirname(gcc),triplet+'-g++'+executableSuffix);
+  const clangxx=cpp && clang && path.join(path.dirname(clang),'clang++'+executableSuffix);
   // Check the files with the compiler image on each discovery so repairing
   // a package takes effect even when its target script did not change.
   const configs=clang && llvmRules.configs ? [...llvmRules.configs] : [];
@@ -981,6 +983,7 @@ async function cross_catalog(s, env, prefix, sdk, triplet, facts) {
     for (const name of await candidateNames(root,'root')) dirs.add(path.join(root,name,'bin'));
   }
   const installations=[].concat(sdk || []);
+  const cpp=requiresCpp(facts);
   async function scan(dir) {
     const in_sdk=installations.some(root=>under(root,dir));
     if (in_sdk && (!prefix || path.relative(path.dirname(prefix),dir))) return [];
@@ -989,6 +992,9 @@ async function cross_catalog(s, env, prefix, sdk, triplet, facts) {
       const file = path.join(dir,name), value = cross_prefix(file);
       if (in_sdk && path.relative(value,prefix)) continue;
       if (!await probe_image(file)) continue;
+      // Applying this candidate saves an absolute CROSS_COMPILE prefix.
+      // A different PATH entry cannot supply its C++ driver.
+      if (cpp && !await probe_image(value+'g++'+executableSuffix)) continue;
       const machine = name.split('-')[0];
       const matches = machine === (triplet?.split('-')[0] || facts.arch);
       items.push({id:'cross:'+path.normalize(file),family:'gnu',source:prefix && path.normalize(value)===path.normalize(prefix)?'prefix':'path',
