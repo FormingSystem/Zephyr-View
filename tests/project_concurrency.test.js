@@ -2172,6 +2172,17 @@ test('shared handlers and calls identify the next distinct access without replac
         document.activeElement===other,'locate the same call at distinct depths on both sides');
       other.click();
       check(q('.concurrency-compare-side:last-child').contains(other),'jump to peer at its exact call');
+      const split=q('.concurrency-shared-split');
+      const points=all('.concurrency-fork-point');
+      check(split.title.includes('signal') && split.title.includes('k_sem_take'),'preview the actual split beyond one exact match');
+      split.click();
+      check(q('.concurrency-compare-side:last-child').contains(split) && document.activeElement===split &&
+        points.length===2 && points.every(node=>node.classList.contains('concurrency-located-call')),
+        'show both endpoints even when a filter excludes them and stay on the peer side');
+      other.click();
+      other.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      check(marked.every(node=>node.classList.contains('concurrency-located-call')) &&
+        q('.concurrency-compare-side:first-child').contains(split),'first Escape returns to the last call on the current side');
       other.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
       check(document.activeElement===locate && folded() && search().value==='stage_6' && !q('.concurrency-located-call') &&
         panel.pinned===pin && sent.length===was,'return to the precise query without changing either source or pin');
@@ -2193,6 +2204,15 @@ test('shared handlers and calls identify the next distinct access without replac
         q('.concurrency-compare-side:last-child').contains(next),'walk filtered calls on the peer without drawing an unseen page');
       prev.click();
       check(q('.concurrency-located-call').textContent.includes('stage_3'),'return across the boundary');
+      next.click();
+      const quick=q('.concurrency-shared-split');
+      quick.click();
+      next.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}));
+      check(next.parentElement.hidden && panel.root.scrollWidth<=panel.root.clientWidth+1,
+        'hide the call stepper while inspecting the split in a narrow pane');
+      quick.click();
+      check(!next.parentElement.hidden && q('.concurrency-located-call').textContent.includes('stage_2') &&
+        end.isConnected,'return to the exact off-page match without rebuilding the list');
       const walk=key=>next.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
       walk('Home');
       check(prev.disabled && q('.concurrency-located-call').textContent.includes('stage_8'),'first shared call');
@@ -2636,6 +2656,9 @@ test('fold long shared calls in both paths and keep each split and selected colu
       for (const key of ['ArrowLeft','Home','End']) field.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
       check(joins.querySelector('output').textContent==='2 / 2' && all('.concurrency-shared-call').length===1 &&
         document.activeElement===field && sent.length===count,'editing a filter cannot navigate to another shared segment');
+      q('.concurrency-locate-call').click();
+      check(!q('.concurrency-shared-split'),'same access site has no split to visit');
+      q('.concurrency-return-fork').click();
       const [prevJoin,nextJoin]=joins.querySelectorAll('.concurrency-walk button');
       prevJoin.click();expandSummary();
       check(q('.concurrency-shared-calls input').value==='' && all('.concurrency-shared-call').length===6,'other segments filter independently');

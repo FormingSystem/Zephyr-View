@@ -1640,6 +1640,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       for (const node of this.forks || []) node.classList.remove('concurrency-fork-point');
       this.forks=[a.node,b.node];
       const same=a.row===b.row || same_use(a.row,b.row);
+      match.diverges=!same;
       if (!same) for (const node of this.forks) node.classList.add('concurrency-fork-point');
       const title=same?t('同一访问位置','Same access site'):t('分歧位置','Paths diverge');
       if (a.row===b.row) {
@@ -1701,16 +1702,50 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         else move(a,b);
       },'concurrency-other-fork');
       const context=this.context=el('span','concurrency-fork-context',other,back);
-      if (route?.size>1) {
+      if (route) this.routeControls(route,context,(point,focus)=>{
+        if (!live() || !context.isConnected) return;
+        const current=pair.current.root.contains(context);
+        ({a,b}=point);
+        this.markShared(a,b);
+        if (current) move(a,b,focus);
+        else move(b,a,focus);
+      });
+      context.onkeydown=event=>{
+        if (event.key!=='Escape' || event.isComposing) return;
+        event.stopPropagation();event.preventDefault();
+        if (route?.atSplit) route.toggle.click();
+        else back.click();
+      };
+      move(a,b);
+    }
+
+    routeControls(route,context,show) {
+      const {t}=this.pair.panel,match=this.matches[this.at];
+      let walk;
+      // The split is the first different step after the entire segment.
+      // Keep its position independent of the last visited search result.
+      if (match.diverges) {
+        const describe=row=>row.name+' · '+position(row);
+        const label=t('查看分歧','Show split');
+        const title=label+' · '+match.split+' → '+describe(match.a.row)+' / '+describe(match.b.row);
+        const toggle=route.toggle=button(label,()=>{
+          if (context!==this.context || !context.isConnected) return;
+          route.atSplit=!route.atSplit;
+          const point=route.atSplit?match:route.at(route.index);
+          if (walk) walk.hidden=route.atSplit;
+          toggle.textContent=route.atSplit?t('回到调用','Back to call'):label;
+          toggle.title=route.atSplit?toggle.textContent+' · '+describe(route.at(route.index).a.row):title;
+          show(point,toggle);
+        },'concurrency-shared-split');
+        toggle.title=title;
+        context.prepend(toggle);
+      }
+      if (route.size>1) {
         const step=(at,focus)=>{
-          if (!live() || !context.isConnected || at<0 || at>=route.size || at===route.index) return;
-          const current=pair.current.root.contains(context);
+          if (context!==this.context || !context.isConnected || route.atSplit || at<0 || at>=route.size || at===route.index) return;
           route.index=at;
-          ({a,b}=route.at(at));
-          this.markShared(a,b);
           update();
-          if (current) move(a,b,focus);
-          else move(b,a,focus);
+          show(route.at(at),focus);
         };
         const prev=button('←',()=>step(route.index-1,prev),'concurrency-shared-prev');
         const next=button('→',()=>step(route.index+1,next),'concurrency-shared-next');
@@ -1726,22 +1761,17 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           hint(prev,route.index-1,t('上一个共用调用','Previous shared call'));
           hint(next,route.index+1,t('下一个共用调用','Next shared call'));
         };
-        context.prepend(el('span','concurrency-walk',prev,count,next));
+        walk=el('span','concurrency-walk',prev,count,next);
+        context.prepend(walk);
         update();
         context.addEventListener('keydown',event=>{
-          if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (route.atSplit || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
           const at={ArrowLeft:route.index-1,ArrowRight:route.index+1,Home:0,End:route.size-1}[event.key];
           if (at===undefined) return;
           event.preventDefault();event.stopPropagation();
           step(at,event.target);
         });
       }
-      context.onkeydown=event=>{
-        if (event.key!=='Escape' || event.isComposing) return;
-        event.stopPropagation();event.preventDefault();
-        back.click();
-      };
-      move(a,b);
     }
 
     // Only a visited, paged segment needs a search index. Keep the page and
