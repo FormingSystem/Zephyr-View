@@ -81,6 +81,7 @@ globalThis.ZephyrCallSources=(()=>{
     }
 
     cancel() {
+      this.otherOrder=undefined;
       this.asyncSources=false;
       this.trace=undefined;
       this.entryRows=undefined;
@@ -527,6 +528,49 @@ globalThis.ZephyrCallSources=(()=>{
       };
     }
 
+    // Keep mounted occurrence pages, but never retain an unbounded drawer.
+    // Parked cursors must not be touched by selection updates in the new view.
+    park(body,active) {
+      const {nav}=this;
+      if (nav.buttons.size>pageSize*pageSize || body.childElementCount>4*pageSize+1) return;
+      const saved={active,top:body.scrollTop,buttons:nav.buttons,groups:nav.groups,
+        data:nav.plot.data,version:this.evidenceVersion};
+      nav.buttons=new Map();
+      nav.groups=new Set();
+      return saved;
+    }
+
+    canRestore(saved,active) {
+      return saved && saved.data===this.nav.plot.data && saved.version===this.evidenceVersion &&
+        (active===saved.active || saved.buttons.has(active) || [...saved.groups].some(group=>group.has(active)));
+    }
+
+    restoreDrawer(saved,body,active) {
+      const {nav}=this;
+      nav.buttons=saved.buttons;
+      nav.groups=saved.groups;
+      body.scrollTop=saved.top;
+      nav.highlight();
+      if (active===saved.active) body.scrollTop=saved.top;
+    }
+
+    switchOrder(source) {
+      const {nav,query,otherOrder}=this;
+      const list=nav.root.querySelector('.call-direct-list');
+      const body=list.querySelector('.call-results'),active=nav.selectedSite;
+      // A temporary out-of-filter preview owns its own return button.
+      const saved=!list.querySelector('.call-filter-back') && this.park(body,active);
+      this.otherOrder=saved ? {...saved,list,body,query,source:this.sourceOrder} : undefined;
+      this.sourceOrder=source;
+      if (otherOrder?.source!==source || otherOrder.query!==query || !this.canRestore(otherOrder,active)) {
+        nav.render();
+        return;
+      }
+      list.replaceWith(otherOrder.list);
+      this.restoreDrawer(otherOrder,otherOrder.body,active);
+      nav.reframe();
+    }
+
     orderPicker() {
       const {t}=this;
       const picker=ThreadStudioUI.el('div','call-order');
@@ -534,8 +578,7 @@ globalThis.ZephyrCallSources=(()=>{
         const cls='call-order-'+(source?'source':'function');
         const button=this.action(label,()=>{
           if (source===this.sourceOrder) return;
-          this.sourceOrder=source;
-          this.nav.render();
+          this.switchOrder(source);
           this.nav.root.querySelector('.'+cls)?.focus({preventScroll:true});
         },cls);
         button.setAttribute('aria-pressed',String(this.sourceOrder===source));
@@ -897,26 +940,19 @@ globalThis.ZephyrCallSources=(()=>{
           const active=nav.drawer==='up'?nav.path.at(-1)?.via:nav.selectedSite;
           // Park just one unfiltered drawer. Its live cursors own expanded
           // batches and seek controls, so a search need not recreate them.
-          if (previous==='' && nav.buttons.size<=pageSize*pageSize && body.childElementCount<=4*pageSize+1) {
-            parked={active,top:body.scrollTop,children:[...body.children],buttons:nav.buttons,groups:nav.groups,
-              data:nav.plot.data,version:this.evidenceVersion};
-            nav.buttons=new Map();
-            nav.groups=new Set();
+          if (previous==='') {
+            parked=this.park(body,active);
+            if (parked) parked.children=[...body.children];
           }
           const cleared=previous && !query;
           previous=query;
           if (cleared) {
             const saved=parked;
             parked=undefined;
-            if (saved && saved.data===nav.plot.data && saved.version===this.evidenceVersion &&
-                (active===saved.active || saved.buttons.has(active) || [...saved.groups].some(group=>group.has(active)))) {
-              nav.buttons=saved.buttons;
-              nav.groups=saved.groups;
+            if (this.canRestore(saved,active)) {
               body.replaceChildren(...saved.children);
               list.querySelector('.call-match-go').hidden=true;
-              body.scrollTop=saved.top;
-              nav.highlight();
-              if (active===saved.active) body.scrollTop=saved.top;
+              this.restoreDrawer(saved,body,active);
               return;
             }
             // A new selection beyond the parked page must stay reachable.

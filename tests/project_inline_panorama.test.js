@@ -1370,6 +1370,44 @@ test('Shift+Enter follows one precise resolved call from the filter or a site wi
     check(messages.at(-1).id===calls[1].id,'go up to the exact focused invocation, independent of the selected call');
   }));
 
+test('call ordering restores expanded groups and source positions while following the latest selection',browser_required,t=>
+  runStudio(t,application({
+    'main.c':['int main(void) {',...Array(55).fill('  emit(2);'),'  finish();','  return 0;','}'],
+    'x.c':['void emit(int n) {}','void finish(void) {}']
+  }),({model,graphs})=>{
+    const check=(ok,why)=>{if (!ok) throw Error(why);};
+    const receive=data=>dispatchEvent(new MessageEvent('message',{data}));
+    receive({type:'openProjectStudio',application:'Order',trusted:true});receive(model);
+    const request=messages.findLast(m=>m.op==='controlFlow');
+    receive({...request,type:'projectControlFlow',graph:graphs[request.id]});
+    const path=document.querySelector('.pan-path .pan-call-path');
+    const q=s=>path.querySelector(s),all=s=>[...path.querySelectorAll(s)];
+    q('.call-down').click();
+    q('.call-more-sites').click();
+    all('.call-site')[25].click();
+    const first=q('.call-results'),expanded=all('.call-site'),before=messages.length;
+    first.scrollTop=95;
+    const top=first.scrollTop;
+    q('.call-order-source').click();
+    const seq=q('.call-results'),slider=q('.call-site-seek'),seqTop=seq.scrollTop;
+    q('.call-order-function').click();
+    check(q('.call-results')===first && top===first.scrollTop && expanded.every(n=>n.isConnected)
+      && messages.length===before,'restore all expanded groups in place without opening a location');
+    q('.call-order-source').click();
+    check(slider && q('.call-site-seek')===slider && q('.call-results')===seq && seqTop===seq.scrollTop,
+      'reuse source order and its independent position');
+    q('.call-site-next').click();
+    const active=q('.call-site[aria-pressed=true]').dataset.site;
+    q('.call-order-function').click();
+    check(q('.call-site[aria-pressed=true]').dataset.site===active && q('.call-results')===first
+      && first.scrollTop>top && messages.length===before+1,'track the new selection without a second reveal');
+    const input=q('.call-filter');
+    input.value='finish';input.dispatchEvent(new Event('input'));
+    q('.call-order-source').click();
+    check(q('.call-results')!==seq && q('.call-filter').value==='finish' && all('.call-site').length===1,
+      'a changed filter always takes precedence over a parked list');
+  }));
+
 test('direct groups step across single sites, unmounted occurrences and filtered result pages',browser_required,t=>
   runStudio(t,application({
     'main.c':['int main(void) {','  first();',...Array(55).fill('  repeated();'),
