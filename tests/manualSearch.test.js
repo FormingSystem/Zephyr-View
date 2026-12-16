@@ -2173,6 +2173,7 @@ function exercise(markdown) {
     const pickMatches=()=>document.querySelector('.match-list-toggle').click();
     pickMatches();
     check(picker.open && messages.at(-1).type==='matchPage','request match list on demand');
+    check(key(picker,'F3') && messages.at(-1).type==='matchPage','leave F3 to the match dialog');
     const matchPage={...messages.at(-1),start:0,total:2,exampleCount:1,rows:[
       {at:0,line:7,column:9,before:'<img>',match:'k_mutex_lock',after:' then'},
       {at:1,line:7,column:28,before:'then ',match:'k_mutex_lock',after:''}
@@ -2256,11 +2257,14 @@ function exercise(markdown) {
     send(oneMatch);
     picker.querySelector('.apply-subset').click();
     check(!picker.open && messages.at(-1).filter==='L7:29' && messages.at(-1).at===0,'stay in section filter');
+    check(key(nav().children[1],'F3') && messages.at(-1).filter==='L7:29','do not jump across a pending filter');
     send({...moved,item:repeated});
     check(nav().children[1].textContent==='2 / 2','unfiltered reply cannot overwrite a pending filtered move');
     send({...moved,item:{...moved.item,narrow:{filter:'L7:29',at:0,total:1}}});
     check(nav().children[1].textContent==='1 / 1' && nav().firstChild.disabled && nav().lastChild.disabled,
       'filtered arrows are bounded by the matching lines');
+    const oneBefore=messages.length;
+    check(!key(nav().children[1],'F3') && messages.length===oneBefore,'single match is revealed without reloading');
     document.querySelector('.preview-tools > button').click();
     check(messages.at(-1).type==='open' && messages.at(-1).at===1,'open the original column in a filtered walk');
     pickMatches();
@@ -2733,6 +2737,42 @@ function exercise(markdown) {
     visits.click();
     send({type:'index',session:7,root:'/new'});
     check(visitPanel.hidden && !visitPanel.querySelector('button') && visits.hidden,'index switch discards history');
+    check(key(document.body,'F3'),'leave F3 alone without a selected chapter');
+    // Walk a filtered Markdown code block. Filtered ranks 0,1,2 correspond
+    // to absolute source hits 1,3,4, with two excluded lines in between.
+    const lang=document.documentElement.lang;
+    if (wide) document.documentElement.lang='en';
+    const [first,second,last]=markdown.walk;
+    const walkPage={...data,session:7,sequence:45,query:'bus',kind:'example',items:[first],
+      counts:{all:1,example:1,doc:0,api:0,guide:1}};
+    send({type:'query',query:'bus',kind:'example',page:0});
+    send(walkPage);
+    if (!wide) document.querySelector('summary').click();
+    check(nav().firstChild.title===(wide?'Previous match':'上一处匹配')+' (Shift+F3)' &&
+      nav().lastChild.title===(wide?'Next match':'下一处匹配')+' (F3)' &&
+      nav().firstChild.getAttribute('aria-keyshortcuts')==='Shift+F3' &&
+      nav().lastChild.getAttribute('aria-keyshortcuts')==='F3','localized shortcut hints');
+    const base=messages.length;
+    for (const modifier of ['altKey','ctrlKey','metaKey','isComposing'])
+      check(key(document.body,'F3',{[modifier]:true}),'ignore '+modifier);
+    check(key(field,'F3') && messages.length===base,'leave search input and modifiers alone');
+    const f3=(shiftKey,at)=>{
+      check(!key(document.body,'F3',{shiftKey}),'handle section shortcut');
+      const request=messages.at(-1);
+      check(request.type==='occurrence' && request.at===at && request.filter==='active' && request.inSection,
+        'keep section, filter and rank '+at);
+    };
+    const respond=item=>send({type:'occurrence',item,session:7,sequence:45});
+    f3(true,2);respond(last);
+    check(nav().children[1].textContent==='3 / 3','reverse wraps to the last filtered match');
+    f3(false,0);f3(false,1);
+    respond(first);
+    check(nav().children[1].textContent==='3 / 3','ignore superseded shortcut reply');
+    respond(second);
+    check(nav().children[1].textContent==='2 / 3','rapid F3 uses the pending rank');
+    document.querySelector('.preview-tools > button').click();
+    check(messages.at(-1).type==='open' && messages.at(-1).at===3,'open the absolute source hit after F3');
+    document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
 }
@@ -2757,7 +2797,12 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     const first=index.search({kind:'guide',query:'CONFIG_LED'}).items[0];
     const second=index.occurrence(first,1);
     const display=item=>({...item,markdown:{tokens:item.markdown.tokens,images:[null]}});
-    const markdown=JSON.stringify({first:display(first),second:display(second),
+    const examples=new ManualIndex();
+    examples.add('guide','walk.md',['# FIFO','> ~~~c','> other(); bus();','> active(); bus();',
+      '> other(); bus();','> active(); bus();','> active(); bus();','> ~~~'].join('\n'));
+    const example=examples.search({query:'bus',kind:'example'}).items[0];
+    const walk=[0,1,2].map(at=>examples.occurrence(example,at,true,'active'));
+    const markdown=JSON.stringify({first:display(first),second:display(second),walk,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));

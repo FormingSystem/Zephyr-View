@@ -485,8 +485,14 @@
     restore=previous;
   }
   window.addEventListener('keydown',event=>{
-    if (matchDialog.open) return;
-    if (event.isComposing || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.metaKey) return;
+    if (matchDialog.open || event.isComposing || event.defaultPrevented || event.ctrlKey || event.metaKey) return;
+    if (event.key==='F3' && !event.altKey) {
+      const focus=event.target instanceof Element ? event.target : document.activeElement;
+      if (!historyPanel.hidden || focus?.isContentEditable || focus?.closest('input,textarea,select,[role="textbox"]')) return;
+      if (stepPoint(selectedItem(),event.shiftKey?-1:1,true)) event.preventDefault();
+      return;
+    }
+    if (event.shiftKey) return;
     if (event.key==='Escape' && within && !event.altKey) {
       event.preventDefault();
       if (input.value) {
@@ -1176,22 +1182,34 @@
     toggle.setAttribute('aria-haspopup','dialog');
     return toggle;
   }
+  function stepPoint(item,delta,wrap=false) {
+    if (!item?.point || current?.loading) return false;
+    const {at,total,filter}=item.narrow ?? item.point;
+    // A pending rank only makes sense in the same filter and section view.
+    // Repeated keystrokes advance from the requested rank, not the old DOM.
+    if (!total || (pendingPoint && (pendingPoint.id!==item.id || pendingPoint.filter!==filter ||
+        Boolean(pendingPoint.inSection)!==Boolean(item.inSection)))) return false;
+    const next=(pendingPoint?.at ?? at)+delta;
+    if (!wrap && (next<0 || next>=total)) return false;
+    if (total===1) revealPoint();
+    else requestPoint(item,(next+total)%total,undefined,item.inSection,filter);
+    return true;
+  }
   function matchTools(item) {
     const group=el('div','match-walk');
     const {at,total,filter}=item.narrow ?? item.point;
     function go(rank) {
       if (rank>=0 && rank<total) requestPoint(item,rank,undefined,item.inSection,filter);
     }
-    const step=delta=>{
-      const pending=pendingPoint?.id===item.id && pendingPoint.filter===filter;
-      go((pending ? pendingPoint.at : at)+delta);
-    };
+    const step=delta=>stepPoint(item,delta);
     const previous=button('↑',()=>step(-1)), next=button('↓',()=>step(1));
     const counter=button((at+1)+' / '+total,revealPoint);
     previous.disabled=!at;
     next.disabled=at===total-1;
-    previous.title=t('上一处匹配','Previous match');
-    next.title=t('下一处匹配','Next match');
+    previous.title=t('上一处匹配','Previous match')+' (Shift+F3)';
+    next.title=t('下一处匹配','Next match')+' (F3)';
+    previous.setAttribute('aria-keyshortcuts','Shift+F3');
+    next.setAttribute('aria-keyshortcuts','F3');
     counter.title=t('定位本节当前匹配','Locate current match in this section')+' · L'+item.line+':'+(item.point.column+1);
     counter.setAttribute('aria-live','polite');
     for (const control of [previous,counter,next]) {
