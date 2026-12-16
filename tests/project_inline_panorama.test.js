@@ -1896,10 +1896,27 @@ test('direct groups step across single sites, unmounted occurrences and filtered
       'previous group lands on its last occurrence without expanding intermediate pages');
     step('Home');check(at(1),'Home stays within the current function');
     step('End');step('ArrowDown');check(at(56),'End followed by Down reaches the next function');
+    const jump=q('.call-group-next'),head=q('.call-site');
+    all('.call-group').at(-1).querySelector('.call-site').click();
+    check(jump.title.includes('read_22') && jump.title.includes('L80:3') && all('.call-group').length===24,
+      'preview the first pending call without rendering any of its page');
+    jump.click();
+    check(all('.call-group').length===25 && q('.call-site')===head && jump===document.activeElement &&
+      q('.call-site[aria-pressed=true]').title.includes('L80:3') && jump.title.includes('read_23') &&
+      messages.slice(before).every(m=>m.op==='reveal'),
+      'load just the selected group and update the preview without replacing the filter bar');
+    all('.call-group').at(-1).querySelector('.call-name').click();
+    const jumped=messages.findLast(m=>m.op==='controlFlow');
+    receive({...jumped,type:'projectControlFlow',graph:graphs[jumped.id]});
+    q('.call-parent').click();
+    check(all('.call-group').length===25 && q('.call-group-next').title.includes('read_23'),
+      'restore the partial page after entering the function');
+    q('.call-more-results').click();
+    check(all('.call-group').length===29,'explicit Show more still loads the full batch');
     const search=q('.call-filter');
     search.value='read_';search.dispatchEvent(new Event('input'));
     check(all('.call-group').length===24 && q('.call-more-results'),'defer groups beyond the first page');
-    const firstMatch=q('.call-site');
+    const firstMatch=q('.call-site'),filteredStart=messages.length;
     all('.call-site').at(-1).focus();
     step('ArrowDown');
     check(at(80) && q('.call-site')===firstMatch && all('.call-group').length===27 &&
@@ -1907,7 +1924,7 @@ test('direct groups step across single sites, unmounted occurrences and filtered
     step('ArrowDown');step('ArrowDown');
     const end=messages.length;
     step('ArrowDown');
-    check(at(82) && messages.length===end && messages.slice(before).every(m=>m.op==='reveal'),
+    check(at(82) && messages.length===end && messages.slice(filteredStart).every(m=>m.op==='reveal'),
       'stop at the final single site without entering a function');
     step('ArrowUp');check(at(81),'step between two single sites');
     const current=()=>q('.call-site[aria-pressed=true]');

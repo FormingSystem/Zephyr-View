@@ -47,6 +47,7 @@ globalThis.ZephyrCallSources=(()=>{
       this.descriptions=new WeakMap();
       this.positions=new WeakMap();
       this.siteLists=new WeakMap();
+      this.pendingGroups=new WeakMap();
       this.matchControls=new WeakMap();
       this.promotions=new WeakMap();
       this.evidenceVersion=0;
@@ -452,7 +453,9 @@ globalThis.ZephyrCallSources=(()=>{
         const forward=key==='ArrowDown';
         let row=this.adjacentRow(item,forward);
         if (row?.matches('.call-more-results')) {
-          row.click();
+          const pending=across && this.pendingGroups.get(row);
+          if (pending) pending.show();
+          else row.click();
           row=this.adjacentRow(item,forward);
         }
         group=row && this.siteLists.get(row.querySelector('.call-sites'));
@@ -509,7 +512,8 @@ globalThis.ZephyrCallSources=(()=>{
       const list=item?.closest('.call-direct-list .call-results');
       // Restore full batches: a short filtered last batch can still have
       // nonmatching rows behind it, which must not create a false “more”.
-      const limit=list && Math.ceil(this.shown(list)/pageSize)*pageSize;
+      const count=list && this.shown(list);
+      const limit=list && (list.querySelector('.call-more-results')?count:Math.ceil(count/pageSize)*pageSize);
       // Source order and paging are reading context even with an empty search.
       // Keep a short, unfiltered function list on the simple back-to-chart path.
       return list && (callers || limit>pageSize || this.query.trim() || list.closest('.call-ordered') ||
@@ -815,6 +819,7 @@ globalThis.ZephyrCallSources=(()=>{
       }
       if (scope) list.append(el('div','call-scope',scope.picker));
       const rows=groups.map(group=>({
+        name:group.name,
         key:words(group.name,group.fn?.path,group.sites[0].path),
         sites:group.sites,
         direct:true,
@@ -1150,10 +1155,10 @@ globalThis.ZephyrCallSources=(()=>{
             return {row,sites};
           }
         };
-        const append=()=>{
+        const append=(limit=firstPage)=>{
           const matches=collect && !more && firstPage<=pageSize ? [] : undefined;
           more?.remove();
-          let remaining=firstPage;
+          let remaining=limit;
           firstPage=pageSize;
           // Probe one actual match ahead. A tail of excluded groups should
           // not leave a dead Show more button or enable the next arrow.
@@ -1168,7 +1173,15 @@ globalThis.ZephyrCallSources=(()=>{
             pending=next();
           }
           if (pending) {
-            more=this.action(t('显示更多','Show more'),append,'call-more-results');
+            more=this.action(t('显示更多','Show more'),()=>append(),'call-more-results');
+            // The next confirmed group is already known. Group jumps need
+            // only that row, while Show more and single-step keep full pages.
+            if (direct && !ordered && pending.row.direct) {
+              const {row,sites}=pending;
+              const index=this.positions.get(sites)?.get(row.lastSite);
+              const site=sites.length===1 || !row.lastSite?sites[0]:sites[index];
+              this.pendingGroups.set(more,{name:row.name,site,show:()=>append(1)});
+            }
             body.append(more);
           } else if (matches) {
             const full=matches.length && tokens.length===1 && !locationRange(query) &&
@@ -1306,8 +1319,10 @@ globalThis.ZephyrCallSources=(()=>{
       const preview=(button,label,row)=>{
         button.disabled=!row;
         const group=row && this.siteLists.get(row.querySelector('.call-sites'));
-        const site=group && this.groupTarget(group);
-        const title=site?[label,row.querySelector('.call-name').textContent,site.path,at(site)].join(' · '):label;
+        const pending=this.pendingGroups.get(row);
+        const site=group?this.groupTarget(group):pending?.site;
+        const name=group?row.querySelector('.call-name').textContent:pending?.name;
+        const title=site?[label,name,site.path,at(site)].join(' · '):name?label+' · '+name:label;
         if (button.title===title) return;
         button.title=title;
         button.setAttribute('aria-label',title);
