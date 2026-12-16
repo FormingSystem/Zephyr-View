@@ -931,6 +931,68 @@ test('object switches skip long runs and restore a registration-specific occurre
     }});
 });
 
+test('seek distant access pages and return to the pinned route without losing an exact branch',browser_required,async t=>{
+  const model=view([file('src/display.c',[
+    'K_SEM_DEFINE(frame_ready,0,1);',
+    'K_SEM_DEFINE(panel_ready,0,1);',
+    'void publish(void) {',
+    ...Array(78).fill('  k_sem_give(&frame_ready);'),
+    '}',
+    'void notify(void) { k_sem_give(&panel_ready); k_sem_give(&panel_ready); }',
+    'void dispatch(void) { publish(); publish(); notify(); }',
+    'K_THREAD_DEFINE(writer,1024,dispatch,0,0,0,5,0,0);'
+  ].join('\n'))]);
+  await exercise_webview(t,{scripts:['ui','project_diagram','project_concurrency'],styles:['project_diagram','project_concurrency'],
+    input:model,exercise:model=>{
+      const sent=[],check=(ok,msg)=>{if (!ok) throw Error(msg);};
+      const panel=ZephyrProjectConcurrency.mount({t:(zh,en)=>innerWidth<700?en:zh,send:(op,row)=>sent.push(row)});
+      document.body.append(panel.root);
+      if (innerWidth<700) panel.root.style.width='260px';
+      panel.update(model);
+      const q=s=>panel.root.querySelector(s),all=s=>[...panel.root.querySelectorAll(s)];
+      const input=(node,value)=>{node.value=value;node.dispatchEvent(new Event('input'));};
+      const key=(node,key)=>node.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      const route=()=>q('.concurrency-results .concurrency-route-call');
+      q('.concurrency-trace-thread').click();
+      all('.concurrency-results .concurrency-route-choice')[1].click();
+      const selected=route(),pin=panel.pinned,events=sent.length,indices=panel.finder.indices;
+      const slider=q('.concurrency-results>.concurrency-page-seek input'),back=q('.concurrency-locate-match');
+      const first=q('.concurrency-match');
+      slider.focus();key(slider,'ArrowUp');key(slider,'ArrowDown');
+      for (let page=2;page<=14;page++) input(slider,page);
+      check(selected && selected===route() && q('.concurrency-match')===first && back.hidden && slider.max==='14' &&
+        slider.title.includes('panel_ready') && slider.title.includes('L83:') && sent.length===events,
+        'preview only the page boundaries without walking matches or rendering the path');
+      key(slider,'Escape');
+      check(slider.value==='1' && !panel.finder.body.hidden,'cancel only the drag preview');
+      input(slider,14);slider.dispatchEvent(new Event('change'));
+      check(route().textContent.includes('notify') && !back.hidden && back.title.includes('frame_ready') &&
+        all('.concurrency-match').length===2 && document.activeElement===slider,'preview another function without committing');
+      back.click();
+      check(slider.value==='1' && back.hidden && route()===selected && panel.finder.indices===indices &&
+        document.activeElement===q('.concurrency-match[aria-pressed=true]') && panel.pinned===pin && sent.length===events,
+        'return to the exact retained path and matching row without moving the editor');
+      q('.concurrency-results .concurrency-route-change').click();
+      const cancel=q('.concurrency-results .concurrency-route-cancel');
+      input(slider,14);slider.dispatchEvent(new Event('change'));
+      check(panel.root.scrollWidth<=panel.root.clientWidth+1,'access preview and locator fit narrow panels');
+      back.click();
+      check(cancel===q('.concurrency-results .concurrency-route-cancel'),'keep a pending branch edit intact');
+      cancel.click();
+      input(slider,2);slider.dispatchEvent(new Event('change'));
+      all('.concurrency-results .concurrency-route-choice')[0].click();
+      const preview=route().title;
+      q('.concurrency-match').click();
+      check(route().title===preview && slider.value==='2' && back.hidden,'opening the first match commits its preview branch');
+      const visited=sent.length;
+      input(q('.concurrency-find'),'notify');
+      check(back.hidden && slider.parentElement.hidden && all('.concurrency-match').length===2,
+        'an excluded pin cannot replace a new search');
+      panel.update({...model,revision:8});back.click();
+      check(!panel.finder.rows && sent.length===visited,'detached actions cannot jump or index another revision');
+    }});
+});
+
 test('large object sets defer picker options, reuse them on visits and bound saved positions',browser_required,async t=>{
   const model=view([file('src/sensors.c',[
     ...Array.from({length:70},(_,i)=>'K_SEM_DEFINE(event_'+i+',0,1);'),

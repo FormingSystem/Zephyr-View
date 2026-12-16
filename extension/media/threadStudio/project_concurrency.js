@@ -251,11 +251,15 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     return {exact:!!(at || irq),terms,at,irq,location,interrupt,accepts:entry=>location(entry) && interrupt(entry)};
   }
 
-  // Native range input previews only the two registration labels at the
-  // page boundaries. The existing pager renders rows once, on commit.
-  class registration_seek {
-    constructor(t,label,rows,move,entry=item=>item) {
-      this.rows=rows;this.t=t;this.entry=entry;
+  function registration_boundary(row,t) {
+    const label=row?row.name || irq_name(row):t('入口待确认','Unresolved entry');
+    return {label,detail:row?label+' · '+position(row):label};
+  }
+
+  // Preview only the boundary rows while dragging. Render a page once on release.
+  class page_seek {
+    constructor(t,label,rows,move,describe=registration_boundary) {
+      this.rows=rows;this.t=t;this.describe=describe;
       const seek=this.input=el('input');
       seek.type='range';seek.min='1';
       seek.setAttribute('aria-label',label);
@@ -299,14 +303,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const start=(input.valueAsNumber-1)*result_page;
       const end=Math.min(start+result_page,rows.length)-1;
       if (start>end) return;
-      const name=row=>row?row.name || irq_name(row):t('入口待确认','Unresolved entry');
-      const first=this.entry(rows[start]),last=this.entry(rows[end]);
-      this.first.textContent=name(first);
-      this.last.textContent=start===end?'':name(last);
+      const first=this.describe(rows[start],t),last=start===end?undefined:this.describe(rows[end],t);
+      this.first.textContent=first.label;
+      this.last.textContent=last?.label || '';
       const page=input.value+' / '+input.max;
       this.count.textContent=page;
-      const describe=row=>row?name(row)+' · '+position(row):name(row);
-      const range=describe(first)+(start===end?'':' – '+describe(last));
+      const range=first.detail+(last?' – '+last.detail:'');
       input.title=t('第 '+page+' 页','Page '+page)+' · '+range;
       input.setAttribute('aria-valuetext',input.title);
       this.root.classList.toggle('concurrency-preview-page',input.value!==input.defaultValue);
@@ -388,8 +390,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           this.search.focus();
         };
       },'concurrency-origin-locate');
-      this.seek=new registration_seek(t,t('跳到来源页','Jump to origin page'),()=>this.matches,
-        index=>this.page(index),item=>item.entry);
+      this.seek=new page_seek(t,t('跳到来源页','Jump to origin page'),()=>this.matches,
+        index=>this.page(index),item=>registration_boundary(item.entry,t));
       this.tools=el('div','concurrency-origin-tools',this.search,this.types,
         el('div','concurrency-origin-pages',this.previous,this.counter,this.next),this.locator.node,this.seek.root);
       this.list=el('div','concurrency-origin-list');
@@ -1021,7 +1023,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.input.setAttribute('aria-label',placeholder+' · '+this.input.title);
       this.kinds=el('div','concurrency-origin-types');
       this.handlers=el('div','concurrency-by-handler');
-      this.seek=new registration_seek(t,t('跳到入口页','Jump to entry page')+' · '+placeholder,()=>this.matches,refresh);
+      this.seek=new page_seek(t,t('跳到入口页','Jump to entry page')+' · '+placeholder,()=>this.matches,refresh);
       this.root=el('div','concurrency-entry-filter',this.input,this.kinds,this.handlers,this.seek.root);
       this.root.hidden=true;
       this.returnTo=start=>{
@@ -2857,6 +2859,18 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.tags=el('div','concurrency-directions');
       this.list=el('div','concurrency-matches');
       this.pages=el('div','concurrency-pages');
+      this.seek=new page_seek(t,t('跳到访问结果页','Jump to access results page'),()=>this.items,
+        offset=>this.page(offset),({key,label,row})=>{
+          const name=panel.data.objects.get(key)?.name || label;
+          const at=Number.isInteger(row.column)?position(row):'L'+row.line;
+          return {label:at+' '+name,detail:label+' · '+row.path+' · '+at};
+        });
+      this.locate=button(t('定位当前访问','Locate current access'),()=>{
+        if (this.locate.hidden || panel.finder!==this || this.body.hidden) return;
+        this.highlight();
+        this.list.querySelector('[aria-pressed=true]')?.focus();
+      },'concurrency-locate-match');
+      this.locate.hidden=true;
       this.previous=button(t('上一条匹配','Previous match'),()=>this.step(-1),'concurrency-match-prev');
       this.next=button(t('下一条匹配','Next match'),()=>this.step(1),'concurrency-match-next');
       this.previous.title=this.previous.textContent+' ↑';
@@ -2866,14 +2880,15 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.count=el('output','concurrency-match-count');
       this.count.setAttribute('aria-label',t('当前匹配位置','Current match'));
       this.walk=el('div','concurrency-walk',this.previous,this.count,this.next);
-      this.body=el('section','concurrency-results',this.tags,this.summary,this.switcher.root,this.list,
-        el('div','concurrency-footer',this.walk,this.pages),this.path.root);
+      this.body=el('section','concurrency-results',this.tags,this.summary,this.switcher.root,this.seek.root,this.list,
+        el('div','concurrency-footer',this.walk,this.locate,this.pages),this.path.root);
       this.root=el('div','concurrency-finder',el('div','concurrency-query',this.back,this.input,this.origin.toggle,this.toggle),
         this.origin.body,this.body);
       this.show(false);
       this.input.oninput=()=>this.show(true);
       this.root.onkeydown=event=>{
         if (event.target===this.switcher.pick || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.target.type==='range' && event.key!=='Escape') return;
         if (event.key==='Escape' && !this.origin.body.hidden) {
           event.preventDefault();event.stopPropagation();this.origin.show(false);this.origin.toggle.focus();
         } else if (event.key==='Escape' && !this.body.hidden) {
@@ -3063,6 +3078,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const {items,panel}=this,{t}=panel;
       if (offset===this.offset) return this.highlight(false);
       this.offset=offset;
+      this.seek.show(offset);
       this.list.replaceChildren();this.pages.replaceChildren();
       const end=Math.min(offset+result_page,items.length);
       if (!items.length) this.list.append(el('small','concurrency-note',t('没有匹配的位置。','No matching sites.')));
@@ -3107,6 +3123,26 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       this.after=here?index+1:this.offset;
       this.previous.disabled=!this.items[this.before];
       this.next.disabled=!this.items[this.after];
+      this.locate.hidden=here || index===undefined;
+      if (!this.locate.hidden) {
+        const {label,row}=this.items[index];
+        const at=Number.isInteger(row.column)?position(row):'L'+row.line;
+        this.locate.title=[this.locate.textContent,label,row.path,at].join(' · ');
+      }
+      // Browsing an unrelated page must not consume the pinned route's
+      // branch choices or a pending edit. Retain just one detached route.
+      if (!this.locate.hidden && this.origin.selected) {
+        if (!this.preview) {
+          this.preview=new access_path(this,item=>this.open(item));
+          this.path.root.replaceWith(this.preview.root);
+        }
+        this.preview.show(this.origin.selected,this.items[this.offset],true);
+        return;
+      }
+      if (this.preview) {
+        this.preview.root.replaceWith(this.path.root);
+        this.preview=undefined;
+      }
       this.path.show(this.origin.selected,this.items[here?index:this.offset],!here,this.pendingPath);
     }
 
@@ -3123,6 +3159,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     open({key,row,kind},via) {
       const {panel}=this;
       if (panel.finder!==this) return;
+      if (!via && this.preview?.item.row===row && this.preview.picks.length) via=this.preview.picks;
       panel.bookmark();
       if (kind==='decl' || kind==='irq') {
         if (key!==panel.selected) panel.choose(key,false);
@@ -3187,7 +3224,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         };
       },'concurrency-irq-locate');
       this.list=el('div','concurrency-irq-list');
-      this.seek=new registration_seek(t,t('跳到中断绑定页','Jump to IRQ binding page'),()=>this.matches,index=>this.page(index));
+      this.seek=new page_seek(t,t('跳到中断绑定页','Jump to IRQ binding page'),()=>this.matches,index=>this.page(index));
       const tools=el('div','concurrency-entry-tools concurrency-irq-tools',el('h3','',t('中断绑定','Interrupt bindings')),
         this.search,this.only,el('div','concurrency-origin-pages',this.prev,this.count,this.next),this.locator.node,this.seek.root);
       panel.interrupts.append(tools,this.list);
