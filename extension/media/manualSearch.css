@@ -613,6 +613,16 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
   }
 }
 
+/* In a collapsed permissions matrix, show only populated fields.
+   Keep empty cells in the DOM so their neighbours keep their ordinals. */
+@container (max-width:58em) {
+  .manual-markdown table.md-simple-grid:has(th:nth-child(5)):not(:has(thead :is(.current-hit,button))) {
+    & td:empty {display:none;}
+    & td[data-label=""] {font-weight:600;grid-column:1/-1;}
+    & td:not([data-label=""])::before {display:inline;margin-right:.6em;}
+  }
+}
+
 /* Preserve the rows and byte positions of packet layouts in a split editor. */
 .manual-markdown .md-field-grid {
   font-variant-numeric:tabular-nums;

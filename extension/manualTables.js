@@ -155,6 +155,53 @@ function fieldGrid(lines,first,end) {
   return {head,rows,fields:true};
 }
 
+// Simple RST tables use runs of '=' to set the column boundaries. Only
+// accept one physical line per record. A blank first field could instead
+// be a wrapped continuation, so require the explicit '..' placeholder.
+function simpleRows(lines,first,end) {
+  const top=lines[first][0].trimEnd();
+  if (!/^ +={2,}(?: +={2,})+$/.test(top) || lines[end-1][0].trimEnd()!==top) return;
+  const spans=[...top.matchAll(/=+/g)].map(m=>[m.index,m.index+m[0].length]);
+  if (spans.length>64 || spans.length*(end-first)>8192) return;
+  const divider=top.replaceAll('=','-'),rows=[];
+  let head=0;
+  for (let i=first+1;i<end-1;i++) {
+    const {0:raw,index}=lines[i],line=raw.trimEnd();
+    if (!line) continue;
+    if (line===top || line===divider) {
+      if (!rows.length || i===end-2) return;
+      if (line===top) {
+        if (rows.length!==1 || head) return;
+        head=1;
+      } else if (rows.length===1 && rows[0].segments.length && !rows[0].cells[0].parts.length) {
+        // A stub and labelled columns followed by a full rule form the
+        // permissions matrix heading in Zephyr's project guide.
+        head=1;
+      }
+      continue;
+    }
+    if (line.length>top.length || /[^\x20-\x7e]/.test(line)) return;
+    const row={start:index,cells:[],segments:[]};
+    let last=0;
+    for (const [col,[left,right]] of spans.entries()) {
+      if (line.slice(last,left).trim()) return;
+      const field=line.slice(left,right),value=field.trim();
+      if (!col && !value) return;
+      const parts=[];
+      if (value && value!=='..') {
+        const start=index+left+field.indexOf(value);
+        const part={start,end:start+value.length,col,line:i};
+        parts.push(part);
+        row.segments.push(part);
+      }
+      row.cells.push({parts});
+      last=right;
+    }
+    rows.push(row);
+  }
+  return {head,rows,simple:true};
+}
+
 function rstLabel(text) {
   return text.replace(/:[\w:.-]+:`([^`]+)`/g,'$1').replace(/``([^`]+)``/g,'$1')
     .replaceAll('|br|',' ').trim().replace(/\s+/g,' ');
@@ -181,6 +228,7 @@ function readTable(body,lines,start,end,bare=false) {
   const grid=!/list-table/i.test(title);
   let parsed=grid ? gridRows(lines,i,end) : {head,rows:listRows(body,lines,i,end)};
   if (grid && !parsed && !bare && to-from<=8192) parsed=fieldGrid(lines,i,end);
+  if (grid && !parsed && !bare) parsed=simpleRows(lines,i,end);
   if (!parsed?.rows) return;
   const {rows}=parsed;
   head=parsed.head;
@@ -206,7 +254,7 @@ function readTable(body,lines,start,end,bare=false) {
     // Ignore degenerate ratios that squeeze a column down to a few pixels.
     if (weights.every(n=>n*width*3>=sum)) widths=weights.map(n=>100*n/sum);
   }
-  return {from,to,caption:from+title.length,captionEnd:bare ? from : from+heading[0].length,headers,head,rows,widths,fields:parsed.fields};
+  return {from,to,caption:from+title.length,captionEnd:bare ? from : from+heading[0].length,headers,head,rows,widths,fields:parsed.fields,simple:parsed.simple};
 }
 
 function listRows(body,lines,i,end) {

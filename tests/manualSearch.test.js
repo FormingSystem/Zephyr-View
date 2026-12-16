@@ -1532,6 +1532,25 @@ test('shared board labels follow every target without inventing duplicate source
   }
 });
 
+test('simple RST table rules keep blank placeholders aligned and reject ambiguous wraps',()=>{
+  const rule='   ===== ======== =======';
+  const rows=['Roles','=====','','.. table:: Permissions','',rule,
+    '   ..    Read     Write',rule.replaceAll('=','-'),
+    '   owner yes      yes','   guest ..       yes','',rule];
+  function page(lines) {
+    const index=new ManualIndex();
+    index.add('doc','doc/roles.rst',lines.join('\r\n'));
+    return index.matchPage(index.search({query:'yes'}).items[0],0,'@table');
+  }
+  for (const separator of [rule,rule.replaceAll('=','-')]) {
+    const result=page(rows.with(7,separator));
+    assert.deepEqual(result.columns,[[2,'Read'],[3,'Write']]);
+    assert.deepEqual(result.rows.map(r=>[r.line,r.column,r.context]),[[9,9,'owner'],[9,18,'owner'],[10,18,'guest']]);
+  }
+  for (const broken of [rows.slice(0,-1),rows.with(9,'         yes'),rows.with(9,'   guestXyes')])
+    assert.equal(page(broken).total,0);
+});
+
 test('field diagrams preserve byte ranges and the source column of a continuing field on a divider',()=>{
   const index=new ManualIndex();
   const rule='   +---+---+---+---+';

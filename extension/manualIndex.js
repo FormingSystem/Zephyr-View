@@ -532,6 +532,7 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
     }
     open('table');
     if (table.fields) tokens.at(-1).fieldColumns=headers.length;
+    if (table.simple && head) tokens.at(-1).simple=true;
     if (caption<captionEnd && caption>=begin) {
       open('caption');
       inline(caption-begin,captionEnd-begin);
