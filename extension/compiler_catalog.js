@@ -433,10 +433,28 @@ function requiresArchitecture(test) {
   return required;
 }
 
+// The standard LLVM package appends --config to its final compiler
+// flags. Only retain literal local names in a trailing run of unconditional
+// appends. Later transformations or vendor roots require CMake to decide.
+function collectCompilerConfigs(files,command,args,depth) {
+  if ((command==='set' || command==='unset') && literal(args[0])==='ZEPHYR_SDK_INSTALL_DIR') return;
+  if (depth || command!=='list' || literal(args[0])!=='APPEND') files.clear();
+  else if (literal(args[1])==='TOOLCHAIN_C_FLAGS') {
+    for (const arg of args.slice(2)) {
+      const file=/^--config=\$\{ZEPHYR_SDK_INSTALL_DIR\}\/cmake\/zephyr\/llvm\/([\w.+-]{1,128}\.cfg)$/.exec(literal(arg));
+      if (file) files.add(file[1]);
+      if (files.size>4) return;
+    }
+  }
+  return files;
+}
+
 function targetRules(script) {
   const steps=[];
   let direct=false,indirect=0;
-  for (const {command,args,lists} of commandsWithLists(script)) {
+  let configs=script.includes('--config=') ? new Set() : undefined;
+  for (const {command,args,lists,depth} of commandsWithLists(script,Boolean(configs))) {
+    if (configs) configs=collectCompilerConfigs(configs,command,args,depth);
     if (['function','macro','block','foreach','while'].includes(command)) indirect++;
     else if (['endfunction','endmacro','endblock','endforeach','endwhile'].includes(command)) indirect--;
     else if (command==='if' || command==='elseif') {
@@ -456,7 +474,7 @@ function targetRules(script) {
       steps.push({command,args,indirect:indirect!==0});
     } else if (command==='else' || command==='endif') steps.push({command});
   }
-  return {steps,variable:direct?'CMAKE_C_COMPILER_TARGET':'triple'};
+  return {steps,variable:direct?'CMAKE_C_COMPILER_TARGET':'triple',configs};
 }
 
 // Script contents are independent of paths and build flags. Keep only
@@ -891,10 +909,14 @@ async function sdk_catalog(sdk, base, facts) {
   const options = [];
   const gcc = triplet && path.join(sdk,modern?'gnu':'',triplet,'bin',triplet+'-gcc'+extension);
   const clang = supported && path.join(sdk,'llvm','bin','clang'+extension);
-  const [gnu,llvm] = await Promise.all([probe_image(gcc),probe_image(clang)]);
+  // Check the files with the compiler image on each discovery so repairing
+  // a package takes effect even when its target script did not change.
+  const configs=clang && llvmRules.configs ? [...llvmRules.configs] : [];
+  const [gnu,llvm,...available] = await Promise.all([probe_image(gcc),probe_image(clang),
+    ...configs.map(name=>metadataVersion(path.join(sdk,'cmake','zephyr','llvm',name)))]);
   if (gnu) options.push({id:'sdk:gnu',family:'gnu',label:'GNU · '+triplet,path:gcc,
     source:'sdk',compatibility:'sdk',variant:families?'zephyr/gnu':'zephyr'});
-  if (llvm) {
+  if (llvm && available.every(Boolean)) {
     const label=target ? 'LLVM · Clang · '+target : 'LLVM · Clang';
     options.push({id:'sdk:llvm',family:'llvm',label,path:clang,
       source:'sdk',compatibility:'sdk',variant:'zephyr/llvm'});

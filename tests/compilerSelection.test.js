@@ -103,6 +103,40 @@ test('an incomplete LLVM bootstrap cannot be offered when the checkout requires 
   }
 });
 
+test('LLVM requires the final local clang config even with a working driver and target',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const dir='cmake/zephyr/llvm/',target=dir+'target.cmake';
+  const rule=await fs.readFile(path.join(sdk,target),'utf8');
+  const config='--config=${ZEPHYR_SDK_INSTALL_DIR}/'+dir+'clang_compiler_rt.cfg';
+  const append='list(APPEND TOOLCHAIN_C_FLAGS '+config+')';
+  const families=async()=>(await catalog.sdk_catalog(sdk,base,{arch:'arm'})).options.map(o=>o.family);
+  await put(sdk,target,[rule,append,'list(APPEND TOOLCHAIN_LD_FLAGS '+config+')'].join('\n'));
+  assert.deepEqual(await families(),['gnu']);
+  const file=await put(sdk,dir+'clang_compiler_rt.cfg','--rtlib=compiler-rt');
+  assert.deepEqual(await families(),['gnu','llvm']);
+  await fs.unlink(file);
+  assert.deepEqual(await families(),['gnu'],'a cached target does not outlive the required config');
+  await fs.mkdir(file);
+  assert.deepEqual(await families(),['gnu'],'a directory is not a configuration file');
+  await fs.rmdir(file);
+  for (const statement of [
+    'if(CONFIG_VENDOR)\n'+append+'\nendif()',
+    'set(ZEPHYR_SDK_INSTALL_DIR ${VENDOR_ROOT})\n'+append,
+    append+'\nlist(REMOVE_ITEM TOOLCHAIN_C_FLAGS '+config+')',
+    append.replace('clang_compiler_rt','${BOARD}'),append.replace('clang_compiler_rt','../outside'),
+    append.replace('ZEPHYR_SDK_INSTALL_DIR','VENDOR_ROOT')
+  ]) {
+    await put(sdk,target,rule+'\n'+statement);
+    assert.deepEqual(await families(),['gnu','llvm'],statement);
+  }
+  await put(sdk,target,rule+'\nlist(APPEND TOOLCHAIN_C_FLAGS "'+config+'" "'+config.replace('compiler_rt','board')+'")');
+  await put(sdk,dir+'clang_compiler_rt.cfg','');
+  assert.deepEqual(await families(),['gnu'],'all explicit Clang configuration files must exist');
+  await put(sdk,dir+'clang_board.cfg','');
+  assert.deepEqual(await families(),['gnu','llvm']);
+});
+
 test('qualified board metadata recommends only the installed SDK architecture and distinguishes external tools',async t=>{
   const {s,context,gcc,other,sdk}=await fixture(t);
   const choices=await selection.compiler_choices(context,s);
