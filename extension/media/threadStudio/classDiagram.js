@@ -340,32 +340,45 @@ globalThis.ZephyrClassDiagram = (() => {
     return result;
   }
 
-  // Follow just the connected batches of this declaration. Searching the
-  // whole member text here would match every sibling for any one field.
+  // Inline jumps and the field picker share only the connected batches.
+  // Keep page numbers local to the current end. Do not format search rows
+  // or inspect unrelated declarations just to paint a card.
+  function declarationLinks({index,focus,page},key) {
+    const plan=relationshipPlan(index,focus),{pages}=plan;
+    const cached=plan.declarations?.get(key);
+    if (cached && page>=cached.first && page<=cached.last) return cached;
+    while (page>0 && fieldKey(pages[page].before?.edge)===key) page--;
+    const first=page,links=[];
+    for (;;page++) {
+      const batch=pages[page];
+      for (const link of batch.groups[0][1]) {
+        if (fieldKey(link.edge)===key) links.push({edge:link.edge,index:link.index,page});
+      }
+      if (fieldKey(batch.after?.edge)!==key) break;
+    }
+    const scope={first,last:page,links};
+    (plan.declarations??=new Map()).set(key,scope);
+    return scope;
+  }
+
   function declarationRows({index,focus,page,uri},key) {
     // Keep just the two directions of this declaration. Their page numbers
     // can differ, but returning to the other end needs no new index.
     for (const cached of [index.declaration,index.peerDeclaration]) {
       if (cached?.focus===focus && cached.declaration===key && page>=cached.first && page<=cached.last) return cached;
     }
-    const pages=relationshipPages(index,focus),entries=[];
-    while (page>0 && fieldKey(pages[page].before?.edge)===key) page--;
-    const first=page;
-    for (;;page++) {
-      for (const {edge,index:id} of pages[page].groups[0][1]) {
-        if (fieldKey(edge)!==key) continue;
-        const owner=index.nodes.get(edge.from),file=owner.file || uri;
-        const start=owner.members[edge.member].line,line=edge.line ?? start ?? owner.line;
-        const name=edge.label || index.labels.get(edge.to);
-        // Only an explicit #group filter should depend on the reading side.
-        const source=[index.labels.get(edge.to),fileName(file),'L'+line].filter(Boolean).join(' · ');
-        const detail='#'+(page+1)+' · '+source;
-        entries.push({focus,page,key:'edge:'+id,edge,declaration:key,name,detail,file,line,start,text:(name+' '+source).toLowerCase()});
-      }
-      if (fieldKey(pages[page].after?.edge)!==key) break;
-    }
+    const {first,last,links}=declarationLinks({index,focus,page},key);
+    const entries=links.map(({edge,index:id,page})=>{
+      const owner=index.nodes.get(edge.from),file=owner.file || uri;
+      const start=owner.members[edge.member].line,line=edge.line ?? start ?? owner.line;
+      const name=edge.label || index.labels.get(edge.to);
+      // Only an explicit #group filter should depend on the reading side.
+      const source=[index.labels.get(edge.to),fileName(file),'L'+line].filter(Boolean).join(' · ');
+      const detail='#'+(page+1)+' · '+source;
+      return {focus,page,key:'edge:'+id,edge,declaration:key,name,detail,file,line,start,text:(name+' '+source).toLowerCase()};
+    });
     index.peerDeclaration=index.declaration?.declaration===key?index.declaration:undefined;
-    return index.declaration={focus,declaration:key,first,last:page,entries,counts:{}};
+    return index.declaration={focus,declaration:key,first,last,entries,counts:{}};
   }
 
   function matchedRows(entries,kind,query,{members,route,adjacent,linked}) {
@@ -907,11 +920,10 @@ globalThis.ZephyrClassDiagram = (() => {
     return card.querySelector('[data-member-index="'+edge.member+'"],[data-port-edge="'+index+'"]');
   }
 
-  // One declaration can span many batches. Cache exact identifier positions
-  // once, but mark only visible wires. Repeated names (e.g. an array bound)
-  // stay on the whole-row action rather than guessing the declarator.
+  // Cache exact identifier positions once per declaration. Repeated names
+  // (e.g. an array bound) stay on the whole-row action.
   const fieldOffsets=new WeakMap();
-  function declarationLabel(member,links) {
+  function declarationLabel(view,member,links) {
     const text=member.name;
     if (!links || links.length<2) return text;
     let offsets=fieldOffsets.get(member);
@@ -926,13 +938,23 @@ globalThis.ZephyrClassDiagram = (() => {
     // Preserve the complete text and its part boundaries across theme paints.
     const parts=document.createDocumentFragment();
     let start=0;
-    for (const {edge,index,step} of links) {
-      if (step) continue;
+    let fields=links;
+    if (links.some(link=>link.step)) {
+      const scope=declarationLinks(view,fieldKey(links[0].edge));
+      // A shortened preview can have thousands of undisplayed fields.
+      scope.visible??=scope.links.filter(({edge})=>offsets.get(edge.label)>=0);
+      fields=scope.visible;
+    }
+    for (const {edge,index,page} of fields) {
       const at=offsets.get(edge.label);
       if (at===undefined || at<start) continue;
       if (start<at) parts.append(el('span','',text.slice(start,at)));
       const field=el('span','',edge.label);
-      field.dataset.inlineEdge=index;
+      if (page!==undefined && page!==view.page) {
+        field.dataset.fieldJump=index;
+        field.dataset.fieldPage=page;
+        field.title=view.t('定位连线并打开源码','Locate connection and open source')+' · #'+(page+1)+' · '+edge.label;
+      } else field.dataset.inlineEdge=index;
       parts.append(field);
       start=at+edge.label.length;
     }
@@ -1076,7 +1098,7 @@ globalThis.ZephyrClassDiagram = (() => {
     bindCanvas() {
       const view=this.canvas;
       const preview=target=>{
-        const item=target?.closest?.('[data-uml-edge],[data-member-index],[data-port-edge],[data-field-edge],[data-inline-edge]');
+        const item=target?.closest?.('[data-uml-edge],[data-member-index],[data-port-edge],[data-field-edge],[data-inline-edge],[data-field-jump]');
         const next=this.grid.contains(item)?item:undefined;
         if (next!==this.preview) this.traceRelationship(next);
       };
@@ -1692,6 +1714,14 @@ globalThis.ZephyrClassDiagram = (() => {
     link(text,kind,value,line,key,conditional,file,label=text) {
       const role=kind==='Type'?'type':'member';
       const item=button(ThreadStudioUI.codeLabel('span','',label,file || this.uri,role),event=>{
+        const jump=event.target.closest('[data-field-jump]');
+        if (jump) {
+          if (this.stale || !this.grid.contains(jump)) return;
+          const id=Number(jump.dataset.fieldJump);
+          this.locateFieldWire(id,Number(jump.dataset.fieldPage)-this.page,event);
+          this.onLine(this.diagram.edges[id].line ?? line,file);
+          return;
+        }
         const id=event.target.closest('[data-inline-edge]')?.dataset.inlineEdge;
         if (id===undefined) this.pick(key,line,file);
         else this.pick('edge:'+id,this.diagram.edges[id].line ?? line,file,'field');
@@ -1932,7 +1962,7 @@ globalThis.ZephyrClassDiagram = (() => {
         const member=members[i];
         const choices=shared.get(i);
         const field=this.link(member.name,'Member',member.name,member.line,node.id+':member:'+i,member.conditional,node.file,
-          declarationLabel(member,choices));
+          declarationLabel(this,member,choices));
         field.dataset.memberIndex=String(i);
         fields.append(field);
         if (choices?.length>1) fields.append(this.fieldChoices(choices));

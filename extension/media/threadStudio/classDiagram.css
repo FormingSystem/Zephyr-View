@@ -126,6 +126,13 @@
 .uml-card button[data-uml-type] {color:var(--uml-ink); font-weight:650; padding:.5em .7em; flex:1;}
 .uml-workspace .uml-heading button[data-uml-pivot] {width:2.25em; flex:none; padding:.25em; color:var(--uml-action); text-align:center; border-left:1px solid var(--uml-border); outline-offset:-2px;}
 .uml-card button[data-uml-member] {font: .95em/1.45 var(--vscode-editor-font-family,monospace);}
+.uml-card button:enabled [data-field-jump] {
+  text-decoration:underline dotted var(--uml-action); text-underline-offset:.18em;
+}
+.uml-card button:enabled [data-field-jump]:hover {
+  text-decoration-style:solid;
+  background:var(--vscode-toolbar-hoverBackground,color-mix(in srgb,var(--uml-action) 10%,transparent));
+}
 .uml-card [data-inline-edge].uml-traced {
   background:var(--vscode-editor-findMatchHighlightBackground,color-mix(in srgb,var(--uml-action) 18%,transparent));
   outline:1px solid var(--vscode-editor-findMatchBorder,var(--uml-action)); border-radius:2px;

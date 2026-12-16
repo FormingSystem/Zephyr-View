@@ -1041,7 +1041,7 @@ function check_group_ports(check,t) {
   check(view.page===0 && !step(-1) && step(1).textContent.includes('tx5'),'offer the first field of the next batch');
   choose(4).click();
   const findFields=()=>q('.uml-declaration-find').click();
-  check(!view.index.declaration,'no declaration scan while reading one batch');
+  check(!view.index.declaration,'no declaration search rows while reading one batch');
   findFields();
   const input=q('.uml-adjacent-dialog input[type="search"]'),cached=view.index.declaration;
   check(cached.entries.length===11 && q('.uml-adjacent-dialog [aria-current]').dataset.result==='edge:4',
@@ -1181,6 +1181,54 @@ function check_group_ports(check,t) {
     'click the themed declarator to select the exact wire and open its own source line');
   inline(1).closest('button').click();
   check(jumps[1]===40,'the remaining declaration still opens its first line');
+
+  // Clicking an off-group name follows the exact wire, including through a
+  // syntax-highlight span. The originating side has one extra group.
+  const far=i=>q('[data-field-jump="'+i+'"]');
+  const remote={...shifted,edges:shifted.edges.map((edge,i)=>({...edge,line:i<11?edge.line:25}))};
+  view.update(remote,false,'file:///remote.h',7);
+  q('.uml-footer button:last-child').click();
+  choose(5).click();
+  check(far(11).textContent==='tx10' && far(11).dataset.fieldPage==='3' && !far(12) &&
+    far(11).title===t('定位连线并打开源码','Locate connection and open source')+' · #4 · tx10',
+    'offer only off-group wires from the same declaration with the local group number');
+  hover(far(11),'pointerover',100);
+  check(traces()==='5' && view.page===1 && jumps.length===2,'hovering a distant field keeps the current wire');
+  const name=document.createElement('span');
+  name.textContent='tx10';far(11).replaceChildren(name);mouseClick(name);
+  hover(choose(11),'pointermove',80.3);
+  check(view.page===3 && view.selected==='edge:11' && traces()==='11' && markedName()==='tx10' &&
+    jumps[2]===25 && !view.index.declaration && !view.index.adjacent,'jump two groups without formatting search results');
+  q('.uml-back').click();
+  check(view.page===1 && markedName()==='tx4' && jumps.length===3,'one Back restores the previous wire without a source jump');
+  q('.uml-forward').click();
+  pivot('Queue');
+  check(view.page===2 && far(2).dataset.fieldPage==='0','use the local group numbers at the receiving end');
+  mouseClick(far(2));
+  check(view.focus==='Queue' && view.page===0 && markedName()==='tx1' && jumps[3]===22,
+    'click a remote incoming field without switching the focus type');
+  selectField('1',11);
+  const selection=view.adjacentWalk.rows;
+  mouseClick(far(2));
+  check(view.adjacentWalk.rows===selection && view.adjacentFilter.at===0 && markedName()==='tx1',
+    'a cross-group hit inside the filtered walk retains its query and row index');
+  mouseClick(far(8));
+  check(!view.adjacentWalk && markedName()==='tx7','an unrelated choice leaves the filter');
+  q('.uml-back').click();
+  check(view.adjacentWalk.rows===selection && markedName()==='tx1','Back restores the filtered position');
+  view.update(remote,true,'file:///remote.h',7);
+  const last=jumps.length;
+  mouseClick(far(11));
+  check(jumps.length===last && view.page===0,'ignore events from a stale field');
+  const partial={...owner,members:[{name:'struct Queue *tx0, *tx1, *tx2, *tx3, *tx4, *tx5, *tx6…',line:22}]};
+  const long=Array.from({length:501},(_,i)=>({...batch[0],label:'tx'+i}));
+  view.update({nodes:[partial,nodes[2]],edges:long},false,'file:///partial.h',8);
+  const visible=view.index.plans.get(view.focus).declarations.values().next().value.visible;
+  check(visible.length===6 && far(5) && !far(6) && !view.index.declaration,
+    'keep a compact index for shortened previews and do not link the last partial name');
+  mouseClick(far(5));
+  check(markedName()==='tx5' && view.index.plans.get(view.focus).declarations.values().next().value.visible===visible,
+    'reuse the visible field index when crossing groups');
   view.dispose();view.root.remove();
 }
 
