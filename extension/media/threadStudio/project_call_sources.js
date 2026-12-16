@@ -1048,36 +1048,40 @@ globalThis.ZephyrCallSources=(()=>{
       const direct=list.classList.contains('call-direct-list'),ordered=list.classList.contains('call-ordered');
       if (direct) body.addEventListener('keydown',event=>this.moveSite(event));
       const choice=list.classList.contains('call-choice-list') && this.choices.at(-1);
-      let parked,broader,previous;
+      let parked,undoPage,previous,previousText;
       const render=()=>{
         const terms=this.query.trim().split(/\s+/);
         const query=(direct?terms.join(' '):this.query.trim()).toLowerCase();
         if (direct) {
+          const cleared=previous && !query;
           const undo=list.querySelector('.call-filter-undo');
           if (undo) {
-            undo.hidden=terms.length<2;
+            if (cleared) undo.dataset.restore=previousText;
+            else if (query) delete undo.dataset.restore;
+            undo.hidden=terms.length<2 && !undo.dataset.restore;
             if (!undo.hidden) {
-              undo.title=t('移除最后一个筛选词','Remove last filter term')+' · '+terms.at(-1);
+              undo.title=undo.dataset.restore ? t('恢复筛选','Restore filter')+' · '+undo.dataset.restore :
+                t('移除最后一个筛选词','Remove last filter term')+' · '+terms.at(-1);
               undo.setAttribute('aria-label',undo.title);
             }
           }
+          previousText=this.query;
           if (previous===query) return;
           const active=nav.activeCall;
-          // Keep the unfiltered drawer and a single broader query. Typing
-          // more characters in the last term must not displace its parent.
+          // The one undo slot holds either the broader query or, after
+          // clearing, the last filtered page. Never chain query snapshots.
           const controls=ordered && list.querySelector('.call-site-controls');
-          if (previous==='' || (previous && query.startsWith(previous+' '))) {
+          if (previous==='' || cleared || (previous && query.startsWith(previous+' '))) {
             const page=this.park(body,active);
             const saved=page && {...page,query:previous,children:[...body.children],controls};
-            if (previous) broader=saved;
+            if (previous) undoPage=saved;
             else parked=saved;
           }
           if (controls) controls.remove();
-          const cleared=previous && !query;
           previous=query;
-          const saved=cleared ? parked : broader?.query===query ? broader : undefined;
+          const saved=cleared ? parked : undoPage?.query===query ? undoPage : undefined;
           if (cleared) parked=undefined;
-          if (broader && !query.startsWith(broader.query+' ')) broader=undefined;
+          else if (undoPage && !query.startsWith(undoPage.query+' ')) undoPage=undefined;
           if (this.canRestore(saved,active)) {
             body.replaceChildren(...saved.children);
             if (saved.controls) list.querySelector('.call-summary').append(saved.controls);
@@ -1224,7 +1228,7 @@ globalThis.ZephyrCallSources=(()=>{
       search.setAttribute('aria-label',search.title);
       const undo=this.action('↶',()=>{
         if (undo.hidden) return;
-        search.value=search.value.trimEnd().replace(/\s+\S+$/,' ');
+        search.value=undo.dataset.restore ?? search.value.trimEnd().replace(/\s+\S+$/,' ');
         search.dispatchEvent(new Event('input'));
         search.focus({preventScroll:true});
         search.setSelectionRange(search.value.length,search.value.length);

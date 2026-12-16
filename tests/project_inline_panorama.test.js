@@ -1034,6 +1034,14 @@ test('large caller and entry lists can be filtered beyond the initial page',brow
     filter('');
     check(top>0 && list.scrollTop===top && list.firstElementChild===first && list.lastElementChild===last,
       'drawing and clearing a temporary search restores the paged list and reading offset');
+    const restore=path.querySelector('.call-filter-undo');
+    check(!restore.hidden && restore.getAttribute('aria-label').includes('WORKER_39.C'),'offer the original filter');
+    restore.click();
+    const search=path.querySelector('.call-filter');
+    check(match===list.firstElementChild && restore.hidden && search.value===' WORKER_39.C ' &&
+      document.activeElement===search,'recover the same filtered page and exact spelling');
+    search.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(list.firstElementChild===first && list.scrollTop===top && !restore.hidden,'Escape makes the same round trip');
     const origins=path.querySelector('.call-origins');
     origins.click();filter('thread_worker_39');
     path.querySelector('.call-direct').click();
@@ -1617,6 +1625,11 @@ test('call ordering restores expanded groups and source positions while followin
     filter('');
     check(q('.call-site-seek')===slider && all('.call-site-controls').length===1 && seqTop===seq.scrollTop,
       'clearing restores the independent unfiltered page');
+    q('.call-filter-undo').click();
+    check(search.value==='emit ' && q('.call-site-seek')===savedSeek && all('.call-site-controls').length===1 &&
+      savedSites.every(site=>site.isConnected) && seq.scrollTop===offset && messages.length===before,
+      'restore the expanded source-order results without a second slider or a new reveal');
+    filter('');
     q('.call-site-next').click();
     const active=q('.call-site[aria-pressed=true]').dataset.site;
     q('.call-order-function').click();
