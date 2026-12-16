@@ -252,7 +252,14 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       press('Escape');
       check(!lookup().value && canvas.info.querySelector('.relation-anchor')?.textContent.includes('case 29'),
         'clearing filter keeps the match among unfiltered peers');
-      press('ArrowDown');
+      const restoreRelations=()=>canvas.info.querySelector('.pan-restore-filter');
+      check(!restoreRelations().hidden,'cleared search offers one bookmark');
+      const oldRestore=restoreRelations();
+      restoreRelations().click();
+      check(restoreRelations().hidden && lookup().value==='L3-32' && lookup()===document.activeElement &&
+        canvas.info.querySelector('.relation-anchor')===relations()[5] && relations().length===6,
+        'restore the original filtered row without navigating');
+      press('Escape');press('ArrowDown');
       check(document.activeElement.closest('.pan-link').textContent.includes('case 29'),'return to inspected row');
       press('Home');press('ArrowUp');
       check(document.activeElement===lookup(),'up from first returns to the search field');
@@ -268,7 +275,13 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       canvas.select(canvas.main,false,false);
       staleSearch.value='stale';staleSearch.dispatchEvent(new Event('input'));
       canvas.select(from,false,false);
-      check(lookup().value==='case' && relations()[0].textContent===second,'return to saved page and filter');
+      check(lookup().value==='case' && relations()[0].textContent===second && restoreRelations().hidden,
+        'new filter replaces the bookmark and keeps its own page');
+      narrow('');
+      oldRestore.click();
+      check(!lookup().value && !restoreRelations().hidden,'detached restore button cannot consume a new bookmark');
+      restoreRelations().click();
+      check(lookup().value==='case' && relations()[0].textContent===second,'restore even without a focused row');
       lookup().focus();press('Escape');
       check(!lookup().value && relations().length===8,'clear the detail filter');
 
@@ -331,6 +344,13 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       nearby.click();
       check(!seek.hidden && menu.start===24 && branches()[5].classList.contains('step-hit') &&
         branches()[5].textContent.includes('26/26'),'context centered on a later filtered page');
+      const restoreChoices=()=>picker.querySelector('.pan-restore-filter');
+      field().focus();terms('');
+      check(!restoreChoices().hidden && menu.rows===menu.all,'clearing a branch query offers restore');
+      restoreChoices().click();
+      check(restoreChoices().hidden && menu.matches===matches && field().value==='L7-32' &&
+        menu.start===24 && branches()[5].classList.contains('step-hit') && !seek.hidden && events.length===issued,
+        'restore nearby mode and exact match from the cached filter without stepping');
       const staleSeek=seek.firstChild;
       seek.lastChild.click();
       check(menu.start===0 && document.activeElement===branches()[4] && branches()[4].textContent.includes('1/26'),

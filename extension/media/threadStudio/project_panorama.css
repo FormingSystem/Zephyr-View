@@ -46,6 +46,17 @@
 }
 .pan-step-search input:focus,.pan-relation-search input:focus {outline:1px solid var(--diagram-accent);outline-offset:-1px;}
 .pan-step-search {flex:none;gap:.2em;}
+.pan-step-search .pan-restore-filter[hidden],.pan-relation-search .pan-restore-filter[hidden] {display:none;}
+.pan-inspector .pan-relation-search .pan-restore-filter,.pan-tools .pan-step-search .pan-restore-filter {
+  color:var(--vscode-textLink-foreground,LinkText);border-color:transparent;
+  min-width:1.6em;padding:.12em .25em;font-size:1.15em;line-height:1.3;
+}
+.pan-restore-filter span {margin-inline-start:.35em;}
+.pan-relation-search .pan-restore-filter span {display:none;}
+.pan-tools .pan-step-search .pan-restore-filter span {font-size:.83em;}
+@container step-picker (min-width:27.01em) and (max-width:37em) {
+  .pan-step-search .pan-restore-filter span {display:none;}
+}
 .pan-step-search span {font-size:.9em;white-space:nowrap;}
 .pan-step-context,.pan-step-matches {display:flex;align-items:center;gap:.15em;}
 .pan-tools .pan-step-matches button {min-width:1.65em;padding-inline:.18em;}

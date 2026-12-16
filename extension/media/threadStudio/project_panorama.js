@@ -137,6 +137,33 @@ globalThis.ZephyrProjectPanorama=(()=>{
     });
   }
 
+  // Keep only one small bookmark per reader. Rows come from the existing
+  // query cache and the previous controls never survive a new layout.
+  function filterBookmark(t,state,input,apply) {
+    const restore=button('↶',()=>{
+      if (!state.cleared || !restore.isConnected) return;
+      const saved=state.cleared;
+      state.cleared=undefined;
+      input.value=saved.query;
+      sync();
+      apply(saved);
+      input.focus({preventScroll:true});
+    },'pan-restore-filter');
+    restore.append(el('span','',t('恢复筛选','Restore filter')));
+    function sync() {
+      restore.hidden=!state.cleared;
+      restore.title=t('恢复筛选','Restore filter')+(state.cleared?' · '+state.cleared.query:'');
+      restore.setAttribute('aria-label',restore.title);
+    }
+    sync();
+    function remember(position) {
+      if (input.value.trim()) state.cleared=undefined;
+      else if (state.query.trim()) state.cleared={query:state.query,...position};
+      sync();
+    }
+    return {restore,remember};
+  }
+
   // Use the displayed pairs (including folds and loops), not the raw CFG.
   // Index once per immutable layout, preserving edge order at both ends.
   const incident=new WeakMap();
@@ -189,7 +216,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
     };
     const left=pageButton(t('上一页关系','Previous relationships'),'‹',-1);
     const right=pageButton(t('下一页关系','Next relationships'),'›',1);
-    const bar=el('div','pan-relation-search',input,left,range,right);
+    const bookmark=filterBookmark(t,state,input,filter);
+    const bar=el('div','pan-relation-search',input,bookmark.restore,left,range,right);
     info.append(bar,list);
     let rows=state.matches || items;
     function show(at) {
@@ -208,8 +236,9 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (control.disabled) input.focus({preventScroll:true});
       info.scrollTop=list.offsetTop-bar.offsetHeight;
     }
-    function filter() {
+    function filter(saved) {
       if (!info.contains(bar)) return;
+      if (!saved) bookmark.remember({cursor:state.cursor,start:state.start,scroll:info.scrollTop});
       const anchor=rows[state.cursor];
       state.query=input.value;
       const query=state.query.trim().toLowerCase();
@@ -228,6 +257,12 @@ globalThis.ZephyrProjectPanorama=(()=>{
         }
       }
       rows=state.matches || items;
+      if (saved) {
+        state.cursor=saved.cursor;
+        show(saved.start);
+        info.scrollTop=saved.scroll;
+        return;
+      }
       // Clearing a search should reveal the inspected item among its peers.
       state.cursor=!query && anchor ? items.indexOf(anchor) : undefined;
       show(state.cursor===undefined ? 0 : state.cursor-state.cursor%stepPageSize);
@@ -275,7 +310,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
       event.preventDefault();
       event.stopPropagation();
     }
-    input.addEventListener('input',filter);
+    input.addEventListener('input',()=>filter());
     bar.addEventListener('keydown',navigate);
     list.addEventListener('keydown',navigate);
     show(state.start);
@@ -556,8 +591,21 @@ globalThis.ZephyrProjectPanorama=(()=>{
       input.title=t('可输入 case 3、L20-40 或 L33:12','Try case 3, L20-40 or L33:12');
       input.placeholder=t('筛选分支、语句或行号','Filter branches, statements or lines');
       input.setAttribute('aria-label',prompt+' · '+input.placeholder);
+      const bookmark=filterBookmark(t,menu,input,saved=>{
+        if (this.filter!==input) return;
+        menu.query=saved.query;
+        menu.matches=this.filterChoices(saved.query);
+        menu.matchAt=saved.matchAt;
+        menu.near=saved.near ? menu.matches[saved.matchAt] : undefined;
+        menu.followed=saved.followed;
+        menu.rows=menu.near ? menu.all : menu.matches;
+        this.showChoices(saved.start);
+        this.list.scrollTop=saved.scroll;
+      });
       input.addEventListener('input',()=>{
         if (this.filter!==input) return;
+        bookmark.remember({start:menu.start,matchAt:menu.matchAt,near:!!menu.near,
+          followed:menu.followed,scroll:this.list.scrollTop});
         menu.near=menu.matchAt=undefined;
         menu.followed=false;
         menu.query=input.value;
@@ -594,7 +642,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         if (this.filter!==input || !menu.matches.length || menu.matches.length===menu.all.length) return;
         this.focusMatch(menu.matchAt ?? menu.start,!menu.near);
       },'pan-step-nearby');
-      const group=el('div','pan-step-context',this.nearby,this.matchControls);
+      const group=el('div','pan-step-context',bookmark.restore,this.nearby,this.matchControls);
       return el('div','pan-step-search',input,group,this.left,this.range,this.right);
     }
     showChoices(at) {
