@@ -118,6 +118,7 @@ function readTable(body,lines,start,end,bare=false) {
     const text=c.parts ? c.parts.map(p=>body.slice(p.start,p.end)).join(' ') : body.slice(c.start,c.end);
     return rstLabel(text).slice(0,64);
   });
+  for (const row of rows) row.headers=headers;
   let widths;
   if (weights?.length===width && weights.every(n=>Number.isInteger(n) && n>0 && n<=9999)) {
     const sum=weights.reduce((a,b)=>a+b);
@@ -274,7 +275,7 @@ function pipeRow(row,positions,line) {
     if (cells.length===table.headers.length) break;
     left=i+1;
   }
-  const record={cells,markdown:row.markdown};
+  const record={cells,headers:table.headers,markdown:row.markdown};
   if (recent.size===48) recent.delete(recent.keys().next().value);
   recent.set(line,record);
   return record;

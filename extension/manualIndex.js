@@ -2003,6 +2003,9 @@ class ManualIndex {
       const record=col && row.markdown ? pipeRow(row,positions,line) : dataRow(positions,index);
       rows.push({at:index,line:row.line+line,column,
         ...(record && {context:companionCell(row.body,record,col)}),
+        // Identical values can occur side by side. A single section may
+        // also have different headers at the same ordinal in two tables.
+        ...(col && positions.options.length>1 && {field:col,heading:record?.headers[col-1]}),
         ...matchSnippet(row.body,starts,line,offset,end,record,col)});
     }
     const result={start,rows,total,filter};

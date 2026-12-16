@@ -245,6 +245,19 @@ details[open] .where {display:none;}
   box-shadow:inset 3px 0 var(--vscode-focusBorder,Highlight);
 }
 .match-rows code {font:inherit;color:var(--vscode-editor-foreground,CanvasText);overflow-wrap:anywhere;}
+.match-cell-field {
+  display:inline-block;
+  max-width:52%;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  vertical-align:bottom;
+  padding:0 .32em;
+  border-radius:3px;
+  color:var(--vscode-textLink-foreground,LinkText);
+  background:var(--vscode-textCodeBlock-background,rgba(128,128,128,.1));
+  font-size:.88em;
+}
 .match-cell-context {
   display:block;margin-top:.1em;color:var(--vscode-descriptionForeground,inherit);
   font:var(--vscode-font-size,13px)/1.35 var(--vscode-font-family,sans-serif);

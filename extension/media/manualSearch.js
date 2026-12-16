@@ -1208,6 +1208,12 @@
       else requestPoint(item,filter ? rank : row.at,undefined,item.inSection,filter);
     });
     const snippet=el('code','');
+    if (row.field) {
+      const ordinal=t('第 '+row.field+' 列','Column '+row.field);
+      const label=el('small','match-cell-field',row.heading || ordinal);
+      label.title=row.heading ? ordinal+' · '+row.heading : ordinal;
+      snippet.append(label,' ');
+    }
     snippet.append(row.before,el('mark','',row.match),row.after);
     if (row.context) snippet.append(el('small','match-cell-context',row.context));
     choice.append(el('span','','L'+row.line+':'+(row.column+1)),snippet);

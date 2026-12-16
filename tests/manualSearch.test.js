@@ -1733,7 +1733,7 @@ test('Markdown match lists show the cell and its row label and reuse only recent
   const result=page();
   assert.equal(result[0].context,undefined);
   assert.deepEqual(result[1],{at:1,line:6,column:lines[5].indexOf('Bus'),context:'Port | RX',
-    before:'',match:'Bus',after:' receive'});
+    field:2,heading:'Mode',before:'',match:'Bus',after:' receive'});
   assert.equal(result[2].context,'I2C');
   assert.equal(result[2].after,'');
   assert.equal(result[3].before,'[Label](');
@@ -1748,6 +1748,25 @@ test('Markdown match lists show the cell and its row label and reuse only recent
   assert.ok(!cache.has(5));
   assert.deepEqual(page(),result);
   assert.notEqual(cache.get(5),first);
+});
+
+test('matching cells carry their own readable field across different Markdown and RST tables',()=>{
+  const index=new ManualIndex();
+  const source=['# Pins','','**Device** | [Send](tx.md) | `Receive`','---|---|---','A | bus | bus','',
+    '> Port | **Host**<br>USB | [Client][c]','> ---|---|---','> B | bus | bus','','[c]: config.md'];
+  index.add('doc','doc/ports.md',source.join('\n'));
+  const item=index.search({query:'bus'}).items[0];
+  const page=index.matchPage(item,0);
+  assert.deepEqual(page.columns,[[2,''],[3,'']]);
+  assert.deepEqual(page.rows.map(r=>[r.field,r.heading,r.context]),[
+    [2,'Send','A'],[3,'Receive','A'],[2,'Host USB','B'],[3,'Client','B']]);
+  assert.deepEqual(index.matchPage(item,0,'@col:3').rows.map(r=>r.heading),['Receive','Client']);
+  for(const r of page.rows) assert.equal(source[r.line-1].slice(r.column,r.column+3),'bus');
+  const rst=new ManualIndex();
+  rst.add('doc','doc/ports.rst',['Data','====','','+-----+-----+','| TX  | RX  |','+=====+=====+',
+    '| bus | bus |','+-----+-----+'].join('\n'));
+  const result=rst.matchPage(rst.search({query:'bus'}).items[0],0);
+  assert.deepEqual(result.rows.map(r=>[r.field,r.heading]),[[1,'TX'],[2,'RX']]);
 });
 
 test('table ranks stay bounded across sparse columns and large sections',()=>{
@@ -3447,7 +3466,9 @@ function exercise(markdown) {
       body.isConnected && !picker.open,'restore all columns and reuse the rank at this exact source position');
     pickMatches();
     const columns=[[1,'Task'],[2,'Value']];
-    send({...messages.at(-1),start:0,total:5,tableCount:2,columns,columnCounts:[1,1],rows:matchPage.rows});
+    send({...messages.at(-1),start:0,total:5,tableCount:2,columns,columnCounts:[1,1],
+      rows:[{...matchPage.rows[0],field:2,heading:'Value'},...matchPage.rows.slice(1)]});
+    check(picker.querySelector('.match-cell-field')?.textContent==='Value','table result names the actual column');
     const tableOnly=scopes.querySelector('[data-scope="@table"]');
     check(!scopes.hidden && !tableOnly.hidden && codeOnly.hidden && tableOnly.textContent.endsWith('2'),'only table filter applies');
     tableOnly.click();

@@ -122,7 +122,10 @@ function cellLabel(content,env) {
 }
 
 function columnLabel(content,env) {
-  return (content.includes('<') ? cellLabel(content,env) : content).slice(0,64);
+  // Render formatting and references once per heading. The picker uses
+  // the same visible words as the table, with no destination URLs.
+  const label=/[<\[`*_~&\\]/.test(content) ? cellLabel(content,env) : content;
+  return label.trim().replace(/\s+/g,' ').slice(0,64);
 }
 
 // The block pass knows about fences, Setext headings and reference definitions
