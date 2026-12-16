@@ -380,7 +380,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const {t}=view;
       this.previous=button(t('上一步','Previous step'),()=>this.step(-1),'pan-step-previous');
       this.next=button(t('下一步','Next step'),()=>this.step(1),'pan-step-next');
-      this.controls=el('div','pan-step-controls',this.previous,this.next);
+      this.backToBranch=button('',()=>this.retraceBranch(),'pan-step-branch');
+      this.controls=el('div','pan-step-controls',this.previous,this.next,this.backToBranch);
       this.controls.setAttribute('role','group');
       this.controls.setAttribute('aria-label',t('沿执行流程阅读','Follow control flow'));
       this.choices=el('div','pan-step-choices');
@@ -392,8 +393,12 @@ globalThis.ZephyrProjectPanorama=(()=>{
       tools.append(this.choices);
       this.reset();
     }
-    reset() {
+    clearTrail() {
       this.trail=[];
+      this.forks=[];
+    }
+    reset() {
+      this.clearTrail();
       this.at=this.layout=this.menus=undefined;
       this.controls.hidden=true;
       this.dismiss();
@@ -434,7 +439,14 @@ globalThis.ZephyrProjectPanorama=(()=>{
         this.add(pair);
       }
       for (const call of calls) this.connectCall(call,nodes.get(call.from),exits.get(nodes.get(call.to).instance));
-      if (this.trail.some(key=>!this.walkable.has(key))) this.trail=[];
+      // Positions distinguish separate iterations of the same loop. Rebuild
+      // only on layout changes, when folding may change the available arms.
+      this.forks=[];
+      for (const [i,key] of this.trail.entries()) {
+        const pair=this.walkable.get(key);
+        if (!pair) return this.clearTrail();
+        if (this.outgoing.get(pair.from)?.length>1) this.forks.push(i);
+      }
     }
     connectCall(call,caller,exits=[]) {
       if (caller.unreachable || caller.compileState==='inactive') return;
@@ -482,12 +494,29 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (!view.functionBody && view.data?.type!=='activity') return this.reset();
       if (this.layout!==view.layout) this.index(view.layout);
       const edge=this.selectedEdge(),key=edge?.from ?? view.selected;
-      if (this.at!==key) this.trail=[];
+      if (this.at!==key) this.clearTrail();
       this.at=key;
       this.controls.hidden=false;
       this.dismiss();
       this.previous.disabled=!edge && !this.trail.length && !this.incoming.get(key)?.length;
       this.next.disabled=!edge && !this.outgoing.get(key)?.length;
+      const index=this.forks.at(-1);
+      // One step away, Previous already does the same job.
+      const show=!edge && index!==undefined && index<this.trail.length-1;
+      this.backToBranch.hidden=!show;
+      if (show) {
+        const node=view.data.nodes.get(this.walkable.get(this.trail[index]).from);
+        this.backToBranch.textContent=view.t('↶ 分支','↶ Branch')+' L'+node.row.line;
+        this.backToBranch.title=view.t('返回经过的分支点','Back to the previous branch')+' · '+node.name;
+      }
+    }
+    retraceBranch() {
+      const index=this.forks.at(-1);
+      if (this.backToBranch.hidden || index===undefined || this.layout!==this.view.layout) return;
+      const pair=this.walkable.get(this.trail[index]);
+      this.trail.length=index+1;
+      this.move(pair,-1);
+      this.next.focus({preventScroll:true});
     }
     step(direction) {
       if (this.direction===direction) return this.dismiss();
@@ -825,9 +854,13 @@ globalThis.ZephyrProjectPanorama=(()=>{
           }
         }
       }
-      if (direction>0) this.trail.push(pair.key);
-      else if (this.trail.at(-1)===pair.key) this.trail.pop();
-      else this.trail=[];
+      if (direction>0) {
+        if (branches?.length>1) this.forks.push(this.trail.length);
+        this.trail.push(pair.key);
+      } else if (this.trail.at(-1)===pair.key) {
+        this.trail.pop();
+        if (this.forks.at(-1)===this.trail.length) this.forks.pop();
+      } else this.clearTrail();
     }
     move(pair,direction) {
       this.recordMove(pair,direction);

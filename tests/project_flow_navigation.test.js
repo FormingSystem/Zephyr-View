@@ -207,7 +207,21 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       next.click();choice('Enter body');at(main,8);next.click();at(main,7);
       previous.click();at(main,8);next.click();at(main,7);
       next.click();choice('Exit loop');at(main,10);next.click();at(main,11,'end');check(next.disabled,'end disables next');
-      select(main,7);previous.click();
+      const rewind=root.querySelector('.pan-step-branch');
+      const beforeReturn=events.length,beforeScale=canvas.camera.scale;
+      check(!rewind.hidden && rewind.textContent.includes('L7'),'jump to the choice actually made');
+      rewind.click();at(main,7);
+      check(events.length===beforeReturn+1 && document.activeElement===next,'one editor update and focus on Next');
+      next.click();check(document.activeElement.textContent.includes('Exit loop'),'last iteration exited');
+      press('Escape');
+      rewind.click();at(main,7);
+      next.click();check(document.activeElement.textContent.includes('Enter body'),'earlier iteration entered the body');
+      press('Escape');
+      check(rewind.textContent.includes('L2'),'reach the caller branch across an inline invocation');
+      rewind.click();at(main,2);
+      check(rewind.hidden && canvas.camera.scale===beforeScale,'no branch inferred before the first choice, preserving zoom');
+      previous.click();at(main,1);
+      select(main,7);check(rewind.hidden,'manual selection resets the branch trail');previous.click();
       check(options().length>=3,'manual merge lists sources including child exit and loop back');choice('L5:');at(main,5);
       check(document.activeElement===previous,'previous choice keeps backward reading direction');
       canvas.camera.fit();
@@ -460,7 +474,7 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       check(canvas.selected===from && !options().length,'detached locate button is inert');
       select(routes,42,'end');
       check(relations().length===8,'bounded return list');
-      check(!fromExit(),'manual exit selection never guesses a previous return');
+      check(!fromExit() && rewind.hidden,'manual exit selection never guesses a previous return');
       lookup().focus();press('ArrowDown');press('End');
       check(canvas.relation?.key && canvas.data.nodes.get(canvas.relation.key).row.line===40,
         'preview actual return site from the exit list');
@@ -486,6 +500,11 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       const uml=activity.canvas();
       uml.select(uml.main);uml.root.querySelector('.pan-step-next').click();
       check(uml.data.nodes.get(uml.selected).row.line===2 && events.at(-1).preserveFocus,'UML steps to source');
+      const umlNext=uml.root.querySelector('.pan-step-next'),umlBack=uml.root.querySelector('.pan-step-branch');
+      umlNext.click();uml.root.querySelector('.pan-step-list button').click();
+      check(umlBack.hidden,'no duplicate back action for one step');
+      umlNext.click();umlBack.click();
+      check(uml.data.nodes.get(uml.selected).row.line===2,'same branch trail in UML activity');
       activity.set_kind('communication');check(!activity.canvas().root.querySelector('.pan-step-next'),'no steps on communication diagrams');
     }}));
 
