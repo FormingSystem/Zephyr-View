@@ -1390,7 +1390,12 @@ globalThis.ZephyrStudioToolbar = (() => {
       });
       this.panel.addEventListener('wheel',()=>{this.pendingWatch=this.pendingWrite=undefined;},{passive:true});
       this.values.addEventListener('keydown',event=>{
-        if (event.key!=='Escape' || event.isComposing || !this.readback?.cell.contains(event.target)) return;
+        if (event.key!=='Escape' || event.isComposing || event.defaultPrevented || event.cancelBubble) return;
+        if (this.variableVisit?.row.contains(event.target)) {
+          event.preventDefault();event.stopPropagation();this.endVariableVisit(true);
+          return;
+        }
+        if (!this.readback?.cell.contains(event.target)) return;
         event.preventDefault();event.stopPropagation();this.clearReadback(true);
       });
       this.jump.attach(this.panel,this.tools);
@@ -1482,7 +1487,53 @@ globalThis.ZephyrStudioToolbar = (() => {
       item.classList.toggle('studio-value-change',before!==undefined);
       item.classList.toggle('studio-watch-error',Boolean(row?.error || row?.invalidated));
     }
+    revealVariable(expression,link) {
+      // The host only supplies a quick watch for a unique evaluateName in
+      // this view. Never guess from a display name or evaluate an expression.
+      const quick=this.watchButtons.get(expression);
+      if (!link.isConnected || !quick?.isConnected || this.inputs.disabled || this.panel.hidden || this.model.editStale) return;
+      if (this.watchVisit?.quick===quick) return this.endWatchVisit(true);
+      this.endVariableVisit(false);
+      const row=quick.closest('.studio-variable-row');
+      const [term,cell]=row.children;
+      const top=this.panel.scrollTop;
+      // A temporary reveal is outside the current result count. Keep the
+      // group, search, pin return path and existing rows intact.
+      const hidden=cell.hidden;
+      const outside=hidden || this.values.hidden ? el('small','studio-readback-outside',this.t('筛选外','Outside filter')) : undefined;
+      if (outside) term.append(outside);
+      this.values.classList.toggle('studio-watch-origin',this.values.hidden);
+      this.values.hidden=false;
+      term.hidden=cell.hidden=false;
+      row.classList.add('studio-located-variable');
+      this.variableVisit={expression,link,quick,row,hidden,outside,top};
+      quick.textContent=this.t('返回监视','Back to watch');
+      quick.title=quick.textContent+' · '+expression+' · Esc';
+      quick.setAttribute('aria-label',quick.title);
+      quick.setAttribute('aria-keyshortcuts','Escape');
+      const target=this.editing?.actions.contains(quick) ? this.editing.value : quick;
+      target.focus({preventScroll:true});
+      revealRow(this.panel,this.tools,target);
+    }
+    endVariableVisit(restore) {
+      if (!this.variableVisit) return;
+      const {expression,link,quick,row,hidden,outside,top}=this.variableVisit;
+      this.variableVisit=undefined;
+      this.values.hidden=this.group==='watches';
+      this.values.classList.remove('studio-watch-origin');
+      if ((hidden || this.values.hidden) && row.contains(this.preview.cell)) this.preview.close();
+      row.classList.remove('studio-located-variable');
+      if (hidden) for (const node of row.children) node.hidden=true;
+      outside?.remove();
+      quick.removeAttribute('aria-keyshortcuts');
+      this.labelWatch(expression,this.watched.has(expression));
+      if (!restore || !link.isConnected) return;
+      this.panel.scrollTop=top;
+      link.focus({preventScroll:true});
+    }
     revealWatch(expression,quick,prior) {
+      if (this.variableVisit?.quick===quick) return this.endVariableVisit(true);
+      this.endVariableVisit(false);
       this.endWatchVisit(false);
       const item=this.watched.get(expression)?.item;
       if (!item || !quick.isConnected) return;
@@ -1651,13 +1702,14 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.summary.textContent=this.changes.hidden ? '' : frames ?
         this.t('对照 #','vs #')+this.baseDepth+' · '+changes+this.t(' 项差异',changes===1?' difference':' differences') :
         this.t('上一步 L','Previous step L')+line+(pending ? '' : ' · '+changes+this.t(' 项变化',' changed'));
-      this.values.hidden=this.group==='watches';
+      this.values.hidden=this.group==='watches' && !this.variableVisit;
       this.watchForm.hidden=this.group==='variables';
       this.clear.hidden=!this.onlyChanges && !this.search.value && this.group==='all';
       this.matches.textContent=!count && (this.onlyChanges || this.search.value.trim()) ?
         this.t('无匹配项','No matches') : count+' / '+total;
     }
-    filterChanges(enabled,refocus=false) {
+    filterChanges(enabled,refocus=false,keepVariable=false) {
+      if (!keepVariable) this.endVariableVisit(false);
       this.endWatchVisit(false);
       if (this.baseDepth!==undefined && this.group==='watches') enabled=false;
       this.onlyChanges=enabled;
@@ -1673,7 +1725,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const watches=this.filterRows(size,this.rows.length,terms,this.group==='variables');
       this.updateGroups(locals,watches);
       if (this.values.hidden || this.preview.cell?.hidden) this.preview.close();
-      const variables=this.values.hidden ? [] : locals.changed;
+      const variables=this.group==='watches' ? [] : locals.changed;
       for (const row of watches.changed) row.index+=variables.length;
       this.jump.visible=variables.concat(watches.changed);
       const {current,visible}=this.jump;
@@ -1684,10 +1736,11 @@ globalThis.ZephyrStudioToolbar = (() => {
     rowValue(row) {
       return row?.invalidated ? this.t('值已失效','Value invalidated') : row?.error ?? row?.value ?? '…';
     }
-    display(row,prefix='') {
+    display(row,link) {
       const value=this.rowValue(row);
-      if (row.previous===undefined) return el('code','',prefix+value);
-      if (this.baseDepth!==undefined && !prefix) {
+      const prefix=row.expression===undefined ? [] : [link || row.expression,' = '];
+      if (row.previous===undefined) return el('code','',...prefix,value);
+      if (this.baseDepth!==undefined && !prefix.length) {
         const pair=el('code','studio-value-pair studio-frame-pair',
           el('span','',el('small','','#'+this.baseDepth),' ',row.previous),
           el('strong','',el('small','','#'+this.framePicker.index),' ',value));
@@ -1698,8 +1751,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       before.title=this.t('上一步','Previous step');
       const after=el('strong','',value);
       after.title=this.t('当前值','Current value');
-      const pair=el('code','studio-value-pair',prefix,before,' → ',after);
-      pair.setAttribute('aria-label',(prefix || row.name+' ')+this.t('上一步 ','Previous step ')+row.previous+
+      const pair=el('code','studio-value-pair',...prefix,before,' → ',after);
+      const label=prefix.length ? row.expression+' = ' : row.name+' ';
+      pair.setAttribute('aria-label',label+this.t('上一步 ','Previous step ')+row.previous+
         this.t('，当前值 ', ', current value ')+value);
       return pair;
     }
@@ -1720,7 +1774,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         model.watches[index]=row;
         const entry=this.watched.get(row.expression);
         entry.row=row;
-        entry.item.querySelector('code').textContent=row.expression+' = '+this.rowValue(row);
+        entry.item.querySelector('code').replaceChildren(entry.link || row.expression,' = '+this.rowValue(row));
         this.rows[model.variables.length+index].text=this.rowText(row);
         if (this.pins.has(row.expression)) this.refreshPin(row.expression,row);
       }
@@ -1780,6 +1834,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (visit) visit.focused=visit.item.contains(document.activeElement);
       if (!reuse) {
         this.pendingWatch=undefined;
+        this.endVariableVisit(false);
         this.clearReadback();
         this.editing=undefined;
         this.jump.reset();
@@ -1844,7 +1899,10 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (!model.busy || this.baseDepth!==undefined) this.pendingBase=undefined;
       if (model.previousLine===undefined && this.baseDepth===undefined) this.onlyChanges=false;
       this.filters.hidden=!trusted || (!this.rows.length && model.busy && !model.writeResult);
-      this.filterChanges(Boolean(this.onlyChanges),refocus);
+      const origin=this.variableVisit;
+      const keepVariable=origin && !this.inputs.disabled && !model.editStale &&
+        this.watched.get(origin.expression)?.link===origin.link;
+      this.filterChanges(Boolean(this.onlyChanges),refocus,keepVariable);
       if (draft && !reuse) {
         // A failed write may drop a frame comparison while keeping the
         // same variable handles. Retain the input only for this exact view.
@@ -2053,7 +2111,16 @@ globalThis.ZephyrStudioToolbar = (() => {
           if (this.watchVisit?.item===entry.item) this.endWatchVisit(true);
           send('watchRemove',expression);
         }),pin);
-      entry.item=el('div','studio-watch-row',this.display(row,expression+' = '),actions);
+      if (this.watchButtons.has(expression)) {
+        const link=button(expression,event=>{
+          event.stopPropagation();
+          this.revealVariable(expression,link);
+        },'studio-watch-link');
+        link.title=t('定位已加载的变量 ','Reveal loaded variable ')+expression;
+        link.setAttribute('aria-label',link.title);
+        entry.link=link;
+      }
+      entry.item=el('div','studio-watch-row',this.display(row,entry.link),actions);
       if (row.previous!==undefined) entry.item.classList.add('studio-value-change');
       return entry;
     }
@@ -2065,6 +2132,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         const unchanged=old && old.value===row.value && old.previous===row.previous &&
           old.invalidated===row.invalidated && old.error===row.error;
         const entry=unchanged ? existing : this.watchEntry(row);
+        if (entry.link) entry.link.disabled=Boolean(this.model.editStale);
         if (this.pins.has(row.expression)) this.refreshPin(row.expression,row);
         if (!existing) this.labelWatch(row.expression,true);
         watched.set(row.expression,entry);

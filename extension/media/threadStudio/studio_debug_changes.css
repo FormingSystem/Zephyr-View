@@ -138,6 +138,16 @@
   color:var(--vscode-textLink-foreground,LinkText);background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);
 }
 #commands :is(.studio-watch-variable:enabled,.studio-back-variable:enabled,.studio-value-tools button:enabled) {color:var(--vscode-textLink-foreground,LinkText);}
+#commands .studio-watch-row .studio-watch-link {
+  display:inline;white-space:normal;text-align:start;font:inherit;padding:0;overflow-wrap:anywhere;
+}
+#commands .studio-watch-link:enabled {color:var(--vscode-textLink-foreground,LinkText);text-decoration:underline;}
+.studio-watch-origin :is(.studio-inspector-scopes,.studio-variable-row:not(.studio-located-variable)) {display:none;}
+.studio-located-variable > :is(dt,dd) {
+  background:color-mix(in srgb,var(--vscode-focusBorder,Highlight) 15%,transparent);
+}
+.studio-located-variable > dt {border-inline-start:3px solid var(--vscode-focusBorder,Highlight);}
+.studio-located-variable .studio-readback-outside {margin-inline-start:.5em;}
 #commands .studio-pin-watch:enabled {color:var(--vscode-textLink-foreground,LinkText);}
 #commands .studio-pin-watch[aria-pressed=true] {background:var(--vscode-list-inactiveSelectionBackground,#3794ff26);}
 /* Preserve space for the table even with long expressions in a narrow split. */

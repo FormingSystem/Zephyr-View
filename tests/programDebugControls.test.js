@@ -2185,10 +2185,59 @@ test('reveal a filtered watch and return to the same variable without rebuilding
         returned();expect(panel.querySelector('.studio-watch-row').hidden,'hide again');
         quick.click();located().querySelector('.studio-back-variable').click();returned();
         expect(actions.join()==='inspect,watchVariable','local navigation');
-        quick.click();located().querySelector('button').click();bar.update(removed);returned();
+        quick.click();located().querySelector('.studio-watch-link').click();returned();
+        quick.click();located().querySelector('.studio-variable-actions button').click();bar.update(removed);returned();
         expect(quick.title==='Watch sensor_125' && actions.at(-1)==='watchRemove','remove and refocus');
         bar.update(watched);quick.click();located();bar.update(next);
         expect(!quick.isConnected && !panel.querySelector('.studio-located-watch'),'forget previous pause');
+      }});
+  });
+
+test('a verified watch reveals its loaded variable and returns without losing filters or reading again',
+  browser_required,async t=>{
+    await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+      body:'<header id="commands"></header>',input:await linkedWatch(t),
+      exercise:({initial,watched,next})=>{
+        const actions=[],host=document.getElementById('commands');
+        const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action.op));
+        bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();
+        const {panel,search,tools,values}=bar.inspector;
+        const check=(ok,why)=>{if (!ok) throw Error(why);};
+        const q=s=>panel.querySelector(s);
+        const type=text=>{search.value=text;search.dispatchEvent(new Event('input'));};
+        panel.style.width='min(100%,295px)';
+        const model=watched.inspection;
+        const watches=[{expression:'sensor_125 + 1',value:'148'},...model.watches];
+        const show=extra=>bar.update({...watched,inspection:{...model,watches,...extra}});
+        show();
+        const link=q('.studio-watch-link'),table=q('dl'),quick=table.querySelectorAll('.studio-watch-variable')[125];
+        check(link.textContent==='sensor_125' && panel.querySelectorAll('.studio-watch-link').length===1,
+          'do not infer a link from a similar expression');
+        link.scrollIntoView({block:'center'});link.focus({preventScroll:true});
+        const top=panel.scrollTop;
+        link.click();
+        check(q('.studio-located-variable').contains(quick) && document.activeElement===quick &&
+          quick.getBoundingClientRect().top>=tools.getBoundingClientRect().bottom-1 &&
+          quick.getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom+1,'reveal exact local');
+        quick.click();
+        check(document.activeElement===link && Math.abs(panel.scrollTop-top)<2 && !q('.studio-located-variable'),
+          'return to same watch');
+        q('[data-values=watches]').click();type('sensor');
+        link.click();show();
+        check(q('.studio-located-variable').innerText.includes('Outside filter') && !values.hidden &&
+          !table.children[0].checkVisibility() && quick.checkVisibility() && panel.scrollWidth<=panel.clientWidth &&
+          document.activeElement===quick,
+          'reveal only the linked row in a narrow watch group');
+        quick.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+        check(document.activeElement===link && values.hidden && search.value==='sensor' && !panel.hidden,
+          'Escape keeps the watch group and query');
+        link.click();type('sensor_125');
+        check(values.hidden && !q('.studio-located-variable') && table===q('dl'),'search clears temporary row');
+        show({editStale:true});link.click();
+        check(link.disabled && values.hidden,'invalidated values are not navigable');
+        show();link.click();bar.update(next);link.click();
+        check(!link.isConnected && !q('.studio-located-variable') && actions.join()==='inspect',
+          'new stop clears old references, no additional requests');
       }});
   });
 
