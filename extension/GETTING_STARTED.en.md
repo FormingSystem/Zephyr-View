@@ -89,6 +89,8 @@ In Zephyr RST documents, click a highlighted heading, paragraph, list item or in
 
 Follow RST chapter links inside the manual. For example, click `ready state` under Scheduling to read the definition under Thread States. The reader links only unambiguous `:ref:` headings and `:doc:` documents in the current index. The header includes the parent folder for `index.rst`. Use **Previous view** to retrace your steps and **Back to results** to restore the highlighted match.
 
+In a trusted workspace, scroll to Thread States to see the state diagram. Click the illustration to switch between **Actual size** and **Fit window**. Press `Esc` or choose **Close** to resume reading. The reader loads local Markdown and RST illustrations under `doc/` as they come into view. It supports SVG, PNG, JPEG, GIF and WebP up to 4 MiB per file. Remote images appear as alternative text.
+
 Use words from the same source line to filter across all pages. Enter `L98` to restrict results to line 98, or `L98:41 FIFO` to find a match at column 41 of that line when the line contains `FIFO`. Lines and columns start at 1. Clear the filter to show all matches in the section.
 
 Enter `L20-40 FIFO` to find matches on lines that contain `FIFO` between source lines 20 and 40 inclusive. The search stays within this section. Select **×** next to `FIFO` to keep the range and try another word.
