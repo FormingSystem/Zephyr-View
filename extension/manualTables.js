@@ -1,17 +1,60 @@
 'use strict';
 
-// Only top-level, rectangular list-tables. Coordinates always reference the
+// Only top-level, rectangular RST tables. Coordinates always reference the
 // original section so searches, code links and editor jumps use the same text.
-const directive=/^\.\.[ \t]+list-table::[ \t]*/i;
+const directive=/^\.\.[ \t]+(?:list-)?table::[ \t]*/i;
+const border=/^\+(?:-+\+){2,}$/;
 const indexed=new WeakMap();
 const noTables=[];
 
-function readTable(body,lines,start,end) {
-  const heading=lines[start], title=heading[0].match(directive)[0];
+// A grid's physical lines interleave cells. Keep both reading orders so
+// rendering a column and scanning original match offsets stay linear.
+function gridRows(lines,first,end) {
+  const indent=/^[ ]*/.exec(lines[first][0])[0];
+  const rule=lines[first][0].trimEnd().slice(indent.length);
+  if (!border.test(rule)) return;
+  const edges=[...rule.matchAll(/\+/g)].map(m=>m.index);
+  if (edges.length>65) return;
+  const header=rule.replaceAll('-','=');
+  const rows=[];
+  let row,head=0;
+  for (let i=first+1;i<end;i++) {
+    const {0:raw,index}=lines[i],line=raw.trimEnd().slice(indent.length);
+    if (!raw.startsWith(indent) || line.length!==rule.length || line.includes('\t')) return;
+    if (line===rule || line===header) {
+      if (!row) return;
+      if (line===header) {
+        if (rows.length) return;
+        head=1;
+      }
+      rows.push(row);
+      row=undefined;
+      continue;
+    }
+    if (!edges.every(x=>line[x]==='|')) return;
+    row??={start:index,cells:edges.slice(1).map(()=>({parts:[]})),segments:[]};
+    if ((i-first)*(edges.length-1)>8192) return;
+    for (const [col,cell] of row.cells.entries()) {
+      const left=edges[col]+1;
+      const rawPart=line.slice(left,edges[col+1]);
+      const value=rawPart.trim();
+      if (!value) continue;
+      const start=index+indent.length+left+rawPart.indexOf(value);
+      const part={start,end:start+value.length,col,line:i};
+      cell.parts.push(part);
+      row.segments.push(part);
+    }
+  }
+  if (row) return;
+  return {head,rows};
+}
+
+function readTable(body,lines,start,end,bare=false) {
+  const heading=lines[start], title=bare ? '' : heading[0].match(directive)[0];
   const from=heading.index,to=lines[end-1].index+lines[end-1][0].length;
   if (to-from>65536) return;
-  let i=start+1,head=0,weights;
-  while (i<end && lines[i][0].trim()) {
+  let i=bare ? start : start+1,head=0,weights;
+  while (!bare && i<end && lines[i][0].trim()) {
     const option=/^[ \t]+:(header-rows|widths|width|align|name|class|stub-columns):[ \t]*(.*?)\s*$/i.exec(lines[i][0]);
     if (!option) return;
     if (option[1].toLowerCase()==='widths' && option[2].length<=384)
@@ -22,6 +65,30 @@ function readTable(body,lines,start,end) {
     }
     i++;
   }
+  while (i<end && !lines[i][0].trim()) i++;
+  if (i===end) return;
+  const grid=!/list-table/i.test(title);
+  const parsed=grid ? gridRows(lines,i,end) : {head,rows:listRows(body,lines,i,end)};
+  if (!parsed?.rows) return;
+  const {rows}=parsed;
+  head=parsed.head;
+  const width=rows[0]?.cells.length;
+  if (!width || width>64 || rows.length<=head || rows.some(r=>r.cells.length!==width)) return;
+  const headers=rows[0].cells.map(c=>{
+    if (!head) return '';
+    const text=c.parts ? c.parts.map(p=>body.slice(p.start,p.end)).join(' ') : body.slice(c.start,c.end);
+    return text.trim().replace(/\s+/g,' ').slice(0,64);
+  });
+  let widths;
+  if (weights?.length===width && weights.every(n=>Number.isInteger(n) && n>0 && n<=9999)) {
+    const sum=weights.reduce((a,b)=>a+b);
+    // Ignore degenerate ratios that squeeze a column down to a few pixels.
+    if (weights.every(n=>n*width*3>=sum)) widths=weights.map(n=>100*n/sum);
+  }
+  return {from,to,caption:from+title.length,captionEnd:bare ? from : from+heading[0].length,headers,head,rows,widths};
+}
+
+function listRows(body,lines,i,end) {
   const rows=[];
   let outer,inner,indent,prefix,row,cell,count=0;
   function bullet(at) {
@@ -81,16 +148,7 @@ function readTable(body,lines,start,end) {
     bullet(cell.start);
     row.cells.push(cell);
   }
-  const width=rows[0]?.cells.length;
-  if (!width || width>64 || rows.length<=head || rows.some(r=>r.cells.length!==width)) return;
-  const headers=rows[0].cells.map(c=>head ? body.slice(c.start,c.end).trim().replace(/\s+/g,' ').slice(0,64) : '');
-  let widths;
-  if (weights?.length===width && weights.every(n=>Number.isInteger(n) && n>0 && n<=9999)) {
-    const sum=weights.reduce((a,b)=>a+b);
-    // Ignore degenerate ratios that squeeze a column down to a few pixels.
-    if (weights.every(n=>n*width*3>=sum)) widths=weights.map(n=>100*n/sum);
-  }
-  return {from,to,caption:from+title.length,captionEnd:from+heading[0].length,headers,head,rows,widths};
+  return rows;
 }
 
 function tablesFor(row) {
@@ -98,9 +156,17 @@ function tablesFor(row) {
   if (row.kind!=='doc' || row.block || !row.file.endsWith('.rst')) return noTables;
   if (indexed.has(row)) return indexed.get(row);
   const {body}=row,tables=[];
-  if (/^\.\.[ \t]+list-table::/im.test(body)) {
+  if (/^(?:\.\.[ \t]+(?:list-)?table::|\+-+\+)/im.test(body)) {
     const lines=[...body.matchAll(/^.*$/gm)];
     for (let i=0;i<lines.length;i++) {
+      if (border.test(lines[i][0].trimEnd()) && (!i || !lines[i-1][0].trim())) {
+        let end=i+1;
+        while (end<lines.length && /^[+|]/.test(lines[end][0])) end++;
+        const table=readTable(body,lines,i,end,true);
+        if (table) tables.push(table);
+        i=end-1;
+        continue;
+      }
       if (!directive.test(lines[i][0])) continue;
       let next=i+1;
       while (next<lines.length && (!lines[next][0].trim() || /^[ \t]/.test(lines[next][0]))) next++;

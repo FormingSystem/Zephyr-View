@@ -345,33 +345,92 @@ function rstWindow(preview,begin,examples,tables,page,resolve,isPicture) {
   const text=(offset,end)=>{
     if (end>offset) tokens.push({text:preview.slice(offset,end),offset});
   };
-  function inline(offset,end) {
-    const source=preview.slice(offset,end);
+  function inline(offset,end,source=preview.slice(offset,end)) {
+    const emit=(from,to)=>{
+      if (to>from) tokens.push({text:source.slice(from-offset,to-offset),offset:from});
+    };
     const markup=/:([\w:.-]+):\x60([^\x60\n]+)\x60|\x60\x60([^\x60\n]+)\x60\x60|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^*\s\n][^*\n]*)\*(?!\w)/g;
     let at=offset;
     for (const match of source.matchAll(markup)) {
       const [full,role,value,literal,strong,emphasis]=match;
       const start=offset+match.index;
-      if (start && preview[start-1]==='\\') continue;
-      text(at,start);
+      if (source[match.index-1]==='\\') continue;
+      emit(at,start);
       const content=value ?? literal ?? strong ?? emphasis;
       const from=start+(role ? role.length+3 : emphasis ? 1 : 2);
       const link=role==='ref' || role==='doc' ? resolve(role,content) : undefined;
       if (link) {
         const {chapter,caption}=link;
         tokens.push({tag:'a',nesting:1,chapter});
-        if (caption) text(from,from+caption.length);
+        if (caption) emit(from,from+caption.length);
         else tokens.push({text:chapter.title});
         close('a');
       } else if (strong || emphasis || role==='dfn') {
         const tag=strong ? 'strong' : 'em';
         open(tag);
-        text(from,from+content.length);
+        emit(from,from+content.length);
         close(tag);
       } else tokens.push({tag:'code',text:content,offset:from});
       at=start+full.length;
     }
-    text(at,end);
+    emit(at,end);
+  }
+
+  // A wrapped reference can span several grid lines. Parse its joined
+  // label once, then map each visible fragment back to its source column.
+  function gridContent(parts) {
+    if (parts.length===1) {
+      const {start,end}=parts[0];
+      if (!preview.slice(start-begin,end-begin).endsWith('|br|')) return inline(start-begin,end-begin);
+    }
+    let source='';
+    const spans=[];
+    function flush() {
+      if (!spans.length) return;
+      const start=tokens.length;
+      inline(0,source.length,source);
+      let i=0;
+      for (const token of tokens.splice(start)) {
+        if (token.offset===undefined) {tokens.push(token);continue;}
+        const stop=token.offset+token.text.length;
+        let at=token.offset;
+        while (at<stop) {
+          while (spans[i].end<=at) i++;
+          const span=spans[i];
+          if (at<span.start) {
+            tokens.push({text:' '});
+            at++;
+          } else {
+            const end=Math.min(span.end,stop);
+            tokens.push({...token,offset:span.offset+at-span.start,text:source.slice(at,end)});
+            at=end;
+          }
+        }
+      }
+      spans.length=0;
+      source='';
+    }
+    let last;
+    for (const part of parts) {
+      const offset=part.start-begin;
+      const raw=preview.slice(offset,part.end-begin);
+      const value=raw.replace(/(?:^|\s+)\|br\|$/,'');
+      if (last!==undefined && part.line>last+1) {
+        flush();
+        tokens.push({tag:'br'});
+      }
+      if (value) {
+        if (source) source+=' ';
+        spans.push({start:source.length,end:source.length+value.length,offset});
+        source+=value;
+      }
+      if (value!==raw) {
+        flush();
+        tokens.push({tag:'br'});
+      }
+      last=part.line;
+    }
+    flush();
   }
 
   const lines=[...preview.matchAll(/^.*$/gm)];
@@ -410,6 +469,7 @@ function rstWindow(preview,begin,examples,tables,page,resolve,isPicture) {
         if (widths && (tag==='th' || (!head && row===rows[first]))) tokens.at(-1).columnWidth=widths[index];
         // A repeated header is context only. Its original line is off-page.
         if (repeat) tokens.push({text:headers[index]});
+        else if (cell.parts) gridContent(cell.parts);
         else if (cell.blocks) {
           let at=cell.start-begin;
           for (const block of cell.blocks) {
@@ -754,9 +814,9 @@ function tableColumns(row,{offsets,starts}) {
       let i=occurrencesBefore(offsets,rows[head].start);
       for (let r=head;r<rows.length && offsets[i]<to;r++) {
         const first=i;
-        for (const [index,cell] of rows[r].cells.entries()) {
+        for (const [index,cell] of (rows[r].segments ?? rows[r].cells).entries()) {
           while (offsets[i]<cell.start) i++;
-          while (offsets[i]<cell.end) assign(i++,index+1,headers);
+          while (offsets[i]<cell.end) assign(i++,(cell.col ?? index)+1,headers);
         }
         if (i>first) dataRows.push(rows[r]);
       }
@@ -793,7 +853,7 @@ function tableColumns(row,{offsets,starts}) {
   return {columns,options,columnCounts,rowStarts,dataRows};
 }
 
-// Markdown rows occupy one source line. In RST, one list-table row can
+// Markdown rows occupy one source line. In RST, one logical row can
 // span many lines. Reuse the parser's cells and keep source ranks intact.
 function dataRow(positions,id) {
   if (!positions.rowStarts || !positions.columns[id]) return;
@@ -801,12 +861,17 @@ function dataRow(positions,id) {
   return positions.dataRows[rankAtOrBefore(positions.rowStarts,offset)];
 }
 
+function cellText(body,cell) {
+  return cell.parts ? cell.parts.map(p=>body.slice(p.start,p.end)).join(' ') : body.slice(cell.start,cell.end);
+}
+
 function companionCell(body,record,column) {
-  const cell=record.cells.find((c,i)=>i!==column-1 && c.start<c.end);
+  const cell=record.cells.find((c,i)=>i!==column-1 && (c.parts ? c.parts.length : c.start<c.end));
   if (!cell) return;
-  const value=body.slice(cell.start,Math.min(cell.start+160,cell.end))
-    .replace(/:[\w-]+:`([^`]+)`/g,'$1').trim().replace(/\s+/g,' ');
-  return value.length>76 || cell.end-cell.start>160 ? value.slice(0,75)+'…' : value;
+  const raw=cellText(body,cell);
+  const value=raw.slice(0,160).replace(/:[\w-]+:`([^`]+)`/g,'$1')
+    .replace(/``([^`]+)``/g,'$1').trim().replace(/\s+/g,' ');
+  return value.length>76 || raw.length>160 ? value.slice(0,75)+'…' : value;
 }
 
 const columnTerm=/^@col:(\d+)$/;
@@ -972,10 +1037,9 @@ function filterPositions(row,positions,filter) {
     const key=record ?? line;
     if (previous!==key) {
       previous=key;
-      const text=record
-        ? record.cells.map(c=>row.body.slice(c.start,c.end)).join(' ')
-        : row.body.slice(starts[line],starts[line+1]);
-      const normalized=text.toLowerCase();
+      const normalized=record
+        ? (record.search ??=record.cells.map(c=>cellText(row.body,c)).join(' ').toLowerCase())
+        : row.body.slice(starts[line],starts[line+1]).toLowerCase();
       accepted=words.every(word=>normalized.includes(word));
     }
     return accepted;
@@ -1863,9 +1927,10 @@ class ManualIndex {
       const {line,column}=sourcePoint(starts,offset);
       const record=dataRow(positions,index);
       const col=positions.columns?.[index];
-      const cell=record?.cells[col-1];
+      const logical=record?.cells[col-1];
+      const cell=logical?.parts ? logical.parts.find(p=>p.end>offset) : logical;
       let first=Math.max(starts[line],cell?.start ?? 0);
-      let last=(starts[line+1] ?? row.body.length+1)-1;
+      let last=Math.min(cell?.end ?? Infinity,(starts[line+1] ?? row.body.length+1)-1);
       // Hide a standalone role wrapper only when the entire hit is
       // inside its label. Searching for the role itself must still work.
       if (cell && cell.end-cell.start<=160) {

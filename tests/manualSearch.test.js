@@ -1472,6 +1472,66 @@ test('a clipped last table cell keeps the complete code and its overlapping scop
   assert.equal(index.active.inside,undefined);
 });
 
+test('grid tables keep source order across wrapped cells, column scopes and sibling filters',()=>{
+  const index=new ManualIndex();
+  const lines=['Packets','=======','','Bus outside','','.. table:: Packet fields','   :align: center','',
+    '   +----------------+----------------+',
+    '   | Request        | Response       |',
+    '   +================+================+',
+    '   | Bus send |br|  | Bus receive    |',
+    '   | Bus wait       | pending        |',
+    '   +----------------+----------------+',
+    '   | Frame          | Bus done       |',
+    '   +----------------+----------------+',
+    '','+-------+-------+','| Input | Bus   |','+-------+-------+'];
+  index.add('doc','doc/packets.rst',lines.join('\r\n'));
+  const [item]=index.search({query:'Bus'}).items;
+  const page=q=>index.matchPage(item,0,q);
+  const tokens=item.markdown.tokens;
+  assert.equal(tokens.filter(k=>k.tag==='table' && k.nesting===1).length,2);
+  assert.equal(tokens.filter(k=>k.tag==='th' && k.nesting===1).length,2);
+  assert.ok(tokens.some(k=>k.tag==='br'));
+  assert.equal(page('@table').total,5);
+  assert.deepEqual(page('pending').rows.map(r=>r.at),[1,2,3]);
+  assert.deepEqual(page('pending @col:1').rows.map(r=>[r.at,r.line,r.column]),[[1,12,5],[3,13,5]]);
+  const second=page('wait @col:2 L12').rows;
+  assert.deepEqual(second.map(r=>[r.at,r.line,r.column,r.after]),[[2,12,22,' receive']]);
+  assert.equal(page('@col:2 Frame').rows[0].context,'Frame');
+  assert.equal(page('wait done').total,0);
+  assert.equal(page('@col:2 Input').rows[0].line,19);
+  const hit=index.occurrence(item,1,false,'pending @col:1');
+  assert.equal(hit.markdown,item.markdown);
+  assert.equal(hit.point.at,3);
+  assert.equal(hit.line,13);
+  for (const token of tokens) if (token.offset!==undefined)
+    assert.equal(item.preview.slice(token.offset,token.offset+token.text.length),token.text);
+});
+
+test('grid previews preserve wrapped links and page headings, leaving merged and literal grids intact',()=>{
+  const index=new ManualIndex();
+  const rule='+------------------+------------------+';
+  const lines=['Guide','=====','',rule,'| Source           | Target           |',rule.replaceAll('-','='),
+    '| :ref:`click here | Bus              |','| <guide-label>`   |                  |',rule];
+  for (let i=0;i<90;i++) lines.push('| Sample           | Bus              |',rule);
+  lines.push('','.. _guide-label:','','Details','-------','','Bus details');
+  index.add('doc','doc/grid.rst',lines.join('\n'));
+  const item=index.search({query:'Bus'}).items.find(i=>i.title==='Guide');
+  assert.equal(item.markdown.tokens.find(t=>t.chapter).chapter.title,'Details');
+  assert.ok(item.markdown.tokens.some(t=>t.text==='click here'));
+  const last=index.occurrence(item,90);
+  assert.deepEqual(last.tableRows,{first:65,last:91,total:91});
+  assert.ok(last.markdown.tokens.some(t=>t.text==='Target' && t.offset===undefined));
+  assert.equal(last.point.column,21);
+  assert.equal(last.preview.slice(last.point.offset,last.point.offset+3),'Bus');
+  const invalid=['Literal','=======','','.. code-block:: rst','','   '+rule,
+    '   | Bus              | Sample           |','   '+rule,'',rule,'| Bus                                 |',rule,
+    '| Bus              | Sample           |',rule,'',rule,'| Bus              | Sample           |'];
+  index.add('doc','doc/literal.rst',invalid.join('\n'));
+  const [literal]=index.search({query:'Bus',within:'doc/literal.rst'}).items;
+  assert.equal(literal.markdown.tokens.some(t=>t.tag==='table'),false);
+  assert.equal(index.matchPage(literal,0,'@table').total,0);
+});
+
 test('a short RST table near the end keeps the worker window shared with surrounding prose',()=>{
   const index=new ManualIndex();
   index.add('doc','doc/clock.rst',['Timer','=====','','preamble '.repeat(450),'','Watch idle.',
