@@ -54,7 +54,7 @@ If the declaration, connection label and target type of a selected relationship 
 
 When searching a class diagram or its adjacent relationships, choose **Current item** to see the selection in context even if it is on another page or outside the filter. Choose **Back to results** to restore the filter, page and scroll position. Use **Current member** or **Current page** for members and **Current link** for a path.
 
-To navigate from code, open **UML class diagram** under **Project source** and click the first line of a member declaration in the editor. The diagram opens the matching page, reveals the member and highlights its link. If several members share a line, choose **Find · 2** (the count varies) and pick the member. Clear the search field to search the whole diagram.
+To navigate from code, open **UML class diagram** under **Project source** and click the first line of a member declaration in the editor. The diagram opens the matching page, reveals the member and highlights its link. If several members share a line, place the cursor within a field name such as `tx1` or `tx10` to highlight its link. Click a link, its label or a field name to go to the first column of that name. If the column is unavailable, choose **Find · 2** (the count varies) and pick the member. Clear the search field to search the whole diagram.
 
 Select the `host_props` relationship on `sd_card` to read the member declaration in `sd.h`. Select its target, `sdhc_host_props`, to see the host controller properties in `sdhc.h`. Use the source pane’s back button to return to `sd.h`. If a header is open with unsaved edits, the diagram reads the editor buffer.
 
@@ -193,7 +193,7 @@ When a group has several calls, use **↑** and **↓** beside its name to follo
 
 **Read calls in source order.** When **Next level** lists several functions, switch between **By function** and **Source order** without losing the query or selected call site. Even if `sample(1); check(); sample(2);` appears on one line, **Source order** lists all three calls by line and column. Select a row to locate that call. Use `↑` and `↓` to move across functions or `Home` and `End` to reach either end. Choose **→** on the right to enter a confirmed callee. A **?** marks an unresolved target. Hover over the row to see why. The list shows source positions. Runtime order depends on the branches taken.
 
-After filtering **Next level**, choose **→** on a match in **Source order**. In **By function**, select a call site and then the function name. Choose **Up one level** to restore the filter and ordering with focus on the original call site. In **By function**, adjacent groups stay in order so you can continue with `↑` or `↓`. In source order, in a paged group or after scrolling, this works even with an empty search field. Choose **Next level** again to close the list, then **Back to position** to resume reading the callee. Opening the list manually starts with an empty filter.
+After filtering **Next level**, choose **→** on a match in **Source order**. In **By function**, select a call site and then the function name. Choose **Up one level** to restore the filter and ordering with focus on the original call site. If you expanded several pages with **More sites**, you can continue reading up to 3 pages (72 sites) around that call. In **By function**, adjacent groups stay in order so you can continue with `↑` or `↓`. In source order, in a paged group or after scrolling, this works even with an empty search field. Choose **Next level** again to close the list, then **Back to position** to resume reading the callee. Opening the list manually starts with an empty filter.
 
 Open **Callers** or **Next level**. When space allows, the call sites appear on the left and the flowchart on the right. Select the layout icon in the list header to move the list above the flowchart. Select it again to restore the side-by-side layout. Narrow panes stack the views automatically.
 
@@ -297,6 +297,8 @@ If there are more than eight choices, the list shows eight per page. Filter by b
 
 Return to a decision and select **Next step**. **Last path** marks the branch you followed in the diagram. Clear the branch filter to see that page and compare nearby choices. Line and column numbers match exactly. For example, `L3` selects only line 3 and `L33:12` selects column 12 on line 33. The marker records your navigation in the diagram.
 
+To compare `switch` branches, enter `case 3` to exclude `case 30`. With one result left, choose **Nearby** to see the path in its original order. Choose **Match only** to return to the result. **Match** identifies the search result and **Last path** identifies the branch you took. Both the picker and the relationships below the canvas accept inclusive ranges such as `L20-40`, `L8:3-14` and `L8:3-L10:15`. They use the start of each statement.
+
 When the details below the canvas show more than eight relationships or exits, enter a file and position such as `main.c L118:13` in **Filter relationships, files or lines**. Press `Enter` to open a single match or `Esc` to clear the filter. As you move between nodes in the same diagram, the last eight lists retain their filters and page numbers.
 
 Use **Fill editor pane** to enlarge the canvas while reading the source alongside it. Select **Restore canvas** or press Esc to return to the original layout. The **Center current selection** icon restores 100% zoom and centers the selected node or edge. With no selection it returns to the entry. **Reading size** goes directly to the entry.
@@ -389,6 +391,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
    Use the left and right arrows to follow shared calls across filtered pages. Returning selects the last call you viewed. Choose **Show split** to see where the paths diverge. Choose **Back to call** or press `Esc` to resume at the shared call.
 
    At a split, choose **Locate rejoin** to compare the next calls that enter the same function. If the paths stay separate, choose **Locate access sites** to compare where each path accesses the object. Choose **Back to split** or press `Esc` to return with the same side selected and the same segments collapsed.
+
+   **Show comparison** and **Show current** preview the caller, arguments, nearest condition and source position on the other path. Hover for the full path and conditions. A shared call site appears only once.
 
    When both paths start at the same entry, click `… +N` on the shared path to filter the hidden calls. Click ◎ to locate the call in both columns. At the split, choose **Previous shared call** to retrace both paths. Step through the calls with the left and right arrows. Choose **Back to summary** to restore the collapsed view. Press `Enter` or `↓` to focus a result. Click to open its source. In the search field, press `Esc` to clear the filter and return to the original page, then press it again to collapse the segment.
 
@@ -499,6 +503,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
    Choose **Clear** or press `Esc` in the search field to show all loaded frames with the selected frame in view.
 
    After reviewing the full stack, choose **↶ Restore filter** to recover your query, context, selected frame and scroll position. Switching threads or reaching another stop clears this saved view.
+
+   With more than 32 loaded frames, drag the slider or use the arrow keys to select a frame. After filtering, the slider appears for more than 32 matches and moves only among them, even when context is visible. Check the function and location as you move. Press `Enter` to open the source or `Shift+Enter` to inspect the frame.
 
    Choose **Context** to see the loaded frames around a match. The arrow keys still move between matches. Choose **Matches** to restore your filtered list and position. With no filter, click the frame number to locate the frame under inspection or the top of the stack.
 4. Open **Inspect state**, select a frame under **Inspect frame**, enter an expression and choose **Add watch**. After stepping or changing frames, locals appear first. A watch showing `…` is still being evaluated. Adding a watch evaluates only the new expression. Choosing **Remove** leaves the other watches unchanged.

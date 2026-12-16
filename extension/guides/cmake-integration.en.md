@@ -64,6 +64,8 @@ Under **Workspace → Environment setup**, check CMake, Ninja, a Python installa
 
   A full board target can include a revision. For example, `CONFIG_BOARD_TARGET MATCHES "^kit@1[.]2[.]0/soc/cpu$"` matches `kit@1.2.0/soc/cpu`. The `[.]` matches a literal period. If the pattern uses a wildcard instead, the picker leaves the result unresolved.
 
+  For `kit@1.2.0/soc/cpu`, the picker recognizes `soc/cpu` as `BOARD_QUALIFIERS`, `soc_cpu` as `NORMALIZED_BOARD_QUALIFIERS` and `kit_soc_cpu` as `NORMALIZED_BOARD_TARGET`. It checks the board, revision and full target from the same image first. Missing or conflicting information leaves the check unresolved.
+
   A board or SoC condition can also list literal alternatives. For example, `CONFIG_BOARD_TARGET MATCHES "(/cpu0|/cpu1)$"` matches targets ending in `/cpu0` or `/cpu1`. The anchor outside the parentheses applies to both alternatives. Check the build output for patterns with wildcards or nested groups.
 
   For SDK targets selected by board revision, the picker reads `CONFIG_BOARD` and `CONFIG_BOARD_REVISION` from the current image’s `.config`. For example, `CONFIG_BOARD_REVISION STREQUAL "1.0"` matches that revision and `STREQUAL ""` matches an explicitly empty value. A missing revision leaves checks that need its value unresolved.

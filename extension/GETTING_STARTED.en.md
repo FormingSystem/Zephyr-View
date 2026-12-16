@@ -87,6 +87,8 @@ Click a highlighted match in Markdown headings, paragraphs, lists, quotes or inl
 
 Click a link to an indexed Markdown chapter to read it in the manual. For example, search for “Thread tutorial”, click **Thread tutorial** in the Getting Started table, then choose **Back to results** to return to your match. Hold `Ctrl` or `⌘` while clicking to open a separate preview in the editor. Unindexed documents and external links still open as before.
 
+A Markdown link such as `threads/index.rst#thread_states` looks for a label before a heading in that RST file. The same label in another file does not affect the jump. If the target file contains duplicate labels, the manual keeps your place.
+
 In Zephyr RST documents, click a highlighted heading, paragraph, list item or inline code match. For example, search for `mutex`, click the italic term in its definition and choose **Open file**. The cursor lands on the word inside the markup. Matches in hidden markup show the original text. API links and code samples keep their own actions.
 
 Follow RST chapter links inside the manual. For example, click `ready state` under Scheduling to read the definition under Thread States. The reader links only unambiguous `:ref:` headings and `:doc:` documents in the current index. The header includes the parent folder for `index.rst`. Use **Previous view** to retrace your steps and **Back to results** to restore the highlighted match.
