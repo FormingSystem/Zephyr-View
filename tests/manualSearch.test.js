@@ -1558,6 +1558,33 @@ test('grid previews preserve wrapped links and page headings, leaving merged and
   assert.equal(index.matchPage(literal,0,'@table').total,0);
 });
 
+test('repeated RST grid headings retain markup and resolve only intact chapter labels without source hits',()=>{
+  const index=new ManualIndex();
+  const rule='+--------------------+--------------------+';
+  const row=(a,b)=>'| '+a.padEnd(18)+' | '+b.padEnd(18)+' |';
+  const lines=['Guide','=====','',rule,row('**Device** |br|',':ref:`start here'),
+    row(':ref:`missing`','<guide-label>`'),rule.replaceAll('-','=')];
+  for (let i=0;i<100;i++) lines.push(row('ADC','run'),rule);
+  lines.push('','.. _guide-label:','','Details','-------','','More information');
+  index.add('doc','doc/repeat.rst',lines.join('\n'));
+  const [item]=index.search({query:'run'}).items;
+  const far=index.occurrence(item,90);
+  const header=entry=>{
+    const tokens=entry.markdown.tokens;
+    return tokens.slice(0,tokens.findIndex(t=>t.tag==='tbody'));
+  };
+  const repeated=header(far);
+  assert.deepEqual(repeated,header(item).map(({offset,...token})=>token));
+  assert.ok(repeated.some(t=>t.tag==='strong'));
+  assert.ok(repeated.some(t=>t.tag==='br'));
+  assert.ok(repeated.some(t=>t.tag==='code' && t.text==='missing'));
+  assert.deepEqual(repeated.filter(t=>t.chapter).map(t=>t.chapter.title),['Details']);
+  assert.ok(repeated.some(t=>t.text==='start here'));
+  assert.equal(far.preview.includes('Device'),false);
+  assert.equal(far.preview.slice(far.point.offset,far.point.offset+3),'run');
+  assert.equal(index.occurrence(item,91).markdown,far.markdown);
+});
+
 test('a short RST table near the end keeps the worker window shared with surrounding prose',()=>{
   const index=new ManualIndex();
   index.add('doc','doc/clock.rst',['Timer','=====','','preamble '.repeat(450),'','Watch idle.',
@@ -1572,7 +1599,7 @@ test('a short RST table near the end keeps the worker window shared with surroun
 test('long RST tables reuse a bounded page and repeat the heading without duplicating source hits',()=>{
   const index=new ManualIndex();
   const lines=['Device','======','','.. list-table::','   :header-rows: 1','',
-    '   * - Name','     - Action'];
+    '   * - **Name**','     - Action'];
   for (let i=0;i<95;i++) lines.push('   * - port '+i,'     - read FIFO and wait for the worker thread');
   index.add('doc','doc/driver.rst',lines.join('\n'));
   const [item]=index.search({query:'FIFO'}).items;
@@ -1584,6 +1611,8 @@ test('long RST tables reuse a bounded page and repeat the heading without duplic
   assert.equal(at(63).markdown,second.markdown);
   assert.equal(at(64).line,10+2*64);
   assert.equal(second.markdown.tokens.find(t=>t.text==='Action').offset,undefined);
+  assert.ok(second.markdown.tokens.some(t=>t.text==='Name' && !('offset' in t)));
+  assert.ok(second.markdown.tokens.some(t=>t.tag==='strong'));
   assert.equal(second.preview.slice(second.point.offset,second.point.offset+4),'FIFO');
   assert.equal(index.matchPage(item,0,'@col:2').total,95);
   assert.equal(index.matchPage(item,0,'@col:1').total,0);

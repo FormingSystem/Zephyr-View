@@ -338,16 +338,20 @@ function rstPictureLines(body) {
 
 // Build only reader-owned elements. Offsets refer to the untouched RST
 // excerpt, including role prefixes, indentation and heading underlines.
-function rstWindow(preview,begin,examples,tables,page,resolve,isPicture) {
+function rstWindow(body,preview,begin,examples,tables,page,resolve,isPicture) {
   const tokens=[], images=[];
   const open=tag=>tokens.push({tag,nesting:1});
   const close=tag=>tokens.push({tag,nesting:-1});
   const text=(offset,end)=>{
     if (end>offset) tokens.push({text:preview.slice(offset,end),offset});
   };
-  function inline(offset,end,source=preview.slice(offset,end)) {
-    const emit=(from,to)=>{
-      if (to>from) tokens.push({text:source.slice(from-offset,to-offset),offset:from});
+  function inline(offset,end,source=preview.slice(offset,end),context=false) {
+    const emit=(from,to,tag)=>{
+      if (to<=from) return;
+      const token={text:source.slice(from-offset,to-offset)};
+      if (tag) token.tag=tag;
+      if (!context) token.offset=from;
+      tokens.push(token);
     };
     const markup=/:([\w:.-]+):\x60([^\x60\n]+)\x60|\x60\x60([^\x60\n]+)\x60\x60|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^*\s\n][^*\n]*)\*(?!\w)/g;
     let at=offset;
@@ -370,7 +374,7 @@ function rstWindow(preview,begin,examples,tables,page,resolve,isPicture) {
         open(tag);
         emit(from,from+content.length);
         close(tag);
-      } else tokens.push({tag:'code',text:content,offset:from});
+      } else emit(from,from+content.length,'code');
       at=start+full.length;
     }
     emit(at,end);
@@ -378,15 +382,22 @@ function rstWindow(preview,begin,examples,tables,page,resolve,isPicture) {
 
   // A wrapped reference can span several grid lines. Parse its joined
   // label once, then map each visible fragment back to its source column.
-  function gridContent(parts) {
-    if (parts.length===1) {
+  function gridContent(parts,repeat) {
+    if (!repeat && parts.length===1) {
       const {start,end}=parts[0];
       if (!preview.slice(start-begin,end-begin).endsWith('|br|')) return inline(start-begin,end-begin);
     }
     let source='';
     const spans=[];
     function flush() {
-      if (!spans.length) return;
+      if (!source) return;
+      // A repeated heading is outside this preview. Parse the intact label
+      // with the same chapter resolver, but never mark it as a source hit.
+      if (repeat) {
+        inline(0,source.length,source,true);
+        source='';
+        return;
+      }
       const start=tokens.length;
       inline(0,source.length,source);
       let i=0;
@@ -413,7 +424,7 @@ function rstWindow(preview,begin,examples,tables,page,resolve,isPicture) {
     let last;
     for (const part of parts) {
       const offset=part.start-begin;
-      const raw=preview.slice(offset,part.end-begin);
+      const raw=body.slice(part.start,part.end);
       const value=raw.replace(/(?:^|\s+)\|br\|$/,'');
       if (last!==undefined && part.line>last+1) {
         flush();
@@ -421,7 +432,7 @@ function rstWindow(preview,begin,examples,tables,page,resolve,isPicture) {
       }
       if (value) {
         if (source) source+=' ';
-        spans.push({start:source.length,end:source.length+value.length,offset});
+        if (!repeat) spans.push({start:source.length,end:source.length+value.length,offset});
         source+=value;
       }
       if (value!==raw) {
@@ -467,9 +478,11 @@ function rstWindow(preview,begin,examples,tables,page,resolve,isPicture) {
       for (const [index,cell] of row.cells.entries()) {
         open(tag);
         if (widths && (tag==='th' || (!head && row===rows[first]))) tokens.at(-1).columnWidth=widths[index];
-        // A repeated header is context only. Its original line is off-page.
-        if (repeat) tokens.push({text:headers[index]});
-        else if (cell.parts) gridContent(cell.parts);
+        if (cell.parts) gridContent(cell.parts,repeat);
+        else if (repeat && !cell.blocks && !cell.items) {
+          const source=body.slice(cell.start,cell.end);
+          inline(0,source.length,source,true);
+        } else if (repeat) tokens.push({text:headers[index]});
         else if (cell.blocks) {
           let at=cell.start-begin;
           for (const block of cell.blocks) {
@@ -2199,7 +2212,7 @@ class ManualIndex {
       // card. Reuse only the same fragment with the same visible cards.
       // A full section and its leading excerpt both start at offset zero.
       const key=[id,begin,preview.length,...examples.map(sample=>sample.start)].join(':');
-      formatted=reuseReading(this.rstWindows,key,()=>rstWindow(preview,begin,examples,tables,page,
+      formatted=reuseReading(this.rstWindows,key,()=>rstWindow(body,preview,begin,examples,tables,page,
         (role,content)=>this.rstChapter(file,role,content),
         (start,length)=>{
           if (start+length<body.length && body[start+length]!=='\n') return false;
