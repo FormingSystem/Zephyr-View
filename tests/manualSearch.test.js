@@ -1232,6 +1232,36 @@ test('manual position tables promote recent sections and account for typed filte
   assert.equal(index.positionTables.size,1);
 });
 
+test('typing a filter reuses only visited lines, keeping original Unicode columns and respecting cache limits',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'zv-filter-lines-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const file='doc/ports.md',index=new ManualIndex();
+  const body=['# Ports','','Board | State','---|---',...Array.from({length:240},(_,i)=>'İ'+i+' | RX bus')].join('\n');
+  index.add('doc',file,body);
+  const get=()=>index.search({query:'bus',within:file}).items[0];
+  const first=get(),page=filter=>index.matchPage(first,0,filter);
+  assert.equal(page('L5 RX').total,1);
+  assert.equal(index.active.folded,undefined,'address-only navigation stays sparse');
+  assert.equal(page('r').total,240);
+  const {folded,foldedBytes}=index.active;
+  assert.equal(folded.filter(Boolean).length,240);
+  assert.equal(folded[0],undefined);
+  assert.equal(page('rx state').total,240);
+  assert.equal(page('L15 rx').rows[0].column,'İ10 | RX '.length);
+  assert.equal(index.active.folded,folded);
+  assert.equal(index.active.foldedBytes,foldedBytes);
+  assert.ok(index.active.bytes>foldedBytes && foldedBytes>=body.length);
+  await fs.mkdir(path.join(root,'doc'));
+  await fs.writeFile(path.join(root,file),body.replace('RX','TX'));
+  assert.ok(await index.updateFile(root,file));
+  const changed=get();
+  assert.equal(index.matchPage(changed,0,'rx').total,239);
+  assert.notEqual(index.active.folded,folded);
+  index.add('guide','huge.md','# Text\n'+'item data\n'.repeat(7000));
+  index.matchPage(index.search({query:'item'}).items[0],0,'data');
+  assert.equal(index.active.folded,undefined);
+});
+
 test('section filters keep recent narrowings and seek absolute line ranges independently of text prefixes',()=>{
   const index=new ManualIndex();
   index.add('guide','bus.md','# Bus\n'+Array.from({length:100},(_,i)=>

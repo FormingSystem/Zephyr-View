@@ -1127,6 +1127,27 @@ function matchLines(offsets,starts) {
   return lines;
 }
 
+function filterLine(body,positions,line,scoped) {
+  const {starts}=positions;
+  // Refining the text filter visits the same Markdown rows and prose
+  // over and over. Keep only touched lines in ordinary-sized chapters.
+  // RST tables already cache one string per logical row. Never resplit a
+  // lowercased body by original offsets (some Unicode letters grow).
+  if (!positions.folded && !scoped && !positions.rowStarts && positions.offsets.length>=12 &&
+      starts.length<=4096 && body.length<=sectionLimit) {
+    positions.folded=new Array(starts.length);
+    positions.foldedBytes=8*starts.length;
+  }
+  const cached=positions.folded?.[line];
+  if (cached!==undefined) return cached;
+  const text=body.slice(starts[line],starts[line+1]).toLowerCase();
+  if (positions.folded) {
+    positions.folded[line]=text;
+    positions.foldedBytes+=24+2*text.length;
+  }
+  return text;
+}
+
 const headingText=new WeakMap();
 function filterPositions(row,positions,filter) {
   const {offsets,starts}=positions;
@@ -1175,7 +1196,7 @@ function filterPositions(row,positions,filter) {
       previous=key;
       normalized=record
         ? (record.search ??=record.cells.map(c=>cellText(row.body,c)).join(' ').toLowerCase())
-        : row.body.slice(starts[line],starts[line+1]).toLowerCase();
+        : filterLine(row.body,positions,line,scoped);
       accepted=words.every(word=>normalized.includes(word));
       if (!accepted && positions.columns) {
         labels=record?.headers;
@@ -1991,7 +2012,7 @@ class ManualIndex {
     }
     if (needsColumns && current.tableCount && !current.columns) Object.assign(current,tableColumns(row,current));
     if (filter) matchingPositions(row,current,filter);
-    current.bytes=current.offsets.byteLength+current.starts.byteLength+
+    current.bytes=current.offsets.byteLength+current.starts.byteLength+(current.foldedBytes || 0)+
       (current.lines?.byteLength || 0)+(current.inside?.byteLength || 0)+(current.columns?.byteLength || 0)+
       (current.rowStarts?.byteLength || 0)+8*(current.dataRows?.length || 0);
     if (current.recent) {
