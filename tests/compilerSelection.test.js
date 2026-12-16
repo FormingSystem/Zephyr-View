@@ -52,6 +52,7 @@ async function fixture(t) {
   await Promise.all([
     put(sdk,'sdk_version','1.0'),put(sdk,'cmake/Zephyr-sdkConfig.cmake','# package'),
     put(sdk,'cmake/zephyr/gnu/target.cmake','if(CONFIG_ARM64)\nset(CROSS_COMPILE_TARGET_arm aarch64-zephyr-elf)\nelse()\nset(CROSS_COMPILE_TARGET_arm arm-zephyr-eabi)\nendif()'),
+    put(sdk,'cmake/zephyr/llvm/generic.cmake','# LLVM bootstrap'),
     put(sdk,'cmake/zephyr/llvm/target.cmake','if("${ARCH}" STREQUAL "arm")\nset(triple arm-none-eabi)\nendif()'),
     put(base,'cmake/toolchain/zephyr/generic.cmake','if(TOOLCHAIN_VARIANT_COMPILER STREQUAL "llvm")\ninclude(${ZEPHYR_SDK_INSTALL_DIR}/cmake/zephyr/llvm/generic.cmake)\nendif()'),
     put(base,'cmake/modules/FindHostTools.cmake','set(TOOLCHAIN_VARIANT_COMPILER ${_compiler})'),
@@ -69,6 +70,38 @@ async function fixture(t) {
   const values=new Map(),context={workspaceState:{keys:()=>[...values.keys()],get:(key,fallback)=>values.get(key)??fallback,update:(key,value)=>values.set(key,value)}};
   return {root,sdk,base,gcc,cross,other,s,context,values};
 }
+
+test('an incomplete LLVM bootstrap cannot be offered when the checkout requires it',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const families=async()=>(await catalog.sdk_catalog(sdk,base,{arch:'arm'})).options.map(o=>o.family);
+  const file=path.join(sdk,'cmake/zephyr/llvm/generic.cmake');
+  assert.deepEqual(await families(),['gnu','llvm']);
+  await fs.unlink(file);
+  assert.deepEqual(await families(),['gnu']);
+  assert.ok((await catalog.toolchain_variants(base)).includes('zephyr/llvm'),'checkout capability remains');
+  await fs.mkdir(file);
+  assert.deepEqual(await families(),['gnu'],'a directory cannot be included');
+  await fs.rmdir(file);
+  await fs.writeFile(file,'');
+  assert.deepEqual(await families(),['gnu','llvm'],'the next discovery sees an SDK repair, even an empty include');
+  await fs.unlink(file);
+  const sdkFile='${ZEPHYR_SDK_INSTALL_DIR}/cmake/zephyr/llvm/generic.cmake';
+  for (const [command,required] of [
+    ['include("'+sdkFile+'")',true],
+    ['include('+sdkFile+' OPTIONAL)',false],
+    ['include(${VENDOR_ROOT}/llvm/generic.cmake)',false],
+    ['include('+sdkFile+' OPTIONAL)\nendif()\nfunction(unused)\ninclude('+sdkFile+')\nendfunction()\nif(FALSE)',false],
+    ['if(EXISTS "'+sdkFile+'")\ninclude('+sdkFile+')\nendif()',false],
+    ['include('+sdkFile+' OPTIONAL)\nelse()\ninclude('+sdkFile+')',false]
+  ]) {
+    await put(base,'cmake/toolchain/zephyr/generic.cmake',[
+      'if(TOOLCHAIN_VARIANT_COMPILER STREQUAL "gnu")',
+      'elseif(TOOLCHAIN_VARIANT_COMPILER STREQUAL "llvm")',command,'endif()'
+    ].join('\n'));
+    assert.deepEqual(await families(),required?['gnu']:['gnu','llvm'],command);
+  }
+});
 
 test('qualified board metadata recommends only the installed SDK architecture and distinguishes external tools',async t=>{
   const {s,context,gcc,other,sdk}=await fixture(t);
@@ -2058,6 +2091,7 @@ test('a shared SDK parent offers independent target pins and honors explicit pro
   const {root,sdk,s,context}=await fixture(t);
   const second=path.join(root,'Zephyr-SDK-1.2.0');
   await put(second,'sdk_version','1.2.0');
+  await put(second,'cmake/zephyr/llvm/generic.cmake','# LLVM bootstrap');
   await put(second,'cmake/Zephyr-sdkConfig.cmake','# package');
   await put(second,'cmake/zephyr/llvm/target.cmake','if(ARCH STREQUAL "arm")\nset(triple arm-none-eabi)\nendif()');
   const clang=await put(second,'llvm/bin/clang'+exe,host_image);
@@ -2105,6 +2139,7 @@ test('multiple SDKs: prefer the requested family in the current installation, ne
   const {root,sdk,s,context,gcc}=await fixture(t);
   const second=path.join(root,'zephyr-sdk-0.9');
   await put(second,'sdk_version','0.9');
+  await put(second,'cmake/zephyr/llvm/generic.cmake','# LLVM bootstrap');
   await put(second,'cmake/Zephyr-sdkConfig.cmake','# package');
   await put(second,'cmake/zephyr/llvm/target.cmake','if(ARCH STREQUAL "arm")\nset(triple arm-none-eabi)\nendif()');
   const other=await put(second,'llvm/bin/clang'+exe,host_image);

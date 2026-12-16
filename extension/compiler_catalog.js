@@ -746,27 +746,33 @@ function updateLiteralList(lists,command,args,nested) {
   if ((entries.size || list) && entries.size<=4096) lists.set(name,entries);
 }
 
-function* commandsWithLists(script) {
-  if (!script.includes('IN_LIST')) return yield* cmakeCommands(script);
-  const lists=new Map();
+function* commandsWithLists(script,trackDepth=false) {
+  const lists=script.includes('IN_LIST') ? new Map() : undefined;
+  if (!lists && !trackDepth) return yield* cmakeCommands(script);
   let depth=0;
   for (const {command,args} of cmakeCommands(script)) {
     if (['if','function','macro','foreach','while','block'].includes(command)) depth++;
     if (['endif','endfunction','endmacro','endforeach','endwhile','endblock'].includes(command)) depth--;
-    if (command==='set' || command==='unset' || command==='list')
+    if (lists && (command==='set' || command==='unset' || command==='list'))
       updateLiteralList(lists,command,args,depth!==0);
-    yield {command,args,lists};
+    yield {command,args,lists,depth};
   }
 }
 
 // Only positive comparisons with an explicit family name or list count.
 function integrationRules(script) {
   const families=new Set();
-  let llvm=false,byFamily=false;
+  let llvm=false,byFamily=false,requiresLlvmBootstrap=false;
+  let llvmBranch=false;
   const selector=/^(?:TOOLCHAIN_VARIANT_COMPILER|\$\{TOOLCHAIN_VARIANT_COMPILER\}|"\$\{TOOLCHAIN_VARIANT_COMPILER\}")$/;
-  for (const {command,args,lists} of commandsWithLists(script)) {
+  for (const {command,args,lists,depth} of commandsWithLists(script,true)) {
+    if (!depth || (depth===1 && ['if','elseif','else'].includes(command))) llvmBranch=false;
     if (command==='include') {
       const file=literal(args[0]);
+      // Zephyr loads this SDK file before target selection. Limit the
+      // requirement to an unguarded include in the direct LLVM branch.
+      if (depth===1 && llvmBranch && args.length===1 &&
+          file==='${ZEPHYR_SDK_INSTALL_DIR}/cmake/zephyr/llvm/generic.cmake') requiresLlvmBootstrap=true;
       if (file.endsWith('/llvm/generic.cmake')) llvm=true;
       if (file.endsWith('/${TOOLCHAIN_VARIANT_COMPILER}/generic.cmake')) byFamily=true;
     }
@@ -781,10 +787,13 @@ function integrationRules(script) {
       if (selector.test(left)===selector.test(right)) continue;
       const family=selector.test(left) ? right : left;
       const literal=/^(?:"([\w.+-]+)"|([\w.+-]+))$/.exec(family);
-      if (literal) families.add(literal[1] || literal[2]);
+      if (!literal) continue;
+      const name=literal[1] || literal[2];
+      families.add(name);
+      if (depth===1 && args.length===3 && name==='llvm') llvmBranch=true;
     }
   }
-  return {families,llvm:families.has('llvm') && (llvm || byFamily)};
+  return {families,llvm:families.has('llvm') && (llvm || byFamily),requiresLlvmBootstrap};
 }
 
 function readIntegration(script) {
@@ -846,13 +855,15 @@ async function sdk_metadata(sdk, base) {
   if (versionMismatch(host,compatibility,version.trim())) return {reason:'unsupported'};
   const families=Boolean(host.families && rules.families.size);
   const sdk_cmake = path.join(sdk,'cmake','zephyr');
-  const [modern,llvm,arm64] = await Promise.all([
+  const checkBootstrap=families && rules.llvm && rules.requiresLlvmBootstrap;
+  const [modern,llvm,arm64,bootstrap] = await Promise.all([
     declaration(path.join(sdk_cmake,'gnu','target.cmake')),
     families && rules.llvm ? declaration(path.join(sdk_cmake,'llvm','target.cmake')) : '',
-    declaration(path.join(base,'arch','arm64','Kconfig'))
+    declaration(path.join(base,'arch','arm64','Kconfig')),
+    checkBootstrap ? metadataVersion(path.join(sdk_cmake,'llvm','generic.cmake')) : true
   ]);
   const script = modern || await declaration(path.join(sdk_cmake,'target.cmake'));
-  const [gnuRules,llvmRules]=await Promise.all([readTargetRules(script),readTargetRules(llvm)]);
+  const [gnuRules,llvmRules]=await Promise.all([readTargetRules(script),readTargetRules(bootstrap ? llvm : '')]);
   return {families,modern:Boolean(modern),gnuRules,llvmRules,split_arm:Boolean(arm64)};
 }
 
