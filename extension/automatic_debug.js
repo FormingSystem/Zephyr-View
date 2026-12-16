@@ -18,15 +18,35 @@ async function recorded_program(file) {
   if (typeof file === 'string' && path.isAbsolute(file) && await usableProgram(file,path.basename(file))) return file;
 }
 
-function image_sdk(cache) {
+function debug_toolchain(cache) {
+  const selected=cache.get('ZEPHYR_TOOLCHAIN_VARIANT');
+  // FindHostTools may split zephyr/llvm into two cache entries.
+  if (selected==='zephyr/gnu' || selected==='zephyr/llvm')
+    return {variant:'zephyr',llvm:selected==='zephyr/llvm'};
+  return {variant:selected,llvm:selected==='zephyr' && cache.get('TOOLCHAIN_VARIANT_COMPILER')==='llvm'};
+}
+
+async function image_sdk(cache,{variant,llvm}) {
   const config=cache.get('Zephyr-sdk_DIR');
   if (config && path.isAbsolute(config) && path.basename(config)==='cmake') return path.dirname(config);
   const home=cache.get('ZEPHYR_SDK_INSTALL_DIR');
   const sdk=home && path.isAbsolute(home) ? home : undefined;
+  const selected=root=>!sdk || !path.relative(sdk,root) || !path.relative(sdk,path.dirname(root));
+  if (llvm) {
+    // clang is also a common host compiler. Only accept a marked Zephyr
+    // installation with the SDK's llvm/bin layout, never a bare host LLVM.
+    const compiler=cache.get('CMAKE_C_COMPILER');
+    if (compiler && path.isAbsolute(compiler) && /^clang(?:-\d+)?(?:\.exe)?$/i.test(path.basename(compiler))) {
+      const bin=path.dirname(compiler),family=path.dirname(bin),root=path.dirname(family);
+      if (path.basename(bin)==='bin' && path.basename(family)==='llvm' && selected(root) &&
+          await fs.stat(path.join(root,'sdk_version')).then(stat=>stat.isFile(),()=>false)) return root;
+      return sdk;
+    }
+  }
   // The install hint can be a container of SDKs. IAR uses the Zephyr ARM
   // objcopy even when the compiler itself lives outside the SDK. Infer only
   // from the image's target tools, never from a directory scan or host gcc.
-  if (['iar','zephyr'].includes(cache.get('ZEPHYR_TOOLCHAIN_VARIANT'))) {
+  if (['iar','zephyr'].includes(variant)) {
     for (const [key,name] of [['CMAKE_OBJCOPY','objcopy'],['CMAKE_C_COMPILER','gcc']]) {
       const file=cache.get(key);
       if (!file || !path.isAbsolute(file) ||
@@ -35,7 +55,7 @@ function image_sdk(cache) {
       if (path.basename(bin)!=='bin' || path.basename(target)!=='arm-zephyr-eabi') continue;
       const parent=path.dirname(target);
       const root=path.basename(parent)==='gnu' ? path.dirname(parent) : parent;
-      if (!sdk || !path.relative(sdk,root) || !path.relative(sdk,path.dirname(root))) return root;
+      if (selected(root)) return root;
     }
   }
   return sdk;
@@ -50,7 +70,7 @@ function qemu_directories(sdk,platform=process.platform,machine=os.machine()) {
   return [path.join(sdk,'hosttools',bin),path.join(sdk,bin)];
 }
 
-async function arm_emulator(target,env,tr) {
+async function arm_emulator(target,env,tr,sdk) {
   const recorded=await recorded_program(target.cache.get('QEMU'));
   if (recorded) return recorded;
   if (target.commandDefinitions?.includes('QEMU')) throw Error(tr(
@@ -58,7 +78,7 @@ async function arm_emulator(target,env,tr) {
     '指定的 QEMU 不可用。请将 -DQEMU 设为 qemu-system-arm 可执行文件的路径，然后重新配置。'));
   // Match Zephyr's exclusive QEMU_BIN_PATH search on a cache miss.
   const alternate=env.QEMU_BIN_PATH;
-  const directories=alternate ? alternate.split(';') : qemu_directories(image_sdk(target.cache));
+  const directories=alternate ? alternate.split(';') : qemu_directories(sdk);
   const emulator=await findProgram('qemu-system-arm',{directories,env,includeHostPath:!alternate});
   if (emulator) return emulator;
   if (alternate) throw Error(tr(
@@ -69,9 +89,8 @@ async function arm_emulator(target,env,tr) {
 
 // An external compiler can share the SDK's host tools without using its
 // target tools. Only search the selected prefix, never a second SDK or PATH.
-function arm_gdb_search(cache,variant) {
+function arm_gdb_search(cache,variant,root) {
   if (['zephyr','iar','armclang'].includes(variant)) {
-    const root=image_sdk(cache);
     if (!root) return;
     const bin=path.join('arm-zephyr-eabi','bin');
     return {name:'arm-zephyr-eabi-gdb',directories:[path.join(root,'gnu',bin),path.join(root,bin)]};
@@ -91,7 +110,7 @@ function arm_gdb_search(cache,variant) {
     return {name,directories:[path.dirname(compiler)]};
 }
 
-async function arm_debugger(target,tr) {
+async function arm_debugger(target,tr,variant,sdk) {
   const {cache,commandDefinitions}=target;
   // An explicit CMake definition applies to this image, even if runners.yaml
   // still names an earlier debugger or a non-Python sibling is installed.
@@ -102,9 +121,8 @@ async function arm_debugger(target,tr) {
       '指定的 CMAKE_GDB 不可用。请填写 ARM GDB 可执行文件的绝对路径，然后重新配置。'));
     return chosen;
   }
-  const variant=cache.get('ZEPHYR_TOOLCHAIN_VARIANT');
   const vendor=variant==='iar' || variant==='armclang';
-  const search=arm_gdb_search(cache,variant);
+  const search=arm_gdb_search(cache,variant,sdk);
   let generic;
   // ArmClang's bintools can put mdb in CMAKE_GDB. It is not a GDB/MI
   // driver. IAR can miss plain SDK GDB when its Python build is absent.
@@ -172,7 +190,9 @@ async function automatic_configuration(vscode, context, snapshot) {
   if (hc32 && !vscode.extensions.getExtension(cortex_debug)) throw Error(tr(
     'Install and enable Cortex-Debug (marus25.cortex-debug) in this workspace, then start debugging again.',
     '请在当前工作区安装并启用 Cortex-Debug（marus25.cortex-debug），然后重新启动调试。'));
-  const gdbPath = await arm_debugger(target,tr);
+  const toolchain=debug_toolchain(target.cache);
+  const sdk=await image_sdk(target.cache,toolchain);
+  const gdbPath = await arm_debugger(target,tr,toolchain.variant,sdk);
   if (!gdbPath) throw Error(tr('Repair the ARM GDB recorded in runners.yaml and reconfigure the build.','请检查 runners.yaml 记录的 ARM GDB 路径，然后重新配置构建。'));
   const config = {type:'cortex-debug',name:`Zephyr · ${board} · ${path.basename(setup.app)}`,cwd:setup.app,
     executable,gdbPath,toolchainPath:path.dirname(gdbPath),toolchainPrefix:path.basename(gdbPath).replace(/-gdb(?:-py)?(?:\.exe)?$/i,'')};
@@ -180,7 +200,7 @@ async function automatic_configuration(vscode, context, snapshot) {
     const connection = await hc32_debug_connection(vscode,context,snapshot,executable,tr);
     return connection && {...config,...connection};
   }
-  const serverpath=await arm_emulator(target,snapshot.environment || process.env,tr);
+  const serverpath=await arm_emulator(target,snapshot.environment || process.env,tr,sdk);
   return {type:'zephyr-gdb',request:'launch',name:config.name,cwd:config.cwd,executable,gdbPath,
     serverpath,...qemu,runToEntryPoint:'main'};
 }

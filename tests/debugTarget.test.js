@@ -232,6 +232,34 @@ test('an SDK parent or absent package path resolves from image-specific ARM binu
   await assert.rejects(active,/ARM GDB/,'plain host compiler is not evidence of SDK ownership');
 });
 
+test('qualified Zephyr families and split LLVM metadata use the image SDK, not host tools',async t=>{
+  const {root,cache,configure,binary,host,sdk}=await automaticTarget(t);
+  const active=async()=>configure({PATH:''});
+  for (const variant of ['zephyr/gnu','zephyr/llvm']) {
+    cache.set('ZEPHYR_TOOLCHAIN_VARIANT',variant);
+    assert.equal((await active()).gdbPath,sdk);
+  }
+  cache.delete('Zephyr-sdk_DIR');
+  cache.delete('ZEPHYR_SDK_INSTALL_DIR');
+  cache.set('CMAKE_C_COMPILER',await binary('current/llvm/bin/clang'));
+  assert.equal((await active()).gdbPath,host,'plain LLVM is not evidence of a Zephyr SDK');
+  await fs.writeFile(path.join(root,'current/sdk_version'),'1.0.1\n');
+  cache.set('TOOLCHAIN_VARIANT_COMPILER','gnu');
+  assert.equal((await active()).gdbPath,sdk,'the qualified variant wins over a stale family');
+  cache.set('ZEPHYR_TOOLCHAIN_VARIANT','zephyr/gnu');
+  assert.equal((await active()).gdbPath,host,'a stale Clang path does not identify a GNU SDK');
+  cache.set('ZEPHYR_TOOLCHAIN_VARIANT','zephyr');
+  cache.set('TOOLCHAIN_VARIANT_COMPILER','llvm');
+  cache.set('ZEPHYR_SDK_INSTALL_DIR',root);
+  cache.delete('QEMU');
+  const emulator=await binary(path.join(path.relative(root,qemu_directories(path.join(root,'current'))[0]),'qemu-system-arm'));
+  const resolved=await active();
+  assert.equal(resolved.gdbPath,sdk);
+  assert.equal(resolved.serverpath,emulator);
+  cache.set('ZEPHYR_SDK_INSTALL_DIR',path.join(root,'other'));
+  await assert.rejects(active,/qemu-system-arm/,'do not use the compiler outside the selected SDK');
+});
+
 test('ARM emulator discovery matches current and legacy host tool directories',()=>{
   const sdk=path.resolve('sdk');
   assert.deepEqual(qemu_directories(sdk,'win32'),[path.join(sdk,'hosttools/qemu')]);
