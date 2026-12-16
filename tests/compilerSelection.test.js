@@ -558,6 +558,32 @@ test('LLVM discovery requires guarded targets, not unrelated ARCH flags or disab
   assert.equal(await label('arm',[]),undefined,'unclosed guard');
 });
 
+test('a guarded LLVM helper cannot enable a disabled C target',async t=>{
+  const {sdk,base}=await fixture(t);
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const file=await put(sdk,'cmake/zephyr/llvm/target.cmake',[
+    'if(ARCH STREQUAL arm)','  set(triple arm-none-eabi)','endif()',
+    'if(ARCH STREQUAL arm64)','  set(CMAKE_C_COMPILER_TARGET aarch64-none-elf)',
+    'elseif(DEFINED triple AND CONFIG_ENABLE_LLVM)','  set(CMAKE_C_COMPILER_TARGET ${triple})','endif()'
+  ].join('\n'));
+  const label=async(arch,config)=>(await catalog.sdk_catalog(sdk,base,{arch,config})).options.find(o=>o.family==='llvm')?.label;
+  const off=new Map(),on=new Map([['CONFIG_ENABLE_LLVM','y']]);
+  assert.equal(await label('arm',off),undefined,'all assignments to the real target are disabled');
+  assert.equal(await label('arm',on),'LLVM · Clang · arm-none-eabi');
+  assert.equal(await label('arm'),'LLVM · Clang','unconfirmed config keeps an architecture candidate without guessing a target');
+  assert.equal(await label('arm64',off),'LLVM · Clang · aarch64-none-elf');
+  assert.equal(await label('arm',off),undefined,'active decisions never carry across cached programs');
+  for (const reset of ['unset(CMAKE_C_COMPILER_TARGET)','set(CMAKE_C_COMPILER_TARGET)','set(CMAKE_C_COMPILER_TARGET "")']) {
+    await fs.writeFile(file,['if(ARCH STREQUAL arm)','set(triple arm-none-eabi)',
+      'set(CMAKE_CXX_COMPILER_TARGET ${triple})',reset,'endif()'].join('\n'));
+    assert.equal(await label('arm',on),undefined,reset);
+  }
+  await fs.writeFile(file,'if(ARCH STREQUAL arm)\nset(triple "")\nset(CMAKE_C_COMPILER_TARGET "${triple}")\nendif()');
+  assert.equal(await label('arm',on),undefined,'a known empty helper does not supply a target');
+  await fs.writeFile(file,'if(ARCH STREQUAL arm)\nset(triple arm-none-eabi)\nendif()');
+  assert.equal(await label('arm',off),'LLVM · Clang · arm-none-eabi','legacy metadata still declares the target directly');
+});
+
 test('SDK rules reuse parsed programs, never board decisions, and follow edits and explicit refresh',async t=>{
   const {sdk,base}=await fixture(t);
   const {sdkTargetRules}=require('../extension/toolchainDiscoveryCache');

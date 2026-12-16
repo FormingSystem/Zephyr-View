@@ -432,7 +432,7 @@ function targetValue(word,facts,triple,shadowed) {
 function targetSelection(rules, facts, variable) {
   if (!facts.arch) return {};
   const branches=[], candidates=new Set(), shadowed=new Set();
-  let triple,supported=false;
+  let triple,guarded=false,assigned=false;
   function branch(taken,step) {
     const matches=step.command==='else' ? true : condition(step,facts,triple,shadowed);
     const next=nextBranch(taken,matches);
@@ -465,7 +465,8 @@ function targetSelection(rules, facts, variable) {
       if (!helper && name!==variable) continue;
       // An architecture check around flags alone is not evidence of a
       // compiler target. A nested CPU choice may still await the first build.
-      if (command==='set' && triplet && branches.some(item=>item.guarded)) supported=true;
+      const writes=command==='set' && Boolean(triplet);
+      if (writes && branches.some(item=>item.guarded)) guarded=true;
       const known=command==='set' && typeof triplet==='string' && !extra.length && branches.every(branch=>branch.active);
       const resolved=known ? targetValue(triplet,facts,triple,shadowed) : undefined;
       if (helper) {
@@ -474,11 +475,15 @@ function targetSelection(rules, facts, variable) {
         triple=known && triplet==='""' ? '' : resolved;
         continue;
       }
+      // A guarded helper alone is not sufficient when the SDK explicitly
+      // assigns the C target. Its assignment can have a separate board gate.
+      const empty=triplet==='""' || (triple==='' && literal(triplet)==='${triple}');
+      if (writes && !empty) assigned=true;
       candidates.add(resolved);
     }
   }
   if (branches.length) return {};
-  return {supported,target:candidates.size===1 ? [...candidates][0] : undefined};
+  return {supported:guarded && assigned,target:candidates.size===1 ? [...candidates][0] : undefined};
 }
 
 function sdk_triplet(script, facts) {
