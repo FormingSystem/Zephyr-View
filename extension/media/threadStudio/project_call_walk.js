@@ -21,11 +21,21 @@ globalThis.ZephyrCallWalk=(()=>{
 
     routes() {
       const {nav,pins}=this;
-      const left=nav.index.resolve(this.route,nav.states)?.path;
-      if (!this.pin) return left && {left};
-      if (pins.entries.get(this.pin.key)!==this.pin) return;
-      const right=nav.index.resolve(this.pin.route,nav.states)?.path;
-      if (left && right) return {left,right};
+      if (this.pin && pins.entries.get(this.pin.key)!==this.pin) return;
+      // Moving, drawing the bar and reopening the drawer all use the same
+      // immutable route. Keep one pair per walk, never across build changes.
+      const {index,states,sources:{evidenceVersion}}=nav;
+      if (!index) return;
+      const previous=this.resolved;
+      if (previous?.index===index && previous.version===evidenceVersion) return previous.paths;
+      this.resolved=undefined;
+      const left=index.resolve(this.route,states)?.path;
+      if (!left) return;
+      const right=this.pin && index.resolve(this.pin.route,states)?.path;
+      if (this.pin && !right) return;
+      const paths=this.pin ? {left,right} : {left};
+      this.resolved={index,version:evidenceVersion,paths};
+      return paths;
     }
 
     get length() {

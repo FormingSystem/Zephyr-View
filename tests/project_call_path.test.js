@@ -7,6 +7,7 @@ const {build_project_flow}=require('../extension/studio_project_flow');
 require('../extension/media/threadStudio/project_call_path');
 require('../extension/media/threadStudio/ui');
 require('../extension/media/threadStudio/project_call_sources');
+require('../extension/media/threadStudio/project_call_walk');
 
 function file(path,source,inBuild=true) {
   const uri=name=>({scheme:'file',path:name,toString:()=>'file://'+name,with:({path})=>uri(path)});
@@ -33,6 +34,35 @@ function saveReadingPath(model) {
     [identity(main),undefined],[identity(step),identity(main.calls[1])],[identity(value),identity(step.calls[0])]
   ],selected:identity(value.calls[1])};
 }
+
+test('walk resolves each side once until call evidence, index or the chosen pin changes',()=>{
+  const model=readingModel(),route=saveReadingPath(model);
+  const index=ZephyrCallPath.index(model),site=model.functions[0].calls[1];
+  const pin={key:'peer',route:saveReadingPath(model)};
+  let reads=0;
+  const counted={resolve:(...args)=>{reads++;return index.resolve(...args);}};
+  const nav={index:counted,states:new Map(),work:{},action(){},go(){}};
+  nav.sources=ZephyrCallSources.mount(nav);
+  const pins={nav,capture:()=>({route}),entries:new Map([[pin.key,pin]])};
+  ZephyrCallWalk.start(pins,pin,'left',1,{});
+  const walk=pins.walk;
+  const first=walk.routes();
+  assert.equal(first.left[1].via,site);
+  for (let i=0;i<16;i++) walk.move(i%2?'right':'left',i%2+1);
+  nav.sources.recordState(site,'active');
+  assert.equal(walk.routes(),first);
+  assert.equal(reads,2);
+  nav.sources.recordState(site,'inactive');
+  assert.equal(walk.routes(),undefined);
+  nav.sources.recordState(site,'active');
+  assert.notEqual(walk.routes(),first);
+  assert.equal(reads,5);
+  nav.index={...counted};
+  assert.ok(walk.routes().right);
+  assert.equal(reads,7);
+  pins.entries.delete(pin.key);
+  assert.equal(walk.routes(),undefined);
+});
 
 test('saved paths rebind original functions and exact site columns after all handles change',()=>{
   const original=readingModel(),snapshot=saveReadingPath(original);
