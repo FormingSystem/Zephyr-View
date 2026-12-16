@@ -46,6 +46,33 @@ test('section paths are lazy, shared by siblings and independent of global ranki
   assert.equal(index.resultPage(examples,0,'@RX_READ Radio').total,0);
 });
 
+test('revisiting a table hit reuses its absolute preview but not its filter, expanded state or stale text',()=>{
+  const index=new ManualIndex();
+  index.add('guide','table.md',['# Status','probe in prose','','| Driver | Value |','| --- | --- |',
+    ...Array.from({length:200},(_,i)=>'| RX '+i+' | probe |')].join('\n'));
+  const [item]=index.search({query:'probe'}).items;
+  const preview=index.preview.bind(index);
+  let calls=0;
+  index.preview=(...args)=>{ calls++; return preview(...args); };
+  const scoped=index.occurrence(item,0,false,'@table');
+  assert.equal(scoped.narrow.at,0);
+  const hit=index.occurrence(item,1);
+  assert.equal(hit.point.at,1);
+  assert.equal(hit.line,6);
+  assert.equal(hit.narrow,undefined);
+  assert.equal(calls,1);
+  const whole=index.occurrence(item,1,true);
+  assert.ok(whole.inSection && !hit.inSection);
+  assert.equal(index.occurrence(whole,1),hit);
+  assert.equal(calls,2);
+  for (let i=2;i<=10;i++) index.occurrence(item,i);
+  assert.equal(index.contexts.size,8);
+  assert.notEqual(index.occurrence(item,1),hit);
+  index.add('api','rx.h','/** Read. */ int probe(void);');
+  assert.equal(index.contexts.size,0);
+  assert.ok(index.occurrence(item,1).references.includes('probe'));
+});
+
 test('manual error pages share filtered positions until the header index changes',()=>{
   const index=new ManualIndex();
   const header=Array.from({length:64},(_,i)=>

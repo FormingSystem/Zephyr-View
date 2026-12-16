@@ -1414,16 +1414,16 @@ class ManualIndex {
     const point=item.point && {...item.point,at};
     const offset=point ? this.active.offsets[at] : 0;
     const position=point && sourcePoint(this.active.starts,offset);
-    if (!row.block || !inSection)
-      return this.preview(item.id,item.match,offset,point,position,{whole:inSection && item.expandable});
-
-    // The same API may appear in the explanation and in multiple examples.
-    // Translate the selected offset directly without searching for its text.
+    // Cache the absolute hit, never its rank in a filtered list. Source
+    // links and live build comparisons are resolved outside the index.
     const {block,section}=row;
-    // This is the rendered excerpt only. Build comparisons and webview
-    // resource URIs are resolved separately against the live target.
-    const key=JSON.stringify([item.id,item.match,point?.exact,at]);
+    const showParent=block && inSection;
+    const whole=Boolean(inSection && item.expandable);
+    const key=JSON.stringify([item.id,item.match,point?.exact,at,point?.firstLine,showParent ? 'example' : whole]);
     return reuseReading(this.contexts,key,()=>{
+      if (!showParent) return this.preview(item.id,item.match,offset,point,position,{whole});
+
+      // Translate the example offset into the parent section directly.
       const location={line:block.first+(position?.line || 0),column:position?.column ?? 0};
       const context=this.preview(section,item.match,block.from+offset,point,location,{focus:block});
       return {...context,id:item.id,inSection:true};
