@@ -2083,9 +2083,10 @@
       renderPassage(context,item,raw,at-start,noRefs,true);
       body.prepend(context);
     }
-    // Other controls, such as example actions, depend on per-hit data.
+    // API references capture only a name. Example actions capture the
+    // current hit and must be rebuilt when the user steps through a section.
     const title=heading?.matches('h1,h2,h3,h4,h5,h6') ? heading : undefined;
-    if (prose.has(item.point?.offset) && !body.querySelector('table,button:not(.md-link),img,.md-source-hit')) {
+    if (prose.has(item.point?.offset) && !body.querySelector('table,button:not(.md-link,.api-reference),img,.md-source-hit')) {
       previewHits.set(body,{item,body,heading:title,marks:prose});
     }
     if (title) {

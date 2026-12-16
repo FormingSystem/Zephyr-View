@@ -196,7 +196,7 @@ function matchPattern(term,exact) {
 }
 
 const previewLimit=3400;
-// An explicit request may load one long Markdown section, never a whole
+// An explicit request may load one long Markdown or RST section, never a whole
 // result page of them. Larger sections remain available in the source editor.
 const sectionLimit=64*1024;
 
@@ -1796,12 +1796,12 @@ class ManualIndex {
     const location=position ? line+position.line : kind==='api' ? line : lineAt(body,found,line);
     if (point) point.column=position?.column ?? found-body.lastIndexOf('\n',found-1)-1;
     // Leave enough room on either side of the entire selected example.
-    const expandable=row.markdown && !row.markdown.oversized && !block && !focus &&
+    const rst=!block && !focus && kind==='doc' && file.endsWith('.rst');
+    const expandable=!block && !focus && (rst || (row.markdown && !row.markdown.oversized)) &&
       body.length>previewLimit && body.length<=sectionLimit;
     const expanded=whole && expandable;
     const limit=expanded ? body.length : focus ? Math.max(previewLimit,focus.end-focus.start+1200) : previewLimit;
     let formatted = !block && row.markdown && require('./manualMarkdown').markdownWindow(row,found,limit);
-    const rst=!block && !focus && kind==='doc' && file.endsWith('.rst');
     const anchor=focus ? focus.start : found;
     const begin=formatted?.begin ?? (block || expanded || ((rst || focus) && body.length<=limit) ? 0 : Math.max(0,anchor-600));
     // Even an unformatted Markdown excerpt needs its original quote
@@ -1814,7 +1814,8 @@ class ManualIndex {
     if (rst) {
       // A hit on an example directive exposes its source instead of a
       // card. Reuse only the same fragment with the same visible cards.
-      const key=[id,begin,...examples.map(sample=>sample.start)].join(':');
+      // A full section and its leading excerpt both start at offset zero.
+      const key=[id,begin,preview.length,...examples.map(sample=>sample.start)].join(':');
       formatted=reuseReading(this.rstWindows,key,()=>rstWindow(preview,begin,examples,
         (role,content)=>this.rstChapter(file,role,content)));
     }

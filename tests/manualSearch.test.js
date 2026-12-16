@@ -175,6 +175,38 @@ test('long Markdown sections expand on request, including from the outline and a
   assert.ok(!huge.expandable && index.occurrence(huge,0,true).clipped);
 });
 
+test('expanding RST reuses its full window across matches without replacing a leading excerpt',()=>{
+  const index=new ManualIndex();
+  const file='doc/kernel/scheduling.rst';
+  const text='Scheduling\n==========\n\nMarker one.\n\n'+'A paragraph with **timing**.\n\n'.repeat(180)+
+    'Marker two.\n\n.. code-block:: c\n\n   k_yield();\n\n.. image:: states.svg\n';
+  index.add('doc',file,text);
+  const first=index.search({within:file,kind:'doc',query:'Marker'}).items[0];
+  assert.ok(first.expandable && first.clipped && !first.examples);
+  assert.deepEqual(first.markdown.images,[]);
+  const full=index.occurrence(first,0,true);
+  assert.ok(full.inSection && !full.clipped);
+  assert.notEqual(full.markdown,first.markdown);
+  assert.deepEqual(full.markdown.images,['states.svg']);
+  assert.equal(full.examples[0].code,'k_yield();');
+  const last=index.occurrence(first,1,true);
+  assert.equal(last.markdown,full.markdown);
+  assert.equal(last.point.offset,text.lastIndexOf('Marker'));
+  const section=index.occurrence(first,0,true,'two');
+  assert.equal(section.point.at,1);
+  assert.equal(section.markdown,full.markdown);
+  const collapsed=index.occurrence(last,1);
+  assert.ok(collapsed.clipped && !collapsed.inSection);
+  assert.deepEqual([collapsed.line,collapsed.point.column],[last.line,last.point.column]);
+  assert.equal(index.occurrence(first,0).markdown,first.markdown);
+  const outline=index.search({within:file,kind:'doc'}).items[0];
+  assert.ok(!outline.point && outline.expandable);
+  assert.equal(index.occurrence(outline,0,true).markdown,full.markdown);
+  index.add('doc','doc/large.rst',text+'x'.repeat(65536));
+  const large=index.search({within:'doc/large.rst',kind:'doc',query:'Marker'}).items[0];
+  assert.ok(!large.expandable && index.occurrence(large,0,true).clipped);
+});
+
 test('example context preserves a full late code block with or without a search term',()=>{
   const index=new ManualIndex();
   const lead='A paragraph about Zephyr.\n\n'.repeat(160);
@@ -1610,6 +1642,7 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   await write('doc/kernel/locks.rst','Mutex\n=====\n\nA lock for k_mutex_lock.\nUse k_mutex_lock again.\nCONFIG_SERIAL CONFIG_LOG CONFIG_LABEL CONFIG_PASSWORD CONFIG_SPEED\n\n.. code-block:: c\n\n    lock(a);\n');
   await write('doc/releases/old.rst','k_mutex_lock');
   await write('doc/kernel/other.md','# Calls\n\n~~~c\nother(); /* on_demand */\n~~~\n');
+  await write('doc/kernel/timing.rst','Timing\n======\n\nFirst tick.\n\n'+'Clock timing.\n\n'.repeat(290)+'Last tick.\n');
   await write('doc/kernel/other.png','local bytes');
   await write('doc/kernel/links.md','# Resources\n\nzvdoclink [first](https://example.org/one) ![remote](https://example.org/image.png)\n\n'+
     'An ordinary paragraph.\n\n'.repeat(180)+'zvdoclink [second](https://example.org/two) ![local](other.png)\n');
@@ -1917,6 +1950,23 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(copied.length,copiedBefore,'old copy button cannot identify a different code block');
   await listeners.receive({...code,type:'copyExample',index:expanded.currentExample,inSection:true});
   assert.equal(copied.length,copiedBefore+1);
+  await listeners.receive({type:'search',kind:'doc',within:'doc/kernel/timing.rst',query:'tick',page:0});
+  const timing=await results(), firstTick=timing.items[0];
+  assert.ok(firstTick.clipped && firstTick.expandable);
+  const expandTick=async (at,inSection,windowId)=>{
+    await listeners.receive({type:'occurrence',session:timing.session,sequence:timing.sequence,id:firstTick.id,at,inSection,windowId});
+    for (let i=0;i<100 && !queue.length;i++) await new Promise(resolve=>setTimeout(resolve,10));
+    return queue.shift().item;
+  };
+  const entire=await expandTick(0,true,firstTick.windowId);
+  assert.ok(entire.inSection && entire.preview.endsWith('Last tick.\n'));
+  assert.notEqual(entire.windowId,firstTick.windowId);
+  const finalTick=await expandTick(1,true,entire.windowId);
+  assert.equal(finalTick.windowId,entire.windowId);
+  assert.ok(!finalTick.preview && !finalTick.markdown,'stepping sends only the new location');
+  const reduced=await expandTick(1,false,entire.windowId);
+  assert.ok(reduced.clipped && !reduced.inSection && reduced.preview.includes('Last tick.'));
+  assert.equal(reduced.line,finalTick.line);
   const linkSearch={type:'search',query:'zvdoclink',kind:'doc',page:0};
   await listeners.receive({...linkSearch,subset:' nonexistentfile '});
   const none=await results();
@@ -3285,10 +3335,12 @@ function exercise(markdown) {
     send({...walkPage,session:12,sequence:52,kind:'doc',items:[markdown.linked[0]]});
     if (!wide) document.querySelector('summary').click();
     const retainedLink=document.querySelector('.preview .md-link');
+    const retainedConfig=document.querySelector('.preview .api-reference');
     document.querySelector('.preview p mark[data-rank]').click();
     const {markdown:bodyTree,preview:bodyRaw,...secondHit}=markdown.linked[1];
     send({type:'occurrence',session:12,sequence:52,item:{...secondHit,windowId:31}});
-    check(retainedLink.isConnected,'retain an indexed reference across RST hits');
+    check(retainedLink.isConnected && retainedConfig?.isConnected && retainedConfig.textContent==='CONFIG_SCHED_SIMPLE',
+      'retain chapter and configuration links across RST hits');
     retainedLink.click();
     check(messages.at(-1).within==='doc/topics/index.rst','retained link opens the chapter');
     send({...data,...messages.at(-1),...markdown.target,type:'results',session:12,sequence:53});
@@ -3401,7 +3453,7 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     const device=docs.search({query:'bus',kind:'doc'}).items[0];
     const rst=[0,1,2,3,4].map(i=>docs.occurrence(device,i));
     rst[0]={...rst[0],windowId:30,markdown:{...device.markdown,ranks:docs.markdownMatches(device)}};
-    docs.add('doc','doc/bus.rst','Bus\n===\n\nChoose :ref:\x60detail <next_target>\x60 from this bus.');
+    docs.add('doc','doc/bus.rst','Bus\n===\n\nChoose :ref:\x60detail <next_target>\x60 from this bus. See CONFIG_SCHED_SIMPLE.');
     const target=docs.search({kind:'doc',within:'doc/topics/index.rst',page:1});
     const nested=docs.search({kind:'doc',within:'doc/bus.rst'});
     const bus=docs.search({query:'bus',kind:'doc',within:'doc/bus.rst'}).items[0];
