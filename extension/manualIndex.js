@@ -455,23 +455,40 @@ function markExamples(blocks,offsets) {
   return {exampleCount,inside};
 }
 
+// Count both destinations against the same words and source range. Keep
+// the base in the existing LRU so switching scope never needs another
+// line scan while it is resident. Derived entries retain only the counts.
+function textPositions(row,positions,filter) {
+  const ids=filterPositions(row,positions,filter);
+  const entry={filter,ids};
+  if (positions.inside) {
+    let example=0;
+    for (let i=0;i<ids.length;i++) example+=positions.inside[ids[i]];
+    entry.counts={example,outside:ids.length-example};
+  }
+  return entry;
+}
+
 function scopedPositions(row,positions,filter) {
   const terms=filter.split(' ');
   const example=terms.includes('@example'),outside=terms.includes('@outside');
-  if (!example && !outside) return filterPositions(row,positions,filter);
-  if (example && outside) return new Uint32Array();
+  if (!example && !outside) return textPositions(row,positions,filter);
   const {inside,exampleCount,offsets,recent}=positions;
-  const count=example ? exampleCount : offsets.length-exampleCount;
-  if (!count) return new Uint32Array();
-  const base=terms.filter(term=>term!=='@example' && term!=='@outside').join(' ');
-  const candidates=base ? recent.get(base)?.ids ?? filterPositions(row,positions,base) : undefined;
-  if (candidates && !inside) return candidates;
-  if (candidates) return candidates.filter(index=>Boolean(inside[index])===example);
+  const key=terms.filter(term=>term!=='@example' && term!=='@outside').join(' ');
+  const base=key ? reuseReading(recent,key,()=>textPositions(row,positions,key)) : undefined;
+  const candidates=base?.ids;
+  const length=candidates?.length ?? offsets.length;
+  const code=inside ? exampleCount : exampleCount ? length : 0;
+  const counts=base?.counts ?? {example:code,outside:length-code};
+  const count=example && outside ? 0 : example ? counts.example : counts.outside;
   const ids=new Uint32Array(count);
-  for (let i=0,j=0;i<offsets.length;i++) {
-    if (!inside || Boolean(inside[i])===example) ids[j++]=i;
+  if (ids.length) {
+    for (let i=0,j=0;i<length;i++) {
+      const index=candidates ? candidates[i] : i;
+      if (!inside || Boolean(inside[index])===example) ids[j++]=index;
+    }
   }
-  return ids;
+  return {filter,ids,counts};
 }
 
 // Both tables are sorted. Merge them once for dense hits, but skip
@@ -569,7 +586,7 @@ function filterPositions(row,positions,filter) {
 function matchingPositions(row,positions,filter) {
   const key=filter.trim().toLowerCase().replace(/\s+/g,' ');
   const recent=positions.recent??=new Map();
-  const current=reuseReading(recent,key,()=>({filter:key,ids:scopedPositions(row,positions,key)}));
+  const current=reuseReading(recent,key,()=>scopedPositions(row,positions,key));
   let count=0;
   for (const entry of recent.values()) count+=entry.ids.length;
   while (count>65536 && recent.size>1) {
@@ -1272,7 +1289,10 @@ class ManualIndex {
       });
     }
     const result={start,rows,total,filter};
-    if (positions.inside) result.exampleCount=positions.exampleCount;
+    if (positions.inside) {
+      result.exampleCount=positions.exampleCount;
+      if (filter) result.scopeCounts=positions.filtered.counts;
+    }
     if (anchor!==undefined) {
       result.anchor=anchor;
       result.retained=ids ? retainedRank(ids,anchor) : anchor;

@@ -858,7 +858,7 @@
   }
   scopeButton('@example',t('示例内','In examples'));
   scopeButton('@outside',t('示例外','Outside examples'));
-  function syncScopes() {
+  function syncScopes(counts) {
     if (scopes.hidden) return;
     const words=matchFilter.value.trim().split(/\s+/).filter(Boolean);
     const kept=words.filter(word=>!/^@(example|outside)$/i.test(word));
@@ -867,7 +867,10 @@
       const pressed=words.some(word=>word.toLowerCase()===key);
       control.setAttribute('aria-pressed',String(pressed));
       control.value=(pressed ? kept : [key,...kept]).join(' ');
-      control.disabled=control.value.length>matchFilter.maxLength;
+      const count=counts?.[key.slice(1)];
+      control.textContent=control.title+' · '+(count ?? '…');
+      // Keep the active scope clickable even when its result is empty.
+      control.disabled=control.value.length>matchFilter.maxLength || (!pressed && count===0);
     }
   }
   const dismiss=button('×',closeMatchList);
@@ -1117,11 +1120,7 @@
     pendingList=undefined;
     scopes.hidden=!item || !data.exampleCount;
     if (!scopes.hidden) {
-      for (const control of scopes.children) {
-        const count=control.dataset.scope==='@example' ? data.exampleCount : listScope.total-data.exampleCount;
-        control.textContent=control.title+' · '+count;
-      }
-      syncScopes();
+      syncScopes(data.scopeCounts ?? {example:data.exampleCount,outside:listScope.total-data.exampleCount});
     }
     showCompanions(data.companions);
     matchRows.replaceChildren();

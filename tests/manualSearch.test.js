@@ -1268,6 +1268,8 @@ test('scoped matches keep ranks across pages, edits and filters that find only p
   const item=index.search({query:'fifo'}).items[0];
   const base=index.matchPage(item,0,'RX');
   assert.equal(base.total,21);
+  assert.deepEqual(base.scopeCounts,{example:20,outside:1});
+  const cached=index.active.filtered;
   const selected=index.matchPage(item,12,'@example RX',32);
   assert.equal(selected.retained,15);
   assert.equal(selected.rows[3].at,32);
@@ -1276,6 +1278,12 @@ test('scoped matches keep ranks across pages, edits and filters that find only p
   assert.equal(index.matchPage(item,0,'@outside end').rows[0].at,41);
   assert.equal(index.matchPage(item,0,'@example end').total,0);
   assert.equal(index.matchPage(item,0,'@example end').exampleCount,40);
+  assert.deepEqual(index.matchPage(item,0,'@example end').scopeCounts,{example:0,outside:1});
+  assert.equal(selected.scopeCounts,cached.counts);
+  assert.equal(selected.scopeCounts,index.matchPage(item,0,'@outside RX').scopeCounts);
+  assert.deepEqual(index.matchPage(item,0,'@example L2-4 RX').scopeCounts,{example:0,outside:1});
+  assert.deepEqual(index.matchPage(item,0,'@outside L4-7').scopeCounts,{example:4,outside:0});
+  assert.ok(index.active.recent.size<=8);
 });
 
 test('sparse and dense line tables agree with editor positions for cold and narrowed searches',()=>{
@@ -2189,8 +2197,13 @@ function exercise(markdown) {
     lineSearch.dispatchEvent(new Event('input'));
     codeOnly.click();
     check(messages.at(-1).filter==='@example L7 then' && codeOnly.getAttribute('aria-pressed')==='true','scope on current filter');
+    send({...matchPage,...messages.at(-1),filter:'@example L7 then',total:0,scopeCounts:{example:0,outside:1},rows:[]});
+    check(!codeOnly.disabled && codeOnly.textContent.endsWith('0') && outsideOnly.textContent.endsWith('1'),
+      'an empty selected scope can be cleared or changed');
     outsideOnly.click();
     check(messages.at(-1).filter==='@outside L7 then' && codeOnly.getAttribute('aria-pressed')==='false','switch scopes');
+    send({...matchPage,...messages.at(-1),filter:'@outside L7 then',total:1,scopeCounts:{example:0,outside:1},rows:[matchPage.rows[1]]});
+    check(codeOnly.disabled && !outsideOnly.disabled,'avoid offering a switch to an empty scope');
     outsideOnly.click();
     check(messages.at(-1).filter==='L7 then' && document.activeElement===lineSearch,'clear scope and retain all words');
     const lineButton=picker.querySelector('.match-current-line');
