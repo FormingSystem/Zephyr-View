@@ -310,6 +310,44 @@ test('stack keyboard inspection keeps its column and reuses loaded matches, incl
       key('End');check(document.activeElement===rows[63].inspect && actions.length===2,'last match without another request');
     }}));
 
+test('removing a stack search term restores the matching depth and scans only newly loaded frames',
+  browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',exercise:()=>{
+      const actions=[],bar=ZephyrStudioToolbar.mount(document.querySelector('#commands'),(_,en)=>en,(_,a)=>actions.push(a));
+      const frames=Array.from({length:512},(_,i)=>({id:i,name:i%2?'reader':'relay',path:'src/io.c',line:i+1}));
+      const show=(n,token='one')=>bar.update({active:true,paused:true,sessionId:'A',token,thread:{id:8,name:'queue'},
+        frames:frames.slice(0,n),hasMore:n<frames.length});
+      bar.trust(true);show(480);bar.panelButtons.stack.click();
+      const stack=bar.stack,{panel,search,rows,broaden}=stack;
+      panel.style.width='min(100%,280px)';
+      const check=(ok,why)=>{if (!ok) throw Error(why);};
+      const type=value=>{search.value=value;search.dispatchEvent(new Event('input'));};
+      type('reader');stack.navigation.firstChild.click();
+      const anchor=stack.selected,original=stack.filtered;
+      check(anchor.node.value===479 && broaden.hidden,'choose a later match');
+      type('reader io.c');
+      check(stack.selected===anchor && !broaden.hidden && panel.scrollWidth<=panel.clientWidth,'narrow without losing selection');
+      type('reader io.c L999');show(512);
+      check(!stack.selected && !stack.filtered.items.length && broaden.title.includes('l999'),'empty result offers undo');
+      let reads=0;
+      for (const row of stack.rows) {
+        const text=row.text;
+        Object.defineProperty(row,'text',{get(){reads++;return text;}});
+      }
+      broaden.click();
+      check(stack.selected===anchor && stack.filtered.items.length===256 && document.activeElement===search &&
+        reads===48,'test two terms only on the 32 newly loaded rows');
+      broaden.click();
+      check(stack.filtered===original && stack.selected===anchor && reads===80 && !actions.length &&
+        search.value.trim()==='reader' && broaden.hidden,'reuse the root query without debugger reads');
+      stack.navigation.lastChild.click();
+      check(stack.selected.node.value===481,'restored rank includes the appended page');
+      for (let i=0;i<9;i++) type('reader #'+i);
+      check(stack.recent.size<=6,'bounded search history');
+      show(16,'two');
+      check(!stack.recent.size && !search.value && !rows[479].node.isConnected,'next stop discards cached handles');
+    }}));
+
 test('stack context toggles neighbours without losing search, selection or appended frames',
   browser_required,t=>exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
     body:'<header id="commands"></header>',exercise:()=>{

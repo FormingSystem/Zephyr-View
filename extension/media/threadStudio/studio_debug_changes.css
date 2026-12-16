@@ -37,13 +37,13 @@
   background:var(--vscode-button-secondaryBackground,Highlight);
 }
 @container (max-width:26rem) {
-  .studio-stack-tools .studio-inspector-input:has(.studio-stack-context[aria-expanded]) {
+  .studio-stack-tools .studio-inspector-input:has(.studio-stack-context[aria-expanded],.studio-stack-broaden:not([hidden])) {
     flex-wrap:wrap;gap:.15rem .3rem;
     input {flex-basis:100%;}
   }
 }
 .studio-stack-nav {display:flex;flex:none;gap:.15em;}
-#commands .studio-stack-nav button {width:1.7em;padding:.1em;font-size:1.15em;font-weight:600;}
+#commands .studio-stack-nav button,#commands .studio-stack-broaden {width:1.7em;padding:.1em;font-size:1.15em;font-weight:600;}
 .studio-stack > small {display:block;overflow-wrap:anywhere;margin-block:.3em;}
 #commands .studio-stack-frames .studio-inspect-frame {flex:none;}
 #commands :is(.studio-inspect-frame,.studio-stack-tools button,.studio-back-stack):enabled {color:var(--vscode-textLink-foreground,LinkText);}

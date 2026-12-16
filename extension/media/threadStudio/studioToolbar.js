@@ -35,6 +35,14 @@ globalThis.ZephyrStudioToolbar = (() => {
       }
       this.clear=button(t('清除','Clear'),()=>this.clearFilter());
       this.clear.title=t('清除筛选','Clear filter')+' · Esc';
+      this.recent=new Map();
+      this.broaden=button('↶',()=>{
+        if (this.panel.hidden || this.broaden.hidden) return;
+        this.search.value=this.search.value.trimEnd().replace(/\S+$/,'');
+        this.filter(true);
+        this.search.focus({preventScroll:true});
+        this.search.setSelectionRange(this.search.value.length,this.search.value.length);
+      },'studio-stack-broaden');
       this.search.addEventListener('input',()=>this.filter(true));
       this.search.addEventListener('keydown',event=>{
         if (event.key==='Escape' && !event.isComposing && this.search.value) {
@@ -42,7 +50,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         }
       });
       this.tools=el('div','studio-stack-tools',this.threadSlot,
-        el('div','studio-inspector-input',this.search,this.matches,this.navigation,this.clear));
+        el('div','studio-inspector-input',this.search,this.matches,this.navigation,this.broaden,this.clear));
       this.list=el('ol','studio-stack-frames');
       this.more=button(t('更多栈帧','More frames'),()=>send('moreFrames',undefined,this.threadId));
       this.notice=el('small');this.notice.setAttribute('role','status');
@@ -134,22 +142,55 @@ globalThis.ZephyrStudioToolbar = (() => {
       context.setAttribute('aria-label',title+' · '+text);
       return count;
     }
+    matchingFrames(query,terms) {
+      const hit=this.recent.get(query);
+      if (hit) {
+        this.recent.delete(query);
+        this.recent.set(query,hit);
+        // Ranks belong to the current filter, not to a stack frame.
+        hit.items.forEach((row,i)=>{
+          row.rank=i;
+          if (row.node.hidden) row.node.hidden=false;
+        });
+        for (const row of hit.excluded) {
+          row.rank=undefined;
+          if (row.node.hidden===Boolean(this.expanded)) row.node.hidden=!this.expanded;
+        }
+        return hit;
+      }
+      const checks=terms.map(term=>{
+        if (/^#\d+$/.test(term)) return row=>row.depth===term;
+        if (/^l\d+$/.test(term)) return row=>row.line===term;
+        return row=>row.text.includes(term);
+      });
+      const result={query,checks,items:terms.length ? [] : undefined,excluded:[],length:0};
+      if (terms.length) {
+        this.recent.set(query,result);
+        if (this.recent.size>6) this.recent.delete(this.recent.keys().next().value);
+      }
+      return result;
+    }
     filter(resetScroll) {
       // The stack only grows within this stop. A status update or another
       // page should not search every existing row again.
-      const query=this.search.value;
+      const terms=this.search.value.toLowerCase().replaceAll('\\','/').split(/\s+/).filter(Boolean);
+      const query=terms.join(' ');
       let anchor;
       if (this.filtered?.query!==query) {
-        if (resetScroll && !query) anchor=this.selected;
+        const prior=this.filtered;
+        if (resetScroll && prior?.items) {
+          prior.anchor=this.selected;
+          anchor=this.selected;
+        }
         if (resetScroll) this.expanded=false;
         this.select();
-        const terms=query.toLowerCase().replaceAll('\\','/').split(/\s+/).filter(Boolean);
-        const checks=terms.map(term=>{
-          if (/^#\d+$/.test(term)) return row=>row.depth===term;
-          if (/^l\d+$/.test(term)) return row=>row.line===term;
-          return row=>row.text.includes(term);
-        });
-        this.filtered={query,checks,items:terms.length ? [] : undefined,excluded:[],length:0};
+        this.filtered=this.matchingFrames(query,terms);
+        if (resetScroll && prior?.items && prior.query.startsWith(query+' ')) anchor??=this.filtered.anchor;
+        this.broaden.hidden=terms.length<2;
+        if (!this.broaden.hidden) {
+          this.broaden.title=this.t('移除最后一个筛选词','Remove last filter term')+' · '+terms.at(-1);
+          this.broaden.setAttribute('aria-label',this.broaden.title);
+        }
       }
       const result=this.filtered;
       while (result.length<this.rows.length) {
@@ -166,8 +207,8 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.notice.textContent=this.status || (count ? '' : this.rows.length ?
         this.t('已加载的栈帧中没有匹配项','No match in loaded frames') : this.t('没有可用栈帧','No frames available'));
       this.notice.hidden=!this.notice.textContent;
-      if (anchor) this.select(anchor,true);
-      else if (resetScroll) this.panel.scrollTop=0;
+      if (anchor && (!result.items || anchor.rank!==undefined)) this.select(anchor,true);
+      else if (resetScroll && !this.selected) this.panel.scrollTop=0;
     }
     addFrame(frame,index) {
       const {t}=this;
@@ -227,7 +268,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.token=state.token;this.session=state.sessionId;this.threadId=threadId;this.enabled=enabled;
         this.search.value=restore?.query || '';
         this.expanded=Boolean(restore?.expanded);
-        this.list.replaceChildren();this.rows=[];this.filtered=undefined;
+        this.list.replaceChildren();this.rows=[];this.filtered=undefined;this.recent.clear();
         this.threadSlot.replaceChildren();
         this.panel.scrollTop=0;
       }
