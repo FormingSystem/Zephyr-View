@@ -464,6 +464,37 @@ test('call filters share recent results and only narrow true prefixes on the sam
   assert.equal(find('status',{sites:sites.map(s=>({...s,args:'new'})),key:'down.c'}).length,0);
 });
 
+test('source ranges use a lazy line index and retain branch order and inclusive editor coordinates',()=>{
+  const source=ZephyrCallSources.mount({action(){}});
+  let reads=0;
+  const sites=Array.from({length:2000},(_,i)=>({
+    get line(){reads++;return 1+(i>>1);},column:i%2 ? 13 : 2,name:'emit',args:i%2?'right':'left'
+  }));
+  const row={sites,key:'emit'};
+  const find=query=>source.matchingSites(row,query.split(' '));
+  assert.equal(find('emit').length,2000);
+  assert.equal(reads,0);
+  assert.deepEqual(find('l2-3'),sites.slice(2,6));
+  reads=0;
+  assert.deepEqual(find('l22:14-l23:3'),sites.slice(43,45));
+  assert.ok(reads<=4,'an indexed lookup inspects only the two requested lines');
+  assert.deepEqual(find('right l22-23'),[sites[43],sites[45]]);
+  assert.deepEqual(find('l22:3-13'),[sites[42]]);
+  assert.deepEqual(find('l22:3-14'),[sites[42],sites[43]]);
+  assert.deepEqual(find('l22-24 l23-l25'),sites.slice(44,48));
+  assert.deepEqual(find('l0-7'),[]);
+  assert.deepEqual(find('l8-3'),[]);
+  assert.deepEqual(find('l8:14-3'),[]);
+  assert.deepEqual(find('l22-230 l230'),sites.slice(458,460));
+  const unordered=sites.slice(0,60).reverse();
+  assert.deepEqual(source.matchingSites({sites:unordered},['l22-23']),sites.slice(42,46).reverse());
+  const choice={rows:unordered.map(site=>({site,key:site.args}))};
+  const branch=query=>source.matchingBranches(choice,query.split(' ')).map(row=>row.site);
+  assert.deepEqual(branch('l23:3-14'),[sites[45],sites[44]]);
+  assert.deepEqual(branch('l22:14-l23:3'),[sites[44],sites[43]]);
+  assert.deepEqual(branch('l22-23 l22 right'),[sites[43]]);
+});
+
 test('reopening entry traces reuses four searches but never stale build evidence or draft choices',()=>{
   const site={direction:'call',name:'sink',line:8,column:3,targets:[0],conditional:true};
   const functions=Array.from({length:5},(_,id)=>({id,name:id?'task'+id:'sink',calls:id===1?[site]:[]}));

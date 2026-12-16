@@ -1242,6 +1242,9 @@ test('switch between function groups and source order without moving the editor 
     check(q('.call-filter').value==='not_in_source' && q('.call-empty') && document.activeElement===reveal &&
       messages.length===untouched && camera()===pose,'Escape restores the empty search without touching the camera');
     reveal.click();
+    filter('L2:12-L3:20');
+    check(order()===calls.slice(1,4).map(c=>c.id).join() && messages.length===untouched,
+      'a multi-line range excludes earlier columns without a jump');
     filter('L2');
     check(!q('.call-filter-back') && all('.call-site').length===3,'new line-only filter ends the preview and works across callees');
     all('.call-enter-site')[1].click();

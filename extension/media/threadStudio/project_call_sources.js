@@ -9,6 +9,43 @@ globalThis.ZephyrCallSources=(()=>{
   const byLocation=(a,b)=>a.site.line-b.site.line || a.site.column-b.site.column;
   const words=(...parts)=>parts.join(' ').toLowerCase();
 
+  // As in the handbook, a range includes both ends. Only the start
+  // of a call counts, with one-based columns as displayed in the editor.
+  function locationRange(token) {
+    const match=/^l(\d+)(?::(\d+)(?:-(?:l?(\d+):)?(\d+))?|-l?(\d+))?$/.exec(token);
+    if (!match) return;
+    if (match.slice(1).some(n=>n!==undefined && (!Number.isSafeInteger(+n) || +n<1))) return {first:1,last:0};
+    const [,line,column,endLine,endColumn,through]=match;
+    return {first:+line,last:+(through ?? endLine ?? line),
+      from:column ? +column-1 : 0,to:column ? +(endColumn ?? column)-1 : Infinity};
+  }
+
+  function within(site,{first,last,from,to}) {
+    const {line,column=0}=site;
+    return line>=first && line<=last && (line!==first || column>=from) && (line!==last || column<=to);
+  }
+
+  // Source-order batches use four bytes per site, allocated on the first
+  // location query. Unordered groups retain their original presentation order.
+  function lineSlice(row,recent,{first,last}) {
+    if (recent.lines===undefined) {
+      const lines=Uint32Array.from(row.sites,site=>site.line);
+      recent.lines=lines.some((line,i)=>i && line<lines[i-1]) ? null : lines;
+    }
+    const {lines}=recent;
+    if (!lines) return row.sites;
+    const boundary=line=>{
+      let lo=0,hi=lines.length;
+      while (lo<hi) {
+        const mid=(lo+hi)>>>1;
+        if (lines[mid]<line) lo=mid+1;
+        else hi=mid;
+      }
+      return lo;
+    };
+    return row.sites.slice(boundary(first),boundary(last+1));
+  }
+
   class sources {
     constructor(nav) {
       this.nav=nav;
@@ -340,16 +377,16 @@ globalThis.ZephyrCallSources=(()=>{
         for (const prior of recent.hits.values()) {
           // L4 and L42 are independent exact coordinates, not nested searches.
           if (prior.sites.length<sites.length && prior.tokens.every((word,i)=>
-            word===tokens[i] || (!/^l[\d:]*$/.test(word) && tokens[i]?.startsWith(word)))) sites=prior.sites;
+            word===tokens[i] || (!/^l[\dl:-]*$/.test(word) && tokens[i]?.startsWith(word)))) sites=prior.sites;
         }
       }
       // Each position, argument and condition must belong to one call.
       const tests=[];
       for (const token of tokens) {
-        const location=/^l(\d+)(?::(\d+))?$/.exec(token);
-        if (location) {
-          const line=Number(location[1]),column=Number(location[2])-1;
-          tests.push(site=>site.line===line && (location[2]===undefined || site.column===column));
+        const range=locationRange(token);
+        if (range) {
+          if (recent && sites===row.sites) sites=lineSlice(row,recent,range);
+          tests.unshift(site=>within(site,range));
         } else if (!row.key?.includes(token)) {
           tests.push(site=>row.targets?.get(site).key.includes(token) || this.describe(site).key.includes(token));
         }
@@ -698,9 +735,13 @@ globalThis.ZephyrCallSources=(()=>{
       const terms=[];
       let rows=choice.rows;
       for (const token of tokens) {
-        const location=/^l(\d+)(?::(\d+))?$/.exec(token);
-        if (!location) {
+        const range=locationRange(token);
+        if (!range) {
           terms.push(token.replaceAll('\\','/'));
+          continue;
+        }
+        if (range.first!==range.last || rows!==choice.rows) {
+          rows=rows.filter(row=>within(row.site,range));
           continue;
         }
         if (!choice.lines) {
@@ -711,9 +752,8 @@ globalThis.ZephyrCallSources=(()=>{
             choice.lines.get(line).push(row);
           }
         }
-        const line=Number(location[1]);
-        rows=rows===choice.rows?choice.lines.get(line) || []:rows.filter(row=>row.site.line===line);
-        if (location[2]) rows=rows.filter(row=>row.site.column+1===Number(location[2]));
+        rows=choice.lines.get(range.first) || [];
+        if (range.to!==Infinity) rows=rows.filter(row=>within(row.site,range));
       }
       return terms.length?rows.filter(row=>terms.every(term=>row.key.includes(term))):rows;
     }
@@ -901,7 +941,8 @@ globalThis.ZephyrCallSources=(()=>{
       if (this.query || searchable || scope) {
         const search=ThreadStudioUI.el('input','call-filter');
         search.type='search';
-        search.placeholder=list.matches('.call-direct-list,.call-choice-list')
+        const locations=list.matches('.call-direct-list,.call-choice-list');
+        search.placeholder=locations
           ? t('函数、参数、条件、文件或 L12:3','Call, argument, condition, file or L12:3')
           : t('筛选函数、路径或行列','Filter by function, path or location');
         if (list.classList.contains('call-entries')) {
@@ -909,9 +950,9 @@ globalThis.ZephyrCallSources=(()=>{
           search.title=t('多词匹配同一入口或同一调用点。待确认路径只查入口。',
             'Match all words in one entry or call. Pending routes match entries only.');
         }
-        search.setAttribute('aria-label',search.placeholder);
+        if (locations) search.title=search.placeholder+t('，支持范围 L20-40、L8:3-14',' · L20-40, L8:3-14');
+        search.setAttribute('aria-label',search.title || search.placeholder);
         if (scope) {
-          search.title=search.placeholder;
           search.placeholder=t('函数、参数或行列','Function, argument or line');
         }
         search.value=this.query;
