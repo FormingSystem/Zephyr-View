@@ -49,18 +49,19 @@ globalThis.ZephyrClassDiagram = (() => {
     }
     const labels=new Map(diagram.nodes.map(n=>[n.id,duplicates.has(n.name)?
       n.name+' · '+(n.file?n.file.split('/').pop()+' ':'')+'L'+n.line:n.name]));
-    return {nodes,groups,labels,initial,pages:new Map()};
+    return {nodes,groups,labels,initial,plans:new Map()};
   }
 
   // Keep the semantic pairs intact for shortest paths. A single pair can
   // represent thousands of fields, so bound the wire count as well as the
   // number of cards. All navigation uses the same source-ordered page plan.
-  function relationshipPages(index,focus) {
-    if (index.pages.has(focus)) return index.pages.get(focus);
-    const pages=[];
+  function relationshipPlan(index,focus) {
+    if (index.plans.has(focus)) return index.plans.get(focus);
+    const pages=[],first=new Map();
     let page;
     for (const [other,links] of index.groups.get(focus)) {
       if (links.length>compactMembers) {
+        first.set(other,pages.length);
         for (let start=0;start<links.length;start+=compactMembers) {
           const batch=links.slice(start,start+compactMembers);
           pages.push({groups:[[other,batch]],count:batch.length,start,total:links.length});
@@ -71,12 +72,18 @@ globalThis.ZephyrClassDiagram = (() => {
           page={groups:[],count:0};
           pages.push(page);
         }
+        first.set(other,pages.length-1);
         page.groups.push([other,links]);
         page.count+=links.length;
       }
     }
-    index.pages.set(focus,pages);
-    return pages;
+    const plan={pages,first};
+    index.plans.set(focus,plan);
+    return plan;
+  }
+
+  function relationshipPages(index,focus) {
+    return relationshipPlan(index,focus).pages;
   }
 
   function eachRelationship(index,focus,visit) {
@@ -1095,22 +1102,25 @@ globalThis.ZephyrClassDiagram = (() => {
     visit(id,viaCard=false) {
       if (id===this.focus || !this.index.nodes.has(id)) return;
       this.remember(this.back);this.forward=[];
-      let selected;
-      this.page=0;
+      let selected,keepLink;
       if (viaCard) {
-        const links=this.index.groups.get(id).find(([other])=>other===this.focus)?.[1] || [];
-        selected=links.find(({index})=>'edge:'+index===this.selected) || (links.length===1?links[0]:undefined);
-        // Preserve a browsed batch even when the reader has not picked a
-        // particular link. The reverse side can have different page numbers.
-        const anchor=selected || this.connections.find(link=>link.target.dataset.owner===id);
-        const page=relationshipPages(this.index,id).findIndex(({groups})=>groups.some(([other,batch])=>
-          other===this.focus && (!anchor || batch.some(link=>link.index===anchor.index))));
-        this.page=Math.max(0,page);
-      }
+        // A pair is ordered identically at both ends. Only its first page
+        // can move. Look up that page and inspect at most one visible batch.
+        const plan=relationshipPlan(this.index,this.focus);
+        const page=plan.pages[this.page];
+        const peers=this.connections.filter(link=>link.target.dataset.owner===id);
+        const picked=peers.find(link=>link.label.dataset.pick===this.selected);
+        keepLink=!!picked;
+        selected=picked || ((page.total || peers.length)===1?peers[0]:undefined);
+        const reverse=relationshipPlan(this.index,id);
+        this.page=reverse.first.get(this.focus)+(this.page-plan.first.get(id));
+      } else this.page=0;
       this.focus=id;
       this.selected=selected?'edge:'+selected.index:undefined;
       if (selected?.edge.member!==undefined) this.followMemberPage(selected.edge.from,selected.edge.member);
       this.render();this.canvas.scrollTo(0,0);
+      const anchor=keepLink && this.selection();
+      if (anchor) this.revealInCanvas(anchor,anchor,true);
       this.picker.focus({preventScroll:true});
     }
 

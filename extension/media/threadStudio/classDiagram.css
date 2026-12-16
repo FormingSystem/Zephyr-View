@@ -113,7 +113,7 @@
 .uml-hit {fill:none; stroke:transparent; stroke-width:11;pointer-events:stroke; cursor:pointer;}
 .uml-wire.uml-traced {stroke:var(--uml-action);stroke-width:3;}
 .uml-wires:has(.uml-traced) .uml-wire:not(.uml-traced) {stroke-opacity:.55;}
-.uml-card {align-self:center; grid-column:3; z-index:1; overflow:clip; display:flex; flex-direction:column; min-width:0;
+.uml-card {container-type:inline-size; align-self:center; grid-column:3; z-index:1; overflow:clip; display:flex; flex-direction:column; min-width:0;
   min-height:calc(34px + 14px * var(--uml-ports,0));
   border:1px solid var(--uml-border); border-radius:5px; background:var(--vscode-editor-background);}
 .uml-layout :is(.uml-card,.uml-lane) {grid-row:var(--uml-row);}
@@ -124,6 +124,16 @@
 .uml-workspace .uml-heading button[data-uml-pivot] {width:2.25em; flex:none; padding:.25em; color:var(--uml-action); text-align:center; border-left:1px solid var(--uml-border); outline-offset:-2px;}
 .uml-card button[data-uml-member] {font: .95em/1.45 var(--vscode-editor-font-family,monospace);}
 .uml-stereotype {display:block; font:500 .82em var(--vscode-font-family); color:var(--vscode-descriptionForeground); margin-bottom:.15em;}
+/* Reserve space for the pivot only beside the metadata on narrow cards.
+   Long type names can use the full width, even in a stacked split. */
+@container (width < 230px) {
+  .uml-card:not(.uml-focus) .uml-heading {display:grid; grid-template-columns:minmax(0,1fr);}
+  .uml-card:not(.uml-focus) .uml-heading button {grid-area:1/1;}
+  .uml-workspace .uml-heading button[data-uml-pivot] {justify-self:end; align-self:start; min-height:1.8em;}
+  .uml-card:not(.uml-focus) .uml-stereotype {padding-inline-end:2.75em; min-height:1.8em;}
+  .uml-card .uml-heading button[data-uml-type] {padding-inline:.4em;}
+  .uml-heading button[data-uml-type] > span {display:block; text-wrap:balance;}
+}
 .uml-origin {margin-inline-start:.6em; color:var(--vscode-textLink-foreground); overflow-wrap:anywhere;}
 .uml-conditional {display:inline; margin-inline-start:.35em; color:var(--vscode-editorWarning-foreground);}
 .uml-card button[data-more] {color:var(--uml-action); font-size:.92em;}

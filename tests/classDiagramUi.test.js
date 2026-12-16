@@ -620,8 +620,8 @@ function check_parallel_fields(check,t) {
     {id:'port',name:'Port',kind:'struct',line:2,members:[]}];
   const edges=members.map(({line},i)=>({from:'hub',to:'port',member:i,line,label:'rx_'+(i+1),kind:'association'}));
   view.update({nodes,edges},false,uri,1);
-  const plan=view.index.pages.get('hub');
-  check(plan.length===240 && !view.index.rows && !view.index.adjacent && view.connections.length===5 &&
+  const plan=view.index.plans.get('hub');
+  check(plan.pages.length===240 && !view.index.rows && !view.index.adjacent && view.connections.length===5 &&
     view.grid.querySelectorAll('.uml-hit').length===5 && view.grid.clientHeight<1200,'bound a 1200-field pair before building search rows');
   const seek=()=>q('.uml-relationship-seek input');
   const preview=value=>{
@@ -643,7 +643,7 @@ function check_parallel_fields(check,t) {
   preview(1);commit();
   q('.uml-footer button:last-child').click();
   check(q('.uml-adjacent-find').textContent.includes('6–10 / 1200') && q('[data-uml-member]').dataset.memberIndex==='5' &&
-    q('button[data-uml-edge]').dataset.umlEdge==='5' && view.index.pages.get('hub')===plan,'advance the compact declarations with the wires');
+    q('button[data-uml-edge]').dataset.umlEdge==='5' && view.index.plans.get('hub')===plan,'advance the compact declarations with the wires');
   const canvas=view.canvas.getBoundingClientRect();
   if (canvas.width>660) {
     const wire=q('path[data-uml-edge="5"]'),point=wire.getPointAtLength(0).matrixTransform(wire.getScreenCTM());
@@ -854,6 +854,19 @@ function check_parallel_fields(check,t) {
     view.root.querySelectorAll('[data-uml-member]').length===5,'a source hop into a medium pair keeps the compact window');
   q('[data-more]').click();
   check(view.root.querySelectorAll('[data-uml-member]').length===27,'an explicit expansion still shows all declarations');
+
+  const extra={id:'local',name:'LocalPort',kind:'struct',line:3,members:[]};
+  const prefix={from:'local',to:'port',kind:'association',line:4,label:'near'};
+  view.update({nodes:[{...nodes[0],members:members.slice(0,26)},nodes[1],extra],edges:[prefix,...edges.slice(0,26)]},false,uri,4);
+  check(view.follow_line(125,uri) && view.page===5,'select a one-item remainder in the last batch');
+  q('[data-uml-pivot="port"]').click();
+  check(view.page===6 && q('.uml-hit.picked').dataset.umlEdge==='26','account for preceding groups on the reverse side');
+  const reverse=view.index.plans.get('port');
+  q('.uml-focus [data-uml-type]').click();
+  q('[data-uml-pivot="hub"]').click();
+  check(view.page===5 && !view.selected,'one remaining item is not a unique relationship');
+  q('[data-uml-pivot="port"]').click();
+  check(view.page===6 && view.index.plans.get('port')===reverse,'reuse the reverse page index when returning');
   view.dispose();view.root.remove();
 }
 
@@ -1013,6 +1026,7 @@ async function exercise() {
     const members=Array.from({length:7},(_,i)=>({name:'uint32_t value'+i,line:10+i}));
     const nodes=['card','function','channel','token','bus','driver'].map((id,i)=>({id,name:id,kind:'struct',line:1+i,members:i?[]:members}));
     nodes[1].members.push({name:'struct card *owner',line:30});
+    nodes[5].name='NetworkFrameQueue';
     const edges=nodes.slice(1).map((node,i)=>({from:'card',to:node.id,line:20+i,kind:'composition',label:'field'+i}));
     edges.push({from:'function',to:'card',kind:'association',line:30,label:'owner',conditional:true},
       {from:'card',to:'card',kind:'association',line:33,label:'next'});
@@ -1087,9 +1101,19 @@ async function exercise() {
     canvas.style.maxHeight='160px';canvas.scrollTop=90;
     const scroll=canvas.scrollTop,zoom=q('.uml-zoom output').textContent;
     pivot('driver');
-    check(scroll>0 && canvas.scrollTop===0 && picker.value==='driver' && q('.uml-forward').disabled,'new branch forgets forward history');
+    check(scroll>0 && picker.value==='driver' && q('.uml-forward').disabled,'new branch forgets forward history');
+    const wireRect=q('button[data-uml-edge="4"]').getBoundingClientRect(),viewport=canvas.getBoundingClientRect();
+    check(wireRect.top>=viewport.top-2 && wireRect.bottom<=viewport.bottom+2 && line===24,
+      'pivot keeps the exact selected link in sight without reopening source');
     q('[data-more="card"]').click();
     q('.uml-zoom button:last-child').click();
+    pivot('card');
+    const heading=q('[data-owner="driver"] .uml-heading'),name=heading.querySelector('[data-uml-type] > span');
+    const title=name.getBoundingClientRect(),action=heading.querySelector('[data-uml-pivot]').getBoundingClientRect();
+    check(title.top>=action.bottom || title.right<=action.left,'pivot action stays clear of the type identifier');
+    check(title.height<=parseFloat(getComputedStyle(name).lineHeight)+1 && heading.scrollWidth<=heading.clientWidth+1,
+      'use the complete narrow heading for a type name');
+    back();
     back();
     check(picker.value==='card' && q('[data-uml-focus]')===picker && document.activeElement===picker,'reuse type picker and restore focus');
     check(q('[data-uml-member="uint32_t value6"]') && q('.uml-zoom output').textContent===zoom,'restore expanded members and zoom');
