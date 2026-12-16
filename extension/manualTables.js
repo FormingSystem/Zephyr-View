@@ -2,7 +2,7 @@
 
 // Top-level RST tables, including a shared leading label. Coordinates reference the
 // original section so searches, code links and editor jumps use the same text.
-const directive=/^\.\.[ \t]+(?:list-)?table::[ \t]*/i;
+const directive=/^\.\.[ \t]+(?:(?:list|csv)-)?table::[ \t]*/i;
 const border=/^\+(?:-+\+){2,}$/;
 const indexed=new WeakMap();
 const noTables=[];
@@ -211,10 +211,17 @@ function readTable(body,lines,start,end,bare=false) {
   const heading=lines[start], title=bare ? '' : heading[0].match(directive)[0];
   const from=heading.index,to=lines[end-1].index+lines[end-1][0].length;
   if (to-from>65536) return;
-  let i=bare ? start : start+1,head=0,weights;
+  const csv=/csv-table/i.test(title);
+  let i=bare ? start : start+1,head=0,weights,header;
   while (!bare && i<end && lines[i][0].trim()) {
-    const option=/^[ \t]+:(header-rows|widths|width|align|name|class|stub-columns):[ \t]*(.*?)\s*$/i.exec(lines[i][0]);
+    const option=/^[ \t]+:(header-rows|header|widths|width|align|name|class|stub-columns):[ \t]*(.*?)\s*$/i.exec(lines[i][0]);
     if (!option) return;
+    if (option[1].toLowerCase()==='header') {
+      if (!csv || header || !option[2]) return;
+      const at=lines[i].index+lines[i][0].trimEnd().length-option[2].length;
+      header=csvRows(body,at,at+option[2].length)?.[0];
+      if (!header) return;
+    }
     if (option[1].toLowerCase()==='widths' && option[2].length<=384)
       weights=option[2].split(/[, \t]+/).map(Number);
     if (option[1].toLowerCase()==='header-rows') {
@@ -225,8 +232,14 @@ function readTable(body,lines,start,end,bare=false) {
   }
   while (i<end && !lines[i][0].trim()) i++;
   if (i===end) return;
-  const grid=!/list-table/i.test(title);
-  let parsed=grid ? gridRows(lines,i,end) : {head,rows:listRows(body,lines,i,end)};
+  const grid=!csv && !/list-table/i.test(title);
+  let parsed;
+  if (csv) {
+    const rows=csvRows(body,lines[i].index,to);
+    if (!rows || (header && head)) return;
+    if (header) rows.unshift(header);
+    parsed={head:header?1:head,rows};
+  } else parsed=grid ? gridRows(lines,i,end) : {head,rows:listRows(body,lines,i,end)};
   if (grid && !parsed && !bare && to-from<=8192) parsed=fieldGrid(lines,i,end);
   if (grid && !parsed && !bare) parsed=simpleRows(lines,i,end);
   if (!parsed?.rows) return;
@@ -236,7 +249,7 @@ function readTable(body,lines,start,end,bare=false) {
   if (!width || width>64 || rows.length<=head || rows.some(r=>r.cells.length!==width)) return;
   const headers=Array.from(rows[0].cells,c=>{
     if (!head || !c || c.span>1) return '';
-    const text=c.parts ? c.parts.map(p=>body.slice(p.start,p.end)).join(' ') : body.slice(c.start,c.end);
+    const text=c.parts ? c.parts.map(p=>body.slice(p.start,p.end)).join(c.escaped?'':' ') : body.slice(c.start,c.end);
     return rstLabel(text).slice(0,64);
   });
   for (const row of rows) {
@@ -255,6 +268,58 @@ function readTable(body,lines,start,end,bare=false) {
     if (weights.every(n=>n*width*3>=sum)) widths=weights.map(n=>100*n/sum);
   }
   return {from,to,caption:from+title.length,captionEnd:bare ? from : from+heading[0].length,headers,head,rows,widths,fields:parsed.fields,simple:parsed.simple};
+}
+
+// Inline CSV only. Keep source offsets instead of round-tripping through
+// decoded strings. A quoted field may span several physical source lines.
+function csvRows(body,at,end) {
+  const rows=[];
+  let count=0;
+  function padding() {
+    while (at<end && (body[at]===' ' || body[at]==='\t')) at++;
+  }
+  while (at<end) {
+    const start=at,cells=[];
+    padding();
+    if (body[at]==='\n') {at++;continue;}
+    if (at===end) break;
+    for (;;) {
+      if (++count>2048 || cells.length>=64) return;
+      padding();
+      if (body[at]==='"') {
+        const cell={start:++at};
+        let part=at;
+        while (at<end) {
+          if (body[at]!=='"') {at++;continue;}
+          if (at+1>=end || body[at+1]!=='"') break;
+          // Both source quotes represent a single visible quote. Split only
+          // here so text following it retains its exact UTF-16 column.
+          (cell.parts??=[]).push({start:part,end:at+1});
+          at+=2;
+          part=at;
+        }
+        if (at>=end) return;
+        if (cell.parts) {
+          cell.escaped=true;
+          if (part<at) cell.parts.push({start:part,end:at});
+        }
+        cell.end=at++;
+        cells.push(cell);
+        padding();
+      } else {
+        const from=at;
+        while (at<end && body[at]!==',' && body[at]!=='\n') at++;
+        let to=at;
+        while (to>from && /[ \t]/.test(body[to-1])) to--;
+        cells.push({start:from,end:to});
+      }
+      if (at===end || body[at]==='\n') break;
+      if (body[at++]!==',') return;
+    }
+    rows.push({start,cells});
+    at++;
+  }
+  return rows;
 }
 
 function listRows(body,lines,i,end) {
@@ -325,7 +390,7 @@ function tablesFor(row) {
   if (row.kind!=='doc' || row.block || !row.file.endsWith('.rst')) return noTables;
   if (indexed.has(row)) return indexed.get(row);
   const {body}=row,tables=[];
-  if (/^(?:\.\.[ \t]+(?:list-)?table::|\+-+\+)/im.test(body)) {
+  if (/^(?:\.\.[ \t]+(?:(?:list|csv)-)?table::|\+-+\+)/im.test(body)) {
     const lines=[...body.matchAll(/^.*$/gm)];
     for (let i=0;i<lines.length;i++) {
       if (border.test(lines[i][0].trimEnd()) && (!i || !lines[i-1][0].trim())) {

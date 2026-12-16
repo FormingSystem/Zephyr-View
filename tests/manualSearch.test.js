@@ -1475,6 +1475,50 @@ test('Markdown table matches follow parsed rows, retain exact columns and share 
   assert.equal(only.active.inside,undefined);
 });
 
+test('Zephyr inline CSV preserves quoted text, multiline roles and the source of each column',()=>{
+  const index=new ManualIndex();
+  const lines=['Ports','=====','','.. csv-table:: **Commands**','   :header: "Command", "Use, with options"',
+    '   :widths: 25 75','','   "net ""test"" FIFO", "Enable, then check',
+    '   :kconfig:option:`FIFO` and ""quoted"" FIFO."','   FIFO,','   other,FIFO'];
+  index.add('doc','doc/io.rst',lines.join('\r\n'));
+  const [item]=index.search({query:'FIFO'}).items;
+  const tokens=item.markdown.tokens;
+  assert.equal(tokens.filter(t=>t.nesting===1 && t.tag==='td').length,6);
+  assert.deepEqual(tokens.filter(t=>t.columnWidth).map(t=>t.columnWidth),[25,75]);
+  const text=tokens.map(t=>t.text).join('');
+  assert.ok(text.includes('net "test" FIFO'));
+  assert.ok(text.includes('"quoted" FIFO.'));
+  assert.deepEqual(index.matchPage(item,0).columns,[[1,'Command'],[2,'Use, with options']]);
+  const page=index.matchPage(item,0,'@col:2');
+  assert.deepEqual(page.rows.map(r=>[r.line,r.column]),[
+    [9,lines[8].indexOf('FIFO')],[9,lines[8].lastIndexOf('FIFO')],[11,9]]);
+  assert.equal(page.rows[0].context,'net "test" FIFO');
+  assert.deepEqual(index.matchPage(item,0,'@col:1 quoted').rows.map(r=>r.at),[0]);
+  for (const t of tokens) if (t.offset!==undefined)
+    assert.equal(item.preview.slice(t.offset,t.offset+t.text.length),t.text);
+});
+
+test('CSV pages repeat the header without borrowing hit coordinates or reading external sources',()=>{
+  const index=new ManualIndex();
+  const lines=['.. csv-table::','   :header-rows: 1','','   Name,Action',
+    ...Array.from({length:36},(_,n)=>'   param'+n+', FIFO'),
+    '','.. csv-table::','   :file: other.csv','','   a,FIFO',
+    '','.. csv-table::','   :url: https://example.com/data.csv','','   b,FIFO',
+    '','.. csv-table::','   :header: x,y','','   c,FIFO,extra',
+    '','.. csv-table::','   :header: x,y','','   d,"FIFO','','Text after tables. '.repeat(600)];
+  index.add('doc','doc/io.rst',lines.join('\n'));
+  const [item]=index.search({query:'FIFO'}).items;
+  assert.equal(item.point.total,40);
+  assert.equal(index.matchPage(item,0,'@col:2').total,36);
+  const last=index.occurrence(item,35,false,'@col:2');
+  assert.equal(last.line,40);
+  assert.equal(last.point.column,lines[39].indexOf('FIFO'));
+  assert.equal(last.markdown.tokens.filter(t=>t.nesting===1 && t.tag==='th').length,2);
+  assert.equal(last.markdown.tokens.filter(t=>t.nesting===1 && t.tag==='td').length,8);
+  for (const t of last.markdown.tokens) if (t.offset!==undefined)
+    assert.equal(last.preview.slice(t.offset,t.offset+t.text.length),t.text);
+});
+
 test('Zephyr list-tables use original lines and selectable columns across prose, markup and nested items',()=>{
   const index=new ManualIndex();
   const lines=['Ports','=====','','FIFO outside','','.. list-table:: **Routes**','   :widths: 10 20',

@@ -392,7 +392,7 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isMarkup) {
 
   // A wrapped reference can span several grid lines. Parse its joined
   // label once, then map each visible fragment back to its source column.
-  function gridContent(parts,repeat) {
+  function gridContent(parts,repeat,escaped=false) {
     if (!repeat && parts.length===1) {
       const {start,end}=parts[0];
       if (!preview.slice(start-begin,end-begin).endsWith('|br|')) return inline(start-begin,end-begin);
@@ -436,12 +436,12 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isMarkup) {
       const offset=part.start-begin;
       const raw=body.slice(part.start,part.end);
       const value=raw.replace(/(?:^|\s+)\|br\|$/,'');
-      if (last!==undefined && (part.line>last+1 || /^[-*+]\s/.test(value))) {
+      if (!escaped && last!==undefined && (part.line>last+1 || /^[-*+]\s/.test(value))) {
         flush();
         tokens.push({tag:'br'});
       }
       if (value) {
-        if (source) source+=' ';
+        if (source && !escaped) source+=' ';
         if (!repeat) spans.push({start:source.length,end:source.length+value.length,offset});
         source+=value;
       }
@@ -506,7 +506,7 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isMarkup) {
           if (end>at+1) tokens.at(-1).rowSpan=end-at;
         }
         if (widths && (tag==='th' || (!head && row===rows[first]))) tokens.at(-1).columnWidth=widths[index];
-        if (cell.parts) gridContent(cell.parts,repeat || carried);
+        if (cell.parts) gridContent(cell.parts,repeat || carried,cell.escaped);
         else if (repeat && !cell.blocks && !cell.items) {
           const source=body.slice(cell.start,cell.end);
           inline(0,source.length,source,true);
@@ -982,7 +982,7 @@ function dataRow(positions,id) {
 }
 
 function cellText(body,cell) {
-  return cell.parts ? cell.parts.map(p=>body.slice(p.start,p.end)).join(' ') : body.slice(cell.start,cell.end);
+  return cell.parts ? cell.parts.map(p=>body.slice(p.start,p.end)).join(cell.escaped?'':' ') : body.slice(cell.start,cell.end);
 }
 
 // The display string can differ from the stored source (links, entities,
