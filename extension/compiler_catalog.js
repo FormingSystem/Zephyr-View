@@ -33,7 +33,10 @@ function metadataVersion(file) {
 }
 
 async function declaration(file) {
-  const version=await metadataVersion(file);
+  return readDeclaration(await metadataVersion(file));
+}
+
+async function readDeclaration(version) {
   if (!version) return '';
   const {source,key,size}=version;
   if (size>64n*1024n) return probeCompilerPath('large-declaration',key,()=>text(source));
@@ -796,6 +799,16 @@ async function toolchain_variants(base,root=base) {
   });
 }
 
+// find_package checks <config>-version.cmake before <config>Version.cmake.
+// Probe both names in parallel on slow mounts but read only the winner.
+async function sdkVersionScript(sdk) {
+  const [preferred,alternate]=await Promise.all([
+    metadataVersion(path.join(sdk,'cmake','Zephyr-sdkConfig-version.cmake')),
+    metadataVersion(path.join(sdk,'cmake','Zephyr-sdkConfigVersion.cmake'))
+  ]);
+  return readDeclaration(preferred ?? alternate);
+}
+
 // A checkout determines which SDK versions and compiler families it can use.
 // Resolve these gates before touching optional toolchains on a slow mount.
 async function sdk_metadata(sdk, base) {
@@ -804,7 +817,7 @@ async function sdk_metadata(sdk, base) {
   const [host_tools,version,version_script] = await Promise.all([
     declaration(path.join(base,'cmake','modules','FindHostTools.cmake')),
     declaration(path.join(sdk,'sdk_version')),
-    declaration(path.join(sdk,'cmake','Zephyr-sdkConfigVersion.cmake'))
+    sdkVersionScript(sdk)
   ]);
   const [host,compatibility,rules]=await Promise.all([
     readRequirements(host_tools),readRequirements(version_script),readIntegration(integration)

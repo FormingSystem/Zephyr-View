@@ -1567,6 +1567,34 @@ test('SDK EXACT honors a package version file comparing the original strings',as
   assert.ok((await options()).options.some(item=>item.family==='llvm'),'refresh the exact version gate after SDK selection');
 });
 
+test('SDK compatibility follows CMake precedence for -version.cmake before Version.cmake',async t=>{
+  const {base,sdk}=await fixture(t);
+  await put(base,'cmake/modules/FindHostTools.cmake',
+    'find_package(Zephyr-sdk 1.0)\nset(TOOLCHAIN_VARIANT_COMPILER ${_compiler})');
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const floor=version=>'set(ZEPHYR_SDK_MINIMUM_COMPATIBLE_VERSION '+version+')';
+  const classic=await put(sdk,'cmake/Zephyr-sdkConfigVersion.cmake',floor('1.1'));
+  const dash=await put(sdk,'cmake/Zephyr-sdkConfig-version.cmake',floor('1.0'));
+  const read=fs.readFile,seen=[];
+  t.mock.method(fs,'readFile',async (name,...args)=>{
+    if (name===classic || name===dash) seen.push(name);
+    return read(name,...args);
+  });
+  const pick=()=>catalog.sdk_catalog(sdk,base,{arch:'arm'});
+  const variants=async()=> (await pick()).options.map(row=>row.family);
+  assert.deepEqual(await variants(),['gnu','llvm']);
+  assert.deepEqual(await variants(),['gnu','llvm']);
+  assert.deepEqual(seen,[dash],'read and cache only the selected script');
+  await fs.unlink(dash);
+  assert.equal((await pick()).reason,'unsupported','fall back to Version.cmake after removal');
+  await fs.writeFile(classic,floor('1.0'));
+  assert.deepEqual(await variants(),['gnu','llvm']);
+  await fs.writeFile(dash,floor('1.1'));
+  assert.equal((await pick()).reason,'unsupported','a new -version.cmake supersedes a cached Version.cmake');
+  await fs.unlink(classic);
+  assert.equal((await pick()).reason,'unsupported','the alternative name works on its own');
+});
+
 test('SDK choices reuse parsed checkout requirements and notice version and family edits',async t=>{
   const {base,sdk}=await fixture(t);
   const {sdkConstraints}=require('../extension/toolchainDiscoveryCache');
