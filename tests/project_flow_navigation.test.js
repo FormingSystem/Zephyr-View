@@ -295,6 +295,12 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       check(document.activeElement.closest('.pan-link').textContent.includes('case 29'),'reverse search wraps');
       press('Escape');
       check(document.activeElement===lookup() && !inspectorPreview().length,'Esc returns focus and drops the preview');
+      const inspected=relations()[5];
+      narrow('L4-38');
+      check(relations()[4]===inspected && inspected.classList.contains('relation-anchor'),
+        'keep the inspected edge as its index changes across a filter edit');
+      narrow('L3-32');
+      check(relations()[5]===inspected && !inspectorPreview().length,'no preview while editing');
       press('Escape');
       check(!lookup().value && canvas.info.querySelector('.relation-anchor')?.textContent.includes('case 29'),
         'clearing filter keeps the match among unfiltered peers');
@@ -399,6 +405,13 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       const matches=menu.rows;
       field().focus();press('F3',true);
       check(document.activeElement.textContent.includes('case 29') && menu.start===24,'previous wraps to last match');
+      const reviewed=document.activeElement;
+      field().focus();terms('L3-38');
+      check(menu.start===24 && branches()[5]===reviewed && reviewed.classList.contains('step-anchor'),
+        'keep the same branch and its button when broadening the query');
+      press('ArrowDown');check(document.activeElement===reviewed && menu.matchAt===29,'focus uses the new rank');
+      field().focus();terms('L7-32');
+      check(branches()[1]===reviewed && menu.matchAt===25,'narrow without losing the anchor');
       nearby.click();
       check(!seek.hidden && menu.start===24 && branches()[5].classList.contains('step-hit') &&
         branches()[5].textContent.includes('26/26'),'context centered on a later filtered page');
