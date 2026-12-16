@@ -378,3 +378,25 @@ test('both bundled guide editions keep tables, image paths, links and complete c
     assert.ok(animation.markdown.images.some(url=>url.includes('program-authoring')));
   }
 });
+
+test('table click ranks follow source matches across hidden links, escaped cells and clipped windows',()=>{
+  const index=new ManualIndex();
+  const lines=['# Status','[label](bus.md)','', 'Left | Right','--- | ---',
+    ...Array.from({length:480},(_,i)=>'R'+i+' bus\\|bus | **bus**')];
+  index.add('doc','bus.md',lines.join('\n'));
+  const item=index.search({query:'bus',kind:'doc'}).items[0];
+  assert.equal(item.point.total,1441);
+  const small=new ManualIndex();
+  small.add('doc','board.md','# Bus status\nLeft | Right\n--- | ---\nflag | flag');
+  const hit=small.search({query:'flag'}).items[0];
+  assert.deepEqual(small.tableMatches(hit),{first:0,matches:[hit.point.offset,hit.point.offset+7]});
+  assert.equal(small.positionTables.size,0,'a preview does not index the whole chapter');
+  for (const at of [1,2,3,743,1440]) {
+    const hit=index.occurrence(item,at);
+    const {first,matches}=index.tableMatches(hit);
+    assert.equal(matches[at-first],hit.point.offset);
+    assert.ok(matches.every(offset=>hit.preview.slice(offset,offset+3)==='bus'));
+    if (at>10) assert.ok(first>0);
+  }
+  assert.equal(index.tableMatches({...item,id:'0:0'}),undefined);
+});

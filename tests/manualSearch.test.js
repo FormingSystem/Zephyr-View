@@ -3051,8 +3051,10 @@ function exercise(markdown) {
     send({...walkPage,session:8,sequence:46,kind:'guide',items:[{...markdown.cells[0],windowId:27}]});
     if (!wide) document.querySelector('summary').click();
     const originalTable=document.querySelector('.manual-markdown table');
-    const visitCell=at=>{
-      check(!key(document.body,'F3') && messages.at(-1).at===at,'next cell '+at);
+    const visitCell=(at,click=false)=>{
+      if (click) originalTable.querySelector('mark[data-rank="'+at+'"]').click();
+      else check(!key(document.body,'F3'),'next cell '+at);
+      check(messages.at(-1).type==='occurrence' && messages.at(-1).at===at,'request cell '+at);
       check(messages.at(-1).windowId===27,'request the visible window');
       const {preview,markdown:tokens,...patch}=markdown.cells[at];
       send({type:'occurrence',item:{...patch,windowId:14},session:8,sequence:46});
@@ -3062,7 +3064,7 @@ function exercise(markdown) {
     visitCell(1);
     check(originalTable.isConnected && originalTable.querySelector('.md-active-column').textContent==='Right' &&
       originalTable.querySelector('.md-active-cell strong .current-hit'),'reuse table across formatted cells');
-    visitCell(2);visitCell(3);
+    visitCell(2);visitCell(3,true);
     check(originalTable.isConnected && originalTable.querySelector('.md-active-column').textContent==='Left' &&
       originalTable.querySelectorAll('.md-active-cell').length===1 &&
       originalTable.querySelector('.md-active-cell mark:last-of-type.current-hit'),'move within a cell');
@@ -3108,6 +3110,7 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
       'bus | **bus**','bus bus | x','','Step | Link','--- | ---','1 | [bus](api.md)'].join('\n'));
     const cell=grid.search({query:'bus',kind:'guide'}).items[0];
     const cells=[0,1,2,3,4].map(at=>grid.occurrence(cell,at));
+    cells[0]={...cells[0],markdown:{...cells[0].markdown,ranks:grid.tableMatches(cell)}};
     const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';

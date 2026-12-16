@@ -1455,6 +1455,36 @@ class ManualIndex {
     return current;
   }
 
+  // A rendered cell can omit Markdown punctuation, URLs and other hits.
+  // Send source ranks for the visible window once, never infer them from
+  // the order of marks in the DOM. Example hits are block-relative.
+  tableMatches(item) {
+    if (!(item.point?.total>1) || typeof item.id!=='number' ||
+        !item.markdown?.tokens.some(token=>token.tag==='table')) return;
+    const row=this.rowFor(item.id);
+    if (!row?.markdown) return;
+    // Search sends up to twenty first hits. Scan only their small excerpts
+    // so an unopened chapter cannot evict the active position tables.
+    const limit=2048;
+    if (item.point.at===0 && !row.markdown.original) {
+      const pattern=matchPattern(item.match,item.point.exact);
+      pattern.lastIndex=item.point.offset;
+      const matches=[];
+      let hit;
+      while (matches.length<limit && (hit=pattern.exec(item.preview))) matches.push(hit.index);
+      return {first:0,matches};
+    }
+    const positions=this.positions(item,row);
+    if (!positions) return;
+    const {offsets}=positions;
+    const begin=offsets[item.point.at]-item.point.offset;
+    const first=occurrencesBefore(offsets,begin);
+    const end=Math.min(first+limit,occurrencesBefore(offsets,begin+item.preview.length));
+    const matches=[];
+    for (let i=first;i<end;i++) matches.push(offsets[i]-begin);
+    return {first,matches};
+  }
+
   matchPage(item,at,filter='',anchor) {
     if (!item?.point || !Number.isSafeInteger(at) || at<0 || at>=item.point.total) return;
     if (typeof filter!=='string' || filter.length>120) return;
@@ -1680,7 +1710,11 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
     const windowId=windows.get(item.markdown);
     const reuse=shown===windowId && delivered.get(item.id)===windowId;
     delivered.set(item.id,windowId);
-    if (!reuse) return {...item,windowId};
+    if (!reuse) {
+      const ranks=!scanning && index.tableMatches(item);
+      if (ranks) return {...item,windowId,markdown:{...item.markdown,ranks}};
+      return {...item,windowId};
+    }
     const {markdown,preview,...location}=item;
     return {...location,windowId};
   }

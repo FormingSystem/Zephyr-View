@@ -139,8 +139,8 @@ function createManual(api,context,target) {
   // displayable guide images, with null placeholders to preserve numbering.
   function displayItem(item) {
     if (!item.markdown) return item;
-    const {tokens,images}=item.markdown;
-    return {...item,markdown:{tokens,images:images.map(src=>
+    const {tokens,images,ranks}=item.markdown;
+    return {...item,markdown:{tokens,...(ranks && {ranks}),images:images.map(src=>
       guideImage(api,panel.webview,context.extensionUri,item,src) ?? null)}};
   }
   function refreshSetting() {

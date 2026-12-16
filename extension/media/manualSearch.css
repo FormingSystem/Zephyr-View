@@ -437,6 +437,12 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
   border-radius:4px;
 }
 .md-alt {color:var(--vscode-descriptionForeground,GrayText);font-style:italic;}
+.preview:not(:has(.clear-section,.match-column-toggle[aria-pressed=true])) mark[data-rank]:not(.current-hit):hover {
+  cursor:pointer;
+  outline:1px solid var(--vscode-focusBorder,Highlight);
+  text-decoration:underline;
+  text-underline-offset:2px;
+}
 .manual-markdown tbody tr:has(.md-active-cell) {
   background:var(--vscode-editor-lineHighlightBackground,rgba(128,128,128,.07));
 }

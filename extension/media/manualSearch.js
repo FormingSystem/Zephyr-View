@@ -1805,8 +1805,27 @@
     }
   }
 
+  function enableTableHits(table,marks,ranks) {
+    if (!ranks || !marks.size) return;
+    let available=false;
+    for (const [offset,mark] of marks) {
+      const rank=ranks.get(offset);
+      if (rank===undefined || mark.closest('button')) continue;
+      mark.dataset.rank=rank;
+      available=true;
+    }
+    if (!available) return;
+    table.addEventListener('click',event=>{
+      const mark=event.target.closest('mark[data-rank]:not(.current-hit)');
+      if (!mark || event.defaultPrevented || !window.getSelection().isCollapsed) return;
+      const item=selectedItem();
+      if (!table.isConnected || !item || item.narrow || !item.markdown?.ranks) return;
+      requestPoint(item,Number(mark.dataset.rank));
+    });
+  }
+
   function reusableTable(prior,item) {
-    if (!prior || !item.point || prior.preview!==item.preview || prior.match!==item.match ||
+    if (!prior || !item.point || prior.windowId!==item.windowId || prior.preview!==item.preview || prior.match!==item.match ||
         prior.inSection!==item.inSection || prior.tableRows?.first!==item.tableRows?.first) return;
     const table=document.querySelector('.preview td.md-active-cell')?.closest('table');
     const state=tableHits.get(table);
@@ -1828,6 +1847,8 @@
     const refs=new Set(item.references), noRefs=new Set();
     const examples=new Map(item.examples?.map((sample,i)=>[sample.start,i]));
     const reuse=reusableTable(prior,item);
+    const {ranks}=item.markdown;
+    let sourceRanks;
     let parent=body, inLink=false, table;
     const {tokens}=item.markdown;
     for (let i=0;i<tokens.length;i++) {
@@ -1842,6 +1863,10 @@
         if (tag==='a') inLink=false;
         if (tag==='table') {
           labelColumns(parent);
+          if (ranks && table.marks.size) {
+            sourceRanks ??= new Map(ranks.matches.map((offset,i)=>[offset,ranks.first+i]));
+            enableTableHits(parent,table.marks,sourceRanks);
+          }
           if (table.marks.has(item.point?.offset) && !parent.querySelector('button,img')) {
             tableHits.set(parent,{...table,end:i,item});
           }
