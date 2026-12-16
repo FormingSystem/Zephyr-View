@@ -1115,6 +1115,36 @@ function check_parallel_fields(check,t) {
   check(view.focus==='hub' && view.selected==='edge:1' && jumps.length===countBefore+1 &&
     !view.index.rows && !view.index.lines && !view.index.memberLists && !view.index.adjacent,
     'Forward does not jump back to the editor or build full search indexes');
+
+  // A long expanded card puts the lane well below the initial viewport,
+  // both in a stacked split and between two side-by-side cards.
+  view.update({nodes:[{...nodes[0],members:members.slice(0,60)},nodes[1]],edges:edges.slice(0,60)},
+    false,'file:///scroll.h',8);
+  view.canvas.style.maxHeight='270px';
+  q('[data-more="hub"]').click();
+  const cards=[...view.grid.querySelectorAll('[data-owner]')];
+  const rowsBefore=[...view.grid.querySelectorAll('[data-member-index]')];
+  const laneCenter=()=>{
+    const middle=view.connections[2].label.getBoundingClientRect();
+    return middle.top+middle.height/2-view.canvas.getBoundingClientRect().top;
+  };
+  view.canvas.scrollTop+=laneCenter()-view.canvas.clientHeight/2;
+  const laneScroll=view.canvas.scrollTop,laneCalls=jumps.length;
+  q('.uml-footer button:last-of-type').click();
+  check(laneScroll>0 && Math.abs(view.canvas.scrollTop-laneScroll)<3 && cards.every(card=>card.isConnected) &&
+    rowsBefore.filter(row=>row.isConnected).length===50 && remote(0) && !remote(5) &&
+    q('button[data-uml-edge]').dataset.umlEdge==='5','retain both cards, unaffected declarations and the visible lane on Next');
+  view.canvas.scrollTop=0;
+  preview(12);commit();
+  check(view.page===11 && laneCenter()>0 && laneCenter()<view.canvas.clientHeight && !remote(55) && remote(5) &&
+    seek()===document.activeElement && !view.back.length && jumps.length===laneCalls,
+    'bring hidden labels into view on seek without changing focus, history or editor');
+  q('.uml-footer button:first-of-type').click();
+  check(view.page===10 && remote(55) && !remote(50) && laneCenter()>0 && laneCenter()<view.canvas.clientHeight,
+    'refresh shortcuts and labels on Previous');
+  remote(5).click();
+  check(view.page===1 && view.selected==='edge:5' && jumps.at(-1)===105,
+    'a retained shortcut still lands on its exact relationship and editor line');
   view.dispose();view.root.remove();
 }
 
