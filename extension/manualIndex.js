@@ -814,7 +814,11 @@ class ManualIndex {
   rank(query) {
     if (!query) return this.contents;
     const cached = this.cache.get(query);
-    if (cached) return cached.hits;
+    if (cached) {
+      this.cache.delete(query);
+      this.cache.set(query,cached);
+      return cached.hits;
+    }
     const terms = query.split(' ').filter(Boolean).slice(0, 12);
     const translated = terms.map(term=>aliases.get(term) || term);
     const hits = {all:[], api:[], doc:[], guide:[]};
@@ -955,29 +959,32 @@ class ManualIndex {
       : reuseReading(this.fileHits,JSON.stringify([within,group,term]),()=>
           this.inFile(within,this.sources.get(within)?.kind==='guide' ? terms : translated,group));
     const setting=settingPattern(term);
-    // Only a complete identifier earns a count in other tabs. Broad text
-    // searches still wait until the user explicitly asks for code blocks.
-    const exactExample=within===undefined && /^\w+$/.test(term) &&
-      (!!setting || hits.api.some(id=>this.rows[id].name===term));
-    const samples=(examples || exactExample) ? this.exampleHits(hits,terms,translated,exactExample) : undefined;
     const code=within===undefined && /^-?e[a-z][a-z0-9_]+$/.test(terms[0] || '')
       ? '-'+terms[0].replace(/^-/,'').toUpperCase() : undefined;
-    const returned=code ? hits.api.filter(id=>this.rows[id].errors?.has(code)) : [];
     const typed=this.signatureHits.get(hits) || [];
     // The tab count, paging and filtering share this ranking. In-file subsets
     // are transient and do not expose global filters.
     const option=/^config_\w+$/.test(terms[0]) ? terms[0] : undefined;
     let tags=this.annotationHits.get(hits);
     if (within===undefined && !tags) {
-      tags={isr:[],dependency:[],backlinks:new Map()};
+      tags={isr:[],dependency:[],returned:[],exactApi:false,backlinks:new Map()};
       for (const id of hits.api) {
         const row=this.rows[id];
+        if (row.name===term) tags.exactApi=true;
+        if (code && row.errors?.has(code)) tags.returned.push(id);
         if (row.isr) tags.isr.push(id);
         if (row.dependencies && (!option || row.dependencies.some(dep=>dep.name.toLowerCase()===option)))
           tags.dependency.push(id);
       }
       this.annotationHits.set(hits,tags);
     }
+    // Only a complete identifier earns a count in other tabs. Broad text
+    // searches still wait until the user explicitly asks for code blocks.
+    const exactExample=within===undefined && /^\w+$/.test(term) &&
+      (!!setting || tags.exactApi);
+    const samples=(examples || exactExample) ? this.exampleHits(hits,terms,translated,exactExample) : undefined;
+    // A stable list identity also keeps the filtered row indices reusable.
+    const returned=tags?.returned || [];
     // The main ranking ignores case, but two distinct C symbols can share
     // that ranking. Cache their exact references independently across pages.
     if (symbol && !tags.backlinks.has(symbol))
