@@ -1699,6 +1699,18 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       return {a,b,join:next?.fn.name};
     }
 
+    // Keep the opposite call visible when the other column is off-screen.
+    // Only materialize distinct calls the reader visits, local to this walk.
+    peerPreview({row,caller}) {
+      const {t}=this.pair.panel;
+      const label=caller.name+' → '+call_label(row.name,row);
+      const guard=row.guards?.at(-1);
+      const body=el('span','concurrency-peer-preview',el('code','',label));
+      if (guard) body.append(el('small','concurrency-route-guard',D.branch_label(guard.branch,t)+' · '+guard.label));
+      const title=[label,row.path,position(row)].join(' · ');
+      return {body,title:[title,D.guard_text(row,t)].filter(Boolean).join('\n')};
+    }
+
     // The indexed steps already have exact DOM anchors, including two
     // calls on the same line. Move just one shortcut between those steps.
     linkPaths(a,b,locate,owner,route) {
@@ -1707,11 +1719,19 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (!live()) return;
       this.clearContext();
       if (!route.atSplit) this.markShared(a,b,route.match);
+      const previews=new WeakMap();
       const move=(here,there,focus=other)=>{
         if (!live() || !here.node.isConnected) return;
         const label=there===b?t('查看对照','Show comparison'):t('查看当前','Show current');
         other.textContent=label+' · '+position(there.row);
-        other.title=label+' · '+there.caller.name+' → '+there.row.name+' · '+there.row.path+' · '+position(there.row);
+        if (here.row===there.row || same_use(here.row,there.row)) {
+          other.title=label+' · '+there.caller.name+' → '+there.row.name+' · '+there.row.path+' · '+position(there.row);
+        } else {
+          if (!previews.has(there.row)) previews.set(there.row,this.peerPreview(there));
+          const preview=previews.get(there.row);
+          other.append(preview.body);
+          other.title=label+' · '+preview.title;
+        }
         other.setAttribute('aria-label',other.title);
         const change=here.node.nextElementSibling;
         const anchor=change?.classList.contains('concurrency-route-branch')?change:here.node;

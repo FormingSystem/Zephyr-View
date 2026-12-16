@@ -1998,10 +1998,10 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
     'void post(void) { k_sem_give(&done); }',
     'void wait(void) { k_sem_take(&done,K_NO_WAIT); k_sem_take(&done,K_NO_WAIT); }',
     'void dispatch(void) { post(); wait(); }',
-    'void update(void) { dispatch(); }',
-    'void route(void) { update(); update(); }',
-    'void process(void) { route(); }',
-    'void interrupt(void) { route(); }',
+    'void update(int id) { dispatch(); }',
+    'void route(int ready) { if (ready) update(11); else update(22); }',
+    'void process(void) { route(0); }',
+    'void interrupt(void) { route(1); }',
     'K_THREAD_DEFINE(writer,1024,process,0,0,0,5,0,0);',
     'IRQ_CONNECT(7,1,interrupt,0,0);'
   ].join('\n'))]);
@@ -2045,11 +2045,19 @@ test('trace distinct calls into shared definitions from a thread and IRQ or afte
       locate.click();
       const other=q('.concurrency-other-fork');
       check(!q('.concurrency-follow-split'),'no jump to the very same two incoming calls');
+      const preview=()=>other.querySelector('.concurrency-peer-preview');
+      const peer=preview();
+      check(peer.textContent.includes('route → update(22)') && peer.querySelector('small').textContent.includes('ready') &&
+        other.title.includes('src/route.c') && other.title.includes('update(22)') && other.getAttribute('aria-label')===other.title,
+        'distinguish arguments and the opposite guard without scrolling to the other path');
       check(document.activeElement===other && sides[0].contains(other) && other.textContent.includes(pos(second)),
         'preview begins at the current call and identifies the other column');
       other.click();
       check(document.activeElement===other && sides[1].contains(other) && other.textContent.includes(pos(first)),
         'reuse the control beside the corresponding call');
+      check(preview().textContent.includes('route → update(11)') && preview()!==peer,'update the preview on the opposite side');
+      other.click();
+      check(preview()===peer && panel.root.scrollWidth<=panel.root.clientWidth+1,'reuse the same peer evidence on a narrow return');
       key(other,'Escape');
       check(!other.isConnected && document.activeElement===locate && sent.length===messages+3 &&
         all('.concurrency-fork-point').every((node,i)=>node===points[i]) && panel.pinned===pin,
@@ -2176,6 +2184,7 @@ test('shared handlers and calls identify the next distinct access without replac
       check(folded() && locate.title.includes('stage_6'),'the summary can locate an exact folded call');
       locate.click();
       const other=q('.concurrency-other-fork'),marked=all('.concurrency-located-call');
+      check(!other.querySelector('.concurrency-peer-preview'),'omit duplicate evidence for the same call');
       check(!folded() && marked.length===2 && marked.every(n=>n.textContent.includes('stage_6') && n.getClientRects().length) &&
         document.activeElement===other,'locate the same call at distinct depths on both sides');
       other.click();
@@ -2654,6 +2663,7 @@ test('fold long shared calls in both paths and keep each split and selected colu
         'preview the next common definition and its two incoming calls');
       follow.click();
       const incoming=all('.concurrency-located-call');
+      check(move.textContent.includes('draw → store_7'),'a rejoin keeps the opposite caller visible');
       check(side(1).contains(follow) && incoming.length===2 && incoming.every(node=>node.textContent.includes('store_7') && visible(node)) &&
         incoming[0].textContent!==incoming[1].textContent && joins.querySelector('output').textContent==='1 / 2',
         'rejoin on exact caller columns without selecting a different summary');
