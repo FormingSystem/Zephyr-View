@@ -42,7 +42,7 @@ Under **Workspace → Environment setup**, check CMake, Ninja, a Python installa
 
   If the label shows only **LLVM · Clang**, configure the board and check the target triple again. The picker evaluates supported `ARCH` and `CONFIG_*` tests in the SDK’s `target.cmake`, including grouped conditions. If the result remains uncertain, it omits the triple. Check the actual build command for confirmation.
 
-  If an installed SDK is missing, check the version requested in your checkout’s `FindHostTools.cmake`. For example, `find_package(Zephyr-sdk "1.0...<2.0")` includes 1.0 and excludes 2.0. The picker also checks literal `EXACT` requests and the minimum compatible version declared by the SDK. For versions computed from variables, check the CMake configuration result.
+  If an installed SDK is missing, check the version requested in your checkout’s `FindHostTools.cmake`. For example, `find_package(Zephyr-sdk "1.0...<2.0")` includes 1.0 and excludes 2.0. The picker also checks literal `EXACT` requests and the minimum compatible version declared by the SDK. If the SDK version file explicitly uses `STREQUAL` for an exact match, the picker distinguishes `1.0` from `1.0.0`. For versions computed from variables, check the CMake configuration result.
 
   With several versions installed, recommendations match both the current SDK and the selected compiler family. If you switch from GNU to LLVM and this SDK lacks the matching tools, the recommendation stays empty. Refresh rechecks directory links under the SDK search root. Each installation appears once. Automatic discovery skips broken links and links outside the search root.
 
