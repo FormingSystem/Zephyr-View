@@ -1417,6 +1417,7 @@
     if (pendingPoint?.id===item.id && (pendingPoint.filter!==item.narrow?.filter ||
         pendingPoint.at!==(item.narrow?.at ?? item.point?.at ?? 0) ||
         Boolean(pendingPoint.inSection)!==Boolean(item.inSection))) return;
+    const prior=current.items[index];
     current.items[index]=item;
     if (selected!==identity(item)) return;
     const position=pendingPoint?.position;
@@ -1433,7 +1434,7 @@
     const api=position?.api || (kind==='example' && apiPanel?.item.id===item.id
       ? {...apiPanel.position(),index:item.currentExample ?? 0} : undefined);
     apiPanel=undefined;
-    const box=previewOf(item,previous);
+    const box=previewOf(item,previous,prior);
     document.querySelector('.preview').replaceWith(box);
     restoreApi(item,box,api);
     row.querySelector('.where').textContent=(within ? '' : item.file+' · ')+'L'+item.line;
@@ -1748,14 +1749,16 @@
     return view;
   }
 
+  function selectCell(cell) {
+    cell.classList.add('md-active-cell');
+    cell.closest('table').tHead?.rows[0]?.cells[cell.cellIndex]?.classList.add('md-active-column');
+  }
+
   function labelColumns(table) {
     const headers=[...table.querySelectorAll('thead th')];
     const labels=headers.map(cell=>cell.textContent);
     const active=table.querySelector('tbody td .current-hit')?.closest('td');
-    if (active) {
-      active.classList.add('md-active-cell');
-      headers[active.cellIndex]?.classList.add('md-active-column');
-    }
+    if (active) selectCell(active);
     for (const row of table.querySelectorAll('tbody tr')) {
       for (const cell of row.cells) cell.dataset.label=labels[cell.cellIndex] || '';
     }
@@ -1785,18 +1788,63 @@
     }
   }
 
-  function renderMarkdown(box,item) {
+  // Only the rendered table owns this index. A new excerpt, interactive
+  // cell or source-only match takes the normal rendering path.
+  const tableHits=new WeakMap();
+
+  function indexMarks(marks,node,previous,offset) {
+    let child=previous ? previous.nextSibling : node.firstChild;
+    for (;child && marks.size<2048;child=child.nextSibling) {
+      if (child.nodeName==='MARK') marks.set(offset,child);
+      offset+=child.textContent.length;
+    }
+  }
+
+  function reusableTable(prior,item) {
+    if (!prior || !item.point || prior.preview!==item.preview || prior.match!==item.match ||
+        prior.inSection!==item.inSection || prior.tableRows?.first!==item.tableRows?.first) return;
+    const table=document.querySelector('.preview td.md-active-cell')?.closest('table');
+    const state=tableHits.get(table);
+    if (!state || state.item!==prior) return;
+    const from=state.marks.get(prior.point.offset), to=state.marks.get(item.point.offset);
+    if (!from?.classList.contains('current-hit') || !to ||
+        to.textContent!==item.preview.slice(item.point.offset,item.point.offset+item.match.length)) return;
+    from.classList.remove('current-hit');
+    from.closest('td').classList.remove('md-active-cell');
+    table.querySelector('.md-active-column')?.classList.remove('md-active-column');
+    to.classList.add('current-hit');
+    selectCell(to.closest('td'));
+    state.item=item;
+    return {table,start:state.start,end:state.end};
+  }
+
+  function renderMarkdown(box,item,prior) {
     const body=el('div','manual-markdown');
     const refs=new Set(item.references), noRefs=new Set();
     const examples=new Map(item.examples?.map((sample,i)=>[sample.start,i]));
-    let parent=body, inLink=false;
-    for (const token of item.markdown.tokens) {
+    const reuse=reusableTable(prior,item);
+    let parent=body, inLink=false, table;
+    const {tokens}=item.markdown;
+    for (let i=0;i<tokens.length;i++) {
+      if (i===reuse?.start) {
+        parent.append(reuse.table);
+        i=reuse.end;
+        continue;
+      }
+      const token=tokens[i];
       const {tag,nesting,index}=token;
       if (nesting<0) {
         if (tag==='a') inLink=false;
-        if (tag==='table') labelColumns(parent);
+        if (tag==='table') {
+          labelColumns(parent);
+          if (table.marks.has(item.point?.offset) && !parent.querySelector('button,img')) {
+            tableHits.set(parent,{...table,end:i,item});
+          }
+          table=undefined;
+        }
         parent=parent.parentElement;
       } else if (nesting>0) {
+        if (tag==='table') table={start:i,marks:new Map()};
         const node=tag==='a' ? manualAction(item,'manualLink',index) : el(tag,'');
         if (tag==='a') {
           node.className='md-link';
@@ -1819,7 +1867,11 @@
         const node=tag==='code' ? el('code','') : parent;
         const offset=item.point?.offset-token.offset;
         const active=offset+item.match.length<=token.text.length ? offset : undefined;
+        const previous=node.lastChild;
         renderPassage(node,item,token.text,active,inLink ? noRefs : refs,true);
+        if (table && Number.isInteger(token.offset) && parent.closest('td')) {
+          indexMarks(table.marks,node,previous,token.offset);
+        }
         if (node!==parent) parent.append(node);
       }
     }
@@ -1941,7 +1993,7 @@
     }
   }
 
-  function previewOf(item,previous) {
+  function previewOf(item,previous,prior) {
     const box=el('div','preview');
     const tools=el('div','preview-tools');
     const jump=button(t('打开原文','Open file')+' ↗',()=>open(item));
@@ -2048,7 +2100,7 @@
     if (item.settings?.length) box.append(sectionControl(item,previous));
     const formatted=item.kind==='api' && apiPreview(item);
     if (formatted) box.append(formatted);
-    else if (item.markdown) renderMarkdown(box,item);
+    else if (item.markdown) renderMarkdown(box,item,prior);
     else renderExamples(box,item);
     if (item.point?.total>1) sectionFilter(tools,item,box.querySelector('td.md-active-cell'));
     return box;

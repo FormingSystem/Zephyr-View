@@ -3035,6 +3035,31 @@ function exercise(markdown) {
     check(nav().children[1].textContent==='2 / 3','rapid F3 uses the pending rank');
     document.querySelector('.preview-tools > button').click();
     check(messages.at(-1).type==='open' && messages.at(-1).at===3,'open the absolute source hit after F3');
+    // F3 can reuse non-interactive rows across columns, but must leave
+    // source offsets, link targets and headings attached to the new item.
+    send({type:'index',session:8,root:'/table'});
+    send({type:'query',query:'bus',kind:'guide',page:0});
+    send({...walkPage,session:8,sequence:46,kind:'guide',items:[markdown.cells[0]]});
+    if (!wide) document.querySelector('summary').click();
+    const originalTable=document.querySelector('.manual-markdown table');
+    const visitCell=at=>{
+      check(!key(document.body,'F3') && messages.at(-1).at===at,'next cell '+at);
+      send({type:'occurrence',item:markdown.cells[at],session:8,sequence:46});
+    };
+    visitCell(1);
+    check(originalTable.isConnected && originalTable.querySelector('.md-active-column').textContent==='Right' &&
+      originalTable.querySelector('.md-active-cell strong .current-hit'),'reuse table across formatted cells');
+    visitCell(2);visitCell(3);
+    check(originalTable.isConnected && originalTable.querySelector('.md-active-column').textContent==='Left' &&
+      originalTable.querySelectorAll('.md-active-cell').length===1 &&
+      originalTable.querySelector('.md-active-cell mark:last-of-type.current-hit'),'move within a cell');
+    document.querySelector('.md-link').click();
+    check(messages.at(-1).type==='manualLink' && messages.at(-1).at===3,'refresh surrounding controls');
+    visitCell(4);
+    check(!originalTable.isConnected && document.querySelector('.current-hit').closest('.md-link'),
+      'render a new table for linked hits');
+    document.querySelector('.current-hit').click();
+    check(messages.at(-1).at===4 && messages.at(-1).type==='manualLink','open the new linked hit');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -3065,7 +3090,12 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
       '> other(); bus();','> active(); bus();','> active(); bus();','> ~~~'].join('\n'));
     const example=examples.search({query:'bus',kind:'example'}).items[0];
     const walk=[0,1,2].map(at=>examples.occurrence(example,at,true,'active'));
-    const markdown=JSON.stringify({first:display(first),second:display(second),walk,
+    const grid=new ManualIndex();
+    grid.add('guide','cells.md',['# Grid','[Help](help.md)','','Left | Right','--- | ---',
+      'bus | **bus**','bus bus | x','','Step | Link','--- | ---','1 | [bus](api.md)'].join('\n'));
+    const cell=grid.search({query:'bus',kind:'guide'}).items[0];
+    const cells=[0,1,2,3,4].map(at=>grid.occurrence(cell,at));
+    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));
