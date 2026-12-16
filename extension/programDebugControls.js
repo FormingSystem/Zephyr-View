@@ -236,22 +236,29 @@ class ProgramDebugControls {
       return this.inspector.act(op,id,record.capabilities);
     if (op==='moreFrames' && threadId===thread.id && location.data.hasMore)
       return this.read_stack(record,location).catch(error=>this.failed(location,error));
-    if (op==='frame' || op==='watchSource') {
-      const history=op==='watchSource';
-      let frame;
-      if (history) {
+    if (op==='frame' || op==='watchSource' || op==='comparisonSource') {
+      let frame,validate;
+      if (op==='comparisonSource') {
+        if (threadId!==thread.id || !this.inspecting) return;
+        frame=this.inspector.comparisonFrame(id,location.data);
+        validate=()=>{
+          const target=this.inspector.comparisonFrame(id,location.data);
+          return Boolean(target && target.id===frame.id && target.line===frame.line);
+        };
+      } else if (op==='watchSource') {
         if (threadId!==thread.id || !this.inspecting) return;
         const line=this.inspector.watchLine(id);
         if (!line) return;
         // The verified step chain is in this top frame's source file. Never
         // accept a path or line from the page, or re-use an old DAP handle.
         frame={...location.data.frame,line};
+        validate=()=>this.inspector.watchLine(id)===frame.line;
       } else frame=id===undefined ? location.data.frame : threadId===thread.id && location.data.frames?.find(item=>item.id===id);
       if ((frame?.path || frame?.sourceReference>0) && frame.line>0) {
         const navigation=this.frameNavigation=Symbol();
         return this.showFrame(frame,this.folder,()=>!this.closed && this.frameNavigation===navigation &&
           this.current(token)===record && this.location===location && record.isStopped(thread.id) &&
-          (!history || this.inspector.watchLine(id)===frame.line),record.session);
+          (!validate || validate()),record.session);
       }
     }
     if (isDebugMotion(op)) return this.runtime.control(this.folder,op,token,thread.id);

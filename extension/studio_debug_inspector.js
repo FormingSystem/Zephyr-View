@@ -214,7 +214,7 @@ class StudioDebugInspector {
     this.version=()=>record.valueVersion;
     this.cache=saved?.cache || new Map();
     if (this.back) model.back={frameId:this.back.frameId,viewId:this.back.viewId};
-    let candidateRows,shownPath,compared;
+    let candidateRows,shownPath,compared,localValues,stepDelta;
     this.publish=()=>{
       if (this.back && this.back.cache.version!==record.valueVersion) this.back=undefined;
       if (!this.back) delete model.back;
@@ -232,6 +232,7 @@ class StudioDebugInspector {
       if (base && (record.valueVersion!==base.version || model.error)) this.baseline=compared=undefined;
       if (candidateRows!==model.variables) {
         candidateRows=model.variables;
+        localValues=stepDelta=undefined;
         model.watchCandidates=watchCandidates(model.variables);
         delete model.editStale;
         if (record.capabilities?.supportsSetVariable) model.blockedEdits=blockedEdits(model.variables);
@@ -249,7 +250,9 @@ class StudioDebugInspector {
       const scope=localScope(model);
       model.canFollow=followable(model,scope);
       const root=model.path.length===1;
-      const locals=scope && (root || model.following || model.followFrom) && readings(model.variables);
+      // A watch refresh can publish the same locals while pending and
+      // again on completion. Reuse only this table and its exact baseline.
+      const locals=scope && (root || model.following || model.followFrom) && (localValues??=readings(model.variables));
       const watches=readings(model.watches);
       if (model.following) context.follow={viewId:model.viewId,values:locals,
         steps:model.path.slice(1).map(({name,key})=>({name,key}))};
@@ -261,8 +264,10 @@ class StudioDebugInspector {
       if (!previous) return display();
       const before=root ? scope===previous.scope && previous.locals :
         model.followFrom && previous.follow?.values;
+      if (locals && before && stepDelta?.before!==before)
+        stepDelta={before,rows:compare(model.variables,locals,before)};
       publish({...model,previousLine:previous.line,
-        variables:compare(model.variables,locals,before),
+        variables:locals && before ? stepDelta.rows : model.variables,
         watches:compare(model.watches,watches,previous.watches)});
     };
     if (root || saved) {
@@ -291,6 +296,19 @@ class StudioDebugInspector {
       }
       return this.refresh_values(model,valid,previous);
     });
+  }
+
+  comparisonFrame(id,{inspection,frames,frame}) {
+    // Use the host's published comparison, never a source path, line or
+    // historical frame handle supplied by the webview.
+    if (!this.current?.() || !frameReady(this.model) || !id || !inspection || this.model.error ||
+        id?.frameId!==inspection.frameId || id?.viewId!==inspection.viewId) return;
+    if (inspection.comparedFrameId!==undefined) {
+      if (!this.baseline || this.baseline.version!==this.version() || this.baseline.id!==inspection.comparedFrameId) return;
+      return frames.find(item=>item.id===inspection.comparedFrameId);
+    }
+    if (inspection.previousLine>0 && frame.id===inspection.frameId && this.sample?.version===this.version())
+      return {...frame,line:inspection.previousLine};
   }
 
   watchLine(id) {

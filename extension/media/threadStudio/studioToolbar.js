@@ -1365,7 +1365,14 @@ globalThis.ZephyrStudioToolbar = (() => {
         if (event.key!=='Escape' || event.isComposing || !this.watchVisit?.item.contains(event.target)) return;
         event.preventDefault();event.stopPropagation();this.endWatchVisit(true);
       });
-      this.summary=el('span');this.summary.setAttribute('role','status');
+      this.compareSource=button('',()=>{
+        if (this.changes.hidden || this.compareSource.disabled || !this.framePicker?.enabled()) return;
+        const {frameId,viewId}=this.model;
+        send('comparisonSource',{frameId,viewId},this.thread);
+      },'studio-change-source');
+      this.changeCount=el('span');
+      this.summary=el('span','',this.compareSource,this.changeCount);
+      this.summary.setAttribute('role','status');
       this.filter=button(t('仅看变化','Changes only'),()=>this.applyFilter(!this.onlyChanges));
       this.jump=new ChangeNavigator(t);
       this.changes=el('div','studio-step-changes',this.summary,this.filter,this.jump.root);
@@ -1759,9 +1766,17 @@ globalThis.ZephyrStudioToolbar = (() => {
       const pending=this.group!=='variables' && !this.watchStatus.hidden;
       const available=this.group==='watches' && pending ? false : groups.all.changes;
       this.changes.hidden=frames ? this.group==='watches' : line===undefined || !(available || this.onlyChanges);
-      this.summary.textContent=this.changes.hidden ? '' : frames ?
-        this.t('对照 #','vs #')+this.baseDepth+' · '+changes+this.t(' 项差异',changes===1?' difference':' differences') :
-        this.t('上一步 L','Previous step L')+line+(pending ? '' : ' · '+changes+this.t(' 项变化',' changed'));
+      if (!this.changes.hidden) {
+        const frame=this.framePicker?.frames[this.baseDepth ?? 0];
+        const source=this.compareSource;
+        source.disabled=this.frameSlot.disabled || Boolean(this.model.error) || !hasFrameSource(frame);
+        source.textContent=frames ? this.t('对照 #','vs #')+this.baseDepth : this.t('上一步 L','Previous step L')+line;
+        source.title=frames ? this.t('定位对照帧源码','Reveal comparison frame source')+' #'+this.baseDepth :
+          this.t('定位上一步源码','Reveal previous step source')+' L'+line;
+        source.setAttribute('aria-label',source.title);
+        this.changeCount.textContent=frames ? ' · '+changes+this.t(' 项差异',changes===1?' difference':' differences') :
+          pending ? '' : ' · '+changes+this.t(' 项变化',' changed');
+      }
       this.values.hidden=this.group==='watches' && !this.variableVisit;
       this.watchForm.hidden=this.group==='variables';
       this.clear.hidden=!this.onlyChanges && !this.search.value && this.group==='all';

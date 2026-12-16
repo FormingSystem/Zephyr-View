@@ -296,6 +296,8 @@
   display:flex;align-items:center;flex-wrap:wrap;gap:.15rem .5rem;min-width:0;
   color:var(--vscode-descriptionForeground);
 }
+#commands .studio-step-changes .studio-change-source {display:inline;padding:.1em 0;font:inherit;}
+#commands .studio-change-source:enabled {text-decoration:underline;text-underline-offset:.16em;}
 .studio-change-nav {display:flex;align-items:center;font-variant-numeric:tabular-nums;white-space:nowrap;}
 .studio-change-nav output {display:block;min-width:3em;text-align:center;}
 #commands .studio-change-nav button {padding-inline:.4em;}

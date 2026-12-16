@@ -561,7 +561,15 @@ test('direct same-source frame switches compare only readable unambiguous root l
   assert.equal(caller.previousLine,undefined);
   assert.equal(caller.comparedFrameId,0);
   assert.deepEqual(changes(caller),[['input','33','34']]);
+  const source={op:'comparisonSource',threadId:4,token:h.state().token,
+    id:{frameId:4,viewId:caller.viewId,line:1234,path:'ignored'}};
+  await h.controls.handle(source);
+  assert.deepEqual(h.opened[0][0],h.state().frames[0]);
+  assert.equal(h.state().inspection,caller);
+  assert.equal(h.calls.length,start+2);
   await h.browse('expand',0);
+  await h.controls.handle(source);
+  assert.equal(h.opened.length,1);
   assert.equal(h.state().inspection.comparedFrameId,undefined);
   await h.browse('parent',0);
   assert.deepEqual(changes(h.state().inspection),[['input','33','34']]);
@@ -596,7 +604,7 @@ test('the inspector labels, filters and navigates frame differences separately f
         {name:'b',previous:'long_'.repeat(55),value:'new'}];
       const q=s=>root.querySelector(s),check=(ok,why)=>{if(!ok)throw Error(why);};
       bar.trust(true);bar.update(paused);q('[data-debug-panel=inspector]').click();show(0);
-      const panel=q('.studio-inspector'),tools=q('.studio-step-changes'),filter=tools.querySelector('button');
+      const panel=q('.studio-inspector'),tools=q('.studio-step-changes'),filter=tools.querySelector(':scope > button');
       panel.style.width='min(100%,290px)';
       q('.studio-frame-matches').click();q('.studio-frame-next').click();
       show(13,{busy:true});show(13,{comparedFrameId:0,variables});
@@ -610,8 +618,13 @@ test('the inspector labels, filters and navigates frame differences separately f
       q('.studio-frame-next').click();show(14,{busy:true});show(14,{comparedFrameId:13,variables});
       check(filter.getAttribute('aria-pressed')==='true' && tools.textContent.includes('vs #2') &&
         actions.length===3,'carry the filter through a busy notification without extra requests');
+      const source=q('.studio-change-source');
+      source.click();
+      check(source.title.includes('comparison frame') && actions.at(-1).op==='comparisonSource' &&
+        actions.at(-1).id.frameId===14 && filter.getAttribute('aria-pressed')==='true','reveal without switching frame');
       q('[data-values=watches]').click();
-      check(tools.hidden && !q('.studio-watch-row').hidden,'watches are never filtered as frame differences');
+      source.click();
+      check(tools.hidden && !q('.studio-watch-row').hidden && actions.length===4,'hidden comparison cannot navigate');
       q('[data-values=all]').click();
       show(14,{variables:[{name:'a',value:'34'}]});
       check(tools.hidden && !q('.studio-frame-pair'),'unchanged view id cannot retain an invalidated baseline');
@@ -1932,6 +1945,37 @@ test('a step compares readable locals and watches across fresh DAP handles, even
   assert.equal(h.calls('evaluate').length,4);
 });
 
+test('previous step source uses a verified view while watches load and reuses the compared locals',async t=>{
+  const h=await pausedCounter(t);
+  let finish,current;
+  h.results.evaluate=()=>new Promise(resolve=>{finish=resolve;});
+  h.controls.showFrame=(frame,folder,valid)=>{current=valid;h.opened.push(frame);};
+  const partial=await h.step();
+  const {token,frame}=h.state(),{frameId,viewId}=partial;
+  const table=()=>h.controls.location.data.inspection.variables;
+  const locals=table();
+  const jump=(changes={},threadId=4)=>h.controls.handle({op:'comparisonSource',threadId,token,
+    id:{frameId,viewId,line:900,path:'ignored.c',...changes}});
+  await jump({frameId:20});await jump({viewId:viewId+1});await jump({},7);
+  assert.equal(h.opened.length,0);
+  await jump();
+  assert.deepEqual(h.opened,[{...frame,line:20}]);
+  assert.equal(current(),true);
+  finish({result:'6'});await turn();
+  assert.equal(table(),locals);
+  assert.equal(h.state().inspection.watches[0].previous,'4');
+  await h.act('watchRemove','count * 2');
+  assert.equal(table(),locals);
+  await jump();
+  assert.equal(h.opened.length,2);
+  assert.equal(h.calls('variables').length,2);
+  assert.equal(h.calls('evaluate').length,2);
+  h.tracker.onDidSendMessage({type:'response',command:'writeMemory',success:true});
+  assert.equal(current(),false);
+  await jump();await h.step();await jump();
+  assert.equal(h.opened.length,2);
+});
+
 test('step deltas exclude shadowed, unavailable, newly visible and retyped variables',async t=>{
   const h=await pausedCounter(t);
   h.locals=()=>[{name:'count',type:'int',value:'4'}, {name:'count',type:'int',value:'5'},
@@ -2017,7 +2061,7 @@ test('the inspector can isolate changed rows locally and expose old and new valu
         const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,action)=>actions.push(action));
         bar.trust(true);bar.update(initial);root.querySelector('[data-debug-panel=inspector]').click();
         bar.update(ready);
-        const panel=root.querySelector('.studio-inspector'),filter=panel.querySelector('.studio-step-changes button');
+        const panel=root.querySelector('.studio-inspector'),filter=panel.querySelector('.studio-step-changes > button');
         const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText);};
         expect(panel.innerText.includes('Previous step L20 · 2 changed'),'summary');
         expect(panel.innerText.includes('2 → 3') && panel.innerText.includes('count * 2 = 4 → 6'),'values');
@@ -2027,6 +2071,11 @@ test('the inspector can isolate changed rows locally and expose old and new valu
         expect(!panel.innerText.includes('pending') && panel.innerText.includes('count'),'filter');
         filter.click();
         expect(panel.innerText.includes('pending') && actions.length===1,'restore without DAP');
+        const source=panel.querySelector('.studio-change-source');
+        source.click();
+        expect(source.title==='Reveal previous step source L20' && actions.at(-1).op==='comparisonSource' &&
+          actions.at(-1).threadId===4 && actions.at(-1).id.viewId===ready.inspection.viewId &&
+          !panel.hidden,'open the verified previous line while keeping the inspector');
         expect(panel.scrollWidth<=panel.clientWidth,'horizontal overflow');
         panel.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
         expect(panel.hidden && actions.at(-1).op==='inspectClose','escape');
@@ -2803,7 +2852,7 @@ test('filter variables and watches locally, combine with changes and keep the qu
         const bar=ZephyrStudioToolbar.mount(root,(_,en)=>en,(_,action)=>actions.push(action));
         bar.trust(true);bar.update(initial);root.querySelector('[data-debug-panel=inspector]').click();bar.update(ready);
         const panel=root.querySelector('.studio-inspector'),search=panel.querySelector('input[type=search]');
-        const filter=panel.querySelector('.studio-step-changes button');
+        const filter=panel.querySelector('.studio-step-changes > button');
         const expect=(ok,why)=>{if (!ok) throw Error(why+' '+panel.innerText);};
         const query=text=>{search.value=text;search.dispatchEvent(new Event('input'));};
         const watch=()=>[...panel.querySelectorAll('.studio-watch-variable')].find(item=>item.checkVisibility());
