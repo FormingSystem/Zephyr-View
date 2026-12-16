@@ -5,6 +5,31 @@ const assert=require('node:assert/strict');
 const path=require('node:path');
 const {ManualIndex,collect}=require('../extension/manualIndex');
 
+test('Markdown alerts keep their own source labels and in-quote code without altering other quotes',()=>{
+  const index=new ManualIndex(),file='doc/notice.md';
+  const source=['# Notices','','> [!NOTE]','> A **CRC** check.','','> [!warning]  ','> CRC again.',
+    '>','> - Next step','>','> ~~~c','> verify(CRC);','> ~~~','','> [!IMPORTANT]','>','> Check.',
+    '','> [!TIP]','> See `CRC`.','','> [!CAUTION]','> Stop.','','> [!TIP] with more text.',
+    '','> \\[!NOTE]','','> `[!NOTE]`','','> [!OTHER]','','~~~text','> [!WARNING]','~~~'].join('\n');
+  index.add('doc',file,source);
+  const item=index.search({within:file,query:'CRC'}).items[0];
+  const tokens=item.markdown.tokens;
+  assert.deepEqual(tokens.filter(t=>t.notice).map(t=>t.notice),['note','warning','important','tip','caution']);
+  assert.equal(tokens.filter(t=>t.tag==='blockquote' && t.nesting===1).length,9);
+  assert.equal(tokens.find(t=>t.text==='warning').offset,source.indexOf('warning'));
+  assert.equal(item.examples[0].code,'verify(CRC);');
+  for (const [i,line] of [4,7,12,20].entries()) {
+    const hit=index.occurrence(item,i);
+    assert.equal(hit.line,line);
+    assert.equal(hit.point.column,source.split('\n')[line-1].indexOf('CRC'));
+  }
+  assert.ok(tokens.some(t=>t.text==='[!TIP] with more text.'));
+  index.add('doc',file,'# Link\n\n> [!NOTE]\n> label\n\n[!NOTE]: /next');
+  const link=index.search({within:file,query:'label'}).items[0];
+  assert.ok(link.markdown.tokens.some(t=>t.tag==='a'));
+  assert.ok(!link.markdown.tokens.some(t=>t.notice));
+});
+
 test('relative Markdown links target indexed headings, reusing anchors until the target is edited',async t=>{
   const fs=require('node:fs/promises');
   const root=await fs.mkdtemp(path.join(require('node:os').tmpdir(),'manual-anchors-'));

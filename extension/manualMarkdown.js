@@ -410,10 +410,26 @@ function renderTokens(source,references) {
   const parsed=md.parse(source,{references});
   // A wide, sparse pipe table can expand into thousands of empty cells.
   if (parsed.length>tokenLimit) return;
-  for (const token of parsed) {
+  for (let i=0;i<parsed.length;i++) {
+    const token=parsed[i];
     // Escapes can produce thousands of children inside one paragraph.
     if (tokens.length+(token.children?.length ?? 1)>tokenLimit) return;
     visit(token);
+    if (token.type==='blockquote_open' && token.level===0 && parsed[i+1]?.type==='paragraph_open') {
+      // A marker occupies the opening line by itself. Check both the raw
+      // spelling and the parsed text so escapes and reference links win.
+      const inline=parsed[i+2],first=inline?.children?.[0];
+      const line=source.slice(cursor,starts[token.map[0]+1]).trimEnd();
+      const label=/^ {0,3}>[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$/i.exec(line)?.[1];
+      if (label && first?.type==='text' && first.content==='[!'+label+']') {
+        tokens.at(-1).notice=label.toLowerCase();
+        tokens.push({tag:'strong',nesting:1});
+        literal(label);
+        tokens.push({tag:'strong',nesting:-1},{text:' '});
+        if (inline.children.length===1) i+=3; // Drop the otherwise empty paragraph.
+        else inline.children=inline.children.slice(2); // Marker and line break.
+      }
+    }
     if (tokens.length>tokenLimit) return;
   }
   return {tokens,links,images};
