@@ -2833,6 +2833,18 @@ test('reuse the current pair of shared call sites across a long path and ignore 
         'offer the adjacent call without expanding a long segment');
       backFromSplit().click();
       check(located('dispatch') && pair.other.root.contains(backFromSplit()),'start at the last shared call on the chosen side');
+      const slider=q('.concurrency-route-seek input');
+      check(slider.max==='48' && slider.value==='48','a split uses the entire path independent of the active query');
+      slider.value='24';slider.dispatchEvent(new Event('input'));
+      check(located('dispatch') && slider.title.includes('stage_23') && slider.title.includes('24 / 48'),
+        'preview a single call without moving the two highlighted sites');
+      slider.dispatchEvent(new Event('change'));
+      check(located('stage_23') && document.activeElement===slider && pair.other.root.contains(slider),
+        'release on the same side and keep the control focused');
+      slider.value='12';slider.dispatchEvent(new Event('input'));
+      slider.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      check(located('stage_23') && slider.value==='24','Escape cancels just the preview');
+      slider.value='48';slider.dispatchEvent(new Event('change'));
       q('.concurrency-shared-prev').click();
       check(located('stage_0') && input.value==='dispatch' && fold.getAttribute('aria-expanded')==='true',
         'a physical predecessor remains reachable outside the current filter');
@@ -2844,6 +2856,16 @@ test('reuse the current pair of shared call sites across a long path and ignore 
       q('.concurrency-return-fork').click();
       check(document.activeElement===split && fold.getAttribute('aria-expanded')==='false' && browse.index===index,
         'keep the original summary anchor, fold and search index');
+      find('stage');q('.concurrency-locate-call').click();
+      const filtered=q('.concurrency-route-seek input');
+      check(filtered.max==='47','a summary uses the filtered subset');
+      filtered.value='44';filtered.dispatchEvent(new Event('input'));filtered.dispatchEvent(new Event('change'));
+      check(located('stage_3') && browse.start===0,'do not redraw the summary while walking');
+      q('.concurrency-return-fork').click();
+      check(browse.start===42 && document.activeElement===all('.concurrency-locate-call')[1] &&
+        browse.index===index && input.value==='stage','return to the selected filtered result and page');
+      slider.value='2';slider.dispatchEvent(new Event('change'));
+      check(!q('.concurrency-located-call') && fold.getAttribute('aria-expanded')==='false','detached controls cannot navigate');
       q('.concurrency-sync').click();
       check(!!q('.concurrency-common-step') && !q('.concurrency-join-source'),'aligned entries share a long prefix');
       const prefix=()=>q('.concurrency-browse-prefix'),common=s=>q('.concurrency-common '+s);

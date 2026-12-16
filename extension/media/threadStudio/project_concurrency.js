@@ -258,8 +258,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
 
   // Preview only the boundary rows while dragging. Render a page once on release.
   class page_seek {
-    constructor(t,label,rows,move,describe=registration_boundary) {
-      this.rows=rows;this.t=t;this.describe=describe;
+    constructor(t,label,rows,move,describe=registration_boundary,stride=result_page) {
+      this.rows=rows;this.t=t;this.describe=describe;this.stride=stride;
       const seek=this.input=el('input');
       seek.type='range';seek.min='1';
       seek.setAttribute('aria-label',label);
@@ -272,7 +272,7 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       seek.oninput=()=>this.preview();
       seek.onchange=()=>{
         if (this.root.hidden || !this.root.getClientRects().length || seek.value===seek.defaultValue) return;
-        move((seek.valueAsNumber-1)*result_page);
+        move((seek.valueAsNumber-1)*this.stride);
       };
       seek.onpointercancel=()=>this.reset();
       seek.onkeydown=event=>{
@@ -288,11 +288,11 @@ globalThis.ZephyrProjectConcurrency=(()=>{
     }
 
     show(start) {
-      const pages=Math.ceil(this.rows().length/result_page);
+      const pages=Math.ceil(this.rows().length/this.stride);
       this.root.hidden=pages<3;
       if (this.root.hidden) return;
       this.input.max=String(pages);
-      this.input.defaultValue=String(1+Math.floor(start/result_page));
+      this.input.defaultValue=String(1+Math.floor(start/this.stride));
       this.reset();
     }
 
@@ -300,8 +300,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       if (this.root.hidden) return;
       const {input,t}=this,rows=this.rows();
       if (!rows?.length) return;
-      const start=(input.valueAsNumber-1)*result_page;
-      const end=Math.min(start+result_page,rows.length)-1;
+      const start=(input.valueAsNumber-1)*this.stride;
+      const end=Math.min(start+this.stride,rows.length)-1;
       if (start>end) return;
       const first=this.describe(rows.at(start),t),last=start===end?undefined:this.describe(rows.at(end),t);
       this.first.textContent=first.label;
@@ -309,7 +309,8 @@ globalThis.ZephyrProjectConcurrency=(()=>{
       const page=input.value+' / '+input.max;
       this.count.textContent=page;
       const range=first.detail+(last?' – '+last.detail:'');
-      input.title=t('第 '+page+' 页','Page '+page)+' · '+range;
+      const label=this.stride===1?t('调用 '+page,'Call '+page):t('第 '+page+' 页','Page '+page);
+      input.title=label+' · '+range;
       input.setAttribute('aria-valuetext',input.title);
       this.root.classList.toggle('concurrency-preview-page',input.value!==input.defaultValue);
     }
@@ -1855,9 +1856,16 @@ globalThis.ZephyrProjectConcurrency=(()=>{
         };
         const prev=button('←',()=>step(route.index-1,prev),'concurrency-shared-prev');
         const next=button('→',()=>step(route.index+1,next),'concurrency-shared-next');
-        const count=el('output','concurrency-match-count');
+        // In a filtered summary route.at maps directly to the selected
+        // subset. From a split it maps to the complete shared call chain.
+        const seek=route.size>2*result_page && new page_seek(t,t('跳到共用调用','Jump to shared call'),
+          ()=>({length:route.size,at:route.at}),at=>step(at,seek.input),({a:{row}})=>({
+            label:row.name+' · '+position(row),detail:row.path+' · '+position(row)+' · '+call_label(row.name,row)
+          }),1);
+        const count=seek?seek.root:el('output','concurrency-match-count');
         const update=()=>{
-          count.textContent=(route.index+1)+' / '+route.size;
+          if (seek) seek.show(route.index);
+          else count.textContent=(route.index+1)+' / '+route.size;
           const hint=(node,at,label)=>{
             node.disabled=at<0 || at>=route.size;
             const row=node.disabled?null:route.at(at).a.row;
@@ -1868,11 +1876,12 @@ globalThis.ZephyrProjectConcurrency=(()=>{
           hint(next,route.index+1,t('下一个共用调用','Next shared call'));
         };
         walk=el('span','concurrency-walk',prev,count,next);
+        if (seek) walk.classList.add('concurrency-route-seek');
         walk.hidden=!!route.atSplit;
         context.prepend(walk);
         update();
         context.addEventListener('keydown',event=>{
-          if (route.atSplit || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (route.atSplit || event.target===seek?.input || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
           const at={ArrowLeft:route.index-1,ArrowRight:route.index+1,Home:0,End:route.size-1}[event.key];
           if (at===undefined) return;
           event.preventDefault();event.stopPropagation();

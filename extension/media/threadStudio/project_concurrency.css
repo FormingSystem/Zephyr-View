@@ -427,6 +427,11 @@
   padding-inline-start:.45rem;border-inline-start:2px solid var(--diagram-irq);
 }
 .concurrency-fork-context button[hidden] {display:none;}
+.concurrency-route-seek:not([hidden]) {
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;flex:1 1 100%;min-width:0;
+}
+.concurrency-route-seek .concurrency-page-seek {grid-template-columns:minmax(0,1fr) auto;row-gap:.1em;}
+.concurrency-route-seek .concurrency-page-names {grid-column:1/-1;}
 .concurrency-fork-context .concurrency-follow-split {overflow-wrap:anywhere;text-align:start;max-width:100%;}
 .concurrency-route .concurrency-other-fork {font-variant-numeric:tabular-nums;border-color:var(--diagram-accent);}
 .concurrency-peer-preview {
