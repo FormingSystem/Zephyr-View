@@ -77,7 +77,7 @@
   对于 `list(FILTER)` 的 `INCLUDE` 和 `EXCLUDE`，选择器能识别完整名称匹配，例如 `^(gnu|llvm)$`。如果筛选条件取决于运行时变量、条件分支或更复杂的正则表达式，选择器会把受影响的判断保留为未确定。
 
   如果 SDK 先用 `set(drivers "")` 清空编译器列表，再用 `list(APPEND)` 或 `list(PREPEND)` 填入名称，选择器按新列表判断。仅用 `unset(drivers)` 时，外层或缓存中可能还有同名变量，选择器会保留未确定状态。
-- **仅为当前应用和板使用 Clang。** 若只有 LLVM 适用，看到「采用 LLVM / Clang」可直接点击。GNU 和 LLVM 都可用时，选中 LLVM 并点「应用」。保留「自动」时，推荐项不会覆盖工程选择。配置后，若能从 SDK 规则和当前构建的 `.config` 确认目标，编译器列表会显示类似 `LLVM · Clang · armv7m-none-eabi` 的名称。条件不明时只显示 `LLVM · Clang`。列表优先采用 SDK 在 `CMAKE_C_COMPILER_TARGET` 中明确设置的 C 目标，包括通过 `triple` 传入的目标。若 SDK 用 `if(triple)` 判断是否设置目标，空字符串不满足条件，但仍满足 `if(DEFINED triple)`。如果 SDK 用 `OR` 并列多个架构名，扩展会逐一识别，再根据当前构建的配置判断架构分支内的 `AND` 和 `OR` 条件。
+- **仅为当前应用和板使用 Clang。** 若只有 LLVM 适用，看到「采用 LLVM / Clang」可直接点击。GNU 和 LLVM 都可用时，选中 LLVM 并点「应用」。保留「自动」时，推荐项不会覆盖工程选择。配置后，若能从 SDK 规则和当前构建的 `.config` 确认目标，编译器列表会显示类似 `LLVM · Clang · armv7m-none-eabi` 的名称。条件不明时只显示 `LLVM · Clang`。列表优先采用 SDK 在 `CMAKE_C_COMPILER_TARGET` 中明确设置的 C 目标，包括通过 `triple` 传入的目标。若 SDK 用 `if(triple)` 判断是否设置目标，空字符串不满足条件，但仍满足 `if(DEFINED triple)`。如果 SDK 脚本中对 `CMAKE_C_COMPILER_TARGET` 的赋值都被当前配置明确禁用或只会清空目标，单独定义 `triple` 也不会让 LLVM 出现在候选列表中。如果 SDK 用 `OR` 并列多个架构名，扩展会逐一识别，再根据当前构建的配置判断架构分支内的 `AND` 和 `OR` 条件。
 - **并存多个版本。** 将工作区的 `ZEPHYR_SDK_INSTALL_DIR` 指向多个 `zephyr-sdk-*` 子目录的共同父目录。按子目录名区分同名编译器，选中一项并应用，构建命令会带入具体 SDK 目录和工具链。若工程已用 `-DZEPHYR_SDK_INSTALL_DIR` 指定目录，优先使用工程指定的位置。
 - **切换后验证。** 要恢复原工程参数，选「自动」并应用。切换工具链或 SDK 后，使用新构建目录，或确认当前应用与目标后点「清除配置」。重新配置，核对 `CMakeCache.txt` 中的 `CMAKE_C_COMPILER` 和 `compile_commands.json` 中当前源文件的命令。
 
