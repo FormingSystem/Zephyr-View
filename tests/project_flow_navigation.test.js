@@ -274,7 +274,14 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       relationPages.dispatchEvent(new Event('change'));
       check(relations()[0]!==beforePage && relations().length<8 && events.length===issued,'go to last inspector page without source activity');
       slide(relationPages,1);
-      check(relations().length===8,'restore inspector page');
+      check(relations().length===8 && relations()[0]===beforePage,'restore the exact inspector controls on return');
+      slide(relationPages,2);
+      for (const action of beforePage.querySelectorAll('button')) action.click();
+      check(events.length===issued && canvas.selected===from && !canvas.edge,'inactive inspector rows cannot follow a link');
+      slide(relationPages,1);
+      check(relations()[0]===beforePage,'reuse a recently viewed inspector page');
+      for (const page of [2,3,4,1]) slide(relationPages,page);
+      check(relations()[0]!==beforePage,'release the oldest inspector controls after two pages away');
       narrow('routes.c L3');
       check(relations().length===1 && relations()[0].textContent.includes('case 0'),'line 3 does not match 30');
       narrow('L33:1');
@@ -368,6 +375,9 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       slide(branchPages,5);
       check(menu.start===32 && branches()[0].textContent.includes('case 32') && events.length===issued,'seek without committing an arm');
       slide(branchPages,1);
+      check(branches()[0]===obsolete,'restore branch controls without creating a second copy');
+      for (const page of [2,3,4,1]) slide(branchPages,page);
+      check(branches()[0]!==obsolete && !obsolete.isConnected,'evict distant branch controls');
       slide(branchPages,3,false);terms('case 3');branchPages.dispatchEvent(new Event('change'));
       check(branchPages.hidden && menu.start===0 && branches().length===1,'a filter invalidates the pending seek');
       field().focus();

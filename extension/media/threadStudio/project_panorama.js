@@ -261,14 +261,23 @@ globalThis.ZephyrProjectPanorama=(()=>{
   // Retain a reading position and lazily computed search keys, never DOM or
   // action callbacks. A replacement layout cannot reuse stale source handles.
   const readings=new WeakMap(),exitLists=new WeakMap();
-  // Filtering preserves source order. Keep only the mounted page, keyed by
-  // the actual edge (several switch arms may share a line or a destination).
+  // Cache at most two pages of detached controls for this open list. The
+  // item identity distinguishes switch arms with the same line or target.
   function pageRows(list,create) {
+    const parked=new Map();
     let visible=new Map();
     return items=>{
       const next=new Map();
-      for (const item of items) next.set(item,visible.get(item) || create(item));
-      for (const [item,row] of visible) if (!next.has(item)) row.remove();
+      for (const item of items) {
+        next.set(item,visible.get(item) || parked.get(item) || create(item));
+        parked.delete(item);
+      }
+      for (const [item,row] of visible) if (!next.has(item)) {
+        row.remove();
+        row.classList.remove('relation-anchor');
+        parked.set(item,row);
+      }
+      while (parked.size>2*stepPageSize) parked.delete(parked.keys().next().value);
       let index=0;
       for (const row of next.values()) {
         const current=list.children[index++];
@@ -1923,15 +1932,22 @@ globalThis.ZephyrProjectPanorama=(()=>{
         const row=el('div','pan-link','←',
           button(name+' · '+sourcePosition(edge.row),locate),
           note.length?el('small','',note.join(' · ')):undefined,
-          button(this.t('打开源码','Open source'),()=>this.reveal(edge.row)));
+          button(this.t('打开源码','Open source'),()=>{
+            if (this.info.contains(row)) this.reveal(edge.row);
+          }));
         return this.traceRow(row,step.key);
       },edge=>[edge.row,edge.originalName ?? this.data.nodes.get(edge.from).name,edge.detail,buildCaption(edge,this.t)],marker);
     }
     messageRow(link) {
-      return el('div','pan-link',el('span','',[D.branch_label(link.branch,this.t),link.detail,buildCaption(link,this.t)].filter(Boolean).join(' · ')),
+      const row=el('div','pan-link',el('span','',[D.branch_label(link.branch,this.t),link.detail,buildCaption(link,this.t)].filter(Boolean).join(' · ')),
         D.guard_badges(link.row,this.t),el('small','',link.row.path+' · '+sourcePosition(link.row)),
-        button(this.t('打开源码','Open source'),()=>this.reveal(link.row)),
-        this.locateInProject && button(this.t('在工程全景中定位','Locate in project panorama'),()=>this.locateInProject(link)));
+        button(this.t('打开源码','Open source'),()=>{
+          if (this.info.contains(row)) this.reveal(link.row);
+        }),
+        this.locateInProject && button(this.t('在工程全景中定位','Locate in project panorama'),()=>{
+          if (this.info.contains(row)) this.locateInProject(link);
+        }));
+      return row;
     }
     inspect() {
       if (this.pathNav?.drawer==='saved') this.pathNav.highlight();
@@ -1997,7 +2013,9 @@ globalThis.ZephyrProjectPanorama=(()=>{
           this.flowSteps?.followLink(p,n.key);
           this.select(target.key,true);
         }),
-          button(label(p) || this.t('查看关系','Inspect relationship'),()=>this.selectEdge(p)));
+          button(label(p) || this.t('查看关系','Inspect relationship'),()=>{
+            if (this.info.contains(row)) this.selectEdge(p);
+          }));
         if (paged) {
           const location=el('small','',sourcePosition(target.row));
           location.title=target.row.path;
