@@ -27,6 +27,17 @@ function slice(items, start, count) {
   return items.slice(first, count ? first + integer(count, 'count') : undefined);
 }
 
+// GDB prints the outer size first, including for Clang's multidimensional
+// arrays. Pointers to arrays and types with unknown bounds stay unpaged.
+function arrayLength(type, childCount) {
+  const size = Number(/^[^()[\]<>]+\[(\d+)\](?:\[\d+\])*$/.exec(type)?.[1]);
+  if (Number.isSafeInteger(size) && size > 0 && (childCount === undefined || Number(childCount) === size)) return size;
+}
+
+function arrayIndex(entry, name) {
+  if (entry.indexedVariables && /^(?:0|[1-9]\d*)$/.test(name) && Number(name) < entry.indexedVariables) return Number(name);
+}
+
 /** Frame and variable handles belong to one suspension, including while GDB requests are in flight. */
 class Inspection {
   constructor(session, allocateHandle) {
@@ -91,9 +102,10 @@ class Inspection {
   variable(name, value, frame, expression, object, childCount, type) {
     const canExpand = childCount !== undefined ? Number(childCount) > 0 :
       Boolean(expression && (value === undefined || /^[{[]/.test(value) || pointer(value)));
-    return {name, value: value ?? type ?? expression ?? '', type, evaluateName: expression,
+    const indexedVariables = canExpand ? arrayLength(type, childCount) : undefined;
+    return {name, value: value ?? type ?? expression ?? '', type, evaluateName: expression, indexedVariables,
       memoryReference: pointer(value),
-      variablesReference: canExpand ? this.ref('children', {frame, expression, object}) : 0};
+      variablesReference: canExpand ? this.ref('children', {frame, expression, object, indexedVariables}) : 0};
   }
 
   async variables(args) {
@@ -113,16 +125,42 @@ class Inspection {
         evaluateName: '$' + names[r.number], memoryReference: pointer(r.value), variablesReference: 0}))};
     }
     if (entry.kind !== 'children') throw new Error('Expected a variable reference.');
-    if (!entry.object) {
-      const result = await this.query('-var-create' + options + ' - * ' + quote(entry.expression));
-      this.objects.add(result.name);
-      entry.object = result.name;
-    }
     const first = integer(args.start ?? 0, 'start');
-    const range = args.count ? ' ' + first + ' ' + (first + integer(args.count, 'count')) : '';
+    const count = integer(args.count ?? 0, 'count');
+    const size = entry.indexedVariables;
+    if (size && (args.filter === 'named' || first >= size)) return {variables: []};
+    if (!entry.object) {
+      // Concurrent page requests must share one variable object per stop.
+      entry.opening ??= this.query('-var-create' + options + ' - * ' + quote(entry.expression));
+      try {
+        const result = await entry.opening;
+        this.objects.add(result.name);
+        entry.object = result.name;
+      } finally {
+        delete entry.opening;
+      }
+    }
+    const end = size ? Math.min(size, first + (count || size)) : count && first + count;
+    const range = end ? ' ' + first + ' ' + end : '';
     const result = await this.query('-var-list-children --all-values ' + quote(entry.object) + range);
-    return {variables: (result.children || []).slice(range ? 0 : first).map(child =>
-      this.variable(child.exp, child.value, entry.frame, undefined, child.name, child.numchild, child.type))};
+    const variables = (result.children || []).slice(range ? 0 : first).map(child => {
+      const index = arrayIndex(entry, child.exp);
+      const expression = index !== undefined && entry.expression && /^[A-Za-z_]\w*(?:\[\d+\])*$/.test(entry.expression)
+        ? entry.expression + '[' + index + ']' : undefined;
+      return this.variable(child.exp, child.value, entry.frame, expression, child.name, child.numchild, child.type);
+    });
+    return {variables};
+  }
+
+  // Editing or watching a single element must not enumerate the array.
+  async child(entry, name) {
+    const index = arrayIndex(entry, name);
+    if (entry.indexedVariables && index === undefined) throw new Error('Unknown array index.');
+    const range = index === undefined ? '' : ' ' + index + ' ' + (index + 1);
+    const {children} = await this.query('-var-list-children ' + quote(entry.object) + range);
+    const child = children?.find(v => v.exp === name);
+    if (!child) throw new Error('Unknown child variable.');
+    return child;
   }
 
   async evaluate({expression, frameId}) {
@@ -137,9 +175,7 @@ class Inspection {
     const entry = this.handle(variablesReference);
     if (typeof value !== 'string' || !value.trim()) throw new Error('Enter a value.');
     if (entry.kind === 'children' && entry.object) {
-      const {children} = await this.query('-var-list-children ' + quote(entry.object));
-      const child = children?.find(v => v.exp === name);
-      if (!child) throw new Error('Unknown child variable.');
+      const child = await this.child(entry, name);
       const result = await this.query('-var-assign ' + quote(child.name) + ' ' + quote(value));
       return {value: result.value, variablesReference: Number(child.numchild) ? this.ref('children', {object:child.name, frame:entry.frame}) : 0};
     }
@@ -183,9 +219,7 @@ class Inspection {
     let expression = name;
     try {
       if (entry?.kind === 'children' && entry.object) {
-        const {children} = await this.query('-var-list-children ' + quote(entry.object));
-        const child = children?.find(v => v.exp === name);
-        if (!child) throw new Error('Unknown child variable.');
+        const child = await this.child(entry, name);
         const path = await this.query('-var-info-path-expression ' + quote(child.name));
         expression = path.path_expr;
       }

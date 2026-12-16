@@ -137,6 +137,67 @@ test('frame and variable references expire after resume and stay invalid across 
   assert.equal((await cli.request('scopes', {frameId:frame.id})).success, false);
 });
 
+test('fixed C and C++ arrays page independently and edit only the requested element', async () => {
+  const cli = client();
+  await cli.request('launch', {stopOnEntry:true});
+  await cli.request('configurationDone');
+  const frame = (await cli.request('stackTrace', {threadId:3})).body.stackFrames[0];
+  const locals = (await cli.request('scopes', {frameId:frame.id})).body.scopes[0];
+  const target = cli.targets[0], original = target.command.bind(target), commands = [];
+  target.command = async mi => {
+    commands.push(mi);
+    if (mi.startsWith('-stack-list-variables ')) return {variables:[
+      {name:'grid', type:'volatile int [2048][8]'},
+      {name:'ptr', type:'int (*)[8]', value:'0x1234'},
+      {name:'unsized', type:'int []'},
+      {name:'object', type:'Buffer<int [2]>'}
+    ]};
+    if (mi.startsWith('-var-create ')) return {name:'v1'};
+    if (mi === '-var-list-children --all-values "v1" 2047 2048')
+      return {children:[{name:'v1.2047',exp:'2047',type:'volatile int [8]',numchild:'8'}]};
+    if (mi === '-var-list-children --all-values "v1" 0 1')
+      return {children:[{name:'v1.0',exp:'0',type:'volatile int [8]',numchild:'8'}]};
+    if (/^-var-list-children (?:--all-values )?"v1\.2047" 7 8$/.test(mi))
+      return {children:[{name:'v1.2047.7',exp:'7',type:'volatile int',value:'23',numchild:'0'}]};
+    if (mi === '-var-assign "v1.2047.7" "44"') return {value:'44'};
+    if (mi === '-var-info-path-expression "v1.2047.7"') return {path_expr:'grid[2047][7]'};
+    if (mi.endsWith(' "(void *)&(grid[2047][7])"')) return {value:'0x20001234'};
+    if (mi.endsWith(' "sizeof(grid[2047][7])"')) return {value:'4'};
+    if (mi === '-var-delete "v1"') return {};
+    return original(mi);
+  };
+  const rows = async (parent, args) => {
+    const result = await cli.request('variables', {variablesReference:parent.variablesReference, ...args});
+    assert.ok(result.success, result.message);
+    return result.body.variables;
+  };
+  const [grid, ...others] = await rows(locals);
+  assert.equal(grid.indexedVariables, 2048);
+  assert.ok(others.every(item => item.indexedVariables === undefined));
+  assert.deepEqual(await rows(grid, {filter:'named'}), []);
+  assert.deepEqual(await rows(grid, {filter:'indexed', start:2048, count:1}), []);
+  assert.equal(commands.length, 1);
+  const [[first], [last]] = await Promise.all([
+    rows(grid, {filter:'indexed', start:0, count:1}),
+    rows(grid, {filter:'indexed', start:2047, count:100})
+  ]);
+  assert.equal(commands.filter(mi => mi.startsWith('-var-create ')).length, 1);
+  assert.equal(first.evaluateName, 'grid[0]');
+  assert.equal(last.indexedVariables, 8);
+  const [item] = await rows(last, {start:7, count:0});
+  assert.equal(item.evaluateName, 'grid[2047][7]');
+  assert.equal(item.value, '23');
+  const ref = {variablesReference:last.variablesReference, name:'7'};
+  assert.equal((await cli.request('setVariable', {...ref,value:'44'})).body.value, '44');
+  assert.equal((await cli.request('dataBreakpointInfo', ref)).body.dataId, '0x20001234/4');
+  const count = commands.length;
+  assert.equal((await cli.request('setVariable', {...ref,name:'8',value:'11'})).success, false);
+  assert.equal(commands.length, count);
+  await cli.request('continue', {threadId:3});
+  assert.equal(commands.filter(mi => mi === '-var-delete "v1"').length, 1);
+  assert.equal((await cli.request('variables', ref)).success, false);
+});
+
 test('running disconnect emits the target stop event before termination; two disconnects produce one termination', async () => {
   const cli = client();
   await cli.request('launch', {});
