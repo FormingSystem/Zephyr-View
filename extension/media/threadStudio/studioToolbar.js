@@ -342,6 +342,9 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.inspector=inspector;
       const {t}=inspector;
       this.name=el('code');
+      this.peers=el('select','studio-history-peers');
+      this.peers.setAttribute('aria-label',t('切换监视','Switch watch'));
+      this.peers.addEventListener('change',()=>this.switchPeer());
       this.source=button('',()=>this.revealCurrent(),'studio-history-source');
       this.all=button('',()=>this.show(false));
       this.changes=button('',()=>this.show(true));
@@ -376,7 +379,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.stops=el('div','studio-pair-stops');
       this.timeline=el('div','studio-pair-nav',this.track,this.older,this.stops,this.newer);
       this.timeline.hidden=true;
-      this.title=el('div','studio-inspector-header',this.back,this.name,this.source,modes,this.timeline);
+      this.title=el('div','studio-inspector-header',this.back,this.name,this.peers,this.source,modes,this.timeline);
       this.root=el('section','studio-watch-history',this.title,this.list);
       this.list.addEventListener('keydown',event=>this.navigate(event));
       this.root.hidden=true;
@@ -440,11 +443,34 @@ globalThis.ZephyrStudioToolbar = (() => {
     reviewPair(peer,before,after,row,switchNow) {
       const {inspector}=this;
       if (!row.isConnected || row.disabled || inspector.inputs.disabled || this.timeline.hidden) return;
-      const review={peer,before,after,top:inspector.panel.scrollTop};
+      const review={peer,before,after,origin:peer,top:inspector.panel.scrollTop};
       if (switchNow && peer!==this.pin) return this.compareFrom(review);
+      // Keep the visible comparison order, excluding incomplete and folded
+      // rows. Build the picker only when someone opens the pair's history.
+      if (!this.peers.length) {
+        this.peerIndex=this.pair;
+        for (const item of this.list.querySelectorAll('.studio-pair-watch:enabled')) {
+          const name=item.firstChild.textContent;
+          this.peers.add(new Option(name,name));
+        }
+      }
       this.review=review;
       this.refreshMode(false,false);
       this.list.querySelector('.studio-pair-stop').focus({preventScroll:true});
+    }
+    switchPeer() {
+      const {review,inspector,peers,pair}=this;
+      if (!review || peers.hidden || this.root.hidden || inspector.inputs.disabled) return;
+      const peer=inspector.pins.get(peers.value),samples=this.aligned?.get(peer);
+      const before=samples?.[pair+1],after=samples?.[pair];
+      if (!before || !after || before.stop!==review.before.stop || after.stop!==review.after.stop) {
+        peers.value=review.peer.expression;
+        return;
+      }
+      if (peer===review.peer) return;
+      this.review={...review,peer,before,after};
+      // The pair must stay visible even if only the prior watch changed here.
+      this.refreshMode(this.comparing && after.changed,false);
     }
     compareFrom(review) {
       const {pin,inspector,pair}=this;
@@ -468,11 +494,12 @@ globalThis.ZephyrStudioToolbar = (() => {
     leave() {
       if (!this.review && this.changeOrigin) return this.show(true);
       if (!this.review) return this.close(true);
-      const {peer,top}=this.review;
+      const {peer,top,origin}=this.review;
       this.review=undefined;
       this.refreshMode(false,true);
       this.inspector.panel.scrollTop=top;
-      this.focusPeer(peer.expression);
+      const target=this.focusPeer(peer.expression);
+      if (peer!==origin) revealRow(this.inspector.panel,this.title,target);
     }
     focusPeer(expression) {
       const row=[...this.list.querySelectorAll('.studio-pair-watch')].find(item=>item.firstChild.textContent===expression);
@@ -537,6 +564,12 @@ globalThis.ZephyrStudioToolbar = (() => {
       this.together.hidden=!!this.review || this.pinCount<2;
       this.pivot.hidden=!this.review || pin===this.pin;
       this.name.textContent=this.name.title=pin.expression;
+      this.peers.hidden=!this.review || this.peers.length<2;
+      this.name.hidden=!this.peers.hidden;
+      if (!this.peers.hidden) {
+        this.peers.value=pin.expression;
+        this.peers.title=inspector.t('切换监视','Switch watch')+' · '+pin.expression+' · '+this.stepRange(this.pair);
+      }
       // The host compared complete values. Identical clipped prefixes can
       // still represent a change, but an evicted predecessor cannot be shown.
       let count=0;
@@ -619,6 +652,8 @@ globalThis.ZephyrStudioToolbar = (() => {
     }
     clearPairs() {
       this.changeOrigin=undefined;
+      this.peers.replaceChildren();
+      this.peers.title='';
       this.aligned=undefined;
       this.changedPairs=[];
       this.previousTarget=this.nextTarget=undefined;
@@ -694,6 +729,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const {pin,inspector}=this,{samples}=pin;
       const index=this.pair+offset;
       if (index<0 || index+1>=samples.length) return;
+      if (this.peers.length && this.peerIndex!==index) this.peers.replaceChildren();
       this.pair=index;
       const focused=document.activeElement;
       const active=this.jumps.children[samples.length-2-index];
@@ -753,6 +789,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       const toggle=button(t('本步未变 ','Unchanged this step ')+pairs.length,()=>{
         if (!toggle.isConnected || this.root.hidden || this.timeline.hidden) return;
         this.showSteady=toggle.getAttribute('aria-expanded')!=='true';
+        this.peers.replaceChildren();
         display(this.showSteady);
         revealRow(panel,this.title,toggle);
       },'studio-pair-steady');

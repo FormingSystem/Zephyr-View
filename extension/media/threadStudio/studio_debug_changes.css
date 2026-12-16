@@ -179,8 +179,8 @@
 .studio-watch-chip :is(.studio-unpin,.studio-history-button) {flex:none;}
 #commands .studio-watch-chip .studio-history-button {border-inline-start-color:var(--vscode-panel-border,#64767955);border-radius:0;}
 .studio-inspector:has(> .studio-watch-history:not([hidden])) > :not(.studio-watch-history) {display:none;}
-.studio-watch-history .studio-inspector-header > code {
-  flex:1 1 13rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;
+.studio-watch-history .studio-inspector-header > :is(code,.studio-history-peers) {
+  flex:1 1 13rem;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;
 }
 .studio-watch-history small {color:var(--vscode-descriptionForeground);}
 #commands .studio-history-source {
@@ -310,7 +310,7 @@
 #commands .studio-change-nav button:disabled {color:var(--vscode-disabledForeground,GrayText);}
 .studio-inspector.studio-stack-content {max-height:min(22rem,max(33dvh,14rem),65dvh);}
 @container (max-width:32rem) {
-  .studio-watch-history .studio-inspector-header > code {flex-basis:min(9em,50%);}
+  .studio-watch-history .studio-inspector-header > :is(code,.studio-history-peers) {flex-basis:min(9em,50%);}
   #commands .studio-history-source {max-width:100%;}
   .studio-step-changes {column-gap:.25rem;}
   #commands .studio-step-changes button {padding:.15em .3em;}

@@ -2741,6 +2741,21 @@ test('paired pins match exact stops across loop iterations, late pins and gaps w
         const values=()=>highlighted().map(item=>item.querySelector('code').textContent).join();
         expect(history.together.hidden && history.name.textContent==='late' && values()==='22,21' &&
           document.activeElement===highlighted()[0] && actions.length===4,'drill into the exact pair of a shorter history locally');
+        const picker=history.peers,first=picker.options[0];
+        const choose=value=>{picker.value=value;picker.dispatchEvent(new Event('change'));};
+        expect(!picker.hidden && picker.value==='late' && picker.length===4 &&
+          ![...picker.options].some(o=>o.value==='missing') && picker.title.includes('−2 L20 → −1 L20'),
+          'offer only peers observed at both ends of this exact transition');
+        picker.focus();history.changes.click();
+        choose('stable');
+        expect(values()==='9,9' && !history.comparing && history.changes.disabled && picker.value==='stable' &&
+          panel.scrollWidth<=panel.clientWidth,'switch to an unchanged peer without hiding the selected pair');
+        choose('count * 2');
+        expect(values()==='8,4' && history.pivot.hidden && picker.options[0]===first && actions.length===4,
+          'reuse the matching peers on the original watch without requesting another read');
+        choose('late');
+        expect(values()==='22,21' && !history.pivot.hidden && document.activeElement===picker,
+          'the same pair remains selected even when a pin has a shorter history');
         const old=highlighted()[1];
         bar.update(steps[2]);
         expect(old===highlighted()[1] && panel.scrollWidth<=panel.clientWidth,'duplicate publish preserves peer details');
@@ -2756,12 +2771,15 @@ test('paired pins match exact stops across loop iterations, late pins and gaps w
         expect(actions.length===5 && !history.review,'detached controls cannot resurrect a visit');
         row('stable').click();
         expect(history.changes.disabled && values()==='9,9','stable peer records are still available');
+        expect(picker.options[0]===first,'the picker is reused on revisiting the same pair');
+        choose('moving');
         history.back.click();
-        expect(document.activeElement===row('stable'),'mouse return restores row focus');
+        expect(document.activeElement===row('moving') && picker.hidden,'mouse return restores the switched row focus');
         const stale=sites()[0];
         row('moving').click();
         const stalePeer=highlighted()[0];
         bar.update(steps[3]);
+        expect(!picker.length && !picker.title,'new data discards old peer eligibility');
         stalePeer.click();strip[1].click();
         expect(counts()==='1,3,2,3','append the new pair and ignore detached controls');
         expect(readings().missing==='23→24' && history.newer.disabled && !history.review,'follow both watches on the next step');
