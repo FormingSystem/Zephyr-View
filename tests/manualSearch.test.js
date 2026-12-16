@@ -3296,7 +3296,9 @@ function exercise(markdown) {
     document.querySelector('.preview .md-link').click();
     const nested=messages.at(-1);
     check(nested.within==='doc/bus.rst' && nested.page===0,'open a relative document');
-    send({...data,...nested,...markdown.nested,type:'results',session:12,sequence:54});
+    send({...data,...nested,...markdown.nested,type:'results',session:12,sequence:54,files:1});
+    check(outline.querySelector('span').textContent===(wide?'1 entry':'1 项'),'single chapter count');
+    check(document.querySelector('.status').textContent.endsWith(wide?'1 file':'1 个文件'),'single indexed file');
     const previousView=outline.querySelector('button');
     check(previousView.title.includes('Destination · topics/index.rst') &&
       previousView.textContent===(wide?'Previous view':'返回上一页'),'identify the actual previous chapter');
@@ -3307,7 +3309,6 @@ function exercise(markdown) {
     outline.querySelector('button').click();
     send({...walkPage,session:12,sequence:56,kind:'doc',items:[markdown.linked[0]]});
     check(messages.at(-1).type==='occurrence' && messages.at(-1).at===1,'back follows updated position');
-    document.documentElement.lang=lang;
     send({type:'index',session:13,root:'/rst'});
     send({type:'query',query:'bus',kind:'doc',page:0});
     const observed=[];
@@ -3340,6 +3341,10 @@ function exercise(markdown) {
     check(viewer.querySelector('img.original'),'inspect original size');
     viewer.querySelector('button:last-child').click();
     check(!viewer.open && document.activeElement===diagram.querySelector('button'),'return focus to illustration');
+    send({type:'query',query:'bus',kind:'doc',page:0,within:'doc/bus.rst'});
+    send({...walkPage,session:13,sequence:58,kind:'doc',within:'doc/bus.rst',items:[markdown.linked[0]],counts:{doc:1}});
+    check(outline.querySelector('span').textContent===(wide?'1 match':'1 项匹配'),'single file match');
+    document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
 }

@@ -2485,12 +2485,14 @@
     }
     for (const key of ['error','type','isr','dependency','backlink']) filters.get(key).hidden=kind!==key && !data.counts[key];
     if (group) fileName.textContent=data.groupTitle || group;
-    if (within) fileCount.textContent=input.value ? t(total+' 项匹配',total+' matches') : t(total+' 项',total+' entries');
+    if (within) fileCount.textContent=input.value
+      ? t(total+' 项匹配',total===1 ? '1 match' : total+' matches')
+      : t(total+' 项',total===1 ? '1 entry' : total+' entries');
     for (const [key,tab] of filters) {
       tab.textContent=kinds[key]+(data.counts[key]===undefined ? '' : ' '+data.counts[key]);
     }
     status.textContent = (data.loading?t('建立索引中','Indexing'):t('已索引','Indexed'))+' · '+
-      t(data.files+' 个文件',data.files+' files')+(data.partial?t(' · 部分文件未收录',' · Some files omitted'):'');
+      t(data.files+' 个文件',data.files===1 ? '1 file' : data.files+' files')+(data.partial?t(' · 部分文件未收录',' · Some files omitted'):'');
     showPage(data);
     if (!total && !data.loading) results.append(el('p','empty',subset
       ? t('没有符合筛选的结果，请清除结果筛选。','No results match this filter. Clear the result filter.')
