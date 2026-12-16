@@ -95,6 +95,12 @@ globalThis.ZephyrClassDiagram = (() => {
     return relationshipPlan(index,focus).pages;
   }
 
+  // The pair's batches have the same order at both ends. Only the number
+  // of preceding groups changes when reading from the referenced type.
+  function peerPage(index,from,to,page) {
+    return relationshipPlan(index,to).first.get(from)+(page-relationshipPlan(index,from).first.get(to));
+  }
+
   function eachRelationship(index,focus,visit) {
     relationshipPages(index,focus).forEach(({groups},page)=>{
       for (const [target,links] of groups) {
@@ -171,7 +177,7 @@ globalThis.ZephyrClassDiagram = (() => {
         if (edge.from!==focus) return;
         const field=members[edge.member];
         const owner=node.name+(field?'.'+edge.label:'');
-        const link={kind:'relations',edgeIndex,key:'edge:'+edgeIndex,page,label:edge.label,line:edge.line,conditional:edge.conditional,
+        const link={kind:'relations',edgeIndex,key:'edge:'+edgeIndex,page,label:edge.label,line:edge.line,column:edge.column,conditional:edge.conditional,
           detail:owner+' → '+index.nodes.get(target).name+' · '+terms[edge.kind]};
         if (field) field.links.push(link);
         else other.push({item:{...edge,name:edge.label || index.nodes.get(target).name},link});
@@ -223,6 +229,28 @@ globalThis.ZephyrClassDiagram = (() => {
       if (row.start!==row.line) add(row.line);
     }
     return files;
+  }
+
+  // The source index also contains the first line of multiline declarations.
+  // Only the declarator's physical line has a usable UTF-16 column. Keep the
+  // original candidate order and sort a small separate index on first use.
+  const columnFields=new WeakMap();
+  function fieldAtColumn(rows,line,column) {
+    if (!Number.isInteger(column) || column<0 || !rows?.length) return;
+    let fields=columnFields.get(rows);
+    if (!fields) {
+      fields=rows.filter(row=>row.line===line && row.member!==undefined && row.label && Number.isInteger(row.column))
+        .sort((a,b)=>a.column-b.column);
+      columnFields.set(rows,fields);
+    }
+    let lo=0,hi=fields.length;
+    while (lo<hi) {
+      const mid=(lo+hi)>>>1;
+      if (fields[mid].column<=column) lo=mid+1;
+      else hi=mid;
+    }
+    const hit=fields[lo-1];
+    if (hit && column<hit.column+hit.label.length && fields[lo-2]?.column!==hit.column) return hit;
   }
 
   // Format only the locations in the bounded history. Opening the menu should
@@ -1284,8 +1312,7 @@ globalThis.ZephyrClassDiagram = (() => {
         const picked=peers.find(link=>link.label.dataset.pick===this.selected);
         keepLink=!!picked;
         selected=picked || ((page.total || peers.length)===1?peers[0]:undefined);
-        const reverse=relationshipPlan(this.index,id);
-        this.page=reverse.first.get(this.focus)+(this.page-plan.first.get(id));
+        this.page=peerPage(this.index,this.focus,id,this.page);
       } else this.page=0;
       this.focus=id;
       this.selected=selected?'edge:'+selected.index:undefined;
@@ -1326,12 +1353,13 @@ globalThis.ZephyrClassDiagram = (() => {
       (action.disabled?this.picker:action).focus({preventScroll:true});
     }
 
-    reveal(row,remember=true) {
-      const page=row.page ?? (row.focus===this.focus?this.page:0);
-      if (remember && (row.focus!==this.focus || row.key!==this.selected || page!==this.page)) {
+    reveal(row,remember=true,focus=row.focus) {
+      const page=focus!==row.focus?peerPage(this.index,row.focus,focus,row.page):
+        row.page ?? (focus===this.focus?this.page:0);
+      if (remember && (focus!==this.focus || row.key!==this.selected || page!==this.page)) {
         this.remember(this.back);this.forward=[];
       }
-      this.focus=row.focus;this.selected=row.key;this.page=page;
+      this.focus=focus;this.selected=row.key;this.page=page;
       if (row.member!==undefined) this.followMemberPage(row.focus,row.member,true);
       this.render();
     }
@@ -1648,16 +1676,16 @@ globalThis.ZephyrClassDiagram = (() => {
       if (this.stale) return;
       if (this.ambiguous) this.showCandidates();
       const followed=this.followMemberMatch(key,origin) || this.followAdjacent(key,origin) || this.followPath(key,origin);
+      const match=!followed && this.memberMatch?.rows[this.memberMatch.at];
+      if (match && key===match.focus+':member:'+match.member) key=match.key;
+      const edge=key.startsWith('edge:') ? this.diagram.edges[Number(key.slice(5))] : undefined;
       if (!followed) {
-        const match=this.memberMatch?.rows[this.memberMatch.at];
-        if (match && key===match.focus+':member:'+match.member) key=match.key;
         this.selected=key;
-        const edge=key.startsWith('edge:')?this.diagram.edges[Number(key.slice(5))]:undefined;
         this.revealField(edge);
         this.highlight();
       }
       this.locator.prefer(origin==='wire'?'wire':'source');
-      this.onLine(line,file);
+      this.onLine(line,file,edge && edge.line===line?edge.column:undefined);
     }
 
     // Work only with the visible fan (at most six wires), including
@@ -1719,7 +1747,8 @@ globalThis.ZephyrClassDiagram = (() => {
           if (this.stale || !this.grid.contains(jump)) return;
           const id=Number(jump.dataset.fieldJump);
           this.locateFieldWire(id,Number(jump.dataset.fieldPage)-this.page,event);
-          this.onLine(this.diagram.edges[id].line ?? line,file);
+          const edge=this.diagram.edges[id];
+          this.onLine(edge.line ?? line,file,edge.column);
           return;
         }
         const id=event.target.closest('[data-inline-edge]')?.dataset.inlineEdge;
@@ -1745,11 +1774,12 @@ globalThis.ZephyrClassDiagram = (() => {
     }
 
     // Never open source again or move editor focus in response to a cursor.
-    follow_line(line,file) {
+    follow_line(line,file,column) {
       if (!this.index || this.stale) return false;
       this.index.lines??=sourceIndex(this);
       const rows=this.index.lines.get(file)?.get(line);
-      const row=rows?.length===1?rows[0]:rows?.find(item=>item.key===this.selected);
+      const exact=rows?.length>1?fieldAtColumn(rows,line,column):undefined;
+      const row=exact ?? (rows?.length===1?rows[0]:rows?.find(item=>item.key===this.selected));
       if (row?.key!==this.selected) this.closeHistory();
       if (!row) {
         if (this.ambiguous?.rows!==rows) this.showCandidates(rows,line);
@@ -1764,7 +1794,10 @@ globalThis.ZephyrClassDiagram = (() => {
       }
       const visible=key=>this.grid.querySelector('button[data-pick="'+CSS.escape(key)+'"]');
       const member=row.member===undefined?undefined:row.focus+':member:'+row.member;
-      if (!visible(row.key) || (member && !visible(member))) this.reveal(row);
+      if (!visible(row.key) || (member && !visible(member))) {
+        const incoming=exact && this.diagram.edges[row.edgeIndex]?.to===this.focus;
+        this.reveal(row,true,incoming?this.focus:row.focus);
+      }
       else if (row.key!==this.selected) {this.selected=row.key;this.highlight();}
       if (member) this.locator.prefer('source');
       this.revealInCanvas(visible(row.key),member && visible(member));

@@ -931,7 +931,8 @@ function check_parallel_fields(check,t) {
 }
 
 function check_group_ports(check,t) {
-  const jumps=[],view=ZephyrClassDiagram.mount({t,onLine:line=>jumps.push(line)});
+  const jumps=[],columns=[];
+  const view=ZephyrClassDiagram.mount({t,onLine:(line,file,column)=>{jumps.push(line);columns.push(column);}});
   const q=s=>view.root.querySelector(s);
   document.body.append(view.root);
   const nodes=['Driver','Timer','Queue','Worker'].map((id,i)=>({
@@ -1229,6 +1230,41 @@ function check_group_ports(check,t) {
   mouseClick(far(5));
   check(markedName()==='tx5' && view.index.plans.get(view.focus).declarations.values().next().value.visible===visible,
     'reuse the visible field index when crossing groups');
+
+  const uri='file:///columns.h';
+  const line='  '+sender.members[0].name+'; '+sender.members[1].name+';';
+  const located={...shifted,edges:shifted.edges.map(edge=>({...edge,column:line.indexOf(edge.label)}))};
+  view.update(located,false,uri,9);
+  const first=line.indexOf('tx1'),end=line.indexOf('tx10'),count=jumps.length;
+  check(!view.follow_line(22,uri,first+3) && view.ambiguous,'do not guess the next field on a comma');
+  check(view.follow_line(22,uri,first+1) && view.page===1 && markedName()==='tx1' && !view.ambiguous,
+    'an exact column resolves the shared line');
+  pivot('Queue');
+  check(view.follow_line(22,uri,end+3) && view.focus==='Queue' && view.page===2 && markedName()==='tx10',
+    'follow the cursor to a distant incoming wire without changing the reading side');
+  const current=q('.uml-focus'),depth=view.back.length;
+  check(view.follow_line(22,uri,end) && q('.uml-focus')===current && view.back.length===depth && jumps.length===count,
+    'a cursor echo inside the same name reuses the cards and never reopens source');
+  q('.uml-back').click();
+  check(view.page===0 && view.focus==='Queue' && markedName()==='tx1','Back restores the incoming wire');
+  inline(2).click();
+  check(columns.at(-1)===first,'an inline name opens its own column');
+  mouseClick(far(11));
+  check(columns.at(-1)===end && jumps.at(-1)===22,'a distant name opens the corresponding column');
+  q('path[data-uml-edge="11"]').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+  check(columns.at(-1)===end && jumps.length===count+3,'the stroke navigates to the same column');
+  selectField('1',11);
+  const matchedFields=view.adjacentWalk.rows;
+  check(view.follow_line(22,uri,first) && view.adjacentWalk.rows===matchedFields &&
+    view.adjacentFilter.at===0 && markedName()==='tx1','source column moves within the retained field filter');
+  const broken={nodes:[owner,nodes[2]],edges:batch.slice(0,2).map(edge=>({...edge,line:23,column:0}))};
+  view.update(broken,false,'file:///alias.h',10);
+  check(!view.follow_line(23,'file:///alias.h',0) && view.ambiguous,
+    'overlapping candidates at one source position stay ambiguous');
+  broken.edges[1].column=5;
+  view.update(broken,false,'file:///alias.h',11);
+  check(!view.follow_line(22,'file:///alias.h',5) && view.follow_line(23,'file:///alias.h',0) && markedName()==='tx0',
+    'column zero is valid only on the declarator line, never the first line of a split declaration');
   view.dispose();view.root.remove();
 }
 
@@ -1394,8 +1430,8 @@ async function exercise() {
       {from:'card',to:'card',kind:'association',line:33,label:'next'});
     const model={signals:[],calls:[],entries:[],symbols:[],class_diagram:{nodes,edges}};
     const state={graph:model,version:1,current:1,uri:'sample.h'};
-    let line,exports=0;
-    const view=ZephyrSourceRelations.mount({container:q('main'),nav:q('nav'),t,onLine:n=>{line=n;},onExportClassDiagram:()=>exports++});
+    let line,column,exports=0;
+    const view=ZephyrSourceRelations.mount({container:q('main'),nav:q('nav'),t,onLine:(n,file,col)=>{line=n;column=col;},onExportClassDiagram:()=>exports++});
     view.update(state);q('[data-mode="class_diagram"]').click();
     const canvas=q('.uml-canvas'),picker=q('[data-uml-focus]');
     check(canvas.scrollWidth<=canvas.clientWidth+1,'class diagram fits the split at reading size');
@@ -1502,6 +1538,17 @@ async function exercise() {
     view.update({...state,uri:'other.h',version:2,current:2,graph:{...model,class_diagram:{nodes:[],edges:[]}}});
     check(q('.uml-layout.empty') && !q('[data-uml-member]'),'empty source');
     q('[data-mode="signals"]').click();check(!q('.uml-workspace'),'switch away');
+    const declaration='struct Frame *left, *right';
+    const ports={nodes:[{...nodes[0],members:[{name:declaration,line:42}]},nodes[1]],edges:['right','left'].map(label=>({
+      from:'card',to:'function',kind:'association',line:42,member:0,label,column:declaration.indexOf(label)
+    }))};
+    view.update({...state,uri:'ports.h',graph:{...model,class_diagram:ports}});
+    q('button[data-uml-edge="0"]').click();
+    check(line===42 && column===declaration.indexOf('right'),'send the source column through the current file tab');
+    check(view.follow_line(42,'ports.h','ports.h',declaration.indexOf('left')+1) &&
+      q('button[data-uml-edge="1"]').classList.contains('picked') && column===declaration.indexOf('right'),
+      'the current file tab forwards the cursor column even when edges are not in source order');
+    q('[data-mode="signals"]').click();
     check_class_finder(check,t);
     check_adjacent_picker(check,t);
     check_parallel_fields(check,t);

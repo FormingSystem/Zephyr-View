@@ -235,7 +235,7 @@ globalThis.ZephyrSourceRelations = (() => {
     /** 同一版本内跟随源码行。没有可核对的唯一证据时清空旧选择。 */
     function follow_line(line,file,root_uri,column) {
       if(!Number.isSafeInteger(line) || line<1 || !state?.graph || root_uri!==state.uri || state.current!==state.version || state.issue) return false;
-      if(mode==='class_diagram') return uml?.follow_line(line,file) ?? false;
+      if(mode==='class_diagram') return uml?.follow_line(line,file,column) ?? false;
       if(mode==='paths' && paths?.scope==='project') return paths.project?.follow_line(line,file) ?? false;
       if(file!==state.uri) return false;
       const same=container.querySelector('[data-source-line="'+line+'"][aria-pressed="true"]');

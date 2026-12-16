@@ -269,7 +269,7 @@ class class_reader extends DeclarationReader {
   }
 
   add_relation(node,scope,type,kind,label,token,member,expected) {
-    this.pending.push({from:node.id,scope,type,kind,label,member,line:token.line,branch:token.branch,
+    this.pending.push({from:node.id,scope,type,kind,label,member,line:token.line,column:token.column,branch:token.branch,
       conditional:node.conditional || token.conditional,expected});
   }
 
@@ -282,7 +282,7 @@ class class_reader extends DeclarationReader {
       if (target?.ambiguous) {this.model.ambiguous++;continue;}
       if (!target?.node) {unresolved.push(use);continue;}
       if (this.model.edges.length>=this.limits.edges) {this.model.omitted.edges++;continue;}
-      const edge={from,to:target.node.id,kind:target.indirect && kind==='composition'?'association':kind,label,line};
+      const edge={from,to:target.node.id,kind:target.indirect && kind==='composition'?'association':kind,label,line,column:use.column};
       if (use.member!==undefined) edge.member=use.member;
       if (conditional || target.conditional || target.node.conditional) edge.conditional=true;
       this.model.edges.push(edge);

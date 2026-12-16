@@ -47,8 +47,17 @@ test('UML associations retain the exact declaration index for split lines and gr
   assert.deepEqual(model.edges.map(({label,line,member})=>[label,line,member]),[
     ['active',4,1],['next',4,1],['backup',5,2],['other',5,3]
   ]);
+  assert.deepEqual(model.edges.map(edge=>edge.column),[4,12,16,37]);
   const item=model.nodes.find(n=>n.name==='Display');
   assert.equal(item.members[model.edges[0].member].line,3);
+});
+
+test('UML field columns use the original UTF-16 spelling before flattening declarations',()=>{
+  const fields='\t/* 🌡 */ struct Record *tx1, *tx10;';
+  const {model}=read(['struct Record { int a; };','struct Sensor {',fields,'};']);
+  assert.deepEqual(model.edges.map(({line,column,label})=>[line,column,label]),[
+    [3,fields.indexOf('tx1'),'tx1'],[3,fields.indexOf('tx10'),'tx10']
+  ]);
 });
 
 test('C tag lookup distinguishes a by-value struct from a pointer typedef of the same spelling',()=>{
