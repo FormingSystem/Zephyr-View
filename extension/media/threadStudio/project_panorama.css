@@ -388,6 +388,10 @@
 .call-name,.call-file {min-width:0;max-width:100%;overflow-wrap:anywhere;}
 .pan-call-path .call-name {white-space:normal;text-align:left;}
 .call-file {color:var(--diagram-muted);}
+.pan-call-path button.call-file-toggle {
+  font-size:.9em;padding:.14em .32em;text-align:start;overflow:hidden;text-overflow:ellipsis;
+}
+.pan-call-path button.call-file-toggle:hover {text-decoration:underline;}
 .call-sites {flex-wrap:wrap;margin-inline-start:auto;}
 .pan-call-path .call-site {font-variant-numeric:tabular-nums;}
 /* Scroll only the matches so the active query and scope stay visible. */
@@ -426,7 +430,8 @@
 @container (max-width:34em) {
   .call-group>.call-name {flex:1 1 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .call-group>.call-file {order:1;flex:1 0 100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .call-site-header .call-file {display:none;}
+  .call-site-header .call-file:not(.call-file-toggle) {display:none;}
+  .call-site-header .call-file-toggle {order:1;flex:1 0 100%;}
   .call-site-header .call-prompt {flex-basis:100%;}
   .call-site-header {flex-wrap:wrap;}
   .call-site-header .call-name {flex:1 1 6em;text-align:start;}

@@ -570,8 +570,9 @@ globalThis.ZephyrCallNavigation=(()=>{
       label.title=fn?this.view.label(fn):description;
       const header=sites.length>1 ? el('div','call-site-header') : row;
       if (header!==row) row.append(header);
-      const file=el('small','call-file',description);
-      file.title=description;
+      const toggle=callers && fn && !recursive && this.sources.fileButton(fn);
+      const file=toggle || el('small','call-file',description);
+      if (!toggle) file.title=description;
       header.append(label,file);
       const choices=el('div',detailed?'call-sites call-occurrences':'call-sites');
       const activate=site=>{

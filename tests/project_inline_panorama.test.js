@@ -825,6 +825,13 @@ test('caller file scope distinguishes equal basenames and retains a specific sit
     check(picker.options.length===4 && picker.options[1].text.includes('drivers/') &&
       picker.options[1].text.endsWith(' · 3'),'group by file and rank by total sites');
     const before=messages.length;
+    const button=q('.call-site-header .call-file-toggle');
+    check(button.title.includes('drivers/') && button.title.includes('Show only this file'),
+      'the repeated call header retains an explicit full path');
+    button.click();
+    check(picker.selectedIndex===1 && all('.call-group').length===2,'filter by exact path, not basename');
+    q('.call-site-header .call-file-toggle').click();
+    check(picker.selectedIndex===0 && document.activeElement===button,'restore the original repeated group');
     choose(1);
     check(q('.call-file-scope')===picker && document.activeElement===picker &&
       all('.call-group').length===2 && all('.call-site').length===3,'reuse file picker, focus, and grouped sites');
@@ -912,6 +919,22 @@ test('large caller and entry lists can be filtered beyond the initial page',brow
     filter('');
     check(top>0 && list.scrollTop===top && list.firstElementChild===first && list.lastElementChild===last,
       'drawing and clearing a temporary search restores the paged list and reading offset');
+    const trigger=last.querySelector('.call-file-toggle'),picker=path.querySelector('.call-file-scope');
+    const before=messages.length;
+    trigger.click();
+    const reset=path.querySelector('.call-file-toggle');
+    check(picker.selectedOptions[0].text.includes(trigger.textContent) && path.querySelectorAll('.call-group').length===1 &&
+      reset.title.includes('Show all files') && !list.isConnected,'one click isolates this caller file');
+    reset.click();
+    check(picker.selectedIndex===0 && document.activeElement===trigger && list.scrollTop===top &&
+      path.querySelector('.call-results')===list && list.lastElementChild===last && messages.length===before,
+      'return to the same file and expanded page without entering a caller');
+    reset.click();
+    check(picker.selectedIndex===0 && list.isConnected,'a detached file control cannot change scope');
+    trigger.click();filter('worker_39.c');
+    picker.selectedIndex=0;picker.dispatchEvent(new Event('change'));
+    check(!list.isConnected && path.querySelectorAll('.call-group').length===1 &&
+      path.querySelector('.call-name').textContent==='worker_39','a new query invalidates the saved page');
     path.querySelector('.call-up').click();path.querySelector('.call-up').click();
     filter('worker_39.c');
     const outside=path.querySelector('.call-site');

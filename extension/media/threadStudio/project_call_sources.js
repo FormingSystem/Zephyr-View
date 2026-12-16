@@ -590,6 +590,46 @@ globalThis.ZephyrCallSources=(()=>{
       return picker;
     }
 
+    fileButton(fn) {
+      const {t,scope}=this;
+      const key=fn.uri || fn.path;
+      if (!scope?.files.has(key)) return;
+      const label=this.file ? t('显示全部文件','Show all files') : t('只看此文件','Show only this file');
+      const file=this.action((this.file?'↶ ':'')+fn.path,()=>this.changeFile(this.file?'':key,file),
+        'call-file call-file-toggle');
+      file.title=label+' · '+fn.path;
+      file.setAttribute('aria-label',file.title);
+      return file;
+    }
+
+    changeFile(key,control) {
+      const {nav,scope,query}=this;
+      const {picker,parked}=scope;
+      const list=nav.root.querySelector('.call-direct-list');
+      const active=nav.path.at(-1)?.via;
+      // Keep the all-files page while comparing any number of individual files.
+      if (!this.file && key) {
+        const body=list.querySelector('.call-results');
+        const saved=!list.querySelector('.call-filter-back') && this.park(body,active);
+        scope.parked=saved && {...saved,list,body,query,control};
+      }
+      this.file=key;
+      if (!key) scope.parked=undefined;
+      if (!key && parked && parked.query===query && this.canRestore(parked,active)) {
+        parked.list.querySelector('.call-scope').prepend(picker);
+        picker.value='';
+        picker.title=picker.getAttribute('aria-label');
+        list.replaceWith(parked.list);
+        this.restoreDrawer(parked,parked.body,active);
+        nav.reframe();
+        if (control && parked.control && parked.active===active) {
+          parked.control.focus({preventScroll:true});
+          return;
+        }
+      } else nav.render();
+      picker.focus({preventScroll:true});
+    }
+
     // The reverse index owns the groups. Reuse the buckets and the option
     // nodes when choosing another call site rebuilds the drawer.
     fileScope(groups) {
@@ -621,9 +661,7 @@ globalThis.ZephyrCallSources=(()=>{
       }
       picker.addEventListener('change',()=>{
         if (!nav.root.contains(picker) || nav.model!==nav.view.model) return;
-        this.file=picker.value;
-        nav.render();
-        picker.focus({preventScroll:true});
+        this.changeFile(picker.value);
       });
       this.scope={groups,files,picker};
       return this.scope;
