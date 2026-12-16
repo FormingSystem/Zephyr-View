@@ -146,6 +146,7 @@ class DebugTarget {
   }
 
   invalidateTarget() {
+    this.pendingSnapshot = undefined;
     this.ideTargetCache = undefined;
     this.workbenchSnapshot = undefined;
     return ++this.refreshNumber;
@@ -185,6 +186,7 @@ class DebugTarget {
   }
 
   showSelection(snapshot, method) {
+    this.pendingSnapshot = undefined;
     this.ideTargetCache = undefined;
     this.workbenchSnapshot = snapshot;
     this.snapshotMethod = method;
@@ -230,11 +232,21 @@ class DebugTarget {
   }
 
   async targetSnapshot(folder, build) {
+    const root = folder.uri.toString(), dir = build.toString();
     const snapshot = this.workbenchSnapshot;
-    if (snapshot?.folder?.uri.toString() === folder.uri.toString() && snapshot.build.toString() === build.toString()) return snapshot;
-    const selection = this.selection?.folder === folder.uri.toString() &&
-      this.selection.build === build.toString() ? this.selection : undefined;
-    return this.sidebarSnapshot(folder,build,await readTarget(folder,build),selection);
+    if (snapshot?.folder?.uri.toString() === root && snapshot.build.toString() === dir) return snapshot;
+    // The tree, status and manual can request the same build simultaneously.
+    // Share just one in-flight read. A later request must see new build outputs.
+    const pending = this.pendingSnapshot;
+    if (pending?.root === root && pending.dir === dir) return pending.read;
+    const selection = this.selection?.folder === root && this.selection.build === dir ? this.selection : undefined;
+    const read = readTarget(folder,build).then(target => this.sidebarSnapshot(folder,build,target,selection));
+    this.pendingSnapshot = {root,dir,read};
+    try {
+      return await read;
+    } finally {
+      if (this.pendingSnapshot?.read === read) this.pendingSnapshot = undefined;
+    }
   }
 
   directoryLabel(folder, uri) {
@@ -250,6 +262,9 @@ class DebugTarget {
         // Keep inferred applications scoped to this read. A later selection replaces the cache.
         if (hasCurrentBuild(data.snapshot)) entry.application = data.snapshot.setup.app;
         return data;
+      }).catch(error => {
+        if (this.ideTargetCache === entry) this.ideTargetCache = undefined;
+        throw error;
       });
       this.ideTargetCache = entry;
     }

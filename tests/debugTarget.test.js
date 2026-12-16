@@ -146,6 +146,54 @@ test('build metadata bursts invalidate immediately and probe each workspace only
   assert.deepEqual(notifications,[false,true]);
 });
 
+test('concurrent target readers share only an in-flight snapshot of the same workspace and build',async t=>{
+  const {target,a,b}=await setup(t);
+  await target.refresh();
+  const build=await target.buildDir(a);
+  const reads=t.mock.method(vscode.workspace.fs,'readFile');
+  const count=name=>reads.mock.calls.filter(call=>path.basename(call.arguments[0].fsPath)===name).length;
+  const [tree,ide,snapshot]=await Promise.all([target.getChildren(),target.ideTarget(a),target.targetSnapshot(a,build)]);
+  assert.equal(tree.find(row=>row.label==='Debug runner').description,'runner_A');
+  assert.deepEqual(['CMakeCache.txt','runners.yaml','build_info.yml'].map(count),[1,1,1]);
+  assert.equal(ide.snapshot,snapshot);
+  await fs.writeFile(path.join(build.fsPath,'zephyr','runners.yaml'),'debug-runner: updated');
+  const [fresh,other,image]=await Promise.all([target.targetSnapshot(a,build),
+    target.targetSnapshot(b,build),target.targetSnapshot(b,uri(path.join(build.fsPath,'image')))]);
+  assert.equal(fresh.target.runner,'updated');
+  assert.equal(other.folder,b);
+  assert.equal(image.target.runner,undefined);
+  assert.equal(count('CMakeCache.txt'),4);
+});
+
+test('a replaced or failed target inspection cannot evict the next read or poison a retry',async t=>{
+  const {target,a}=await setup(t);
+  await target.refresh();
+  const build=await target.buildDir(a);
+  const readFile=vscode.workspace.fs.readFile;
+  const pending=[];
+  t.mock.method(vscode.workspace.fs,'readFile',file=>
+    path.basename(file.fsPath)==='CMakeCache.txt' ? new Promise((resolve,reject)=>pending.push({resolve,reject})) : readFile(file));
+  const stale=target.targetSnapshot(a,build);
+  await target.refresh();
+  const fresh=target.targetSnapshot(a,build);
+  assert.equal(pending.length,2);
+  pending[0].reject(new Error('old target'));
+  await assert.rejects(stale,/old target/);
+  const shared=target.targetSnapshot(a,build);
+  assert.equal(pending.length,2);
+  pending[1].resolve('');
+  assert.equal(await fresh,await shared);
+  const failed=target.ideTarget(a);
+  await new Promise(resolve=>setImmediate(resolve));
+  pending[2].reject(new Error('transient failure'));
+  await assert.rejects(failed,/transient failure/);
+  const retry=target.ideTarget(a);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(pending.length,4);
+  pending[3].resolve('');
+  assert.equal((await retry).snapshot.folder,a);
+});
+
 test('an editor, explicit root selection, and scoped debug sessions own the target across focus changes',async t=>{
   const {a,b,row,edit,debug,directory}=await setup(t);
   assert.equal((await row('Application')).description,'Current directory');
