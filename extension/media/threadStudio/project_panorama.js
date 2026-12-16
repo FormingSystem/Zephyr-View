@@ -432,7 +432,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
     dismiss() {
       this.preview();
       this.menu=this.filter=this.list=this.options=undefined;
-      this.range=this.left=this.right=this.nearby=this.matchControls=undefined;
+      this.range=this.left=this.right=this.nearby=this.matchControls=this.locateRecent=undefined;
       this.direction=undefined;
       this.choices.hidden=true;
       this.choices.replaceChildren();
@@ -602,7 +602,7 @@ globalThis.ZephyrProjectPanorama=(()=>{
         this.showChoices(saved.start);
         this.list.scrollTop=saved.scroll;
       });
-      input.addEventListener('input',()=>{
+      const filter=()=>{
         if (this.filter!==input) return;
         bookmark.remember({start:menu.start,matchAt:menu.matchAt,near:!!menu.near,
           followed:menu.followed,scroll:this.list.scrollTop});
@@ -612,7 +612,8 @@ globalThis.ZephyrProjectPanorama=(()=>{
         menu.matches=menu.rows=this.filterChoices(menu.query);
         this.showChoices(menu.rows===menu.all && menu.recent ? menu.recent.index : 0);
         if (menu.rows===menu.all) this.revealPreferred();
-      });
+      };
+      input.addEventListener('input',filter);
       const turn=(sign,label)=>{
         const control=button(sign<0?'‹':'›',()=>{
           if (!this.choices.contains(control)) return;
@@ -642,7 +643,21 @@ globalThis.ZephyrProjectPanorama=(()=>{
         if (this.filter!==input || !menu.matches.length || menu.matches.length===menu.all.length) return;
         this.focusMatch(menu.matchAt ?? menu.start,!menu.near);
       },'pan-step-nearby');
-      const group=el('div','pan-step-context',bookmark.restore,this.nearby,this.matchControls);
+      this.locateRecent=button('↩',()=>{
+        if (this.filter!==input || !menu.recent) return;
+        const index=menu.rows===menu.all ? menu.recent.index : menu.rows.indexOf(menu.all[menu.recent.index]);
+        if (index<0) {
+          // Keep a bookmark when the previous choice is outside the filter.
+          input.value='';
+          filter();
+        } else this.showChoices(index);
+        menu.followed=true;
+        const choice=this.list.querySelector('.step-recent');
+        choice?.focus({preventScroll:true});
+        this.revealPreferred();
+      },'pan-locate-recent');
+      this.locateRecent.append(el('span','',t('上次路径','Last path')));
+      const group=el('div','pan-step-context',bookmark.restore,this.locateRecent,this.nearby,this.matchControls);
       return el('div','pan-step-search',input,group,this.left,this.range,this.right);
     }
     showChoices(at) {
@@ -663,6 +678,13 @@ globalThis.ZephyrProjectPanorama=(()=>{
         this.left.disabled=start===0;
         this.right.disabled=end===rows.length;
         this.range.textContent=rows.length?(start+1)+'–'+end+' / '+rows.length:t('无匹配','No matches');
+        const recent=all[this.menu.recent?.index];
+        this.locateRecent.hidden=!recent || rows.slice(start,end).includes(recent);
+        if (!this.locateRecent.hidden) {
+          this.locateRecent.title=[t('定位上次路径','Locate last path'),recent.detail || recent.statement,
+            sourcePosition(data.nodes.get(recent.key).row)].join(' · ');
+          this.locateRecent.setAttribute('aria-label',this.locateRecent.title);
+        }
       }
       for (let index=start;index<end;index++) {
         const {pair,key,detail,statement}=rows[index],target=data.nodes.get(key);
@@ -702,7 +724,17 @@ globalThis.ZephyrProjectPanorama=(()=>{
       }
       this.list.scrollTop=0;
     }
-    move(pair,direction) {
+    // The inspector can also show calls, data links and inactive edges.
+    // Only links available in the stepper may extend its exact branch trail.
+    followLink(pair,from) {
+      if (this.layout!==this.view.layout || this.at!==from || this.walkable?.get(pair.key)!==pair) return;
+      const direction=pair.from===from?1:-1;
+      const choices=(direction>0?this.outgoing:this.incoming).get(from);
+      if (!choices?.includes(pair)) return;
+      this.recordMove(pair,direction);
+      this.at=direction>0?pair.to:pair.from;
+    }
+    recordMove(pair,direction) {
       // Remember the exact arm (two cases can share a destination). Reading
       // backwards over a loop restores the arm taken on that iteration.
       const branches=this.outgoing.get(pair.from);
@@ -723,6 +755,9 @@ globalThis.ZephyrProjectPanorama=(()=>{
       if (direction>0) this.trail.push(pair.key);
       else if (this.trail.at(-1)===pair.key) this.trail.pop();
       else this.trail=[];
+    }
+    move(pair,direction) {
+      this.recordMove(pair,direction);
       this.visit(direction>0?pair.to:pair.from);
     }
     visit(key) {
@@ -1647,7 +1682,11 @@ globalThis.ZephyrProjectPanorama=(()=>{
       const label=p=>[D.branch_label(p.links[0].branch,this.t),p.links[0].detail].filter(Boolean).join(' · ');
       inspectRows(this,pairs,related,(p,paged)=>{
         const target=peer(p),arrow=p.kind==='overlap'?'—':p.kind==='readwrite'?'↔':p.from===n.key?'→':'←';
-        const row=el('div','pan-link',el('span','',arrow),button(target.name,()=>this.select(target.key,true)),
+        const row=el('div','pan-link',el('span','',arrow),button(target.name,()=>{
+          if (!this.info.contains(row)) return;
+          this.flowSteps?.followLink(p,n.key);
+          this.select(target.key,true);
+        }),
           button(label(p) || this.t('查看关系','Inspect relationship'),()=>this.selectEdge(p)));
         if (paged) {
           const location=el('small','',sourcePosition(target.row));

@@ -59,6 +59,17 @@
 }
 .pan-step-search span {font-size:.9em;white-space:nowrap;}
 .pan-step-context,.pan-step-matches {display:flex;align-items:center;gap:.15em;}
+.pan-tools .pan-step-context .pan-locate-recent {
+  min-width:1.65em;padding-inline:.25em;
+  color:var(--vscode-textLink-foreground,LinkText);
+}
+.pan-locate-recent span {margin-inline-start:.25em;}
+@container step-picker (max-width:41em) {
+  .pan-locate-recent span {display:none;}
+}
+@container step-picker (max-width:27em) {
+  .pan-step-context:has(.pan-locate-recent:not([hidden])) .pan-restore-filter span {display:none;}
+}
 .pan-tools .pan-step-matches button {min-width:1.65em;padding-inline:.18em;}
 @container step-picker (max-width:27em) {
   /* Keep the last digits of a line or case visible beside translated actions. */

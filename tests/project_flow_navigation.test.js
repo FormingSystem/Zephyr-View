@@ -179,6 +179,14 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       next.click();next.click();check(!options().length,'same step toggles choices');
       next.click();choice('else');at(main,5);
       check([canvas.camera.x,canvas.camera.y].join()===camera,'nearby step leaves viewport stable');
+      const peer=[...canvas.info.querySelectorAll('.pan-link button')].find(b=>b.textContent.startsWith('while'));
+      const requestCount=events.length;
+      peer.click();
+      check(canvas.data.nodes.get(canvas.selected).row.line===7 && events.length===requestCount,
+        'inspector follows a merge without opening the editor');
+      previous.click();at(main,5);
+      peer.click();
+      check(canvas.data.nodes.get(canvas.selected).row.line===5,'detached inspector cannot change the trail');
       next.click();at(main,7);previous.click();at(main,5);previous.click();at(main,2);
       next.click();
       const priorArm=root.querySelector('.pan-step-list .step-recent');
@@ -392,6 +400,25 @@ test('flow reader follows the chosen path, inline call instances, source locatio
       narrow('case 3');check(relations().length===1 && relations()[0].textContent.includes('103'),'same exact case in inspector');
       narrow('routes.c L33 case 30');press('Enter');
       check(canvas.data.nodes.get(canvas.selected).row.line===33,'one result opens the matching step');
+      previous.click();at(routes,2);next.click();
+      const locate=root.querySelector('.pan-locate-recent'),beforeLocate=events.length;
+      check(root.querySelector('.step-recent strong')?.textContent==='case 30' && locate.hidden,
+        'the inspector changes the actual last path');
+      terms('case 1');
+      check(!locate.hidden && locate.title.includes('case 30'),'offer last path outside current filter');
+      locate.click();
+      check(field().value==='' && document.activeElement===branches()[6] &&
+        document.activeElement.classList.contains('step-recent') && locate.hidden && events.length===beforeLocate,
+        'locate and preview without taking a step');
+      restoreChoices().click();
+      check(field().value==='case 1' && branches().length===1 && !locate.hidden,'restore the original search');
+      terms('L3-39');
+      locate.click();
+      check(field().value==='L3-39' && menu.start===24 && document.activeElement===branches()[6],
+        'jump within a filter without clearing it');
+      press('Escape');
+      locate.click();
+      check(canvas.selected===from && !options().length,'detached locate button is inert');
       select(routes,42,'end');
       check(relations().length===8,'bounded return list');
       lookup().focus();press('ArrowDown');press('End');
