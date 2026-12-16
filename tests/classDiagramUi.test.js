@@ -321,9 +321,34 @@ function check_class_finder(check,t) {
   locate('target','[data-owner="buffer"] .uml-heading');
   enlarge();canvas.scrollTop=0;center().click();
   check(inView('[data-owner="buffer"] .uml-heading'),'center the chosen endpoint across a scale change');
+  const currentEnd=()=>bar.querySelector('[aria-current="location"]')?.dataset.end;
+  const target='[data-owner="buffer"] .uml-heading';
+  const position=canvas.scrollTop;
+  q('[data-uml-pivot="buffer"]').click();
+  check(currentEnd()==='wire','a fresh pivot explicitly tracks the relationship');
+  locate('source','.uml-evidence');
+  q('.uml-back').click();
+  check(currentEnd()==='target' && Math.abs(canvas.scrollTop-position)<2,'back restores the chosen end at the saved scroll position');
+  canvas.scrollTop=0;center().click();
+  check(inView(target),'center on the saved target after pivoting back');
+  q('.uml-forward').click();
+  check(currentEnd()==='source','forward restores its independent endpoint');
+  canvas.scrollTop=0;center().click();
+  check(inView('.uml-evidence'),'forward still knows the declaring field');
+  canvas.style.maxHeight='96px';view.locator.update(true);
+  check(inView('.uml-evidence') && currentEnd()==='source','a live resize also retains the visible declaring field');
+  q('.uml-back').click();
+  check(inView(target) && currentEnd()==='target' && events.length===total && window.scrollY===outer,
+    'a shorter canvas brings the previously visible target back into view without a source jump');
+  canvas.scrollTop=0;
+  q('.uml-forward').click();
+  canvas.style.maxHeight='150px';
+  q('.uml-back').click();
+  check(canvas.scrollTop===0 && currentEnd()==='target','preserve a deliberate pan away even when the split changes size');
   check(!q('.uml-finder') && view.follow_line(104,uri) && view.back.length===1,'same declaration has one history entry');
   canvas.scrollTop=0;center().click();
-  check(inView('.uml-evidence') && events.length===total,'recent editor navigation takes precedence over a prior target');
+  check(inView('.uml-evidence') && currentEnd()==='source' && events.length===total,
+    'recent editor navigation takes precedence over a prior target');
   q('.uml-back').click();
   check(bar.hidden && !q('[data-uml-edge="6"]') && q('[data-more]').getAttribute('aria-expanded')==='false' &&
     q('.uml-zoom output').textContent===zoom,'return to the compact first page at reading scale');
@@ -829,8 +854,11 @@ function check_parallel_fields(check,t) {
   q('[data-member-index="10"]').click();
   check(progress()?.endsWith('11 / 1200') && q('.uml-hit.picked').dataset.umlEdge==='10' && view.page===2 &&
     q('.uml-evidence').dataset.memberIndex==='10' && jumps.at(-1)===110,'a highlighted field moves to its off-page link');
+  const end=()=>q('.uml-link-locator [aria-current="location"]')?.dataset.end;
+  check(end()==='source','a member match points to its declaration');
   const same=q('.uml-focus');
   q('button[data-uml-edge="11"]').click();
+  check(end()==='wire','a manual relationship pick takes precedence over a member match');
   check(progress().endsWith('12 / 1200') && q('.uml-focus')===same && view.memberMatch.rows===filtered &&
     jumps.at(-1)===111,'clicking a matching wire reuses the mounted card');
   const editor=document.createElement('input');document.body.append(editor);editor.focus();

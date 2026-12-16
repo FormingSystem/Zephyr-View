@@ -851,7 +851,7 @@ globalThis.ZephyrClassDiagram = (() => {
   // The owner can be on either side after pivoting to the referenced type.
   function linkLocator(view) {
     const {t,canvas}=view;
-    let current,preferred;
+    let current,preferred,bounds;
     function point(reveal) {
       if (!current || !preferred) return;
       if (reveal && preferred==='source' && current.edge.member!==undefined && !view.grid.querySelector('.uml-evidence')) {
@@ -864,7 +864,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const item=button('',()=>{
         const link=current;
         if (!link || view.stale || root.hidden) return;
-        preferred=name;
+        prefer(name);
         view.revealInCanvas(link.label,point(true));
       });
       item.dataset.end=name;
@@ -881,21 +881,58 @@ globalThis.ZephyrClassDiagram = (() => {
       return {source:owner.querySelector('.uml-evidence') || owner.querySelector('.uml-heading'),
         wire:link.label,target:other.querySelector('.uml-heading')};
     }
+    function prefer(name) {
+      if (!current) name=undefined;
+      if (preferred===name) return;
+      preferred=name;
+      for (const item of root.children) {
+        if (item.dataset.end===name) item.setAttribute('aria-current','location');
+        else item.removeAttribute('aria-current');
+      }
+    }
+    function measure(points) {
+      const area=canvas.getBoundingClientRect(),boxes={};
+      for (const [name,node] of Object.entries(points)) boxes[name]=node.getBoundingClientRect();
+      return {boxes,width:canvas.clientWidth,height:canvas.clientHeight,
+        left:area.left-canvas.scrollLeft,top:area.top-canvas.scrollTop};
+    }
+    // History never holds a detached card. Preserve manual panning when
+    // the reader deliberately moved away from the chosen endpoint.
+    function capture(layout) {
+      if (!current) return;
+      layout??=measure({[preferred]:point()});
+      const {width,height,boxes}=layout,box=boxes[preferred];
+      const left=layout.left+canvas.scrollLeft,top=layout.top+canvas.scrollTop;
+      const visible=width>0 && height>0 && box.top>=top-2 && box.bottom<=top+height+2 &&
+        box.left>=left-2 && box.right<=left+width+2;
+      return {end:preferred,visible,width,height};
+    }
+    function restore(position) {
+      if (!current || !position) return;
+      prefer(position.end);
+      if (!position.visible || (position.width===canvas.clientWidth && position.height===canvas.clientHeight)) return;
+      const anchor=point();
+      view.revealInCanvas(anchor,anchor,true);
+    }
     function set(item,text,title) {
       item.replaceChildren(el('span','',text));
       item.title=title;
       item.setAttribute('aria-label',title);
     }
-    function update() {
+    function update(resized=false) {
       const link=!view.stale && view.connections.find(item=>item.label.dataset.pick===view.selected);
-      if (!link) {root.hidden=true;preferred=current=undefined;return;}
+      if (!link) {root.hidden=true;current=bounds=undefined;prefer(undefined);return;}
       const {edge}=link,points=parts(link);
       const hiddenField=edge.member!==undefined && !points.source.classList.contains('uml-evidence');
-      const boxes=Object.values(points).map(node=>node.getBoundingClientRect());
-      const span=(a,b)=>Math.max(...boxes.map(box=>box[b]))-Math.min(...boxes.map(box=>box[a]));
-      root.hidden=!hiddenField && span('top','bottom')<=canvas.clientHeight && span('left','right')<=canvas.clientWidth;
-      if (current===link) return;
-      current=link;preferred=undefined;
+      // Cache the same three rectangles used to size the locator. A split
+      // resize can then test the previous layout without tracking pan events.
+      const previous=resized && current===link && capture(bounds);
+      bounds=measure(points);
+      const {width,height,boxes}=bounds,rects=Object.values(boxes);
+      const span=(a,b)=>Math.max(...rects.map(box=>box[b]))-Math.min(...rects.map(box=>box[a]));
+      root.hidden=!hiddenField && span('top','bottom')<=height && span('left','right')<=width;
+      if (current===link) return restore(previous);
+      current=link;prefer('wire');
       const {nodes,labels}=view.index;
       const suffix=edge.kind!=='inheritance' && edge.label?'.'+edge.label:'';
       set(source,nodes.get(edge.from).name,t('定位声明','Locate declaration')+' · '+labels.get(edge.from)+suffix);
@@ -903,7 +940,7 @@ globalThis.ZephyrClassDiagram = (() => {
       set(wire,view.terms[edge.kind]+' →',t('定位连线','Locate connection')+' · '+link.label.title);
       set(target,nodes.get(edge.to).name,t('定位目标类型','Locate target type')+' · '+labels.get(edge.to));
     }
-    return {root,update,point,prefer(name){preferred=name;}};
+    return {root,update,point,prefer,capture,restore};
   }
 
   class ClassDiagram {
@@ -920,7 +957,7 @@ globalThis.ZephyrClassDiagram = (() => {
       this.root=el('section','uml-workspace',this.toolbar,this.canvas,this.locator.root,this.foot);
       this.resize=new ResizeObserver(entries=>{
         if (entries.some(entry=>entry.target===this.grid)) this.drawWires();
-        this.locator.update();
+        this.locator.update(true);
       });
       this.resize.observe(this.grid);this.resize.observe(this.canvas);
       this.diagramId='uml-'+Math.random().toString(36).slice(2);
@@ -1018,7 +1055,7 @@ globalThis.ZephyrClassDiagram = (() => {
         this.ambiguous=undefined;
         this.endPath();
         this.memberMatch=this.adjacentFilter=this.adjacentWalk=undefined;
-        for (const item of [...this.back,...this.forward]) item.path=item.memberMatch=item.adjacentFilter=item.search=undefined;
+        for (const item of [...this.back,...this.forward]) item.path=item.memberMatch=item.adjacentFilter=item.search=item.position=undefined;
       }
       if (!diagram.nodes.length) {
         this.diagram=diagram;this.focus=undefined;this.connections=[];this.selected=undefined;this.openCards.clear();
@@ -1056,7 +1093,7 @@ globalThis.ZephyrClassDiagram = (() => {
       this.closeHistory();
       const {focus,page,selected,scale,canvas,path,memberMatch,adjacentFilter}=this;
       stack.push({focus,page,selected,scale,path,memberMatch,adjacentFilter,search:this.finder?.position,
-        openCards:new Map(this.openCards),left:canvas.scrollLeft,top:canvas.scrollTop});
+        openCards:new Map(this.openCards),left:canvas.scrollLeft,top:canvas.scrollTop,position:this.locator.capture()});
       if (stack.length>historyLimit) stack.shift();
       this.adjacentFilter=this.adjacentWalk=undefined;
       this.clearMemberMatch();
@@ -1133,7 +1170,7 @@ globalThis.ZephyrClassDiagram = (() => {
       // layout, even when it is dozens of types away.
       for (let i=1;i<distance;i++) opposite.push(from.pop());
       from.pop();
-      const {left,top,search,...state}=item;
+      const {left,top,search,position,...state}=item;
       Object.assign(this,state);
       this.finder?.restore(search);
       // Keep only the small query and ordinal in each history snapshot.
@@ -1145,6 +1182,7 @@ globalThis.ZephyrClassDiagram = (() => {
       }
       if (!this.back.length) this.endPath();
       this.render();this.canvas.scrollTo(left,top);
+      this.locator.restore(position);
       const action=this.toolbar.querySelector(from===this.back?'.uml-back':'.uml-forward');
       (action.disabled?this.picker:action).focus({preventScroll:true});
     }
@@ -1161,6 +1199,7 @@ globalThis.ZephyrClassDiagram = (() => {
 
     locate(row,kind) {
       this.reveal(row);
+      if (kind==='members') this.locator.prefer('source');
       const target=(kind==='members' && this.grid.querySelector('.uml-evidence')) || this.grid.querySelector('button.picked');
       target?.focus({preventScroll:true});
       target?.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -1318,6 +1357,7 @@ globalThis.ZephyrClassDiagram = (() => {
       if (!continuing && !(match?.rows.length>1) && row.edgeIndex!==undefined && this.pathBar?.select(row.edgeIndex)) {
         this.memberMatch=match;
         this.showPathLink(row.edgeIndex);
+        this.locator.prefer('source');
         return;
       }
       const node=this.index.nodes.get(row.focus);
@@ -1349,6 +1389,7 @@ globalThis.ZephyrClassDiagram = (() => {
       const step=direction && card.querySelector('[data-match-step="'+direction+'"]');
       const label=this.grid.querySelector('button[data-uml-edge].picked');
       if (origin!=='source') (step || (origin==='wire'?label:field)).focus({preventScroll:true});
+      if (!origin) this.locator.prefer('source');
       this.revealInCanvas(step || label || field,field);
     }
 
@@ -1465,17 +1506,16 @@ globalThis.ZephyrClassDiagram = (() => {
       if (this.stale) return;
       if (this.ambiguous) this.showCandidates();
       const origin=key.startsWith('edge:')?'wire':'field';
-      if (origin==='wire') this.locator.prefer('wire');
-      if (this.followMemberMatch(key,origin) || this.followAdjacent(key,origin) || this.followPath(key,origin)) {
-        this.onLine(line,file);
-        return;
+      const followed=this.followMemberMatch(key,origin) || this.followAdjacent(key,origin) || this.followPath(key,origin);
+      if (!followed) {
+        const match=this.memberMatch?.rows[this.memberMatch.at];
+        if (match && key===match.focus+':member:'+match.member) key=match.key;
+        this.selected=key;
+        const edge=key.startsWith('edge:')?this.diagram.edges[Number(key.slice(5))]:undefined;
+        this.revealField(edge);
+        this.highlight();
       }
-      const match=this.memberMatch?.rows[this.memberMatch.at];
-      if (match && key===match.focus+':member:'+match.member) key=match.key;
-      this.selected=key;
-      const edge=key.startsWith('edge:')?this.diagram.edges[Number(key.slice(5))]:undefined;
-      this.revealField(edge);
-      this.highlight();
+      this.locator.prefer(origin==='wire'?'wire':'source');
       this.onLine(line,file);
     }
 
