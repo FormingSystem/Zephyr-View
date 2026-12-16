@@ -85,6 +85,8 @@ When a section has multiple matches, click the list icon beside the match arrows
 
 Click a highlighted match in Markdown headings, paragraphs, lists, quotes or inline code. Press `F3` to continue from there or choose **Open file** to see its line and column. Links still open their destinations. For multiple matches, long headings scroll with the text while the search controls stay in view.
 
+In Zephyr RST documents, click a highlighted heading, paragraph, list item or inline code match. For example, search for `mutex`, click the italic term in its definition and choose **Open file**. The cursor lands on the word inside the markup. Matches in hidden markup show the original text. API links and code samples keep their own actions.
+
 Use words from the same source line to filter across all pages. Enter `L98` to restrict results to line 98, or `L98:41 FIFO` to find a match at column 41 of that line when the line contains `FIFO`. Lines and columns start at 1. Clear the filter to show all matches in the section.
 
 Enter `L20-40 FIFO` to find matches on lines that contain `FIFO` between source lines 20 and 40 inclusive. The search stays within this section. Select **×** next to `FIFO` to keep the range and try another word.
