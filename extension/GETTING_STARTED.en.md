@@ -73,6 +73,8 @@ The preview highlights the current match on its line in indented Markdown code a
 
 While reading a section, press `F3` for the next match or `Shift+F3` for the previous one. Navigation wraps within the active filter and keeps expanded examples in context. If focus is in an input, dropdown or dialog, return to the text first.
 
+In Markdown and reStructuredText documents, parent sections appear above the preview title. Select a parent to open that section in the file’s contents. Choose **Back** or press `Alt+←` to restore your match, section filter and expanded preview.
+
 When a section has multiple matches, click the list icon beside the match arrows to open **Matches in this section**. Each page shows up to 12 excerpts. Line and column numbers distinguish matches on the same line. Click an excerpt to jump there. An expanded section stays open. Use `↑` and `↓` to select a row, `Enter` to jump or `Esc` to close.
 
 Use words from the same source line to filter across all pages. Enter `L98` to restrict results to line 98, or `L98:41 FIFO` to find a match at column 41 of that line when the line contains `FIFO`. Lines and columns start at 1. Clear the filter to show all matches in the section.

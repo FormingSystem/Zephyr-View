@@ -42,6 +42,8 @@ To follow a type path in source, select a marked field or link, or select its de
 
 When a path has more than 10 field links, select the current link in the path bar to open **Find in type path**. Combine type, field, file, link number (`#3`) and line (`L42`) to filter the list. Each page shows up to 10 matches. Select **Current link** to clear the search and return to the selected link.
 
+When a class diagram or type path search spans at least three pages, drag the slider to preview a page’s result range and the first and last declaration lines. Release to change pages. The diagram stays in place until you select a result.
+
 To navigate from code, open **UML class diagram** under **Project source** and click the first line of a member declaration in the editor. The diagram opens the matching page, reveals the member and highlights its link. If several members share a line, choose **Find · 2** (the count varies) and pick the member. Clear the search field to search the whole diagram.
 
 Select the `host_props` relationship on `sd_card` to read the member declaration in `sd.h`. Select its target, `sdhc_host_props`, to see the host controller properties in `sdhc.h`. Use the source pane’s back button to return to `sd.h`. If a header is open with unsaved edits, the diagram reads the editor buffer.
@@ -178,6 +180,7 @@ Suppose `main` and the work handler `save_work_fn` both reach `save_config` thro
 - Enter `helpers.c phase4` in the entry list or map to find entries that pass through `phase4` in that file. The map expands and highlights the matching call. All terms must match one entry or call site. Add a line and column to narrow the results. Pending routes are searchable by entry details only.
 - The search box stays at the top of the map. Use the arrows or press `F3` and `Shift+F3` to move across pages. The count beside the page number covers visible matches on that page, counting each shared call once. Press `Enter` to focus the source link and press it again to open the file.
 - **Entry list** and **Entry map** share a filter and remember separate scroll positions. The list keeps loaded entries. The map restores the page, expanded chains and current match. Changing the filter starts at the top.
+- Select the entry count at a junction to collapse its callers and keep the shared path below in view. Select it again to restore the expanded calls. A collapsed group with matches counts as one stop on the page. Press `F3` to find the group and expand it there.
 - Select a file, line and column to start a walkthrough. On a shared section, the walkthrough follows only the known path from that call to the target, leaving the entry unspecified. Choose **Back to entry map** to return to the target statement and call site with the same filter, page and expanded segments. Trace the entries again if the build information has changed.
 - For equally short paths or multiple call sites, select the entry under **Needs confirmation · Choose call site**, then choose by line and column. Use **Change entry** or **Previous choice** to try another route.
 
@@ -322,6 +325,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
 
    **Shared entries**, **Current only** and **Comparison only** each remember the search, type, handler and page. Use **Locate current entry**, **Locate comparison entry** or **Locate shared entry** to reveal a hidden selection and keep compatible filters. Only selecting a different row changes the path.
 
+   Use **Previous comparison** or **Next comparison** to revisit a recent pair of sources with its entry group, filters and page. **Swap accesses** keeps each side’s filters with its registrations and preserves the shared group. Ending the comparison clears this history.
+
    For an expanded segment with more than six calls, combine a callee, argument, file or location, such as `stage_1 L7:22`. Press `Enter` or `↓` to focus a result. Click to open its source. In the search field, press `Esc` to clear the filter and return to the original page, then press it again to collapse the segment.
 
    When paths merge and share more than 6 consecutive call sites, both columns show the first and last calls of that run. Choose **Expand shared calls** on either side to show the intermediate calls in both columns and locate the corresponding segment below. `+7` means 7 hidden calls. Press `Esc` inside the expanded segment or choose **Collapse shared calls** to return to the compact view.
@@ -442,6 +447,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
    Choose **Offset** and enter a byte offset from the variable’s base address, such as `+0x103` or `-1`. Select **Go** or press `Enter`. Press `Esc` to cancel. An outline marks the target byte and underlines show changes after a refresh.
 
    After paging or seeking, use **Back** and **Forward** to revisit a byte or a whole page. Hover to preview the destination. Each memory preview keeps the last 32 positions. Refreshing adds no entry. Moving to a new position after going back replaces the forward history.
+
+   Select a hex byte to see its relative offset, `uint8`, `int8` and printable ASCII character. A space appears as `␠`. Use Left or Right to move one byte, Up or Down to move one row, and Home or End to select the first or last readable byte on the page. Moving within a page reuses its data. Select **Refresh** to read it again.
 
    Use **Previous frame** and **Next frame** to move through loaded frames in numerical order. Click the file and line to see the inspected frame in the editor with the inspector open. Choose **Reveal pause location** on the toolbar to see the source for frame `#0`.
 
