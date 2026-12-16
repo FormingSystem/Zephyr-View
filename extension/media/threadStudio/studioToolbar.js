@@ -1882,9 +1882,82 @@ globalThis.ZephyrStudioToolbar = (() => {
         this.visit(Number(this.seek.value),this.seek);
       };
       this.seek.onpointercancel=this.seek.onkeydown=()=>{this.dragView=undefined;};
-      this.label=el('span');
-      this.root=el('div','studio-array-pages',this.previous,this.label,this.seek,this.next);
+      this.label=button('',()=>this.edit(true),'studio-array-range');
+      this.label.title=t('定位数组下标','Jump to array index');
+      this.index=el('input');
+      this.index.inputMode='numeric';
+      this.index.setAttribute('aria-label',this.label.title);
+      this.index.oninput=()=>this.validate();
+      this.go=button(t('定位','Go'),()=>this.submit());
+      const cancel=button(t('取消','Cancel'),()=>this.edit(false));
+      this.bounds=el('span');
+      this.form=el('div','studio-array-index',this.bounds,this.index,this.go,cancel);
+      this.form.hidden=true;
+      this.form.onkeydown=event=>{
+        if (event.isComposing || !['Escape','Enter'].includes(event.key)) return;
+        if (event.key==='Enter' && event.target!==this.index) return;
+        event.preventDefault();event.stopPropagation();
+        if (event.key==='Escape') this.edit(false);
+        else this.submit();
+      };
+      this.root=el('div','studio-array-pages',this.previous,this.label,this.seek,this.next,this.form);
       this.root.title=t('筛选当前页的元素和监视项','Filter elements on this page and watches');
+    }
+    edit(open,focus=true) {
+      this.form.hidden=!open;
+      for (const node of [this.previous,this.label,this.seek,this.next]) node.hidden=open;
+      if (open) {
+        this.index.value=String(this.page.start);
+        this.bounds.textContent='0–'+(this.page.total-1);
+        this.index.title=this.label.title+' · '+this.bounds.textContent;
+        this.validate();
+        this.index.focus({preventScroll:true});
+        this.index.select();
+      } else if (focus) this.label.focus({preventScroll:true});
+    }
+    validate() {
+      const value=this.index.value.trim();
+      const valid=/^\d+$/.test(value) && Number(value)<this.page.total;
+      this.index.setAttribute('aria-invalid',String(!valid));
+      this.go.disabled=!valid;
+      return valid;
+    }
+    submit() {
+      const {model,token,panel}=this.inspector;
+      if (this.form.hidden || this.root.hidden || panel.hidden || this.label.disabled || !this.validate()) return;
+      const index=Number(this.index.value);
+      this.edit(false);
+      const page=Math.floor(index/this.page.size);
+      if (page*this.page.size===this.page.start) return this.reveal(index);
+      this.request={token,frame:model.frameId,ref:model.path.at(-1).ref,index,start:page*this.page.size};
+      this.visit(page,this.label);
+    }
+    clearTarget() {
+      this.target?.classList.remove('studio-array-target');
+      this.target=undefined;
+    }
+    reveal(index) {
+      const host=this.inspector;
+      // Verify the adapter's displayed index rather than trusting row order.
+      const offset=host.model.variables.findIndex(row=>row.name===String(index));
+      if (offset<0) return;
+      host.endVariableVisit(false);
+      host.endWatchVisit(false);
+      const [term,cell]=host.rows[offset].nodes;
+      if (host.values.hidden || term.hidden) host.clearFilters();
+      this.clearTarget();
+      this.target=term.parentElement;
+      this.target.classList.add('studio-array-target');
+      const action=this.target.querySelector('button:enabled');
+      action?.focus({preventScroll:true});
+      revealRow(host.panel,host.tools,cell);
+    }
+    finish() {
+      if (!this.request || this.inspector.inputs.disabled) return;
+      const request=this.request;
+      this.request=undefined;
+      if (this.page?.start===request.start && document.activeElement===this.label)
+        this.reveal(request.index);
     }
     visit(page,control) {
       const {model,inputs}=this.inspector;
@@ -1898,14 +1971,25 @@ globalThis.ZephyrStudioToolbar = (() => {
       const {size,total}=this.page;
       const start=Number(this.seek.value)*size;
       this.label.textContent=start+'–'+Math.min(total-1,start+size-1)+' / '+total;
+      this.label.setAttribute('aria-label',this.label.title+' · '+this.label.textContent);
       this.seek.setAttribute('aria-valuetext',this.label.textContent);
     }
     update(model) {
       this.page=model?.path.at(-1)?.page;
       this.root.hidden=!this.page;
-      if (!this.page) {this.pending=undefined;return;}
+      if (this.request && (this.request.token!==this.inspector.token || this.request.frame!==model?.frameId ||
+          this.request.ref!==model?.path.at(-1)?.ref || model.error || model.editStale))
+        this.pending=this.request=undefined;
+      if (!this.page) {
+        this.pending=undefined;
+        if (!this.form.hidden) this.edit(false,false);
+        return;
+      }
       const {start,size,total}=this.page;
       const blocked=this.inspector.inputs.disabled || model.editStale;
+      if (!this.form.hidden && (blocked || this.view!==model.viewId)) this.edit(false,false);
+      this.view=model.viewId;
+      this.label.disabled=Boolean(blocked);
       this.previous.disabled=blocked || !start;
       this.next.disabled=blocked || start+size>=total;
       this.seek.disabled=Boolean(blocked);
@@ -2079,6 +2163,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       } else if (linked && this.jump.current) this.valueMatches.visitChange(this.jump.current);
     }
     applyFilter(changes,group=this.group,cleared) {
+      this.pages?.clearTarget();
       const top=this.watchVisit?.top ?? this.variableVisit?.top ?? this.panel.scrollTop;
       this.localFilters?.current?.offsets.set(this.group,top);
       // The last query and its cached offsets must expire together on a new
@@ -2568,6 +2653,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (visit) visit.focused=visit.item.contains(document.activeElement);
       if (!reuse) {
         this.pendingWatch=undefined;
+        this.pages?.clearTarget();
         this.endVariableVisit(false);
         this.clearReadback();
         this.editing=undefined;
@@ -2659,6 +2745,7 @@ globalThis.ZephyrStudioToolbar = (() => {
       if (restore) {
         this.panel.scrollTop=restore.top;
         this.trail.scrollLeft=this.trail.scrollWidth;
+        this.pages?.finish();
         if (restore.automatic || pageFocus) return;
         const expanded=this.rows[restore.expanded]?.nodes[0].querySelector('button');
         const focus=expanded || this.trail.querySelector('[aria-current]') || this.values.querySelector('[aria-pressed=true]');

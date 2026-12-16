@@ -3931,6 +3931,52 @@ test('array scrubber previews indices without requests and restores the filtered
     }});
 });
 
+test('array index jump validates the exact row, restores filters and drops late responses',browser_required,async t=>{
+  const h=await pagedRing(t);
+  const {initial,first}=h;
+  await h.browse('arrayPage',2000);const end=h.state();
+  await h.browse('arrayPage',0);const start=h.state();
+  await exercise_webview(t,{scripts:['ui','studioToolbar'],styles:['programView','programEditor'],
+    body:'<header id="commands"></header>',input:{initial,first,end,start},
+    exercise:({initial,first,end,start})=>{
+      const actions=[],host=document.getElementById('commands');
+      const bar=ZephyrStudioToolbar.mount(host,(_,en)=>en,(_,action)=>actions.push(action));
+      bar.trust(true);bar.update(initial);host.querySelector('[data-debug-panel=inspector]').click();bar.update(first);
+      const {panel,search,restore,pages,tools}=bar.inspector;
+      panel.style.width='290px';
+      const check=(ok,label)=>{if (!ok) throw Error(label+' '+panel.innerText.slice(0,180));};
+      const jump=value=>{
+        pages.label.click();
+        check(document.activeElement===pages.index && panel.scrollWidth<=panel.clientWidth,'open in place');
+        pages.index.value=value;pages.index.dispatchEvent(new Event('input'));
+        pages.go.click();
+      };
+      const chosen=()=>panel.querySelector('.studio-array-target dt');
+      const count=actions.length;
+      jump('2048');check(!chosen() && pages.go.disabled && pages.index.getAttribute('aria-invalid')==='true','bound');
+      pages.index.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      check(!panel.hidden && document.activeElement===pages.label,'escape');
+      search.value='nomatch';search.dispatchEvent(new Event('input'));
+      jump('71');
+      check(chosen()?.innerText==='71' && !restore.hidden && actions.length===count,'local filtered jump');
+      restore.click();check(!chosen() && search.value==='nomatch','recover filter');
+      jump('2047');
+      check(actions.length===count+1 && actions.at(-1).op==='arrayPage' && actions.at(-1).id.index===2000,'one page');
+      bar.update({...first,inspection:{...first.inspection,busy:true}});
+      bar.update(end);
+      const term=chosen();
+      check(term?.innerText==='2047' && term.getBoundingClientRect().top>=tools.getBoundingClientRect().bottom-1 &&
+        term.getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom+1,'last exact index');
+      jump('2000');check(chosen()?.innerText==='2000' && actions.length===count+1,'reuse page');
+      jump('12');bar.update({...start,token:'other-stop'});
+      check(!chosen() && panel.scrollWidth<=panel.clientWidth,'stale stop');
+      pages.label.click();pages.index.value='100';
+      bar.update(end);
+      pages.go.click();
+      check(actions.length===count+2,'a stale form cannot seek on another page');
+    }});
+});
+
 async function packetTree(t,size=40) {
   const h=inspecting(t);
   const child=(name,ref)=>({name,value:'{…}',variablesReference:ref});
