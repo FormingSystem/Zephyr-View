@@ -188,6 +188,8 @@ cmake --build build/external-on --parallel 4
 
 当前镜像启用 `CONFIG_CPP=y` 时，自动推荐的外部 `CROSS_COMPILE` 工具链必须在同一目录下有同前缀的 `gcc` 和 `g++`。纯 C 镜像只检查 `gcc`。仍可手动指定编译器。
 
+在 Windows 上，同一编译器目录在 `PATH` 和 `CROSS_COMPILE` 中的大小写可以不同。自动推荐只列一次，手动填写的路径保留原有拼写。
+
 ## 已验证的结果与排查
 
 **Windows 上的 LLVM 链接失败。** 实测 Zephyr SDK 1.0.1 的 LLVM 19.1.7 在调用 `ld.lld.exe` 时可能报 `command failed due to signal`、堆损坏或 `0xC0000374`。遇到这些症状，可换一个全新的构建目录，在「附加 CMake 参数」填入 `CMAKE_EXE_LINKER_FLAGS_INIT=-Wl,--threads=1`，重新配置并构建。若已有这项设置或显式指定了 `CMAKE_EXE_LINKER_FLAGS`，在对应原值后加一个空格和 `-Wl,--threads=1`，保留原参数。`_INIT` 只在创建缓存时生效。此选项只限制链接器线程数，扩展不会自动添加。
