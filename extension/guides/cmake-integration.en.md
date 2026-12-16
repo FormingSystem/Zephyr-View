@@ -48,6 +48,8 @@ Under **Workspace → Environment setup**, check CMake, Ninja, a Python installa
 
   For LLVM, the picker checks whether the SDK’s `target.cmake` sets a compiler target for the selected architecture. A branch that sets only compiler flags does not qualify. If the declaration requires both the architecture and a Kconfig condition, configure the application for this board and refresh the list.
 
+  When the LLVM branch of the current Zephyr checkout directly requires `cmake/zephyr/llvm/generic.cmake` from the SDK, the target compiler picker skips LLVM candidates missing that file. Restore the SDK file and refresh the list. Optional includes and custom vendor paths keep their own integration rules.
+
   The toolchain picker also reads literal compiler lists declared with `set()` in a vendor’s `generic.cmake` and tested with `TOOLCHAIN_VARIANT_COMPILER IN_LIST`. It recognizes fixed names added with `list(APPEND …)` or `list(PREPEND …)`. CMake resolves dynamic values and conditional edits at configure time. The list describes supported families. Check the configure result for the compiler actually used.
 
   For SDKs that select a target using `ARCH IN_LIST`, the extension checks the architecture list at each condition along with the current build’s Kconfig flags. Appending an architecture affects only later checks. If the list depends on dynamic variables, configure the project and verify the resulting target.

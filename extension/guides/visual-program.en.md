@@ -56,6 +56,8 @@ When searching a class diagram or its adjacent relationships, choose **Current i
 
 To navigate from code, open **UML class diagram** under **Project source** and click the first line of a member declaration in the editor. The diagram opens the matching page, reveals the member and highlights its link. If several members share a line, place the cursor within a field name such as `tx1` or `tx10` to highlight its link. Click a link, its label or a field name to go to the first column of that name. If the column is unavailable, choose **Find · 2** (the count varies) and pick the member. Clear the search field to search the whole diagram.
 
+To find a field by location, choose **Find in class diagram** and enter `L3:81`, `3:81` or `batch.c:3:81`. A position inside a field name shows the starting column of that field. You can use the same format for members, adjacent relationships, fields in one declaration, type paths and reading history.
+
 Select the `host_props` relationship on `sd_card` to read the member declaration in `sd.h`. Select its target, `sdhc_host_props`, to see the host controller properties in `sdhc.h`. Use the source pane’s back button to return to `sd.h`. If a header is open with unsaved edits, the diagram reads the editor buffer.
 
 ![Following the SD card member to the host controller type](media/uml-header-navigation.png)
@@ -168,6 +170,8 @@ When the call list and flowchart sit side by side, drag the divider to resize th
 
 - **Next level** lists calls in the current function. Calls to the same implementation form a group. Select a line and column to locate a particular call. When Studio identifies a unique implementation, select the function name to open it. You can also select that call in the flowchart and choose **Enter callee** in the details to append it to the path.
 - **Callers** lists the direct callers. Select a caller’s name to change the path while keeping the current target in view. Select **Go to caller** on that row to open the caller. If the path is unknown and several call sites are possible, choose one first. Even with just one caller, use column numbers to distinguish the two calls in `sample(1) + sample(2)`.
+
+  After **Go to caller** or `Shift+Enter`, choose **↩ Back to callers** to retrace the caller lists one level at a time. The most recent 8 levels keep their file filter, search terms and selected call site.
 
 For repeated calls, **Callers** and **Next level** show the location, expression and innermost condition together. Hover to see outer conditions. Try `update_led DONE` to find calls with `DONE` in the arguments. Add `L4:10` for an exact line and column.
 
@@ -297,7 +301,7 @@ If there are more than eight choices, the list shows eight per page. Filter by b
 
 Return to a decision and select **Next step**. **Last path** marks the branch you followed in the diagram. Clear the branch filter to see that page and compare nearby choices. Line and column numbers match exactly. For example, `L3` selects only line 3 and `L33:12` selects column 12 on line 33. The marker records your navigation in the diagram.
 
-To compare `switch` branches, enter `case 3` to exclude `case 30`. With one result left, choose **Nearby** to see the path in its original order. Choose **Match only** to return to the result. **Match** identifies the search result and **Last path** identifies the branch you took. Both the picker and the relationships below the canvas accept inclusive ranges such as `L20-40`, `L8:3-14` and `L8:3-L10:15`. They use the start of each statement.
+To compare `switch` branches, enter `case 3` to exclude `case 30`. Once the filter narrows the list, choose **Nearby** to see the original branch order. With multiple matches, click ↑ or ↓ or press `Shift+F3` or `F3` to cycle through matching paths. Choose **Match only** to return to the result page containing the current match. Click a branch or press `Enter` to follow it. **Match** identifies the search result and **Last path** identifies the branch you took. Both the picker and the relationships below the canvas accept inclusive ranges such as `L20-40`, `L8:3-14` and `L8:3-L10:15`. They use the start of each statement.
 
 When the details below the canvas show more than eight relationships or exits, enter a file and position such as `main.c L118:13` in **Filter relationships, files or lines**. Press `Enter` to open a single match or `Esc` to clear the filter. As you move between nodes in the same diagram, the last eight lists retain their filters and page numbers.
 
@@ -385,6 +389,8 @@ The **Concurrency overlay** adds IRQ registrations, handlers, kernel objects and
    After locating a selected origin, entry or IRQ, choose **Back to results** to restore the text filter, type, handler and page. One click restores the original results even after locating both sides of a comparison.
 
    For an expanded segment with more than six calls, combine a callee, argument, file or location, such as `stage_1 L7:22`. With three or more pages, drag **Jump to shared call page** to preview a page and release to go there.
+
+   In **Shared callees**, use **Previous** and **Next** or `←` and `→` to revisit a segment with its expansion state, filter and page restored. The comparison keeps the last 4 paged segments for that pair of paths.
 
    Click ◎ **Locate in paths** to highlight the call on both sides. Switch sides with **Show comparison** and **Show current**. Choose **Back to shared calls** or press `Esc` to restore the collapsed paths and filtered page.
 
@@ -508,6 +514,8 @@ While the target is running or waiting during a step, select **Stop Debugging** 
 
    Choose **Context** to see the loaded frames around a match. The arrow keys still move between matches. Choose **Matches** to restore your filtered list and position. With no filter, click the frame number to locate the frame under inspection or the top of the stack.
 4. Open **Inspect state**, select a frame under **Inspect frame**, enter an expression and choose **Add watch**. After stepping or changing frames, locals appear first. A watch showing `…` is still being evaluated. Adding a watch evaluates only the new expression. Choosing **Remove** leaves the other watches unchanged.
+
+   When a search matches at least two values, click ↑ or ↓ or use the up and down arrow keys in the search field to cycle through them. Choose **Variables** or **Watches** to stay within that group. With **Changes only** enabled, the arrows still navigate changed values.
 
    **Reading watches 1/2** means one of two evaluations has returned. Its value or error appears immediately in the list and on the pin, while pending rows show `…`. Changes and history update when all evaluations finish. Writing a variable during the read marks affected results as **Value invalidated**.
 
