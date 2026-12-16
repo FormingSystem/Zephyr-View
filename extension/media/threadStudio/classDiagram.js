@@ -409,8 +409,10 @@ globalThis.ZephyrClassDiagram = (() => {
     const first=page,links=[];
     for (;;page++) {
       const batch=pages[page];
-      for (const link of batch.groups[0][1]) {
-        if (fieldKey(link.edge)===key) links.push({edge:link.edge,index:link.index,page});
+      for (const [,group] of batch.groups) {
+        for (const link of group) {
+          if (fieldKey(link.edge)===key) links.push({edge:link.edge,index:link.index,page});
+        }
       }
       if (fieldKey(batch.after?.edge)!==key) break;
     }
@@ -829,21 +831,23 @@ globalThis.ZephyrClassDiagram = (() => {
     if (edge?.member!==undefined) return edge.from+':member:'+edge.member;
   }
 
-  // Expanded cards can expose declarations from other batches of the same
-  // pair. Index that pair once, in this direction, without building search
-  // results or inspecting declarations on unrelated cards.
-  function expandedFieldPages(pages,page) {
-    const first=page-pages[page].start/compactMembers;
-    const pair=pages[first];
-    if (pair.fieldPages) return pair.fieldPages;
-    const fields=new Map(),end=first+Math.ceil(pair.total/compactMembers);
-    for (let at=first;at<end;at++) {
-      for (const {edge} of pages[at].groups[0][1]) {
-        const key=fieldKey(edge);
-        if (key && !fields.has(key)) fields.set(key,at);
+  // Keep reading from the receiver unless the new field points elsewhere.
+  function fieldFocus(current,edge) {
+    return current===edge.to?current:edge.from;
+  }
+
+  // Keep one member-to-page map on the declaring type, including fields
+  // that point to other types. Reuse it when reading from any receiver.
+  function expandedFieldPages(index,owner) {
+    const plan=relationshipPlan(index,owner);
+    if (plan.fieldPages) return plan.fieldPages;
+    const fields=new Map();
+    eachRelationship(index,owner,({edge},page)=>{
+      if (edge.from===owner && edge.to!==owner && edge.member!==undefined && !fields.has(edge.member)) {
+        fields.set(edge.member,page);
       }
-    }
-    return pair.fieldPages=fields;
+    });
+    return plan.fieldPages=fields;
   }
 
   // A shared declaration identifies a wire only if it was already selected.
@@ -1012,12 +1016,8 @@ globalThis.ZephyrClassDiagram = (() => {
   // Cache exact identifier positions once per declaration. Repeated names
   // (e.g. an array bound) stay on the whole-row action.
   const fieldOffsets=new WeakMap();
-  function declarationLabel(view,member,links,key,related) {
-    const text=member.name;
-    if (!links && related?.has(key)) {
-      const {index,focus}=view;
-      links=declarationLinks({index,focus,page:related.get(key)},key).links;
-    }
+  function declarationLabel(view,member,choices,remote) {
+    const text=member.name,links=choices || remote;
     if (!links || (links.length===1 && links[0].page===undefined)) return text;
     let offsets=fieldOffsets.get(member);
     if (!offsets) {
@@ -1043,10 +1043,15 @@ globalThis.ZephyrClassDiagram = (() => {
       if (at===undefined || at<start) continue;
       if (start<at) parts.append(el('span','',text.slice(start,at)));
       const field=el('span','',edge.label);
-      if (page!==undefined && page!==view.page) {
+      // A receiver can keep its focus only when this wire joins the same
+      // two types. Otherwise use the owner's page, even for equal numbers.
+      const pivot=fieldFocus(view.focus,edge)!==view.focus;
+      const target=remote && edge.to===view.focus?peerPage(view.index,edge.from,edge.to,page):page;
+      if (target!==undefined && (pivot || target!==view.page)) {
         field.dataset.fieldJump=index;
-        field.dataset.fieldPage=page;
-        field.title=view.t('定位连线并打开源码','Locate connection and open source')+' · #'+(page+1)+' · '+edge.label;
+        field.dataset.fieldPage=target;
+        field.title=view.t('定位连线并打开源码','Locate connection and open source')+' · #'+(target+1)+' · '+edge.label;
+        if (pivot) field.title+=' · '+view.index.labels.get(edge.from)+' → '+view.index.labels.get(edge.to);
       } else field.dataset.inlineEdge=index;
       parts.append(field);
       start=at+edge.label.length;
@@ -1424,7 +1429,8 @@ globalThis.ZephyrClassDiagram = (() => {
     // Member searches and source locations belong to the declaring card.
     // Keep the receiver in focus when following one of its incoming wires.
     memberFocus(row) {
-      return this.diagram.edges[row.edgeIndex]?.to===this.focus?this.focus:row.focus;
+      const edge=this.diagram.edges[row.edgeIndex];
+      return edge?fieldFocus(this.focus,edge):row.focus;
     }
 
     reveal(row,remember=true,focus=row.focus) {
@@ -2038,19 +2044,20 @@ globalThis.ZephyrClassDiagram = (() => {
       fields.prepend(...earlier);
     }
 
-    // A shared row still opens its source. Its choices locate the visible
-    // wires or continue across the batch boundary without pivoting types.
+    // A shared row still opens its source. An explicit field jump can
+    // reveal a different type pair even when its page number is unchanged.
     locateFieldWire(index,step,event) {
       if (this.stale) return;
-      const key='edge:'+index;
+      const key='edge:'+index,edge=this.diagram.edges[index];
+      const focus=fieldFocus(this.focus,edge),moved=step || focus!==this.focus;
       const followed=this.followMemberMatch(key,'wire') || this.followAdjacent(key,'wire') || this.followPath(key,'wire');
-      if (!followed && (step || this.selected!==key)) {
+      if (!followed && (moved || this.selected!==key)) {
         this.remember(this.back);this.forward=[];
         this.selected=key;
-        if (step) {
+        if (moved) {
+          this.focus=focus;
           this.page+=step;
           this.alignGroupMembers(relationshipPages(this.index,this.focus)[this.page]);
-          const edge=this.diagram.edges[index];
           this.followMemberPage(edge.from,edge.member);
           this.render();
         } else {this.controls();this.highlight();}
@@ -2118,8 +2125,8 @@ globalThis.ZephyrClassDiagram = (() => {
         if (!shared.has(id)) shared.set(id,[]);
         shared.get(id).push(link);
       }
-      const pages=relationshipPages(this.index,this.focus),page=pages[this.page];
-      const related=expanded && page?.total && page.groups[0][0]!==this.focus?expandedFieldPages(pages,this.page):undefined;
+      const page=relationshipPages(this.index,this.focus)[this.page];
+      const related=expanded?expandedFieldPages(this.index,node.id):undefined;
       for (const [link,step] of [[page?.before,-1],[page?.after,1]]) {
         if (link?.edge.from!==node.id) continue;
         const choices=shared.get(link.edge.member);
@@ -2130,8 +2137,10 @@ globalThis.ZephyrClassDiagram = (() => {
         const member=members[i];
         const choices=shared.get(i);
         const key=node.id+':member:'+i;
+        const remote=!choices && related?.has(i)?
+          declarationLinks({index:this.index,focus:node.id,page:related.get(i)},key).links:undefined;
         const field=this.link(member.name,'Member',member.name,member.line,key,member.conditional,node.file,
-          declarationLabel(this,member,choices,key,related));
+          declarationLabel(this,member,choices,remote));
         field.dataset.memberIndex=String(i);
         fields.append(field);
         if (choices?.length>1) fields.append(this.fieldChoices(choices));

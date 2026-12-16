@@ -651,7 +651,7 @@ function check_parallel_fields(check,t) {
   edges[17].column=14;
   view.update({nodes,edges},false,uri,1);
   const plan=view.index.plans.get('hub');
-  check(plan.pages.length===240 && !view.index.rows && !view.index.adjacent && !plan.pages[0].fieldPages && view.connections.length===5 &&
+  check(plan.pages.length===240 && !view.index.rows && !view.index.adjacent && !plan.fieldPages && view.connections.length===5 &&
     view.grid.querySelectorAll('.uml-hit').length===5 && view.grid.clientHeight<1200,'bound a 1200-field pair before building search rows');
   const seek=()=>q('.uml-relationship-seek input');
   const preview=value=>{
@@ -1033,7 +1033,7 @@ function check_parallel_fields(check,t) {
   // The receiver has an extra leading group, so the same field has a
   // different destination number at the other end of the relationship.
   const remote=name=>q('[data-field-jump="'+name+'"]');
-  const cached=groupIndex.pages[1].fieldPages;
+  const cached=view.index.plans.get('hub').fieldPages;
   check(cached && remote(18).textContent==='rx_18' && !remote(15) &&
     remote(18).title===t('定位连线并打开源码','Locate connection and open source')+' · #5 · rx_18',
     'offer direct links only for fields missing from the current group');
@@ -1044,7 +1044,7 @@ function check_parallel_fields(check,t) {
     'open the exact column and show the full destination group in one incoming jump');
   q('.uml-back').click();
   check(range()==='7–18 / 1200' && view.selected==='edge:15' && view.memberMatch.query==='#15' &&
-    groupIndex.pages[1].fieldPages===cached,'restore the aligned page, selected field and query without rebuilding the pair');
+    view.index.plans.get('hub').fieldPages===cached,'restore the aligned page, selected field and query without rebuilding the pair');
   q('.uml-forward').click();q('[data-uml-pivot="hub"]').click();
   check(remote(14).dataset.fieldPage==='2','outgoing names use the local page plan');
   remote(14).click();
@@ -1076,6 +1076,45 @@ function check_parallel_fields(check,t) {
   remote(0).click();
   check(view.selected==='edge:0' && !view.index.rows && !view.index.memberLists && !view.index.adjacent &&
     !view.index.lines,'jump without formatting a search list or indexing the whole diagram');
+
+  // Port group 1 and Controller group 1 have the same number but different
+  // peers. Clock is the second type on Controller's first (sparse) page.
+  const owner={...nodes[0],members:[
+    {name:'struct Timer *timer[sizeof(timer)]',line:10},
+    {name:'struct Clock *tick',line:11},
+    ...members
+  ]};
+  const cross={nodes:[owner,nodes[1],{...extra,id:'timer',name:'Timer'},{...extra,id:'clock',name:'Clock'}],
+    edges:[
+      {from:'hub',to:'timer',kind:'association',member:0,line:10,label:'timer'},
+      {from:'hub',to:'clock',kind:'association',member:1,line:11,column:14,label:'tick'},
+      ...edges.map(edge=>({...edge,member:edge.member+2}))
+    ]};
+  view.update(cross,false,'file:///owner.h',7);
+  q('[data-more="hub"]').click();
+  const mapped=view.index.plans.get('hub').fieldPages;
+  check(mapped.get(1)===0 && mapped.get(7)===2 && !remote(1) && remote(2).dataset.fieldPage==='1',
+    'index all outgoing groups from the expanded owner, including a dense pair beyond the current page');
+  remote(2).click();
+  check(view.focus==='hub' && view.page===1 && view.selected==='edge:2' && !remote(0) && remote(1),
+    'return from a different target without guessing a repeated identifier');
+  q('[data-uml-pivot="port"]').click();
+  const countBefore=jumps.length,backBefore=view.back.length;
+  check(view.focus==='port' && view.page===0 && remote(1).dataset.fieldPage==='0' &&
+    remote(1).title===t('定位连线并打开源码','Locate connection and open source')+' · #1 · tick · Controller → Clock',
+    'identify both endpoints before leaving the current receiving type');
+  remote(1).click();
+  check(view.focus==='hub' && view.page===0 && view.selected==='edge:1' && q('[data-owner="clock"].uml-traced') &&
+    q('.uml-evidence').dataset.memberIndex==='1' && view.back.length===backBefore+1 &&
+    jumps.at(-1)===11 && columns.at(-1)===14,'locate the exact field on the other type even when the page number stays the same');
+  q('.uml-back').click();
+  check(view.focus==='port' && view.page===0 && view.selected==='edge:2' && range()==='1–12 / 1202' &&
+    view.index.plans.get('hub').fieldPages===mapped && !view.index.plans.get('port').fieldPages,
+    'Back keeps the receiver and the original link without a second field index');
+  q('.uml-forward').click();
+  check(view.focus==='hub' && view.selected==='edge:1' && jumps.length===countBefore+1 &&
+    !view.index.rows && !view.index.lines && !view.index.memberLists && !view.index.adjacent,
+    'Forward does not jump back to the editor or build full search indexes');
   view.dispose();view.root.remove();
 }
 
