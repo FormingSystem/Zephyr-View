@@ -2044,6 +2044,32 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.equal(listeners.change,undefined);
 });
 
+test('RST previews retain original offsets, raw directives and the exact code example',()=>{
+  const index=new ManualIndex();
+  const lines=['Device','======','','.. contents::','   :local:','','.. warning::','','   A **bus** is busy.',
+    '','.. image:: unknown.png','   :alt: bus','','.. code-block:: c','','   start(bus);','',
+    'Literal::','','    **bus**','','\\*bus*'];
+  index.add('doc','device.rst',lines.join('\r\n'));
+  const entry=index.search({query:'bus',kind:'doc'}).items[0];
+  const {tokens,images,links}=entry.markdown;
+  assert.deepEqual([images,links],[[],[]]);
+  const visible=tokens.map(t=>t.text).join('');
+  assert.match(visible,/warning\s+A bus is busy\./);
+  assert.match(visible,/image:: unknown\.png/);
+  assert.ok(visible.includes('**bus**') && visible.includes('\\*bus*'));
+  assert.ok(!visible.includes('contents::'));
+  assert.ok(tokens.some(t=>t.tag==='blockquote'));
+  for (const {text,offset} of tokens) if (text) assert.equal(entry.preview.slice(offset,offset+text.length),text);
+  assert.equal(entry.examples[0].code,'start(bus);');
+  assert.equal(tokens.find(t=>t.tag==='pre' && !t.nesting).start,entry.examples[0].start);
+  const directive=index.search({query:'code-block',kind:'doc'}).items[0];
+  assert.ok(!directive.examples);
+  assert.ok(directive.markdown.tokens.some(t=>t.text?.includes('code-block:: c')));
+  const hidden=index.search({query:'contents',kind:'doc'}).items[0];
+  assert.equal(hidden.line,4);
+  assert.equal(hidden.preview.slice(hidden.point.offset,hidden.point.offset+8),'contents');
+});
+
 function exercise(markdown) {
   const check=(ok,msg)=>{if (!ok) throw Error(msg);};
   const send=data=>dispatchEvent(new MessageEvent('message',{data}));
@@ -3136,6 +3162,20 @@ function exercise(markdown) {
       document.querySelector('.preview-tools > button').click();
       check(messages.at(-1).type==='open' && messages.at(-1).at===at,'fresh source action after reuse');
     }
+    send({type:'index',session:11,root:'/rst'});
+    send({type:'query',query:'bus',kind:'doc',page:0});
+    send({...walkPage,session:11,sequence:49,kind:'doc',items:[markdown.rst[0]]});
+    if (!wide) document.querySelector('summary').click();
+    for (const [at,selector,column] of [[3,'li code',15],[1,'p em',8],[2,'li strong',4],[0,'.preview-title',0]]) {
+      document.querySelector('.preview '+selector+' mark[data-rank]').click();
+      check(messages.at(-1).type==='occurrence' && messages.at(-1).at===at,'jump to RST '+selector);
+      const {markdown:md,preview:content,...update}=markdown.rst[at];
+      send({type:'occurrence',session:11,sequence:49,item:{...update,windowId:30}});
+      check(update.point.column===column && document.querySelector('.preview '+selector+' .current-hit'),
+        'RST source column for '+selector+' is '+update.point.column);
+      check(document.querySelector('.manual-markdown li button')?.textContent==='probe_device' &&
+        document.querySelector('.manual-markdown .example-tools button'),'keep RST example and API actions');
+    }
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}
@@ -3184,7 +3224,14 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     const note=notes.search({query:'bus',kind:'guide'}).items[0];
     const plain=[0,1,2].map(i=>notes.occurrence(note,i));
     plain[0]={...plain[0],windowId:29,markdown:{...note.markdown,ranks:notes.markdownMatches(note)}};
-    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,
+    const docs=new ManualIndex();
+    docs.add('doc','device.rst',['Bus','===','','A :dfn:\x60bus\x60 is ready.','','* **bus** or \x60\x60bus\x60\x60',
+      '  and :c:func:\x60probe_device\x60','','.. code-block:: c','','   enable(bus);'].join('\r\n'));
+    docs.add('api','device.h','/** Probe. */ void probe_device(void);');
+    const device=docs.search({query:'bus',kind:'doc'}).items[0];
+    const rst=[0,1,2,3,4].map(i=>docs.occurrence(device,i));
+    rst[0]={...rst[0],windowId:30,markdown:{...device.markdown,ranks:docs.markdownMatches(device)}};
+    const markdown=JSON.stringify({first:display(first),second:display(second),walk,cells,list,plain,rst,
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));

@@ -305,6 +305,101 @@ function codeExamples(blocks,text,begin,offset) {
   return examples;
 }
 
+// Build only reader-owned elements. Offsets refer to the untouched RST
+// excerpt, including role prefixes, indentation and heading underlines.
+function rstWindow(preview,begin,examples) {
+  const tokens=[];
+  const open=tag=>tokens.push({tag,nesting:1});
+  const close=tag=>tokens.push({tag,nesting:-1});
+  const text=(offset,end)=>{
+    if (end>offset) tokens.push({text:preview.slice(offset,end),offset});
+  };
+  function inline(offset,end) {
+    const source=preview.slice(offset,end);
+    const markup=/:([\w:.-]+):\x60([^\x60\n]+)\x60|\x60\x60([^\x60\n]+)\x60\x60|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^*\s\n][^*\n]*)\*(?!\w)/g;
+    let at=offset;
+    for (const match of source.matchAll(markup)) {
+      const [full,role,value,literal,strong,emphasis]=match;
+      const start=offset+match.index;
+      if (start && preview[start-1]==='\\') continue;
+      text(at,start);
+      const content=value ?? literal ?? strong ?? emphasis;
+      const from=start+(role ? role.length+3 : emphasis ? 1 : 2);
+      if (strong || emphasis || role==='dfn') {
+        const tag=strong ? 'strong' : 'em';
+        open(tag);
+        text(from,from+content.length);
+        close(tag);
+      } else tokens.push({tag:'code',text:content,offset:from});
+      at=start+full.length;
+    }
+    text(at,end);
+  }
+
+  const lines=[...preview.matchAll(/^.*$/gm)];
+  const blocks=new Map(examples.map(sample=>[sample.start,sample.end]));
+  let i=0;
+  if (!begin && /^[^\n]+\n([=~^*#"+_-])\1{2,}[ \t]*(?:\n|$)/.test(preview)) {
+    open('h2');
+    inline(0,lines[0][0].length);
+    close('h2');
+    i=2;
+  }
+  const bullet=/^[-+*][ \t]+/;
+  let list=false;
+  while (i<lines.length) {
+    const line=lines[i][0],start=lines[i].index;
+    if (!line.trim()) {i++;continue;}
+    const prefix=bullet.exec(line)?.[0];
+    if (list && !prefix) close('ul');
+    if (!list && prefix) open('ul');
+    list=!!prefix;
+    if (blocks.has(start)) {
+      tokens.push({tag:'pre',start});
+      while (i<lines.length && lines[i].index<blocks.get(start)) i++;
+      continue;
+    }
+    // The outline supplies navigation. Matches on hidden markup still
+    // get the reader's original-source excerpt.
+    if (/^\.\.[ \t]+contents::[ \t]*$/i.test(line)) {
+      i++;
+      while (i<lines.length && /^[ \t]+:[\w-]+:/.test(lines[i][0])) i++;
+      continue;
+    }
+    const notice=/^\.\.[ \t]+(note|tip|important|warning|caution)::[ \t]*$/i.exec(line);
+    if (notice) {
+      open('blockquote');
+      open('strong');
+      const at=start+line.indexOf(notice[1]);
+      text(at,at+notice[1].length);
+      close('strong');
+      i++;
+      while (i<lines.length && !lines[i][0].trim()) i++;
+      if (i<lines.length && /^[ \t]/.test(lines[i][0]) && !blocks.has(lines[i].index)) {
+        const from=lines[i].index;
+        do {i++;} while (i<lines.length && /^[ \t]+\S/.test(lines[i][0]) && !blocks.has(lines[i].index));
+        open('p');
+        inline(from,lines[i-1].index+lines[i-1][0].length);
+        close('p');
+      }
+      close('blockquote');
+      continue;
+    }
+    // Keep unsupported directives and indented literals as source.
+    const literal=/^(?:\.\.\s|\s|\||\+[-=])/.test(line);
+    const tag=prefix ? 'li' : literal ? 'pre' : 'p';
+    do {i++;} while (i<lines.length && lines[i][0].trim() && !blocks.has(lines[i].index) &&
+      !bullet.test(lines[i][0]) && !/^\.\.\s/.test(lines[i][0]));
+    open(tag);
+    const end=lines[i-1].index+lines[i-1][0].length;
+    if (literal) text(start,end);
+    else inline(start+(prefix?.length ?? 0),end);
+    close(tag);
+  }
+  if (list) close('ul');
+  return {begin,preview,markdown:{tokens,images:[],links:[]}};
+}
+
 function excerpt(body, found) {
   const start = found > 90 ? found - 65 : 0;
   let text = body.slice(start,start+280);
@@ -1464,11 +1559,11 @@ class ManualIndex {
     if (!(item.point?.total>1) || typeof item.id!=='number' ||
         !item.markdown?.tokens.some(token=>Number.isInteger(token.offset))) return;
     const row=this.rowFor(item.id);
-    if (!row?.markdown) return;
+    if (!row || (!row.markdown && !row.file.endsWith('.rst'))) return;
     // Search sends up to twenty first hits. Scan only their small excerpts
     // so an unopened chapter cannot evict the active position tables.
     const limit=2048;
-    if (item.point.at===0 && !row.markdown.original) {
+    if (item.point.at===0 && !row.markdown?.original) {
       const pattern=matchPattern(item.match,item.point.exact);
       pattern.lastIndex=item.point.offset;
       const matches=[];
@@ -1488,7 +1583,7 @@ class ManualIndex {
   }
 
   // Ranks are absolute within the section. Transfer only the slice of
-  // filtered ranks that can be clicked in this Markdown window.
+  // filtered ranks that can be clicked in this preview window.
   markScope(item,ranks,filter) {
     if (!ranks || !filter) return;
     const row=this.rowFor(item.id);
@@ -1617,17 +1712,18 @@ class ManualIndex {
       body.length>previewLimit && body.length<=sectionLimit;
     const expanded=whole && expandable;
     const limit=expanded ? body.length : focus ? Math.max(previewLimit,focus.end-focus.start+1200) : previewLimit;
-    const formatted = !block && row.markdown && require('./manualMarkdown').markdownWindow(row,found,limit);
+    let formatted = !block && row.markdown && require('./manualMarkdown').markdownWindow(row,found,limit);
     const anchor=focus ? focus.start : found;
     const begin=formatted?.begin ?? (block || expanded || (focus && body.length<=limit) ? 0 : Math.max(0,anchor-600));
     // Even an unformatted Markdown excerpt needs its original quote
     // markers. A standalone example already has section-relative offsets.
     const sourceBody=block ? body : row.markdown?.original ?? body;
     const preview=formatted?.preview ?? sourceBody.slice(begin,begin+limit);
-    const {references,settings,apis}=this.previewLinks(row,formatted,preview,begin);
     const complete = !begin && body.length === preview.length;
     const examples=kind==='api' ? [] : block ? [blockPreview(body,block,point ? found : undefined)]
       : codeExamples(this.examplesFor(row),preview,begin,point ? found-begin : -1);
+    if (!block && !focus && kind==='doc' && file.endsWith('.rst')) formatted=rstWindow(preview,begin,examples);
+    const {references,settings,apis}=this.previewLinks(row,formatted,preview,begin);
     for (const sample of examples) {
       let links=apis?.get(sample.start);
       if (!links) {
