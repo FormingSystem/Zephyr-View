@@ -5,6 +5,24 @@ const MarkdownIt = require('markdown-it');
 // Keep entity and escape tokens separate. Joining them with ordinary text
 // discards the source spelling needed for accurate search highlights.
 const md = new MarkdownIt({html:false, linkify:false, maxNesting:32}).disable('text_join');
+
+// Chinese labels often end in punctuation with no space before the next
+// word, e.g. **电源管理（PM）**指 or **注意：**Arm. Relax only those double
+// asterisk boundaries on this parser. Markdown-it still handles escaping,
+// nesting and pairing, and all offsets refer to the unmodified source.
+md.inline.State=class extends md.inline.State {
+  scanDelims(start,canSplitWord) {
+    const run=super.scanDelims(start,canSplitWord);
+    if (run.length!==2 || this.src[start]!=='*') return run;
+    const before=this.src[start-1],after=this.src[start+2];
+    if ('）】》」』。！？：'.includes(before) || ('…”’`)'.includes(before) && /\p{Script=Han}/u.test(after))) {
+      run.can_close=true;
+    }
+    if ('（【《「『…“‘`(['.includes(after) && /\p{Script=Han}/u.test(before)) run.can_open=true;
+    return run;
+  }
+};
+
 // Recognize only attribute-free breaks in normal table text. The parser
 // keeps code, escaped punctuation and decoded entities in separate tokens.
 const cellBreak=/<br[ \t]*\/?>/gi;
