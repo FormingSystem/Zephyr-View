@@ -28,12 +28,6 @@ class WorkspaceEdit {
   replace(uri,range,text) { this.text=text; }
 }
 const vscode = {Uri,TabInputCustom:class {},TabInputText,TabInputTextDiff,WorkspaceEdit,Range:class {},env:{language:'en'},window:{},workspace:{},commands:{}};
-const load = Module._load;
-let register;
-try {
-  Module._load = function(name,...rest) { return name==='vscode'?vscode:load.call(this,name,...rest); };
-  register = require('../extension/visualProgramEditor').registerVisualProgram;
-} finally { Module._load=load; }
 
 function nextEvent(events,name) {
   return new Promise((resolve,reject)=>{
@@ -45,6 +39,11 @@ function nextEvent(events,name) {
 
 // Keep the editor and text content provider real. Only VS Code's message, tab and document APIs are mocked.
 async function openEditor(t) {
+  const load = Module._load;
+  t.mock.method(Module, '_load', function(name,...rest) {
+    return name==='vscode' ? vscode : load.call(this,name,...rest);
+  });
+  const {registerVisualProgram:register} = require('../extension/visualProgramEditor');
   const directory=await fs.mkdtemp(path.join(os.tmpdir(),'zv-review-'));
   t.after(()=>fs.rm(directory,{recursive:true,force:true,maxRetries:4,retryDelay:100}));
   const graph=example(), root=await fs.realpath(await exportProgram(directory,graph));

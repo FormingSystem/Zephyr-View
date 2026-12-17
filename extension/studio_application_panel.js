@@ -11,9 +11,8 @@ const {StudioObjectRuntime}=require('./studio_object_runtime');
 const {object_excerpts}=require('./studio_object_excerpts');
 const {image_file}=require('./automatic_debug');
 const {readTarget}=require('./target');
-const {resolveDirectory}=require('./fileDialogs');
+const {configured_application,selected_application}=require('./studio_application_target');
 const {supports_source}=require('./sourceDocument');
-const {isApplication}=require('./applicationCatalog');
 const {uri_key}=require('./sourceHeaderDiscovery');
 const {export_source_uml,origin_function}=require('./studioSourceUml');
 const {has_cpp_service,cpp_id,clangd_id}=require('./studio_language_service');
@@ -25,27 +24,6 @@ function manual_source_column(api,folder,diagramColumn,source) {
   const local=exact || editors.find(({document})=>['c','cpp'].includes(document.languageId) &&
     api.workspace.getWorkspaceFolder(document.uri)?.uri.toString()===folder.uri.toString());
   return local?.viewColumn;
-}
-
-function configured_application(api,folder,target,context) {
-  const key=folder.uri.toString(),selection=target.selection;
-  const configured=api.workspace.getConfiguration('zephyrWorkbench',folder.uri).get('locations')?.application;
-  const value=context.workspaceState.get('buildSetup.app:'+key) || configured ||
-    (selection?.folder===key && selection.app) || target.sidebarApplication?.(folder);
-  if (typeof value==='string' && value.trim()) return resolveDirectory(folder.uri,value);
-}
-
-/** 按工作区区分构建页所选应用。工作区本身也可以是标准 Zephyr 应用。 */
-async function selected_application(api,folder,target,context) {
-  if (!folder) return;
-  const uri=configured_application(api,folder,target,context);
-  if (uri) {
-    const stat=await api.workspace.fs.stat(uri).catch(()=>undefined);
-    return stat?.type & api.FileType.Directory ? uri : undefined;
-  }
-  const cmake=api.Uri.joinPath(folder.uri,'CMakeLists.txt');
-  const bytes=await api.workspace.fs.readFile(cmake).catch(()=>undefined);
-  if (bytes && isApplication(Buffer.from(bytes).toString('utf8'))) return folder.uri;
 }
 
 function panel_html(api,web,root) {
@@ -260,4 +238,4 @@ class studio_application_panel {
   }
 }
 
-module.exports={configured_application,selected_application,studio_application_panel};
+module.exports={studio_application_panel};

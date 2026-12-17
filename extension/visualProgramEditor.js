@@ -4,22 +4,8 @@ const vscode = require('vscode');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const {ProgramStudioWindow} = require('./programStudioWindow');
-const {configured_application,selected_application,studio_application_panel}=require('./studio_application_panel');
-const {register_studio_definitions}=require('./studio_editor_definitions');
-const {application_origin,origin_at}=require('./studioSourceUml');
-const {contains_uri}=require('./sourceDocument');
-const {ProgramDebugControls, launchBesideStudio} = require('./programDebugControls');
-const {studio_project_sources} = require('./studioProjectSourceHost');
-const {studio_designer_source} = require('./studioDesignerSource');
-const {studio_program_symbols} = require('./studioProgramSymbols');
-const {studio_syntax} = require('./studioSyntax');
-const {studio_source_sessions} = require('./studioSourceSessions');
-const {FirmwareLog,encoding} = require('./firmwareLog');
 const {randomBytes} = require('node:crypto');
 const {pickFile, pickDirectory} = require('./fileDialogs');
-const {program_source_preview} = require('./program_source_preview');
-const {exportProgram, preview_program, inspectProgram, updateProgram, designFile, graphText, step_source_line} = require('./visualProgramFiles');
-const model = require('./media/threadStudio/programModel');
 
 const viewType = 'zephyrWorkbench.visualProgram';
 const suffix = '.zephyr-program.json';
@@ -85,7 +71,6 @@ class VisualProgramEditor {
     this.root = Uri.joinPath(context.extensionUri,'media');
     this.recording = Uri.joinPath(context.extensionUri,'examples','visual-program');
     this.samples = new WeakMap();
-    this.sourceSessions=new studio_source_sessions();
     this.sessions = new Map();
     this.application_panels=new Map();
     this.number = 0;
@@ -97,10 +82,11 @@ class VisualProgramEditor {
     const previous = this.sessions.get(key);
     if (previous && !previous.isClosed) return this.show(previous.uri);
     if (folder) {
+      const {designFile} = require('./visualProgramFiles');
       const project = Uri.joinPath(folder,designFile);
       if ((await workspace.fs.stat(project).catch(() => null))?.type === vscode.FileType.File) return this.show(project);
     }
-    return this.create(model.starter());
+    return this.create(require('./media/threadStudio/programModel').starter());
   }
 
   async recorded_example(design, capture) {
@@ -113,11 +99,12 @@ class VisualProgramEditor {
     const starter = {label:say('空白程序','Blank program'),description:'main'};
     const flags = {label:say('枚举与位标志','Enums and bit flags'),description:'Status.ready · Status.alarm'};
     const choice = await window.showQuickPick([starter,flags],{title:say('新建设计','New design')});
-    if (choice === starter) return this.create(model.starter());
+    if (choice === starter) return this.create(require('./media/threadStudio/programModel').starter());
     if (choice === flags) return this.recorded_example('flags.zephyr-program.json','flags.console.txt');
   }
 
   async create(graph, log) {
+    const {graphText} = require('./visualProgramFiles');
     const folder = this.target.folder()?.uri;
     let uri;
     do {
@@ -138,13 +125,16 @@ class VisualProgramEditor {
     const uriFolder=uri && workspace.getWorkspaceFolder(uri);
     if (sourceUml && (!uriFolder || !workspace.isTrusted)) throw Error(say('请先打开并信任此应用的工作区。','Open and trust the workspace for this application first.'));
     const folder=uriFolder || this.target.folder();
+    const {configured_application,selected_application}=require('./studio_application_target');
     const application=await selected_application(vscode,folder,this.target,this.context);
     if (origin) {
+      const {application_origin}=require('./studioSourceUml');
       const selected=application && application_origin(folder.uri,application);
       if (!selected || selected.workspace!==origin.workspace || selected.application!==origin.application)
         throw Error(say('请先选择生成此图的 Zephyr 应用。','Select the Zephyr application that generated this diagram.'));
     }
     if (application) {
+      const {contains_uri}=require('./sourceDocument');
       const key=JSON.stringify([folder.uri.toString(),application.toString()]);
       const previous=this.application_panels.get(key);
       const focus=uri || contains_uri(application,editor?.document.uri) ? editor : undefined;
@@ -154,6 +144,9 @@ class VisualProgramEditor {
         if (sourceUml) await previous.open_source_uml(sourceUml,origin);
         return;
       }
+      // Load analyzers only when the first panel for this application is needed.
+      const {studio_application_panel}=require('./studio_application_panel');
+      const {register_studio_definitions}=require('./studio_editor_definitions');
       const panel=new studio_application_panel(vscode,{folder,application,target:this.target,root:this.root,
         runtime:this.runtime,initial_source:focus,initial_source_explicit:!!uri,new_design:()=>this.new_design(),show_frame:open_debug_frame,
         closed:()=>{
@@ -179,8 +172,10 @@ class VisualProgramEditor {
 
   async open_uml_origin(uri) {
     if (!uri?.scheme || !workspace.isTrusted) return;
+    const {application_origin,origin_at}=require('./studioSourceUml');
     const origin=origin_at(await workspace.openTextDocument(uri));
     if (!origin) return;
+    const {selected_application}=require('./studio_application_target');
     const folders=(workspace.workspaceFolders || []).filter(f=>path.posix.basename(f.uri.path)===origin.workspace);
     const candidates=[];
     for (const folder of folders) {
@@ -210,6 +205,15 @@ class VisualProgramEditor {
   }
 
   resolveCustomTextEditor(document, panel) {
+    const {ProgramDebugControls, launchBesideStudio} = require('./programDebugControls');
+    const {studio_project_sources} = require('./studioProjectSourceHost');
+    const {studio_designer_source} = require('./studioDesignerSource');
+    const {studio_program_symbols} = require('./studioProgramSymbols');
+    const {studio_syntax} = require('./studioSyntax');
+    const {studio_source_sessions} = require('./studioSourceSessions');
+    const {FirmwareLog} = require('./firmwareLog');
+    const {designFile, graphText} = require('./visualProgramFiles');
+    this.sourceSessions ??= new studio_source_sessions();
     const web = panel.webview;
     web.options = {enableScripts:true, localResourceRoots:[this.root]};
     let disposed = false;
@@ -305,6 +309,7 @@ class VisualProgramEditor {
   }
 
   async open_source(design, request, project_sources) {
+    const {designFile, step_source_line} = require('./visualProgramFiles');
     if (!localFile(design.uri) || path.basename(design.uri.fsPath)!==designFile) return;
     const names = ['src/main.c','src/user_hooks.c','prj.conf','CMakeLists.txt'];
     if (!names.includes(request.file)) return;
@@ -333,6 +338,7 @@ class VisualProgramEditor {
   }
 
   async export(document, notice) {
+    const {exportProgram, designFile} = require('./visualProgramFiles');
     const graph = decode(document.getText());
     const parent = await pickDirectory({title:say('选择新应用的父目录','Choose the parent folder for the new application'),defaultUri:this.target.folder()?.uri});
     if (!parent) return;
@@ -347,6 +353,7 @@ class VisualProgramEditor {
 
   async apply(document, notice) {
     if (!localFile(document.uri)) return;
+    const {preview_program, inspectProgram, updateProgram} = require('./visualProgramFiles');
     const graph = decode(document.getText()), version = document.version;
     const proposal = await preview_program(document.uri.fsPath,graph);
     const find_edits = () => dirty_source(proposal.target);
@@ -355,6 +362,7 @@ class VisualProgramEditor {
       await notice(say('生成的源码已与设计一致。','Generated source already matches this design.'));
       return;
     }
+    const {program_source_preview} = require('./program_source_preview');
     this.previews ??= new program_source_preview(this.context);
     const review = await this.previews.show(dirty?.getText() ?? proposal.original,proposal.next,
       say('src/main.c · 当前源码 ↔ 设计生成','src/main.c · Current source ↔ Generated design'));
@@ -405,6 +413,7 @@ class VisualProgramEditor {
     const stat = await workspace.fs.stat(file);
     if (stat.size > 4 * 1024 * 1024) throw Error(say('请选择 4 MiB 以内的采集片段。','Choose a trace segment up to 4 MiB.'));
     const bytes = Buffer.from(await workspace.fs.readFile(file));
+    const {encoding} = require('./firmwareLog');
     return send({type:'trace',name:path.basename(file.fsPath),text:bytes.toString(encoding(bytes))});
   }
 }
@@ -448,8 +457,9 @@ function registerVisualProgram(context, target, runtime) {
     commands.registerCommand('zephyrWorkbench.openSourceUmlOrigin',uri=>editor.open_uml_origin(uri)),
     vscode.languages.registerCodeLensProvider({pattern:'**/*.{puml,plantuml,PUML,PLANTUML}'},{
       provideCodeLenses(doc) {
-        const origin=origin_at(doc);
-        if (!origin || !workspace.isTrusted) return [];
+        if (!workspace.isTrusted) return [];
+        const origin=require('./studioSourceUml').origin_at(doc);
+        if (!origin) return [];
         const title=origin.kind==='activity'?say('返回函数活动图','Return to function activity'):say('返回应用通信图','Return to application communication');
         return [new vscode.CodeLens(doc.lineAt(0).range,{title,command:'zephyrWorkbench.openSourceUmlOrigin',arguments:[doc.uri]})];
       }

@@ -471,7 +471,7 @@ test('the IDE selector persists only open folders and shares the native target r
 });
 
 test('Studio can open the sidebar build application before opening Build, without overriding a later selection',async t=>{
-  const {selected_application}=require('../extension/studio_application_panel');
+  const {selected_application}=require('../extension/studio_application_target');
   const {a,b,target,saved}=await setup(t);
   const app=path.join(a.uri.fsPath,'apps','watch'),other=path.join(a.uri.fsPath,'other');
   await fs.mkdir(app,{recursive:true});
