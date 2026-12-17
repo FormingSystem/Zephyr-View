@@ -48,7 +48,7 @@ function exercise(pages,zh) {
       reply(request,pages.miss);
       const suggestion=get('.manual-suggestions button');
       check(input.value===request.query && suggestion?.textContent==='k_mutex_lock','original spelling is retained');
-      check(get('.manual-suggestions strong').textContent.includes(zh?'接口':'APIs'),'localized prompt');
+      check(get('.manual-suggestions strong').textContent.includes(zh?'这个接口':'this API'),'localized prompt');
       press('ArrowDown');
       check(document.activeElement===suggestion && input.value===request.query,'arrow focuses without following');
       suggestion.click();
@@ -67,6 +67,9 @@ function exercise(pages,zh) {
     if (!get('.preview')) get('.hit summary').click();
     const more=get('.related-sections');
     check(more?.ariaLabel===(zh?'本篇还有':'More in this article'),'local chapter heading');
+    const path=get('.source .address');
+    check(path.title===path.textContent && path.title.includes('doc/kernel/locks.md'),'full source location');
+    check(path.offsetHeight<24 && path.querySelector('.file-leaf').offsetWidth>20,'compact file and location');
     const chapter=more.querySelector('button');
     check(chapter.textContent.includes('Examples') && chapter.offsetWidth>120,'chapter is a full row');
     chapter.click();

@@ -383,7 +383,9 @@
     (suggestion || (results.contains(widen) ? widen : setting.querySelector('button')))?.focus();
   }
   function showSuggestions(data) {
-    const title=t('你要查的是这些接口吗？','Did you mean one of these APIs?');
+    const title=data.suggestions.length===1
+      ? t('你要查的是这个接口吗？','Did you mean this API?')
+      : t('你要查的是这些接口吗？','Did you mean one of these APIs?');
     const panel=el('div','manual-suggestions');
     panel.setAttribute('role','group');
     panel.setAttribute('aria-label',title);
@@ -1779,7 +1781,7 @@
     reservePictures(box,position);
     document.querySelector('.preview').replaceWith(box);
     restoreApi(item,box,api);
-    row.querySelector('.where').textContent=(within ? '' : item.file+' · ')+lineLabel(item,true);
+    row.querySelector('.where').replaceWith(resultLocation(item));
     if (toggleFocused) box.querySelector('.example-context')?.focus({preventScroll:true});
     if (listFocused) {
       const control=item.narrow ? '.match-walk button:nth-child(2)' : '.match-list-toggle';
@@ -3009,6 +3011,19 @@
     return item.edition==='guide' ? t('选型导读','Practical guide') : t('中文译文','Translation');
   }
 
+  function fileLabel(cls,file,location) {
+    const label=el('small',cls+' file-label');
+    const split=file.lastIndexOf('/')+1;
+    if (split) label.append(el('span','file-directory',file.slice(0,split)));
+    label.append(el('span','file-leaf',file.slice(split)),el('span','file-location',' · '+location));
+    label.title=label.textContent;
+    return label;
+  }
+  function resultLocation(item) {
+    const label=lineLabel(item,true);
+    return within ? el('small','where',label) : fileLabel('where',item.file,label);
+  }
+
   function readingLinks(item) {
     const label=t('本篇还有','More in this article');
     const links=el('div','related-sections');
@@ -3051,9 +3066,9 @@
     const version=item.version ? ' · Zephyr '+item.version : '';
     const edition=item.edition==='api' ? ' · '+t('中文摘要','Translated summary')
       : item.kind==='api' && item.edition==='missing' ? ' · '+t('缺少摘要','Summary unavailable') : '';
-    const address=item.file+' · '+lineLabel(item)+(!item.edition && point ? ':'+(point.column+1) : '')+edition+version;
+    const address=lineLabel(item)+(!item.edition && point ? ':'+(point.column+1) : '')+edition+version;
     const source=el('div','source');
-    source.append(el('small','address',address));
+    source.append(fileLabel('address',item.file,address));
     if (item.group && !group && !current.loading) {
       const peers=button(t('同组接口','API group')+' · '+item.group.total,()=>browse(item,item.group));
       peers.className='browse-group';
@@ -3291,7 +3306,7 @@
         head.append(snippet);
       }
     }
-    head.append(el('small','where',(within ? '' : item.file+' · ')+lineLabel(item,true)));
+    head.append(resultLocation(item));
     head.addEventListener('click',event=>{
       event.preventDefault();
       if (wide.matches && row.open) {automatic=false;return;}

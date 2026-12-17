@@ -576,6 +576,20 @@ mark.current-hit {
 .chapter-parents button:last-child {max-width:100%;flex-shrink:.5;}
 .chapter-parents button+button::before {content:'›';color:var(--vscode-descriptionForeground,GrayText);margin-right:.55em;}
 .address {display:block;font-family:var(--vscode-editor-font-family,monospace);}
+/* Give the file name and line priority over a long directory prefix. */
+.source .file-label,.hit:not([open]) .file-label.where {
+  display:flex;min-width:0;align-items:baseline;
+}
+.file-label > span {white-space:pre;overflow:hidden;text-overflow:ellipsis;}
+.file-directory {flex-shrink:12;}
+.file-location {flex-shrink:0;max-width:78%;color:var(--vscode-descriptionForeground,GrayText);}
+@media (min-width:59em) and (min-height:450px) {
+  .hit[open] .file-label.where {display:flex;}
+}
+@media (max-width:480px) {
+  .source .file-directory {display:none;}
+  .source .file-label {flex-basis:auto;max-width:100%;}
+}
 .reader {display:none;}
 .api-reference {display:inline;padding:0;border:0;text-decoration:underline;text-underline-offset:.18em;}
 .api-body {margin:.25em .4em 1.2em;line-height:1.55;container-type:inline-size;}
