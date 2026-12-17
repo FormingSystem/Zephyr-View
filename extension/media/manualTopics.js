@@ -30,7 +30,7 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
     mesh:t('蓝牙 Mesh','Bluetooth Mesh'), audio:t('音频','Audio'), gatt:'GATT'
   };
   const guideSections = [
-    [t('从这里开始','Start here'), ['GETTING_STARTED','manual-lookup']],
+    [t('从这里开始','Start here'), ['GETTING_STARTED','manual-lookup','build-troubleshooting']],
     [t('工程与构建','Project setup and builds'), ['west-workspace','cmake-integration','hardware-port']],
     [t('程序设计与调试','Design and debugging'), ['threads','visual-program','gdb-debugger']]
   ];
@@ -39,6 +39,8 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
       'M3 4h6l3 2 3-2h6v15h-6l-3 2-3-2H3z M12 6v15'],
     'manual-lookup':[t('从代码查手册','Look up code in the manual'), t('从函数名查返回值，核对当前构建的配置。','Check return values and compare settings with your build.'),
       'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6'],
+    'build-troubleshooting':[t('排查构建与配置问题','Troubleshoot a build'), t('从第一条报错核对目标、缓存和生成文件。','Trace the first error to the target, cache or generated files.'),
+      'M12 3 2 21h20z M12 9v5m0 3v.5'],
     'west-workspace':[t('west 工作区','west workspace'), t('识别工作区根目录、清单和模块。','Locate the workspace root, manifest and modules.'),
       'M2 5h7l2 3h11v12H2z M2 11h20'],
     'cmake-integration':[t('CMake 集成','CMake integration'), t('接入编译器和本地模块，核对构建结果。','Connect a compiler and local module and verify the build.'),
