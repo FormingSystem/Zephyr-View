@@ -21,6 +21,9 @@
   "main": "./extension.js",
   "l10n": "./l10n",
   "activationEvents": [
+    "workspaceContains:Kconfig.zephyr",
+    "workspaceContains:zephyr/Kconfig.zephyr",
+    "workspaceContains:prj.conf",
     "onStartupFinished"
   ],
   "extensionKind": [

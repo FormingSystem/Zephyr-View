@@ -5,6 +5,17 @@ const Module = require('node:module');
 const path = require('node:path');
 const {test} = require('node:test');
 
+test('Zephyr source trees, workspace roots and applications can activate before startup finishes', () => {
+  const {activationEvents} = require('../extension/package.json');
+  const markers = activationEvents.filter(event => event.startsWith('workspaceContains:'));
+  for (const file of ['Kconfig.zephyr', 'zephyr/Kconfig.zephyr', 'prj.conf']) {
+    assert.ok(markers.includes('workspaceContains:' + file), file);
+  }
+  assert.ok(markers.every(event => !event.includes('*')), 'no recursive scan on workspace open');
+  assert.ok(!activationEvents.includes('*'), 'other projects do not need eager activation');
+  assert.ok(activationEvents.includes('onStartupFinished'), 'retain detection for custom layouts');
+});
+
 class Emitter {
   listeners = new Set();
   event = listener => {
