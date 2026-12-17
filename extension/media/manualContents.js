@@ -1,7 +1,7 @@
 'use strict';
 
 // One open file at a time. Keep the directory query separate from full-text search.
-function createManualContents({el,button,t,send,open}) {
+function createManualContents({el,button,t,send,open,sectionPath}) {
   let active,serial=0;
   const panel=el('section','book-contents');
   panel.id='book-contents';
@@ -29,12 +29,13 @@ function createManualContents({el,button,t,send,open}) {
     active=undefined;
   }
 
-  function request(at,focus) {
+  function request(at,{focus,delta=0}={}) {
     if (!active) return;
     active.ticket=++serial;
     active.at=at;
     active.filter=input.value;
     active.focus=focus;
+    active.delta=delta;
     active.pending=true;
     list.setAttribute('aria-busy','true');
     send({type:'catalogOutline',slot:active.slot,ticket:active.ticket,filter:input.value,at});
@@ -53,7 +54,7 @@ function createManualContents({el,button,t,send,open}) {
     toggle.setAttribute('aria-controls',panel.id);
     panel.setAttribute('aria-label',entry.title);
     toggle.closest('.catalog-entry').append(panel);
-    request(state?.at ?? 0,state?.focus);
+    request(state?.at ?? 0,{focus:state?.focus});
     if (!state) input.focus();
   }
 
@@ -89,7 +90,8 @@ function createManualContents({el,button,t,send,open}) {
     if (!active || active.pending) return;
     const control=delta<0 ? previous : next;
     if (control.hidden || control.disabled) return;
-    request(delta<0 ? active.at-1 : active.at+list.childElementCount);
+    const at=delta<0 ? active.at-1 : active.at+list.childElementCount;
+    request(at,{delta});
   }
 
   function display({ticket,file,start,total,rows}) {
@@ -98,11 +100,13 @@ function createManualContents({el,button,t,send,open}) {
     active.at=start;
     const end=start+rows.length;
     const hadFocus=bar.contains(document.activeElement);
+    const turning=active.delta && list.contains(document.activeElement);
     previous.hidden=next.hidden=total===rows.length;
     previous.disabled=!start;
     next.disabled=end===total;
     range.textContent=previous.hidden ? total+' / '+active.entry.count : (start+1)+'–'+end+' / '+total;
     list.replaceChildren();
+    let lastPath;
     for (const row of rows) {
       const link=button('',()=>{
         if (active?.pending) return;
@@ -113,13 +117,21 @@ function createManualContents({el,button,t,send,open}) {
       if (link.dataset.chapter===active.focus) link.setAttribute('aria-current','location');
       link.style.setProperty('--depth',Math.min(row.level,4));
       link.title=(row.path ? row.path+' › ' : '')+row.title+' · L'+row.line;
-      link.append(el('small','',String(row.index+1)),el('span','',row.title),el('small','','L'+row.line));
+      const title=el('span','',row.title);
+      if (row.path) link.setAttribute('aria-label',(row.index+1)+' · '+link.title);
+      // A filter or a page break can hide the parent heading. Show it once per run.
+      if (row.path && row.path!==lastPath && (!list.childElementCount || active.filter.trim())) {
+        title.prepend(sectionPath(row.path));
+      }
+      lastPath=row.path;
+      link.append(el('small','',String(row.index+1)),title,el('small','','L'+row.line));
       list.append(link);
     }
     if (!rows.length) list.append(el('small','empty',t('没有匹配项。请更换关键词或清空筛选。','No matches. Try another term or clear the filter.')));
     list.removeAttribute('aria-busy');
     if (hadFocus && !bar.contains(document.activeElement)) input.focus({preventScroll:true});
-    if (active.focus==='open') list.querySelector('button')?.click();
+    if (turning) (list.querySelector(active.delta<0 ? 'button:last-child' : 'button') || input).focus();
+    else if (active.focus==='open') list.querySelector('button')?.click();
     else if (active.focus!==undefined) (list.querySelector('[aria-current]') || input).focus();
     else if (input===document.activeElement) panel.scrollIntoView({block:'nearest'});
   }
@@ -144,9 +156,12 @@ function createManualContents({el,button,t,send,open}) {
       if (active.pending) active.focus='open';
       else list.querySelector('button')?.click();
     } else if (event.key==='ArrowDown') {
-      (anchor ? anchor.nextElementSibling : list.querySelector('button'))?.focus();
-    } else if (event.key==='ArrowUp' && anchor) (anchor.previousElementSibling || input).focus();
-    else if (event.key==='PageDown') move(1);
+      if (anchor && !anchor.nextElementSibling) move(1);
+      else (anchor?.nextElementSibling || list.querySelector('button'))?.focus();
+    } else if (event.key==='ArrowUp' && anchor) {
+      if (active.at && !anchor.previousElementSibling) move(-1);
+      else (anchor.previousElementSibling || input).focus();
+    } else if (event.key==='PageDown') move(1);
     else if (event.key==='PageUp') move(-1);
     else return;
     event.preventDefault();

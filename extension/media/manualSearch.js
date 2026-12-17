@@ -175,7 +175,7 @@
     }
   });
   const contents=createManualContents({
-    el,button,t,
+    el,button,t,sectionPath,
     send(message) {
       if (current?.catalog) host.postMessage({...message,session,sequence:current.sequence});
     },

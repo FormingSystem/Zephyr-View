@@ -151,6 +151,44 @@ function exercise(pages, zh) {
   const reply=(key,query=messages.at(-1))=>{
     send({...query,...pages[key],type:'results',session:3,sequence:messages.length,loading:false});
   };
+  const directoryPage=(request,page)=>send({...request,...page});
+  const key=value=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:value,bubbles:true,cancelable:true}));
+  function browseSections() {
+    get('.book-toggle').click();
+    directoryPage(messages.at(-1),pages.sections);
+    check(!get('.book-sections .section-path'),'visible headings already show the hierarchy');
+    const local=get('.contents-tools input');
+    local.value=zh?'选项':'Options';
+    local.dispatchEvent(new Event('input'));
+    directoryPage(messages.at(-1),pages.options);
+    const paths=()=>Array.from(document.querySelectorAll('.book-sections .section-path'),item=>item.textContent);
+    check(paths().length===1 && paths()[0].endsWith(' › I2C'),'one parent label per group of filtered siblings');
+    check(get('.book-sections .section-path').offsetWidth && document.documentElement.scrollWidth<=innerWidth,'visible path fits the panel');
+    get('[data-chapter="9"]').focus();
+    key('ArrowDown');
+    check(messages.at(-1).at===8,'down from the last row requests the next page');
+    directoryPage(messages.at(-1),pages.moreOptions);
+    check(document.activeElement===get('[data-chapter="10"]'),'focus the first match on the new page');
+    check(paths().length===2 && paths()[0].endsWith(' › I2C') && paths()[1].endsWith(' › SPI'),'context on each page and group change');
+    key('ArrowUp');
+    check(messages.at(-1).at===7,'up at a page boundary requests the previous match');
+    directoryPage(messages.at(-1),pages.options);
+    check(document.activeElement===get('[data-chapter="9"]'),'focus the last match on the previous page');
+    key('Escape');
+    directoryPage(messages.at(-1),pages.sections);
+    key('ArrowDown');
+    key('PageDown');
+    directoryPage(messages.at(-1),pages.moreSections);
+    check(document.activeElement===get('[data-chapter="8"]') && paths()[0].endsWith(' › I2C'),'restore context when a page starts inside a section');
+    key('PageUp');
+    directoryPage(messages.at(-1),pages.sections);
+    check(document.activeElement===get('[data-chapter="7"]'),'PageUp focuses the last visible row');
+    key('PageDown');
+    local.focus();
+    directoryPage(messages.at(-1),pages.moreSections);
+    check(document.activeElement===local,'a delayed reply respects a later change of focus');
+    key('Escape');
+  }
   try {
     const home={type:'query',kind:'catalog',query:'',page:0};
     send(home);
@@ -205,6 +243,7 @@ function exercise(pages, zh) {
     get('[data-jump="doc.kernel"]').click();
     check(messages.at(-1).topic==='doc.kernel','open docs from directory');
     reply('kernel');
+    browseSections();
     const choice=get('[data-topic="doc.kernel"]');
     check(choice.textContent.includes(zh?'内核与线程':'Kernel and threads'),'localized topic');
     const narrow=innerWidth<820;
@@ -240,7 +279,6 @@ function exercise(pages, zh) {
     const toggle=get('.book-toggle');
     check(toggle.offsetWidth && toggle.getAttribute('aria-expanded')==='false','file outline starts closed');
     toggle.click();
-    const directoryPage=(request,page)=>send({...request,...page});
     const full=messages.at(-1);
     check(full.type==='catalogOutline' && full.slot===0 && !full.file,'only request the visible file slot');
     directoryPage(full,pages.initial);
@@ -265,11 +303,10 @@ function exercise(pages, zh) {
     check(messages.at(-1).filter==='k_mutex','restore filter');
     directoryPage(messages.at(-1),pages.named);
     check(document.activeElement===get('[data-chapter="21"]'),'restore focus in expanded header');
-    const escape=()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-    escape();
+    key('Escape');
     check(messages.at(-1).filter==='' && get('.contents-tools'),'escape clears local query before leaving the topic');
     directoryPage(messages.at(-1),pages.initial);
-    escape();
+    key('Escape');
     check(!get('.contents-tools') && document.activeElement===get('.book-toggle'),'escape collapses and refocuses');
     const shortcut=get('.catalog-symbols button[data-symbol="21"]');
     check(shortcut.textContent==='k_mutex_init','setup API shortcut');
@@ -363,7 +400,10 @@ test('wide and narrow manual views browse, filter, read and return in the select
       index.add('guide','GETTING_STARTED.md',zh?'# 入门':'# Guide');
       index.add('doc',file,(zh?'线程演示':'Thread demo')+'\n===========\n\n'+
         (zh?'使用锁保护共享数据。':'Protect shared data with a lock.')+'\n\n.. warning:: k_mutex_lock\n');
-      index.add('doc','doc/kernel/threads.md',zh?'# 调度':'# Scheduling');
+      const tree='doc/kernel/threads.md';
+      const option=zh?'选项':'Options';
+      index.add('doc',tree,[zh?'# 调度':'# Scheduling','## I2C',
+        ...Array.from({length:9},(_,i)=>'### '+option+' '+i),'## SPI','### '+option+' 0'].join('\n\n'));
       const header='include/zephyr/kernel.h';
       index.add('api',header,[
         ...Array.from({length:20},(_,i)=>'/** Check */ int status_'+i+'(void);'),
@@ -381,6 +421,8 @@ test('wide and narrow manual views browse, filter, read and return in the select
         drivers:index.search({...catalog,topic:'api.drivers'}),driverDocs:index.search({...catalog,topic:'doc.drivers'}),
         gpioDocs:index.search({...catalog,topic:'doc.drivers',subtopic:'gpio'}),
         gpioApis:index.search({...catalog,topic:'api.drivers',subtopic:'gpio'}),
+        sections:index.catalogOutline(tree),moreSections:index.catalogOutline(tree,'',8),
+        options:index.catalogOutline(tree,option),moreOptions:index.catalogOutline(tree,option,8),
         initial:index.catalogOutline(header),second:index.catalogOutline(header,'',8),named:index.catalogOutline(header,'k_mutex'),
         declaration:index.search({kind:'api',within:header,page:1}),
         missing:index.search({...kernel,query:'gpio_configure'}),
