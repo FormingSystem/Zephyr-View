@@ -3020,9 +3020,9 @@ function exercise(markdown) {
     field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
     check(!messages.some(message=>message.type==='open'),'never open a provisional top result on Enter');
     send(data);
-    check(messages.at(-1).type==='open' && messages.at(-1).id===1,'wait for indexed API before jumping');
+    check(!messages.some(message=>message.type==='open') && document.activeElement.matches('.preview') &&
+      document.querySelector('.preview-title').textContent===item.title,'Enter reads the final result inside the manual');
     if (innerWidth>=820) check(document.querySelector('.preview-title').textContent==='k_mutex_lock','refresh provisional preview');
-    document.querySelector('summary').click();
     check(document.querySelector('details').open && !document.querySelector('img'),'safe inline preview');
     send({...data,session:3,items:[]});
     document.querySelector('.preview button').click();
@@ -3033,7 +3033,7 @@ function exercise(markdown) {
     check(!document.querySelector('details'),'ignore response for old scope');
     send({...data,kind:'api'});
     document.querySelector('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
-    check(messages.at(-1).type==='open','Enter opens top result');
+    check(document.activeElement.matches('.preview') && messages.at(-1).type==='search','Enter keeps the source closed');
     const input=document.querySelector('input');
     input.value='second';
     input.dispatchEvent(new Event('input'));
@@ -3042,9 +3042,9 @@ function exercise(markdown) {
     send({...data,query:'second',sequence:2,kind:'api',loading:true});
     check(messages.at(-1).type==='search','wait for a stable first match');
     send({...data,query:'second',sequence:2,kind:'api',items:[{...item,id:2}]});
-    check(messages.at(-1).type==='open' && messages.at(-1).id===2,'queued Enter opens correct hit');
+    check(document.activeElement.matches('.preview') && messages.at(-1).type==='search','queued Enter previews the stable hit');
     send({...data,query:'second',sequence:2,kind:'api'});
-    check(messages.filter(m=>m.type==='open').length===4,'do not open twice');
+    check(messages.filter(m=>m.type==='open').length===1,'only explicit source actions open files');
     const wide=innerWidth>=820;
     const doc={id:8,kind:'doc',title:'Using a mutex',file:'doc/mutexes.rst',line:77,match:'mutex',
       preview:'A mutex. Another mutex.\nUse k_mutex_lock and <bad_tag>.\n'+'x\n'.repeat(120),
@@ -3116,7 +3116,8 @@ function exercise(markdown) {
       send({...data,sequence,items:[entry]});
       if (!document.querySelector('.preview')) document.querySelector('summary').click();
     };
-    showApi(formatted,9);
+    showApi({...formatted,matchedReturnCode:'-EBUSY'},9);
+    check(document.querySelector('.matched-return + dd').textContent.includes('K_FOREVER'),'highlight the selected return and its reason');
     check(document.querySelector('.declaration')?.textContent===signature,'readable declaration');
     const fields=document.querySelectorAll('dl.api-fields');
     check(fields.length===2 && fields[0].querySelector('dd').textContent==='Address of the mutex object.' &&
@@ -3589,6 +3590,10 @@ function exercise(markdown) {
     check(messages.at(-1).page===1,'End requests last page');
     send({...local,sequence:32});
     check(current()==='Last section' && document.activeElement===locateItem,'last boundary focus');
+    const searchScope=document.querySelector('.search-scope');
+    check(!searchScope.hidden && searchScope.value==='all','reading an article does not silently narrow new searches');
+    searchScope.value='file';
+    searchScope.dispatchEvent(new Event('change'));
     input.value='lock';
     input.dispatchEvent(new Event('input'));
     key(input,'Escape');
@@ -4512,6 +4517,13 @@ function exercise(markdown) {
     check(visibleGroups()===3 && !returnedSearch.value,'clear the words first');
     key(returnedSearch,'Escape');
     check(visibleGroups()===4 && scopePicker().selectedIndex===0,'clear the scope without leaving the directory');
+    const scoped={type:'query',query:'k_sem_take',kind:'doc',page:0,within:doc.file};
+    send(scoped);
+    send({...data,...scoped,type:'results',session:25,sequence:5,items:[],counts:{doc:0,all:0}});
+    check(searchScope.value==='file','the current restriction is visible');
+    document.querySelector('.widen-search').click();
+    check(messages.at(-1).kind==='all' && !messages.at(-1).within &&
+      messages.at(-1).query==='k_sem_take','widen to the whole manual with the original query');
     document.documentElement.lang=lang;
     document.documentElement.dataset.result='pass';
   } catch(error) {document.documentElement.dataset.result=error.message;}

@@ -14,6 +14,13 @@ header {position:sticky;top:0;z-index:2;padding:1em 0 .5em;background:var(--vsco
 .bar button {flex:none;}
 .bar button:not(:last-child) {font-size:1.18em;line-height:1.2;padding:.22em .32em;}
 .bar-container {position:relative;}
+.bar input {min-width:0;}
+.search-scope {
+  flex:0 1 auto;min-inline-size:4.6em;max-inline-size:9em;
+  color:var(--vscode-dropdown-foreground,inherit);background:var(--vscode-dropdown-background,Canvas);
+  border:1px solid var(--vscode-dropdown-border,var(--rule));border-radius:4px;padding:.36em;font:inherit;
+}
+.widen-search {margin:.35em .5em;}
 .catalog-toggle {order:-1;}
 .catalog-sources {
   display:flex;align-items:center;gap:.2em .45em;flex-wrap:wrap;
@@ -576,6 +583,13 @@ mark.current-hit {
 .api-fields dt {padding-right:1.1em;color:var(--vscode-symbolIcon-variableForeground,var(--vscode-editor-foreground));font-family:var(--vscode-editor-font-family,monospace);}
 .api-fields dd p:first-child {margin-top:0;}
 .api-fields dd p:last-child {margin-bottom:0;}
+.matched-return,.matched-return + dd {
+  background:var(--vscode-editor-findMatchHighlightBackground,var(--vscode-inputOption-activeBackground,rgba(90,157,222,.2)));
+  font-weight:600;scroll-margin-block:1em;
+}
+.matched-return {box-shadow:inset 3px 0 var(--vscode-focusBorder,Highlight);}
+.missing-field {color:var(--vscode-descriptionForeground,GrayText);}
+.preview[tabindex]:focus {outline:none;}
 .direction {display:block;font-size:.92em;}
 @container (max-width:22em) {
   .api-fields {display:block;}
