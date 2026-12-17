@@ -2,36 +2,55 @@
 
 [简体中文](manual-lookup.md) | **English**
 
-Choose **Search Zephyr manual** in the sidebar. If you don’t have a search term yet, start with a source under **Browse by topic**.
+Two calls to `k_mutex_lock` pass exactly the same arguments. Why does only the second call acquire the lock? If the function name appears as a link, select it to look up the local declaration. Choose **← Back** to return here, then pick the task that fits what you know.
 
-| Question | Where to start |
+| What you have | Where to start |
 | --- | --- |
-| Which version of the documentation am I reading? | [Check the source tree](#check-the-source-tree) |
-| Will this call wait while another thread owns the lock? | [Compare two mutex calls](#compare-two-mutex-calls) |
-| Does passing `K_NO_WAIT` make a call safe in an interrupt? | [Check interrupt restrictions](#check-interrupt-restrictions) |
-| Did the option in my configuration file take effect? | [Check the serial setting](#check-the-serial-setting) |
+| A project that may use a different SDK | [Check the source tree](#check-the-source-tree) |
+| A task but no function name | [Find a locking API by task](#find-a-locking-api-by-task) |
+| A return value or a log entry | [Compare two mutex calls](#compare-two-mutex-calls) |
+| Code you want to move into an interrupt handler | [Check interrupt restrictions](#check-interrupt-restrictions) |
+| An option in `prj.conf` | [Check the serial setting](#check-the-serial-setting) |
+| A search term with no matches | [Troubleshoot empty results](#troubleshoot-empty-results) |
 
 ## Check the source tree
 
-Check that the path in the manual points to the Zephyr source tree your application uses. If the root `VERSION` file is readable and has the required fields, the version appears beside the path. A vendor’s tree can differ from upstream even when the version numbers match.
+Choose **Search Zephyr manual** in the sidebar. Check that the path at the top of the manual points to the Zephyr source tree your application uses. If the root `VERSION` file is readable and has the required fields, the version appears beside the path. A vendor’s tree can differ from upstream even when the version numbers match.
 
 - **Guides** covers Zephyr View tasks such as [checking your west workspace](west-workspace.en.md).
-- **Zephyr docs** lists chapters from the local `doc/` tree. To learn when to use a lock, select **Kernel and threads** and search that topic for `mutex`.
-- **API reference** lists APIs from the local `include/zephyr/` tree. To check parameters or return values, select a declaration and choose **Open file** to read the header.
+- **Zephyr docs** lists chapters from the local `doc/` tree. To see how threads share a resource, start with [the mutex example](#find-a-locking-api-by-task).
+- **API reference** lists documented APIs from the local `include/zephyr/` tree. To check timeout arguments, return values and calling restrictions, select a declaration and choose **Open file** to read the header.
 
-If the manual reports no local Zephyr checkout, you can still read the bundled guides. Follow [Build your first image](../GETTING_STARTED.en.md#build-your-first-image) to check the selected project and Zephyr path before looking up local documentation.
+If only the bundled guides appear, check whether the workspace is trusted. Follow [Build your first image](../GETTING_STARTED.en.md#build-your-first-image) to check the selected project and Zephyr path.
+
+## Find a locking API by task
+
+Two threads share a buffer. If one thread is writing to it, the other needs to skip this attempt immediately. Start in the topic browser and look for a way to synchronize the threads.
+
+1. Choose **Zephyr docs → Kernel and threads → Synchronization**. In a narrow window, use the drop-down menus. Alternatively, under **Browse by topic** on the Guides home page, select the document count beside **Kernel and threads**, then select **Synchronization**.
+2. Locate the document whose path ends in `mutexes.rst`. Click the entry count beside the file and open the section on locking a mutex. In the examples, the second argument to `k_mutex_lock` controls how long the thread can wait. Note the function name and choose **Back to topics**.
+3. Switch to **API reference** and check that **Kernel and threads** is still selected. If **Synchronization** is selected, choose **All**. A header can cover several topics. For example, `kernel.h` declares both mutex and semaphore APIs.
+4. Click the API count beside `kernel.h`. Enter `k_mutex` in the expanded list. Select `k_mutex_lock` and locate `timeout` and `K_NO_WAIT`. Which error code does the function return immediately when another thread owns the mutex?
+5. Choose **Back to topics**. The list keeps the `k_mutex` filter and your selection. Select `k_mutex_unlock` to check who can release the mutex.
+
+In a wide window, drag the divider between the outline and the text to adjust the width, or double-click it to restore the default. Choose **Hide outline** to read a long declaration and **Show outline** to bring the list back.
 
 ## Compare two mutex calls
 
-1. Select `k_mutex_lock` in a C file, right-click and choose **Search Zephyr Manual**. Open the declaration under **API** and find the timeout parameter and return values.
-2. Choose **Find examples** and select a code block containing the call. Choose **Show context** to read the surrounding text. If you see **No indexed examples**, open the [queue and mutex test results](threads.en.md#check-queues-and-locks-on-hc32f4a0).
-3. In the Zephyr View repository, open `tests/fixtures/concurrency-probe/src/main.c`. Compare the two calls to `k_mutex_lock(&shared_lock, K_NO_WAIT)` in `check_lock`. Between attempts, the function signals the owner to release the mutex and waits for confirmation.
+Select `k_mutex_lock` in a C file, right-click and choose **Search Zephyr Manual**. Open the declaration under **API** and check the `timeout` parameter and return values. Choose **Find examples**, select a code block containing the call, then choose **Show context** to read the surrounding text.
 
-Another thread owns the lock on the first attempt, so expect an immediate `-EBUSY`. After release, the successful retry returns `0`. The test output `mutex busy=1 reacquired=1` confirms both checks passed. If you see `-EAGAIN`, check which call timed out. The final timed wait in this example is on a semaphore.
+If you see **No indexed examples**, open the [queue and mutex test results](threads.en.md#check-queues-and-locks-on-hc32f4a0). The source is in `tests/fixtures/concurrency-probe/src/main.c` in the Zephyr View repository. There, `check_lock` calls `k_mutex_lock(&shared_lock, K_NO_WAIT)` twice.
+
+| When the call runs | Expected result | Check in the log |
+| --- | --- | --- |
+| Another thread has signaled that it owns the lock and still holds it | `-EBUSY` immediately | `busy=1` |
+| The caller has asked the owner to release the lock and received confirmation | `0` on acquiring the lock | `reacquired=1` |
+
+The output `mutex busy=1 reacquired=1` confirms that both checks passed. The last field, `semaphore timeout=1`, records a timeout in `k_sem_take`, which returned `-EAGAIN`. When reading the log, identify the call that produced each return value.
 
 ## Check interrupt restrictions
 
-`K_NO_WAIT` means the call returns without waiting. To see which APIs you can call from an interrupt service routine (ISR), compare the mutex and semaphore calls in the [`check_lock` example](#compare-two-mutex-calls).
+`K_NO_WAIT` means the call returns without waiting. To see which APIs you can call from an interrupt service routine (ISR), choose **Search all** and look up each function from the [mutex example](#compare-two-mutex-calls).
 
 | API | What to look up | What this means for the example |
 | --- | --- | --- |
@@ -51,5 +70,16 @@ Right-click the `CONFIG_SERIAL=y` line in `prj.conf` and choose **Search Zephyr 
 | **No matching build configuration** | Check the application and board, then choose **Configure** on the Build page and search again. |
 
 Which serial port does the console use? Follow the [configuration and devicetree exercise](../GETTING_STARTED.en.md#change-an-option-and-check-the-firmware) to find the generated `zephyr/zephyr.dts`. Check which node `zephyr,console` points to. The value `CONFIG_SERIAL=y` alone cannot identify that node.
+
+## Troubleshoot empty results
+
+Check which search box you are using. The same term can give different results in the list of APIs and in the text.
+
+| Symptom | Next step |
+| --- | --- |
+| `kernel.h` is missing under **Synchronization** | Choose **All** under **API reference → Kernel and threads**. Enter `kernel.h` at the top. |
+| `-EBUSY` has no matches in the expanded list for `kernel.h` | The list filters by API name or number. Enter `k_mutex` and open the lock function. Now enter `-EBUSY` in **Find in this file** at the top. |
+| You are inside one file and want usage examples from other files | Choose **← Back** until you reach the topic browser, choose **Search all**, then enter `k_mutex_lock`. Choose **Examples** for complete code blocks. |
+| The manual still shows old content after switching source trees | [Check the source tree](#check-the-source-tree) and choose **Reindex**. If a file is still missing, [check index coverage](../GETTING_STARTED.en.md#check-index-coverage). |
 
 [简体中文](manual-lookup.md) | **English**
