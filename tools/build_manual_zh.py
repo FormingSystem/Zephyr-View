@@ -202,6 +202,9 @@ def render(body, title, replace):
         line = re.sub(r'（Main Tree，[^）]*）', '', line)
         line = line.replace('（Not-Recently-Used，最近未使用）', '（最近未使用）')
         line = GLOSS.sub(trim_gloss, INLINE.sub(replace, line)).rstrip()
+        # The getting-started translation has a third delimiter inside the SDK name.
+        if line.startswith('**Zephyr **软件开发工具包（SDK）**'):
+            line = line.replace('**Zephyr **软件开发工具包', '**Zephyr 软件开发工具包', 1)
         if not CHINESE.search(line) and '`' not in line and '|' not in line:
             # Chapter paths (e.g. cmake-ref/module/arch.rst) are not prose.
             visible = INLINE.sub(lambda m: m['label'] or '', line)

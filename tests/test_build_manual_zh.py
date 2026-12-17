@@ -35,6 +35,14 @@ class ManualBuildTest(unittest.TestCase):
         (self.root / 'inventory.json').write_text(json.dumps(inventory), encoding='utf-8')
         return compile_manual(self.root, zephyr_base)
 
+    def test_sdk_name_preserves_one_emphasis_pair_and_leaves_fences_alone(self):
+        label = '**Zephyr **软件开发工具包（Software Development Kit，SDK）** 提供工具链。'
+        self.article('develop/getting_started/index', 'Getting Started', 'start.md',
+                     f'# 入门\n\n{label}\n\n```text\n{label}\n```')
+        page = json.loads(gzip.decompress(self.build()))['pages']['doc/develop/getting_started/index']
+        self.assertIn('**Zephyr 软件开发工具包（SDK）** 提供工具链。', page)
+        self.assertIn(f'```text\n{label}\n```', page)
+
     def test_local_links_and_source_matching_without_navigation(self):
         self.article('kernel/memory_management/heap', 'Memory Heaps', 'P002.md',
                      r'# 第2章\_内存堆（Memory Heaps）')
