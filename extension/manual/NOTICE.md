@@ -13,3 +13,5 @@
 Zephyr View 整理了章节标题，删除原站导航、阅读进度和重复的英文说明，将可用的章节链接改为手册内的相对路径。图片仅保留文字说明。Kconfig 动态索引改写为查询指南。英文原标题用于校验章节匹配。例如，`doc/kernel/memory_management/heap` 对应[内存堆原文](https://docs.zephyrproject.org/latest/kernel/memory_management/heap.html)。
 
 `api-zh-cn.json.gz` 按同一份清单中的 Doxygen 声明提取中文摘要，仅在与当前 SDK 声明匹配时使用。
+
+**简体中文** | [English](NOTICE.en.md)

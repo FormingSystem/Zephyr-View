@@ -2770,8 +2770,12 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   const guideAction={session:welcome.session,sequence:welcome.sequence,id:firstGuide.id,index:0,at:0};
   await listeners.receive({...guideAction,type:'manualImage',src:'../wrong.png'});
   assert.deepEqual(resources.at(-1),{name:'vscode.open',uri:imageUri});
-  await listeners.receive({...guideAction,type:'manualLink'});
-  assert.deepEqual(resources.at(-1),{name:'markdown.showPreview',uri:path.join(extension,'GETTING_STARTED.md')});
+  assert.doesNotMatch(firstGuide.preview,/简体中文|GETTING_STARTED\.md/);
+  const lookupGuide='guides/manual-lookup.en.md';
+  const guideReference=welcome.items.find(item=>item.title==='Browse by topic');
+  const token=guideReference.markdown.tokens.find(entry=>entry.chapter?.file===lookupGuide);
+  await listeners.receive({...guideAction,id:guideReference.id,type:'manualLink',index:token.index});
+  assert.deepEqual(resources.at(-1),{name:'markdown.showPreview',uri:path.join(extension,lookupGuide)});
   await listeners.receive({...guideAction,type:'manualImage',index:99});
   assert.match(warnings.pop(),/cannot open/i);
   assert.equal(resources.length,4);

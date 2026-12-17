@@ -35,7 +35,7 @@ async function fixture(t) {
   await fs.mkdir(path.join(root,'guides'));
   await write('GETTING_STARTED.md','# 入门');
   await write('GETTING_STARTED.en.md','# Start');
-  await write('doc/index.md','# Home\n\n[UART](pin.md#uart) [Threads](en/kernel/jobs.rst#jobs)');
+
   await write('doc/pin.en.md','# Pins\n\n## UART\n\nEnglishMarker');
   await write('doc/pin.zh.md','# 引脚\n\n备用译文');
   await write('doc/pin.zh-CN.md','# 管脚\n\n配置\n\n## UART\n\n中文标记');
@@ -43,6 +43,9 @@ async function fixture(t) {
   await write('doc/zh/kernel/jobs.rst','.. _jobs:\n\n工作项\n======');
   await write('doc/zh/only.md','# 仅中文');
   async function scan(chinese) {
+    await write('doc/index.md',chinese
+      ? '# 首页\n\n[UART](pin.md#uart) [线程](en/kernel/jobs.rst#jobs)'
+      : '# Home\n\n[UART](pin.md#uart) [Threads](en/kernel/jobs.rst#jobs)');
     const index=new ManualIndex();
     await collect(index,{root,extension:root,chinese},()=>{});
     assert.equal(index.partial,false);
@@ -52,7 +55,7 @@ async function fixture(t) {
 }
 
 function chapters(index) {
-  const item=index.search({query:'Home',kind:'doc',within:'doc/index.md'}).items[0];
+  const item=index.search({query:'UART',kind:'doc',within:'doc/index.md'}).items[0];
   return item.markdown.tokens.filter(token=>token.chapter).map(token=>token.chapter);
 }
 

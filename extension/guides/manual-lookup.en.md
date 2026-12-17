@@ -21,13 +21,17 @@ Choose **Search Zephyr manual** in the sidebar. Check that the path at the top o
 - **Zephyr docs** lists chapters from the local `doc/` tree. To see how threads share a resource, start with [the mutex example](#find-a-locking-api-by-task).
 - **API reference** lists documented APIs from the local `include/zephyr/` tree. To check timeout arguments, return values and calling restrictions, select a declaration and choose **Open file** to read the header.
 
+On the Guides home page, click a name under **Browse by topic** to start reading. The arrow expands subtopics. Click a document count to open an article, or a header count to inspect APIs. A topic with only headers opens the APIs directly. Use the article menu or the arrows next to it to read another article in the same topic. **Back** restores your place in the directory.
+
+The manual follows the VS Code display language. In English, it uses your project’s English documentation. In Chinese, it prefers project translations and offers offline translations matched by path and heading. The version beside a translation identifies its reference edition and may differ from your project. If a translation or an API summary is unavailable, choose **Open file** to check the local source.
+
 If only the bundled guides appear, check whether the workspace is trusted. Follow [Build your first image](../GETTING_STARTED.en.md#build-your-first-image) to check the selected project and Zephyr path.
 
 ## Find a locking API by task
 
 Two threads share a buffer. If one thread is writing to it, the other needs to skip this attempt immediately. Start in the topic browser and look for a way to synchronize the threads.
 
-1. Choose **Zephyr docs → Kernel and threads → Synchronization**. In a narrow window, use the drop-down menus. You can also expand **Kernel and threads** under **Browse by topic** on the Guides home page and select the document count beside **Synchronization**.
+1. Choose **Zephyr docs → Kernel and threads → Synchronization**. In a narrow window, use the drop-down menus.
 2. Locate the document whose path ends in `mutexes.rst`. Click the entry count beside the file and open the section on locking a mutex. In the examples, the second argument to `k_mutex_lock` controls how long the thread can wait. Note the function name and choose **Back to topics**.
 3. Switch to **API reference** and check that **Kernel and threads** is still selected. If **Synchronization** is selected, choose **All**. A header can cover several topics. For example, `kernel.h` declares both mutex and semaphore APIs.
 4. Click the API count beside `kernel.h`. Enter `k_mutex` in the expanded list. Select `k_mutex_lock` and locate `timeout` and `K_NO_WAIT`. Which error code does the function return immediately when another thread owns the mutex?

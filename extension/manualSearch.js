@@ -500,6 +500,9 @@ function createManual(api,context,target) {
     const base = row.kind === 'guide' ? context.extensionUri : api.Uri.file(root);
     const uri = api.Uri.joinPath(base,...row.file.split('/'));
     if ((message.at ?? 0)!==(row.point?.at ?? 0)) return;
+    // Bundled reading editions have their own lines. Only the original
+    // document, never a translated line number, is a valid editor target.
+    if (row.kind==='doc' && row.edition) return reveal(uri,1,0,0);
     if (message.annotation==='dependency') {
       const dep=row.dependencies?.find(({name})=>name===message.name);
       if (dep) return reveal(uri,dep.line,dep.column,dep.name.length);
@@ -512,6 +515,7 @@ function createManual(api,context,target) {
     const ref=row.linkRef || row.typeRef;
     if (ref) return reveal(uri,row.line,ref.column,ref.name.length);
     if (row.error) return reveal(uri,row.error.line,row.error.column,row.error.code.length);
+    if (row.edition) return reveal(uri,row.line,0,0);
     return reveal(uri,row.line,row.point?.column ?? 0,row.point ? row.match.length : 0);
   }
 

@@ -35,9 +35,9 @@ function matchingWords(terms,text,name,start) {
   return words;
 }
 
-function parseGuide(file, text, emit) {
+function parseGuide(file, text, emit, markdown = file.endsWith('.md')) {
   const fallback=path.basename(file,path.extname(file));
-  if (file.endsWith('.md')) return require('./manualMarkdown').indexMarkdown(text,fallback,emit,previewLimit);
+  if (markdown) return require('./manualMarkdown').indexMarkdown(text,fallback,emit,previewLimit);
 
   const lines = text.split(/\r?\n/);
   const levels = new Map();
@@ -176,7 +176,7 @@ function signatureTypes(signature,owner,column) {
 
 // Documentation anchors only. Type resolution and definition lookup remain
 // with the C/C++ providers. Never treat a function call as an API declaration.
-function parseHeader(text, emit) {
+function parseHeader(text, emit, editions) {
   let offset = 0, line = 1, lineStart = 0;
   const scope=headerGroups();
   for (const match of text.matchAll(/\/\*\*([\s\S]*?)\*\//g)) {
@@ -204,7 +204,9 @@ function parseHeader(text, emit) {
     const comment = match[1].replace(/^\s*\* ?/gm, '').replace(/@brief\s+/, '').trim();
     const types=signatureTypes(signature,name,position-lineStart);
     const prototype=signature.replace(/\s*\{$/, '');
-    scope.record(emit({title:name,line,...tags,types,signatureLength:prototype.length,body:prototype+'\n\n'+comment}));
+    const localized = editions?.api(name, comment, tags);
+    scope.record(emit({title:name,line,...tags,types,signatureLength:prototype.length,
+      body:prototype+'\n\n'+(localized?.text ?? comment),edition:localized?.edition,version:localized?.version}));
   }
   return scope.groups;
 }
@@ -1595,7 +1597,7 @@ class ManualIndex {
     // earlier file cannot invalidate it. Preambles are not headings.
     const headings=[];
     let anchors,firstHeading;
-    const emit = ({title, line, body, depth, heading, labels, markdown, errors, types, isr, dependencies, links, signatureLength}) => {
+    const emit = ({title, line, body, depth, heading, labels, markdown, errors, types, isr, dependencies, links, signatureLength, edition, version}) => {
       if (this.rows.length >= rowLimit) { this.partial = true; return; }
       if (kind === 'api') this.addSymbol(title,links);
       const name = normalize(title);
@@ -1603,6 +1605,12 @@ class ManualIndex {
       this.contents.all.push(this.rows.length);
       this.contents[kind].push(this.rows.length);
       this.rows.push({kind, file, title, line, body, depth, name, chapter, markdown, errors, types, isr, dependencies, links, signatureLength, search:(file+'\n'+body).toLowerCase()});
+      if (edition) {
+        const row = this.rows.at(-1);
+        Object.assign(row, {edition, version});
+        // Do not turn the repeated fallback notice into thousands of search matches.
+        if (edition==='missing') row.search=(file+'\n'+body.slice(0,signatureLength)).toLowerCase();
+      }
       const index=this.rows.length-start-1;
       if (heading) {
         firstHeading ??= index;
@@ -1614,17 +1622,24 @@ class ManualIndex {
       }
       return index;
     };
-    let groups;
+    let groups, localized;
     if (kind === 'api') {
-      groups=parseHeader(text,emit);
-      for (const {id,title,indices} of groups.values()) {
+      groups=parseHeader(text,emit,this.editions);
+      for (const group of groups.values()) {
+        if (this.editions) group.title=this.editions.groupTitle(group.title,group.id);
+        const {id,title,indices}=group;
         if (indices.length<2) continue;
         indices.forEach((offset,index)=>{
           this.rows[start+offset].group={id,title:title || id,index,total:indices.length};
         });
       }
-    } else parseGuide(file, text, emit);
-    this.sources.set(file,{kind,pathKey:file.toLowerCase(),start,count:this.rows.length-start,bytes,groups,anchors,firstHeading});
+    } else {
+      if (kind==='guide') text=require('./manualEditions').readingText(text);
+      if (kind==='doc') localized=this.editions?.document(file,text);
+      parseGuide(file,localized?.text ?? text,emit,localized ? true : undefined);
+    }
+    this.sources.set(file,{kind,pathKey:file.toLowerCase(),start,count:this.rows.length-start,bytes,groups,anchors,firstHeading,
+      edition:localized?.edition,version:localized?.version});
   }
 
   // Preserve the original file order and reuse the other parsed rows. A
@@ -1640,6 +1655,7 @@ class ManualIndex {
     const info = await fs.stat(resolved);
     if (!info.isFile() || info.size > fileLimit || this.bytes - source.bytes + info.size > byteLimit) return false;
     const update = new ManualIndex();
+    update.editions = this.editions;
     update.add(source.kind,file,await fs.readFile(resolved,'utf8'));
     if (update.partial || this.rows.length-source.count+update.rows.length > rowLimit) return false;
     this.clearResults();
@@ -1650,8 +1666,8 @@ class ManualIndex {
     }
     this.bytes += update.bytes - source.bytes;
     source.bytes = update.bytes;
-    const {groups,anchors,firstHeading}=update.sources.get(file);
-    Object.assign(source,{groups,anchors,firstHeading,headings:undefined});
+    const {groups,anchors,firstHeading,edition,version}=update.sources.get(file);
+    Object.assign(source,{groups,anchors,firstHeading,edition,version,headings:undefined});
     if (source.count === update.rows.length) {
       update.rows.forEach((row,i)=>{
         const id=source.start+i;
@@ -2506,7 +2522,7 @@ class ManualIndex {
       let index=source.firstHeading ?? 0;
       if (fragment) {
         const name=fragment.toLowerCase();
-        if (file.endsWith('.md')) index=this.markdownHeadings(source).get(name);
+        if (file.endsWith('.md') || source.edition) index=this.markdownHeadings(source).get(name);
         else if (file.endsWith('.rst') && source.anchors && !/^l[1-9]\d*$/.test(name))
           index=this.rstHeadings(source).get(name);
         else continue;
@@ -2560,7 +2576,7 @@ class ManualIndex {
     const location=position ? line+position.line : kind==='api' ? line : lineAt(body,found,line);
     if (point) point.column=position?.column ?? found-body.lastIndexOf('\n',found-1)-1;
     // Leave enough room on either side of the entire selected example.
-    const rst=!block && !focus && kind==='doc' && file.endsWith('.rst');
+    const rst=!block && !focus && !row.markdown && kind==='doc' && file.endsWith('.rst');
     const expandable=!block && !focus && (rst || (row.markdown && !row.markdown.oversized)) &&
       body.length>previewLimit && body.length<=sectionLimit;
     const expanded=whole && expandable;
@@ -2618,6 +2634,7 @@ class ManualIndex {
     // A directive or code sample can match only in the original RST.
     const snippet=prose && (!rst || hit>=0) ? excerpt(prose,hit) : summary || excerpt(body,found);
     return {id, kind, file, title:title.slice(0,180), line:location, match,
+      ...((row.edition || source.edition) && {edition:row.edition || source.edition,version:row.version || source.version}),
       ...(group && {group}),
       ...(kind==='api' && this.backlinks.has(title) && {backlinks:this.backlinks.get(title)}),
       ...(types && {signatureTypes:types.map(type=>type.name)}),
@@ -2650,6 +2667,7 @@ async function collect(index, {root, extension, chinese}, progress) {
   }
   if (!root) return;
   progress();
+  index.editions = await require('./manualEditions').loadEditions(chinese);
   const dirs = ['include/zephyr','doc'];
   const realRoot = await fs.realpath(root);
   const pending = [];
@@ -2703,6 +2721,8 @@ async function collect(index, {root, extension, chinese}, progress) {
         if (dirs.length < 4096) dirs.push(file);
         else index.partial = true;
       }
+      // Website error pages and the PDF-only contents are not handbook chapters.
+      if (file==='doc/404.rst' || file==='doc/index-tex.rst' || file==='doc/develop/west/west-not-found.rst') continue;
       if (!entry.isFile() || !(docs ? /\.(rst|md)$/.test(file) : file.endsWith('.h'))) continue;
       if (files.length<candidateLimit) files.push(file);
       else index.partial=true;

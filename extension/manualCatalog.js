@@ -321,9 +321,21 @@ function preview(index, source, position, hit) {
   return summary ? {summary} : {};
 }
 
+// A title alone makes the first click appear to open an empty page.
+// Keep the title in the outline and land on the first section with content.
+function readingStart(index, source, first) {
+  if (source.kind!=='doc') return first;
+  for (let at=first; at<source.count; at++) {
+    const row=index.rows[source.start+at];
+    if (row.markdown ? row.markdown.ranges.some(range=>!range.heading)
+      : row.body.replace(/^[^\n]+\n([=~^*#"+_-])\1{2,}\s*/, '').trim()) return at;
+  }
+  return first;
+}
+
 function chapterTitle(index, file, position) {
   const {title} = index.chapter(file, position);
-  return file.endsWith('.rst') ? rstText(title) || title : title;
+  return file.endsWith('.rst') && !index.sources.get(file).edition ? rstText(title) || title : title;
 }
 
 // Reuse one ranking for file counts, chapter destinations and API links.
@@ -375,9 +387,9 @@ function catalogPage(index, topic, term, page, subtopic = '') {
     const {kind, count, firstHeading = 0} = source;
     const title = kind === 'api' ? file.split('/').at(-1) : chapterTitle(index, file, firstHeading);
     const target = matches?.get(file);
-    const position = target?.index ?? firstHeading;
+    const position = target?.index ?? readingStart(index, source, firstHeading);
     const hit = matches && chapterTitle(index, file, position);
-    if (!previews.has(file)) previews.set(file, preview(index, source, position, target));
+    if (!previews.has(file)) previews.set(file, preview(index, source, target?.index ?? firstHeading, target));
     return {file, kind, title, count, index: position, ...(hit && hit !== title && {hit}), ...previews.get(file)};
   });
   return {
