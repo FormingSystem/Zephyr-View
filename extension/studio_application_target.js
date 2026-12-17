@@ -14,7 +14,12 @@ function configured_application(api,folder,target,context) {
 /** Resolve the selected application before loading the studio and its analyzers. */
 async function selected_application(api,folder,target,context) {
   if (!folder) return;
-  const uri=configured_application(api,folder,target,context);
+  let uri=configured_application(api,folder,target,context);
+  if (!uri && target.prepareStudioApplication && api.workspace.isTrusted!==false) {
+    await target.prepareStudioApplication(folder);
+    // A newer selection or build refresh may have replaced the pending read.
+    uri=configured_application(api,folder,target,context);
+  }
   if (uri) {
     const stat=await api.workspace.fs.stat(uri).catch(()=>undefined);
     return stat?.type & api.FileType.Directory ? uri : undefined;

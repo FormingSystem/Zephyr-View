@@ -470,9 +470,10 @@ test('the IDE selector persists only open folders and shares the native target r
   assert.equal((await target.ideTarget(b)).westDefault,true);
 });
 
-test('Studio can open the sidebar build application before opening Build, without overriding a later selection',async t=>{
+async function studioSelection(t) {
   const {selected_application}=require('../extension/studio_application_target');
   const {a,b,target,saved}=await setup(t);
+  await target.refresh();
   const app=path.join(a.uri.fsPath,'apps','watch'),other=path.join(a.uri.fsPath,'other');
   await fs.mkdir(app,{recursive:true});
   await fs.mkdir(other);
@@ -480,6 +481,11 @@ test('Studio can open the sidebar build application before opening Build, withou
   const original=await fs.readFile(file,'utf8');
   await fs.writeFile(file,original.replace('APPLICATION_SOURCE_DIR:PATH='+a.uri.fsPath,'APPLICATION_SOURCE_DIR:PATH='+app));
   const selected=folder=>selected_application(vscode,folder,target,target.context);
+  return {a,b,target,saved,app,other,selected,file};
+}
+
+test('Studio can open the sidebar build application before opening Build, without overriding a later selection',async t=>{
+  const {a,b,target,saved,app,other,selected}=await studioSelection(t);
   const info=await target.ideTarget(a);
   assert.equal(info.snapshot.setup.app,app);
   assert.equal((await selected(a))?.fsPath,app);
@@ -491,6 +497,59 @@ test('Studio can open the sidebar build application before opening Build, withou
   await target.refresh();
   await target.ideTarget(a);
   assert.equal(await selected(a),undefined);
+});
+
+test('Studio can start alone or during a slow sidebar read, sharing one build snapshot',async t=>{
+  const {a,b,target,app,selected}=await studioSelection(t);
+  const snapshots=t.mock.method(target,'targetSnapshot');
+  const rows=t.mock.method(target,'targetRows');
+  assert.equal((await selected(a))?.fsPath,app);
+  assert.equal(rows.mock.callCount(),0);
+  assert.equal((await target.ideTarget(a)).snapshot.setup.app,app);
+  assert.equal(snapshots.mock.callCount(),1);
+  await target.refresh();
+  const gate=Promise.withResolvers();
+  t.mock.method(target,'targetRows',()=>gate.promise);
+  const sidebar=target.ideTarget(a);
+  try {
+    assert.equal((await selected(a))?.fsPath,app);
+    assert.equal(await selected(b),undefined);
+    assert.equal(target.folder(),a);
+    assert.equal(snapshots.mock.callCount(),2);
+  } finally {
+    gate.resolve([]);
+    await sidebar;
+  }
+});
+
+test('pending Studio opens honor explicit choices and reject replaced or foreign build results',async t=>{
+  const {a,b,target,saved,app,other,selected,file}=await studioSelection(t);
+  const snapshot=target.targetSnapshot.bind(target);
+  const gate=Promise.withResolvers(),ready=Promise.withResolvers();
+  const pending=t.mock.method(target,'targetSnapshot',async(...args)=>{
+    const result=await snapshot(...args);
+    ready.resolve();
+    await gate.promise;
+    return result;
+  });
+  const opening=selected(a);
+  await ready.promise;
+  const key='buildSetup.app:'+a.uri.toString();
+  saved.set(key,other);
+  assert.equal((await selected(a))?.fsPath,other);
+  gate.resolve();
+  assert.equal((await opening)?.fsPath,other);
+  assert.equal(pending.mock.callCount(),1);
+  saved.delete(key);
+  await target.refresh();
+  const stale=selected(a);
+  await target.refresh();
+  assert.equal(await stale,undefined);
+  assert.equal(target.sidebarApplication(a),undefined);
+  await fs.writeFile(file,(await fs.readFile(file,'utf8')).replace(app,b.uri.fsPath));
+  assert.equal(await selected(a),undefined);
+  assert.equal(target.sidebarApplication(a),undefined);
+  assert.equal(target.folder(),a);
 });
 
 test('debug entry points report the current missing ELF and preserve single, saved and compound launches',async t=>{

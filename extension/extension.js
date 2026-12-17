@@ -254,30 +254,47 @@ class DebugTarget {
       ? vscode.workspace.asRelativePath(uri) : '.',undefined,l10n.t('Current directory'));
   }
 
-  ideTarget(folder) {
+  ideEntry(folder) {
     const id = folder.uri.toString();
     if (this.ideTargetCache?.id !== id) {
       const entry = {id};
-      entry.target = this.readIdeTarget(folder).then(data => {
-        // Keep inferred applications scoped to this read. A later selection replaces the cache.
-        if (hasCurrentBuild(data.snapshot)) entry.application = data.snapshot.setup.app;
-        return data;
-      }).catch(error => {
+      entry.failed = error => {
         if (this.ideTargetCache === entry) this.ideTargetCache = undefined;
         throw error;
-      });
+      };
+      entry.snapshot = this.buildDir(folder).then(build => this.targetSnapshot(folder,build)).then(snapshot => {
+        // Only infer applications owned by this workspace folder. A copied
+        // CMake cache cannot select another project on the user's behalf.
+        const app = snapshot.target.app;
+        if (hasCurrentBuild(snapshot) && app &&
+            (app.toString() === id || vscode.workspace.getWorkspaceFolder(app)?.uri.toString() === id)) {
+          entry.application = snapshot.setup.app;
+        }
+        return snapshot;
+      }).catch(entry.failed);
       this.ideTargetCache = entry;
     }
-    return this.ideTargetCache.target;
+    return this.ideTargetCache;
+  }
+
+  ideTarget(folder) {
+    const entry = this.ideEntry(folder);
+    entry.target ??= entry.snapshot.then(snapshot => this.readIdeTarget(snapshot)).catch(entry.failed);
+    return entry.target;
+  }
+
+  async prepareStudioApplication(folder) {
+    if (this.folder()?.uri.toString() !== folder.uri.toString()) return;
+    // Studio needs the validated build, not the west manifest or sidebar rows.
+    await this.ideEntry(folder).snapshot;
   }
 
   sidebarApplication(folder) {
     if (this.ideTargetCache?.id === folder.uri.toString()) return this.ideTargetCache.application;
   }
 
-  async readIdeTarget(folder) {
-    const build = await this.buildDir(folder);
-    const snapshot = await this.targetSnapshot(folder, build);
+  async readIdeTarget(snapshot) {
+    const {folder,build} = snapshot;
     const manifest = snapshot.manifest || await workspaceManifest(folder,snapshot.checkout,snapshot.explicit,
       this.context.workspaceState.get('workbench.method:' + folder.uri.toString()));
     const evaluatedMethod = snapshot === this.workbenchSnapshot ? this.snapshotMethod : undefined;
