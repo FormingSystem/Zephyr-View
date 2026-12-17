@@ -143,5 +143,6 @@
   "Ready to build": "可构建",
   "Check build settings": "请检查构建设置",
   "Configuration detected": "已识别构建配置",
-  "Unable to read build target": "无法读取构建目标"
+  "Unable to read build target": "无法读取构建目标",
+  "The selected project has changed. Retry in the current project.": "工程已切换，请在当前工程中重试。"
 }

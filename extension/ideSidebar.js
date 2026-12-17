@@ -2,6 +2,7 @@
 
 const { randomBytes } = require('node:crypto');
 const {isDebugMotion}=require('./threadDebug');
+const {target_read_error}=require('./ideContext');
 
 const view_id = 'zephyrWorkbench.navigation';
 const navigation_actions = new Set([
@@ -179,7 +180,7 @@ class SidebarSession {
     }
     if (this.present || this.disposed) return;
     this.present = true;
-    await Promise.all([this.refresh(), this.callbacks.onVisible?.()]).catch(error => this.show_error(error));
+    await Promise.all([this.refresh(), this.callbacks.onVisible?.()]).catch(error => this.show_error(this.callbacks.readError(error)));
   }
 
   async refresh() {
@@ -197,7 +198,7 @@ class SidebarSession {
       const snapshot = await this.callbacks.read();
       if (generation === this.generation) await this.publish(snapshot);
     } catch (error) {
-      if (generation === this.generation) await this.show_error(error);
+      if (generation === this.generation) await this.show_error(this.callbacks.readError(error));
     }
   }
 
@@ -235,7 +236,7 @@ function create_ide_sidebar(vscode, context, callbacks) {
       session?.dispose();
       const media_root = vscode.Uri.joinPath(context.extensionUri, 'media');
       view.webview.options = { enableScripts: true, localResourceRoots: [media_root] };
-      session = new SidebarSession(view, {...callbacks, onVisible() {
+      session = new SidebarSession(view, {...callbacks, readError:error=>target_read_error(vscode,error), onVisible() {
         if (entered) return;
         entered = true;
         return callbacks.onVisible?.();

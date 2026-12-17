@@ -27,8 +27,10 @@ function create_host(read, dispatch, onVisible, navigation) {
     }
   };
   let registered;
+  const messagesZh = require('../extension/l10n/bundle.l10n.zh-cn.json');
   const vscode = {
     env: { language: 'zh-cn' }, Uri: { joinPath: path.join },
+    l10n: { t: key => messagesZh[key] ?? key },
     window: { registerWebviewViewProvider(id, provider) {
       assert.equal(id, 'zephyrWorkbench.navigation');
       registered = provider;
@@ -161,7 +163,8 @@ test('unchanged tab notifications skip sidebar posts but navigation and new paus
   host.panel.dispose();
 });
 
-test('the sidebar retries undelivered snapshots and resends identical data after an error or hide', async () => {
+test('the sidebar retries undelivered snapshots and resends identical data after an error or hide', async t => {
+  t.mock.method(console,'error',()=>{});
   let fail=false;
   const host=create_host(async()=>{
     if (fail) throw Error('temporary failure');
@@ -269,7 +272,8 @@ test('motion buttons validate the displayed stop and phase even when a button me
   host.panel.dispose();
 });
 
-test('a slow read cannot replace the active folder and a failed read can be retried', async () => {
+test('a slow read cannot replace the active folder and a failed read can be retried', async t => {
+  const diagnostics=t.mock.method(console,'error',()=>{});
   let finish_first, calls = 0;
   const host = create_host(async () => {
     calls++;
@@ -279,7 +283,8 @@ test('a slow read cannot replace the active folder and a failed read can be retr
   }, () => {});
   const slow = host.send({ action: 'ready' });
   await host.panel.refresh();
-  assert.deepEqual(host.messages.at(-1), { type: 'error', message: 'Workspace scan failed' });
+  assert.deepEqual(host.messages.at(-1), { type: 'error', message: '无法读取构建目标' });
+  assert.equal(diagnostics.mock.calls[0].arguments[1].message,'Workspace scan failed');
   await host.send({ action: 'retry' });
   finish_first(project());
   await slow;

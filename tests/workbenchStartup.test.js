@@ -32,7 +32,10 @@ function view() {
 
 // Exercise the real workbench registration, sidebar bridge and editor lifecycle.
 // Count environment probes at their boundary without running west or inspecting a host SDK.
-function setup(t, targetRead) {
+function setup(t, targetRead, language='en') {
+  const location = require('../extension/package.json').l10n;
+  const translations = language==='en' ? {} :
+    require(path.resolve(__dirname,'../extension',location,'bundle.l10n.'+language+'.json'));
   const folder = {name:'Watch', uri:uri(path.resolve('watch'))}, build = joinPath(folder.uri, 'build');
   const context = {subscriptions:[], extensionUri:uri(path.resolve(__dirname,'../extension')),
     extension:{packageJSON:{displayName:'Zephyr View'}}, workspaceState:{get:(_, fallback) => fallback}};
@@ -49,7 +52,7 @@ function setup(t, targetRead) {
   };
   const api = {
     EventEmitter:Emitter, ConfigurationTarget:{Global:1}, ViewColumn:{Active:1}, StatusBarAlignment:{Left:1},
-    Uri:{joinPath}, env:{language:'en'}, l10n:{t:text=>text},
+    Uri:{joinPath}, env:{language}, l10n:{t:text=>translations[text] ?? text},
     workspace:{isTrusted:true,workspaceFolders:[folder],registerTextDocumentContentProvider:idle,onDidChangeConfiguration:idle,
       getConfiguration:() => ({inspect:() => ({}),get:() => undefined})},
     window:{
@@ -57,7 +60,7 @@ function setup(t, targetRead) {
         if (!state.captureError) assert.fail(message);
         state.error=message;
       },
-      createStatusBarItem:()=>({show() {},hide() {},dispose() {}}),
+      createStatusBarItem:()=>state.status={show() {},hide() {},dispose() {}},
       registerWebviewViewProvider(_,bridge) { state.resolve = () => bridge.resolveWebviewView(sidebar); return idle(); },
       createWebviewPanel() { const panel = view(); panels.push(panel); return panel; }
     },
@@ -70,7 +73,7 @@ function setup(t, targetRead) {
     './workspace':{inspectWorkspace:async () => {
       const app = state.app;
       probes.push(app);
-      if (state.captureError) throw Error('Unavailable build folder');
+      if (state.captureError) throw Error(language==='en'?'无法读取构建目录':'Unavailable build folder');
       await state.pending;
       return {folder,build,app,manifest:{projects:[]},tools:{},saved:{},target:{}};
     },buildFiles:async s=>state.files?.(s) ?? []},
@@ -97,6 +100,38 @@ function setup(t, targetRead) {
   t.after(()=>context.subscriptions.forEach(subscription=>subscription.dispose()));
   state.resolve();
   return state;
+}
+
+for (const language of ['en','zh-cn']) {
+  test(language+' localizes initial navigation, build status and stale project errors',async t=>{
+    const zh=language==='zh-cn';
+    const host=setup(t,undefined,language);
+    await host.send('ready');
+    const sidebar=host.sidebar.webview.html;
+    assert.ok(sidebar.includes(zh?'正在读取构建目标…':'Reading build target…'));
+    assert.ok(sidebar.includes(zh?'aria-label="目标操作"':'aria-label="Target actions"'));
+    assert.equal(host.status.name,zh?'Zephyr View 构建目标':'Zephyr View build target');
+    const state=host.sidebar.messages.at(-1).snapshot.state;
+    assert.equal(state,zh?'请选择此应用使用的开发板':'Choose the board for this application');
+    await host.send('goBuild');
+    const [panel]=host.panels;
+    const html=panel.webview.html;
+    assert.ok(html.includes(zh?'aria-label="关闭"':'aria-label="Close"'));
+    assert.ok(html.includes(zh?'aria-label="工作台外观"':'aria-label="Workbench appearance"'));
+    if (!zh) assert.doesNotMatch(html.replace(/(?:href|src)="[^"]*"/g,''),/[\u4e00-\u9fff]/u);
+    const diagnostics=t.mock.method(console,'error',()=>{});
+    host.captureError=true;
+    await panel.send({action:'ready'});
+    assert.equal(host.error,'Zephyr View · '+(zh?'无法读取构建目标':'Unable to read build target'));
+    assert.equal(diagnostics.mock.calls[0].arguments[1].message,zh?'Unavailable build folder':'无法读取构建目录');
+    assert.equal(panel.messages.at(-1).targetLoadFailed,true);
+    host.captureError=false;
+    await panel.send({action:'refresh'});
+    assert.equal(panel.messages.at(-1).app,'watch');
+    await panel.send({action:'module',op:'inspect',request:7,scope:'replaced'});
+    assert.deepEqual(panel.messages.at(-1),{reply:7,error:zh?'工程已切换，请在当前工程中重试。':
+      'The selected project has changed. Retry in the current project.'});
+  });
 }
 
 test('build file inspection overlaps compiler discovery and publishes one coherent result',async t=>{
@@ -199,21 +234,8 @@ test('late failure from a replaced view does not disturb a successful page',asyn
   assert.equal(panel.messages.at(-1),current);
 });
 
-test('a failed initial target read stops the progress indicator and can be retried',async t=>{
-  const host=setup(t);
-  await host.send('ready');
-  await host.send('goBuild');
-  const [panel]=host.panels;
-  host.captureError=true;
-  await panel.send({action:'ready'});
-  assert.match(host.error,/Unavailable build folder/);
-  assert.equal(panel.messages.at(-1).targetLoadFailed,true);
-  host.captureError=false;
-  await panel.send({action:'refresh'});
-  assert.equal(panel.messages.at(-1).app,'watch');
-});
-
 test('only slow refreshes announce the active destination, and later failures still allow retry',async t=>{
+  t.mock.method(console,'error',()=>{});
   const host=setup(t);
   await host.send('ready');
   await host.send('goBuild');
@@ -243,6 +265,7 @@ test('only slow refreshes announce the active destination, and later failures st
 });
 
 test('during a slow or failed refresh only visible page links can use the delivered target', async t => {
+  t.mock.method(console,'error',()=>{});
   const host = setup(t);
   const file = uri('/watch/main.c');
   host.files = () => [file];

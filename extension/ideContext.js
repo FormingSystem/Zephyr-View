@@ -4,6 +4,14 @@ const {configurationResetScope} = require('./buildConfigurationReset');
 
 const rowCommands = new Set(['vscode.open', 'zephyrWorkbench.inspectDevicetree']);
 
+// Filesystem providers report in the host's language. Keep the original
+// diagnostic in the extension log and show the target error in the UI locale.
+function target_read_error(vscode, error) {
+  const message = vscode.l10n.t('Unable to read build target');
+  console.error('Zephyr View · ' + message, error);
+  return new Error(message, {cause:error});
+}
+
 function target_state(vscode, snapshot, busy, canBuild) {
   const {t} = vscode.l10n;
   const {setup,target} = snapshot;
@@ -152,4 +160,4 @@ function create_ide_context(vscode, context, provider, options) {
   }};
 }
 
-module.exports = {create_ide_context};
+module.exports = {create_ide_context, target_read_error};

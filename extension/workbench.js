@@ -29,7 +29,7 @@ const {targetChoiceReply} = require('./targetChoiceReply');
 const {debugRunner, hasCurrentBuild, lastBuildFailure, taskScope} = require('./target');
 const {configurationResetScope, clearConfiguration} = require('./buildConfigurationReset');
 const {create_ide_sidebar} = require('./ideSidebar');
-const {create_ide_context} = require('./ideContext');
+const {create_ide_context, target_read_error} = require('./ideContext');
 const {create_ide_commands} = require('./ideCommands');
 const {kconfig_command} = require('./sysbuild');
 const {Uri, l10n} = vscode;
@@ -44,11 +44,21 @@ function documentHtml(view, base, title) {
   const nonce = randomBytes(20).toString('hex');
   const asset = name => view.asWebviewUri(Uri.joinPath(base, name));
   const shared='design/';
-  const template=fs.readFileSync(Uri.joinPath(base,shared,'index.html').fsPath,'utf8');
+  const chinese=vscode.env.language.startsWith('zh');
+  let template=fs.readFileSync(Uri.joinPath(base,shared,'index.html').fsPath,'utf8');
+  // The design template is Chinese. Localize it before first paint, including
+  // controls that the native scripts replace after the page has loaded.
+  if (!chinese) template=template
+    .replaceAll('运行和调试侧栏','Run and Debug sidebar')
+    .replace('运行和调试','Run and Debug')
+    .replaceAll('工作台外观','Workbench appearance')
+    .replace('aria-label="工作台"','aria-label="Workbench"')
+    .replace('aria-label="关闭"','aria-label="Close"')
+    .replace('本地工作区','Local workspace');
   const policy=`default-src 'none'; img-src ${view.cspSource}; style-src ${view.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src https://api.github.com https://gitee.com`;
   const scripts=['fuzzy.js','pathDisplay.js','vendor/js-yaml/js-yaml.min.js','appearance.js','build-context.js','configuration-inputs.js','build-panel.js','toolchain-controls.js','configuration-tree.js','configuration-workspace.js','module-identification.js','module-pagination.js','module-lists.js','module-sources.js','probe-list.js']
     .map(name=>shared+name).concat(['nativeModules.js','kconfigFields.js','fragmentFields.js','deviceTreeDraft.js','studioMap.js','configuration_draft.js','studioView.js','discoveryDiagnostics.js','probeControls.js','setupViews.js','targetPicker.js','buildControls.js','flashPlan.js','flashPanel.js','buildLaunch.js','build_page.js','threadStudio/model.js','threadStudio/ui.js','threadStudio/draftView.js','threadStudio/evidenceView.js','threadStudio/studio.js','workbench.js']);
-  return template.replace('lang="zh-CN"', `lang="${vscode.env.language.startsWith('zh')?'zh-CN':'en'}" data-path-platform="${process.platform}"`).replace('<title>',`<meta http-equiv="Content-Security-Policy" content="${policy}"><title>`)
+  return template.replace('lang="zh-CN"', `lang="${chinese?'zh-CN':'en'}" data-path-platform="${process.platform}"`).replace('<title>',`<meta http-equiv="Content-Security-Policy" content="${policy}"><title>`)
     .replace('href="marketplace-icon.png"',`href="${asset('marketplace-icon.png')}"`)
     .replace('href="appearance.css"',`href="${asset(shared+'appearance.css')}"`)
     .replace('href="workbench.css"',`href="${asset(shared+'workbench.css')}"`)
@@ -200,7 +210,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     } catch (error) {
       if (!current()) return;
       if (snapshot) void panel.webview.postMessage({targetLoadFailed:true,destination:page,version});
-      throw error;
+      throw target_read_error(vscode,error);
     } finally {
       clearTimeout(timer);
     }
@@ -438,7 +448,11 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if(m?.action==='module' && panel){
       const view=panel,s=snapshot,currentMethod=s&&method(s);
       const run=async()=>{
-        if(!s?.folder||m.scope!==modules.scope(s,currentMethod)||s.folder.uri.toString()!==provider.folder()?.uri.toString()||!snapshot?.folder||m.scope!==modules.scope(snapshot,method(snapshot)))throw Error('当前工程已切换。');
+        if (!s?.folder || m.scope!==modules.scope(s,currentMethod) ||
+            s.folder.uri.toString()!==provider.folder()?.uri.toString() ||
+            !snapshot?.folder || m.scope!==modules.scope(snapshot,method(snapshot))) {
+          throw Error(l10n.t('The selected project has changed. Retry in the current project.'));
+        }
         return modules.operate(context,s,currentMethod,m);
       };
       const result=services.queueModule(run);
