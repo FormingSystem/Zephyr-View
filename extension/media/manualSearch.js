@@ -409,19 +409,23 @@
     revealReturn(box);
   }
   function revealReturn(box) {
-    const match=box.querySelector('.matched-return + dd,.api-body [data-return-target]');
+    // A narrow definition list stacks the code above its explanation.
+    // Keep both in view, even when the preceding warning cannot fit.
+    const code=box.querySelector('.matched-return');
+    const match=code || box.querySelector('.api-body [data-return-target]');
     if (!match) return;
-    const next=match.nextElementSibling?.nextElementSibling;
-    const note=box.querySelector('.isr-condition');
-    const top=wide.matches ? reader.getBoundingClientRect().top : header.getBoundingClientRect().bottom;
-    const limit=wide.matches ? reader.getBoundingClientRect().bottom : innerHeight;
-    const inset=top+box.querySelector('.preview-tools').offsetHeight+10;
-    const end=(next || match).getBoundingClientRect().bottom;
-    if (match.getBoundingClientRect().top>=inset && end<=limit) return;
-    const start=note?.getBoundingClientRect().top;
-    if (start && start<match.getBoundingClientRect().top && end-start<limit-inset)
-      (wide.matches ? reader : window).scrollBy(0,start-inset);
-    else match.scrollIntoView({block:'center'});
+    const viewport=wide.matches ? reader.getBoundingClientRect() : undefined;
+    const bar=wide.matches ? box.querySelector('.preview-tools') : box.parentElement.querySelector('summary');
+    const top=viewport?.top ?? (parseFloat(getComputedStyle(bar).top) || 0);
+    const inset=top+bar.offsetHeight+8;
+    const limit=(viewport?.bottom ?? innerHeight)-8;
+    const start=match.getBoundingClientRect().top;
+    const end=(code?.nextElementSibling || match).getBoundingClientRect().bottom;
+    if (start>=inset && end<=limit) return;
+    const note=box.querySelector('.isr-condition')?.getBoundingClientRect().top;
+    const room=limit-inset;
+    const target=note<start && end-note<=room ? note : start-Math.max(0,room-(end-start))/2;
+    (wide.matches ? reader : window).scrollBy(0,target-inset);
   }
   input.addEventListener('blur',()=>{openFirst=false;editing=false;});
   input.addEventListener('input',event=>{
@@ -469,6 +473,7 @@
   results.addEventListener('keydown',event=>{
     if (!event.target.matches('summary') || !current) return;
     if (event.key==='Enter') {
+      if (!wide.matches && event.target.matches('.hit[open] > .api-summary')) return;
       event.preventDefault();
       readResult(event.target.parentElement);
       return;
@@ -670,10 +675,14 @@
   function finishWalk(control,inSection) {
     const item=selectedItem();
     if (!item) return;
-    if (more.offsetWidth) toggleTools(true);
+    if (more.offsetWidth) {
+      toggleTools(true);
+      measureHeader();
+    }
     (control.disabled ? position : control).focus({preventScroll:true});
     if (kind==='example' && Boolean(item.inSection)!==inSection)
       changeContext(item,inSection);
+    else if (item.matchedReturnCode || item.focusReturns) revealReturn(document.querySelector('.preview'));
     else if (document.querySelector('.preview .current-hit,.is-current-example')) revealPoint();
     else if (wide.matches) reader.scrollTop=0;
   }
@@ -3236,6 +3245,16 @@
     highlight(name,item.title,item.match);
     const tag=within ? String(current.start+index+1) : kinds[item.kind];
     head.append(el('small','kind '+item.kind,tag),name);
+    if (item.kind==='api') {
+      // In a single column the existing disclosure doubles as a way back
+      // to this result. Its rank belongs to the active filter, across pages.
+      head.className='api-summary';
+      name.title=item.title;
+      const rank=(current.start+index+1)+' / '+current.counts[kind];
+      const back=el('span','result-back',t('‹ 返回结果','‹ Results'));
+      back.title=t('返回结果','Back to results');
+      head.append(back,el('small','result-rank',rank));
+    }
     if (within && !input.value && !subset && (item.kind==='guide' || item.kind==='doc')) {
       chapterRow(head,item,index,tag);
     } else if (item.parents?.length) head.append(sectionPath(item.parents.map(parent=>parent.title).join(' › ')));
@@ -3257,6 +3276,12 @@
     head.addEventListener('click',event=>{
       event.preventDefault();
       if (wide.matches && row.open) {automatic=false;return;}
+      if (row.open && item.kind==='api') {
+        selectResult(undefined,true);
+        revealTitle(row);
+        head.focus({preventScroll:true});
+        return;
+      }
       selectResult(row.open ? undefined : row,true);
     });
     row.append(head);

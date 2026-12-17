@@ -1176,3 +1176,22 @@ main:not(.browsing) > .context.has-root {padding:.3em .55em;font-size:.88em;}
     &.outline-hidden > .catalog-directory {display:none;}
   }
 }
+
+/* Keep the API name beside the selected return value in a single pane.
+   The summary stays inside its own result and leaves with the last field. */
+.api-summary :is(.result-back,.result-rank) {display:none;}
+@media (width < 59em), (height < 450px) {
+  .hit[open] > .api-summary {
+    display:flex;align-items:center;gap:.55em;white-space:nowrap;padding:.45em .55em;
+    position:sticky;top:var(--header-height,0);z-index:1;
+    background:var(--vscode-editor-background,Canvas);border-bottom:1px solid var(--rule);
+    & > .kind {display:none;}
+    & > strong {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;}
+    & > .result-back {display:inline;order:-1;color:var(--vscode-textLink-foreground,LinkText);}
+    & > .result-rank {display:inline;font-variant-numeric:tabular-nums;}
+  }
+  .hit[open] > .api-summary + .preview .preview-title {display:none;}
+}
+@media (max-height:450px) {
+  .hit[open] > .api-summary {top:0;}
+}
