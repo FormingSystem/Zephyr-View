@@ -53,6 +53,28 @@ test('technical expressions keep kernel chapters and public APIs ahead of scatte
   verify();
 });
 
+test('API result summaries select the matching prose or field without changing the full card',()=>{
+  const index=new ManualIndex();
+  index.add('api',header,[
+    '/** 获取互斥锁。请检查 @p owner。',
+    ' * @warning 中断中禁止加锁。',
+    ' * @param[in] timeout 等待时长。',
+    ' *           可用 K_NO_WAIT。',
+    ' * \\retval -EBUSY 被占用。',
+    ' */ __syscall int k_mutex_lock(void);',
+    '/** @param x Mail user@example.org. */ int write_addr(int x);'
+  ].join('\n'));
+  const hit=query=>index.search({kind:'api',query}).items[0];
+  for (const query of ['k_mutex_lock','互斥锁']) {
+    assert.equal(hit(query).snippet,'获取互斥锁。请检查 owner。');
+    assert.match(hit(query).preview,/^__syscall[\s\S]*@warning[\s\S]*@param\[in\]/);
+  }
+  assert.equal(hit('中断中禁止').snippet,'中断中禁止加锁。');
+  assert.equal(hit('K_NO_WAIT').snippet,'timeout 等待时长。 可用 K_NO_WAIT。');
+  assert.equal(hit('被占用').snippet,'-EBUSY 被占用。');
+  assert.equal(hit('write_addr').snippet,'x Mail user@example.org.');
+});
+
 test('an exact symbol, return field and errno resolve regardless of the input order',()=>{
   const index=new ManualIndex();
   index.add('guide','walk.md','# k_mutex_lock\nk_mutex_lock returns -EBUSY.');

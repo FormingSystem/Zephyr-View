@@ -952,6 +952,25 @@ function excerpt(body, found) {
     .replace(/\s+/g,' ').trim().slice(0,200);
 }
 
+// Select the matching Doxygen field before stripping markup. Offsets refer
+// to the original declaration and comment, including inline commands.
+function apiExcerpt(body,declaration,found) {
+  const comment=body.slice(declaration+2);
+  const offset=found-declaration-2;
+  const fields=/^[ \t]*[@\\](?:param(?:\[[^\]\n]*\])?|retval|returns?|isr_ok|kconfig_dep|see|sa|note|warning|since|deprecated|brief|details|pre|post|ingroup|code|endcode)(?=\s|$)[ \t]*/gm;
+  let start=0;
+  let end=comment.length;
+  for (const field of comment.matchAll(fields)) {
+    if (field.index>offset && comment.slice(start,field.index).trim()) {
+      end=field.index;
+      break;
+    }
+    start=field.index+field[0].length;
+  }
+  return excerpt(comment.slice(start,end),offset-start)
+    .replace(/(^|\s)[@\\](?:a|p|c|ref|b|e)\s+(?=\S)/g,'$1');
+}
+
 const fileLimit = 1024*1024;
 const byteLimit = 48*1024*1024;
 const rowLimit = 50000;
@@ -2758,9 +2777,7 @@ class ManualIndex {
     }
     const declaration = kind === 'api' && complete ? row.signatureLength : -1;
     // A cut-off parameter or return-code list must not look authoritative.
-    const summary = declaration > 0 && found <= declaration
-      ? excerpt(body.slice(declaration+2).split(/\n\s*[@\\](?:param|returns?|retval|isr_ok|kconfig_dep|see|sa)\b/,1)[0],0)
-        .replace(/@(a|p|c)\s+(?=\w)/g,'') : '';
+    const summary = declaration > 0 ? apiExcerpt(body,declaration,found) : '';
     const source=this.sources.get(file);
     const prose=formatted?.summary;
     const hit=prose ? prose.toLowerCase().indexOf(match) : -1;
