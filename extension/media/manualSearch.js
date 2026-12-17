@@ -2542,6 +2542,12 @@
     apply();
   }
 
+  const noticeLabels={
+    note:t('注意','Note'), tip:t('提示','Tip'), important:t('重要','Important'),
+    warning:t('警告','Warning'), caution:t('小心','Caution'), hint:t('提示','Hint'),
+    attention:t('请注意','Attention'), danger:t('危险','Danger'), error:t('错误','Error')
+  };
+
   function renderMarkdown(box,item,prior) {
     const reuse=moveHighlight(prior,item);
     const {ranks}=item.markdown;
@@ -2630,6 +2636,13 @@
         }
       } else {
         const node=tag==='code' ? el('code','') : parent;
+        // A custom heading is source text. Keep a standard directive verbatim
+        // only when a search needs to mark the exact spelling in the source.
+        const notice=parent.matches('strong:first-child') && parent.parentElement?.dataset.notice;
+        if (noticeLabels[notice] && !(item.match && token.text.toLowerCase().includes(item.match.toLowerCase()))) {
+          parent.textContent=noticeLabels[notice];
+          continue;
+        }
         const offset=item.point?.offset-token.offset;
         const active=offset+item.match.length<=token.text.length ? offset : undefined;
         const previous=node.lastChild;

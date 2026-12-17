@@ -1629,6 +1629,7 @@ class ManualIndex {
   // change in the number of sections shifts page IDs, so rebuild their lists
   // in memory and retire every cached ranking before publishing the page.
   async updateFile(root,file) {
+    if (!this.partial && this.locales?.hidden.has(file)) return true;
     const source = this.sources.get(file);
     if (!source || source.kind === 'guide' || this.partial) return false;
     const pathName = path.join(root,file);
@@ -2426,7 +2427,8 @@ class ManualIndex {
       const name=path.posix.join(base,target);
       if (!name.startsWith('doc/')) return;
       const files=/\.(?:rst|md)$/.test(name) ? [name] : [name+'.rst',name+'.md'];
-      const matches=files.filter(f=>this.sources.get(f)?.kind==='doc' && this.sources.get(f).count);
+      const destinations=new Set(files.map(f=>this.locales?.links.get(f) || f));
+      const matches=[...destinations].filter(f=>this.sources.get(f)?.kind==='doc' && this.sources.get(f).count);
       if (matches.length!==1) return;
       file=matches[0];
     }
@@ -2471,9 +2473,10 @@ class ManualIndex {
       if (targets.has(href)) continue;
       const target=localResource(row,href);
       if (target?.kind!=='document') continue;
-      const source=this.sources.get(target.file);
+      const file=this.locales?.links.get(target.file) || target.file;
+      const source=this.sources.get(file);
       if (source?.kind!==row.kind || !source.count) continue;
-      const {file,fragment}=target;
+      const {fragment}=target;
       let index=source.firstHeading ?? 0;
       if (fragment) {
         const name=fragment.toLowerCase();
@@ -2611,6 +2614,8 @@ class ManualIndex {
 }
 
 async function collect(index, {root, extension, chinese}, progress) {
+  const {ManualLocales,languageDirectory}=require('./manualLocales');
+  const locales=index.locales=new ManualLocales(chinese);
   const suffix = chinese ? '.md' : '.en.md';
   const guides = (await fs.readdir(path.join(extension, 'guides'))).filter(file =>
     chinese ? file.endsWith('.md') && !file.endsWith('.en.md') : file.endsWith(suffix));
@@ -2640,6 +2645,21 @@ async function collect(index, {root, extension, chinese}, progress) {
     }
     if (Date.now()-last >= 350) {last = Date.now();progress();}
   }
+  async function append(files) {
+    for (const file of files) {
+      pending.push(file);
+      if (pending.length === 12) await flush();
+      if (index.files >= 5000 || bytes >= byteLimit || index.rows.length >= rowLimit) {
+        index.partial = true;
+        return false;
+      }
+    }
+    return true;
+  }
+  // Only parallel language trees need to wait for sibling directories.
+  // Stream ordinary chapters and headers as before, without reading translations twice.
+  const translations=[];
+  const candidateLimit=5000*4; // One original and up to three explicit editions.
   for (const dir of dirs) {
     let entries;
     try {
@@ -2649,21 +2669,21 @@ async function collect(index, {root, extension, chinese}, progress) {
       entries = await fs.readdir(full,{withFileTypes:true});
       entries.sort((a,b)=>a.name.localeCompare(b.name,'en'));
     } catch { index.partial = true;continue; }
+    const docs=dir==='doc' || dir.startsWith('doc/');
+    const files=docs && languageDirectory.test(dir+'/') ? translations : [];
     for (const entry of entries) {
       const file = dir+'/'+entry.name;
       if (entry.isDirectory() && manualDirectory(file)) {
         if (dirs.length < 4096) dirs.push(file);
         else index.partial = true;
       }
-      if (!entry.isFile() || !(file.startsWith('doc/') ? /\.(rst|md)$/.test(file) : file.endsWith('.h'))) continue;
-      pending.push(file);
-      if (pending.length === 12) await flush();
-      if (index.files >= 5000 || bytes >= byteLimit || index.rows.length >= rowLimit) {
-        index.partial = true;
-        return;
-      }
+      if (!entry.isFile() || !(docs ? /\.(rst|md)$/.test(file) : file.endsWith('.h'))) continue;
+      if (files.length<candidateLimit) files.push(file);
+      else index.partial=true;
     }
+    if (files!==translations && !await append(docs ? locales.select(files) : files)) return;
   }
+  if (!await append(locales.select(translations))) return;
   await flush();
 }
 

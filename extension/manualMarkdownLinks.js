@@ -9,12 +9,13 @@ const guideMedia = /^(?:guides\/media|media\/guide)\//;
 const documentFile = /\.(?:md|rst)$/i;
 const source = /(?:\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inc|s|conf|cmake|dts|dtsi|overlay|ya?ml)|_defconfig|\/(?:CMakeLists\.txt|Kconfig(?:\.[\w.-]+)?))$/i;
 
-// doc/build contains the CMake, Kconfig and devicetree manuals.
+// doc/build and its localized editions contain the build system manuals.
 // A build directory elsewhere in the tree still contains generated output.
 function manualDirectory(directory) {
   const parts=directory.split('/');
   return parts.every((name,i)=>{
-    if (name==='build') return i===1 && parts[0]==='doc';
+    if (name==='build') return parts[0]==='doc' &&
+      (i===1 || (i===2 && /^(?:en|zh(?:-cn)?)$/i.test(parts[1])));
     return !/^[._]|^(releases|images)$/.test(name);
   });
 }
