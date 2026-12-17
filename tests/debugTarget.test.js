@@ -659,6 +659,38 @@ test('the directory prompt displays forward slashes and accepts the native path 
   }
 });
 
+test('manual checkout selection skips the pending build without overriding a selected SDK', async t => {
+  const {target,a,b,saved}=await setup(t);
+  const {sourceRoot}=require('../extension/manualSearch');
+  const key='buildSetup.base:'+a.uri.toString();
+  const trusted=vscode.workspace.isTrusted;
+  vscode.workspace.isTrusted=true;
+  t.after(()=>{vscode.workspace.isTrusted=trusted;});
+  const original=vscode.workspace.getConfiguration;
+  t.mock.method(vscode.workspace,'getConfiguration',(scope,uri)=>scope==='zephyrWorkbench'
+    ? {get:name=>name==='locations' ? {ZEPHYR_BASE:saved.get(key)} : undefined}
+    : original(scope,uri));
+  for (const folder of [a,b]) {
+    const packageDir=path.join(folder.uri.fsPath,'share','zephyr-package','cmake');
+    await fs.mkdir(packageDir,{recursive:true});
+    await fs.writeFile(path.join(packageDir,'ZephyrConfig.cmake'),'');
+    await fs.writeFile(path.join(folder.uri.fsPath,'VERSION'),'');
+  }
+  const snapshots=t.mock.method(target,'targetSnapshot',()=>{throw Error('unexpected build lookup');});
+  assert.equal(await sourceRoot(target,a,false),undefined);
+  assert.equal(await sourceRoot(target,a,true),a.uri.fsPath);
+  saved.set(key,b.uri.fsPath);
+  assert.equal(await sourceRoot(target,a,true),b.uri.fsPath);
+  saved.set(key,path.join(b.uri.fsPath,'missing'));
+  assert.equal(await sourceRoot(target,a,true),undefined);
+  const folder=a.uri.toString(), build=(await target.buildDir(a)).toString();
+  target.selection={folder,build,source:a.uri.fsPath};
+  assert.equal(await sourceRoot(target,a,true),a.uri.fsPath);
+  target.selection.build='other';
+  assert.equal(await sourceRoot(target,a,true),undefined);
+  assert.equal(snapshots.mock.callCount(),0);
+});
+
 test('the debug sidebar discards generated runner data from a sibling Zephyr checkout', async t => {
   const {a,b,row}=await setup(t);
   const packageDir=path.join(a.uri.fsPath,'share','zephyr-package','cmake');

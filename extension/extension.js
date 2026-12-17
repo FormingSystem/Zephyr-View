@@ -202,6 +202,15 @@ class DebugTarget {
 
   getTreeItem(row) { return row; }
 
+  async manualSource(folder,build) {
+    const matches = item => item?.folder === folder.uri.toString() && item.build === build.toString();
+    // The workbench already resolved this build. Its snapshot is authoritative.
+    const current = this.workbenchSnapshot;
+    if (current?.folder?.uri.toString() === folder.uri.toString() && current.build.toString() === build.toString()) return;
+    const selected = matches(this.selection) ? this.selection.source : undefined;
+    return selected || explicitSource(folder,this.context) || containingCheckout(folder.uri.fsPath);
+  }
+
   async sidebarSnapshot(folder,build,target,selection) {
     const locations = vscode.workspace.getConfiguration('zephyrWorkbench',folder.uri).get('locations');
     const application = typeof locations?.application === 'string' && locations.application.trim()

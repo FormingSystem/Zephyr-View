@@ -63,8 +63,13 @@ async function sourceRoot(target, folder, trusted) {
 async function manualTarget(target,folder,trusted) {
   if (!trusted || folder?.uri.scheme !== 'file') return;
   const build = await target.buildDir(folder);
-  const snapshot = await target.targetSnapshot(folder,build);
-  return {root:await checkoutRoot(snapshot,folder),snapshot};
+  const source = target.manualSource && await target.manualSource(folder,build);
+  const read = () => target.targetSnapshot(folder,build);
+  // The selected or enclosing Zephyr tree is independent of generated files.
+  // Only a build-derived source needs a validated snapshot to choose its tree.
+  if (source) return {root:await checkoutRoot({explicit:source},folder), read};
+  const snapshot = await read();
+  return {root:await checkoutRoot(snapshot,folder), read:() => snapshot};
 }
 
 async function checkoutRoot(snapshot,folder) {
@@ -131,7 +136,7 @@ function createManual(api,context,target) {
   const chinese = /^zh\b/i.test(api.env.language);
   const t = (zh,en) => chinese ? zh : en;
   let panel, worker, ready, session = 0, root, items = new Map(), revision = 0;
-  let pendingRefresh, fromDiagram, setting, latestPage, section, readPicture;
+  let prepareImage, pendingRefresh, fromDiagram, setting, latestPage, section, readPicture;
   const configuration = new ManualConfiguration(api,refreshSetting);
   let request = {query:'',kind:'all',page:0,sequence:0};
   const post = message => panel?.webview.postMessage(message);
@@ -162,7 +167,7 @@ function createManual(api,context,target) {
     items.clear();
     worker?.terminate();
     worker = undefined;
-    root = readPicture = undefined;
+    root = readPicture = prepareImage = undefined;
   }
   function fail(error) {
     stop();
@@ -172,22 +177,39 @@ function createManual(api,context,target) {
     pendingRefresh = updateIndex(force);
     return pendingRefresh;
   }
+  // A CONFIG_ lookup, section comparison and link to .config share one
+  // validated image. Ordinary document links only wait for the checkout.
+  function bindImage(current, base, read) {
+    let pending;
+    async function select() {
+      const snapshot = base && api.workspace.isTrusted && await read();
+      const image = await configurationSource(snapshot,base);
+      if (ready && revision === current && api.workspace.isTrusted) return configuration.select(image);
+    }
+    prepareImage = () => pending ??= select().catch(() => {
+      if (ready && revision === current) return configuration.select(undefined);
+    });
+  }
   async function updateIndex(force) {
     if (!ready) return;
     const folder = target.folder(), current = ++revision;
-    const {root:base,snapshot} = await manualTarget(target,folder,api.workspace.isTrusted).catch(()=>undefined) || {};
-    if (!ready || current !== revision) return;
-    const image = await configurationSource(snapshot,base);
+    const {root:base,read} = await manualTarget(target,folder,api.workspace.isTrusted).catch(()=>undefined) || {};
     if (!ready || current !== revision) return;
     if (!force && worker && base === root) {
-      if (configuration.select(image)) refreshSetting();
+      bindImage(current,base,read);
+      if (section || settingName(request.query)) {
+        const hit = section || setting;
+        void prepareImage().then(changed => {
+          if (changed && hit && hit === (section || setting) && current === revision) refreshSetting();
+        });
+      } else configuration.select(undefined);
       return;
     }
     const version = await sourceVersion(base);
     if (!ready || current !== revision) return;
     stop();
     root = base;
-    configuration.select(image);
+    bindImage(current,base,read);
     request.page = 0;
     // A new checkout must never inherit a file scope from the last checkout.
     delete request.within;
@@ -247,8 +269,10 @@ function createManual(api,context,target) {
       pending = pendingRefresh;
       await pending;
       if (worker !== active || data.sequence !== request.sequence || page !== latestPage) return;
-      // The .config lookup is independent of the full documentation scan.
-      if (name) row=await configuration.lookup(name);
+      if (name) {
+        await prepareImage?.();
+        if (pending === pendingRefresh) row=await configuration.lookup(name);
+      }
     } while (pending !== pendingRefresh);
     if (worker !== active || data.sequence !== request.sequence || page !== latestPage) return;
     section = undefined;
@@ -296,7 +320,8 @@ function createManual(api,context,target) {
       pending=pendingRefresh;
       await pending;
       if (hit!==section || hit.sequence!==request.sequence) return;
-      result=await configuration.lookupMany(item.settings);
+      await prepareImage?.();
+      if (pending === pendingRefresh) result=await configuration.lookupMany(item.settings);
     } while (pending!==pendingRefresh);
     if (hit!==section || hit.sequence!==request.sequence) return;
     hit.rows=result?.rows;
@@ -405,6 +430,8 @@ function createManual(api,context,target) {
         ? hit.item.id===message.id && Number.isInteger(message.index) && hit.rows?.[message.index]
         : hit.row;
       if (!original?.line) return;
+      await prepareImage?.();
+      if (pending!==pendingRefresh || !api.workspace.isTrusted) return;
       const fresh=await configuration.lookup(original.name);
       if (pending!==pendingRefresh || hit.sequence!==request.sequence || message.session!==session ||
           !api.workspace.isTrusted || (fromSection && hit!==section)) return;

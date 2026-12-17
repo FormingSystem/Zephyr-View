@@ -2441,7 +2441,22 @@ test('the manual worker follows the active checkout and refuses stale result IDs
   assert.ok(revised.items[0].preview.includes('Updated chapter.'));
   await listeners.save({uri:{scheme:'file',fsPath:path.join(alias,'doc/build/cmake-ref/build/generated.md')}});
   assert.equal(queue.length,0,'nested output directories never refresh the worker');
-  let finish;
+  // A known checkout can serve APIs even if the build cannot respond.
+  let finish, snapshots = 0;
+  target.manualSource=async()=>source;
+  target.targetSnapshot=()=>new Promise(resolve=>{snapshots++;finish=resolve;});
+  await manual.open({apiName:'k_mutex_unlock'});
+  const direct=await results();
+  assert.equal(direct.items[0].title,'k_mutex_unlock');
+  assert.equal(snapshots,0);
+  await listeners.receive({type:'search',kind:'all',query:'CONFIG_SERIAL'});
+  for(let i=0;i<100 && !finish;i++) await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(snapshots,1,'only checking a configuration value needs build metadata');
+  await listeners.receive({type:'search',kind:'api',query:'k_mutex_unlock'});
+  const during=await results();
+  assert.equal(during.items[0].kind,'api','an unfinished configuration lookup cannot block a different query');
+  finish({target:{zephyrBase:source}});
+  delete target.manualSource;
   target.targetSnapshot=()=>new Promise(resolve=>{finish=resolve;});
   const again=manual.open({apiName:'k_mutex_lock'});
   await new Promise(resolve=>setTimeout(resolve,50));
