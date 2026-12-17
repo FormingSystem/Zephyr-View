@@ -58,11 +58,11 @@ When you first open the manual without selecting a term, it shows a directory. U
 
 Select the count with an arrow beside a document or header to expand its contents. Filter by section title or API name, or enter `#12` to find the twelfth entry in the file. Select a match to open the section or declaration. Going back restores the expanded list and its filter.
 
-For example, expand **Kernel and threads** and select **Memory**. Choose **Variable frame lengths** in the table to read about heaps. Use the article menu to switch between documents in this topic. The back arrow at the top left retraces your steps to the expanded topic.
+Expand **Kernel and threads** and choose **Memory**. In the table, select **Variable frame lengths** to read about heaps. Click the API name or the space beside it in the same row to inspect `k_heap_alloc`. Use **Article** to switch documents and **Section** to move within one. The back arrow returns you to the table.
 
 Type to filter the selected topic. Counts beside sources and topics show matching files. Each file counts once. If the topic has no matches, select a suggested topic to keep searching with the same query. **Back to topics** restores your list. **Search all** keeps the query and searches across sources. Press `Esc` to clear the query, then the subtopic, then the topic.
 
-Topic names and bundled guides follow the VS Code display language. When a local checkout has matching editions, the manual prefers your language. It recognizes paired files under `doc/zh/build` and `doc/en/build` and names such as `locks.zh-CN.md` and `locks.en.md` in one directory. Single editions remain available in their original language. Chinese keywords for message queues also find `k_msgq` APIs.
+The manual follows the VS Code display language. When your project has paired documents under `doc/zh/build` and `doc/en/build`, or files such as `locks.zh-CN.md` and `locks.en.md`, the reader prefers the matching edition. In Chinese, bundled translations are also available offline. A reference translation may differ from your checkout. If a translation is missing, choose **Open file** to check the project source.
 
 ### Check API declarations
 
@@ -72,7 +72,9 @@ An API preview shows the declaration separately from the parameters and return v
 
 To find APIs tagged for interrupt handlers, search for `k_sem` and choose **ISR tag**. Results include only indexed APIs with an explicit `@isr_ok` or `\isr_ok` tag in their documentation. The preview highlights notes and warnings that mention interrupts. Select the line number beside the tag to open the header and check conditions such as timeout requirements. If no tags match, switch to **API** to read the declarations and comments.
 
-If you encounter `-EBUSY`, select that code under the return values in an API preview, or search for `-EBUSY mutex` and choose **Error codes**. The results list only indexed APIs that explicitly document the code with `@retval`. Read the reason above the declaration, then choose **Open file** to select the code on its comment line in the header. For example, the comment for `k_mutex_lock` distinguishes returning immediately without waiting (`-EBUSY`) from a timeout (`-EAGAIN`). Choose **All** to find mentions in prose or examples.
+Press `/` to focus search. Type `k_mutex_lock -EBUSY` or `-EBUSY k_mutex_lock` and press Enter to read the API in the manual. `-EBUSY` means another thread holds the mutex and the caller chose not to wait. `-EAGAIN` means the wait timed out.
+
+To find other APIs that return the same code, select `-EBUSY` in the return values or search for `-EBUSY` and choose **Error codes**. This list uses explicit `@retval`, `@return` and `@returns` annotations. Choose **Open file** to check the tag in the header or **All** to find mentions in prose and examples.
 
 See [Check interrupt restrictions](guides/manual-lookup.en.md#check-interrupt-restrictions) to compare the rules for `k_mutex_lock` and `k_sem_take` with `K_NO_WAIT`.
 

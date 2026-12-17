@@ -37,7 +37,7 @@ Two threads share a buffer. If one thread is writing to it, the other needs to s
 4. Click the API count beside `kernel.h`. Enter `k_mutex` in the expanded list. Select `k_mutex_lock` and locate `timeout` and `K_NO_WAIT`. Which error code does the function return immediately when another thread owns the mutex?
 5. Choose **Back to topics**. The list keeps the `k_mutex` filter and your selection. Select `k_mutex_unlock` to check who can release the mutex.
 
-In a wide window, drag the divider between the outline and the text to adjust the width, or double-click it to restore the default. Choose **Hide outline** to read a long declaration and **Show outline** to bring the list back.
+In a wide window, choose a topic on the left, read in the center and use **In this article** on the right to move between sections. Choose **Hide outline** for long declarations. In a narrow window, choose **…** beside search to reveal the navigation controls.
 
 ## Compare two mutex calls
 
@@ -82,8 +82,8 @@ Check which search box you are using. The same term can give different results i
 | Symptom | Next step |
 | --- | --- |
 | `kernel.h` is missing under **Synchronization** | Choose **All** under **API reference → Kernel and threads**. Enter `kernel.h` at the top. |
-| `-EBUSY` has no matches in the expanded list for `kernel.h` | The list filters by API name or number. Enter `k_mutex` and open the lock function. Now enter `-EBUSY` in **Find in this file** at the top. |
-| You are inside one file and want usage examples from other files | Choose **← Back** until you reach the topic browser, choose **Search all**, then enter `k_mutex_lock`. Choose **Examples** for complete code blocks. |
+| `-EBUSY` has no matches in the expanded list for `kernel.h` | The list filters by name or number. Open `k_mutex_lock`, choose **Article** beside search and enter `-EBUSY`. |
+| You want usage examples from other files | Choose **All** beside search, enter `k_mutex_lock` and select **Examples**. If the current article has no matches, you can also choose **Search the entire manual**. |
 | The manual still shows old content after switching source trees | [Check the source tree](#check-the-source-tree) and choose **Reindex**. If a file is still missing, [check index coverage](../GETTING_STARTED.en.md#check-index-coverage). |
 
 [简体中文](manual-lookup.md) | **English**
