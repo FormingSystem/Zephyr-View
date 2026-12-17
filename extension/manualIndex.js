@@ -6,6 +6,7 @@ const {parentPort, workerData} = require('node:worker_threads');
 
 const {resolveBookmark}=require('./manualBookmarks');
 const {manualDirectory}=require('./manualMarkdownLinks');
+const {lookupQuery,nearbySymbols}=require('./manualQuery');
 const {rstLabel,tablesFor,tablePage,pipeStart,pipeRow}=require('./manualTables');
 
 const allocators=['k_heap_alloc','k_mem_slab_alloc','k_malloc'];
@@ -67,6 +68,7 @@ const topics=[
   {names:['timer','定时器'],chapters:['timers'],apis:['k_timer_start','k_timer_stop']},
   {names:['memory allocation','内存分配'],chapters:['memory_management/index','memory_management/heap','memory_management/slabs'],apis:allocators}
 ];
+const lookupSubjects=new Set([...aliases.keys(),...topics.flatMap(topic=>topic.names)]);
 function topicPriority(row,topic,sources,id) {
   if (row.kind==='api' && topic.apis.includes(row.name)) return 3;
   if (row.kind!=='doc' || !row.file.startsWith('doc/kernel/')) return;
@@ -1927,8 +1929,11 @@ class ManualIndex {
   }
 
   search({query = '', kind = 'all', page = 0, within, group, subset, topic, subtopic} = {}) {
-    const term = normalize(query.slice(0, 120));
-    if (kind==='catalog') return require('./manualCatalog').catalogPage(this,topic,term,page,subtopic);
+    const raw=query.slice(0,120);
+    if (kind==='catalog') return require('./manualCatalog').catalogPage(this,topic,normalize(raw),page,subtopic);
+    const unscoped=within===undefined && !group && !subset && !topic && !subtopic && query.length<=120;
+    const lookup=unscoped ? lookupQuery(raw,this.symbols,lookupSubjects) : raw;
+    const term=normalize(lookup);
     const intent=searchIntent(term,this.symbols);
     const {terms,focusReturns,options}=intent;
     const examples=kind==='example' && within===undefined;
@@ -1937,13 +1942,13 @@ class ManualIndex {
     const interrupts=kind==='isr' && within===undefined;
     const dependency=kind==='dependency' && within===undefined;
     const references=kind==='backlink' && within===undefined;
-    const target=within===undefined && query.slice(0,120).trim().match(/^([a-zA-Z_]\w*)(?:\(\s*\))?(?=\s|$)/)?.[1];
+    const target=within===undefined && lookup.trim().match(/^([a-zA-Z_]\w*)(?:\(\s*\))?(?=\s|$)/)?.[1];
     const symbol=target && this.symbols.has(target) && this.backlinks.has(target) ? target : undefined;
     const scope = (examples || references || interrupts || dependency || byType || errors || Object.hasOwn(this.contents,kind)) ? kind : 'all';
     const pageNumber = Math.max(0,Math.trunc(page) || 0);
     // A cached page can outlive its ranking. Check before computing either
     // the file subset or a fresh global ranking.
-    const key = JSON.stringify([term,scope,pageNumber,within,group,symbol,subset]);
+    const key = JSON.stringify([term,scope,pageNumber,within,group,symbol,subset,unscoped]);
     const cached = this.pages.get(key);
     if (cached) {
       this.pages.delete(key);
@@ -2057,6 +2062,10 @@ class ManualIndex {
     }
     const groupTitle=group && this.sources.get(within)?.groups?.get(group)?.title;
     const result = {counts, items, start, files:this.files, partial:this.partial,...(groupTitle && {groupTitle})};
+    if (unscoped && !ids.length && (kind==='all' || kind==='api')) {
+      const suggestions=nearbySymbols(term,this.symbols);
+      if (suggestions.length) result.suggestions=suggestions;
+    }
     if (restricted) {
       result.originalCount=ranked.length;
       result.originalRanks=Array.from(restricted.indices.subarray(start,start+items.length));

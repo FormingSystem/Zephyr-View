@@ -376,8 +376,28 @@
   function readFirst() {
     const row=(within && !input.value && results.querySelector('.hit[open]')) || results.querySelector('.hit');
     if (row) readResult(row);
-    else if (results.contains(widen)) widen.focus();
-    else setting.querySelector('button')?.focus();
+    else focusAlternative();
+  }
+  function focusAlternative() {
+    const suggestion=results.querySelector('.manual-suggestions button');
+    (suggestion || (results.contains(widen) ? widen : setting.querySelector('button')))?.focus();
+  }
+  function showSuggestions(data) {
+    const title=t('你要查的是这些接口吗？','Did you mean one of these APIs?');
+    const panel=el('div','manual-suggestions');
+    panel.setAttribute('role','group');
+    panel.setAttribute('aria-label',title);
+    panel.append(el('strong','',title));
+    for (const symbol of data.suggestions) {
+      const choice=button(symbol,()=>{
+        if (current!==data || input.value!==data.query) return;
+        remember();
+        input.value=symbol;
+        showIndex(0,true);
+      });
+      panel.append(choice);
+    }
+    results.append(panel);
   }
   function readResult(row) {
     if (!row.open) selectResult(row,true);
@@ -443,6 +463,7 @@
       layout.showOutline();
       const first=(within && results.querySelector('[open] summary')) || results.querySelector('summary');
       if (first) {first.focus();selectResult(first.parentElement,true);}
+      else focusAlternative();
     }
   });
   results.addEventListener('keydown',event=>{
@@ -3478,7 +3499,8 @@
       t(data.files+' 个文件',data.files===1 ? '1 file' : data.files+' files')+(data.partial?t(' · 部分文件未收录',' · Some files omitted'):'');
     if (data.catalog) return showCatalog(data);
     showPage(data);
-    if (!total && !data.loading) results.append(el('p','empty',subset
+    if (!total && !data.loading && data.suggestions?.length) showSuggestions(data);
+    else if (!total && !data.loading) results.append(el('p','empty',subset
       ? t('没有符合筛选的结果，请清除结果筛选。','No results match this filter. Clear the result filter.')
       : group
       ? t('组内没有匹配的接口。可清空搜索框或返回原来的结果。','No matching APIs in this group. Clear the search or go back.')

@@ -407,6 +407,12 @@ button.api-dependency {padding:.12em 0;text-align:left;text-decoration:underline
   .chapter-row[aria-current] .kind::before {transform:rotate(45deg);}
 }
 progress {position:absolute;width:100%;inset:auto 0 -2px;height:3px;accent-color:var(--vscode-progressBar-background);}
+.manual-suggestions {display:flex;flex-wrap:wrap;gap:.5em;margin:1.25em .5em .75em;}
+.manual-suggestions strong {flex-basis:100%;font-weight:600;}
+.manual-suggestions button {
+  min-width:0;text-align:start;overflow-wrap:anywhere;border:1px solid var(--rule);
+  font-family:var(--vscode-editor-font-family,monospace);padding:.4em .65em;
+}
 .hit {border-bottom:1px solid var(--rule);scroll-margin-top:15em;}
 summary {cursor:pointer;padding:.65em .4em;}
 .kind {margin-inline-end:.65em;color:var(--vscode-charts-blue,var(--vscode-textLink-foreground));}
