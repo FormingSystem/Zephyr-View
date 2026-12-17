@@ -39,9 +39,13 @@ Two threads share a buffer. If one thread is writing to it, the other needs to s
 
 In a wide window, choose a topic on the left, read in the center and use **In this article** on the right to move between sections. Choose **Hide outline** for long declarations. In a narrow window, choose **…** beside search to reveal the navigation controls.
 
+You can also search **All** for “mutex” and open *Mutexes*. After the introduction, choose a heading under **More in this article** to keep reading. Choose **← Back** to return to your search results.
+
 ## Compare two mutex calls
 
-Select `k_mutex_lock` in a C file, right-click and choose **Search Zephyr Manual**. Open the declaration under **API** and check the `timeout` parameter and return values. Choose **Find examples**, select a code block containing the call, then choose **Show context** to read the surrounding text.
+Select `k_mutex_lock` in a C file, right-click and choose **Search Zephyr Manual**. If the manual is open, you can also choose **All** and paste `k_mutex_lock(&shared_lock, K_NO_WAIT);`. When you paste a single call to an indexed API, the manual looks up the name and keeps the full call in the search box.
+
+Under **API**, check `timeout` and the return values. In a narrow window, the API name and result number stay visible as you scroll. Choose **‹ Results** to collapse the entry and compare other APIs. To see a call in context, expand the entry, choose **Find examples**, select a code block and choose **Show context**.
 
 If you see **No indexed examples**, open the [queue and mutex test results](threads.en.md#check-queues-and-locks-on-hc32f4a0). The source is in `tests/fixtures/concurrency-probe/src/main.c` in the Zephyr View repository. There, `check_lock` calls `k_mutex_lock(&shared_lock, K_NO_WAIT)` twice.
 
@@ -81,6 +85,7 @@ Check which search box you are using. The same term can give different results i
 
 | Symptom | Next step |
 | --- | --- |
+| You may have mistyped an API name | In **All** or **API**, enter `k_mutex_lock` and try removing the `c` in `lock`. If there are no matches, select a suggested name to search again. Choose **← Back** to restore your original input. |
 | `kernel.h` is missing under **Synchronization** | Choose **All** under **API reference → Kernel and threads**. Enter `kernel.h` at the top. |
 | `-EBUSY` has no matches in the expanded list for `kernel.h` | The list filters by name or number. Open `k_mutex_lock`, choose **Article** beside search and enter `-EBUSY`. |
 | You want usage examples from other files | Choose **All** beside search, enter `k_mutex_lock` and select **Examples**. If the current article has no matches, you can also choose **Search the entire manual**. |
