@@ -19,6 +19,8 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     contribute:t('参与贡献','Contributing'), boards:t('开发板','Boards'),
     arch:t('体系结构','Architectures'), porting:t('硬件移植','Porting'),
     general:t('综合','General'), cmake:'CMake', kconfig:'Kconfig', devicetree:t('设备树','Devicetree'),
+    snippets:t('构建片段','Build snippets'), utilities:t('通用工具与宏','Utilities and macros'),
+    virtualization:t('虚拟化与仿真','Virtualization and emulation'), events:t('事件链接控制器','Event link controllers'),
     bindings:t('设备树绑定','Bindings'), west:'west', toolchain:t('工具链','Toolchains'), sysbuild:'Sysbuild',
     flashing:t('烧录与签名','Flashing and signing'), gpio:t('GPIO 与引脚','GPIO and pins'),
     serial:t('串口','Serial'), bus:t('总线','Buses'), sensor:t('传感器','Sensors'),

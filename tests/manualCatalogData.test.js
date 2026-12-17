@@ -27,7 +27,7 @@ test('Zephyr subsystem paths keep their topic and filter by family in both langu
     ['doc/services/connectivity/networking/api/wifi_crypto.rst', 'doc.network', 'wifi'],
     ['doc/services/connectivity/usb/index.rst', 'doc.network', 'usb'],
     ['doc/services/connectivity/modbus/index.rst', 'doc.network', 'fieldbus'],
-    ['doc/services/device_mgmt/index.rst', 'doc.services', 'general'],
+    ['doc/services/device_mgmt/index.rst', 'doc.services', 'management'],
     ['doc/services/pm/index.rst', 'doc.services', 'power'],
     ['doc/develop/twister/index.rst', 'doc.debug', 'testing'],
     ['doc/develop/sca/index.rst', 'doc.debug', 'testing'],

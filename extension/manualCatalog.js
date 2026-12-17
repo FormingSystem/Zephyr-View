@@ -4,17 +4,17 @@
 // (not words from the article) decides where a book lives in the catalog.
 const subjects = [
   ['intro', /^(?:introduction|(?:develop\/)?getting[ _-]started|入门|简介|快速开始)/],
-  ['kernel', /^(?:kernel|synchronization|threads|sys_clock|timing|app_memory|spinlock|irq|shared_irq|sw_isr|syscall|multi_heap|fatal|sleep|init[.]|内核|线程|同步)/],
+  ['kernel', /^(?:kernel|synchronization|threads|sys_clock|timing|app_memory|spinlock|irq|shared_irq|sw_isr|(?:internal\/)?syscall|multi_heap|fatal|sleep|init[.]|cleanup[.]|内核|线程|同步)/],
   ['build', /^(?:build|kconfig|cmake|west|devicetree|dt-bindings|toolchain|linker|sysbuild|dts[./]|develop\/(?:west|toolchains|application|flash_debug)|构建|配置|设备树)/],
-  ['drivers', /^(?:hardware\/pinctrl|drivers?|device[./]|sensor|sensing|gpio|can[./]|pinctrl|input|display|video|audio|gnss|驱动|输入设备|设备(?!树))/],
-  ['hardware', /^(?:hardware|boards?|soc|arch|platform|cpu[./]|acpi|xen|cache[.]|硬件|移植|开发板)/],
+  ['drivers', /^(?:hardware\/pinctrl|drivers?|device[./]|sensor|sensing|gpio|can[./]|pinctrl|input|display|video|audio|gnss|驱动|输入设备|设备(?!树|管理))/],
+  ['hardware', /^(?:hardware|boards?|soc|arch|platform|cpu[./]|acpi|sip_svc|xen|cache[.]|硬件|移植|开发板)/],
   ['wireless', /^(?:bluetooth|connectivity\/bluetooth|蓝牙)/],
   ['network', /^(?:net|connectivity|wifi|usb|modem|modbus|lorawan|canbus|网络|通信|连接)/],
   ['storage', /^(?:storage|file_system|fs[./]|disk|settings|flash|zvfs|nvmem|kvss|retention|sd[./]|存储|文件系统)/],
   ['security', /^(?:security|safety|crypto|authentication|psa|tfm|jwt|data\/jwt|可信|安全|加密)/],
   ['debug', /^(?:develop\/(?:test|debug|optim|twister|sca)|test|debug|logging|tracing|profiling|instrumentation|ztest|dap\/|调试|测试|日志)/],
   ['examples', /^(?:samples?|examples?|demos?|示例|例程)/],
-  ['services', /^(?:libraries|lib[./]|sys[./]|posix|os|pm[./]|mem_mgmt|ipc|zbus|shell|mgmt|rtio|llext|smf|task_wdt|cpu_freq|cpu_load|console|math|data\/|dsp|dfu|pmci|portability|random|stats|系统服务|服务|库)/],
+  ['services', /^(?:libraries|lib[./]|sys[./]|posix|os|pm[./]|mem_mgmt|ipc|zbus|shell|mgmt|rtio|llext|smf|task_wdt|cpu_freq|cpu_load|console|math|data\/|dsp|dfu|pmci|portability|random|stats|bindesc[.]|系统服务|服务|设备管理|库)/],
   ['project', /^(?:develop|project|releases?|contribut|migration|项目|贡献|发布|开发)/],
   ['other']
 ];
@@ -26,21 +26,26 @@ const peripherals = [
   ['input', /^(?:input|ps2|输入)/],
   ['analog', /^(?:(?:analog|adc|dac|comparator|opamp)[./_-]|模拟外设|模数转换|数模转换|比较器|运放)/],
   ['motion', /^(?:motion_actuation|stepper|haptics|buzzer|运动控制|步进电机)/],
-  ['interrupts', /^(?:interrupt[-_]controller|中断)/],
+  ['interrupts', /^(?:interrupt[-_]controller|misc\/renesas_r[ax]_external_interrupt|中断)/],
+  ['events', /^(?:misc\/(?:renesas\/ra-elc|interconn\/renesas_elc)\/|事件链接)/],
   ['dma', /^(?:dma[./_-]|直接内存访问)/],
-  ['ipc', /^(?:ipm|mbox|hwspinlock|邮箱|核间通信)/],
+  ['ipc', /^(?:ipm|(?:misc\/)?mbox|hwspinlock|邮箱|核间通信)/],
   ['mfd', /^(?:mfd[./]|多功能设备)/],
   ['firmware', /^(?:firmware|sip_svc|固件)/],
-  ['diagnostics', /^(?:system_diagnostics|hwinfo|edac|coredump|debug|crc|entropy|peci|mux[./]|系统诊断)/],
+  ['diagnostics', /^(?:system_diagnostics|hwinfo|edac|coredump|debug|swdp|crc|entropy|peci|mux[./]|系统诊断)/],
+  ['memory', /^(?:mm[./]|cache[./]|misc\/flexram\/|memory-(?:attr|controller)\/|reserved-memory\/|内存|缓存)/],
+  ['controller', /^bluetooth(?:[.]|\/hci)/],
+  ['radio', /^lora[./]/],
   ['modem', /^(?:modem|cellular|调制解调器)/],
   ['serial', /^(?:serial|uart|console|串口)/],
   ['bus', /^(?:communication[./]|i[23]c|m?spi|espi|qspi|xspi|smbus|pcie|w1|pulse_io|dali|总线)/],
   ['sensor', /^(?:sensor|sensing|emul_sensor|gnss|biometrics|psi5|sent[./]|传感器)/],
   ['timer', /^(?:clock|counter|rtc|pwm|timer|timing|ptp_clock|watchdog|看门狗|时钟|定时器)/],
-  ['display', /^(?:auxdisplay|display|video|mipi|led|lvgl|显示|视频)/],
+  ['display', /^(?:auxdisplay|display|video|mipi|led|lvgl|misc\/(?:ft8xx|grove_lcd)\/|显示|视频)/],
   ['audio', /^(?:audio|i2s|dai|音频)/],
-  ['power', /^(?:power|charger|regulator|battery|fuel_gauge|pm_cpu|bc12|reset|tcpc|wuc|电源|复位)/],
-  ['storage', /^(?:storage|disk|loopback_disk|eeprom|flash|nvmem|sdhc|memory_storage|memc|otp|bbram|retained_mem|存储)/],
+  ['power', /^(?:power|charger|regulator|battery|(?:emul_)?fuel_gauge|pm_cpu|bc12|reset|tcpc|wuc|电源|复位)/],
+  ['storage', /^(?:storage|disk|loopback_disk|eeprom|flash|nvmem|sdhc|memory_storage|memc|otp|(?:emul_)?bbram|retained_mem|存储)/],
+  ['virtualization', /^(?:virtio|virtualization|emul[._/]|模拟器|虚拟化|仿真)/],
   ['fieldbus', /^(?:can[./_]|modbus)/],
   ['usb', /^usb/],
   ['wifi', /^wifi/],
@@ -56,6 +61,7 @@ const families = {
     ['west', /^west/],
     ['toolchain', /^(?:toolchain|linker|工具链)/],
     ['sysbuild', /^sysbuild/],
+    ['snippets', /^(?:snippets[./]|构建片段)/],
     ['flashing', /^(?:flash|signing|烧录|签名)/]
   ],
   kernel: [
@@ -65,28 +71,39 @@ const families = {
     ['timer', /^(?:timing|timeutil|sys_clock|sleep|时钟|定时器)/],
     ['ipc', /^(?:data_passing|ipc|消息)/],
     ['structures', /^(?:data_structures|数据结构)/],
-    ['userspace', /^(?:usermode|syscall|用户态|用户空间|系统调用)/],
+    ['userspace', /^(?:usermode|(?:internal\/)?syscall|用户态|用户空间|系统调用)/],
+    ['utilities', /^(?:cleanup|util[./]|iterable_sections|通用工具)/],
+    ['diagnostics', /^(?:(?:other\/)?fatal|stats[./]|系统诊断)/],
     ['interrupts', /^(?:interrupts|irq|shared_irq|sw_isr|中断)/]
   ],
   drivers: peripherals,
   hardware: [
     ['boards', /^(?:(?:porting\/)?(?:board|shield)|开发板)/],
     ['arch', /^(?:arch|cpu[./]|体系结构)/],
+    ['memory', /^(?:cache[./]|barriers[./]|缓存|内存)/],
+    ['firmware', /^(?:acpi|firmware|sip_svc|固件)/],
+    ['virtualization', /^(?:emulator|virtualization|xen[./]|虚拟化|模拟器|仿真)/],
     ['porting', /^(?:porting|soc|移植)/]
   ],
   wireless: [
     ['mesh', /^mesh/],
-    ['audio', /^(?:audio|音频)/],
+    ['audio', /^(?:audio|sbc[.]|音频)/],
+    ['testing', /^(?:autopts|bluetooth-qual|testing|测试)/],
+    ['packets', /^(?:buf[.]|data_buffer|数据缓冲区)/],
+    ['crypto', /^(?:crypto[.]|ead[.]|加密)/],
+    ['develop', /^(?:bluetooth-(?:tools|dev)|开发)/],
+    ['console', /^(?:bluetooth-shell|控制台)/],
     ['classic', /^(?:classic|经典蓝牙)/],
     ['gatt', /^(?:gatt|att[./]|services[./]|uuid|属性|服务)/],
     ['controller', /^(?:controller|bluetooth-ctlr|hci|控制器)/],
-    ['connection', /^(?:conn[./]|connection|gap|l2cap|iso[./]|连接)/]
+    ['connection', /^(?:conn[./]|connection|gap|l2cap|iso[./]|cs[.]|连接)/]
   ],
   network: [
     ['usb', /^usb/],
     ['fieldbus', /^(?:canbus|modbus|socketcan)/],
     ['wifi', /^wifi/],
-    ['ethernet', /^(?:ethernet|eth_bridge|dsa|lldp|mdio|mii|phy|vlan|tsn|8021q)/],
+    ['ethernet', /^(?:ethernet|eth_bridge|mac_config|dsa|lldp|mdio|mii|phy|vlan|tsn|8021q)/],
+    ['timer', /^(?:net_time(?:out)?[./]|网络时钟)/],
     ['sockets', /^(?:socket|socks5|套接字)/],
     ['ip', /^(?:ip[46v_./]|net_ip|icmp|igmp|mld|dhcp|m?dns|udp|tcp|dplpmtud)/],
     ['protocols', /^(?:protocols|coap|http|mqtt|lwm2m|quic|websocket|t?ftp|sntp|g?ptp|ppp|ocpp|ssh|rtp|mcp[./]|wireguard|trickle|协议)/],
@@ -113,9 +130,12 @@ const families = {
   ],
   services: [
     ['power', /^(?:pm[./]|power|cpu_freq|sys\/poweroff|电源)/],
-    ['ipc', /^(?:ipc|zbus|messaging|消息)/],
+    ['ipc', /^(?:ipc|zbus|messaging|sys\/winstream|消息)/],
     ['memory', /^(?:mem_mgmt|memory_management|sys\/(?:mem_|(?:sys_|multi_)?heap)|内存)/],
-    ['management', /^(?:mgmt|pmci|dfu|device_management|device_mgmt\/(?:mcumgr|smp_|dfu|ota|ec_host_cmd)|设备管理)/],
+    ['management', /^(?:mgmt|pmci|dfu|device_management|device_mgmt[./]|设备管理)/],
+    ['diagnostics', /^(?:observability|task_wdt|stats[./]|(?:sys\/)?cpu_load|系统诊断)/],
+    ['utilities', /^(?:binary_descriptors|bindesc[.]|uuid[./]|sys\/(?:util[._]|uuid[.]|iterable_sections)|通用工具)/],
+    ['virtualization', /^(?:virtualization|虚拟化)/],
     ['portability', /^(?:portability|posix|兼容层)/],
     ['extensions', /^(?:llext|可加载扩展)/],
     ['console', /^(?:shell|console|formatted_output|sys\/(?:cbprintf|printk)|控制台)/],
@@ -123,7 +143,7 @@ const families = {
     ['serialization', /^(?:serialization|data\/(?:cobs|json)|crc|sys\/(?:base64|byteorder|crc)|序列化)/],
     ['algorithms', /^(?:algorithms|dsp|math|sys\/(?:math|linear_range|minmax)|算法)/],
     ['structures', /^(?:sys\/(?:bitarray|dlist|hash_map|min_heap|[ms]psc_|rb[./]|ring|set[./]|sf?list)|数据结构)/],
-    ['sync', /^sys\/(?:atomic|barrier|mutex|sem[./]|notify)/],
+    ['sync', /^(?:notify[.]|sys\/(?:atomic|barrier|mutex|sem[./]|notify))/],
     ['timer', /^sys\/(?:clock|time)/]
   ],
   debug: [
@@ -153,7 +173,7 @@ function classify(file) {
   const stem = binding || subject === 'drivers'
     ? relative.replace(/^(?:dt-bindings|hardware|drivers?|驱动)\//, '')
     : relative.replace(/^(?:storage|security|存储|安全|系统服务|服务|库)\//, '')
-      .replace(/^(?:build|develop|kernel(?:\/services)?|hardware|构建|内核)\//, '')
+      .replace(/^(?:build|develop|kernel(?:\/services)?|hardware|构建|内核|硬件)\//, '')
       .replace(/^connectivity\//, '')
       .replace(/^(?:networking|network|net|网络)\/(?:api\/)?/, '')
       .replace(/^(?:bluetooth|蓝牙)\/(?:api\/|shell\/(?:host\/)?)?/, '');
