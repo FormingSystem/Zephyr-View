@@ -2,6 +2,10 @@
 
 [简体中文](README.md) | **English**
 
+## Awaiting review · Manual search and reading
+
+[Review query measurements, content and acceptance criteria](manual-reader.en.md) · [Open the offline sample](manual-reader.html?lang=en)
+
 ## 0.5.58 project modules, configuration and debugging
 
 | Entry point | Finding | How to verify the change |

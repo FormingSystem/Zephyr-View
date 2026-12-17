@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Zephyr</title>
+  <link rel="stylesheet" href="manual-reader.css">
+  <script defer src="manual-samples.js"></script>
+  <script defer src="manual-reader.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <button id="libraryToggle"></button>
+      <img alt="" src="../zephyr-view-mark.svg" width="26" height="26">
+      <strong></strong>
+    </div>
+    <div class="arrows">
+      <button id="back"></button>
+      <button id="forward"></button>
+    </div>
+    <div id="search">
+      <div class="field">
+        <select id="scope"></select>
+        <input id="query" autocomplete="off" spellcheck="false" role="combobox" aria-controls="choices"
+               aria-autocomplete="list" aria-expanded="false">
+        <kbd>/</kbd>
+        <button id="clear" hidden></button>
+      </div>
+      <div id="results" hidden>
+        <div id="report" aria-live="polite"></div>
+        <div id="choices" role="listbox"></div>
+        <button id="widen" hidden></button>
+      </div>
+    </div>
+    <button id="contentsToggle"></button>
+  </header>
+  <main>
+    <nav id="library"></nav>
+    <section id="reader" tabindex="0">
+      <article></article>
+    </section>
+    <aside id="contents"></aside>
+  </main>
+  <footer>
+    <span id="sample"></span>
+    <span class="version">Zephyr 4.5.0</span>
+    <button id="theme"></button>
+    <button id="locale"></button>
+  </footer>
+  <dialog>
+    <div class="drawer"><button id="close"></button><div id="panel"></div></div>
+  </dialog>
+</body>
+</html>
