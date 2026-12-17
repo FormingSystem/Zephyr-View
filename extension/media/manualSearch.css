@@ -488,6 +488,27 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
 .manual-markdown p {margin:.7em 0;}
 .manual-markdown :is(ul,ol) {padding-inline-start:1.65em;margin:.5em 0;}
 .manual-markdown li+li {margin-top:.34em;}
+/* Limit line length for prose only. Keep the full column for media, tables,
+   copyable examples and the searchable chapter directory. */
+.manual-markdown > :is(p,ul,ol):not(.md-contents,.md-directory):not(:has(img,table,pre)) {
+  max-inline-size:46em;
+  font-size:1.075em;
+  line-height:1.75;
+}
+.manual-markdown > ol:not(.md-directory) > li+li {margin-block-start:.8em;}
+.manual-markdown ol > li::marker,.manual-markdown ol[start]::before {
+  color:inherit;
+  font-weight:600;
+  font-variant-numeric:tabular-nums;
+}
+/* Reserve the actual marker width when a procedure resumes at a later step. */
+.manual-markdown ol[start] {
+  display:grid;
+  grid-template-columns:max-content minmax(0,1fr);
+  padding-inline-start:.5em;
+}
+.manual-markdown ol[start]::before {content:attr(start) ". ";visibility:hidden;white-space:pre;}
+.manual-markdown ol[start] > li {grid-column:2;}
 .manual-markdown ul.md-contents {list-style:none;padding:0;}
 .manual-markdown .md-directory-group>ul {list-style:none;padding-inline-start:.85em;}
 .manual-markdown .md-directory-group>:is(ul,ol) {border-inline-start:2px solid var(--rule);}
@@ -553,7 +574,18 @@ footer:has(.result-seek) button {padding:.3em;flex:none;}
   border-radius:3px;
   padding:.1em .28em;
 }
-.manual-markdown code {color:var(--vscode-textPreformat-foreground,inherit);white-space:pre-wrap;}
+.manual-markdown code {
+  color:var(--vscode-textPreformat-foreground,inherit);
+  white-space:pre-wrap;
+  box-decoration-break:clone;
+}
+/* Keep the code background around a wrapping, clickable API or CONFIG_ name. */
+.manual-markdown code:has(> .api-reference) {
+  display:inline-block;
+  max-inline-size:100%;
+  vertical-align:top;
+}
+.manual-markdown .api-reference {max-inline-size:100%;text-align:start;overflow-wrap:anywhere;}
 .md-source-hit {padding:.5em .7em;margin-bottom:.7em;}
 .md-link,.md-image {
   max-width:100%;

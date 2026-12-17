@@ -1,0 +1,75 @@
+'use strict';
+
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {execFile}=require('node:child_process');
+const fs=require('node:fs/promises');
+const path=require('node:path');
+const {pathToFileURL}=require('node:url');
+const {promisify}=require('node:util');
+const {ManualIndex}=require('../extension/manualIndex');
+const {markup}=require('../extension/manualSearch');
+
+function read(page) {
+  const check=(ok,message)=>{if (!ok) throw Error(message);};
+  const send=data=>dispatchEvent(new MessageEvent('message',{data}));
+  try {
+    const query={kind:'guide',query:'',page:0};
+    send({...query,type:'query'});
+    send({type:'index',session:1});
+    send({...query,...page,type:'results',session:1,sequence:1,loading:false});
+    if (!document.querySelector('.preview')) document.querySelector('.hit summary').click();
+    const body=document.querySelector('.manual-markdown');
+    const list=body.querySelector('ol');
+    const reference=list.querySelector('code .api-reference');
+    const code=reference.parentElement.getBoundingClientRect();
+    const link=reference.getBoundingClientRect();
+    check(link.left>=code.left && link.right<=code.right && link.top>=code.top && link.bottom<=code.bottom,
+      'The wrapped link must stay inside its code background');
+    check(body.scrollWidth<=body.clientWidth && link.right<=body.getBoundingClientRect().right,'No clipping');
+    const item=list.firstElementChild;
+    const marker=getComputedStyle(item,'::marker');
+    const context=document.createElement('canvas').getContext('2d');
+    context.font=marker.fontWeight+' '+marker.fontSize+' '+marker.fontFamily;
+    const gutter=item.getBoundingClientRect().left-list.getBoundingClientRect().left;
+    check(list.start===12345 && gutter>=context.measureText(list.start+'. ').width,'Continued step numbers fit');
+    const prose=body.querySelector('p');
+    const table=body.querySelector('table');
+    check(table.offsetWidth===body.clientWidth,'Tables retain the full reading column');
+    if (innerWidth<820) {
+      check(prose.offsetWidth===table.offsetWidth,'Narrow panes use all available width');
+      check(link.height>parseFloat(getComputedStyle(reference).lineHeight),'The long identifier wraps');
+    } else {
+      check(prose.offsetWidth<table.offsetWidth && list.offsetWidth===prose.offsetWidth,'Bound prose and step width');
+    }
+    document.body.dataset.result='pass';
+  } catch (error) {document.body.dataset.result=error.message;}
+}
+
+const chrome=process.env.ZEPHYR_TEST_CHROME;
+test('manual reading adapts prose, continued steps and inline settings without shrinking tables',
+  {skip:!chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable'},async t=>{
+    const cache=path.resolve(__dirname,'../.cache');
+    await fs.mkdir(cache,{recursive:true});
+    const dir=await fs.mkdtemp(path.join(cache,'manual-reading-'));
+    t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+    const index=new ManualIndex();
+    const file='guides/steps.md';
+    index.add('guide',file,['# 构建设置','','核对应用和目标。','',
+      '12345. 查看 `CONFIG_'+ 'BUILD_OPTION_'.repeat(7)+'ENABLED` 的值。','12346. 重新构建。','',
+      '| 设置 | 值 |','| --- | --- |','| 日志 | 开启 |'].join('\n'));
+    const page=index.search({kind:'guide',within:file,query:''});
+    const html=markup({Uri:{joinPath:path.join}},path.resolve(__dirname,'../extension/media'),
+      {cspSource:'file:',asWebviewUri:file=>pathToFileURL(file).href},true);
+    const script='<script nonce="'+html.match(/script nonce="([^"]+)"/)[1]+'">';
+    const host=script+'const acquireVsCodeApi=()=>({postMessage(){}});</script>';
+    const exercise=script+'('+read.toString()+')('+JSON.stringify(page).replaceAll('<','\\u003c')+');</script>';
+    const source=path.join(dir,'index.html');
+    await fs.writeFile(source,html.replace('<script nonce=',host+'<script nonce=').replace('</body>',exercise+'</body>'));
+    for (const width of [360,1560]) {
+      const {stdout}=await promisify(execFile)(chrome,['--headless','--disable-gpu','--no-first-run',
+        '--user-data-dir='+path.join(dir,'profile'),'--window-size='+width+',800','--dump-dom',pathToFileURL(source).href],
+      {windowsHide:true,timeout:15000,env:{...process.env,TEMP:dir,TMP:dir,TMPDIR:dir}});
+      assert.equal(stdout.match(/data-result="([^"]+)"/)?.[1],'pass',String(width));
+    }
+  });
