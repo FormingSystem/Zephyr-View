@@ -72,6 +72,7 @@ function setup(t, targetRead, language='en') {
         state.error=message;
       },
       createStatusBarItem:()=>state.status={show() {},hide() {},dispose() {}},
+      createTreeView:()=>({visible:false,onDidChangeVisibility:idle,dispose() {}}),
       registerWebviewViewProvider(_,bridge) { state.resolve = () => bridge.resolveWebviewView(sidebar); return idle(); },
       createWebviewPanel() { const panel = view(); panels.push(panel); return panel; }
     },

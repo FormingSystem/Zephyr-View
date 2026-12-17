@@ -133,10 +133,23 @@
           "id": "zephyrWorkbench.navigation",
           "type": "webview",
           "name": "%navigation%",
+          "when": "zephyrWorkbench.sidebarReady",
+          "visibility": "visible"
+        },
+        {
+          "id": "zephyrWorkbench.starting",
+          "name": "%navigation%",
+          "when": "!zephyrWorkbench.sidebarReady",
           "visibility": "visible"
         }
       ]
     },
+    "viewsWelcome": [
+      {
+        "view": "zephyrWorkbench.starting",
+        "contents": "%navigation.starting%"
+      }
+    ],
     "menus": {
       "editor/context": [
         {"command":"zephyrWorkbench.searchManual","when":"!isInDiffEditor && (editorLangId == c || editorLangId == cpp || editorLangId == kconfig || resourceFilename =~ /^(Kconfig(\\..*)?|\\.config|.*_defconfig)$/i || (zephyrWorkbench.available && resourceExtname == .conf))","group":"navigation@10"},

@@ -243,7 +243,30 @@ class SidebarSession {
   }
 }
 
-/** Register the single IDE sidebar. The caller owns the returned disposable. */
+// VS Code can render viewsWelcome even when the extension host cannot run.
+// Hand over on the first visible request, not just when activation finishes:
+// another startup extension can still occupy the host before the first click.
+function startup_view(vscode) {
+  const view = vscode.window.createTreeView('zephyrWorkbench.starting', {
+    treeDataProvider: {getChildren: () => [], getTreeItem: item => item}
+  });
+  let requested = false;
+  async function reveal() {
+    if (!view.visible || requested) return;
+    requested = true;
+    try {
+      await vscode.commands.executeCommand('setContext', 'zephyrWorkbench.sidebarReady', true);
+    } catch (error) {
+      requested = false;
+      console.warn('[Zephyr View] Could not open the project console:', error);
+    }
+  }
+  const visibility = view.onDidChangeVisibility(reveal);
+  void reveal();
+  return {dispose() { visibility.dispose(); view.dispose(); }};
+}
+
+/** Register the sidebar provider before the native startup view can hand over. */
 function create_ide_sidebar(vscode, callbacks) {
   let session, entered = false;
   const provider = vscode.window.registerWebviewViewProvider(view_id, {
@@ -259,9 +282,11 @@ function create_ide_sidebar(vscode, callbacks) {
       void session.visibility();
     }
   }, { webviewOptions: { retainContextWhenHidden: true } });
+  const startup = startup_view(vscode);
   return {
     refresh: () => session?.refresh(),
     dispose() {
+      startup.dispose();
       session?.dispose();
       provider.dispose();
     }

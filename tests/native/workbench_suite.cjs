@@ -166,8 +166,12 @@ exports.run = async function run() {
   }
   const {target} = await extension.activate();
   const projectViews = extension.packageJSON.contributes.views['zephyr-workbench'];
-  assert.equal(projectViews.length, 1, 'The activity bar contains one project panel');
-  assert.equal(projectViews[0].type, 'webview');
+  const consoleView = projectViews.find(view => view.id === 'zephyrWorkbench.navigation');
+  const startupView = projectViews.find(view => view.id === 'zephyrWorkbench.starting');
+  assert.equal(projectViews.length, 2);
+  assert.equal(consoleView.type, 'webview');
+  assert.equal(startupView.when, '!' + consoleView.when, 'Only one project panel is visible at a time');
+  assert.ok(extension.packageJSON.contributes.viewsWelcome.some(entry => entry.view === startupView.id));
   assert.ok(extension.packageJSON.contributes.views.debug.some(view => view.id === 'zephyrWorkbench.target'),
     'Run and Debug keeps the native target tree');
   await vscode.commands.executeCommand('zephyrWorkbench.refresh');

@@ -15,8 +15,17 @@ function event() {
   };
 }
 
-function create_host(read, dispatch, onVisible, navigation) {
+function create_host(read, dispatch, onVisible, navigation, initiallyVisible = false) {
   const messages = [];
+  const contexts = [], startupVisibility = event();
+  const startup = {
+    visible: initiallyVisible, onDidChangeVisibility: startupVisibility.subscribe,
+    dispose() { this.disposed = true; },
+    show(visible) {
+      this.visible = visible;
+      return startupVisibility.fire({visible});
+    }
+  };
   const receive = event(), visibility = event(), disposal = event();
   const view = {
     visible: true, onDidChangeVisibility: visibility.subscribe, onDidDispose: disposal.subscribe,
@@ -30,15 +39,24 @@ function create_host(read, dispatch, onVisible, navigation) {
   const vscode = {
     env: { language: 'zh-cn' },
     l10n: { t: key => messagesZh[key] ?? key },
-    window: { registerWebviewViewProvider(id, provider) {
-      assert.equal(id, 'zephyrWorkbench.navigation');
-      registered = provider;
-      return { dispose() { registered = undefined; } };
-    } }
+    commands: {executeCommand: async (...args) => contexts.push(args)},
+    window: {
+      registerWebviewViewProvider(id, provider) {
+        assert.equal(id, 'zephyrWorkbench.navigation');
+        registered = provider;
+        return { dispose() { registered = undefined; } };
+      },
+      createTreeView(id, options) {
+        assert.ok(registered, 'the project console must already be registered');
+        assert.equal(id, 'zephyrWorkbench.starting');
+        assert.deepEqual(options.treeDataProvider.getChildren(), []);
+        return startup;
+      }
+    }
   };
   const panel = create_ide_sidebar(vscode, { read, dispatch, onVisible, navigation });
   registered.resolveWebviewView(view);
-  return { messages, panel, send: receive.fire, view, visibility, disposal };
+  return { messages, panel, send: receive.fire, view, visibility, disposal, contexts, startup };
 }
 
 function project(folder = 'file:///first') {
@@ -47,6 +65,33 @@ function project(folder = 'file:///first') {
     rows: [{ label: 'CMake', value: 'CMakeCache.txt', action: 'file', id: 'cache' }]
   };
 }
+
+test('a native welcome covers the first click until the host can display the console', async () => {
+  const {views, viewsWelcome} = require('../extension/package.json').contributes;
+  const panels = views['zephyr-workbench'];
+  const ready = 'zephyrWorkbench.sidebarReady';
+  const welcome = viewsWelcome.find(entry => entry.view === 'zephyrWorkbench.starting');
+  for (const state of [false, true]) {
+    const visible = panels.filter(panel => panel.when === (state ? ready : '!' + ready));
+    assert.deepEqual(visible.map(panel => panel.id), [state ? 'zephyrWorkbench.navigation' : welcome.view]);
+  }
+  const key = welcome.contents.slice(1,-1);
+  for (const file of ['package.nls.json', 'package.nls.zh-cn.json']) {
+    const message = require('../extension/' + file)[key];
+    assert.match(message, /\(command:workbench\.action\.showRuntimeExtensions\)/);
+    assert.equal(/[\u4e00-\u9fff]/.test(message), file.includes('zh-cn'));
+  }
+  for (const restored of [false, true]) {
+    const {startup, contexts, panel} = create_host(() => assert.fail('unexpected read'), null, null, null, restored);
+    assert.equal(contexts.length, Number(restored));
+    await startup.show(true);
+    await startup.show(false);
+    await startup.show(true);
+    assert.deepEqual(contexts, [['setContext', ready, true]]);
+    panel.dispose();
+    assert.ok(startup.disposed);
+  }
+});
 
 test('sidebar startup needs no resource requests and keeps workspace labels out of executable markup', t => {
   const label = 'Watch "</script><img src=x onerror=alert(1)> & 100%';

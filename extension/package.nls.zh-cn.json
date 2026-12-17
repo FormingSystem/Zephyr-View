@@ -21,6 +21,7 @@
   "kconfig": "配置 Kconfig",
   "show": "打开工程工作台",
   "navigation": "工程控制台",
+  "navigation.starting": "正在等待 VS Code 扩展宿主响应。就绪后会自动显示工程控制台。\n[查看运行中的扩展](command:workbench.action.showRuntimeExtensions)",
   "buildCurrent": "构建当前目标",
   "debugProbe": "UYUP HC32 自动附加使用的 CMSIS-DAP 探针。填写 cmsisdap: 和完整的 USB 序列号。",
   "debugSerialPort": "可选。填写 UYUP 板载调试探针的 USB 串口（例如 COM6）。该串口的 USB 序列号须与所选 CMSIS-DAP 探针一致。",
