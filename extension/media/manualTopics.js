@@ -86,8 +86,68 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
     return card;
   }
 
-  function guideHome(entries) {
+  let directoryExpanded=false;
+
+  // Keep document and API counts on the same row, even when a source is missing.
+  function directory(groups) {
+    const rows=new Map();
+    for (const {id,count} of groups) {
+      const [source,subject]=id.split('.');
+      if (!subject) continue;
+      if (!rows.has(subject)) rows.set(subject,{});
+      rows.get(subject)[source]=count;
+    }
+    if (!rows.size) return;
+    const title=t('按主题查阅','Browse by topic');
+    const panel=el('section','catalog-directory');
+    const table=el('table','');
+    table.id='catalog-directory-table';
+    table.setAttribute('aria-label',title);
+    const toggle=button('',()=>{
+      directoryExpanded=!directoryExpanded;
+      panel.classList.toggle('is-expanded',directoryExpanded);
+      toggle.setAttribute('aria-expanded',String(directoryExpanded));
+    });
+    panel.classList.toggle('is-expanded',directoryExpanded);
+    toggle.setAttribute('aria-expanded',String(directoryExpanded));
+    toggle.setAttribute('aria-controls',table.id);
+    toggle.append(el('strong','',title),el('small','',t('文档与 API','Docs and APIs')));
+    panel.append(toggle,table);
+    const header=table.createTHead().insertRow();
+    for (const label of [title,t('文档','Docs'),t('头文件','Headers')]) {
+      const heading=el('th','',label);
+      heading.scope='col';
+      header.append(heading);
+    }
+    const body=table.createTBody();
+    for (const [subject,counts] of rows) {
+      const row=body.insertRow();
+      const heading=el('th','',subjects[subject]);
+      heading.scope='row';
+      row.append(heading);
+      for (const source of ['doc','api']) {
+        const cell=row.insertCell();
+        if (!counts[source]) {
+          cell.textContent='–';
+          continue;
+        }
+        const id=source+'.'+subject;
+        const jump=button(String(counts[source]),()=>choose(id,undefined,'directory'));
+        jump.dataset.jump=id;
+        jump.title=name(id)+' · '+t(counts[source]+' 个文件',counts[source]===1?'1 file':counts[source]+' files');
+        jump.setAttribute('aria-label',jump.title);
+        cell.append(jump);
+      }
+    }
+    return panel;
+  }
+
+  function guideHome(entries,groups) {
     const home = el('div','guide-home');
+    const index=directory(groups);
+    if (index) home.append(index);
+    const cards=el('div','guide-cards');
+    home.append(cards);
     const pending = new Map(entries.map(entry=>[entry.file.split('/').at(-1).replace(/(?:\.en)?\.md$/i,''),entry]));
     for (const [label,keys] of guideSections) {
       const section=el('section','guide-section');
@@ -97,9 +157,9 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
         section.append(guideCard(pending.get(key),key));
         pending.delete(key);
       }
-      if (section.childElementCount>1) home.append(section);
+      if (section.childElementCount>1) cards.append(section);
     }
-    for (const [key,entry] of pending) home.append(guideCard(entry,key));
+    for (const [key,entry] of pending) cards.append(guideCard(entry,key));
     return home;
   }
 
@@ -188,7 +248,7 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
     if (active) lastTopic.set(source,{id:active,filter:subtopic || undefined});
     sourceBar(groups,source,subject);
     if (source==='guide' && !data.query && entries.length) {
-      results.replaceChildren(guideHome(entries));
+      results.replaceChildren(guideHome(entries,groups));
     } else {
       const options=groups.filter(group=>group.id.startsWith(source+'.'))
         .map(group=>({...group,title:subjects[group.id.split('.')[1]]}));
@@ -212,7 +272,8 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
     }
     const focus=restore?.topicFocus;
     if (restore?.focus) results.querySelector('.catalog-book')?.focus({preventScroll:true});
-    if (focus==='source') bar.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+    if (restore?.jump) results.querySelector('[data-jump="'+CSS.escape(restore.jump)+'"]')?.focus({preventScroll:true});
+    if (focus==='source' || focus==='directory') bar.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
     if (focus==='rail' || focus==='facet') {
       const panel=results.querySelector(focus==='rail'?'.catalog-rail':'.catalog-facets');
       const control=panel?.querySelector('[aria-pressed=true]');
@@ -224,5 +285,5 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
     }
   }
 
-  return {bar, name, render, reset() {lastTopic.clear();bar.replaceChildren();}};
+  return {bar, name, render, reset() {directoryExpanded=false;lastTopic.clear();bar.replaceChildren();}};
 }

@@ -132,8 +132,26 @@ function exercise(pages, zh) {
     check(get('.catalog-toggle').textContent===(zh?'分类浏览':'Browse by topic'),'browse tab');
     check(get('.guide-card').textContent.includes(zh?'快速入门':'Get started'),'task guide');
     check(!get('main').textContent.includes(zh?'Browse by topic':'分类浏览'),'no other locale');
-    get('[data-source=doc]').click();
-    check(messages.at(-1).topic==='doc.kernel','selected source');
+    const overview=get('.catalog-directory > button');
+    check(!!overview.offsetWidth===(innerWidth<900),'compact directory toggle');
+    if (innerWidth<900) {
+      check(!get('.catalog-directory table').offsetWidth,'directory starts collapsed');
+      overview.click();
+      check(overview.getAttribute('aria-expanded')==='true','expanded directory');
+    }
+    const docs=get('[data-jump="doc.kernel"]');
+    const api=get('[data-jump="api.kernel"]');
+    check(docs.offsetWidth && docs.textContent==='2' && api.textContent==='1','paired file totals');
+    check(docs.closest('tr')===api.closest('tr'),'one row per topic');
+    check(document.documentElement.scrollWidth<=innerWidth,'directory fits');
+    api.click();
+    check(messages.at(-1).topic==='api.kernel','open headers from directory');
+    reply('api');
+    get('.bar button').click();
+    reply('home');
+    check(document.activeElement===get('[data-jump="api.kernel"]'),'restore directory position');
+    get('[data-jump="doc.kernel"]').click();
+    check(messages.at(-1).topic==='doc.kernel','open docs from directory');
     reply('kernel');
     const choice=get('[data-topic="doc.kernel"]');
     check(choice.textContent.includes(zh?'内核与线程':'Kernel and threads'),'localized topic');
