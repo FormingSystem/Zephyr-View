@@ -134,6 +134,7 @@ function markup(api,media,webview,chinese) {
     '<link rel="stylesheet" href="'+asset('manualContents.css')+'"></head>'+
     '<body><main></main><script nonce="'+nonce+'" src="'+asset('manualTopics.js')+'"></script>'+
     '<script nonce="'+nonce+'" src="'+asset('manualPassage.js')+'"></script>'+
+    '<script nonce="'+nonce+'" src="'+asset('manualLayout.js')+'"></script>'+
     '<script nonce="'+nonce+'" src="'+asset('manualBookmarks.js')+'"></script>'+
     '<script nonce="'+nonce+'" src="'+asset('manualContents.js')+'"></script>'+
     '<script nonce="'+nonce+'" src="'+asset('manualSearch.js')+'"></script></body></html>';

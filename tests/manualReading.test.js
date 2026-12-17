@@ -10,13 +10,13 @@ const {promisify}=require('node:util');
 const {ManualIndex}=require('../extension/manualIndex');
 const {markup}=require('../extension/manualSearch');
 
-function read(page) {
+function read(page,file) {
   const check=(ok,message)=>{if (!ok) throw Error(message);};
   const send=data=>dispatchEvent(new MessageEvent('message',{data}));
   try {
-    const query={kind:'guide',query:'',page:0};
-    send({...query,type:'query'});
+    const query={kind:'guide',query:'',page:0,within:file};
     send({type:'index',session:1});
+    send({...query,type:'query'});
     send({...query,...page,type:'results',session:1,sequence:1,loading:false});
     if (!document.querySelector('.preview')) document.querySelector('.hit summary').click();
     const body=document.querySelector('.manual-markdown');
@@ -35,12 +35,37 @@ function read(page) {
     check(list.start===12345 && gutter>=context.measureText(list.start+'. ').width,'Continued step numbers fit');
     const prose=body.querySelector('p');
     const table=body.querySelector('table');
+    const divider=document.querySelector('.outline-splitter');
+    const toggle=document.querySelector('.outline-toggle');
     check(table.offsetWidth===body.clientWidth,'Tables retain the full reading column');
     if (innerWidth<820) {
+      check(!divider.offsetWidth && !toggle.offsetWidth,'Single pane needs no split controls');
       check(prose.offsetWidth===table.offsetWidth,'Narrow panes use all available width');
       check(link.height>parseFloat(getComputedStyle(reference).lineHeight),'The long identifier wraps');
     } else {
       check(prose.offsetWidth<table.offsetWidth && list.offsetWidth===prose.offsetWidth,'Bound prose and step width');
+      const rail=document.querySelector('.matches');
+      const reader=document.querySelector('.reader');
+      const initial=rail.offsetWidth;
+      const key=key=>divider.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      check(divider.offsetWidth && toggle.offsetWidth && divider.tabIndex===0,'Split controls available');
+      key('ArrowLeft');
+      check(rail.offsetWidth<initial,'Widen the reading pane');
+      key('End');
+      check(rail.offsetWidth>initial && reader.offsetWidth>=rail.offsetWidth-8,'Bounded pane width');
+      divider.dispatchEvent(new MouseEvent('dblclick'));
+      check(rail.offsetWidth===initial,'Restore default width');
+      const anchor=body.querySelectorAll('p')[16];
+      reader.scrollTop=anchor.offsetTop-reader.offsetTop-70;
+      const top=anchor.getBoundingClientRect().top;
+      toggle.click();
+      check(!rail.offsetWidth && !divider.offsetWidth && toggle.getAttribute('aria-expanded')==='false','Hide outline');
+      check(body.isConnected && Math.abs(anchor.getBoundingClientRect().top-top)<30,'Keep the visible passage');
+      document.querySelector('.result-walk button:nth-child(3)').click();
+      check(!rail.offsetWidth && reader.textContent.includes('第二节'),'Next section in reading mode');
+      toggle.click();
+      check(rail.offsetWidth===initial && rail.querySelector('[open] .chapter-row').textContent.includes('第二节'),
+        'Reveal the chapter that is now selected');
     }
     document.body.dataset.result='pass';
   } catch (error) {document.body.dataset.result=error.message;}
@@ -57,13 +82,15 @@ test('manual reading adapts prose, continued steps and inline settings without s
     const file='guides/steps.md';
     index.add('guide',file,['# 构建设置','','核对应用和目标。','',
       '12345. 查看 `CONFIG_'+ 'BUILD_OPTION_'.repeat(7)+'ENABLED` 的值。','12346. 重新构建。','',
-      '| 设置 | 值 |','| --- | --- |','| 日志 | 开启 |'].join('\n'));
+      '| 设置 | 值 |','| --- | --- |','| 日志 | 开启 |','',
+      ...Array.from({length:36},(_,i)=>'步骤 '+i+'。'+'检查当前配置和目标。'.repeat(6)+'\n'),
+      '## 第二节','','继续核对。'].join('\n'));
     const page=index.search({kind:'guide',within:file,query:''});
     const html=markup({Uri:{joinPath:path.join}},path.resolve(__dirname,'../extension/media'),
       {cspSource:'file:',asWebviewUri:file=>pathToFileURL(file).href},true);
     const script='<script nonce="'+html.match(/script nonce="([^"]+)"/)[1]+'">';
     const host=script+'const acquireVsCodeApi=()=>({postMessage(){}});</script>';
-    const exercise=script+'('+read.toString()+')('+JSON.stringify(page).replaceAll('<','\\u003c')+');</script>';
+    const exercise=script+'('+read.toString()+')('+JSON.stringify(page).replaceAll('<','\\u003c')+','+JSON.stringify(file)+');</script>';
     const source=path.join(dir,'index.html');
     await fs.writeFile(source,html.replace('<script nonce=',host+'<script nonce=').replace('</body>',exercise+'</body>'));
     for (const width of [360,1560]) {

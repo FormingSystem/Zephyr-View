@@ -190,9 +190,10 @@
     }
   });
   header.append(barContainer,tabs,topics.bar,examples,statusLine,progress);
-  selectTab();
   matches.append(saved.panel,results,pages);
   workspace.append(matches,reader);
+  const layout=createManualLayout({workspace,reader,matches,outline,button,el,t});
+  selectTab();
   main.append(header,location,setting,workspace);
   function measureHeader() {
     main.style.setProperty('--header-height',header.offsetHeight+'px');
@@ -264,6 +265,7 @@
     for (const [key,tab] of filters) tab.setAttribute('aria-pressed',String(kind===key));
     for (const key of ['error','type','isr','dependency','backlink']) filters.get(key).hidden=kind!==key;
     matches.classList.toggle('file-list',!!within);
+    workspace.classList.toggle('reading-file',!!within && !input.value && !subset);
     matches.classList.toggle('catalog',kind==='catalog');
     const browsing=kind==='catalog';
     main.classList.toggle('browsing',browsing);
@@ -335,6 +337,7 @@
     if (event.key==='ArrowDown' && current) {
       event.preventDefault();
       if (current.catalog) return results.querySelector('.catalog-book')?.focus();
+      layout.showOutline();
       const first=(within && results.querySelector('[open] summary')) || results.querySelector('summary');
       if (first) {first.focus();selectResult(first.parentElement,true);}
     }
@@ -3088,7 +3091,10 @@
     if (!row && wide.matches) row=rows[0];
     results.replaceChildren(...rows);
     selectResult(row,!!target);
-    if (target && previous.focus) target.querySelector('summary').focus({preventScroll:true});
+    if (target && previous.focus) {
+      const focus=matches.offsetWidth ? target.querySelector('summary') : reader;
+      focus.focus({preventScroll:true});
+    }
     if (target && previous.chapterControl && !directory.hidden) {
       const control=previous.chapterControl;
       const fallback=control===nextChapter ? previousChapter : nextChapter;
