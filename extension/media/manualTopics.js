@@ -27,7 +27,19 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
     sockets:t('套接字','Sockets'), protocols:t('网络协议','Protocols'), wifi:'Wi-Fi', ethernet:t('以太网','Ethernet'),
     usb:'USB', fieldbus:t('现场总线','Fieldbus'), threads:t('线程与调度','Threads and scheduling'),
     sync:t('同步','Synchronization'), memory:t('内存','Memory'), ipc:t('消息与通信','Messaging and IPC'),
-    mesh:t('蓝牙 Mesh','Bluetooth Mesh'), audio:t('音频','Audio'), gatt:'GATT'
+    structures:t('数据结构','Data structures'), userspace:t('用户态与系统调用','User mode and system calls'),
+    interrupts:t('中断','Interrupts'), mesh:t('蓝牙 Mesh','Bluetooth Mesh'), audio:t('音频','Audio'),
+    gatt:t('GATT 与服务','GATT and services'), classic:t('经典蓝牙','Bluetooth Classic'),
+    controller:t('控制器与 HCI','Controller and HCI'), connection:t('连接与信道','Connections and channels'),
+    flash:t('闪存与非易失存储','Flash and NVM'), filesystems:t('文件系统','File systems'),
+    block:t('磁盘与 SD 卡','Disks and SD cards'), persistent:t('设置与持久化','Settings and persistence'),
+    safety:t('功能安全','Functional safety'), advisories:t('漏洞与报告','Vulnerabilities and reporting'),
+    hardening:t('安全加固与标准','Hardening and standards'), authentication:t('身份认证','Authentication'),
+    crypto:t('密码学与 PSA','Cryptography and PSA'), trusted:t('可信固件','Trusted firmware'),
+    management:t('设备管理与升级','Device management and updates'), portability:t('兼容层与 POSIX','Portability and POSIX'),
+    extensions:t('可加载扩展','Loadable extensions'), console:t('控制台与命令行','Console and shell'),
+    rtio:t('实时 I/O','Real-time I/O'), serialization:t('序列化与校验','Serialization and checksums'),
+    algorithms:t('算法与信号处理','Algorithms and DSP')
   };
   const guideSections = [
     [t('从这里开始','Start here'), ['GETTING_STARTED','manual-lookup','build-troubleshooting']],

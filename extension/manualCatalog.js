@@ -49,11 +49,14 @@ const families = {
     ['flashing', /^(?:flash|signing|烧录|签名)/]
   ],
   kernel: [
-    ['threads', /^(?:thread|scheduling|smp|线程|调度)/],
-    ['sync', /^(?:synchronization|spinlock|locks?|同步)/],
-    ['memory', /^(?:app_memory|memory|mm[./]|multi_heap|内存)/],
+    ['threads', /^(?:thread|scheduling|smp|other\/thread_local_storage|线程|调度)/],
+    ['sync', /^(?:synchronization|spinlock|locks?|polling|other\/atomic|同步)/],
+    ['memory', /^(?:app_memory|memory|(?:internal\/)?mm[./]|multi_heap|内存)/],
     ['timer', /^(?:timing|timeutil|sys_clock|sleep|时钟|定时器)/],
-    ['ipc', /^(?:data_passing|ipc|消息)/]
+    ['ipc', /^(?:data_passing|ipc|消息)/],
+    ['structures', /^(?:data_structures|数据结构)/],
+    ['userspace', /^(?:usermode|syscall|用户态|用户空间|系统调用)/],
+    ['interrupts', /^(?:interrupts|irq|shared_irq|sw_isr|中断)/]
   ],
   drivers: peripherals,
   hardware: [
@@ -64,7 +67,10 @@ const families = {
   wireless: [
     ['mesh', /^mesh/],
     ['audio', /^(?:audio|音频)/],
-    ['gatt', /^gatt/]
+    ['classic', /^(?:classic|经典蓝牙)/],
+    ['gatt', /^(?:gatt|att[./]|services[./]|uuid|属性|服务)/],
+    ['controller', /^(?:controller|bluetooth-ctlr|hci|控制器)/],
+    ['connection', /^(?:conn[./]|connection|gap|l2cap|iso[./]|连接)/]
   ],
   network: [
     ['usb', /^usb/],
@@ -75,10 +81,34 @@ const families = {
     ['ip', /^(?:ip[46v_./]|net_ip|icmp|igmp|mld|dhcp|m?dns|udp|tcp)/],
     ['protocols', /^(?:protocols|coap|http|mqtt|lwm2m|quic|websocket|t?ftp|sntp|g?ptp|ppp|ocpp|ssh|rtp|协议)/]
   ],
+  storage: [
+    ['flash', /^(?:(?:fs\/)?fcb|flash|stream[./_]|nvmem|闪存)/],
+    ['filesystems', /^(?:file_system|fs[./]|zvfs|文件系统)/],
+    ['block', /^(?:disk|sd[./]|磁盘|块设备)/],
+    ['persistent', /^(?:settings|retention|secure_storage|kvss|nvs[./]|zms[./]|设置|持久化)/]
+  ],
+  security: [
+    ['safety', /^(?:safety|功能安全)/],
+    ['advisories', /^(?:vulnerabilities|reporting|漏洞)/],
+    ['hardening', /^(?:standards|control-flow-integrity|hardening|secure-coding|sensor-threat|标准|加固)/],
+    ['authentication', /^(?:authentication|(?:data\/)?jwt|身份认证)/],
+    ['crypto', /^(?:crypto|psa|加密|密码学)/],
+    ['trusted', /^(?:tfm|可信固件)/]
+  ],
   services: [
-    ['power', /^(?:pm[./]|power|cpu_freq|电源)/],
+    ['power', /^(?:pm[./]|power|cpu_freq|sys\/poweroff|电源)/],
     ['ipc', /^(?:ipc|zbus|messaging|消息)/],
-    ['memory', /^(?:mem_mgmt|memory_management|内存)/]
+    ['memory', /^(?:mem_mgmt|memory_management|sys\/(?:mem_|(?:sys_|multi_)?heap)|内存)/],
+    ['management', /^(?:mgmt|pmci|dfu|device_management|device_mgmt\/(?:mcumgr|smp_|dfu|ota|ec_host_cmd)|设备管理)/],
+    ['portability', /^(?:portability|posix|兼容层)/],
+    ['extensions', /^(?:llext|可加载扩展)/],
+    ['console', /^(?:shell|console|formatted_output|sys\/(?:cbprintf|printk)|控制台)/],
+    ['rtio', /^rtio[./]/],
+    ['serialization', /^(?:serialization|data\/(?:cobs|json)|crc|sys\/(?:base64|byteorder|crc)|序列化)/],
+    ['algorithms', /^(?:algorithms|dsp|math|sys\/(?:math|linear_range|minmax)|算法)/],
+    ['structures', /^(?:sys\/(?:bitarray|dlist|hash_map|min_heap|[ms]psc_|rb[./]|ring|set[./]|sf?list)|数据结构)/],
+    ['sync', /^sys\/(?:atomic|barrier|mutex|sem[./]|notify)/],
+    ['timer', /^sys\/(?:clock|time)/]
   ],
   debug: [
     ['testing', /^(?:test|twister|ztest|sca|测试)/],
@@ -101,9 +131,12 @@ function classify(file) {
   const fallback = /^(?:services|subsystems)\//.test(key) ? 'services' : 'other';
   const subject = /^index\./.test(key) ? 'intro' : subjects.find(([, pattern]) => pattern?.test(relative))?.[0] || fallback;
   const binding = relative.startsWith('dt-bindings/');
-  const stem = relative.replace(/^(?:build|develop|dt-bindings|kernel(?:\/services)?|hardware(?:\/peripherals)?|drivers?|构建|内核|驱动)\//, '')
+  const stem = relative
+    .replace(/^(?:storage|security|存储|安全|系统服务|服务|库)\//, '')
+    .replace(/^(?:build|develop|dt-bindings|kernel(?:\/services)?|hardware(?:\/peripherals)?|drivers?|构建|内核|驱动)\//, '')
     .replace(/^connectivity\//, '')
-    .replace(/^(?:networking|net|bluetooth|网络|蓝牙)\/(?:api\/)?/, '');
+    .replace(/^(?:networking|net|网络)\/(?:api\/)?/, '')
+    .replace(/^(?:bluetooth|蓝牙)\/(?:api\/|shell\/(?:host\/)?)?/, '');
   const rules = binding ? peripherals : families[subject];
   const facet = rules?.find(([, pattern]) => pattern.test(stem))?.[0] || (binding ? 'bindings' : 'general');
   // Put a section's own landing page ahead of nested indexes, then sort
