@@ -51,6 +51,16 @@
 .saved-kind {color:var(--vscode-textLink-foreground,LinkText);}
 .saved-path {grid-column:2;color:var(--vscode-descriptionForeground,GrayText);}
 .saved-feedback:not(:empty) {display:block;padding:.3em;}
+.saved-clear {margin:.15em .3em;}
+.saved-error {
+  display:block;
+  flex:1 1 100%;
+  order:3;
+  color:var(--vscode-errorForeground,CanvasText);
+  padding:.25em .3em;
+  overflow-wrap:anywhere;
+}
+.preview .preview-tools:has(> .saved-error[role=alert]) {flex-wrap:wrap;}
 .saved-row > button:last-child {font-size:1.2em;line-height:1.2;padding:.25em .45em;}
 @media (min-width:820px) and (min-height:450px) {
   .saved-sections {scroll-margin-block-start:0;}

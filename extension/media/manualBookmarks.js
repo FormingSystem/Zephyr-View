@@ -1,6 +1,6 @@
 'use strict';
 
-function createManualBookmarks({el,button,t,send,notify}) {
+function createManualBookmarks({el,button,t,send}) {
   const labels={guide:t('指南','Guide'),doc:t('文档','Docs'),api:'API'};
   const controls=new WeakMap();
   const toggle=button('',()=>{
@@ -32,10 +32,19 @@ function createManualBookmarks({el,button,t,send,notify}) {
   const list=el('div','saved-list');
   const feedback=el('small','saved-feedback');
   feedback.setAttribute('role','status');
+  const warning=el('small','saved-error');
+  warning.setAttribute('role','alert');
+  const clear=button(t('清除筛选','Clear filters'),()=>{
+    filter.value=source.value='';
+    render();
+    filter.focus({preventScroll:true});
+  });
+  clear.className='saved-clear';
+  clear.hidden=true;
   field.append(filter,source);
-  panel.append(field,list,feedback);
-  filter.addEventListener('input',render);
-  source.addEventListener('change',render);
+  panel.append(field,list,feedback,clear);
+  filter.addEventListener('input',()=>render());
+  source.addEventListener('change',()=>render());
   panel.addEventListener('keydown',event=>{
     if (event.key!=='Escape' || event.isComposing) return;
     event.stopPropagation();
@@ -73,14 +82,26 @@ function createManualBookmarks({el,button,t,send,notify}) {
     tools.append(pin);
   }
 
-  function render() {
-    list.replaceChildren();
+  function entryPath(entry) {
+    return [...entry.parents.map(parent=>parent.title),entry.file].join(' › ');
+  }
+
+  function render(countChange=0) {
+    warning.remove();
     const term=filter.value.trim().toLowerCase();
-    for (const entry of entries) {
-      const {kind,file,title,key}=entry;
-      if (source.value && source.value!==kind) continue;
-      const path=[...entry.parents.map(parent=>parent.title),file].join(' › ');
-      if (term && !(title+' '+path).toLowerCase().includes(term)) continue;
+    let rows=entries.filter(entry=>(!source.value || source.value===entry.kind) &&
+      (!term || (entry.title+' '+entryPath(entry)).toLowerCase().includes(term)));
+    // Keep useful filters. A newly saved item is always first in the host list.
+    const reset=countChange>0 ? rows[0]!==entries[0] : countChange<0 && !rows.length && entries.length>0;
+    if (reset) {
+      filter.value=source.value='';
+      rows=entries;
+    }
+    list.replaceChildren();
+    if (countChange>0 || reset) list.scrollTop=0;
+    for (const entry of rows) {
+      const {kind,title,key}=entry;
+      const path=entryPath(entry);
       const row=el('div','saved-row');
       const visit=button('',()=>send({type:'openBookmark',key}));
       visit.className='saved-open';
@@ -93,7 +114,9 @@ function createManualBookmarks({el,button,t,send,notify}) {
       row.append(visit,remove);
       list.append(row);
     }
-    feedback.textContent=list.childElementCount ? '' : t('没有匹配的收藏。','No saved sections match.');
+    clear.hidden=rows.length>0 || !entries.length;
+    feedback.textContent=reset ? t('已清除筛选，显示全部收藏。','Filters cleared to show all saved sections.')
+      : clear.hidden ? '' : t('没有匹配的收藏。','No saved sections match.');
   }
 
   function display() {
@@ -106,26 +129,33 @@ function createManualBookmarks({el,button,t,send,notify}) {
     bar=container;
     if (bar && entries.length && toggle.parentElement!==bar) bar.querySelector('.catalog-all').before(toggle);
     display();
-    if (key && !panel.hidden) list.querySelector('[data-key="'+CSS.escape(key)+'"]')?.focus({preventScroll:true});
+    if (!key) return;
+    const fallback=panel.hidden ? bar?.querySelector('[aria-pressed=true]') : list.querySelector('.saved-open') || filter;
+    const saved=!panel.hidden && list.querySelector('[data-key="'+CSS.escape(key)+'"]');
+    (saved || fallback)?.focus({preventScroll:true});
   }
 
   function update(data) {
+    if (data.error) {
+      const tools=document.querySelector('.preview-tools');
+      if (tools) tools.append(warning);
+      else field.after(warning);
+      warning.textContent=data.error==='full' ? t('收藏已满，请先移除一项。','Saved list full. Remove an item first.')
+        : t('无法更新收藏，请重试。','Could not update saved sections. Try again.');
+      return;
+    }
     if (data.type==='index' || !data.saved?.length) filter.value=source.value='';
     if (data.type==='index') {
       expanded=true;
       bar=undefined;
     }
-    if (data.error) {
-      notify(data.error==='full' ? t('收藏已满，请先移除一项。','Saved list full. Remove an item first.')
-        : t('无法更新收藏，请重试。','Could not update saved sections. Try again.'));
-      return;
-    }
     const focus=document.activeElement?.closest('.saved-row');
     const index=Array.from(list.children).indexOf(focus);
+    const previous=entries.length;
     entries=data.saved || [];
     toggle.textContent=t('★ 收藏','★ Saved')+' '+entries.length;
     for (const pin of document.querySelectorAll('.save-section')) mark(pin);
-    render();
+    render(entries.length-previous);
     attach(bar);
     if (index>=0) {
       const next=list.children[index] || list.lastElementChild;

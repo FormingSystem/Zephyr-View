@@ -172,8 +172,7 @@
     el,button,t,
     send(message) {
       if (current) host.postMessage({...message,session,sequence:current.sequence});
-    },
-    notify(message) {status.textContent=message;}
+    }
   });
   const topics=createManualTopics({
     el,button,t,choose:chooseTopic,openBook,clearFilter:clearTopicFilter,
