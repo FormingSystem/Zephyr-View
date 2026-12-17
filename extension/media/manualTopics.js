@@ -216,6 +216,31 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
       active?.setAttribute('aria-current','page');
       active?.closest('tr').classList.add('is-current');
     }
+    // One tab stop for the directory. Arrows move by row or between
+    // controls in the row, including the disclosure and header count.
+    const stop=target=>{
+      for (const control of table.querySelectorAll('button')) control.tabIndex=control===target ? 0 : -1;
+    };
+    stop(table.querySelector('[aria-current]') || table.querySelector('[data-read]'));
+    table.addEventListener('focusin',event=>{
+      if (event.target.matches('button')) stop(event.target);
+    });
+    table.addEventListener('keydown',event=>{
+      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !event.target.matches('button')) return;
+      const control=event.target;
+      const row=control.closest('tr');
+      const rows=[...table.rows].filter(entry=>entry.querySelector('button') && !entry.closest('[hidden]'));
+      const index=rows.indexOf(row);
+      const offset={ArrowUp:index-1,ArrowDown:index+1,Home:0,End:rows.length-1}[event.key];
+      let target;
+      if (offset!==undefined) target=rows[offset]?.querySelector('[data-read]');
+      else if (event.key==='ArrowLeft' || event.key==='ArrowRight') {
+        const cells=[...row.querySelectorAll('button')];
+        target=cells[cells.indexOf(control)+(event.key==='ArrowLeft' ? -1 : 1)];
+      } else return;
+      event.preventDefault();
+      target?.focus();
+    });
     return panel;
   }
 
@@ -228,7 +253,7 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     const attribute=visit.readLabel ? 'data-read' : 'data-jump';
     const row=panel.querySelector('['+attribute+'="'+CSS.escape(visit.jump)+'"]');
     row?.focus({preventScroll:true});
-    if (row && panel.classList.contains('matches')) row.scrollIntoView({block:'nearest'});
+    if (row && panel.matches('.workspace,.matches')) row.scrollIntoView({block:'nearest'});
   }
 
   // Keep the same 20-file budget as the catalog. Page choices fetch just

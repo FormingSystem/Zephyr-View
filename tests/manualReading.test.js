@@ -67,6 +67,21 @@ function read(page,file) {
       check(rail.offsetWidth===initial && rail.querySelector('[open] .chapter-row').textContent.includes('第二节'),
         'Reveal the chapter that is now selected');
     }
+    const allocator={...page.items[0],kind:'doc',edition:'guide',title:'内存管理',
+      references:['k_heap_alloc','k_mem_slab_alloc'],
+      markdown:{tokens:[{tag:'table',nesting:1},{tag:'tbody',nesting:1},
+        ...['k_heap_alloc','k_mem_slab_alloc'].flatMap(name=>[
+          {tag:'tr',nesting:1},{tag:'td',nesting:1},{text:name+'()',offset:0},
+          {tag:'td',nesting:-1},{tag:'tr',nesting:-1}]),
+        {tag:'tbody',nesting:-1},{tag:'table',nesting:-1}]}};
+    const request={kind:'doc',query:'',page:0,within:file};
+    send({...request,type:'query'});
+    send({...page,...request,items:[allocator],type:'results',session:1,sequence:2,loading:false});
+    if (!document.querySelector('.preview')) document.querySelector('.hit summary').click();
+    check(document.querySelectorAll('.allocation-track').length===2,'compare the two memory strategies');
+    const row=document.querySelectorAll('.allocator-choice')[1];
+    row.querySelector('td').click();
+    check(document.querySelector('.bar input').value==='k_mem_slab_alloc','row links to the corresponding API');
     document.body.dataset.result='pass';
   } catch (error) {document.body.dataset.result=error.message;}
 }

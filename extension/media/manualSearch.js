@@ -75,7 +75,8 @@
   for (const term of ['k_mutex_lock','CONFIG_SERIAL',t('消息队列','message queue'),'UML',t('调试','debug')]) {
     examples.append(button(term,()=>{remember();input.value=term;kind='all';search();input.focus();}));
   }
-  const wide=window.matchMedia('(min-width: 820px) and (min-height: 450px)');
+  const wide=window.matchMedia('(min-width: 59em) and (min-height: 450px)');
+  const bookLayout=window.matchMedia('(min-width: 75em) and (min-height: 450px)');
   const workspace=el('div','workspace');
   const matches=el('div','matches');
   const reader=el('aside','reader');
@@ -130,7 +131,16 @@
     else return;
     event.preventDefault();
   });
-  bar.append(back,forward,historyToggle,searchScope,input,reload);
+  const more=button('…',()=>toggleTools(!header.classList.contains('tools-open')));
+  more.className='manual-more';
+  more.title=t('搜索筛选与阅读工具','Search filters and reading tools');
+  more.setAttribute('aria-label',more.title);
+  more.setAttribute('aria-expanded','false');
+  function toggleTools(open) {
+    header.classList.toggle('tools-open',open);
+    more.setAttribute('aria-expanded',String(open));
+  }
+  bar.append(back,forward,historyToggle,searchScope,input,reload,more);
   barContainer.append(bar,historyPanel);
   const clearSubset=button('',()=>{
     if (!current || current.loading || !subset) return;
@@ -198,6 +208,8 @@
   matches.append(saved.panel,results,pages);
   workspace.append(matches,reader);
   const layout=createManualLayout({workspace,reader,matches,outline,button,el,t});
+  const reflow=trackManualPassage(workspace,reader,header,wide);
+  matches.dataset.chapters=t('本篇目录','In this article');
   selectTab();
   main.append(header,location,setting,workspace);
   function measureHeader() {
@@ -242,7 +254,8 @@
 
   function clearPage() {
     pendingTopic=undefined;
-    matches.querySelector(':scope > .catalog-directory')?.remove();
+    workspace.querySelector('.catalog-directory')?.remove();
+    toggleTools(false);
     outline.querySelector('.topic-books')?.remove();
     fileName.hidden=false;
     contents.collapse();
@@ -507,6 +520,7 @@
     pickerToggle=toggle;
     toggle.setAttribute('aria-expanded','true');
     const chapters=toggle===directoryPosition;
+    if (chapters && more.offsetWidth) toggleTools(true);
     (chapters ? statusLine : barContainer).append(historyPanel);
     historyPanel.classList.toggle('chapter-picker',chapters);
     historyPanel.setAttribute('aria-label',name);
@@ -635,6 +649,7 @@
   function finishWalk(control,inSection) {
     const item=selectedItem();
     if (!item) return;
+    if (more.offsetWidth) toggleTools(true);
     (control.disabled ? position : control).focus({preventScroll:true});
     if (kind==='example' && Boolean(item.inSection)!==inSection)
       changeContext(item,inSection);
@@ -691,6 +706,12 @@
   }
   window.addEventListener('keydown',event=>{
     if (lightbox.open || matchDialog.open || event.isComposing || event.defaultPrevented || event.ctrlKey || event.metaKey) return;
+    if (event.key==='Escape' && event.target!==input && more.offsetWidth && header.classList.contains('tools-open')) {
+      event.preventDefault();
+      toggleTools(false);
+      more.focus({preventScroll:true});
+      return;
+    }
     if (event.key==='/' && !event.altKey && !document.activeElement?.closest('input,textarea,select,[contenteditable]')) {
       event.preventDefault();
       input.focus({preventScroll:true});
@@ -2838,6 +2859,7 @@
       heading.className='preview-title';
       box.querySelector('.preview-title').replaceWith(heading);
     }
+    if (item.edition==='guide' && !item.clipped) compareAllocators(body,{el,button,t});
     box.append(body);
   }
 
@@ -3135,10 +3157,31 @@
     }
     if (!restore?.selected && !current.loading && (item.matchedReturnCode || item.focusReturns)) revealReturn(box);
   }
+  function placeDirectory(panel) {
+    if (bookLayout.matches && workspace.classList.contains('reading-file')) workspace.prepend(panel);
+    else matches.insertBefore(panel,results);
+  }
+  bookLayout.addEventListener('change',()=>{
+    if (!topicReader) return;
+    const panel=workspace.querySelector('.catalog-directory');
+    if (panel) placeDirectory(panel);
+  });
   wide.addEventListener('change',()=>{
     if (kind==='catalog') return;
-    const active=results.querySelector('.hit[open]') || (wide.matches ? results.firstElementChild : null);
-    if (active?.matches('.hit')) selectResult(active,true);
+    toggleTools(false);
+    const active=results.querySelector('.hit[open]');
+    const box=workspace.querySelector('.preview');
+    if (!box || !active) {
+      if (wide.matches && results.firstElementChild?.matches('.hit')) selectResult(results.firstElementChild);
+      return;
+    }
+    // Keep live forms, open examples and the actual paragraph being read.
+    const focus=box.contains(document.activeElement) ? document.activeElement : undefined;
+    (wide.matches ? reader : active).append(box);
+    if (wide.matches) reader.scrollTop=0;
+    else revealTitle(active);
+    reflow.restore();
+    focus?.focus({preventScroll:true});
   });
 
   function chapterRow(head,item,index,tag) {
@@ -3212,6 +3255,7 @@
       focus.focus({preventScroll:true});
     }
     if (target && previous.chapterControl && !directory.hidden) {
+      if (more.offsetWidth) toggleTools(true);
       const control=previous.chapterControl;
       const fallback=control===nextChapter ? previousChapter : nextChapter;
       (control.disabled ? fallback : control).focus({preventScroll:true});
@@ -3240,8 +3284,9 @@
       else window.scrollTo(0,previous.offset);
     }
     if (topicReader && !data.loading) {
-      if (previous?.jump) topics.focusRow(matches,previous);
+      if (previous?.jump) topics.focusRow(workspace,previous);
       if (previous?.bookControl) {
+        if (more.offsetWidth) toggleTools(true);
         const picker=outline.querySelector('.topic-books');
         const control=picker.querySelector(previous.bookControl);
         (control.disabled ? picker.querySelector('select') : control).focus({preventScroll:true});
@@ -3325,7 +3370,7 @@
     if (outline.querySelector('.topic-books')) return;
     const scope=topicReader;
     const panel=topics.directory(scope.groups,scope.directory,scope.jump,true);
-    matches.insertBefore(panel,results);
+    placeDirectory(panel);
     const active=panel.querySelector('[aria-current]');
     if (active) panel.scrollTop=active.getBoundingClientRect().top-panel.getBoundingClientRect().top-panel.clientHeight/2;
     fileName.hidden=true;
@@ -3463,6 +3508,7 @@
       kind=data.kind;page=data.page;within=data.within;group=data.group;subset=data.subset;topic=data.topic;subtopic=data.subtopic;
       selectTab();
     } else if (data.type==='index') {
+      status.setAttribute('role','status');
       signatures.clear();
       chapterRows=undefined;
       chapterPositions.clear();
@@ -3535,6 +3581,7 @@
       clearPage();
       progress.hidden=true;
       status.hidden=false;
+      status.setAttribute('role','alert');
       status.textContent=data.message;
     }
   });

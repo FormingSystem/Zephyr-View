@@ -224,6 +224,11 @@ function exercise(pages, zh) {
     const api=get('[data-jump="api.kernel"]');
     check(docs.offsetWidth && docs.textContent==='2' && api.textContent==='1','paired file totals');
     check(docs.closest('tr')===api.closest('tr'),'one row per topic');
+    const directoryTable=get('.catalog-directory table');
+    check([...directoryTable.querySelectorAll('button')].filter(b=>b.tabIndex===0).length===1,'a single tab stop in topic directory');
+    docs.focus();
+    docs.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+    check(document.activeElement===api && api.tabIndex===0 && docs.tabIndex===-1,'move between document and header actions');
     check(document.documentElement.scrollWidth<=innerWidth,'directory fits');
     api.click();
     check(messages.at(-1).topic==='api.kernel','open headers from directory');
@@ -231,6 +236,12 @@ function exercise(pages, zh) {
     check(messages.at(-1).within==='include/zephyr/kernel.h' && !get('.catalog-book'),'skip the header list');
     reply('apiBook');
     check(get('.hit[open]') && get('[data-jump="api.kernel"][aria-current=page]'),'open first API with its topic selected');
+    if (innerWidth>=1200) {
+      const left=get('.catalog-directory').getBoundingClientRect();
+      const center=get('.reader').getBoundingClientRect();
+      const right=get('.matches').getBoundingClientRect();
+      check(left.right<=center.left && center.right<=right.left && center.width>=540,'topics, reading area and chapters are separate panes');
+    }
     get('.bar button').click();
     reply('home');
     check(document.activeElement===get('[data-jump="api.kernel"]'),'restore directory position');
@@ -296,6 +307,10 @@ function exercise(pages, zh) {
     reply('radio');
     const books=get('.topic-books select');
     check(books.value==='0','back restores the prior article, not the destination');
+    if (get('.manual-more').offsetWidth) {
+      check(get('header').offsetHeight<=60,'reader header stays compact on small screens');
+      get('.manual-more').click();
+    }
     check(books.options.length===21 && books.offsetWidth && document.documentElement.scrollWidth<=innerWidth,'bounded file picker');
     books.value='20';
     books.dispatchEvent(new Event('change'));
@@ -554,7 +569,7 @@ test('wide and narrow manual views browse, filter, read and return in the select
       const after=script+'('+exercise.toString()+')('+JSON.stringify(pages).replaceAll('<','\\u003c')+','+zh+');</script>';
       const page=path.join(root,'index.html');
       await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));
-      for (const width of [360,850,960]) {
+      for (const width of [360,850,960,1400]) {
         const {stdout}=await promisify(execFile)(chrome,['--headless','--disable-gpu','--no-first-run',
           '--user-data-dir='+path.join(root,'profile'),'--window-size='+width+',700','--dump-dom',pathToFileURL(page).href],
         {windowsHide:true,timeout:15000});

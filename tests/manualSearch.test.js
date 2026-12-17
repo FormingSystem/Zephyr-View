@@ -3022,7 +3022,7 @@ function exercise(markdown) {
     send(data);
     check(!messages.some(message=>message.type==='open') && document.activeElement.matches('.preview') &&
       document.querySelector('.preview-title').textContent===item.title,'Enter reads the final result inside the manual');
-    if (innerWidth>=820) check(document.querySelector('.preview-title').textContent==='k_mutex_lock','refresh provisional preview');
+    if (innerWidth>=944) check(document.querySelector('.preview-title').textContent==='k_mutex_lock','refresh provisional preview');
     check(document.querySelector('details').open && !document.querySelector('img'),'safe inline preview');
     send({...data,session:3,items:[]});
     document.querySelector('.preview button').click();
@@ -3045,7 +3045,7 @@ function exercise(markdown) {
     check(document.activeElement.matches('.preview') && messages.at(-1).type==='search','queued Enter previews the stable hit');
     send({...data,query:'second',sequence:2,kind:'api'});
     check(messages.filter(m=>m.type==='open').length===1,'only explicit source actions open files');
-    const wide=innerWidth>=820;
+    const wide=innerWidth>=944;
     const doc={id:8,kind:'doc',title:'Using a mutex',file:'doc/mutexes.rst',line:77,match:'mutex',
       preview:'A mutex. Another mutex.\nUse k_mutex_lock and <bad_tag>.\n'+'x\n'.repeat(120),
       references:['k_mutex_lock'],snippet:'See k_mutex_lock'};
@@ -4631,7 +4631,7 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
       indented:display(index.occurrence(first,3)),quoted:display(index.occurrence(first,4))}).replaceAll('<','\\u003c');
     const after='<script nonce="'+nonce+'">('+exercise.toString()+')('+markdown+');</script>';
     await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));
-    for (const width of [360,860]) {
+    for (const width of [360,860,1024]) {
       const {stdout}=await promisify(execFile)(chrome,['--headless','--disable-gpu','--no-first-run',
         '--user-data-dir='+path.join(dir,'profile'),'--window-size='+width+',700','--dump-dom',pathToFileURL(page).href],
       {windowsHide:true,timeout:15000});
