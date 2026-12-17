@@ -3050,6 +3050,13 @@
       box.append(path);
     }
     box.append(tools,source);
+    if (item.referenceOnly) {
+      const warning=el('p','edition-note',t(
+        '参考译文。当前工程原文与翻译依据未能匹配，版本差异请通过“打开原文”核对。',
+        'Reference translation. The local source could not be matched to this edition. Use “Open file” to check differences.'));
+      warning.setAttribute('role','note');
+      box.append(warning);
+    }
     if (scrollingTitle) box.append(title);
     if (item.isr && !current.loading) {
       const tag=button(item.isr.marker+' · L'+item.isr.line+' ↗',()=>{

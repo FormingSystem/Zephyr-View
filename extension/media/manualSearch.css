@@ -359,6 +359,10 @@ small,.context,.empty {font-size:.95em;color:var(--vscode-descriptionForeground,
   padding:.4em .7em;
 }
 .source .address {flex:1 1 16em;min-width:0;}
+.edition-note {
+  border-inline-start:3px solid var(--vscode-editorWarning-foreground,currentColor);
+  margin:.6em .4em;padding:.5em .85em;background:var(--vscode-textBlockQuote-background,rgba(128,128,128,.08));
+}
 .api-dependencies {margin:0 .45em .7em;display:flex;flex-wrap:wrap;align-items:center;gap:.25em .8em;}
 .api-dependencies>span {display:flex;align-items:center;gap:.4em;min-width:0;}
 .api-dependency {min-width:0;font-family:var(--vscode-editor-font-family,monospace);overflow-wrap:anywhere;}

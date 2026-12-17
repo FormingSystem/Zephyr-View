@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs/promises');
+const {createHash} = require('node:crypto');
 const path = require('node:path');
 const {promisify} = require('node:util');
 const {localizedFields} = require('./manualApiFields');
@@ -52,10 +53,40 @@ function language(file, text) {
   const tag = /\.(en|zh(?:-cn)?)\.(?:rst|md)$/i.exec(file) || /\/(en|zh(?:-cn)?)\//i.exec(file);
   if (tag) return tag[1].toLowerCase() !== 'en';
   // Look at prose, not a Chinese project path, code comments or link URLs.
-  const sample = text.slice(0, 24000)
-    .replace(/^(?:\x60{3}|~~~)[^\n]*\n[\s\S]*?^(?:\x60{3}|~~~).*$/gm, '')
-    .replace(/<!--[\s\S]*?-->|\]\([^)]+\)|^\s*\.\. _[^:\n]+:.*$/gm, '');
-  return han.test(sample);
+  const sample = text.slice(0, 24000);
+  if (!han.test(sample)) return false;
+  const prose = sample.replace(/<!--[\s\S]*?-->|\]\([^)]+\)/g, '');
+  let fence;
+  let literalIndent;
+  for (const line of prose.split(/\r?\n/)) {
+    const trimmed = line.trimStart();
+    if (!trimmed) continue;
+    if (fence) {
+      if (trimmed.startsWith(fence) && !trimmed.slice(fence.length).trim()) fence = undefined;
+      continue;
+    }
+    fence = /^(?:\x60{3,}|~{3,})/.exec(trimmed)?.[0];
+    if (fence) continue;
+    const indent = line.length - trimmed.length;
+    if (literalIndent !== undefined && indent > literalIndent) continue;
+    literalIndent = undefined;
+    if (file.endsWith('.rst')) {
+      if (/^\.\.\s+(?:code(?:-block)?|sourcecode|literalinclude|parsed-literal)::/.test(trimmed)) {
+        literalIndent = indent;
+        continue;
+      }
+      if (/::\s*$/.test(trimmed) && !trimmed.startsWith('.. ')) literalIndent = indent;
+      if (/^\.\. _[^:]+:/.test(trimmed)) continue;
+    }
+    if (han.test(trimmed.replace(/\x60+[^\x60]+\x60+/g, ''))) return true;
+  }
+  return false;
+}
+
+function matchesReference(text, fingerprint) {
+  if (!fingerprint) return false;
+  const source = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  return createHash('sha256').update(source).digest('hex') === fingerprint;
 }
 
 // A vendor fork may use the same filename for a different manual.
@@ -82,12 +113,16 @@ class ManualEditions {
     const originalChinese = language(file, text);
     // Keep project-authored translations and technical identifiers intact.
     if (key === memoryIndex && !originalChinese && sameChapter(text, 'Memory Management')) {
-      return {text: this.memory, edition: 'guide'};
+      return {text: this.memory, edition: 'guide',
+        referenceOnly: this.chinese && !matchesReference(text, this.docs.fingerprints?.[key])};
     }
     if (originalChinese === this.chinese) return;
     if (this.docs?.pages[key] && file.endsWith('.rst') && sameChapter(text, this.docs.titles[key])) {
       const version = key === 'doc/hardware/arch/tricore' ? undefined : this.docs.version;
-      return {text: this.docs.pages[key], edition: 'translation', version};
+      // A matching title alone does not establish that a vendor checkout
+      // agrees with the reference text. Flag all sections, even deep links.
+      return {text: this.docs.pages[key], edition: 'translation', version,
+        referenceOnly: !matchesReference(text, this.docs.fingerprints?.[key])};
     }
     const heading = this.chinese ? '暂无中文译文' : 'English edition unavailable';
     const note = this.chinese

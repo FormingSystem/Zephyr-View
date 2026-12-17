@@ -1724,7 +1724,7 @@ class ManualIndex {
       parseGuide(file,localized?.text ?? text,emit,localized ? true : undefined);
     }
     this.sources.set(file,{kind,pathKey:file.toLowerCase(),start,count:this.rows.length-start,bytes,groups,anchors,firstHeading,
-      edition:localized?.edition,version:localized?.version});
+      edition:localized?.edition,version:localized?.version,referenceOnly:localized?.referenceOnly});
   }
 
   // Preserve the original file order and reuse the other parsed rows. A
@@ -1751,8 +1751,8 @@ class ManualIndex {
     }
     this.bytes += update.bytes - source.bytes;
     source.bytes = update.bytes;
-    const {groups,anchors,firstHeading,edition,version}=update.sources.get(file);
-    Object.assign(source,{groups,anchors,firstHeading,edition,version,headings:undefined});
+    const {groups,anchors,firstHeading,edition,version,referenceOnly}=update.sources.get(file);
+    Object.assign(source,{groups,anchors,firstHeading,edition,version,referenceOnly,headings:undefined});
     if (source.count === update.rows.length) {
       update.rows.forEach((row,i)=>{
         const id=source.start+i;
@@ -2535,6 +2535,31 @@ class ManualIndex {
     return {file,index,title:row.title.slice(0,180),line:row.line};
   }
 
+  // Parent headings without prose still need a destination when opened
+  // from a bookmark, search result or an in-manual link. Use only direct
+  // children and leave the complete tree to the outline.
+  sectionLinks(row,id,source,markdown) {
+    const {tokens}=markdown;
+    const tag=tokens[0]?.tag;
+    if (!/^h[1-6]$/.test(tag) || tokens.at(-1)?.tag!==tag || tokens.at(-1).nesting!==-1) return markdown;
+    const parent=id-source.start;
+    const links=[];
+    for (let index=parent+1;index<source.count && links.length<12;index++) {
+      const child=this.rows[source.start+index];
+      if (child.depth<=row.depth) break;
+      if (child.parents?.at(-1)?.index!==parent) continue;
+      links.push(this.chapter(row.file,index));
+    }
+    if (!links.length) return markdown;
+    const expanded=[...tokens,{tag:'ul',nesting:1}];
+    for (const chapter of links) {
+      expanded.push({tag:'li',nesting:1},{tag:'a',nesting:1,chapter},
+        {text:chapter.title,generated:true},{tag:'a',nesting:-1},{tag:'li',nesting:-1});
+    }
+    expanded.push({tag:'ul',nesting:-1});
+    return {...markdown,tokens:expanded};
+  }
+
   rstChapter(file,role,content) {
     if (role==='glob') return this.rstGlob(file,content);
     const named=/^([^<>]+?)\s*<([^<>]+)>$/.exec(content);
@@ -2731,6 +2756,7 @@ class ManualIndex {
     const snippet=prose && (!rst || hit>=0) ? excerpt(prose,hit) : summary || excerpt(body,found);
     return {id, kind, file, title:title.slice(0,180), line:location, match,
       ...((row.edition || source.edition) && {edition:row.edition || source.edition,version:row.version || source.version}),
+      ...(source.referenceOnly && {referenceOnly:true}),
       ...(group && {group}),
       ...(kind==='api' && this.backlinks.has(title) && {backlinks:this.backlinks.get(title)}),
       ...(types && {signatureTypes:types.map(type=>type.name)}),
@@ -2745,7 +2771,7 @@ class ManualIndex {
       ...(expanded && {inSection:true}),
       ...(settings.length && {settings}),
       ...(formatted?.tableRows && {tableRows:formatted.tableRows}),
-      ...(markdown && {markdown}),
+      ...(markdown && {markdown:kind==='doc' && complete && !block ? this.sectionLinks(row,id,source,markdown) : markdown}),
       ...(examples.length && {examples}),
       ...(focus && {currentExample:examples.findIndex(sample=>sample.start===focus.start-begin)}),
       ...(declaration>0 && {declaration}),...(!complete && {clipped:true})};

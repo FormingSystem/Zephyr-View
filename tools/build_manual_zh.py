@@ -2,6 +2,7 @@
 
 import argparse
 import gzip
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -27,6 +28,10 @@ INLINE = re.compile(
 )
 FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
 NAVIGATION = re.compile(r'^#{2,6} (?:原文相关链接|原文外链核对|原文相关参考|译注)$')
+PICTURE = re.compile(
+    r'^[ \t]*\.\. (?:image|figure)::[ \t]+([a-zA-Z0-9./_~-]+\.(?:svg|png|gif|jpe?g|webp))[ \t]*$',
+    re.IGNORECASE | re.MULTILINE,
+)
 
 # The translation of the dynamic Kconfig site is a table of links to 437
 # separate books. Keep the lookup instructions instead of dead book links.
@@ -101,13 +106,43 @@ def heading(key, raw):
     return f'{title} 使用指南'
 
 
-def rewrite_links(key, filename, titles, paths):
+def chapter_source(doc, key):
+    """Keep only a normalized fingerprint and unambiguous checkout image paths."""
+    chapter = (doc / (key + '.rst')).resolve()
+    if not chapter.is_relative_to(doc) or not chapter.is_file():
+        return None, {}
+    source = chapter.read_text(encoding='utf-8-sig')
+    digest = hashlib.sha256(source.encode('utf-8')).hexdigest()
+    images = {}
+    for link in PICTURE.findall(source):
+        base = doc if link.startswith('/') else chapter.parent
+        image = (base / link.lstrip('/')).resolve()
+        if not image.is_relative_to(doc) or not image.is_file():
+            continue
+        # Sphinx flattens the image directory. Two different diagrams can have
+        # the same basename, so never use order alone to choose between them.
+        name = posixpath.basename(link)
+        if images.setdefault(name, link) != link:
+            images[name] = None
+    return digest, images
+
+
+def rewrite_links(key, filename, titles, paths, images):
     def replace(match):
         if match['code']:
             return match.group()
         label = GLOSS.sub(trim_gloss, match['label'].strip())
         link = match['href'].strip('<>')
         relative = unquote(link.split('#')[0])
+        if match['image']:
+            # The reader resolves this path against the current workspace.
+            # Translation-project paths and external URLs never reach the UI.
+            if images is None:
+                return label
+            src = images.get(posixpath.basename(relative))
+            if src and not re.search(r'[:\\]', relative) and not relative.startswith('/'):
+                return f'![{label}]({src})'
+            return f'{label}（当前手册未收录此图）'
         if link.startswith(SITE):
             target = unquote(urlsplit(link).path.removeprefix('/latest/')).removesuffix('.html')
         else:
@@ -118,7 +153,7 @@ def rewrite_links(key, filename, titles, paths):
         identifier = label.startswith('`') or re.fullmatch(r'[\w.-]+(?:\(\))?', label)
         if target == 'kconfig' and 'CONFIG_' in label:
             return label
-        if target in titles and not match['image']:
+        if target in titles:
             if not identifier and not CHINESE.search(label):
                 label = titles[target]
             # The original Sphinx anchors need not exist in the translation.
@@ -168,7 +203,9 @@ def render(body, title, replace):
         line = line.replace('（Not-Recently-Used，最近未使用）', '（最近未使用）')
         line = GLOSS.sub(trim_gloss, INLINE.sub(replace, line)).rstrip()
         if not CHINESE.search(line) and '`' not in line and '|' not in line:
-            if len(re.findall(r'[A-Za-z]{3,}', line)) >= 4:
+            # Chapter paths (e.g. cmake-ref/module/arch.rst) are not prose.
+            visible = INLINE.sub(lambda m: m['label'] or '', line)
+            if len(re.findall(r'[A-Za-z]{3,}', visible)) >= 4:
                 continue
         if line or lines[-1]:
             lines.append(line)
@@ -177,7 +214,7 @@ def render(body, title, replace):
     return '\n'.join(lines) + '\n'
 
 
-def compile_manual(root):
+def compile_manual(root, zephyr_base=None):
     root = root.resolve()
     inventory = json.loads((root / 'inventory.json').read_text(encoding='utf-8-sig'))
     records = dict(entries(inventory))
@@ -186,13 +223,21 @@ def compile_manual(root):
     articles = {key: load_text(root, item) for key, item in records.items()}
     titles = {key: heading(key, body.partition('\n')[0]) for key, body in articles.items()}
     paths = {item['translation']: key for key, item in records.items()}
+    doc = (zephyr_base / 'doc').resolve() if zephyr_base else None
+    if doc and not doc.is_dir():
+        raise ValueError('Expected a Zephyr source tree with a doc directory')
     pages = {}
+    fingerprints = {}
     for key, body in articles.items():
-        replace = rewrite_links(key, records[key]['translation'], titles, paths)
+        digest, images = chapter_source(doc, key) if doc else (None, None)
+        if digest:
+            fingerprints['doc/' + key] = digest
+        replace = rewrite_links(key, records[key]['translation'], titles, paths, images)
         pages['doc/' + key] = KCONFIG if key == 'kconfig' else render(body, titles[key], replace)
     manual = {
         'version': inventory['site_version'].split()[0],
         'titles': {'doc/' + key: item['title'] for key, item in records.items()},
+        'fingerprints': fingerprints,
         'pages': pages,
     }
     payload = json.dumps(manual, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
@@ -205,10 +250,12 @@ def compile_manual(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path, help='Translation directory containing inventory.json')
+    parser.add_argument('--zephyr-base', type=Path, required=True,
+                        help='Reference Zephyr checkout for source fingerprints and local image paths')
     parser.add_argument('--output', type=Path, default=Path(__file__).resolve().parents[1] /
                         'extension/manual/zh-cn.json.gz')
     args = parser.parse_args()
-    result = compile_manual(args.directory)
+    result = compile_manual(args.directory, args.zephyr_base)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(result)
 

@@ -1,4 +1,5 @@
 import gzip
+import hashlib
 import json
 from pathlib import Path
 import posixpath
@@ -29,10 +30,10 @@ class ManualBuildTest(unittest.TestCase):
         text = f'<!-- SPDX-License-Identifier: Apache-2.0 -->\n<!-- {url} -->\n{body}'
         (self.root / filename).write_text(text, encoding='utf-8')
 
-    def build(self):
+    def build(self, zephyr_base=None):
         inventory = {'records': self.records, 'site_version': '4.5.0-rc1 (main/latest)'}
         (self.root / 'inventory.json').write_text(json.dumps(inventory), encoding='utf-8')
-        return compile_manual(self.root)
+        return compile_manual(self.root, zephyr_base)
 
     def test_local_links_and_source_matching_without_navigation(self):
         self.article('kernel/memory_management/heap', 'Memory Heaps', 'P002.md',
@@ -84,6 +85,33 @@ k_heap_alloc(heap, size, K_NO_WAIT);
         with self.assertRaisesRegex(ValueError, 'Apache-2.0'):
             self.build()
 
+    def test_images_use_unambiguous_local_source_paths_only(self):
+        key = 'kernel/index'
+        self.article(key, 'Kernel', 'kernel.md', '''# 内核
+
+![线程状态](images/thread.svg)
+![本地同名](images/duplicate.png)
+![外部插图](https://example.org/thread.svg)
+![目录外](images/outside.svg)
+![缺图](images/missing.png)
+''')
+        chapter = self.root / 'doc' / 'kernel'
+        (chapter / 'img').mkdir(parents=True)
+        for file in ['img/thread.svg', 'img/duplicate.png', 'duplicate.png', '../../outside.svg']:
+            (chapter / file).write_bytes(b'')
+        source = ('Kernel\n######\n\n.. image:: img/thread.svg\n'
+                  '.. figure:: img/duplicate.png\n.. image:: duplicate.png\n'
+                  '.. image:: ../../outside.svg\n.. image:: missing.png\n')
+        origin = chapter / 'index.rst'
+        origin.write_bytes(source.replace('\n', '\r\n').encode('utf-8-sig'))
+        data = json.loads(gzip.decompress(self.build(self.root)))
+        self.assertEqual(data['fingerprints']['doc/kernel/index'],
+                         hashlib.sha256(source.encode('utf-8')).hexdigest())
+        page = data['pages']['doc/kernel/index']
+        self.assertEqual(re.findall(r'!\[.*?\]\((.*?)\)', page), ['img/thread.svg'])
+        self.assertEqual(page.count('当前手册未收录此图'), 4)
+        self.assertNotIn('example.org', page)
+
     def test_bundled_manual_has_localized_articles_and_internal_links(self):
         packed = (ROOT / 'extension/manual/zh-cn.json.gz').read_bytes()
         data = json.loads(gzip.decompress(packed))
@@ -92,6 +120,9 @@ k_heap_alloc(heap, size, K_NO_WAIT);
         self.assertEqual(data['titles'][HEAP], 'Memory Heaps')
         self.assertTrue(pages[HEAP].startswith('# 内存堆\n'))
         self.assertIn('k_heap_alloc', pages[HEAP])
+        self.assertRegex(data['fingerprints'][HEAP], r'^[0-9a-f]{64}$')
+        self.assertIn('![官方线程状态图](thread_states.svg)', pages['doc/kernel/services/threads/index'])
+        self.assertIn('[arch](module/arch.rst)', pages['doc/build/cmake-ref/index'])
         for key, body in pages.items():
             self.assertRegex(body.partition('\n')[0], r'^# .*[\u3400-\u9fff]', key)
             self.assertNotRegex(body, r'reading-navigation:|file:///|对应官方文档源码：', key)
