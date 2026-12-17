@@ -138,7 +138,7 @@ function createManual(api,context,target) {
   let panel, worker, ready, session = 0, root, items = new Map(), revision = 0;
   let prepareImage, pendingRefresh, fromDiagram, setting, latestPage, section, readPicture;
   const configuration = new ManualConfiguration(api,refreshSetting);
-  let request = {query:'',kind:'all',page:0,sequence:0};
+  let request = {query:'',kind:'catalog',page:0,sequence:0};
   const post = message => panel?.webview.postMessage(message);
   // The worker owns link targets. The webview receives only their indices and
   // displayable guide images, with null placeholders to preserve numbering.
@@ -152,8 +152,12 @@ function createManual(api,context,target) {
     return {...item,markdown:{tokens,...(ranks && {ranks}),...(pictures.length && {pictures}),images:images.map(src=>
       guideImage(api,panel.webview,context.extensionUri,item,src) ?? null)}};
   }
+  function requestedSetting() {
+    // A catalog query only filters indexed documents, even for CONFIG_*.
+    return request.kind==='catalog' ? undefined : settingName(request.query);
+  }
   function refreshSetting() {
-    if (!ready || !worker || (!settingName(request.query) && !section)) return;
+    if (!ready || !worker || (!requestedSetting() && !section)) return;
     section = setting = undefined;
     request = {...request,sequence:request.sequence+1};
     items.clear();
@@ -171,7 +175,9 @@ function createManual(api,context,target) {
   }
   function fail(error) {
     stop();
-    post({type:'error',message:error.message});
+    const message=t('无法读取手册，请重建索引。','Cannot read the manual. Rebuild the index.');
+    console.error('Zephyr View · '+message,error);
+    post({type:'error',message});
   }
   function refresh(force = false) {
     pendingRefresh = updateIndex(force);
@@ -197,7 +203,7 @@ function createManual(api,context,target) {
     if (!ready || current !== revision) return;
     if (!force && worker && base === root) {
       bindImage(current,base,read);
-      if (section || settingName(request.query)) {
+      if (section || requestedSetting()) {
         const hit = section || setting;
         void prepareImage().then(changed => {
           if (changed && hit && hit === (section || setting) && current === revision) refreshSetting();
@@ -215,6 +221,7 @@ function createManual(api,context,target) {
     delete request.within;
     delete request.group;
     delete request.subset;
+    delete request.topic;
     post({type:'index',root,version,session});
     const active = worker = new Worker(path.join(__dirname,'manualIndex.js'),{
       workerData:{task:'zephyr-view:manual',root,extension:context.extensionUri.fsPath,chinese,request},execArgv:[]
@@ -263,7 +270,7 @@ function createManual(api,context,target) {
     // worker belonging to the final resolved checkout may publish that page.
     if (worker !== active || data.sequence !== request.sequence) return;
     const page=latestPage=Symbol();
-    const name = settingName(request.query);
+    const name = requestedSetting();
     let pending,row;
     do {
       pending = pendingRefresh;
@@ -336,19 +343,21 @@ function createManual(api,context,target) {
   async function receive(message) {
     if (message?.type === 'ready') {
       ready = true;
-      post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group,subset:request.subset});
+      post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group,subset:request.subset,topic:request.topic});
       return refresh(true);
     }
     if (!ready || !message) return;
     if (['manualLink','manualImage','manualPicture'].includes(message.type)) return openResource(message);
     if (message.type === 'reload') return refresh(true);
     if (message.type === 'search' && typeof message.query === 'string' &&
-        ['all','api','doc','guide','example','error','type','isr','dependency','backlink'].includes(message.kind)) {
+        ['catalog','all','api','doc','guide','example','error','type','isr','dependency','backlink'].includes(message.kind)) {
       request = {query:message.query.slice(0,120), kind:message.kind, page:Number.isSafeInteger(message.page) ? message.page : 0,
-        subset:typeof message.subset==='string' && message.subset.length<=120 ? message.subset.trim() || undefined : undefined,
+        topic:message.kind==='catalog' && typeof message.topic==='string' &&
+          /^(?:guide|(?:doc|api)\.[a-z]{1,24})$/.test(message.topic) ? message.topic : undefined,
+        subset:message.kind!=='catalog' && typeof message.subset==='string' && message.subset.length<=120 ? message.subset.trim() || undefined : undefined,
         group:message.kind==='api' && typeof message.within==='string' && typeof message.group==='string'
           && /^[\w.-]+$/.test(message.group) ? message.group : undefined,
-        within:!['example','error','type','isr','dependency','backlink'].includes(message.kind) && typeof message.within==='string' ? message.within : undefined,
+        within:!['catalog','example','error','type','isr','dependency','backlink'].includes(message.kind) && typeof message.within==='string' ? message.within : undefined,
         sequence:request.sequence+1};
       section=undefined;
       items.clear();
@@ -476,13 +485,13 @@ function createManual(api,context,target) {
       ? resource.sourceColumn : undefined;
     const beside = sourceColumn ?? api.ViewColumn.Beside;
     if (query) request = {query,kind:'all',page:0,sequence:request.sequence+1};
-    else if (!panel) request = {query:'',kind:'all',page:0,sequence:0};
+    else if (!panel) request = {query:'',kind:'catalog',page:0,sequence:0};
     if (panel) {
       if (fromStudio) fromDiagram = true;
       const coversDiagram = fromStudio && resource.diagramColumn && panel.viewColumn === resource.diagramColumn;
       panel.reveal(coversDiagram ? beside : panel.viewColumn);
       if (ready) {
-        post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group,subset:request.subset});
+        post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group,subset:request.subset,topic:request.topic});
         if (query) worker?.postMessage(request);
         return refresh().catch(fail);
       }
@@ -496,7 +505,11 @@ function createManual(api,context,target) {
     const update = () => refresh().catch(fail);
     const listeners = [
       panel.webview.onDidReceiveMessage(message=>receive(message).catch(error=>{
-        if (message?.type === 'open' || message?.type === 'openSetting') return api.window.showWarningMessage(error.message);
+        if (message?.type === 'open' || message?.type === 'openSetting') {
+          const warning=t('无法打开原文，请重建索引后重试。','Cannot open the source. Rebuild the index and try again.');
+          console.error('Zephyr View · '+warning,error);
+          return api.window.showWarningMessage(warning);
+        }
         fail(error);
       })),
       target.onDidChangeTreeData(update),

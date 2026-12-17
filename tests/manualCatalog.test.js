@@ -1,0 +1,194 @@
+'use strict';
+
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const {pathToFileURL} = require('node:url');
+const {execFile} = require('node:child_process');
+const {promisify} = require('node:util');
+const {ManualIndex} = require('../extension/manualIndex');
+const {createManual, markup} = require('../extension/manualSearch');
+
+const catalog = {kind:'catalog', page:0, query:''};
+
+test('topic groups count documents once and use file-relative chapters after incremental edits', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'zv-catalog-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const index = new ManualIndex();
+  const file = 'doc/zh/kernel/locks.md';
+  index.add('guide','GETTING_STARTED.md','# 开始\n\n## 选择目标');
+  index.add('doc',file,'# 并发\n\n## 工作队列\n\n## 互斥锁\n\n## 其他互斥锁');
+  index.add('doc','doc/kernel/index.rst','Kernel\n======');
+  index.add('doc','doc/build/dts.md','# 设备树');
+  index.add('doc','doc/架构专栏.md','# 架构');
+  index.add('api','include/zephyr/kernel.h','/** Take a lock. */ int k_mutex_lock(void);');
+  const home = index.search(catalog);
+  assert.deepEqual(home.catalog.groups,[
+    {id:'guide',count:1},{id:'doc.kernel',count:2},{id:'doc.build',count:1},
+    {id:'doc.other',count:1},{id:'api.kernel',count:1}
+  ]);
+  assert.equal(home.catalog.entries[0].count,2);
+  assert.deepEqual(home.items,[]);
+  const kernel = {...catalog,topic:'doc.kernel'};
+  const byName = {...kernel,query:'互斥锁'};
+  assert.equal(index.search(kernel).catalog.entries[0].title,'Kernel');
+  const matches=index.search(byName);
+  assert.deepEqual(matches.catalog.entries,[{file,kind:'doc',title:'并发',count:4,index:2,hit:'互斥锁'}]);
+  assert.equal(index.search({...byName,topic:'api.kernel'}).catalog.entries[0].title,'kernel.h');
+  assert.equal(index.search({...byName,topic:'doc.build'}).counts.catalog,0);
+  assert.equal(index.search({...byName,topic:'constructor'}).counts.catalog,0);
+  assert.equal(index.search({query:'互斥锁'}).counts.all,3);
+  await fs.mkdir(path.dirname(path.join(root,file)),{recursive:true});
+  await fs.writeFile(path.join(root,file),'# 内核\n\n## 互斥锁');
+  assert.equal(await index.updateFile(root,file),true);
+  assert.deepEqual(index.search(byName).catalog.entries,[{file,kind:'doc',title:'内核',count:2,index:1,hit:'互斥锁'}]);
+});
+
+test('nested Zephyr services and hardware manuals appear under their own topics',()=>{
+  const index=new ManualIndex();
+  for (const [file,topic] of [
+    ['services/connectivity/bluetooth/index','wireless'],
+    ['services/connectivity/networking/index','network'],
+    ['services/storage/file_system/index','storage'],
+    ['hardware/peripherals/uart','drivers'],
+    ['kernel/drivers/index','drivers'],
+    ['zh-CN/build/dts','build'],
+    ['develop/debug/index','debug'],
+    ['services/shell/index','services']
+  ]) {
+    index.add('doc','doc/'+file+'.rst','Overview\n========');
+    const {entries}=index.search({...catalog,topic:'doc.'+topic}).catalog;
+    assert.ok(entries.some(book=>book.file==='doc/'+file+'.rst'),file);
+  }
+});
+
+test('topic browsing sends at most 20 titles, keeps the headings in the worker and reuses the catalog',()=>{
+  const index = new ManualIndex();
+  for (let i=0;i<47;i++) index.add('doc','doc/connectivity/bluetooth/b'+i+'.md','# Radio '+i+'\n\n## Section\n\nPrivate payload');
+  const first = index.search(catalog);
+  const last = index.search({...catalog,page:20});
+  assert.equal(first.catalog.groups[0].id,'doc.wireless');
+  assert.equal(first.catalog.groups,last.catalog.groups);
+  assert.equal(first.catalog.entries.length,20);
+  assert.equal(last.catalog.entries.length,7);
+  assert.equal(last.start,40);
+  assert.doesNotMatch(JSON.stringify(first),/Private payload/);
+  index.add('doc','doc/drivers/spi.md','# SPI');
+  assert.equal(index.search(catalog).catalog.groups.length,2);
+});
+
+test('the host opens the localized catalog without a checkout and keeps scoped search separate from symbol lookup',async t=>{
+  const event=()=>({dispose(){}});
+  let send,close,notify;
+  const panel={
+    webview:{asWebviewUri:String,cspSource:'file:',onDidReceiveMessage:fn=>{send=fn;return event();},
+      postMessage:data=>{if ((data.type==='results' && !data.loading) || data.type==='error') notify(data);}},
+    onDidDispose:fn=>{close=fn;},dispose:()=>close(),reveal(){}
+  };
+  const api={
+    env:{language:'zh-cn'},workspace:{isTrusted:false,onDidChangeWorkspaceFolders:event,onDidSaveTextDocument:event},
+    ViewColumn:{Active:1,Beside:2},Uri:{joinPath:(base,...args)=>path.join(base.fsPath || base,...args)},
+    window:{createWebviewPanel:()=>panel}
+  };
+  const manual=createManual(api,{extensionUri:{fsPath:path.resolve(__dirname,'../extension')}},
+    {folder:()=>undefined,onDidChangeTreeData:event});
+  t.after(()=>manual.dispose());
+  const read=async action=>{
+    const result=new Promise(resolve=>{notify=resolve;});
+    await action();
+    const data=await result;
+    assert.equal(data.type,'results',data.message);
+    return data;
+  };
+  manual.open();
+  const home=await read(()=>send({type:'ready'}));
+  assert.equal(home.kind,'catalog');
+  assert.equal(home.catalog.active,'guide');
+  assert.match(home.catalog.entries[0].title,/入门/);
+  assert.ok(home.catalog.entries.every(row=>!row.file.endsWith('.en.md')));
+  const filtered=await read(()=>send({...catalog,type:'search',topic:'guide',query:'线程'}));
+  assert.equal(filtered.topic,'guide');
+  assert.ok(filtered.catalog.entries.some(row=>row.file==='guides/threads.md'));
+  const symbol=await read(()=>manual.open({apiName:'k_mutex_lock'}));
+  assert.equal(symbol.kind,'all');
+  assert.equal(symbol.topic,undefined);
+  assert.equal(symbol.query,'k_mutex_lock');
+});
+
+function exercise(pages, zh) {
+  const check=(condition,label)=>{if (!condition) throw Error(label);};
+  const send=data=>dispatchEvent(new MessageEvent('message',{data}));
+  const get=selector=>document.querySelector(selector);
+  const reply=(key,query=messages.at(-1))=>{
+    send({...query,...pages[key],type:'results',session:3,sequence:messages.length,loading:false});
+  };
+  try {
+    const home={type:'query',kind:'catalog',query:'',page:0};
+    send(home);
+    send({type:'index',session:3});
+    reply('home',home);
+    check(get('.catalog-toggle').textContent===(zh?'分类浏览':'Browse by topic'),'browse tab');
+    const choice=get('[data-topic="doc.kernel"]');
+    check(choice.textContent.includes(zh?'内核与线程':'Kernel and threads'),'localized topic');
+    check(!get('main').textContent.includes(zh?'Browse by topic':'分类浏览'),'no other locale');
+    choice.click();
+    check(messages.at(-1).topic==='doc.kernel','selected topic');
+    reply('kernel');
+    check(get('.catalog-book').textContent.includes(zh?'线程演示':'Thread demo'),'title');
+    check(document.documentElement.scrollWidth<=innerWidth,'topic layout');
+    get('.catalog-book').click();
+    check(messages.at(-1).within==='doc/kernel/demo.rst','open indexed file');
+    reply('document');
+    check(get('.hit[open]') && get('.outline button').textContent===(zh?'返回分类':'Back to topics'),'outline');
+    check(get('[data-notice] strong').textContent===(zh?'警告':'Warning'),'translated notice');
+    get('.outline button').click();
+    check(messages.at(-1).topic==='doc.kernel','return to previous topic');
+    reply('kernel');
+    const box=get('.bar input');
+    box.value='k_mutex_lock';
+    box.dispatchEvent(new Event('input'));
+    box.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+    check(messages.at(-1).query==='k_mutex_lock' && messages.at(-1).topic==='doc.kernel','filter topic');
+    reply('filtered');
+    get('.catalog-toggle').click();
+    check(!messages.at(-1).topic && !box.value,'reset catalog');
+    reply('home');
+    box.value='k_mutex_lock';
+    box.dispatchEvent(new Event('input'));
+    box.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+    check(messages.at(-1).kind==='all' && !messages.at(-1).topic,'global lookup');
+    document.body.dataset.result='pass';
+  } catch (error) {document.body.dataset.result=error.message;}
+}
+
+const chrome=process.env.ZEPHYR_TEST_CHROME;
+test('wide and narrow manual views browse, filter, read and return in the selected UI language',
+  {skip:!chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable'},async t=>{
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'zv-topics-'));
+    t.after(()=>fs.rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+    for (const zh of [false,true]) {
+      const index=new ManualIndex();
+      const file='doc/kernel/demo.rst';
+      index.add('guide','GETTING_STARTED.md',zh?'# 入门':'# Guide');
+      index.add('doc',file,(zh?'线程演示':'Thread demo')+'\n===========\n\n.. warning:: k_mutex_lock\n');
+      const kernel={...catalog,topic:'doc.kernel'};
+      const pages={home:index.search(catalog),kernel:index.search(kernel),
+        filtered:index.search({...kernel,query:'k_mutex_lock'}),document:index.search({kind:'doc',within:file})};
+      const html=markup({Uri:{joinPath:path.join}},path.resolve(__dirname,'../extension/media'),
+        {cspSource:'file:',asWebviewUri:file=>pathToFileURL(file).href},zh);
+      const nonce=html.match(/script nonce="([^"]+)"/)[1];
+      const script='<script nonce="'+nonce+'">';
+      const before=script+'const messages=[];const acquireVsCodeApi=()=>({postMessage:m=>messages.push(m)});</script>';
+      const after=script+'('+exercise.toString()+')('+JSON.stringify(pages).replaceAll('<','\\u003c')+','+zh+');</script>';
+      const page=path.join(root,'index.html');
+      await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));
+      for (const width of [360,960]) {
+        const {stdout}=await promisify(execFile)(chrome,['--headless','--disable-gpu','--no-first-run',
+          '--user-data-dir='+path.join(root,'profile'),'--window-size='+width+',700','--dump-dom',pathToFileURL(page).href],
+        {windowsHide:true,timeout:15000});
+        assert.equal(stdout.match(/data-result="([^"]+)"/)?.[1],'pass',String(width)+' '+(zh?'zh':'en'));
+      }
+    }
+  });

@@ -14,6 +14,45 @@ header {position:sticky;top:0;z-index:2;padding:1em 0 .5em;background:var(--vsco
 .bar button {flex:none;}
 .bar button:not(:last-child) {font-size:1.18em;line-height:1.2;padding:.22em .32em;}
 .bar-container {position:relative;}
+.catalog-toggle {order:-1;}
+.catalog .results {
+  display:grid;grid-template-columns:minmax(14em,24%) minmax(0,1fr);
+  gap:1.25em;align-items:start;
+}
+.catalog-rail {padding:.2em 1em 1em 0;border-inline-end:1px solid var(--rule);}
+.catalog-rail h3 {margin:1.2em .65em .35em;color:var(--vscode-descriptionForeground,GrayText);font-size:.95em;}
+.catalog-rail button,.catalog-books h2,.catalog-book {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+  width:100%;gap:.15em .7em;text-align:start;
+}
+.catalog-rail button {padding:.45em .65em;color:inherit;}
+.catalog-rail button[aria-pressed=true] {
+  color:var(--vscode-list-activeSelectionForeground,HighlightText);
+  background:var(--vscode-list-activeSelectionBackground,Highlight);
+}
+.catalog-rail button[aria-pressed=true] small {color:inherit;}
+.catalog-rail small,.catalog-count {font-variant-numeric:tabular-nums;}
+.catalog-books h2 {margin:0;padding:1em .5em .65em;font-size:1.12em;}
+.catalog-books h2 small {font-size:.85em;font-weight:400;}
+.catalog-book {padding:.8em .6em;border-block-start:1px solid var(--rule);border-radius:0;}
+.catalog-book strong {font-weight:600;}
+.catalog-book .catalog-hit,.catalog-book .catalog-path {grid-column:1/-1;}
+.catalog-hit {color:var(--vscode-editor-foreground,CanvasText);}
+.catalog .results:empty {display:none;}
+@media (min-width:820px) and (min-height:450px) {
+  .matches.catalog {container-type:size;}
+  .catalog-rail {position:sticky;top:0;max-height:100cqh;overflow:auto;scrollbar-width:thin;}
+  .catalog:has(.result-seek) .catalog-rail {max-height:calc(100cqh - 3em);}
+}
+@media (max-width:640px) {
+  .catalog .results {display:block;}
+  .catalog-rail {display:flex;gap:.2em;flex-wrap:wrap;border:0;padding:0 0 .65em;}
+  .catalog-rail h3 {width:100%;margin:.8em .35em .12em;}
+  .catalog-rail button {width:auto;max-width:100%;gap:.4em;padding:.35em .5em;}
+  .catalog-books h2 {border-top:1px solid var(--rule);padding:.65em .4em;}
+  .catalog-books {scroll-margin-block-start:var(--header-height,12em);}
+}
+
 .history-toggle svg {display:block;width:1.1em;height:1.2em;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;}
 .history-toggle[aria-expanded=true] {background:var(--vscode-toolbar-activeBackground,rgba(128,128,128,.2));}
 .history-panel {

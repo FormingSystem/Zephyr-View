@@ -1542,6 +1542,7 @@ class ManualIndex {
   }
 
   clearResults() {
+    this.catalog=undefined;
     this.cache.clear();
     this.pages.clear();
     this.fileHits.clear();
@@ -1819,8 +1820,9 @@ class ManualIndex {
     return {...row,section,block,line:row.line+block.first,body:row.body.slice(block.from,block.to)};
   }
 
-  search({query = '', kind = 'all', page = 0, within, group, subset} = {}) {
+  search({query = '', kind = 'all', page = 0, within, group, subset, topic} = {}) {
     const term = normalize(query.slice(0, 120));
+    if (kind==='catalog') return require('./manualCatalog').catalogPage(this,topic,term,page);
     const terms = term.split(' ').filter(Boolean).slice(0,12);
     const examples=kind==='example' && within===undefined;
     const errors=kind==='error' && within===undefined;

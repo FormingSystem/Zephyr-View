@@ -36,21 +36,25 @@
   const exitOutline = button(t('返回结果','Back to results'),()=>navigate(history,future));
   outline.append(fileName,fileCount,exitOutline);
   const pageSize=20;
-  let within, group, fileIndex, subset;
+  let within, group, fileIndex, subset, topic;
   const location = el('div','context');
   const setting = el('div','manual-setting');
   setting.hidden=true;
   setting.setAttribute('role','status');
   const examples = el('div','examples');
-  const kinds = {all:t('全部','All'),doc:t('Zephyr 文档','Zephyr docs'),api:'API',guide:t('插件手册','User guide'),example:t('代码示例','Examples'),error:t('错误码','Error codes'),type:t('类型引用','Type uses'),isr:t('中断标注','ISR tag'),dependency:t('依赖接口','Dependent APIs'),backlink:t('文档引用','API references')};
+  const kinds = {all:t('全部','All'),doc:t('Zephyr 文档','Zephyr docs'),api:'API',guide:t('插件手册','User guide'),example:t('代码示例','Examples'),error:t('错误码','Error codes'),type:t('类型引用','Type uses'),isr:t('中断标注','ISR tag'),dependency:t('依赖接口','Dependent APIs'),backlink:t('文档引用','API references'),catalog:t('分类浏览','Browse by topic')};
   let kind = 'all', page = 0, timer, current, session, openFirst = false;
   const filters = new Map();
   for (const [key,label] of Object.entries(kinds)) {
     const tab = button(label,()=>{
-      if (key===kind && !page) return;
+      if (key===kind && !page && !topic) return;
       remember();
       const restriction=key===kind ? subset : undefined;
       kind=key;
+      if (key==='catalog') {
+        topic=undefined;
+        input.value='';
+      }
       search(0,restriction);
     });
     if (key==='example') tab.title=t('只查文档和手册中的完整代码块','Search complete code blocks in docs and guides');
@@ -59,6 +63,7 @@
     if (key==='isr') tab.title=t('只看明确标有 @isr_ok 的接口，使用条件见接口文档','APIs tagged @isr_ok. Check each API for conditions.');
     if (key==='type') tab.title=t('在接口签名中查找结构体、枚举、联合体和 _t 名称','Search prototypes for struct, enum, union and _t names');
     if (key==='error') tab.title=t('只看文档明确列出该返回值的接口','Only APIs documenting this exact return code');
+    if (key==='catalog') tab.className='catalog-toggle';
     filters.set(key,tab);
     tabs.append(tab);
   }
@@ -236,14 +241,16 @@
     for (const [key,tab] of filters) tab.setAttribute('aria-pressed',String(kind===key));
     for (const key of ['error','type','isr','dependency','backlink']) filters.get(key).hidden=kind!==key;
     matches.classList.toggle('file-list',!!within);
+    matches.classList.toggle('catalog',kind==='catalog');
     tabs.hidden=!!within;
-    examples.hidden=!!within || !!input.value;
+    examples.hidden=!!within || !!topic || !!input.value;
     outline.hidden=!within;
     status.hidden=!!within;
     fileName.textContent=group || shortFile(within);
     fileName.title=group ? within+' · '+group : within || '';
     if (!current) fileCount.textContent='';
     input.placeholder=group ? t('在同组接口中查找','Find in this API group') : within ? t('在此文件中查找','Find in this file')
+      : topic ? t('在此分类中查找','Search this topic')
       : kind==='backlink' ? t('区分大小写的 API 名，可加关键词','Exact API name and optional keywords')
       : kind==='dependency' ? t('配置名或接口关键词，如 CONFIG_RTC_ALARM','Option or API, e.g. CONFIG_RTC_ALARM')
       : kind==='isr' ? t('筛选带 @isr_ok 标注的接口，如 k_sem','Filter APIs tagged @isr_ok, e.g. k_sem')
@@ -256,11 +263,12 @@
     subset=restriction;
     clearTimeout(timer);
     openFirst = false;
+    if (kind!=='catalog') topic=undefined;
     page = next;
     current = undefined;
     selectTab();
     clearPage();
-    host.postMessage({type:'search',query:input.value,kind,page,within,group,subset});
+    host.postMessage({type:'search',query:input.value,kind,page,within,group,subset,topic});
   }
   function open(item) {
     if (current?.items.includes(item)) host.postMessage({type:'open', id:item.id,session,sequence:current.sequence,at:item.point?.at});
@@ -269,6 +277,7 @@
   input.addEventListener('input',event=>{
     // A typing session, including IME composition, is one navigation.
     if (!editing) rememberSearch();
+    if (kind==='catalog' && !topic && input.value) kind='all';
     walk.hidden=true;
     editing=true;
     clearSubset.hidden=true;
@@ -285,6 +294,7 @@
     if (event.isComposing) return;
     if (event.key==='Enter') {
       editing=false;
+      if (current?.catalog) return openBook(current.catalog.entries[0]);
       if (current?.loading) openFirst=true;
       else if (current?.items.length) open(within && !input.value ? selectedItem() || current.items[0] : current.items[0]);
       else if (current) openSetting(current);
@@ -295,6 +305,7 @@
     }
     if (event.key==='ArrowDown' && current) {
       event.preventDefault();
+      if (current.catalog) return results.querySelector('.catalog-book')?.focus();
       const first=(within && results.querySelector('[open] summary')) || results.querySelector('summary');
       if (first) {first.focus();selectResult(first.parentElement,true);}
     }
@@ -337,11 +348,11 @@
       control.hidden=hidden;
       control.disabled=!stack.length;
       const dest=stack.at(-1);
-      const topic=dest?.within && [dest.title,shortFile(dest.file),dest.line].filter(Boolean).join(' · ');
+      const topic=dest?.kind==='catalog' ? dest.title : dest?.within && [dest.title,shortFile(dest.file),dest.line].filter(Boolean).join(' · ');
       control.title=dest ? label+' · '+(topic || dest.query || t('目录','Contents'))+' · '+kinds[dest.kind] : label;
       control.setAttribute('aria-label',control.title);
     }
-    exitOutline.textContent=history.at(-1)?.within ? t('返回上一页','Previous view') : t('返回结果','Back to results');
+    exitOutline.textContent=history.at(-1)?.kind==='catalog' ? t('返回分类','Back to topics') : history.at(-1)?.within ? t('返回上一页','Previous view') : t('返回结果','Back to results');
     exitOutline.title=back.title;
   }
   function selectedItem() {
@@ -354,9 +365,9 @@
     const line=item ? 'L'+item.line+(point ? ':'+(point.column+1) : '') : undefined;
     const rank=item ? (current.start || 0)+current.items.indexOf(item)+1 : undefined;
     const parents=item?.parents?.map(parent=>parent.title).join(' › ');
-    return {origin:current?.origin,query:current?.query ?? input.value,kind,page,within,group,subset,fileIndex,selected,section:comparisonView(),
-      title:item?.title,file:item?.file ?? within,line,rank,parents,at:item?.point?.at,narrow:item?.narrow,inSection:item?.inSection,api:apiPanel?.position(),
-      scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
+    return {origin:current?.origin,query:current?.query ?? input.value,kind,page,within,group,subset,topic,fileIndex,selected,section:comparisonView(),
+      title:current?.catalog ? topicName(topic) : item?.title,file:item?.file ?? within,line,rank,parents,at:item?.point?.at,narrow:item?.narrow,inSection:item?.inSection,api:apiPanel?.position(),
+      rail:results.querySelector('.catalog-rail')?.scrollTop,scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
   // Both pickers are local. Only the final choice needs a worker request.
   function closePicker() {
@@ -445,7 +456,7 @@
   });
   function remember(origin) {
     editing=false;
-    if (current && !current.loading) {
+    if (current && (!current.loading || current.catalog)) {
       history.push({...bookmark(),origin});
       if (history.length>24) history.shift();
     }
@@ -550,6 +561,7 @@
     within=previous.within;
     group=previous.group;
     fileIndex=previous.fileIndex;
+    topic=previous.topic;
     search(previous.page,previous.subset);
     restore=previous;
   }
@@ -562,6 +574,15 @@
       return;
     }
     if (event.shiftKey) return;
+    if (event.key==='Escape' && topic && !event.altKey) {
+      event.preventDefault();
+      remember();
+      if (input.value) input.value='';
+      else topic=undefined;
+      search();
+      input.focus({preventScroll:true});
+      return;
+    }
     if (event.key==='Escape' && within && !event.altKey) {
       event.preventDefault();
       if (input.value) {
@@ -2947,7 +2968,8 @@
     }
   }
   wide.addEventListener('change',()=>{
-    const active=results.querySelector('[open]') || (wide.matches && results.firstElementChild);
+    if (kind==='catalog') return;
+    const active=results.querySelector('.hit[open]') || (wide.matches ? results.firstElementChild : null);
     if (active?.matches('.hit')) selectResult(active,true);
   });
 
@@ -3047,8 +3069,9 @@
     const prev=button(t('上一页','Previous'),()=>go(start-pageSize));
     const next=button(t('下一页','Next'),()=>go(start+pageSize));
     prev.disabled=!start;
-    next.disabled=start+data.items.length>=total;
-    const range=el('span','',(start+1)+'–'+(start+data.items.length));
+    const length=data.catalog?.entries.length ?? data.items.length;
+    next.disabled=start+length>=total;
+    const range=el('span','',(start+1)+'–'+(start+length));
     const label=el('span','page-range');
     label.append(range,' / '+total);
     pages.append(prev);
@@ -3059,8 +3082,94 @@
     }
     pages.append(label,next);
   }
+  const subjectNames = {
+    guide:t('使用指南','User guides'), intro:t('快速入门','Getting started'),
+    kernel:t('内核与线程','Kernel and threads'), build:t('构建与配置','Build and configuration'),
+    hardware:t('硬件与移植','Hardware and porting'), drivers:t('设备与驱动','Devices and drivers'),
+    wireless:t('蓝牙','Bluetooth'), network:t('网络与连接','Networking and connectivity'),
+    storage:t('文件与存储','Files and storage'), security:t('安全与加密','Security and cryptography'),
+    debug:t('调试与测试','Debugging and testing'), examples:t('示例与演示','Samples and demos'),
+    services:t('系统服务与库','Services and libraries'), project:t('开发与发布','Development and releases'),
+    other:t('其他参考','Other references')
+  };
+  const catalogGroups = {guide:'Zephyr View', doc:kinds.doc, api:t('API 参考','API reference')};
+  function topicName(id) {
+    if (!id) return kinds.catalog;
+    const [source, subject] = id.split('.');
+    return catalogGroups[source]+' · '+subjectNames[subject || source];
+  }
+
+  function openBook(entry) {
+    if (!entry || !current?.catalog?.entries.includes(entry)) return;
+    remember();
+    within=entry.file;
+    kind=entry.kind;
+    input.value='';
+    showIndex(entry.index,true);
+  }
+
+  function showCatalog(data) {
+    const {groups,active,entries}=data.catalog;
+    const focus=results.contains(document.activeElement) && document.activeElement.dataset.topic;
+    const previousRail=results.querySelector('.catalog-rail');
+    const rail=el('div','catalog-rail');
+    const list=el('div','catalog-books');
+    let section;
+    for (const {id,count} of groups) {
+      const [source,subject]=id.split('.');
+      if (source!==section) {
+        section=source;
+        rail.append(el('h3','',catalogGroups[source]));
+      }
+      const choice=button('',()=>{
+        if (current!==data || topic===id) return;
+        remember();
+        topic=id;
+        const offset=rail.scrollTop;
+        search();
+        restore={topicFocus:id,rail:offset};
+      });
+      choice.dataset.topic=id;
+      choice.setAttribute('aria-pressed',String(active===id));
+      choice.setAttribute('aria-label',topicName(id)+' · '+count);
+      choice.append(el('span','',subjectNames[subject || source]),el('small','',String(count)));
+      rail.append(choice);
+    }
+    const total=data.counts.catalog;
+    const heading=el('h2','',topicName(active));
+    heading.append(el('small','',t(total+' 个文件',total===1?'1 file':total+' files')));
+    list.append(heading);
+    for (const entry of entries) {
+      const book=button('',()=>openBook(entry));
+      book.className='catalog-book';
+      const n=entry.count;
+      const count=entry.kind==='api' ? t(n+' 个接口',n===1?'1 API':n+' APIs') :
+        t(n+' 个条目',n===1?'1 entry':n+' entries');
+      book.append(el('strong','',entry.title),el('small','catalog-count',count));
+      if (entry.hit) book.append(el('span','catalog-hit',entry.hit));
+      book.append(el('small','catalog-path',entry.file));
+      list.append(book);
+    }
+    if (!entries.length && !data.loading) list.append(el('p','empty',
+      t('本分类没有匹配项。清空搜索框查看全部文件，或切换分类。','No matches here. Clear the search or choose another topic.')));
+    const railOffset=restore?.rail ?? previousRail?.scrollTop ?? 0;
+    results.replaceChildren(rail,list);
+    rail.scrollTop=railOffset;
+    const target=restore?.topicFocus || focus;
+    if (target) rail.querySelector('[data-topic="'+target+'"]')?.focus({preventScroll:true});
+    if ((restore?.topicFocus || restore?.focus) && window.matchMedia('(max-width:640px)').matches) {
+      list.scrollIntoView({block:'start'});
+    }
+    if (restore?.wide===wide.matches) {
+      if (wide.matches) matches.scrollTop=restore.scroll;
+      else window.scrollTo(0,restore.offset);
+    }
+    if (!data.loading) restore=undefined;
+    resultPages(data,total);
+  }
+
   function display(data) {
-    if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within || data.group!==group || data.subset!==subset) return;
+    if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within || data.group!==group || data.subset!==subset || data.topic!==topic) return;
     if (current?.sequence!==data.sequence) clearPickerPages();
     current = data;
     if (restore?.origin) data.origin=restore.origin;
@@ -3068,6 +3177,7 @@
     displaySetting(data);
     if (openFirst && !data.loading) {
       openFirst = false;
+      if (data.catalog?.entries.length) return openBook(data.catalog.entries[0]);
       if (data.items.length) open(data.items[0]);
       else openSetting(data);
     }
@@ -3087,10 +3197,11 @@
       ? t(total+' 项匹配',total===1 ? '1 match' : total+' matches')
       : t(total+' 项',total===1 ? '1 entry' : total+' entries');
     for (const [key,tab] of filters) {
-      tab.textContent=kinds[key]+(data.counts[key]===undefined ? '' : ' '+data.counts[key]);
+      tab.textContent=kinds[key]+(key==='catalog' || data.counts[key]===undefined ? '' : ' '+data.counts[key]);
     }
     status.textContent = (data.loading?t('建立索引中','Indexing'):t('已索引','Indexed'))+' · '+
       t(data.files+' 个文件',data.files===1 ? '1 file' : data.files+' files')+(data.partial?t(' · 部分文件未收录',' · Some files omitted'):'');
+    if (data.catalog) return showCatalog(data);
     showPage(data);
     if (!total && !data.loading) results.append(el('p','empty',subset
       ? t('没有符合筛选的结果，请清除结果筛选。','No results match this filter. Clear the result filter.')
@@ -3119,7 +3230,7 @@
     if (data.type==='query') {
       clearTimeout(timer);
       openFirst=false;
-      if (input.value!==data.query || kind!==data.kind || page!==data.page || within!==data.within || group!==data.group || subset!==data.subset) {
+      if (input.value!==data.query || kind!==data.kind || page!==data.page || within!==data.within || group!==data.group || subset!==data.subset || topic!==data.topic) {
         remember();
         current=undefined;
         clearPage();
@@ -3127,7 +3238,7 @@
       input.value=data.query;
       input.focus();
       input.select();
-      kind=data.kind;page=data.page;within=data.within;group=data.group;subset=data.subset;
+      kind=data.kind;page=data.page;within=data.within;group=data.group;subset=data.subset;topic=data.topic;
       selectTab();
     } else if (data.type==='index') {
       signatures.clear();
@@ -3136,7 +3247,7 @@
       if (session!==undefined) openFirst=false;
       session=data.session;
       page=0;
-      within=group=fileIndex=subset=undefined;
+      within=group=fileIndex=subset=topic=undefined;
       selectTab();
       current=undefined;
       progress.hidden=false;
