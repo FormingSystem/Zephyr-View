@@ -2068,6 +2068,8 @@ class ManualIndex {
       return this.preview(id,match,counted.first,{at:0,total:counted.total,exact});
     });
     for (const item of items) {
+      if (term && within===undefined && !examples && (item.kind==='doc' || item.kind==='guide'))
+        this.addReadingLinks(item);
       if (item.kind!=='api') continue;
       if (focusReturns) item.focusReturns=true;
       if (intent.code && item.errorCodes?.includes(intent.code)) {
@@ -2561,6 +2563,24 @@ class ManualIndex {
   chapter(file,index=this.sources.get(file).firstHeading ?? 0) {
     const row=this.rows[this.sources.get(file).start+index];
     return {file,index,title:row.title.slice(0,180),line:row.line};
+  }
+
+  // Search previews carry only nearby destinations. The full outline is
+  // fetched on demand. Do not repeat a directory, inline link or breadcrumb.
+  addReadingLinks(item) {
+    if (!item.outline || item.edition==='missing' || item.referenceOnly || (item.clipped && !item.expandable)) return;
+    const {file,outline:{index,total}}=item;
+    const visible=new Set(item.parents?.map(parent=>parent.index));
+    for (const token of item.markdown?.tokens ?? []) {
+      if (token.contents || token.generated) return;
+      if (token.chapter?.file===file) visible.add(token.chapter.index);
+    }
+    const start=Math.max(this.sources.get(file).firstHeading ?? 0,index-1);
+    const links=[];
+    for (let at=start;at<total && at<start+9 && links.length<8;at++) {
+      if (at!==index && !visible.has(at)) links.push(this.chapter(file,at));
+    }
+    if (links.length) item.reading=links;
   }
 
   // Parent headings without prose still need a destination when opened

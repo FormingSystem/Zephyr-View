@@ -1755,6 +1755,9 @@
       item.markdown=prior.markdown;
       item.preview=prior.preview;
     }
+    // Chapter destinations belong to the result even when the active
+    // occurrence replaces its passage or expands it to the full section.
+    if (prior.reading) item.reading=prior.reading;
     current.items[index]=item;
     if (selected!==identity(item)) return;
     const position=pendingPoint?.position;
@@ -3006,6 +3009,21 @@
     return item.edition==='guide' ? t('选型导读','Practical guide') : t('中文译文','Translation');
   }
 
+  function readingLinks(item) {
+    const label=t('本篇还有','More in this article');
+    const links=el('div','related-sections');
+    links.setAttribute('role','navigation');
+    links.setAttribute('aria-label',label);
+    links.append(el('strong','',label));
+    for (const chapter of item.reading) {
+      const link=manualAction(item,'manualLink',{chapter});
+      link.className='md-link';
+      link.append(el('small','',String(chapter.index+1).padStart(2,'0')),el('span','',chapter.title));
+      links.append(link);
+    }
+    return links;
+  }
+
   function previewOf(item,previous,prior) {
     const box=el('div','preview');
     const tools=el('div','preview-tools');
@@ -3136,6 +3154,7 @@
     if (item.point?.total>1) sectionFilter(tools,item,box.querySelector('td.md-active-cell'));
     if (item.markdown && !item.clipped && (item.kind==='guide' || item.kind==='doc'))
       tools.append(document.createElement('manual-passage'));
+    if (item.reading && !item.clipped && !current.loading && !within) box.append(readingLinks(item));
     return box;
   }
 

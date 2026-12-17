@@ -10,6 +10,23 @@ const {promisify}=require('node:util');
 const {ManualIndex}=require('../extension/manualIndex');
 const {markup}=require('../extension/manualSearch');
 
+test('nearby reading destinations are bounded, file-relative and never repeat a directory',()=>{
+  const index=new ManualIndex();
+  const file='doc/kernel/wait.md';
+  const body=Array.from({length:12},(_,i)=>'## Topic '+i+'\n\nExample '+i+'.').join('\n\n');
+  index.add('guide','guide.md','# Guide\n\nRead this.\n\n## Finish\n\nDone.');
+  index.add('doc',file,'# Conditions\n\nRead this.\n\n'+body);
+  index.add('doc','doc/kernel/another.md','# Directory\n\n## Another\n\nText.');
+  const links=query=>index.search({query}).items[0].reading;
+  const list=links('Conditions');
+  assert.deepEqual(list.map(ch=>ch.index),[1,2,3,4,5,6,7,8]);
+  assert.ok(list.every(ch=>ch.file===file && !ch.preview));
+  assert.equal(links('Guide')[0].title,'Finish');
+  assert.equal(links('Directory'),undefined);
+  assert.equal(index.search({query:'Conditions',within:file,kind:'doc'}).items[0].reading,undefined);
+  assert.deepEqual(links('Example 11').map(ch=>ch.title),['Topic 10']);
+});
+
 function exercise(pages,zh) {
   const get=selector=>document.querySelector(selector);
   const check=(ok,label)=>{if(!ok) throw Error(label);};
@@ -45,6 +62,22 @@ function exercise(pages,zh) {
       suggestion.click();
       check(input.value===request.query,'ignore detached suggestions');
     }
+    const visit={kind:'all',query:'Locks',page:0};
+    start(visit,pages.intro);
+    if (!get('.preview')) get('.hit summary').click();
+    const more=get('.related-sections');
+    check(more?.ariaLabel===(zh?'本篇还有':'More in this article'),'local chapter heading');
+    const chapter=more.querySelector('button');
+    check(chapter.textContent.includes('Examples') && chapter.offsetWidth>120,'chapter is a full row');
+    chapter.click();
+    const next=messages.at(-1);
+    check(next.within==='doc/kernel/locks.md' && next.query==='' && next.kind==='doc','read within the same file');
+    reply(next,pages.article);
+    check(get('.preview')?.textContent.includes('Go here.') && !get('.related-sections'),'destination and outline');
+    get('.bar button').click();
+    check(messages.at(-1).query===visit.query,'restore original search');
+    reply(messages.at(-1),pages.intro);
+    check(document.activeElement===get('.related-sections button'),'back focuses the original link');
     check(!messages.some(m=>m.type==='open'),'reading never jumps to the editor');
     check(document.documentElement.scrollWidth<=innerWidth,'no page overflow');
     document.body.dataset.result='pass';
@@ -52,7 +85,7 @@ function exercise(pages,zh) {
 }
 
 const chrome=process.env.ZEPHYR_TEST_CHROME;
-test('spelling suggestions preserve scope and the original visit in both languages',{
+test('suggestions and same-article links preserve scope and the original visit in both languages',{
   skip:!chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable'
 },async t=>{
   const cache=path.resolve(__dirname,'../.cache');
@@ -61,7 +94,11 @@ test('spelling suggestions preserve scope and the original visit in both languag
   t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
   const index=new ManualIndex();
   index.add('api','include/zephyr/kernel.h','/** Lock the mutex. */ int k_mutex_lock(void);');
+  const file='doc/kernel/locks.md';
+  index.add('doc',file,'# Locks\n\nShared access.\n\n## Examples\n\nGo here.\n\n## Other\n\nEnd.');
   const pages={miss:index.search({query:'k_mutex_lok',kind:'all'}),found:index.search({query:'k_mutex_lock',kind:'all'})};
+  pages.intro=index.search({query:'Locks'});
+  pages.article=index.search({within:file,kind:'doc'});
   for (const zh of [true,false]) {
     const html=markup({Uri:{joinPath:path.join}},path.resolve(__dirname,'../extension/media'),
       {cspSource:'file:',asWebviewUri:file=>pathToFileURL(file).href},zh);
