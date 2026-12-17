@@ -260,23 +260,27 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
   // the requested page and open its first article in the reader.
   function bookSelector({id,filter,entries,start,total,at},pageSize,read) {
     const title=name(id,filter);
+    const headers=id.startsWith('api.');
+    const unit=headers ? t('头文件','Header') : t('文章','Article');
     const panel=el('div','topic-books');
     panel.setAttribute('role','group');
     panel.setAttribute('aria-label',title);
     const label=el('strong','',title);
     label.title=title;
     const select=el('select','');
-    select.setAttribute('aria-label',t('同主题的文章','Articles in this topic'));
+    select.setAttribute('aria-label',headers ? t('同主题的头文件','Headers in this topic')
+      : t('同主题的文章','Articles in this topic'));
     for (let offset=0;offset<total;offset+=pageSize) {
       if (offset===start) {
         for (const [i,entry] of entries.entries()) {
-          const item=new Option((start+i+1)+' / '+total+' · '+entry.title,String(start+i));
+          const item=new Option(unit+' '+(start+i+1)+' / '+total+' · '+entry.title,String(start+i));
           item.title=entry.file;
           select.append(item);
         }
       } else {
         const range=(offset+1)+'–'+Math.min(total,offset+pageSize);
-        select.append(new Option(t('转到第 '+range+' 篇','Go to articles '+range),String(offset)));
+        const label=headers ? t('转到头文件 '+range,'Go to headers '+range) : t('转到第 '+range+' 篇','Go to articles '+range);
+        select.append(new Option(label,String(offset)));
       }
     }
     select.value=String(at);
@@ -287,8 +291,8 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     const next=button('›',()=>read(at+1,'button:last-of-type'));
     previous.disabled=at===0;
     next.disabled=at+1>=total;
-    previous.title=t('同主题上一篇','Previous article in this topic');
-    next.title=t('同主题下一篇','Next article in this topic');
+    previous.title=headers ? t('上一个头文件','Previous header') : t('同主题上一篇','Previous article in this topic');
+    next.title=headers ? t('下一个头文件','Next header') : t('同主题下一篇','Next article in this topic');
     for (const control of [previous,next]) control.setAttribute('aria-label',control.title);
     panel.append(label,previous,select,next);
     return panel;

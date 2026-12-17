@@ -3467,6 +3467,7 @@
     }
     for (const key of ['error','type','isr','dependency','backlink']) filters.get(key).hidden=kind!==key && !data.counts[key];
     if (group) fileName.textContent=data.groupTitle || group;
+    fileCount.hidden=!!topicReader && !input.value;
     if (within) fileCount.textContent=input.value
       ? t(total+' 项匹配',total===1 ? '1 match' : total+' matches')
       : t(total+' 项',total===1 ? '1 entry' : total+' entries');

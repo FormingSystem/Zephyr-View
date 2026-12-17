@@ -267,6 +267,8 @@ function exercise(pages, zh) {
     reply('gpioApis');
     check(messages.at(-1).within==='include/zephyr/drivers/gpio.h','header count goes straight to the header');
     reply('gpioBook');
+    check(get('.topic-books select').selectedOptions[0].text.startsWith(zh?'头文件 ':'Header '),
+      'distinguish the header position from the selected API');
     check(get('.hit[open] summary').textContent.includes('gpio_configure'),'show API details directly');
     check(!!get('.catalog-directory table').offsetWidth===(innerWidth>=900),'collapse the reader topic tree on small screens');
     get('.bar button').click();
@@ -306,6 +308,8 @@ function exercise(pages, zh) {
     get('.bar button').click();
     reply('radio');
     const books=get('.topic-books select');
+    check(books.selectedOptions[0].text.startsWith(zh?'文章 ':'Article ') && get('.outline > span').hidden,
+      'distinguish article and section navigation without repeating the count');
     check(books.value==='0','back restores the prior article, not the destination');
     if (get('.manual-more').offsetWidth) {
       check(get('header').offsetHeight<=60,'reader header stays compact on small screens');

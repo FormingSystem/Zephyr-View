@@ -1089,6 +1089,7 @@ manual-passage [role=progressbar] {
 }
 manual-passage button {position:relative;padding:0;font-size:1.15em;line-height:1;}
 
+.manual-markdown table:has(.allocator-choice) {table-layout:auto;}
 .allocator-choice {cursor:pointer;}
 .allocator-chart {
   display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19em),1fr));

@@ -81,6 +81,7 @@ function read(page,file) {
     check(document.querySelectorAll('.allocation-track').length===2,'compare the two memory strategies');
     check(document.querySelector('.edition-note')?.textContent.includes('参考译文'),'distinguish unmatched source text');
     const row=document.querySelectorAll('.allocator-choice')[1];
+    check(getComputedStyle(row.closest('table')).tableLayout==='auto','size allocator columns to fit header paths');
     row.querySelector('td').click();
     check(document.querySelector('.bar input').value==='k_mem_slab_alloc','row links to the corresponding API');
     document.body.dataset.result='pass';
