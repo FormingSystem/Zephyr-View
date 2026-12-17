@@ -438,7 +438,7 @@ function rstMarkupLines(body) {
     if (literal!==undefined && width>literal) continue;
     literal=undefined;
     const text=line.slice(length);
-    if (/^\.\.[ \t]+(?:image|figure)::[ \t]+\S/i.test(text)) offsets.add(index);
+    if (/^\.\.[ \t]+(?:image|figure|doxygengroup)::[ \t]+\S/i.test(text)) offsets.add(index);
     else if (/^\.\.\s+(?:tabs?|csv-table|rst:role)::/.test(text)) continue;
     else if (/^\.\.(?:$|[ \t])/.test(text) && !/^\.\.\s+\[[#\w.-]+\]\s+/.test(text)) literal=width;
     else {
@@ -857,6 +857,21 @@ function rstWindow(body,preview,begin,examples,tables,page,resolve,isMarkup) {
       continue;
     }
     if (/^\.\.[ \t]+toctree::[ \t]*$/i.test(line) && renderContents()) continue;
+    // Only resolve complete standalone directives. Options may name a
+    // different project, and an excerpt can start halfway through a line.
+    const group=/^\.\.[ \t]+doxygengroup::[ \t]+([\w.-]+)[ \t]*$/i.exec(line);
+    if (group && isMarkup(begin+start,line.length) &&
+        !/^\n(?:[ \t]*\n)*[ \t]+\S/.test(body.slice(begin+start+line.length))) {
+      const id=group[1];
+      const apiGroup=resolve('doxygengroup',id);
+      tokens.push({tag:'p',nesting:1,groupLabel:true});
+      if (apiGroup) tokens.push({tag:'a',nesting:1,apiGroup});
+      tokens.push({tag:'code',text:id,offset:start+line.lastIndexOf(id)});
+      if (apiGroup) close('a');
+      close('p');
+      i++;
+      continue;
+    }
     // The outline supplies navigation. Matches on hidden markup still
     // get the reader's original-source excerpt.
     if (/^\.\.[ \t]+contents::[ \t]*$/i.test(line)) {
@@ -1654,6 +1669,7 @@ class ManualIndex {
     this.positionTables.clear();
     this.contexts.clear();
     this.rstWindows.clear();
+    this.rstGroups=undefined;
     this.rstTargets=undefined;
     this.rstDirectories=undefined;
     this.windowLinks = new WeakMap();
@@ -2610,6 +2626,20 @@ class ManualIndex {
 
   rstChapter(file,role,content) {
     if (role==='glob') return this.rstGlob(file,content);
+    if (role==='doxygengroup') {
+      // Resolve only groups belonging to one header. A header save also
+      // invalidates this reverse index and all cached RST windows.
+      if (!this.rstGroups) {
+        const groups=new Map();
+        for (const [file,source] of this.sources) {
+          if (!source.groups) continue;
+          for (const [id,group] of source.groups)
+            groups.set(id,groups.has(id) ? null : {id,file,total:group.indices.length});
+        }
+        this.rstGroups=groups;
+      }
+      return this.rstGroups.get(content);
+    }
     const named=/^([^<>]+?)\s*<([^<>]+)>$/.exec(content);
     const target=(named?.[2] ?? content).trim();
     let index;

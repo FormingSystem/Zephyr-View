@@ -10,6 +10,49 @@ const {promisify}=require('node:util');
 const {ManualIndex}=require('../extension/manualIndex');
 const {markup}=require('../extension/manualSearch');
 
+const tracingHeader=[
+  '/** @defgroup tracing_io I/O tracing @{ */',
+  '/** Start tracing. */ int trace_begin(void);',
+  '/** End tracing. */ int trace_end(void);',
+  '/** @} */'
+].join('\n');
+const tracingArticle='Tracing\n=======\n\n.. doxygengroup:: tracing_io';
+
+test('RST API groups require a unique balanced header and retain literal source and hit positions',async t=>{
+  const index=new ManualIndex();
+  index.add('doc','trace.rst',tracingArticle);
+  index.add('api','trace.h',tracingHeader);
+  const read=()=>index.search({query:'tracing_io',kind:'doc',within:'trace.rst'}).items[0];
+  const link=item=>item.markdown.tokens.find(token=>token.apiGroup)?.apiGroup;
+  const first=read();
+  assert.deepEqual(link(first),{id:'tracing_io',file:'trace.h',total:2});
+  assert.doesNotMatch(first.snippet,/doxygengroup/);
+  const code=first.markdown.tokens.find(token=>token.tag==='code');
+  assert.equal(code.offset,first.point.offset);
+  assert.equal(first.preview.slice(code.offset,code.offset+code.text.length),code.text);
+  for (const body of [tracingArticle+'\n   :project: another',tracingArticle+'\n\n   :members:',
+    'Example::\n\n   .. doxygengroup:: tracing_io']) {
+    const other=new ManualIndex();
+    other.add('api','trace.h',tracingHeader);
+    other.add('doc','literal.rst',body);
+    const item=other.search({kind:'doc',query:'tracing_io'}).items[0];
+    assert.equal(link(item),undefined);
+    assert.match(item.preview,/doxygengroup/);
+  }
+  index.add('api','second.h',tracingHeader);
+  assert.equal(link(read()),undefined);
+  assert.ok(read().markdown.tokens.some(token=>token.text==='tracing_io'));
+  const cache=path.resolve(__dirname,'../.cache');
+  await fs.mkdir(cache,{recursive:true});
+  const dir=await fs.mkdtemp(path.join(cache,'manual-groups-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  for (const file of ['second.h','trace.h']) {
+    await fs.writeFile(path.join(dir,file),tracingHeader.replace('tracing_io','changed'));
+    assert.ok(await index.updateFile(dir,file));
+    assert.equal(link(read())?.file,file==='second.h'?'trace.h':undefined);
+  }
+});
+
 test('nearby reading destinations are bounded, file-relative and never repeat a directory',()=>{
   const index=new ManualIndex();
   const file='doc/kernel/wait.md';
@@ -87,6 +130,20 @@ function exercise(pages,zh) {
     check(messages.at(-1).query===visit.query,'restore original search');
     reply(messages.at(-1),pages.intro);
     check(document.activeElement===get('.related-sections button'),'back focuses the original link');
+    start({query:'tracing_io',kind:'doc',page:0},pages.tracing);
+    if (!get('.preview')) get('.hit summary').click();
+    const group=get('.manual-markdown .md-link');
+    check(group?.textContent==='tracing_io' && group.parentElement.textContent.includes(zh?'接口组':'API group'),
+      'localized API group link');
+    group.click();
+    const request=messages.at(-1);
+    check(request.kind==='api' && request.group==='tracing_io' && request.within==='trace.h','exact header group');
+    reply(request,pages.members);
+    check(get('.preview')?.textContent.includes('trace_begin') && get('.results').textContent.includes('trace_end'),
+      'read group in declaration order');
+    get('.bar button').click();
+    reply(messages.at(-1),pages.tracing);
+    check(document.activeElement===get('.manual-markdown .md-link'),'back to group link');
     check(!messages.some(m=>m.type==='open'),'reading never jumps to the editor');
     check(document.documentElement.scrollWidth<=innerWidth,'no page overflow');
     document.body.dataset.result='pass';
@@ -103,11 +160,15 @@ test('suggestions and same-article links preserve scope and the original visit i
   t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
   const index=new ManualIndex();
   index.add('api','include/zephyr/kernel.h','/** Lock the mutex. */ int k_mutex_lock(void);');
+  index.add('api','trace.h',tracingHeader);
+  index.add('doc','trace.rst',tracingArticle);
   const file='doc/kernel/services/synchronization/compatibility/locks.md';
   index.add('doc',file,'# Locks\n\nShared access.\n\n## Examples\n\nGo here.\n\n## Other\n\nEnd.');
   const pages={miss:index.search({query:'k_mutex_lok',kind:'all'}),found:index.search({query:'k_mutex_lock',kind:'all'})};
   pages.intro=index.search({query:'Locks'});
   pages.file=file;
+  pages.tracing=index.search({query:'tracing_io',kind:'doc'});
+  pages.members=index.search({kind:'api',within:'trace.h',group:'tracing_io'});
   pages.article=index.search({within:file,kind:'doc'});
   for (const zh of [true,false]) {
     const html=markup({Uri:{joinPath:path.join}},path.resolve(__dirname,'../extension/media'),

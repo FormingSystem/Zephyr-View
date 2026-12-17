@@ -693,7 +693,7 @@
     remember(origin);
     within=parent?.file ?? item.file;
     group=peers?.id;
-    kind=item.kind;
+    kind=peers ? 'api' : item.kind;
     input.value='';
     showIndex((parent || peers || item.outline).index,Boolean(parent));
     if (!parent) input.focus({preventScroll:true});
@@ -2081,17 +2081,19 @@
 
   // A link belongs to its excerpt. Resolve the cursor at click time so
   // stepping through the same prose never reuses an old match position.
-  function manualAction({id,markdown},type,{index,chapter,target,folder}) {
+  function manualAction({id,markdown},type,{index,chapter,target,folder,apiGroup}) {
     const local=chapter && Number.isInteger(index);
     const control=button('',event=>{
       const item=selectedItem();
       if (!control.isConnected || !item || item.id!==id || item.markdown!==markdown) return;
+      if (apiGroup) return browse(item,apiGroup,{file:apiGroup.file,index:0},chapterOrigin(control));
       if (chapter && !(local && (event.ctrlKey || event.metaKey))) return browse(item,undefined,chapter,chapterOrigin(control));
       host.postMessage({type,index,id,inSection:item.inSection,
         session,sequence:current.sequence,at:item.point?.at ?? 0});
     });
     if (target) control.title=(folder?t('在资源管理器中定位','Reveal in Explorer'):t('在编辑器中打开','Open in Editor'))+' · '+target;
     if (chapter) linkChapters.set(control,chapter);
+    if (apiGroup) control.title=t('查看已收录的同组接口','Browse indexed group members')+' · '+apiGroup.total+' · '+apiGroup.file;
     if (chapter) control.title=chapter.title+' · '+chapter.file+' · L'+chapter.line;
     if (local) control.title+='\n'+t('在手册内阅读，Ctrl / ⌘ 点击在编辑器打开',
       'Read here, Ctrl / ⌘ click to open in the editor');
@@ -2815,6 +2817,7 @@
       } else if (nesting>0) {
         if (tag==='table') table={start:i,marks:together ? passage : new Map()};
         const node=tag==='a' ? manualAction(item,'manualLink',token) : el(tag,'');
+        if (token.groupLabel) node.append(t('接口组','API group')+' · ');
         if (tag==='a') {
           node.className='md-link';
           inLink=true;
