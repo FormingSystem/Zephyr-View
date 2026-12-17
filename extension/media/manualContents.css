@@ -1,0 +1,47 @@
+.catalog-entry {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;
+  border-block-start:1px solid var(--rule);
+}
+.catalog-entry .catalog-book {border-block-start:0;}
+.catalog-entry:not(:has(.book-toggle)) .catalog-book,
+.catalog-entry .catalog-symbols,.book-contents {grid-column:1/-1;}
+.catalog-entry .book-toggle {
+  display:flex;gap:.7em;align-items:center;margin:.6em .2em 0;
+  padding:.32em .55em;font-size:.94em;
+}
+.book-toggle::after {
+  content:"";width:.45em;height:.45em;
+  border:solid currentColor;border-width:0 1.5px 1.5px 0;
+  transform:translateY(-.1em) rotate(45deg);
+}
+.book-toggle[aria-expanded=true]::after {transform:translateY(.1em) rotate(225deg);}
+.book-toggle[aria-expanded=true] {background:var(--vscode-inputOption-activeBackground,rgba(74,148,224,.14));}
+.catalog-entry:has(.book-contents) .catalog-symbols {display:none;}
+.book-contents {
+  min-width:0;padding-inline-start:.65em;margin:.2em .55em .9em;
+  border-inline-start:2px solid var(--vscode-focusBorder,Highlight);
+  scroll-margin-top:calc(var(--header-height,0px) + 1em);
+}
+.contents-tools,.book-sections button {display:flex;align-items:center;gap:.45em;}
+.contents-tools input {min-width:0;flex:1;}
+.contents-tools {padding-bottom:.4em;}
+.contents-tools button {line-height:1;padding:.22em .36em;font-size:1.2em;}
+.contents-tools small {white-space:nowrap;}
+.book-sections button {text-align:start;width:100%;padding:.38em .45em;scroll-margin-top:var(--header-height,0px);}
+.book-sections button[aria-current] {
+  color:var(--vscode-list-activeSelectionForeground,HighlightText);
+  background:var(--vscode-list-activeSelectionBackground,Highlight);
+}
+.book-sections button[aria-current] small {color:inherit;}
+.book-sections button span {flex:1;min-width:0;padding-inline-start:calc(.75em * var(--depth));}
+.book-sections button small:first-child {min-width:2.4em;text-align:end;}
+.book-sections small.empty {display:block;margin:.2em .45em;}
+.catalog-api .book-sections button span {font-family:var(--vscode-editor-font-family,monospace);}
+@media (min-width:820px) and (min-height:450px) {
+  .book-contents,.book-sections button {scroll-margin-top:.35em;}
+}
+@media (max-width:420px) {
+  .book-contents {margin-inline:0;padding-inline-start:.3em;}
+  .book-sections button {padding-inline:.16em;}
+  .book-sections button span {padding-inline-start:calc(.38em * var(--depth));}
+}

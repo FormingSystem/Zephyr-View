@@ -40,10 +40,32 @@ test('topic groups count documents once and use file-relative chapters after inc
   assert.equal(index.search({...byName,topic:'doc.build'}).counts.catalog,0);
   assert.equal(index.search({...byName,topic:'constructor'}).counts.catalog,0);
   assert.equal(index.search({query:'互斥锁'}).counts.all,3);
+  assert.deepEqual(index.catalogOutline(file,'并发 互斥锁').rows.map(row=>row.index),[2,3]);
+  assert.deepEqual(index.catalogOutline(file,'互斥锁').rows.map(row=>row.index),[2,3]);
   await fs.mkdir(path.dirname(path.join(root,file)),{recursive:true});
   await fs.writeFile(path.join(root,file),'# 内核\n\n## 互斥锁');
   assert.equal(await index.updateFile(root,file),true);
+  assert.deepEqual(index.catalogOutline(file,'互斥锁').rows,
+    [{index:1,title:'互斥锁',line:3,level:1,path:'内核'}]);
   assert.deepEqual(index.search(byName).catalog.entries,[{file,kind:'doc',title:'内核',count:2,index:1,hit:'互斥锁'}]);
+});
+
+test('catalog outlines page large headers without computing previews or sending source text',()=>{
+  const index=new ManualIndex();
+  const header='include/zephyr/test.h';
+  index.add('api',header,Array.from({length:401},(_,i)=>'/** Private notes. */ int sample_'+i+'(void);').join('\n'));
+  index.preview=()=>assert.fail('outline should not render content');
+  const page=index.catalogOutline(header,'sample',396);
+  assert.equal(page.start,392);
+  assert.equal(page.total,401);
+  assert.equal(page.rows.length,8);
+  assert.equal(page.rows[4].index,396);
+  assert.doesNotMatch(JSON.stringify(page),/Private|void/);
+  assert.equal(index.catalogOutline(header,'#401').rows[0].title,'sample_400');
+  assert.equal(index.catalogOutline(header,'Private').total,0);
+  assert.equal(index.catalogOutline(header,'',400).rows.length,1);
+  assert.equal(index.catalogOutline(header,'',-1),undefined);
+  assert.equal(index.catalogOutline('missing'),undefined);
 });
 
 test('nested Zephyr services and hardware manuals appear under their own topics',()=>{
@@ -84,7 +106,7 @@ test('the host opens the localized catalog without a checkout and keeps scoped s
   let send,close,notify;
   const panel={
     webview:{asWebviewUri:String,cspSource:'file:',onDidReceiveMessage:fn=>{send=fn;return event();},
-      postMessage:data=>{if ((data.type==='results' && !data.loading) || data.type==='error') notify(data);}},
+      postMessage:data=>{if ((data.type==='results' && !data.loading) || ['catalogOutline','error'].includes(data.type)) notify(data);}},
     onDidDispose:fn=>{close=fn;},dispose:()=>close(),reveal(){}
   };
   const api={
@@ -95,11 +117,11 @@ test('the host opens the localized catalog without a checkout and keeps scoped s
   const manual=createManual(api,{extensionUri:{fsPath:path.resolve(__dirname,'../extension')}},
     {folder:()=>undefined,onDidChangeTreeData:event});
   t.after(()=>manual.dispose());
-  const read=async action=>{
+  const read=async (action,expected='results')=>{
     const result=new Promise(resolve=>{notify=resolve;});
     await action();
     const data=await result;
-    assert.equal(data.type,'results',data.message);
+    assert.equal(data.type,expected,data.message);
     return data;
   };
   manual.open();
@@ -108,6 +130,11 @@ test('the host opens the localized catalog without a checkout and keeps scoped s
   assert.equal(home.catalog.active,'guide');
   assert.match(home.catalog.entries[0].title,/入门/);
   assert.ok(home.catalog.entries.every(row=>!row.file.endsWith('.en.md')));
+  const outline=await read(()=>send({type:'catalogOutline',slot:0,ticket:7,filter:'#2',at:0,
+    file:'arbitrary.md',sequence:home.sequence,session:home.session}),'catalogOutline');
+  assert.equal(outline.file,home.catalog.entries[0].file);
+  assert.equal(outline.ticket,7);
+  assert.deepEqual(outline.rows.map(row=>row.index),[1]);
   const filtered=await read(()=>send({...catalog,type:'search',topic:'guide',query:'线程'}));
   assert.equal(filtered.topic,'guide');
   assert.ok(filtered.catalog.entries.some(row=>row.file==='guides/threads.md'));
@@ -198,6 +225,40 @@ function exercise(pages, zh) {
     get('[data-source=api]').click();
     check(messages.at(-1).topic==='api.kernel' && !messages.at(-1).subtopic,'switch sources');
     reply('api');
+    const toggle=get('.book-toggle');
+    check(toggle.offsetWidth && toggle.getAttribute('aria-expanded')==='false','file outline starts closed');
+    toggle.click();
+    const directoryPage=(request,page)=>send({...request,...page});
+    const full=messages.at(-1);
+    check(full.type==='catalogOutline' && full.slot===0 && !full.file,'only request the visible file slot');
+    directoryPage(full,pages.initial);
+    const local=get('.contents-tools input');
+    check(document.activeElement===local && get('.book-sections').childElementCount===8,'bounded inline outline');
+    get('.contents-tools button:last-child').click();
+    check(messages.at(-1).at===8,'next page in this header');
+    directoryPage(messages.at(-1),pages.second);
+    check(get('[data-chapter="8"]'),'next page follows source order');
+    local.value='k_mutex';
+    local.dispatchEvent(new Event('input'));
+    const matched=messages.at(-1);
+    directoryPage(matched,pages.named);
+    directoryPage(full,pages.initial);
+    check(!get('[data-chapter="0"]') && !!get('[data-chapter="21"]'),'ignore a late reply');
+    check(document.documentElement.scrollWidth<=innerWidth && !get('.bar input').value,'local filtering does not change the topic query');
+    get('[data-chapter="21"]').click();
+    check(messages.at(-1).page===1 && messages.at(-1).kind==='api','jump to declaration from filtered section');
+    reply('declaration');
+    get('.outline button').click();
+    reply('api');
+    check(messages.at(-1).filter==='k_mutex','restore filter');
+    directoryPage(messages.at(-1),pages.named);
+    check(document.activeElement===get('[data-chapter="21"]'),'restore focus in expanded header');
+    const escape=()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    escape();
+    check(messages.at(-1).filter==='' && get('.contents-tools'),'escape clears local query before leaving the topic');
+    directoryPage(messages.at(-1),pages.initial);
+    escape();
+    check(!get('.contents-tools') && document.activeElement===get('.book-toggle'),'escape collapses and refocuses');
     const shortcut=get('.catalog-symbols button[data-symbol="21"]');
     check(shortcut.textContent==='k_mutex_init','setup API shortcut');
     shortcut.click();
@@ -305,6 +366,7 @@ test('wide and narrow manual views browse, filter, read and return in the select
         drivers:index.search({...catalog,topic:'api.drivers'}),driverDocs:index.search({...catalog,topic:'doc.drivers'}),
         gpioDocs:index.search({...catalog,topic:'doc.drivers',subtopic:'gpio'}),
         gpioApis:index.search({...catalog,topic:'api.drivers',subtopic:'gpio'}),
+        initial:index.catalogOutline(header),second:index.catalogOutline(header,'',8),named:index.catalogOutline(header,'k_mutex'),
         declaration:index.search({kind:'api',within:header,page:1}),
         missing:index.search({...kernel,query:'gpio_configure'}),
         pins:index.search({...catalog,topic:'api.drivers',query:'gpio_configure'}),

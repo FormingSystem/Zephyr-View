@@ -1,7 +1,7 @@
 'use strict';
 
 // Catalog controls only describe the current page. The host retains the index.
-function createManualTopics({el, button, t, choose, openBook, searchAll, clearFilter}) {
+function createManualTopics({el, button, t, choose, openBook, contents, searchAll, clearFilter}) {
   const sources = {guide:t('插件指南','Guides'), doc:t('Zephyr 文档','Zephyr docs'), api:t('API 参考','API reference')};
   const subjects = {
     intro:t('快速入门','Getting started'), kernel:t('内核与线程','Kernel and threads'),
@@ -299,14 +299,15 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
     return links;
   }
 
-  function bookRow(entry) {
+  function bookRow(entry,slot) {
     const book=button('',()=>openBook(entry));
     book.className='catalog-book';
     book.dataset.book=entry.file;
     const n=entry.count;
     const count=entry.kind==='api' ? t(n+' 个接口',n===1?'1 API':n+' APIs') :
       t(n+' 个条目',n===1?'1 entry':n+' entries');
-    book.append(el('strong','',entry.title),el('small','catalog-count',count));
+    book.append(el('strong','',entry.title));
+    if (n<2) book.append(el('small','catalog-count',count));
     if (entry.hit && !entry.symbols?.length) book.append(el('span','catalog-hit',entry.hit));
     if (entry.summary) {
       const summary=el('span','catalog-summary',entry.summary);
@@ -316,9 +317,11 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
     const path=el('small','catalog-path',entry.file);
     path.title=entry.file;
     book.append(path);
-    if (!entry.symbols?.length) return book;
-    const row=el('article','catalog-api');
-    row.append(book,symbolLinks(entry));
+    if (n<2 && !entry.symbols?.length) return book;
+    const row=el('article',entry.symbols?.length ? 'catalog-entry catalog-api' : 'catalog-entry');
+    row.append(book);
+    if (n>1) row.append(contents.control(entry,slot,count));
+    if (entry.symbols?.length) row.append(symbolLinks(entry));
     return row;
   }
 
@@ -342,7 +345,7 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
       heading.classList.toggle('filtered',!!data.query);
       list.append(heading);
       if (data.catalog.facets?.length>1 || subtopic) list.append(subtopics(data.catalog));
-      for (const entry of entries) list.append(bookRow(entry));
+      entries.forEach((entry,slot)=>list.append(bookRow(entry,slot)));
       if (!entries.length && !data.loading) list.append(emptyTopic(data,groups));
       if (options.length) {
         const rail=filters(options,active,t('主题','Topic'),id=>choose(id,undefined,'rail'),'catalog-rail');

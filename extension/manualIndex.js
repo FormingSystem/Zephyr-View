@@ -1956,6 +1956,29 @@ class ManualIndex {
     return result;
   }
 
+  // Reuse the file ordering and prefix cache without building reader previews.
+  catalogOutline(file,filter='',at=0) {
+    const source=this.sources.get(file);
+    if (!source || !Number.isSafeInteger(at) || at<0 || typeof filter!=='string' || filter.length>120) return;
+    let indices;
+    if (filter.trim()) {
+      const hits=reuseReading(this.fileHits,JSON.stringify([file,undefined,'']),()=>this.inFile(file,[]));
+      indices=this.resultIndices(hits.all,filter).indices;
+    }
+    const total=indices?.length ?? source.count;
+    const size=8;
+    const start=Math.floor(Math.min(at,Math.max(0,total-1))/size)*size;
+    const rows=[];
+    for (let i=start;i<Math.min(start+size,total);i++) {
+      const index=indices ? indices[i] : i;
+      const row=this.rows[source.start+index];
+      const path=this.sectionPath(row.parents)?.label;
+      rows.push({index,title:row.title.slice(0,180),line:row.line,
+        level:row.parents?.length || 0,...(path && {path:path.slice(-240)})});
+    }
+    return {file,start,total,rows};
+  }
+
   // The result picker only needs metadata. Example IDs point to a block in
   // the parent section, while type hits carry their declaration's row ID.
   resultRowId(hit) {
@@ -2728,9 +2751,11 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
     if (examples) location.exampleOffsets=examples.map(sample=>sample.active ?? null);
     return {...location,windowId};
   }
+  let visibleBooks;
   const reply = () => {
     if (updating || dirty.size) return;
     const results=index.search(request);
+    visibleBooks=results.catalog?.entries;
     delivered.clear();
     const items=results.items.map(item=>readingItem(item));
     parentPort.postMessage({...results,items,loading:scanning,sequence:request.sequence});
@@ -2752,6 +2777,14 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
   }
   const failed = error => parentPort.postMessage({error:error.message});
   parentPort.on('message', ({changed,...next}) => {
+    if (next.type==='catalogOutline') {
+      if (updating || dirty.size || next.sequence!==request.sequence) return;
+      const book=visibleBooks?.[next.slot];
+      if (!book) return;
+      const page=index.catalogOutline(book.file,next.filter,next.at);
+      if (page) parentPort.postMessage({type:next.type,sequence:next.sequence,ticket:next.ticket,...page});
+      return;
+    }
     if (next.type==='resolveBookmark') {
       if (next.sequence!==request.sequence) return;
       const loading=scanning || updating || dirty.size>0;

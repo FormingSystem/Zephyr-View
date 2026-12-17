@@ -130,10 +130,12 @@ function markup(api,media,webview,chinese) {
   return '<!doctype html><html lang="'+(chinese?'zh-CN':'en')+'"><head><meta charset="utf-8">'+
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src '+webview.cspSource+
     '; img-src '+webview.cspSource+' data:; script-src \'nonce-'+nonce+'\'"><link rel="stylesheet" href="'+asset('manualSearch.css')+'">'+
-    '<link rel="stylesheet" href="'+asset('manualBookmarks.css')+'"></head>'+
+    '<link rel="stylesheet" href="'+asset('manualBookmarks.css')+'">'+
+    '<link rel="stylesheet" href="'+asset('manualContents.css')+'"></head>'+
     '<body><main></main><script nonce="'+nonce+'" src="'+asset('manualTopics.js')+'"></script>'+
     '<script nonce="'+nonce+'" src="'+asset('manualPassage.js')+'"></script>'+
     '<script nonce="'+nonce+'" src="'+asset('manualBookmarks.js')+'"></script>'+
+    '<script nonce="'+nonce+'" src="'+asset('manualContents.js')+'"></script>'+
     '<script nonce="'+nonce+'" src="'+asset('manualSearch.js')+'"></script></body></html>';
 }
 
@@ -239,6 +241,10 @@ function createManual(api,context,target) {
       if (worker !== active) return;
       if (data.rebuild) return refresh(true).catch(fail);
       if (data.error) return fail(new Error(data.error));
+      if (data.type==='catalogOutline') {
+        if (request.kind==='catalog' && data.sequence===request.sequence) post({...data,session});
+        return;
+      }
       if (data.type==='bookmarkTarget') {
         if (data.sequence===request.sequence && saved.get(data.key)) post({...data,session});
         return;
@@ -394,6 +400,14 @@ function createManual(api,context,target) {
       section=undefined;
       items.clear();
       worker?.postMessage(request);
+      return;
+    }
+    if (message.type==='catalogOutline') {
+      const {slot,sequence,ticket,at,filter}=message;
+      if (request.kind==='catalog' && message.session===session && sequence===request.sequence &&
+          Number.isSafeInteger(slot) && slot>=0 && slot<20 && Number.isSafeInteger(ticket) &&
+          Number.isSafeInteger(at) && at>=0 && typeof filter==='string' && filter.length<=120)
+        worker?.postMessage({type:'catalogOutline',slot,sequence,ticket,at,filter});
       return;
     }
     if (message.type==='resultPage') {

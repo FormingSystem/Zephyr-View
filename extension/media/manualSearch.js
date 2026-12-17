@@ -174,7 +174,15 @@
       if (current) host.postMessage({...message,session,sequence:current.sequence});
     }
   });
+  const contents=createManualContents({
+    el,button,t,
+    send(message) {
+      if (current?.catalog) host.postMessage({...message,session,sequence:current.sequence});
+    },
+    open:(entry,row)=>openBook(entry,row,true)
+  });
   const topics=createManualTopics({
+    contents,
     el,button,t,choose:chooseTopic,openBook,clearFilter:clearTopicFilter,
     searchAll() {
       filters.get('all').click();
@@ -227,6 +235,7 @@
   }
 
   function clearPage() {
+    contents.collapse();
     saved.attach();
     closePicker();
     clearPictures();
@@ -387,7 +396,7 @@
     const parents=item?.parents?.map(parent=>parent.title).join(' › ');
     return {origin:current?.origin,query:current?.query ?? input.value,kind,page,within,group,subset,topic,subtopic,fileIndex,selected,section:comparisonView(),
       title:current?.catalog ? topics.name(topic,subtopic) : item?.title,file:item?.file ?? within,line,rank,parents,at:item?.point?.at,narrow:item?.narrow,inSection:item?.inSection,api:apiPanel?.position(),
-      rail:results.querySelector('.catalog-rail')?.scrollTop,scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
+      contents:contents.snapshot(),rail:results.querySelector('.catalog-rail')?.scrollTop,scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
   // Both pickers are local. Only the final choice needs a worker request.
   function closePicker() {
@@ -3156,11 +3165,11 @@
     input.focus({preventScroll:true});
   }
 
-  function openBook(entry,symbol) {
+  function openBook(entry,symbol,fromContents=false) {
     if (!entry || !current?.catalog?.entries.includes(entry)) return;
     remember();
     history.at(-1).book=entry.file;
-    if (symbol) history.at(-1).apiIndex=symbol.index;
+    if (symbol && !fromContents) history.at(-1).apiIndex=symbol.index;
     within=entry.file;
     kind=entry.kind;
     input.value='';
@@ -3169,7 +3178,9 @@
 
   function showCatalog(data) {
     const total=data.counts.catalog;
+    const expanded=restore?.contents || contents.snapshot();
     topics.render(data,results,restore);
+    contents.restore(results,data.catalog.entries,expanded);
     saved.attach(topics.bar,restore?.savedKey);
     if (restore?.wide===wide.matches) {
       if (wide.matches) matches.scrollTop=restore.scroll;
@@ -3273,6 +3284,8 @@
       location.title=location.textContent;
       location.classList.toggle('has-root',!!data.root);
       status.textContent=t('正在读取手册…','Reading manuals…');
+    } else if (data.type==='catalogOutline' && data.session===session) {
+      if (current?.catalog && data.sequence===current.sequence) contents.display(data);
     } else if (data.type==='bookmarks' && data.session===session) {
       saved.update(data);
     } else if (data.type==='bookmarkTarget' && data.session===session) {
