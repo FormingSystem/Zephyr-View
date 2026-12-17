@@ -8,6 +8,7 @@ Choose **Search Zephyr manual** in the sidebar. If you don’t have a search ter
 | --- | --- |
 | Which version of the documentation am I reading? | [Check the source tree](#check-the-source-tree) |
 | Will this call wait while another thread owns the lock? | [Compare two mutex calls](#compare-two-mutex-calls) |
+| Does passing `K_NO_WAIT` make a call safe in an interrupt? | [Check interrupt restrictions](#check-interrupt-restrictions) |
 | Did the option in my configuration file take effect? | [Check the serial setting](#check-the-serial-setting) |
 
 ## Check the source tree
@@ -27,6 +28,17 @@ If the manual reports no local Zephyr checkout, you can still read the bundled g
 3. In the Zephyr View repository, open `tests/fixtures/concurrency-probe/src/main.c`. Compare the two calls to `k_mutex_lock(&shared_lock, K_NO_WAIT)` in `check_lock`. Between attempts, the function signals the owner to release the mutex and waits for confirmation.
 
 Another thread owns the lock on the first attempt, so expect an immediate `-EBUSY`. After release, the successful retry returns `0`. The test output `mutex busy=1 reacquired=1` confirms both checks passed. If you see `-EAGAIN`, check which call timed out. The final timed wait in this example is on a semaphore.
+
+## Check interrupt restrictions
+
+`K_NO_WAIT` means the call returns without waiting. To see which APIs you can call from an interrupt service routine (ISR), compare the mutex and semaphore calls in the [`check_lock` example](#compare-two-mutex-calls).
+
+| API | What to look up | What this means for the example |
+| --- | --- | --- |
+| `k_mutex_lock` | Search for the name, select **API** and choose **Open file**. The comment above the declaration prohibits locking a mutex in an ISR. | Neither call can run in an ISR, even with `K_NO_WAIT`. |
+| `k_sem_take` | Search for the name, select **ISR tag** and click the line number beside `@isr_ok`. The comment requires `K_NO_WAIT` in an ISR. | The last call passes `K_MSEC(10)`, so it cannot run in an ISR as written. |
+
+If there is no matching tag, choose **API** and check the header for your version. A missing tag alone cannot tell you whether the call is allowed.
 
 ## Check the serial setting
 
