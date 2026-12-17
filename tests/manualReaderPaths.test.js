@@ -68,13 +68,19 @@ function exercise(pages,zh) {
     const more=get('.related-sections');
     check(more?.ariaLabel===(zh?'本篇还有':'More in this article'),'local chapter heading');
     const path=get('.source .address');
-    check(path.title===path.textContent && path.title.includes('doc/kernel/locks.md'),'full source location');
+    check(path.title===path.textContent && path.title.includes(pages.file),'full source location');
     check(path.offsetHeight<24 && path.querySelector('.file-leaf').offsetWidth>20,'compact file and location');
+    const filename=get('.source .file-leaf');
+    check(filename.offsetWidth>=filename.scrollWidth,'do not truncate the filename along with the directory');
+    if (innerWidth>900) {
+      const leaf=get('.hit[open] .where .file-leaf');
+      check(leaf.offsetWidth>=leaf.scrollWidth && leaf.offsetWidth>0,'filename in the results column stays intact');
+    }
     const chapter=more.querySelector('button');
     check(chapter.textContent.includes('Examples') && chapter.offsetWidth>120,'chapter is a full row');
     chapter.click();
     const next=messages.at(-1);
-    check(next.within==='doc/kernel/locks.md' && next.query==='' && next.kind==='doc','read within the same file');
+    check(next.within===pages.file && next.query==='' && next.kind==='doc','read within the same file');
     reply(next,pages.article);
     check(get('.preview')?.textContent.includes('Go here.') && !get('.related-sections'),'destination and outline');
     get('.bar button').click();
@@ -97,10 +103,11 @@ test('suggestions and same-article links preserve scope and the original visit i
   t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
   const index=new ManualIndex();
   index.add('api','include/zephyr/kernel.h','/** Lock the mutex. */ int k_mutex_lock(void);');
-  const file='doc/kernel/locks.md';
+  const file='doc/kernel/services/synchronization/compatibility/locks.md';
   index.add('doc',file,'# Locks\n\nShared access.\n\n## Examples\n\nGo here.\n\n## Other\n\nEnd.');
   const pages={miss:index.search({query:'k_mutex_lok',kind:'all'}),found:index.search({query:'k_mutex_lock',kind:'all'})};
   pages.intro=index.search({query:'Locks'});
+  pages.file=file;
   pages.article=index.search({within:file,kind:'doc'});
   for (const zh of [true,false]) {
     const html=markup({Uri:{joinPath:path.join}},path.resolve(__dirname,'../extension/media'),

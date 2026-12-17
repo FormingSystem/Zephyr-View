@@ -580,9 +580,11 @@ mark.current-hit {
 .source .file-label,.hit:not([open]) .file-label.where {
   display:flex;min-width:0;align-items:baseline;
 }
-.file-label > span {white-space:pre;overflow:hidden;text-overflow:ellipsis;}
-.file-directory {flex-shrink:12;}
-.file-location {flex-shrink:0;max-width:78%;color:var(--vscode-descriptionForeground,GrayText);}
+.file-path {display:flex;min-width:0;}
+.file-path > span,.file-location {white-space:pre;overflow:hidden;text-overflow:ellipsis;}
+.file-leaf {flex:none;max-width:100%;}
+.file-location {flex:none;max-width:78%;color:var(--vscode-descriptionForeground,GrayText);}
+.source .file-location {max-width:calc(100% - 5.5em);white-space:pre-wrap;}
 @media (min-width:59em) and (min-height:450px) {
   .hit[open] .file-label.where {display:flex;}
 }

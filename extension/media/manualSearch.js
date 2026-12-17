@@ -3014,8 +3014,10 @@
   function fileLabel(cls,file,location) {
     const label=el('small',cls+' file-label');
     const split=file.lastIndexOf('/')+1;
-    if (split) label.append(el('span','file-directory',file.slice(0,split)));
-    label.append(el('span','file-leaf',file.slice(split)),el('span','file-location',' · '+location));
+    const path=el('span','file-path');
+    if (split) path.append(el('span','file-directory',file.slice(0,split)));
+    path.append(el('span','file-leaf',file.slice(split)));
+    label.append(path,el('span','file-location',' · '+location));
     label.title=label.textContent;
     return label;
   }
