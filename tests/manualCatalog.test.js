@@ -179,6 +179,18 @@ function exercise(pages, zh) {
     check(document.activeElement===get('[data-jump="api.kernel"]'),'restore directory position');
     get('[data-jump="api.drivers"]').click();
     reply('drivers');
+    const fold=get('.facet-toggle');
+    check(!!fold.offsetWidth===(innerWidth>=820),'large topic has a compact layout');
+    const names=Array.from(document.querySelectorAll('.catalog-facets option')).slice(1)
+      .map(option=>option.textContent.split(' · ')[1].replace(/ \(\d+\)$/,''));
+    const order=new Intl.Collator(zh?'zh-CN':'en',{sensitivity:'base',numeric:true});
+    check(names.every((value,i)=>!i || order.compare(names[i-1],value)<=0),'localized subtopic ordering');
+    if (fold.offsetWidth) {
+      fold.click();
+      check(get('.catalog-facets select').offsetWidth && fold.getAttribute('aria-expanded')==='false','compact selector');
+      fold.click();
+      check(get('.catalog-facets button').offsetWidth,'restore all options');
+    } else check(get('.catalog-facets select').offsetWidth,'small panes keep the selector');
     get('[data-source=doc]').click();
     check(messages.at(-1).topic==='doc.drivers' && !messages.at(-1).subtopic,'prefer peer over remembered docs');
     reply('driverDocs');
@@ -358,6 +370,9 @@ test('wide and narrow manual views browse, filter, read and return in the select
         '/** Try */ int k_mutex_lock(void);','/** Start */ int k_mutex_init(void);'
       ].join('\n'));
       index.add('api','include/zephyr/drivers/gpio.h','/** Configure */ int gpio_configure(void);');
+      for (const driver of ['i2c','uart','sensor','clock','display','dma','adc','input','disk','modem']) {
+        index.add('api','include/zephyr/drivers/'+driver+'.h','/** Init */ int '+driver+'_init(void);');
+      }
       index.add('doc','doc/drivers/gpio.md','# Pins');
       index.add('doc','doc/drivers/uart.md','# Console');
       const kernel={...catalog,topic:'doc.kernel'};

@@ -83,6 +83,15 @@ header {position:sticky;top:0;z-index:2;padding:1em 0 .5em;background:var(--vsco
 .catalog small,.catalog-sources small {font-variant-numeric:tabular-nums;}
 .catalog-books h2 {margin:0;padding:1em .5em .65em;font-size:1.12em;}
 .catalog-books h2 small {font-size:.85em;font-weight:400;}
+.catalog-books h2:has(.facet-toggle) {grid-template-columns:minmax(0,1fr) auto auto;}
+.facet-toggle {display:inline-flex;align-items:center;gap:.5em;font-size:.85em;font-weight:400;}
+.facet-toggle::after {
+  content:"";width:.44em;height:.44em;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+  transform:translateY(-.12em) rotate(45deg);
+}
+.facet-toggle[aria-expanded=true]::after {transform:translateY(.12em) rotate(225deg);}
+.compact-facets button {display:none;}
+.compact-facets .catalog-select {display:block;}
 .catalog-facets {display:flex;gap:.35em;flex-wrap:wrap;padding:0 .4em .85em;}
 .catalog-facets button {color:inherit;font-size:.95em;padding:.22em .55em;border-color:var(--rule);}
 .catalog-select {
@@ -144,6 +153,9 @@ header {position:sticky;top:0;z-index:2;padding:1em 0 .5em;background:var(--vsco
   .catalog-books h2 {padding:.7em .35em;}
   .catalog-rail + .catalog-books h2:not(.filtered) {display:none;}
   .catalog-rail + .catalog-books {margin-top:.5em;}
+  .catalog-books:has(.facet-toggle) .catalog-facets button,.facet-toggle {display:none;}
+  .catalog-books:has(.facet-toggle) .catalog-select {display:block;}
+  .catalog-books h2:has(.facet-toggle) {grid-template-columns:minmax(0,1fr) auto;}
 }
 @media (min-width:720px) {
   .guide-section:has(.guide-card:nth-child(4)) {grid-template-columns:repeat(3,minmax(0,1fr));}
@@ -161,6 +173,16 @@ header {position:sticky;top:0;z-index:2;padding:1em 0 .5em;background:var(--vsco
   .catalog-sources small:not(.match-count) {display:none;}
   .catalog-sources .match-count {margin-inline-start:.25em;}
   .catalog-sources button {font-size:.95em;}
+  .catalog-sources .catalog-all {
+    font-size:0;display:inline-grid;place-content:center;width:26px;height:26px;
+  }
+  .catalog-all::before {
+    content:"";width:9px;height:9px;border:1.5px solid currentColor;border-radius:50%;
+    transform:translate(-1.5px,2px);
+  }
+  .catalog-all::after {
+    content:"";width:7px;border-top:1.5px solid currentColor;transform:translate(7px,2px) rotate(45deg);
+  }
   .browsing .bar input {min-width:3em;}
 }
 

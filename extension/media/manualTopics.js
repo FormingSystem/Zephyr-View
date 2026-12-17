@@ -107,6 +107,8 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
   }
 
   let directoryExpanded=false;
+  let compactFacets=false;
+  const byLabel=new Intl.Collator(t('zh-CN','en'),{sensitivity:'base',numeric:true});
 
   // Keep document and API counts on the same row, even when a source is missing.
   function directory(groups) {
@@ -220,6 +222,8 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     }
     const all=button(t('全文搜索','Search all'),searchAll);
     all.className='catalog-all';
+    all.title=all.textContent;
+    all.setAttribute('aria-label',all.title);
     bar.append(all);
   }
 
@@ -251,16 +255,35 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     return panel;
   }
 
-  function subtopics(catalog) {
+  function subtopics(catalog,heading) {
     const {active,subtopic}=catalog;
     const options=catalog.facets.map(({id,count})=>({id,count,title:facetLabel(id)}));
     const count=options.reduce((sum,item)=>sum+item.count,0);
     if (subtopic && !options.some(item=>item.id===subtopic)) {
       options.push({id:subtopic,count:0,title:facetLabel(subtopic)});
     }
+    options.sort((a,b)=>Number(a.id==='general')-Number(b.id==='general') || byLabel.compare(a.title,b.title));
     options.unshift({id:'',title:t('全部','All'),count});
-    return filters(options,subtopic || '',t('细分主题','Subtopic'),
+    const panel=filters(options,subtopic || '',t('细分主题','Subtopic'),
       id=>choose(active,id || undefined,'facet'),'catalog-facets');
+    if (options.length>10) {
+      panel.id='topic-filters';
+      const toggle=button('',()=>{
+        compactFacets=!compactFacets;
+        refresh();
+      });
+      toggle.className='facet-toggle';
+      toggle.setAttribute('aria-controls',panel.id);
+      function refresh() {
+        panel.classList.toggle('compact-facets',compactFacets);
+        toggle.setAttribute('aria-expanded',String(!compactFacets));
+        toggle.textContent=compactFacets ? t('展开细分','Show subtopics') : t('收起细分','Collapse subtopics');
+        toggle.append(el('small','',String(options.length-1)));
+      }
+      refresh();
+      heading.append(toggle);
+    }
+    return panel;
   }
 
   function emptyTopic(data, groups) {
@@ -344,7 +367,7 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
       heading.append(el('small','',fileCount(total,searching)));
       heading.classList.toggle('filtered',!!data.query);
       list.append(heading);
-      if (data.catalog.facets?.length>1 || subtopic) list.append(subtopics(data.catalog));
+      if (data.catalog.facets?.length>1 || subtopic) list.append(subtopics(data.catalog,heading));
       entries.forEach((entry,slot)=>list.append(bookRow(entry,slot)));
       if (!entries.length && !data.loading) list.append(emptyTopic(data,groups));
       if (options.length) {
@@ -370,5 +393,5 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     }
   }
 
-  return {bar, name, render, reset() {directoryExpanded=false;lastTopic.clear();bar.replaceChildren();}};
+  return {bar, name, render, reset() {directoryExpanded=compactFacets=false;lastTopic.clear();bar.replaceChildren();}};
 }
