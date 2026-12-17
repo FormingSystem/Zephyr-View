@@ -843,7 +843,9 @@
         sections.at(-1).lines.push(line);
         continue;
       }
-      const [,name,tail]=tag;
+      const [,raw,tail]=tag;
+      const name=/^returns?$/.test(raw) && /^\s+(-E[A-Z][A-Z0-9_]+|-?\d+|NULL|true|false)(?=\s|$)/.test(tail)
+        ? 'retval' : raw;
       if (name==='kconfig_dep' && /^\{\s*CONFIG_\w+(?:\s*,\s*CONFIG_\w+)*\s*\}\s*$/.test(tail) &&
           tail.match(/CONFIG_\w+/g).every(key=>item.dependencies?.some(dep=>dep.name===key))) continue;
       if (item.isr && name==='isr_ok' && !tail.trim()) continue;
@@ -2999,7 +3001,8 @@
     if (item.point?.total>1 && !current.loading) tools.append(matchTools(item),matchListToggle(item));
     const point=item.linkRef || item.typeRef || item.point;
     const version=item.version ? ' · Zephyr '+item.version : '';
-    const edition=item.edition==='api' ? ' · '+t('中文摘要','Translated summary') : '';
+    const edition=item.edition==='api' ? ' · '+t('中文摘要','Translated summary')
+      : item.kind==='api' && item.edition==='missing' ? ' · '+t('缺少摘要','Summary unavailable') : '';
     const address=item.file+' · '+lineLabel(item)+(!item.edition && point ? ':'+(point.column+1) : '')+edition+version;
     const source=el('div','source');
     source.append(el('small','address',address));

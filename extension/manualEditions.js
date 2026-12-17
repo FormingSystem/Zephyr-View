@@ -3,6 +3,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {promisify} = require('node:util');
+const {localizedFields} = require('./manualApiFields');
 const gunzip = promisify(require('node:zlib').gunzip);
 
 const han = /\p{Script=Han}/u;
@@ -17,23 +18,24 @@ async function unpack(name) {
 // Only the manual worker needs these resources. Keep a single immutable copy
 // while the worker rescans files. No SDK paths or network access are required.
 async function chineseResources() {
-  const [docs, apis, tricore] = await Promise.all([
+  const [docs, apis, fields, tricore] = await Promise.all([
     unpack('zh-cn'), unpack('api-zh-cn'),
+    unpack('api-fields-zh-cn').catch(() => undefined),
     fs.readFile(path.join(__dirname, 'manual', 'tricore.md'), 'utf8')
   ]);
   docs.pages['doc/hardware/arch/tricore'] = readingText(tricore).replace(/<!--[\s\S]*?-->\s*/, '');
   docs.titles['doc/hardware/arch/tricore'] = 'TriCore AURIX Developer Guide';
-  return [docs, apis];
+  return [docs, apis, fields];
 }
 
 async function loadEditions(chinese = false) {
   const guide = fs.readFile(path.join(__dirname, 'guides', 'topics',
     chinese ? 'kernel-memory.md' : 'kernel-memory.en.md'), 'utf8');
   const data = chinese ? (translations ??= chineseResources()) : [];
-  const [memory, [docs, apis]] = await Promise.all([guide, data]);
+  const [memory, [docs, apis, fields]] = await Promise.all([guide, data]);
   const localGuide = readingText(memory).replace(
     /\]\(https:\/\/docs\.zephyrproject\.org\/latest\/kernel\/memory_management\/(\w+)\.html\)/g, ']($1.rst)');
-  return new ManualEditions(chinese, localGuide, docs, apis);
+  return new ManualEditions(chinese, localGuide, docs, apis, fields);
 }
 
 // Repository editions include language switchers for standalone reading.
@@ -67,11 +69,12 @@ function sameChapter(text, title) {
 }
 
 class ManualEditions {
-  constructor(chinese, memory, docs, apis) {
+  constructor(chinese, memory, docs, apis, fields) {
     this.chinese = chinese;
     this.memory = memory;
     this.docs = docs;
     this.apis = apis;
+    this.fields = fields;
   }
 
   document(file, text) {
@@ -93,19 +96,16 @@ class ManualEditions {
     return {text: '# ' + heading + ' · ' + path.posix.basename(file) + '\n\n' + note, edition: 'missing'};
   }
 
-  api(name, comment, tags) {
+  api(name, comment, tags, signature) {
     if (!comment || han.test(comment) === this.chinese) return;
-    const translation = this.apis && Object.hasOwn(this.apis, name) && this.apis[name];
+    const details = localizedFields(name, signature, comment, tags, this.fields, this.chinese);
+    const translation = details.brief || (this.apis && Object.hasOwn(this.apis, name) && this.apis[name]);
     const lines = [translation || (this.chinese
-      ? '暂无中文说明。可用“打开原文”查阅头文件。'
+      ? '暂无中文摘要。可用“打开原文”查阅头文件。'
       : 'English description unavailable. Use “Open file” to read the header.')];
     // Retain structured references and the original header coordinates.
     // Never reuse foreign prose in error cards or backlink snippets.
-    if (tags?.isr) lines.push(tags.isr.marker);
-    if (tags?.errors) for (const error of tags.errors.values()) {
-      error.reason = '';
-      lines.push('@retval ' + error.code);
-    }
+    lines.push(...details.lines);
     if (tags?.links) for (const link of tags.links.values()) {
       link.snippet = link.name;
       lines.push('@see ' + link.name);

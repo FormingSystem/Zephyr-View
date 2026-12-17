@@ -3116,7 +3116,7 @@ function exercise(markdown) {
       send({...data,sequence,items:[entry]});
       if (!document.querySelector('.preview')) document.querySelector('summary').click();
     };
-    showApi({...formatted,matchedReturnCode:'-EBUSY'},9);
+    showApi({...formatted,preview:formatted.preview.replace('@retval -EBUSY','@return -EBUSY'),matchedReturnCode:'-EBUSY'},9);
     check(document.querySelector('.matched-return + dd').textContent.includes('K_FOREVER'),'highlight the selected return and its reason');
     check(document.querySelector('.declaration')?.textContent===signature,'readable declaration');
     const fields=document.querySelectorAll('dl.api-fields');

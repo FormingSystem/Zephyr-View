@@ -171,9 +171,9 @@ function headerGroups() {
 
 // Keep Doxygen tag locations in the original header coordinates. The
 // normalized preview strips indentation, leading stars and blank lines.
-function documentedTags(raw,line,column,owner) {
+function documentedTags(raw,line,column,owner,retainLabels) {
   const errors=new Map();
-  let block,active,isr,dependencies,links;
+  let block,active,isr,dependencies,links,params,values;
   for (const source of raw.split(/\r?\n/)) {
     const text=source.replace(/^\s*\*?\s*/,'');
     if (block) {
@@ -191,7 +191,7 @@ function documentedTags(raw,line,column,owner) {
         if (!name || name===owner || name.length>120 || links?.has(name)) continue;
         links??=new Map();
         const start=token.index+token[0].length-name.length;
-        links.set(name,{name,line,column:column+start,snippet:excerpt(text,start-(source.length-text.length)).replace(/^[@\\]retval\s+\S+\s+/,'')});
+        links.set(name,{name,line,column:column+start,snippet:excerpt(text,start-(source.length-text.length)).replace(/^[@\\](?:retval|returns?)\s+\S+\s+/,'')});
       }
     }
     if (!block && /^[@\\]/.test(text)) {
@@ -210,7 +210,15 @@ function documentedTags(raw,line,column,owner) {
           if (name.length<=120 && !dependencies.has(name)) dependencies.set(name,{name,line,column:column+token.index});
         }
       }
-      const code=text.match(/^[@\\]retval\s+(-E[A-Z][A-Z0-9_]+)(?=\s|$)/)?.[1];
+      // Parameter names and explicit return labels are useful even if this
+      // contract has no translation. Ignore prose and fenced examples.
+      if (retainLabels) {
+        const param=text.match(/^[@\\]param(?:\s*(\[(?:in|out|in\s*,\s*out)\]))?\s+([A-Za-z_]\w*)\b/i);
+        if (param) (params??=new Map()).set(param[2],param[1]);
+      }
+      const label=text.match(/^[@\\](?:retval|returns?)\s+(-E[A-Z][A-Z0-9_]+|-?\d+|NULL|true|false)(?=\s|$)/)?.[1];
+      if (retainLabels && label) (values??=new Set()).add(label);
+      const code=label?.startsWith('-E') ? label : undefined;
       active=undefined;
       if (code && !errors.has(code)) {
         const start=source.indexOf(code);
@@ -223,7 +231,8 @@ function documentedTags(raw,line,column,owner) {
     line++;
     column=0;
   }
-  return {links,errors:errors.size ? errors : undefined,isr,dependencies:dependencies?.size ? [...dependencies.values()] : undefined};
+  return {links,params,values,errors:errors.size ? errors : undefined,isr,
+    dependencies:dependencies?.size ? [...dependencies.values()] : undefined};
 }
 
 // Lexical references in a documented prototype, never inferred aliases.
@@ -265,15 +274,17 @@ function parseHeader(text, emit, editions) {
     if (!name || name === '__attribute__') continue;
     const position = after + tail.search(/\S/);
     let tags;
-    if (/[@\\](?:retval|isr_ok|kconfig_dep|see|sa|ref)\b/.test(match[1])) {
+    if (/[@\\](?:param|retval|returns?|isr_ok|kconfig_dep|see|sa|ref)\b/.test(match[1])) {
       while (offset < match.index) if (text[offset++] === '\n') {line++;lineStart=offset;}
-      tags=documentedTags(match[1],line,match.index+3-lineStart,name);
+      tags=documentedTags(match[1],line,match.index+3-lineStart,name,!!editions);
     }
     while (offset < position) if (text[offset++] === '\n') {line++;lineStart=offset;}
-    const comment = match[1].replace(/^\s*\* ?/gm, '').replace(/@brief\s+/, '').trim();
+    // Remove indentation per line. A leading \s* also consumes the LF
+    // following a CR and merges adjacent Doxygen fields on Windows.
+    const comment = match[1].replace(/\r\n?/g, '\n').replace(/^[ \t]*\* ?/gm, '').replace(/@brief\s+/, '').trim();
     const types=signatureTypes(signature,name,position-lineStart);
     const prototype=signature.replace(/\s*\{$/, '');
-    const localized = editions?.api(name, comment, tags);
+    const localized = editions?.api(name, comment, tags, prototype);
     scope.record(emit({title:name,line,...tags,types,signatureLength:prototype.length,
       body:prototype+'\n\n'+(localized?.text ?? comment),edition:localized?.edition,version:localized?.version}));
   }
