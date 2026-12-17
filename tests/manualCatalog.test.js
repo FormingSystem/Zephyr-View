@@ -169,6 +169,7 @@ function exercise(pages, zh) {
     const active=get('[data-topic=sync]');
     check(active.textContent.includes(zh?'同步':'Synchronization'),'localized subtopic');
     check(get('.catalog-book').textContent.includes(zh?'线程演示':'Thread demo'),'title');
+    check(get('.catalog-summary').textContent===(zh?'使用锁保护共享数据。':'Protect shared data with a lock.'),'document preview');
     check(document.documentElement.scrollWidth<=innerWidth,'topic layout');
     check(get('.catalog-book').getBoundingClientRect().top<innerHeight/2,'show books above fold');
     get('.catalog-book').click();
@@ -184,6 +185,15 @@ function exercise(pages, zh) {
     get('[data-source=api]').click();
     check(messages.at(-1).topic==='api.kernel' && !messages.at(-1).subtopic,'switch sources');
     reply('api');
+    const shortcut=get('.catalog-symbols button[data-symbol="21"]');
+    check(shortcut.textContent==='k_mutex_init','setup API shortcut');
+    shortcut.click();
+    check(messages.at(-1).within==='include/zephyr/kernel.h' && messages.at(-1).page===1,'jump to API page');
+    reply('declaration');
+    check(get('.hit[open] summary').textContent.includes('k_mutex_init'),'correct API selected on page two');
+    get('.outline button').click();
+    reply('api');
+    check(document.activeElement.dataset.symbol==='21','restore exact API shortcut');
     get('[data-source=doc]').click();
     check(messages.at(-1).topic==='doc.kernel' && messages.at(-1).subtopic==='sync','remember source selection');
     reply('sync');
@@ -199,8 +209,20 @@ function exercise(pages, zh) {
     get('.outline button').click();
     check(messages.at(-1).subtopic==='sync' && box.value==='k_mutex_lock','restore query and subtopic');
     reply('filtered');
+    check(get('[data-source=api] small').textContent==='1','matching file count');
+    const query={type:'query',kind:'catalog',topic:'doc.kernel',query:'gpio_configure',page:0};
+    send(query);
+    reply('missing',query);
+    check(get('[data-source=doc] small').textContent==='0','source with no match');
+    check(get('[data-source=api] small').textContent==='1','source containing a match');
+    check(!get('.catalog-book'),'no false matches');
+    get('[data-alternative="api.drivers"]').click();
+    check(messages.at(-1).topic==='api.drivers' && box.value==='gpio_configure','try another topic without retyping');
+    reply('pins');
+    check(get('.catalog-symbols button').textContent==='gpio_configure','matching symbol');
+    check(document.documentElement.scrollWidth<=innerWidth,'API layout');
     get('.catalog-all').click();
-    check(messages.at(-1).kind==='all' && !messages.at(-1).subtopic && box.value==='k_mutex_lock','search all with current query');
+    check(messages.at(-1).kind==='all' && !messages.at(-1).subtopic && box.value==='gpio_configure','search all with current query');
     get('.catalog-toggle').click();
     check(!messages.at(-1).topic && !box.value,'reset catalog');
     reply('home');
@@ -221,12 +243,21 @@ test('wide and narrow manual views browse, filter, read and return in the select
       const index=new ManualIndex();
       const file='doc/kernel/locks.rst';
       index.add('guide','GETTING_STARTED.md',zh?'# 入门':'# Guide');
-      index.add('doc',file,(zh?'线程演示':'Thread demo')+'\n===========\n\n.. warning:: k_mutex_lock\n');
+      index.add('doc',file,(zh?'线程演示':'Thread demo')+'\n===========\n\n'+
+        (zh?'使用锁保护共享数据。':'Protect shared data with a lock.')+'\n\n.. warning:: k_mutex_lock\n');
       index.add('doc','doc/kernel/threads.md',zh?'# 调度':'# Scheduling');
-      index.add('api','include/zephyr/kernel.h','/** Try */ int k_mutex_lock(void);');
+      const header='include/zephyr/kernel.h';
+      index.add('api',header,[
+        ...Array.from({length:20},(_,i)=>'/** Check */ int status_'+i+'(void);'),
+        '/** Try */ int k_mutex_lock(void);','/** Start */ int k_mutex_init(void);'
+      ].join('\n'));
+      index.add('api','include/zephyr/drivers/gpio.h','/** Configure */ int gpio_configure(void);');
       const kernel={...catalog,topic:'doc.kernel'};
       const sync={...kernel,subtopic:'sync'};
       const pages={home:index.search(catalog),kernel:index.search(kernel),api:index.search({...catalog,topic:'api.kernel'}),
+        declaration:index.search({kind:'api',within:header,page:1}),
+        missing:index.search({...kernel,query:'gpio_configure'}),
+        pins:index.search({...catalog,topic:'api.drivers',query:'gpio_configure'}),
         sync:index.search(sync),filtered:index.search({...sync,query:'k_mutex_lock'}),document:index.search({kind:'doc',within:file})};
       const html=markup({Uri:{joinPath:path.join}},path.resolve(__dirname,'../extension/media'),
         {cspSource:'file:',asWebviewUri:file=>pathToFileURL(file).href},zh);

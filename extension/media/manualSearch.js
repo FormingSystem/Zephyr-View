@@ -3145,14 +3145,15 @@
     input.focus({preventScroll:true});
   }
 
-  function openBook(entry) {
+  function openBook(entry,symbol) {
     if (!entry || !current?.catalog?.entries.includes(entry)) return;
     remember();
     history.at(-1).book=entry.file;
+    if (symbol) history.at(-1).apiIndex=symbol.index;
     within=entry.file;
     kind=entry.kind;
     input.value='';
-    showIndex(entry.index,true);
+    showIndex(symbol?.index ?? entry.index,true);
   }
 
   function showCatalog(data) {

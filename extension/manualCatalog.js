@@ -133,16 +133,16 @@ function section(books, matches) {
 
 function buildCatalog(index) {
   const buckets = new Map([['guide', []]]);
+  const topics = new Map();
   for (const kind of ['doc', 'api']) {
     for (const [id] of subjects) buckets.set(kind + '.' + id, []);
   }
   for (const [file, source] of index.sources) {
     if (!source.count) continue;
-    if (source.kind === 'guide') buckets.get('guide').push({file, facet: 'general'});
-    else {
-      const book = classify(file);
-      buckets.get(source.kind + '.' + book.subject).push(book);
-    }
+    const book = source.kind === 'guide' ? {file, facet: 'general'} : classify(file);
+    const id = book.subject ? source.kind + '.' + book.subject : 'guide';
+    buckets.get(id).push(book);
+    topics.set(file, id);
   }
   const groups = [];
   for (const [id, books] of buckets) {
@@ -152,21 +152,121 @@ function buildCatalog(index) {
       books.sort((a, b) => a.priority - b.priority || byName.compare(a.key, b.key));
     }
   }
-  return {buckets, groups, sections: new Map(), hits: new WeakMap()};
+  return {buckets, groups, topics, sections: new Map(), previews: new Map(), hits: new WeakMap()};
 }
 
-// Cache a single jump destination per matching file with its existing
-// ranking. Page changes only copy the next twenty titles to the webview.
+// Extract a single line of prose from an indexed heading. Only inspect the
+// opening blocks of visible chapters, never the complete source document.
+function sentence(text, row) {
+  text = text.trim().replace(/\s+/g, ' ');
+  if (!text || text === row.title || text === row.file ||
+      /^(?:简体中文|中文|English)\s*[|·]|^https?:\/\/|^[^\s]+\.(?:rst|md|h)$/.test(text)) return;
+  const end = /[。！？]|(?<!\be\.g|\bi\.e)[.!?](?=\s|$)/i.exec(text);
+  if (end) text = text.slice(0, end.index + 1);
+  if (text.length < 4 || (!end && (!/\s|\p{Script=Han}/u.test(text) || /[:：]$/.test(text)))) return;
+  if (text.length <= 160) return text;
+  const prefix = text.slice(0, 159).replace(/[\uD800-\uDBFF]$/, '');
+  return prefix.replace(/\s\S{0,20}$/, '').trimEnd() + '…';
+}
+
+function markdownLead(row) {
+  const {ranges, references} = row.markdown;
+  for (const {start, end, heading, grouped} of ranges.slice(0, 12)) {
+    if (heading || grouped) continue;
+    const block = row.body.slice(start, Math.min(end, start + 768));
+    if (/^(?:\s{4}|\t)|^\s*(?:\x60{3}|~{3}|>|<|!\[|---|:::)/.test(block)) continue;
+    const clean = require('./manualMarkdown').cellLabel(block, {references});
+    const summary = sentence(clean, row);
+    if (summary) return summary;
+  }
+}
+
+function rstText(text) {
+  const {rstLabel} = require('./manualTables');
+  return rstLabel(text.replace(/:rfc:\x60(\d+)\x60/gi, 'RFC $1')
+    .replace(/(?::[\w:.-]+:)?\x60([^<>\x60]+?)\s*<[^<>\x60]+>\x60_{0,2}/g, '$1')
+    .replace(/\\?\s*\[#?[\w.-]+\]_/g, '').replace(/\x60([^\x60]+)\x60_{1,2}/g, '$1'))
+    .replace(/(^|\s)\*{1,2}([^*]+)\*{1,2}/g, '$1$2');
+}
+
+function rstLead(row) {
+  const opening = row.body.slice(0, 2048).replace(/^[^\n]+\n([=~^*#"+_-])\1{2,}[ \t]*\n+/, '');
+  for (const block of opening.split(/\n[ \t]*\n/)) {
+    // Skip directives, indented examples, tables and lists.
+    if (/^(?:\s|\.\.|[|+*=-]{2}|[-+*] |\d+\. |\||:\w+: )/.test(block) ||
+        /\n([=~^*#"+_-])\1{2,}/.test(block)) continue;
+    const summary = sentence(rstText(block), row);
+    if (summary) return summary;
+  }
+}
+
+function documentLead(index, source, position, searching) {
+  const row = index.rows[source.start + position];
+  const lead = row.markdown ? markdownLead(row) : rstLead(row);
+  if (lead || searching || position + 1 >= source.count) return lead;
+  // Many peripheral pages introduce the device under an Overview heading.
+  const next = index.rows[source.start + position + 1];
+  if (/^(?:overview|introduction|basics|概述|简介|基础)$/i.test(next.title)) {
+    return next.markdown ? markdownLead(next) : rstLead(next);
+  }
+}
+
+function addSymbol(symbols, name, index) {
+  if (symbols.length < 3 && name.length <= 100 && !symbols.some(symbol => symbol.name === name)) {
+    symbols.push({name, index});
+  }
+}
+
+function representativeSymbols(index, source) {
+  // Prefer setup calls, then ordinary operations, then macros and types.
+  // Preserve declaration order within each category.
+  const setup = [], operations = [], others = [];
+  for (let offset = 0; offset < source.count; offset++) {
+    const {title, body, signatureLength} = index.rows[source.start + offset];
+    const prototype = body.slice(0, signatureLength);
+    const call = !/^#|^typedef\b/.test(prototype) && !title.startsWith('_') && prototype.includes('(');
+    const bucket = !call ? others : /_(?:init|create|open|configure)$/.test(title) ? setup : operations;
+    addSymbol(bucket, title, offset);
+    if (setup.length === 3) break;
+  }
+  return [...setup, ...operations, ...others].slice(0, 3);
+}
+
+function preview(index, source, position, hit) {
+  if (source.kind === 'api') {
+    const symbols = hit ? hit.symbols : representativeSymbols(index, source);
+    return symbols?.length ? {symbols} : {};
+  }
+  const summary = documentLead(index, source, position, !!hit);
+  return summary ? {summary} : {};
+}
+
+function chapterTitle(index, file, position) {
+  const {title} = index.chapter(file, position);
+  return file.endsWith('.rst') ? rstText(title) || title : title;
+}
+
+// Reuse one ranking for file counts, chapter destinations and API links.
+// Only the visible page of previews crosses the worker boundary.
 function destinations(index, term, catalog) {
   const ranking = index.rank(term);
   let result = catalog.hits.get(ranking);
   if (!result) {
-    const matches = new Map();
+    const matches = new Map(), totals = {};
     for (const id of ranking.all) {
-      const {file} = index.rows[id];
-      if (!matches.has(file)) matches.set(file, id - index.sources.get(file).start);
+      const {file, kind, title} = index.rows[id];
+      let hit = matches.get(file);
+      if (!hit) {
+        const topic = catalog.topics.get(file);
+        totals[topic] = (totals[topic] || 0) + 1;
+        hit = {index: id - index.sources.get(file).start};
+        matches.set(file, hit);
+      }
+      if (kind === 'api' && (hit.symbols?.length ?? 0) < 3) {
+        addSymbol(hit.symbols ??= [], title, id - index.sources.get(file).start);
+      }
     }
-    result = {matches, sections: new Map()};
+    result = {matches, totals, sections: new Map(), previews: new Map()};
     catalog.hits.set(ranking, result);
   }
   return result;
@@ -175,7 +275,7 @@ function destinations(index, term, catalog) {
 function catalogPage(index, topic, term, page, subtopic = '') {
   const catalog = index.catalog ??= buildCatalog(index);
   const active = topic || catalog.groups[0]?.id;
-  const {matches, sections} = term ? destinations(index, term, catalog) : catalog;
+  const {matches, totals, sections, previews} = term ? destinations(index, term, catalog) : catalog;
   const books = catalog.buckets.get(active) || [];
   let current = sections.get(active);
   if (!current) {
@@ -185,14 +285,18 @@ function catalogPage(index, topic, term, page, subtopic = '') {
   const files = subtopic ? current.byFacet.get(subtopic) || [] : current.files;
   const start = Math.min(Math.max(0, Math.trunc(page) || 0), Math.max(0, Math.ceil(files.length / 20) - 1)) * 20;
   const entries = files.slice(start, start + 20).map(file => {
-    const {kind, count, firstHeading = 0} = index.sources.get(file);
-    const title = kind === 'api' ? file.split('/').at(-1) : index.chapter(file, firstHeading).title;
-    const position = matches ? matches.get(file) : firstHeading;
-    const hit = matches && index.chapter(file, position).title;
-    return {file, kind, title, count, index: position, ...(hit && hit !== title && {hit})};
+    const source = index.sources.get(file);
+    const {kind, count, firstHeading = 0} = source;
+    const title = kind === 'api' ? file.split('/').at(-1) : chapterTitle(index, file, firstHeading);
+    const target = matches?.get(file);
+    const position = target?.index ?? firstHeading;
+    const hit = matches && chapterTitle(index, file, position);
+    if (!previews.has(file)) previews.set(file, preview(index, source, position, target));
+    return {file, kind, title, count, index: position, ...(hit && hit !== title && {hit}), ...previews.get(file)};
   });
   return {
-    catalog: {groups: catalog.groups, active, entries, facets: current.facets, subtopic}, items: [], start,
+    catalog: {groups: catalog.groups, active, entries, facets: current.facets, subtopic, ...(totals && {matches: totals})},
+    items: [], start,
     counts: {catalog: files.length}, files: index.files, partial: index.partial
   };
 }

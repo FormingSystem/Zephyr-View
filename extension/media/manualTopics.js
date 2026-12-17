@@ -136,7 +136,7 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
         const id=source+'.'+subject;
         const jump=button(String(counts[source]),()=>choose(id,undefined,'directory'));
         jump.dataset.jump=id;
-        jump.title=name(id)+' · '+t(counts[source]+' 个文件',counts[source]===1?'1 file':counts[source]+' files');
+        jump.title=name(id)+' · '+fileCount(counts[source]);
         jump.setAttribute('aria-label',jump.title);
         cell.append(jump);
       }
@@ -165,7 +165,17 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
     return home;
   }
 
-  function sourceBar(groups, source, subject) {
+  function fileCount(count,searching=false) {
+    if (searching) return t('匹配 '+count+' 个文件',count===1?'1 matching file':count+' matching files');
+    return t(count+' 个文件',count===1?'1 file':count+' files');
+  }
+
+  function countedGroups({groups,matches}) {
+    if (!matches) return groups;
+    return groups.map(group=>({...group,count:matches[group.id] || 0}));
+  }
+
+  function sourceBar(groups, source, subject, searching) {
     bar.replaceChildren();
     for (const [key,label] of Object.entries(sources)) {
       const options=groups.filter(group=>group.id.split('.')[0]===key);
@@ -174,13 +184,18 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
       const control=button(label,()=>{
         if (key===source && key!=='guide') return;
         const previous=lastTopic.get(key);
-        const target=options.find(group=>group.id===previous?.id)
-          || options.find(group=>group.id===key+'.'+subject) || options[0];
-        choose(target.id,target.id===previous?.id ? previous.filter : undefined,'source');
+        // A remembered topic or filter may hide all matches for the new query.
+        const available=searching && count ? options.filter(group=>group.count) : options;
+        const target=available.find(group=>group.id===previous?.id)
+          || available.find(group=>group.id===key+'.'+subject) || available[0];
+        const filter=!searching && target.id===previous?.id ? previous.filter : undefined;
+        choose(target.id,filter,'source');
       });
       control.dataset.source=key;
       control.setAttribute('aria-pressed',String(key===source));
-      control.append(el('small','',String(count)));
+      control.title=label+' · '+fileCount(count,searching);
+      control.setAttribute('aria-label',control.title);
+      control.append(el('small',searching?'match-count':'',String(count)));
       bar.append(control);
     }
     const all=button(t('全文搜索','Search all'),searchAll);
@@ -228,6 +243,42 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
       id=>choose(active,id || undefined,'facet'),'catalog-facets');
   }
 
+  function emptyTopic(data, groups) {
+    const {active,subtopic,matches}=data.catalog;
+    const empty=el('div','catalog-empty');
+    const message=t('当前分类没有匹配项。','No matches in this topic.');
+    empty.append(el('p','empty',message));
+    if (matches) {
+      const other=groups.filter(group=>group.count && (active!==group.id || subtopic))
+        .sort((a,b)=>Number(b.id===active)-Number(a.id===active) || b.count-a.count).slice(0,4);
+      if (other.length) {
+        empty.append(el('strong','',t('在这些分类中找到结果','Topics with matches')));
+        for (const {id,count} of other) {
+          const label=id===active ? t('当前主题的全部匹配','All matches in this topic') : name(id);
+          const jump=button('',()=>choose(id,undefined,'source'));
+          jump.dataset.alternative=id;
+          jump.append(el('span','',label),el('small','',String(count)));
+          empty.append(jump);
+        }
+      }
+    }
+    if (data.query || subtopic) empty.append(button(t('清除筛选','Clear filters'),clearFilter));
+    return empty;
+  }
+
+  function symbolLinks(entry) {
+    const links=el('div','catalog-symbols');
+    links.setAttribute('role','group');
+    links.setAttribute('aria-label',entry.title+' · '+t('跳到接口','Jump to API'));
+    for (const symbol of entry.symbols) {
+      const jump=button(symbol.name,()=>openBook(entry,symbol));
+      jump.dataset.symbol=String(symbol.index);
+      jump.title=t('查看接口','Read API')+' · '+symbol.name;
+      links.append(jump);
+    }
+    return links;
+  }
+
   function bookRow(entry) {
     const book=button('',()=>openBook(entry));
     book.className='catalog-book';
@@ -236,19 +287,29 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
     const count=entry.kind==='api' ? t(n+' 个接口',n===1?'1 API':n+' APIs') :
       t(n+' 个条目',n===1?'1 entry':n+' entries');
     book.append(el('strong','',entry.title),el('small','catalog-count',count));
-    if (entry.hit) book.append(el('span','catalog-hit',entry.hit));
+    if (entry.hit && !entry.symbols?.length) book.append(el('span','catalog-hit',entry.hit));
+    if (entry.summary) {
+      const summary=el('span','catalog-summary',entry.summary);
+      summary.title=entry.summary;
+      book.append(summary);
+    }
     const path=el('small','catalog-path',entry.file);
     path.title=entry.file;
     book.append(path);
-    return book;
+    if (!entry.symbols?.length) return book;
+    const row=el('article','catalog-api');
+    row.append(book,symbolLinks(entry));
+    return row;
   }
 
   function render(data, results, restore) {
-    const {active,groups,entries,subtopic}=data.catalog;
+    const {active,entries,subtopic}=data.catalog;
+    const groups=countedGroups(data.catalog);
+    const searching=!!data.catalog.matches;
     const [source,subject]=(active || '').split('.');
     const offset=restore?.rail ?? results.querySelector('.catalog-rail')?.scrollTop ?? 0;
-    if (active) lastTopic.set(source,{id:active,filter:subtopic || undefined});
-    sourceBar(groups,source,subject);
+    if (active && !searching) lastTopic.set(source,{id:active,filter:subtopic || undefined});
+    sourceBar(groups,source,subject,searching);
     if (source==='guide' && !data.query && entries.length) {
       results.replaceChildren(guideHome(entries,groups));
     } else {
@@ -257,15 +318,12 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
       const list=el('div','catalog-books');
       const total=data.counts.catalog;
       const heading=el('h2','',subjects[subject] || sources[source] || t('分类浏览','Browse by topic'));
-      heading.append(el('small','',t(total+' 个文件',total===1?'1 file':total+' files')));
+      heading.append(el('small','',fileCount(total,searching)));
       heading.classList.toggle('filtered',!!data.query);
       list.append(heading);
       if (data.catalog.facets?.length>1 || subtopic) list.append(subtopics(data.catalog));
       for (const entry of entries) list.append(bookRow(entry));
-      if (!entries.length && !data.loading) {
-        list.append(el('p','empty',t('当前分类没有匹配项。','No matches in this topic.')));
-        if (data.query || subtopic) list.append(button(t('清除筛选','Clear filters'),clearFilter));
-      }
+      if (!entries.length && !data.loading) list.append(emptyTopic(data,groups));
       if (options.length) {
         const rail=filters(options,active,t('主题','Topic'),id=>choose(id,undefined,'rail'),'catalog-rail');
         results.replaceChildren(rail,list);
@@ -283,7 +341,9 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
       visible?.focus({preventScroll:true});
     }
     if (restore?.book) {
-      results.querySelector('[data-book="'+CSS.escape(restore.book)+'"]')?.focus({preventScroll:true});
+      const book=results.querySelector('[data-book="'+CSS.escape(restore.book)+'"]');
+      const symbol=book?.closest('.catalog-api')?.querySelector('[data-symbol="'+restore.apiIndex+'"]');
+      (symbol || book)?.focus({preventScroll:true});
     }
   }
 
