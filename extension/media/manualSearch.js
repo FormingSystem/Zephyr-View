@@ -2937,6 +2937,8 @@
     }
     else renderExamples(box,item);
     if (item.point?.total>1) sectionFilter(tools,item,box.querySelector('td.md-active-cell'));
+    if (item.markdown && !item.clipped && (item.kind==='guide' || item.kind==='doc'))
+      tools.append(document.createElement('manual-passage'));
     return box;
   }
 
