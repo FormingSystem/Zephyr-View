@@ -187,25 +187,27 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
     return groups.map(group=>({...group,count:matches[group.id] || 0}));
   }
 
-  function sourceBar(groups, source, subject, searching) {
+  function sourceBar(groups, source, subject, searching, pairedFilter) {
     bar.replaceChildren();
     for (const [key,label] of Object.entries(sources)) {
       const options=groups.filter(group=>group.id.split('.')[0]===key);
       if (!options.length) continue;
       const count=options.reduce((total,group)=>total+group.count,0);
+      const previous=lastTopic.get(key);
+      const available=searching && count ? options.filter(group=>group.count) : options;
+      const peer=available.find(group=>group.id===key+'.'+subject);
+      const target=peer || available.find(group=>group.id===previous?.id) || available[0];
+      // Prefer the topic being read. Only carry a filter with visible matches.
+      const filter=peer && pairedFilter ? pairedFilter :
+        !searching && target.id===previous?.id ? previous.filter : undefined;
       const control=button(label,()=>{
         if (key===source && key!=='guide') return;
-        const previous=lastTopic.get(key);
-        // A remembered topic or filter may hide all matches for the new query.
-        const available=searching && count ? options.filter(group=>group.count) : options;
-        const target=available.find(group=>group.id===previous?.id)
-          || available.find(group=>group.id===key+'.'+subject) || available[0];
-        const filter=!searching && target.id===previous?.id ? previous.filter : undefined;
         choose(target.id,filter,'source');
       });
       control.dataset.source=key;
       control.setAttribute('aria-pressed',String(key===source));
       control.title=label+' · '+fileCount(count,searching);
+      if (key!==source && key!=='guide') control.title+=' → '+name(target.id,filter);
       control.setAttribute('aria-label',control.title);
       control.append(el('small',searching?'match-count':'',String(count)));
       bar.append(control);
@@ -321,7 +323,7 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
     const [source,subject]=(active || '').split('.');
     const offset=restore?.rail ?? results.querySelector('.catalog-rail')?.scrollTop ?? 0;
     if (active && !searching) lastTopic.set(source,{id:active,filter:subtopic || undefined});
-    sourceBar(groups,source,subject,searching);
+    sourceBar(groups,source,subject,searching,data.catalog.pairedFilter);
     if (source==='guide' && !data.query && entries.length) {
       results.replaceChildren(guideHome(entries,groups));
     } else {

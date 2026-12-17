@@ -309,12 +309,18 @@ function catalogPage(index, topic, term, page, subtopic = '') {
   const catalog = index.catalog ??= buildCatalog(index);
   const active = topic || catalog.groups[0]?.id;
   const {matches, totals, sections, previews} = term ? destinations(index, term, catalog) : catalog;
-  const books = catalog.buckets.get(active) || [];
-  let current = sections.get(active);
-  if (!current) {
-    current = section(books, matches);
-    if (books.length) sections.set(active, current);
+  function sectionFor(id) {
+    if (!sections.has(id)) {
+      const books = catalog.buckets.get(id);
+      if (!books) return;
+      sections.set(id, section(books, matches));
+    }
+    return sections.get(id);
   }
+  const current = sectionFor(active) || section([]);
+  const [kind, subject] = (active || '').split('.');
+  const paired = (kind === 'doc' ? 'api.' : 'doc.') + subject;
+  const pairedFilter = subtopic && subject && sectionFor(paired)?.byFacet.get(subtopic)?.length;
   const files = subtopic ? current.byFacet.get(subtopic) || [] : current.files;
   const start = Math.min(Math.max(0, Math.trunc(page) || 0), Math.max(0, Math.ceil(files.length / 20) - 1)) * 20;
   const entries = files.slice(start, start + 20).map(file => {
@@ -328,7 +334,8 @@ function catalogPage(index, topic, term, page, subtopic = '') {
     return {file, kind, title, count, index: position, ...(hit && hit !== title && {hit}), ...previews.get(file)};
   });
   return {
-    catalog: {groups: catalog.groups, active, entries, facets: current.facets, subtopic, ...(totals && {matches: totals})},
+    catalog: {groups: catalog.groups, active, entries, facets: current.facets, subtopic,
+      ...(pairedFilter && {pairedFilter: subtopic}), ...(totals && {matches: totals})},
     items: [], start,
     counts: {catalog: files.length}, files: index.files, partial: index.partial
   };

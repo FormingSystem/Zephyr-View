@@ -150,6 +150,19 @@ function exercise(pages, zh) {
     get('.bar button').click();
     reply('home');
     check(document.activeElement===get('[data-jump="api.kernel"]'),'restore directory position');
+    get('[data-jump="api.drivers"]').click();
+    reply('drivers');
+    get('[data-source=doc]').click();
+    check(messages.at(-1).topic==='doc.drivers' && !messages.at(-1).subtopic,'prefer peer over remembered docs');
+    reply('driverDocs');
+    get('.catalog-facets select').value='gpio';
+    get('.catalog-facets select').dispatchEvent(new Event('change'));
+    reply('gpioDocs');
+    get('[data-source=api]').click();
+    check(messages.at(-1).topic==='api.drivers' && messages.at(-1).subtopic==='gpio','keep the matching subtopic');
+    reply('gpioApis');
+    get('[data-source=guide]').click();
+    reply('home');
     get('[data-jump="doc.kernel"]').click();
     check(messages.at(-1).topic==='doc.kernel','open docs from directory');
     reply('kernel');
@@ -284,9 +297,14 @@ test('wide and narrow manual views browse, filter, read and return in the select
         '/** Try */ int k_mutex_lock(void);','/** Start */ int k_mutex_init(void);'
       ].join('\n'));
       index.add('api','include/zephyr/drivers/gpio.h','/** Configure */ int gpio_configure(void);');
+      index.add('doc','doc/drivers/gpio.md','# Pins');
+      index.add('doc','doc/drivers/uart.md','# Console');
       const kernel={...catalog,topic:'doc.kernel'};
       const sync={...kernel,subtopic:'sync'};
       const pages={home:index.search(catalog),kernel:index.search(kernel),api:index.search({...catalog,topic:'api.kernel'}),
+        drivers:index.search({...catalog,topic:'api.drivers'}),driverDocs:index.search({...catalog,topic:'doc.drivers'}),
+        gpioDocs:index.search({...catalog,topic:'doc.drivers',subtopic:'gpio'}),
+        gpioApis:index.search({...catalog,topic:'api.drivers',subtopic:'gpio'}),
         declaration:index.search({kind:'api',within:header,page:1}),
         missing:index.search({...kernel,query:'gpio_configure'}),
         pins:index.search({...catalog,topic:'api.drivers',query:'gpio_configure'}),
