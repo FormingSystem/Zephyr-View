@@ -16,7 +16,7 @@ class Emitter {
 }
 
 const idle = () => ({dispose() {}});
-const uri = fsPath => ({fsPath, scheme:'file', toString:() => fsPath});
+const uri = fsPath => ({fsPath, path:fsPath, scheme:'file', toString:() => fsPath});
 const joinPath = (root,...names) => uri(path.join(root.fsPath,...names));
 
 function view() {
@@ -37,10 +37,10 @@ function setup(t) {
   const context = {subscriptions:[], extensionUri:uri(path.resolve(__dirname,'../extension')),
     extension:{packageJSON:{displayName:'Zephyr View'}}, workspaceState:{get:(_, fallback) => fallback}};
   const refresh = new Emitter(), sidebar = view(), panels = [], probes = [], selections = [], tasks = [];
-  const state = {app:'watch', sidebar, panels, probes, selections, tasks, refresh:refresh.fire,
+  const state = {app:'watch', folder, commands:[], sidebar, panels, probes, selections, tasks, refresh:refresh.fire,
     send:(action,id) => sidebar.send({action,id,folder:folder.uri.toString()})};
   const provider = {
-    folder:() => folder, detectedFolders:new Set(), onDidChangeTreeData:idle, onDidRefreshTarget:refresh.event,
+    folder:() => state.folder, detectedFolders:new Set(), onDidChangeTreeData:idle, onDidRefreshTarget:refresh.event,
     launch_profile:() => ({choices:[]}), showSelection:s => selections.push(s?.setup.app),
     ideTarget:async () => ({snapshot:{folder,build,setup:{app:state.app},target:{}},app:state.app,rows:[]})
   };
@@ -58,7 +58,7 @@ function setup(t) {
       registerWebviewViewProvider(_,bridge) { state.resolve = () => bridge.resolveWebviewView(sidebar); return idle(); },
       createWebviewPanel() { const panel = view(); panels.push(panel); return panel; }
     },
-    commands:{registerCommand:idle},
+    commands:{registerCommand:idle,executeCommand:(...args)=>state.commands.push(args)},
     debug:{registerDebugAdapterTrackerFactory:idle,onDidStartDebugSession:idle,onDidTerminateDebugSession:idle,onDidChangeActiveDebugSession:idle},
     Task:class { constructor(definition) { this.definition = definition; } }, ProcessExecution:class {},
     TaskRevealKind:{}, TaskPanelKind:{}, tasks:{onDidEndTask:idle,onDidEndTaskProcess:idle,executeTask:task=>tasks.push(task)}
@@ -237,6 +237,90 @@ test('only slow refreshes announce the active destination, and later failures st
   host.captureError=false;
   await panel.send({action:'refresh'});
   assert.equal(panel.messages.at(-1).page,'modules');
+});
+
+test('during a slow or failed refresh only visible page links can use the delivered target', async t => {
+  const host = setup(t);
+  const file = uri('/watch/main.c');
+  host.files = () => [file];
+  await host.send('ready');
+  await host.send('goBuild');
+  const [panel] = host.panels;
+  await panel.send({action:'ready'});
+  const {version} = panel.messages.at(-1);
+  const link = {action:'file', id:0, version};
+  let finish;
+  host.pending = new Promise(resolve => { finish = resolve; });
+  const waiting = host.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  await panel.send(link);
+  await panel.send({action:'showTerminal', version});
+  await panel.send({action:'manageTrust', version});
+  assert.deepEqual(host.commands, [
+    ['vscode.open', file], ['workbench.action.terminal.focus'], ['workbench.trust.manage']
+  ]);
+  await panel.send({...link, version:version - 1});
+  await panel.send({...link, version:version + 1});
+  await panel.send({...link, id:1});
+  await panel.send({action:'build', version});
+  await panel.send({action:'build', version:version + 1});
+  const folder = host.folder;
+  host.folder = {uri:uri('/other')};
+  await panel.send(link);
+  host.folder = folder;
+  assert.equal(host.commands.length, 3);
+  assert.deepEqual(host.tasks, []);
+  assert.deepEqual(host.probes, ['watch', 'watch']);
+  host.files = () => [uri('/watch/new.c')];
+  finish();
+  await waiting;
+  const next = panel.messages.at(-1).version;
+  await panel.send(link);
+  assert.equal(host.commands.length, 3);
+  host.captureError = true;
+  await host.send('goModules');
+  assert.equal(panel.messages.at(-1).targetLoadFailed, true);
+  await panel.send({...link, version:next});
+  assert.equal(host.commands.at(-1)[1].fsPath, '/watch/new.c');
+  await panel.send({action:'configure', version:next});
+  assert.deepEqual(host.tasks, []);
+  await panel.show(false);
+  await panel.send({...link, version:next});
+  assert.equal(host.commands.length, 4);
+});
+
+test('a failed delivery or late acknowledgement cannot remap displayed file indices', async t => {
+  const host = setup(t);
+  host.files = s => [uri('/' + s.app + '.c')];
+  await host.send('ready');
+  await host.send('goBuild');
+  const [panel] = host.panels;
+  await panel.send({action:'ready'});
+  const link = {action:'file', id:0, version:panel.messages.at(-1).version};
+  const post = panel.webview.postMessage;
+  panel.webview.postMessage = async () => false;
+  host.app = 'not-delivered';
+  await host.refresh();
+  await panel.send(link);
+  assert.equal(host.commands.at(-1)[1].fsPath, '/watch.c');
+  let acknowledge;
+  panel.webview.postMessage = message => {
+    post(message);
+    return new Promise(resolve => { acknowledge = resolve; });
+  };
+  const waiting = host.refresh();
+  for (let i = 0; i < 15 && !acknowledge; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.ok(acknowledge);
+  const delayed = panel.messages.at(-1).version;
+  panel.webview.postMessage = post;
+  host.app = 'new';
+  await host.refresh();
+  const newest = panel.messages.at(-1).version;
+  acknowledge(true);
+  await waiting;
+  await panel.send({...link, version:delayed});
+  await panel.send({...link, version:newest});
+  assert.deepEqual(host.commands.map(([, file]) => file.fsPath), ['/watch.c', '/new.c']);
 });
 
 test('opening the sidebar leaves the editor alone, and hidden Build only probes for an explicit task', async t => {

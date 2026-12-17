@@ -36,6 +36,10 @@ const {Uri, l10n} = vscode;
 const running = new Set();
 const configureLogs = new Map();
 const sections = {build:'Build',workspace:'Workspace',configuration:'Project configuration',modules:'Modules',threads:'Concurrency analysis'};
+const pageLinks = new Set([
+  'manageTrust', 'showTerminal', 'devicetreeFile', 'viewConfigurationInput',
+  'file', 'manifest', 'westConfig', 'openDiscoveryFile', 'componentSource'
+]);
 function documentHtml(view, base, title) {
   const nonce = randomBytes(20).toString('hex');
   const asset = name => view.asWebviewUri(Uri.joinPath(base, name));
@@ -136,7 +140,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if(!studioFiles.has(scope))studioFiles.set(scope,new Map());
     return studioFiles.get(scope);
   }
-  let panel, ready = false, page = 'build', snapshot, generation = 0;
+  let panel, ready = false, page = 'build', snapshot, displayed, generation = 0;
   let requestedInspector, returnColumn;
   let requestedProbes;
   const configurationWindow = new ConfigurationWindow();
@@ -265,6 +269,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     const threadState = services.threadState(editor, s, threadScope);
     const readinessRequest = page === 'build' ? requestedReadiness : undefined;
     const pickBoard = page === 'build' && Boolean(boardPickerFolder) && boardPickerFolder === s.folder?.uri.toString();
+    const owner = panel, destination = page;
     const delivered = await panel.webview.postMessage({page,readinessRequest,pickBoard,threadScope,threadState,studioDetached:configurationWindow.detached,studioPresentation:configurationWindow.presentation,studioRestore:transfer?.state,inspector:requestedInspector,version,language:vscode.env.language,method:method(s),
       folder:s.folder?.uri.fsPath, app:s.setup.app, board:s.setup.board, projectBoard:s.setup.projectBoard, build:s.build?.fsPath,
       system:s.setup.system,defaultImage:currentSystem?.main?.name,images:currentSystem?.domains?.map(image=>image.name),
@@ -285,6 +290,11 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       environmentCacheStatus:s.setup.cacheStatus,overrides:Object.keys(s.saved),inputs:s.inputs||[],symbols,selectedModules,includedInputs:s.setup.includedFragments||[],
       root:s.manifest.root?.fsPath, manifest:s.manifest.uri?.fsPath, invalid:s.manifest.invalid, manifestScope:s.manifest.scope,
       variants,moduleScope:s.folder?modules.scope(s,method(s)):null,moduleRows,moduleBuild,projects:graphProjects||s.manifest.projects, files:s.files.map(f=>f.fsPath), trusted:vscode.workspace.isTrusted});
+    // A later refresh can start before the webview acknowledges this page.
+    // Keep the identities and file indices of the last delivered page together.
+    if (delivered && owner === panel && (!displayed || version > displayed.version)) {
+      displayed = {version, page:destination, snapshot:s};
+    }
     if (delivered && version===generation) boardPickerFolder = undefined;
     if (delivered && readinessRequest === requestedReadiness) requestedReadiness = undefined;
     if (delivered && transfer) configurationWindow.delivered(transfer);
@@ -450,7 +460,8 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       return openPage(m.id);
     }
     if (m?.action === 'refresh') {resetDiscovery(provider.folder());return refresh();}
-    const s = snapshot;
+    const link = pageLinks.has(m.action);
+    const s = link ? displayed?.snapshot : snapshot;
     if (m.action === 'visualProgram') return execute('zephyrWorkbench.openProgrammingStudio');
     if (m.action === 'threadStudio') {
       if (page === 'threads' && m.scope === threadHost.scope && m.input && typeof m.input === 'object')
@@ -479,7 +490,11 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     }
     if (m?.action === 'chooseConfigurationInput') return edit_configuration_inputs(m);
     if (m?.action === 'studioSaveAs' || m?.action === 'studioSave') return save_studio_input(s,m);
-    if (!s || m?.version !== generation) return;
+    if (!panel?.visible || !s || m.version !== displayed?.version) return;
+    if (s.folder?.uri.toString() !== provider.folder()?.uri.toString()) return;
+    // The old page remains visible while refreshing or waiting for a retry.
+    // Only its navigation links can run against that exact delivered snapshot.
+    if (!link && m.version !== generation) return;
     if(m.action==='manageTrust')return vscode.commands.executeCommand('workbench.trust.manage');
     if (m.action === 'probeList' || m.action === 'probeAction') {
       const owner = panel;
@@ -522,7 +537,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     }
     if (m.action==='file' && Number.isInteger(m.id) && s.files[m.id]) {
       const file=s.files[m.id];
-      if (page==='modules') return openBuildReference(file);
+      if (displayed.page==='modules') return openBuildReference(file);
       if(file.path.endsWith('/zephyr/zephyr.elf'))return vscode.commands.executeCommand('revealInExplorer',file);
       const image=s.target.buildDir || s.build;
       const generated=['.config','zephyr.dts'].some(name=>Uri.joinPath(image,'zephyr',name).toString()===file.toString());
@@ -742,7 +757,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       services.threadState(editor);
       if (!configurationWindow.close()) studioFiles.clear();
       probes.reset();requestedProbes=undefined;
-      panel=undefined;ready=false;snapshot=undefined;++generation;services.clearSelection(editor);
+      panel=undefined;ready=false;snapshot=displayed=undefined;++generation;services.clearSelection(editor);
       if (returnColumn !== undefined) {
         const column = returnColumn;
         returnColumn = undefined;
