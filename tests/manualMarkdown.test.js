@@ -470,6 +470,17 @@ test('both bundled guide editions keep tables, image paths, links and complete c
     const extension=path.resolve(__dirname,'../extension');
     const index=new ManualIndex();
     await collect(index,{extension,chinese},()=>{});
+    const guide=chinese ? 'GETTING_STARTED.md' : 'GETTING_STARTED.en.md';
+    const chapters=index.search({kind:'guide',within:guide});
+    const directory=chapters.items.find(row=>row.title===(chinese?'查 Zephyr 手册':'Search the Zephyr manual'));
+    const links=directory.markdown.tokens.filter(token=>token.chapter?.file===guide);
+    assert.ok(links.length>=11);
+    for (const {chapter} of links) {
+      const target=chapters.items[chapter.index];
+      assert.equal(target.title,chapter.title);
+      assert.equal(target.parents.at(-1).title,directory.title);
+      assert.ok(!target.clipped && target.markdown);
+    }
     const query=chinese?'线程练习':'Thread tutorial';
     const task=index.search({kind:'guide',query}).items.find(row=>row.file.startsWith('GETTING_STARTED'));
     assert.ok(task.markdown.tokens.some(t=>t.tag==='table'));
