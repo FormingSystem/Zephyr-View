@@ -33,13 +33,13 @@ Press `F1` in VS Code and run **Zephyr View: Copy Tutorial Examples…**. Choose
 
 Choose **Search Zephyr manual** in the sidebar or search for **Search Zephyr Manual** in the Command Palette. In a C/C++ editor, you can also select `k_mutex_lock`, right-click and choose **Search Zephyr Manual**. Try searching for `mutex` or `UML`. Filter by **Zephyr docs**, **API** or **User guide**.
 
-Open the manual without a selection to browse by task or source.
+Open the manual without a selection. In **Browse by topic**, select a number to open the articles or API headers for a topic. In narrow windows, expand **Browse by topic** first.
 
-- **Guides** groups tasks by getting started, project setup and builds, and design and debugging. Try [Look up code in the manual](guides/manual-lookup.en.md) to check a mutex return value and a serial setting in your build.
-- **Zephyr docs** lists local articles by topic. For example, select **Kernel and threads → Synchronization** and open a file. In narrow windows, use the dropdowns. A topic with only one subtopic goes straight to its files.
-- **API reference** groups headers by the same topics and shows API counts. Switching back to the documentation restores your last topic.
+- **Guides** groups tasks by getting started, project setup and builds, and design and debugging. Try [Look up code in the manual](guides/manual-lookup.en.md) to check a mutex return value and a serial setting in your build. If a build fails, use the symptom table in [Troubleshoot a build](guides/build-troubleshooting.en.md) to choose a check.
+- **Zephyr docs** lists local articles by topic. For example, select **Kernel and threads → Synchronization** and open a file. In narrow windows, use the dropdowns. A topic with only one subtopic goes straight to its files. Previews use the original text. Pages that contain only links may have no preview.
+- **API reference** groups headers by the same topics and shows API counts. Open a header to browse its contents or select a function or macro below it to jump to the declaration.
 
-Type to filter the selected topic. **Back to topics** restores your list. **Search all** keeps the query and searches across sources. Press `Esc` to clear the query, then the subtopic, then the topic.
+Type to filter the selected topic. Counts beside sources and topics show matching files. Each file counts once. If the topic has no matches, select a suggested topic to keep searching with the same query. **Back to topics** restores your list. **Search all** keeps the query and searches across sources. Press `Esc` to clear the query, then the subtopic, then the topic.
 
 Topic names and bundled guides follow the VS Code display language. When a local checkout has matching editions, the manual prefers your language. It recognizes paired files under `doc/zh/build` and `doc/en/build` and names such as `locks.zh-CN.md` and `locks.en.md` in one directory. Single editions remain available in their original language. Chinese keywords for message queues also find `k_msgq` APIs.
 
