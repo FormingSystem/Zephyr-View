@@ -17,6 +17,12 @@ The baseline uses Zephyr View 0.5.169 (`c78fc22`) with a local Zephyr 4.5.0 chec
 | Inspect `-EBUSY` at 359 pixels | Scrolling to a return value loses the API name. Switching results on a wide screen can reset the reader to the declaration | Keep the name, position and a route back to results inside the narrow preview. Use consistent positioning for paging and Enter. Restore saved positions first when going back |
 | Read the glossary | Closing bold delimiters can remain visible next to Chinese characters. A scan found 782 candidate pairs in prose nodes across 232 articles | Resolve emphasis at delimiter boundaries. Preserve code, escapes and source positions. Avoid stripping asterisks globally |
 
+## Installed reader review
+
+Searching for `mutex` in English exposed a raw `.. doxygengroup::` directive in a tracing article. Of 524 occurrences in the local English index, 442 matched one indexed header, 23 matched several and 59 had no match. Counts include only indexed declarations inside balanced group markers in the current headers.
+
+Show the group identifier for standalone directives without options. Link to a group only when the match is unique. Keep ambiguous and unknown identifiers readable. Check duplicate names, header updates, code samples, source offsets and the return path.
+
 ## Two acceptance paths
 
 1. **Look up usage.** Search for a mutex, follow the introduction to the locking instructions and go back. Check the query, selected result and reading position. Try `k_mutex_lock return values`, paste a complete call and verify the actual declaration and examples.
