@@ -222,6 +222,7 @@ function createManual(api,context,target) {
     delete request.group;
     delete request.subset;
     delete request.topic;
+    delete request.subtopic;
     post({type:'index',root,version,session});
     const active = worker = new Worker(path.join(__dirname,'manualIndex.js'),{
       workerData:{task:'zephyr-view:manual',root,extension:context.extensionUri.fsPath,chinese,request},execArgv:[]
@@ -343,7 +344,7 @@ function createManual(api,context,target) {
   async function receive(message) {
     if (message?.type === 'ready') {
       ready = true;
-      post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group,subset:request.subset,topic:request.topic});
+      post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group,subset:request.subset,topic:request.topic,subtopic:request.subtopic});
       return refresh(true);
     }
     if (!ready || !message) return;
@@ -354,6 +355,9 @@ function createManual(api,context,target) {
       request = {query:message.query.slice(0,120), kind:message.kind, page:Number.isSafeInteger(message.page) ? message.page : 0,
         topic:message.kind==='catalog' && typeof message.topic==='string' &&
           /^(?:guide|(?:doc|api)\.[a-z]{1,24})$/.test(message.topic) ? message.topic : undefined,
+        subtopic:message.kind==='catalog' && typeof message.topic==='string' &&
+          /^(?:doc|api)\.[a-z]{1,24}$/.test(message.topic) && typeof message.subtopic==='string' &&
+          /^[a-z][a-z0-9-]{0,35}$/.test(message.subtopic) ? message.subtopic : undefined,
         subset:message.kind!=='catalog' && typeof message.subset==='string' && message.subset.length<=120 ? message.subset.trim() || undefined : undefined,
         group:message.kind==='api' && typeof message.within==='string' && typeof message.group==='string'
           && /^[\w.-]+$/.test(message.group) ? message.group : undefined,
@@ -491,7 +495,7 @@ function createManual(api,context,target) {
       const coversDiagram = fromStudio && resource.diagramColumn && panel.viewColumn === resource.diagramColumn;
       panel.reveal(coversDiagram ? beside : panel.viewColumn);
       if (ready) {
-        post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group,subset:request.subset,topic:request.topic});
+        post({type:'query',query:request.query,kind:request.kind,page:request.page,within:request.within,group:request.group,subset:request.subset,topic:request.topic,subtopic:request.subtopic});
         if (query) worker?.postMessage(request);
         return refresh().catch(fail);
       }
