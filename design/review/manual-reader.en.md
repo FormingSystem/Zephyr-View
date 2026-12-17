@@ -2,13 +2,13 @@
 
 [简体中文](manual-reader.md) | **English**
 
-2026-12-18 · Awaiting review · Baseline of Zephyr View 0.5.168 (`c8efe77`) with a local Zephyr 4.5.0 tree.
+2026-12-18 · Baseline of Zephyr View 0.5.168 (`c8efe77`) with a local Zephyr 4.5.0 tree. See the [0.5.169 verification results](#verification-results) below.
 
 **Keep a single reading area.** Browse tasks on the left, read articles and API entries in the center, and navigate long articles on the right. Results appear while searching. A topic, a whole comparison row or a search result opens in place. Opening a project file requires an explicit source action.
 
 [Open the interactive sample](manual-reader.html?lang=en) · [Read the mutex API](manual-reader.html?lang=en&page=k_mutex_lock) · [Wide guide](manual-reader.en.png) · [Narrow return-code lookup](manual-return.en.png)
 
-Open the sample offline in a browser. It searches only two guides and five API examples. The source panel demonstrates location information. The language and appearance buttons are for review only. The extension follows VS Code. This proposal leaves the released extension unchanged.
+Open the sample offline in a browser. It searches only two guides and five API examples. The source panel demonstrates location information. The language and appearance buttons are for review only. The extension follows VS Code. The findings and targets below describe the baseline.
 
 ![Memory allocation guide with the topic tree and page outline](manual-reader.en.png)
 
@@ -63,6 +63,13 @@ Adapt to the actual font and available space. Restore the heading and paragraph 
 2. **Search and direct navigation.** Rank an exact API first with or without parentheses. Reordering terms should open the same return field. Both Chinese mutex synonyms should place the main chapter in the first three results. Retain full text, categories, history, bookmarks and explicit source navigation.
 3. **Reader and performance.** Verify in VS Code with both languages, light and dark themes, and 13 and 16 px fonts. At 360 px target a resting toolbar at most 60 px high with no page overflow. Keep the current paragraph visible across breakpoints. Isolate caches by project, source version and language. Update incrementally in the background and discard stale responses. On the same warm project, target a 95th percentile below 150 ms from input to visible results over 30 queries. Check that other views stay interactive while indexing.
 
-**Validation so far** covers the release audit and offline sample. Browser checks covered 7 pages × 2 languages × 14 widths for 196 layouts, plus queries, keyboard operation, row clicks, back navigation and resizing. Production targets remain to be implemented and measured.
+## Verification results
+
+The offline sample covered 7 pages × 2 languages × 14 widths for 196 layouts. The following checks used the 0.5.169 package and the same local source tree.
+
+- **Search and reading.** Both Chinese terms for a mutex ranked the kernel chapter first and `k_mutex_lock` second. Searching in Chinese for mutex timeout with or without a space returned 18 results. Both orders of `k_mutex_lock -EBUSY` showed the complete declaration and the matching return value. Clicking the space beside an API in the allocation table opened its entry. Back returned to the table.
+- **Coverage.** Chinese summaries were available for 21,930 of 40,697 declarations. Of 3,075 negative error records, 2,181 had a Chinese explanation. The remaining 894 retained the code with a missing explanation notice. Among 847 Chinese articles, 65 regained 200 local image references. Text inside SDK artwork is unchanged. Parent headings now link to child sections. Length limits still affect two previews.
+- **Environment and layout.** The package upgraded 0.5.168 in an isolated VS Code 1.151.0 profile on Windows. Checks covered Chinese in a light theme and English in a dark theme at widths of 1,393 and 359 pixels. With the 13 px base font and a simulated 16 px font in the test page, the narrow toolbar measured 42 and 51 pixels respectively. A new editor accepted input while indexing was still running.
+- **Latency.** Each language warmed up with ten API names, then repeated them three times. Timing ran from the input event to the second animation frame callback after the first result updated, including the input delay and extension messaging. Both sets of 30 queries measured 110 ms at the 95th percentile. This estimates warm search latency on the test machine and excludes initial indexing.
 
 [简体中文](manual-reader.md) | **English**
