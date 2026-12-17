@@ -300,7 +300,12 @@
     clearTimeout(timer);
     openFirst = false;
     if (kind!=='catalog') topic=subtopic=undefined;
-    if (!within || (topicReader && topicReader.entries[topicReader.at-topicReader.start].file!==within)) topicReader=undefined;
+    if (topicReader) {
+      // In-article links can lead to another book on the same topic page.
+      // Leave the prior visit intact so Back restores its exact selection.
+      const offset=topicReader.entries.findIndex(entry=>entry.file===within);
+      topicReader=offset<0 ? undefined : {...topicReader,at:topicReader.start+offset};
+    }
     page = next;
     current = undefined;
     selectTab();

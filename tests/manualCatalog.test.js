@@ -287,7 +287,15 @@ function exercise(pages, zh) {
     reply('wireless');
     check(messages.at(-1).within==='doc/connectivity/bluetooth/b0.md','top-level name opens first article');
     reply('radio');
+    get('.preview .md-link').click();
+    check(messages.at(-1).within==='doc/connectivity/bluetooth/b19.md','a chapter link opens in the reader');
+    reply('radio19');
+    check(get('.topic-books select')?.value==='19' && get('[data-jump="doc.wireless"][aria-current]'),
+      'a sibling link keeps the directory and article selection');
+    get('.bar button').click();
+    reply('radio');
     const books=get('.topic-books select');
+    check(books.value==='0','back restores the prior article, not the destination');
     check(books.options.length===21 && books.offsetWidth && document.documentElement.scrollWidth<=innerWidth,'bounded file picker');
     books.value='20';
     books.dispatchEvent(new Event('change'));
@@ -514,7 +522,7 @@ test('wide and narrow manual views browse, filter, read and return in the select
       }
       index.add('doc','doc/drivers/gpio.md','# Pins');
       index.add('doc','doc/drivers/uart.md','# Console');
-      for (let i=0;i<23;i++) index.add('doc','doc/connectivity/bluetooth/b'+i+'.md','# Radio '+i);
+      for (let i=0;i<23;i++) index.add('doc','doc/connectivity/bluetooth/b'+i+'.md','# Radio '+i+(i ? '' : '\n\n[Read more](b19.md)'));
       const kernel={...catalog,topic:'doc.kernel'};
       const sync={...kernel,subtopic:'sync'};
       const pages={home:index.search(catalog),kernel:index.search(kernel),api:index.search({...catalog,topic:'api.kernel'}),
