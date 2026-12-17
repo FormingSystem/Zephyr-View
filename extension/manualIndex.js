@@ -8,13 +8,82 @@ const {resolveBookmark}=require('./manualBookmarks');
 const {manualDirectory}=require('./manualMarkdownLinks');
 const {rstLabel,tablesFor,tablePage,pipeStart,pipeRow}=require('./manualTables');
 
+const allocators=['k_heap_alloc','k_mem_slab_alloc','k_malloc'];
+const allocationWords=['分配内存','内存堆','固定块内存池','memory_management/index',...allocators];
 const aliases = new Map(Object.entries({
-  互斥锁:['mutex'], 信号量:['semaphore','k_sem'], 消息队列:['message queue','k_msgq'],
+  互斥锁:['mutex','互斥量'], 互斥量:['mutex','互斥锁'], mutex:['互斥量','互斥锁'],
+  超时:['timeout','timed out'], 信号量:['semaphore','k_sem'], 消息队列:['message queue','k_msgq'],
   工作队列:['workqueue','work queue','k_work'], 定时器:['timer'], 中断:['interrupt','irq','isr'],
   线程:['thread'], 优先级:['priority','priorities'], 线程优先级:['thread priority','thread priorities','k_thread_priority'],
   调度:['scheduling','scheduler'], 设备树:['devicetree','device tree'], 串口:['uart'],
-  蓝牙:['bluetooth','bt_'], 调试:['debug'], 构建:['build'], 内存:['memory']
+  蓝牙:['bluetooth','bt_'], 调试:['debug'], 构建:['build'], 内存:['memory'],
+  内存分配:['memory allocation','allocate memory','memory heap','memory slab',...allocationWords],
+  memory:['内存',...allocators], allocation:['内存分配','allocate memory','memory heap','memory slab',...allocationWords]
 }));
+
+// Split only fully recognized expressions. Partial input, names and unknown
+// words keep their literal semantics (e.g. 互斥锁定 is not 互斥锁 + a suffix).
+const subjects=[...aliases.keys()].filter(word=>/^\p{Script=Han}/u.test(word));
+const expressionWords=new RegExp([...subjects,'如何','怎么','分配内存','动态内存分配','返回值','返回码']
+  .sort((a,b)=>b.length-a.length).join('|'),'g');
+function splitExpression(text) {
+  const words=text.match(expressionWords);
+  if (!words || words.join('')!==text) return text;
+  if (words.length>1 && ['如何','怎么'].includes(words[0])) words.shift();
+  return words.map(word=>word==='分配内存' || word==='动态内存分配' ? '内存分配' : word).join(' ');
+}
+
+function searchIntent(query,symbols) {
+  const input=query.replace(/\b([a-z_]\w*)\(\s*\)(?=\s|$|\p{Script=Han})/gu,'$1')
+    .replace(/\p{Script=Han}+/gu,text=>' '+splitExpression(text)+' ').trim()
+    .replace(/^(?:如何|怎么)\s+(?=分配内存|内存分配)/,'')
+    .replace(/^(?:how to )?allocate memory\??$/,'memory allocation')
+    .replace(/^(内存分配)\s*[?？]$/,'$1');
+  let terms=input.split(/\s+/).filter(Boolean).slice(0,12);
+  let focusReturns=false;
+  const field=/^(?:返回值|返回码|returns?|retval)$/;
+  if (terms.some(word=>field.test(word)) &&
+      terms.some(word=>!field.test(word) && (symbols.has(word) || /^[a-z_]\w*_\w+$/.test(word)))) {
+    focusReturns=true;
+    terms=terms.filter((word,i)=>!field.test(word) && !(terms[i-1]==='return' && /^(?:values?|codes?)$/.test(word)));
+  }
+  // An explicit negative errno has precedence over ordinary words starting
+  // with E. Only a documented return code on the candidate confirms the match.
+  const errno=terms.find(word=>/^-e[a-z][a-z0-9_]+$/.test(word)) ??
+    terms.find(word=>/^e[a-z][a-z0-9_]+$/.test(word));
+  const code=errno && '-'+errno.replace(/^-/,'').toUpperCase();
+  const options=terms.filter(word=>/^config_\w+$/.test(word));
+  return {terms,focusReturns,code,options};
+}
+
+// Shared entry points for equivalent subject names. Promote only the first
+// heading of a matching kernel chapter and public declarations actually
+// present in this SDK. Ordinary references keep their previous order.
+const topics=[
+  {names:['mutex','互斥锁','互斥量'],chapters:['mutexes'],apis:['k_mutex_lock','k_mutex_unlock']},
+  {names:['semaphore','信号量'],chapters:['semaphores'],apis:['k_sem_take','k_sem_give']},
+  {names:['message queue','消息队列'],chapters:['message_queues'],apis:['k_msgq_put','k_msgq_get']},
+  {names:['workqueue','work queue','工作队列'],chapters:['workqueue'],apis:['k_work_submit']},
+  {names:['timer','定时器'],chapters:['timers'],apis:['k_timer_start','k_timer_stop']},
+  {names:['memory allocation','内存分配'],chapters:['memory_management/index','memory_management/heap','memory_management/slabs'],apis:allocators}
+];
+function topicPriority(row,topic,sources,id) {
+  if (row.kind==='api' && topic.apis.includes(row.name)) return 3;
+  if (row.kind!=='doc' || !row.file.startsWith('doc/kernel/')) return;
+  const source=sources.get(row.file);
+  if (id!==source.start+source.firstHeading) return;
+  const stem=row.file.replace(/(?:\.(?:en|zh(?:-cn)?))?\.(?:md|rst)$/i,'');
+  const chapter=topic.chapters.findIndex(path=>stem.endsWith('/'+path));
+  if (chapter>=0) return chapter===0 ? 1 : 2;
+}
+
+function hasDependencies(row,options) {
+  return row.dependencies && options.every(option=>row.dependencies.some(dep=>dep.name.toLowerCase()===option));
+}
+
+function returnSnippet({code,reason}) {
+  return reason ? code+' '+reason.replace(/[@\\](a|p|c)\s+(?=\w)/g,'') : code;
+}
 
 // Match each term independently. An example may contain just the C symbol
 // even when its surrounding chapter also contains the original Chinese text.
@@ -1608,8 +1677,13 @@ class ManualIndex {
       if (edition) {
         const row = this.rows.at(-1);
         Object.assign(row, {edition, version});
-        // Do not turn the repeated fallback notice into thousands of search matches.
-        if (edition==='missing') row.search=(file+'\n'+body.slice(0,signatureLength)).toLowerCase();
+        // Exclude the repeated translation notice. Keep the identifiers in
+        // documented annotations available to both the text and bit indexes.
+        if (edition==='missing') {
+          row.search=[file,body.slice(0,signatureLength),...(errors?.keys() ?? []),
+            ...(dependencies?.map(dep=>dep.name) ?? []),...(links?.keys() ?? []),isr?.marker]
+            .join('\n').toLowerCase();
+        }
       }
       const index=this.rows.length-start-1;
       if (heading) {
@@ -1704,7 +1778,7 @@ class ManualIndex {
     return true;
   }
 
-  rank(query) {
+  rank(query,intent=searchIntent(query,this.symbols)) {
     if (!query) return this.contents;
     const cached = this.cache.get(query);
     if (cached) {
@@ -1712,13 +1786,14 @@ class ManualIndex {
       this.cache.set(query,cached);
       return cached.hits;
     }
-    const terms = query.split(' ').filter(Boolean).slice(0, 12);
+    const {terms,code,options}=intent;
     const hits = {all:[], api:[], doc:[], guide:[]};
-    const buckets = Array.from({length:16}, () => []);
+    const buckets = Array.from({length:20}, () => []);
     const tagged=/^(struct|union|enum)$/.test(terms[0]);
     const typeName=tagged ? terms[1] : terms[0];
     const typed=[];
     const original = terms.join(' '), english = terms.map(term=>aliases.get(term)?.[0] || term).join(' ');
+    const topic=topics.find(entry=>entry.names.includes(original) || entry.names.includes(terms[0]));
     // Prefer an explanatory cross-reference in a Zephyr chapter to a
     // mention in a code sample. Sphinx roles are part of the RST source.
     const roles = ['func','macro','type','struct','enum'].map(role=>':c:'+role+':\x60'+english+'\x60');
@@ -1750,8 +1825,11 @@ class ManualIndex {
       const type=row.types?.find(ref=>ref.key===typeName && (!tagged || ref.tag===terms[0]));
       if (type) typed.push({id,type});
       ids.push(id);
+      const exact=row.kind==='api' && terms.includes(row.name);
+      const annotated=code && row.errors?.has(code) || options.length && hasDependencies(row,options);
+      const priority=exact ? 0 : annotated ? 1 : topic && topicPriority(row,topic,this.sources,id);
       // Preserve the existing relevance order within literal and alias hits.
-      buckets[words===terms ? score : score+8].push(id);
+      buckets[priority ?? (words===terms ? score+4 : score+12)].push(id);
     }
     for (const bucket of buckets) for (const id of bucket) {
       hits.all.push(id);
@@ -1840,7 +1918,8 @@ class ManualIndex {
   search({query = '', kind = 'all', page = 0, within, group, subset, topic, subtopic} = {}) {
     const term = normalize(query.slice(0, 120));
     if (kind==='catalog') return require('./manualCatalog').catalogPage(this,topic,term,page,subtopic);
-    const terms = term.split(' ').filter(Boolean).slice(0,12);
+    const intent=searchIntent(term,this.symbols);
+    const {terms,focusReturns,options}=intent;
     const examples=kind==='example' && within===undefined;
     const errors=kind==='error' && within===undefined;
     const byType=kind==='type' && within===undefined;
@@ -1860,16 +1939,14 @@ class ManualIndex {
       this.pages.set(key,cached);
       return cached.partial===this.partial ? cached : {...cached,partial:this.partial};
     }
-    const hits = within === undefined ? this.rank(term)
+    const hits = within === undefined ? this.rank(term,intent)
       : reuseReading(this.fileHits,JSON.stringify([within,group,term]),()=>
           this.inFile(within,terms,group));
     const setting=settingPattern(term);
-    const code=within===undefined && /^-?e[a-z][a-z0-9_]+$/.test(terms[0] || '')
-      ? '-'+terms[0].replace(/^-/,'').toUpperCase() : undefined;
+    const code=within===undefined ? intent.code : undefined;
     const typed=this.signatureHits.get(hits) || [];
     // The tab count, paging and filtering share this ranking. In-file subsets
     // are transient and do not expose global filters.
-    const option=/^config_\w+$/.test(terms[0]) ? terms[0] : undefined;
     let tags=this.annotationHits.get(hits);
     if (within===undefined && !tags) {
       tags={isr:[],dependency:[],returned:[],exactApi:false,backlinks:new Map()};
@@ -1878,8 +1955,7 @@ class ManualIndex {
         if (row.name===term) tags.exactApi=true;
         if (code && row.errors?.has(code)) tags.returned.push(id);
         if (row.isr) tags.isr.push(id);
-        if (row.dependencies && (!option || row.dependencies.some(dep=>dep.name.toLowerCase()===option)))
-          tags.dependency.push(id);
+        if (hasDependencies(row,options)) tags.dependency.push(id);
       }
       this.annotationHits.set(hits,tags);
     }
@@ -1907,7 +1983,7 @@ class ManualIndex {
     if (samples) counts.example=samples.ids.length;
     if (byType || typed.length) counts.type=typed.length;
     if (interrupts || tags?.isr.length) counts.isr=tags.isr.length;
-    if (dependency || (option && tags?.dependency.length)) counts.dependency=tags.dependency.length;
+    if (dependency || (options.length && tags?.dependency.length)) counts.dependency=tags.dependency.length;
     if (references || linked.length) counts.backlink=linked.length;
     if (errors || returned.length) counts.error=returned.length;
     if (restricted) counts[scope]=ids.length;
@@ -1933,7 +2009,7 @@ class ManualIndex {
         const preview=this.preview(id,code,0);
         preview.error=error;
         preview.line=error.line;
-        preview.snippet=code+' '+error.reason.replace(/[@\\](a|p|c)\s+(?=\w)/g,'');
+        preview.snippet=returnSnippet(error);
         return preview;
       }
       // Example rows carry their parent search string. A Unicode fold can
@@ -1956,6 +2032,14 @@ class ManualIndex {
       if (!counted) return this.preview(id,match,found);
       return this.preview(id,match,counted.first,{at:0,total:counted.total,exact});
     });
+    for (const item of items) {
+      if (item.kind!=='api') continue;
+      if (focusReturns) item.focusReturns=true;
+      if (intent.code && item.errorCodes?.includes(intent.code)) {
+        item.matchedReturnCode=intent.code;
+        if (!errors) item.snippet=returnSnippet(this.rows[item.id].errors.get(intent.code));
+      }
+    }
     if (exactExample && !examples) {
       for (const item of items)
         if (item.kind==='api' && item.title.toLowerCase()===term) item.exampleCount=samples.ids.length;
@@ -2627,7 +2711,8 @@ class ManualIndex {
     const declaration = kind === 'api' && complete ? row.signatureLength : -1;
     // A cut-off parameter or return-code list must not look authoritative.
     const summary = declaration > 0 && found <= declaration
-      ? excerpt(body.slice(declaration+2),0).replace(/@(a|p|c)\s+(?=\w)/g,'') : '';
+      ? excerpt(body.slice(declaration+2).split(/\n\s*[@\\](?:param|returns?|retval|isr_ok|kconfig_dep|see|sa)\b/,1)[0],0)
+        .replace(/@(a|p|c)\s+(?=\w)/g,'') : '';
     const source=this.sources.get(file);
     const prose=formatted?.summary;
     const hit=prose ? prose.toLowerCase().indexOf(match) : -1;
