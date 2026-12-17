@@ -30,6 +30,27 @@ function exercise() {
     check(messages.length === 1 && messages[0].action === 'ready', 'ready handshake');
     const loading=element('loading').querySelector('progress');
     check(loading.checkVisibility() && loading.position===-1,'project discovery is visible while waiting for the host');
+    check(element('target').contains(loading) && !element('tools').contains(loading),'progress is local to the target');
+    check(element('folder').value===project.folder && !element('folder').disabled,'workspace is available immediately');
+    check(element('folder').selectedOptions[0].label.includes('<tag>') && !document.querySelector('tag'),'literal project label');
+    const nav = name => element('project').querySelector('[data-action="' + name + '"]');
+    for (const name of ['goBuild','goWorkspace','studio','uml','goModules','goConfiguration','kconfig','devicetree','guide','searchManual']) {
+      const item = nav(name);
+      check(item.checkVisibility() && !item.disabled, name+' available during project inspection');
+      item.click();
+      check(messages.at(-1).action===name && messages.at(-1).folder===project.folder,name+' dispatched before target');
+    }
+    for (const name of ['configure','clearConfiguration','build','debug','chooseBuild','chooseBoard'])
+      check(button(name).disabled, name+' unavailable until target is known');
+    check(document.documentElement.scrollWidth<=innerWidth,'no overflow on first paint');
+    const link = nav('guide');
+    link.focus();
+    deliver(project);
+    check(document.activeElement===link && !loading.checkVisibility(),'completion preserves navigation focus');
+    deliver({...project,failed:true,state:'Cannot read'});
+    check(!loading.checkVisibility() && !element('error').hidden && button('build').disabled,'failed inspection is retryable');
+    button('retry').click();
+    check(messages.at(-1).action==='retry','retry the target separately');
     deliver(empty);
     check(!loading.checkVisibility(),'discovery stops on the first response');
     check(element('project').hidden && !element('empty').hidden, 'empty workspace');
@@ -158,7 +179,9 @@ function fixture(language, dark) {
   const root = path.resolve(__dirname, '../extension');
   const vscode = { env: { language }, Uri: { joinPath: path.join } };
   const webview = { asWebviewUri: file => pathToFileURL(file).href, cspSource: 'file:' };
-  const html = sidebar_html(webview, vscode, root);
+  const html = sidebar_html(webview, vscode, root, {
+    folder:'file:///alpha', folders:[{id:'file:///alpha',label:'Watch "<tag>" & 100%'}], pending:true
+  });
   const nonce = html.match(/script nonce="([^"]+)"/)[1];
   const before = `<script nonce="${nonce}">let state = {tools:false,launchByFolder:{'file:///legacy':'south','file:///unvisited':'south'}};
     window.actions = []; window.acquireVsCodeApi = () => ({

@@ -100,23 +100,33 @@
 
   function display(next) {
     snapshot = next;
-    by_id('loading').hidden = by_id('error').hidden = true;
+    const pending = Boolean(next.pending);
+    const unavailable = pending || Boolean(next.failed);
+    by_id('loading').hidden = !pending;
+    by_id('error').hidden = !next.failed;
+    by_id('error-text').textContent = next.failed ? next.state : '';
     by_id('empty').hidden = Boolean(next.folder);
     by_id('project').hidden = !next.folder;
     if (!next.folder) return;
     set_folders(next);
     set_launches(next);
-    value_field('app', next.app);
+    by_id('target').setAttribute('aria-busy', String(pending));
+    const placeholder = unavailable ? '—' : undefined;
+    value_field('app', next.app || placeholder);
     const board=by_id('board');
-    board.textContent=next.board || board.dataset.choose;
-    board.title=next.board ? board.dataset.choose+' · '+next.board : board.dataset.choose;
-    value_field('method', next.method);
-    value_field('build-dir', next.buildDir);
-    by_id('state').textContent = next.state || '';
-    by_id('state').hidden = !next.state;
-    for (const control of document.querySelectorAll('.actions button')) control.disabled = Boolean(next.busy);
+    board.disabled = unavailable;
+    board.textContent=unavailable ? placeholder : next.board || board.dataset.choose;
+    board.title=unavailable ? '' : [board.dataset.choose,next.board].filter(Boolean).join(' · ');
+    value_field('method', next.method || placeholder);
+    value_field('build-dir', next.buildDir || placeholder);
+    document.querySelector('[data-action="chooseBuild"]').disabled = unavailable;
+    by_id('state').textContent = unavailable ? '' : next.state || '';
+    by_id('state').hidden = unavailable || !next.state;
+    for (const control of document.querySelectorAll('.target > .actions button')) {
+      control.disabled = unavailable || Boolean(next.busy);
+    }
     const clear = document.querySelector('[data-action="clearConfiguration"]');
-    clear.disabled = next.busy || !next.clearScope;
+    clear.disabled = unavailable || next.busy || !next.clearScope;
     clear.dataset.id = next.clearScope || '';
     const stop=document.querySelector('[data-action="stopDebug"]');
     const debug=document.querySelector('[data-action="debug"]');
@@ -161,5 +171,6 @@
       by_id('error').hidden = false;
     }
   });
+  display(JSON.parse(decodeURIComponent(document.querySelector('main').dataset.navigation)));
   send('ready');
 })();

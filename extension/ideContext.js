@@ -39,7 +39,14 @@ function create_ide_context(vscode, context, provider, options) {
   status.name = vscode.l10n.t('Zephyr View build target');
   status.command = statusCommand;
   const entered = new Set();
-  let entry, statusFolder, disposed = false, renderVersion = 0;
+  let entry, statusFolder, disposed = false, renderVersion = 0, revision = 0;
+
+  // Folder selection is already known to VS Code. No build or manifest I/O here.
+  function navigation() {
+    const folder = provider.folder()?.uri.toString() || '';
+    const folders = (vscode.workspace.workspaceFolders || []).map(root => ({id:root.uri.toString(),label:root.name}));
+    return {folder, folders, revision};
+  }
 
   function available(folder) {
     return Boolean(folder && (provider.manual || entered.has(folder) || provider.detectedFolders.has(folder)));
@@ -71,13 +78,12 @@ function create_ide_context(vscode, context, provider, options) {
     const data = await current.target;
     current.pending = undefined;
     if (current !== current_entry()) return read();
-    const folders = (vscode.workspace.workspaceFolders || []).map(root => ({id:root.uri.toString(),label:root.name}));
-    const model = {folder:current.id, folders, app:'', board:'', buildDir:'', method:'', state:'',
+    const model = {...navigation(), app:'', board:'', buildDir:'', method:'', state:'',
       busy:false, rows:[], launches:[], available:current.visible};
     if (!data) {
       // Do not let a transient filesystem failure poison later refreshes.
       if (current.visible) entry = undefined;
-      return {...model, state:current.visible ? vscode.l10n.t('Unable to read build target') : ''};
+      return {...model, failed:current.visible, state:current.visible ? vscode.l10n.t('Unable to read build target') : ''};
     }
     const {folder, build, setup} = data.snapshot;
     const busy = options.busy(build);
@@ -132,11 +138,11 @@ function create_ide_context(vscode, context, provider, options) {
     }
   }
 
-  const listener = provider.onDidChangeTreeData(() => { entry = undefined; void refresh(); });
+  const listener = provider.onDidChangeTreeData(() => { revision++; entry = undefined; void refresh(); });
   const launchListener=provider.launchChanged?.event(()=>void refresh());
   const command = vscode.commands.registerCommand(statusCommand,options.openBuild);
   void refresh();
-  return {read, open_row, enter, refresh, onDidChange:updates.event, dispose() {
+  return {navigation, read, open_row, enter, refresh, onDidChange:updates.event, dispose() {
     disposed = true;
     listener.dispose();
     launchListener?.dispose();

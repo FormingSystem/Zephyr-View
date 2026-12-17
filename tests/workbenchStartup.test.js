@@ -32,7 +32,7 @@ function view() {
 
 // Exercise the real workbench registration, sidebar bridge and editor lifecycle.
 // Count environment probes at their boundary without running west or inspecting a host SDK.
-function setup(t) {
+function setup(t, targetRead) {
   const folder = {name:'Watch', uri:uri(path.resolve('watch'))}, build = joinPath(folder.uri, 'build');
   const context = {subscriptions:[], extensionUri:uri(path.resolve(__dirname,'../extension')),
     extension:{packageJSON:{displayName:'Zephyr View'}}, workspaceState:{get:(_, fallback) => fallback}};
@@ -42,7 +42,10 @@ function setup(t) {
   const provider = {
     folder:() => state.folder, detectedFolders:new Set(), onDidChangeTreeData:idle, onDidRefreshTarget:refresh.event,
     launch_profile:() => ({choices:[]}), showSelection:s => selections.push(s?.setup.app),
-    ideTarget:async () => ({snapshot:{folder,build,setup:{app:state.app},target:{}},app:state.app,rows:[]})
+    async ideTarget() {
+      await targetRead;
+      return {snapshot:{folder,build,setup:{app:state.app},target:{}},app:state.app,rows:[]};
+    }
   };
   const api = {
     EventEmitter:Emitter, ConfigurationTarget:{Global:1}, ViewColumn:{Active:1}, StatusBarAlignment:{Left:1},
@@ -321,6 +324,29 @@ test('a failed delivery or late acknowledgement cannot remap displayed file indi
   await panel.send({...link, version:delayed});
   await panel.send({...link, version:newest});
   assert.deepEqual(host.commands.map(([, file]) => file.fsPath), ['/watch.c', '/new.c']);
+});
+
+test('guides, Build and Workspace open while the first sidebar target is unresolved', async t => {
+  const gate = Promise.withResolvers();
+  const host = setup(t, gate.promise);
+  const loading = host.send('ready');
+  await host.send('guide');
+  await host.send('searchManual');
+  assert.deepEqual(host.commands,[['zephyrWorkbench.gettingStarted'],['zephyrWorkbench.searchManual']]);
+  await host.send('build');
+  assert.equal(host.probes.length,0);
+  await host.send('goBuild');
+  const [panel] = host.panels;
+  await panel.send({action:'ready'});
+  assert.equal(panel.messages.at(-1).page,'build');
+  await host.send('goWorkspace');
+  assert.equal(panel.messages.at(-1).page,'workspace');
+  assert.equal(host.sidebar.messages.at(-1).snapshot.pending,true);
+  gate.resolve();
+  await loading;
+  assert.equal(host.sidebar.messages.at(-1).snapshot.app,'watch');
+  assert.equal(panel.messages.at(-1).page,'workspace');
+  assert.equal(host.tasks.length,0);
 });
 
 test('opening the sidebar leaves the editor alone, and hidden Build only probes for an explicit task', async t => {

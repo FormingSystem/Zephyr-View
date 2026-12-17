@@ -4,9 +4,9 @@ const { randomBytes } = require('node:crypto');
 const {isDebugMotion}=require('./threadDebug');
 
 const view_id = 'zephyrWorkbench.navigation';
-const project_actions = new Set([
-  'goBuild', 'goWorkspace', 'goConfiguration', 'goModules',
-  'configure', 'build', 'debug', 'studio', 'uml', 'kconfig', 'devicetree', 'chooseBoard', 'guide', 'searchManual', 'chooseBuild', 'refresh'
+const navigation_actions = new Set([
+  'goBuild', 'goWorkspace', 'goConfiguration', 'goModules', 'studio', 'uml',
+  'kconfig', 'devicetree', 'guide', 'searchManual', 'refresh'
 ]);
 const run_actions = new Set(['configure', 'build', 'debug']);
 
@@ -40,6 +40,7 @@ function target_fields(t) {
       ${button('next',t('逐过程','Step over'))}${button('stepIn',t('步入','Step into'))}${button('stepOut',t('跳出','Step out'))}
     </div>
   </section>
+  <p id="ide-loading" class="state" role="status"><label>${t('正在读取构建目标…', 'Reading build target…')}<progress></progress></label></p>
   <p id="ide-state" class="state" role="status"></p>`;
 }
 
@@ -75,7 +76,7 @@ function tools_section(t) {
   </nav>`;
 }
 
-function sidebar_html(webview, vscode, extension_uri) {
+function sidebar_html(webview, vscode, extension_uri, navigation = {folder:'', folders:[]}) {
   const chinese = /^zh\b/i.test(vscode.env.language);
   const t = (zh, en) => chinese ? zh : en;
   const asset = file => webview.asWebviewUri(vscode.Uri.joinPath(extension_uri, 'media', file));
@@ -86,8 +87,7 @@ function sidebar_html(webview, vscode, extension_uri) {
     <title>${t('工程面板', 'Project panel')}</title>
     <link rel="stylesheet" href="${asset('threadStudio/toolIcons.css')}">
     <link rel="stylesheet" href="${asset('ideSidebar.css')}"></head>
-    <body><main data-unset="${t('未设置', 'Not set')}">
-      <p id="ide-loading" role="status"><label>${t('正在读取工程…', 'Reading project…')}<progress></progress></label></p>
+    <body><main data-unset="${t('未设置', 'Not set')}" data-navigation="${encodeURIComponent(JSON.stringify(navigation))}">
       <section id="ide-empty" hidden><h2>${t('尚未打开工作区', 'No workspace open')}</h2>
         <p>${t('打开应用或 Zephyr 工作区目录即可选择构建目标。', 'Open an application or a Zephyr workspace folder to choose a target.')}</p>
         ${button('openFolder', t('打开文件夹…', 'Open folder…'), 'primary')}
@@ -99,7 +99,7 @@ function sidebar_html(webview, vscode, extension_uri) {
         <div class="section-heading"><label for="ide-folder">${t('工程', 'Project')}</label>
           ${button('goWorkspace', t('工作区', 'Workspace'), 'link')}</div>
         <select id="ide-folder"></select>
-        <section class="target">${target_fields(t)}</section>
+        <section id="ide-target" class="target">${target_fields(t)}</section>
         ${tools_section(t)}${target_details(t)}
         ${button('guide', t('使用手册', 'User guide'), 'link guide')}
         ${button('searchManual', t('查 Zephyr 手册', 'Search Zephyr manual'), 'link guide')}
@@ -111,10 +111,17 @@ function sidebar_html(webview, vscode, extension_uri) {
 
 function permitted(message, snapshot) {
   if (!snapshot || message.folder !== snapshot.folder) return false;
-  if (message.action === 'goBuild') return true;
   if (message.action === 'openFolder') return !snapshot.folder;
   if (message.action === 'selectFolder') return snapshot.folders.some(folder => folder.id === message.id);
   if (!snapshot.folder) return message.action === 'guide' || message.action === 'searchManual';
+  if (navigation_actions.has(message.action)) return true;
+  if (message.action === 'stopDebug') return Boolean(snapshot.debugId && snapshot.debugId===message.id);
+  if (isDebugMotion(message.action)) {
+    const session=snapshot.motion;
+    return Boolean(session && !session.stopping && session.token===message.id &&
+      session.phase===(message.action==='pause' ? 'running' : 'stopped'));
+  }
+  if (snapshot.pending || snapshot.failed) return false;
   if (message.action === 'clearConfiguration') {
     return !snapshot.busy && Boolean(snapshot.clearScope) && message.id === snapshot.clearScope;
   }
@@ -124,13 +131,8 @@ function permitted(message, snapshot) {
   }
   if (message.action === 'debug' && message.id && !snapshot.launches?.some(item => item.id === message.id)) return false;
   if (message.action === 'debug' && snapshot.debugId) return false;
-  if (message.action === 'stopDebug') return Boolean(snapshot.debugId && snapshot.debugId===message.id);
-  if (isDebugMotion(message.action)) {
-    const session=snapshot.motion;
-    return Boolean(session && !session.stopping && session.token===message.id &&
-      session.phase===(message.action==='pause' ? 'running' : 'stopped'));
-  }
-  return project_actions.has(message.action) && !(snapshot.busy && run_actions.has(message.action));
+  if (message.action === 'chooseBoard' || message.action === 'chooseBuild') return true;
+  return run_actions.has(message.action) && !snapshot.busy;
 }
 
 /** Own the sidebar bridge for one resolved WebviewView. Only the host model grants an action a target. */
@@ -139,11 +141,17 @@ class SidebarSession {
     this.view = view;
     this.callbacks = callbacks;
     this.generation = 0;
+    this.snapshot = this.navigation();
     this.listeners = [
       view.webview.onDidReceiveMessage(message => this.receive(message)),
       view.onDidChangeVisibility(() => this.visibility()),
       view.onDidDispose(() => this.dispose())
     ];
+  }
+
+  navigation() {
+    const navigation = this.callbacks.navigation?.();
+    return navigation && {...navigation, pending:Boolean(navigation.folder)};
   }
 
   async receive(message) {
@@ -155,7 +163,7 @@ class SidebarSession {
         return await this.refresh();
       }
       if (message.action === 'retry') return await this.refresh();
-      if (!this.view.visible || !permitted(message, this.snapshot)) return;
+      if (!this.ready || !this.view.visible || !permitted(message, this.snapshot)) return;
       await this.callbacks.dispatch(message.action, message.id || '', this.snapshot.folder);
     } catch (error) {
       await this.show_error(error);
@@ -178,20 +186,31 @@ class SidebarSession {
     if (this.disposed || !this.ready || !this.view.visible) return;
     const generation = ++this.generation;
     try {
+      // Keep the last complete target on tab changes. A different project or
+      // target revision must revoke its actions before the next read starts.
+      const nav = this.navigation();
+      if (nav && (this.snapshot.pending || this.snapshot.failed ||
+          nav.folder !== this.snapshot.folder || nav.revision !== this.snapshot.revision)) {
+        await this.publish(nav);
+        if (generation !== this.generation) return;
+      }
       const snapshot = await this.callbacks.read();
-      if (generation !== this.generation) return;
-      // Tab and debug events can refresh the same presentation repeatedly.
-      // Match the full JSON payload (including action tokens) only after
-      // delivery. A late acknowledgement belongs to its own attempt.
-      const json = JSON.stringify(snapshot);
-      if (this.delivery?.sent && this.delivery.json === json) return;
-      const delivery = this.delivery = {json};
-      this.snapshot = snapshot;
-      const sent = await this.view.webview.postMessage({ type: 'state', snapshot });
-      delivery.sent = sent === true;
+      if (generation === this.generation) await this.publish(snapshot);
     } catch (error) {
       if (generation === this.generation) await this.show_error(error);
     }
+  }
+
+  async publish(snapshot) {
+    // Tab and debug events can refresh the same presentation repeatedly.
+    // Match the full JSON payload (including action tokens) only after
+    // delivery. A late acknowledgement belongs to its own attempt.
+    const json = JSON.stringify(snapshot);
+    if (this.delivery?.sent && this.delivery.json === json) return;
+    const delivery = this.delivery = {json};
+    this.snapshot = snapshot;
+    const sent = await this.view.webview.postMessage({ type: 'state', snapshot });
+    delivery.sent = sent === true;
   }
 
   async show_error(error) {
@@ -221,7 +240,7 @@ function create_ide_sidebar(vscode, context, callbacks) {
         entered = true;
         return callbacks.onVisible?.();
       }});
-      view.webview.html = sidebar_html(view.webview, vscode, context.extensionUri);
+      view.webview.html = sidebar_html(view.webview, vscode, context.extensionUri, session.snapshot);
       void session.visibility();
     }
   }, { webviewOptions: { retainContextWhenHidden: true } });

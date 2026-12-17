@@ -16,7 +16,7 @@ function event() {
   };
 }
 
-function create_host(read, dispatch, onVisible) {
+function create_host(read, dispatch, onVisible, navigation) {
   const messages = [];
   const receive = event(), visibility = event(), disposal = event();
   const view = {
@@ -35,7 +35,7 @@ function create_host(read, dispatch, onVisible) {
       return { dispose() { registered = undefined; } };
     } }
   };
-  const panel = create_ide_sidebar(vscode, { extensionUri: '/extension' }, { read, dispatch, onVisible });
+  const panel = create_ide_sidebar(vscode, { extensionUri: '/extension' }, { read, dispatch, onVisible, navigation });
   registered.resolveWebviewView(view);
   return { messages, panel, send: receive.fire, view, visibility, disposal };
 }
@@ -46,6 +46,82 @@ function project(folder = 'file:///first') {
     rows: [{ label: 'CMake', value: 'CMakeCache.txt', action: 'file', id: 'cache' }]
   };
 }
+
+test('the first paint grants project navigation before inspection, but no target operations', async t => {
+  const actions = [];
+  const {folder, folders} = project();
+  const navigation = {folder, folders, revision:1, debugId:'active', motion:{phase:'running',token:'pause-1'}};
+  let complete;
+  const host = create_host(() => new Promise(resolve => { complete = resolve; }),
+    (...args) => actions.push(args), undefined, () => navigation);
+  t.after(() => host.panel.dispose());
+  const initial = JSON.parse(decodeURIComponent(host.view.webview.html.match(/data-navigation="([^"]+)"/)[1]));
+  assert.deepEqual(initial, {...navigation, pending:true});
+  const loading = host.send({action:'ready'});
+  const click = (action, id = '') => host.send({action, id, folder});
+  const links = ['guide','searchManual','goBuild','goWorkspace','goConfiguration','goModules','kconfig','devicetree','studio','uml'];
+  for (const link of links) await click(link);
+  for (const action of ['configure','build','clearConfiguration','debug','selectLaunch','chooseBoard','chooseBuild','openRow','other'])
+    await click(action,'unknown');
+  await click('build');
+  await click('debug');
+  await click('pause','old');
+  await click('pause','pause-1');
+  await click('stopDebug','active');
+  await click('selectFolder',folders[1].id);
+  await host.send({action:'goBuild', folder:folders[1].id});
+  assert.deepEqual(actions.map(([action]) => action), [...links,'pause','stopDebug','selectFolder']);
+  assert.ok(actions.every(([, , id]) => id === folder));
+  complete({...project(),revision:1});
+  await loading;
+  await click('build');
+  assert.equal(actions.at(-1)[0],'build');
+});
+
+test('a new project or target revision revokes stale actions while navigation survives failure and retry', async t => {
+  const calls = [], reads = [];
+  let nav = {folder:project().folder,folders:project().folders,revision:1};
+  const host = create_host(() => new Promise(resolve => reads.push(resolve)),
+    action => calls.push(action), undefined, () => nav);
+  t.after(() => host.panel.dispose());
+  async function start() {
+    const load = host.panel.refresh();
+    await new Promise(resolve => setImmediate(resolve));
+    return {load, finish:reads.shift()};
+  }
+  const first = host.send({action:'ready'});
+  await new Promise(resolve => setImmediate(resolve));
+  reads.shift()({...project(), revision:1, clearScope:'alpha'});
+  await first;
+  const count = host.messages.length;
+  const tab = await start();
+  assert.equal(host.messages.length, count, 'a tab change does not blank a complete target');
+  nav = {...nav,revision:2};
+  const sameRoot = await start();
+  assert.equal(host.messages.at(-1).snapshot.pending,true);
+  await host.send({action:'clearConfiguration',id:'alpha',folder:nav.folder});
+  await host.send({action:'build',folder:nav.folder});
+  await host.send({action:'guide',folder:nav.folder});
+  nav = {...nav,folder:nav.folders[1].id};
+  const second = await start();
+  assert.equal(host.messages.at(-1).snapshot.folder,nav.folder);
+  await host.send({action:'goBuild',folder:project().folder});
+  second.finish({...nav,failed:true,state:'Unavailable'});
+  await second.load;
+  tab.finish(project());
+  sameRoot.finish(project());
+  await Promise.all([tab.load,sameRoot.load]);
+  assert.equal(host.messages.at(-1).snapshot.failed,true);
+  await host.send({action:'debug',folder:nav.folder});
+  await host.send({action:'searchManual',folder:nav.folder});
+  const retry = host.send({action:'retry'});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(host.messages.at(-1).snapshot.pending,true);
+  reads.shift()({...project(nav.folder),...nav});
+  await retry;
+  await host.send({action:'build',folder:nav.folder});
+  assert.deepEqual(calls,['guide','searchManual','build']);
+});
 
 test('returning to the sidebar refreshes the target without replacing the active editor', async () => {
   let reveals = 0, reads = 0;

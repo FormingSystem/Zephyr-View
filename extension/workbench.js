@@ -853,13 +853,21 @@ function registerWorkbench(context, provider) {
     openRow:(id,folder) => ide.open_row(id,folder)
   });
   const tabs=vscode.window.tabGroups;
+  function sidebarNavigation() {
+    const folder=provider.folder();
+    const record=folder && threadHost.runtime.current(folder);
+    const motion=record ? {name:record.session.name,token:record.token,phase:record.phase,stopping:Boolean(record.stopping)} : undefined;
+    const debugId=folder && provider.debug_identity?.(folder);
+    return {...ide.navigation(),motion,debugId,starting:Boolean(debugId && !record),
+      destination:editors.sidebarDestination(tabs.activeTabGroup?.activeTab?.input)};
+  }
   const sidebar = create_ide_sidebar(vscode,context,{
+    navigation:sidebarNavigation,
     async read() {
+      // Switching roots does not recreate the retained sidebar.
+      ide.enter();
       const model=await ide.read();
-      const folder=provider.folder();
-      const record=folder?.uri.toString()===model.folder && threadHost.runtime.current(folder);
-      const motion=record ? {name:record.session.name,token:record.token,phase:record.phase,stopping:Boolean(record.stopping)} : undefined;
-      return {...model,motion,destination:editors.sidebarDestination(tabs.activeTabGroup?.activeTab?.input)};
+      return {...sidebarNavigation(),...model};
     },
     dispatch:commands,onVisible:ide.enter
   });

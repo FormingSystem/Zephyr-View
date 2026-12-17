@@ -48,6 +48,21 @@ function fixture(t) {
   return {ide,state,changed,status,provider,folders,calls,commands};
 }
 
+test('navigation is synchronous and never starts a target probe', async t => {
+  const {ide,state,folders,provider,changed}=fixture(t);
+  await ide.refresh();
+  provider.detectedFolders.add(folders[1].uri);
+  state.folder=folders[1];
+  const nav=ide.navigation();
+  assert.equal(nav.folder,folders[1].uri);
+  assert.deepEqual(nav.folders,folders.map(folder=>({id:folder.uri,label:folder.name})));
+  assert.equal(state.count,0);
+  changed.fire();
+  assert.notEqual(ide.navigation().revision,nav.revision);
+  assert.equal((await ide.read()).revision,ide.navigation().revision);
+  assert.equal(state.count,1);
+});
+
 test('status follows the selected Zephyr root, shares its snapshot, and reflects tasks without re-reading files',async t=>{
   const {ide,state,status,provider,folders,calls,commands} = fixture(t);
   await ide.refresh();
@@ -105,6 +120,7 @@ test('a transient build inspection failure is shared once and the next refresh c
   state.inspect=async()=>{throw Error('connection interrupted');};
   const [first,second]=await Promise.all([ide.read(),ide.read()]);
   assert.equal(first.state,'Unable to read build target');
+  assert.equal(first.failed,true);
   assert.equal(second.state,first.state);
   assert.equal(state.count,1);
   assert.equal(errors.mock.callCount(),1);
