@@ -36,7 +36,7 @@
   const exitOutline = button(t('返回结果','Back to results'),()=>navigate(history,future));
   outline.append(fileName,fileCount,exitOutline);
   const pageSize=20;
-  let within, group, fileIndex, subset, topic;
+  let within, group, fileIndex, subset, topic, subtopic;
   const location = el('div','context');
   const setting = el('div','manual-setting');
   setting.hidden=true;
@@ -52,7 +52,7 @@
       const restriction=key===kind ? subset : undefined;
       kind=key;
       if (key==='catalog') {
-        topic=undefined;
+        topic=subtopic=undefined;
         input.value='';
       }
       search(0,restriction);
@@ -168,7 +168,14 @@
     event.preventDefault();
   });
   statusLine.append(status,outline,directory,subsetBar,walk);
-  header.append(barContainer,tabs,examples,statusLine,progress);
+  const topics=createManualTopics({
+    el,button,t,choose:chooseTopic,openBook,clearFilter:clearTopicFilter,
+    searchAll() {
+      filters.get('all').click();
+      input.focus();
+    }
+  });
+  header.append(barContainer,tabs,topics.bar,examples,statusLine,progress);
   selectTab();
   matches.append(results,pages);
   workspace.append(matches,reader);
@@ -242,8 +249,13 @@
     for (const key of ['error','type','isr','dependency','backlink']) filters.get(key).hidden=kind!==key;
     matches.classList.toggle('file-list',!!within);
     matches.classList.toggle('catalog',kind==='catalog');
-    tabs.hidden=!!within;
-    examples.hidden=!!within || !!topic || !!input.value;
+    const browsing=kind==='catalog';
+    main.classList.toggle('browsing',browsing);
+    if (browsing && location.parentElement!==statusLine) status.after(location);
+    if (!browsing && location.parentElement===statusLine) header.after(location);
+    topics.bar.hidden=!browsing;
+    tabs.hidden=!!within || browsing;
+    examples.hidden=!!within || browsing || !!input.value;
     outline.hidden=!within;
     status.hidden=!!within;
     fileName.textContent=group || shortFile(within);
@@ -257,18 +269,19 @@
       : kind==='type' ? t('类型名，可加关键词，如 k_mutex wait','Type and optional keywords, e.g. k_mutex wait')
       : kind==='error' ? t('输入错误码，可加关键词，如 -EAGAIN mutex','Error code and optional terms, e.g. -EAGAIN mutex')
       : kind==='example' ? t('在示例中查找','Find in examples') : globalPrompt;
-    input.setAttribute('aria-label',input.placeholder);
+    input.title=topic ? topics.name(topic,subtopic) : '';
+    input.setAttribute('aria-label',[input.placeholder,input.title].filter(Boolean).join(' · '));
   }
   function search(next=0,restriction) {
     subset=restriction;
     clearTimeout(timer);
     openFirst = false;
-    if (kind!=='catalog') topic=undefined;
+    if (kind!=='catalog') topic=subtopic=undefined;
     page = next;
     current = undefined;
     selectTab();
     clearPage();
-    host.postMessage({type:'search',query:input.value,kind,page,within,group,subset,topic});
+    host.postMessage({type:'search',query:input.value,kind,page,within,group,subset,topic,subtopic});
   }
   function open(item) {
     if (current?.items.includes(item)) host.postMessage({type:'open', id:item.id,session,sequence:current.sequence,at:item.point?.at});
@@ -294,7 +307,7 @@
     if (event.isComposing) return;
     if (event.key==='Enter') {
       editing=false;
-      if (current?.catalog) return openBook(current.catalog.entries[0]);
+      if (current?.catalog) return results.querySelector('.catalog-book')?.click();
       if (current?.loading) openFirst=true;
       else if (current?.items.length) open(within && !input.value ? selectedItem() || current.items[0] : current.items[0]);
       else if (current) openSetting(current);
@@ -365,8 +378,8 @@
     const line=item ? 'L'+item.line+(point ? ':'+(point.column+1) : '') : undefined;
     const rank=item ? (current.start || 0)+current.items.indexOf(item)+1 : undefined;
     const parents=item?.parents?.map(parent=>parent.title).join(' › ');
-    return {origin:current?.origin,query:current?.query ?? input.value,kind,page,within,group,subset,topic,fileIndex,selected,section:comparisonView(),
-      title:current?.catalog ? topicName(topic) : item?.title,file:item?.file ?? within,line,rank,parents,at:item?.point?.at,narrow:item?.narrow,inSection:item?.inSection,api:apiPanel?.position(),
+    return {origin:current?.origin,query:current?.query ?? input.value,kind,page,within,group,subset,topic,subtopic,fileIndex,selected,section:comparisonView(),
+      title:current?.catalog ? topics.name(topic,subtopic) : item?.title,file:item?.file ?? within,line,rank,parents,at:item?.point?.at,narrow:item?.narrow,inSection:item?.inSection,api:apiPanel?.position(),
       rail:results.querySelector('.catalog-rail')?.scrollTop,scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
   // Both pickers are local. Only the final choice needs a worker request.
@@ -562,6 +575,7 @@
     group=previous.group;
     fileIndex=previous.fileIndex;
     topic=previous.topic;
+    subtopic=previous.subtopic;
     search(previous.page,previous.subset);
     restore=previous;
   }
@@ -578,6 +592,7 @@
       event.preventDefault();
       remember();
       if (input.value) input.value='';
+      else if (subtopic) subtopic=undefined;
       else topic=undefined;
       search();
       input.focus({preventScroll:true});
@@ -3082,26 +3097,28 @@
     }
     pages.append(label,next);
   }
-  const subjectNames = {
-    guide:t('使用指南','User guides'), intro:t('快速入门','Getting started'),
-    kernel:t('内核与线程','Kernel and threads'), build:t('构建与配置','Build and configuration'),
-    hardware:t('硬件与移植','Hardware and porting'), drivers:t('设备与驱动','Devices and drivers'),
-    wireless:t('蓝牙','Bluetooth'), network:t('网络与连接','Networking and connectivity'),
-    storage:t('文件与存储','Files and storage'), security:t('安全与加密','Security and cryptography'),
-    debug:t('调试与测试','Debugging and testing'), examples:t('示例与演示','Samples and demos'),
-    services:t('系统服务与库','Services and libraries'), project:t('开发与发布','Development and releases'),
-    other:t('其他参考','Other references')
-  };
-  const catalogGroups = {guide:'Zephyr View', doc:kinds.doc, api:t('API 参考','API reference')};
-  function topicName(id) {
-    if (!id) return kinds.catalog;
-    const [source, subject] = id.split('.');
-    return catalogGroups[source]+' · '+subjectNames[subject || source];
+  function chooseTopic(id, filter, focus) {
+    if (!current?.catalog || (topic===id && subtopic===filter)) return;
+    remember();
+    topic=id;
+    subtopic=filter;
+    const rail=focus==='source' ? 0 : results.querySelector('.catalog-rail')?.scrollTop;
+    search();
+    restore={topicFocus:focus,rail};
+  }
+
+  function clearTopicFilter() {
+    remember();
+    input.value='';
+    subtopic=undefined;
+    search();
+    input.focus({preventScroll:true});
   }
 
   function openBook(entry) {
     if (!entry || !current?.catalog?.entries.includes(entry)) return;
     remember();
+    history.at(-1).book=entry.file;
     within=entry.file;
     kind=entry.kind;
     input.value='';
@@ -3109,57 +3126,8 @@
   }
 
   function showCatalog(data) {
-    const {groups,active,entries}=data.catalog;
-    const focus=results.contains(document.activeElement) && document.activeElement.dataset.topic;
-    const previousRail=results.querySelector('.catalog-rail');
-    const rail=el('div','catalog-rail');
-    const list=el('div','catalog-books');
-    let section;
-    for (const {id,count} of groups) {
-      const [source,subject]=id.split('.');
-      if (source!==section) {
-        section=source;
-        rail.append(el('h3','',catalogGroups[source]));
-      }
-      const choice=button('',()=>{
-        if (current!==data || topic===id) return;
-        remember();
-        topic=id;
-        const offset=rail.scrollTop;
-        search();
-        restore={topicFocus:id,rail:offset};
-      });
-      choice.dataset.topic=id;
-      choice.setAttribute('aria-pressed',String(active===id));
-      choice.setAttribute('aria-label',topicName(id)+' · '+count);
-      choice.append(el('span','',subjectNames[subject || source]),el('small','',String(count)));
-      rail.append(choice);
-    }
     const total=data.counts.catalog;
-    const heading=el('h2','',topicName(active));
-    heading.append(el('small','',t(total+' 个文件',total===1?'1 file':total+' files')));
-    list.append(heading);
-    for (const entry of entries) {
-      const book=button('',()=>openBook(entry));
-      book.className='catalog-book';
-      const n=entry.count;
-      const count=entry.kind==='api' ? t(n+' 个接口',n===1?'1 API':n+' APIs') :
-        t(n+' 个条目',n===1?'1 entry':n+' entries');
-      book.append(el('strong','',entry.title),el('small','catalog-count',count));
-      if (entry.hit) book.append(el('span','catalog-hit',entry.hit));
-      book.append(el('small','catalog-path',entry.file));
-      list.append(book);
-    }
-    if (!entries.length && !data.loading) list.append(el('p','empty',
-      t('本分类没有匹配项。清空搜索框查看全部文件，或切换分类。','No matches here. Clear the search or choose another topic.')));
-    const railOffset=restore?.rail ?? previousRail?.scrollTop ?? 0;
-    results.replaceChildren(rail,list);
-    rail.scrollTop=railOffset;
-    const target=restore?.topicFocus || focus;
-    if (target) rail.querySelector('[data-topic="'+target+'"]')?.focus({preventScroll:true});
-    if ((restore?.topicFocus || restore?.focus) && window.matchMedia('(max-width:640px)').matches) {
-      list.scrollIntoView({block:'start'});
-    }
+    topics.render(data,results,restore);
     if (restore?.wide===wide.matches) {
       if (wide.matches) matches.scrollTop=restore.scroll;
       else window.scrollTo(0,restore.offset);
@@ -3169,7 +3137,7 @@
   }
 
   function display(data) {
-    if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within || data.group!==group || data.subset!==subset || data.topic!==topic) return;
+    if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within || data.group!==group || data.subset!==subset || data.topic!==topic || data.subtopic!==subtopic) return;
     if (current?.sequence!==data.sequence) clearPickerPages();
     current = data;
     if (restore?.origin) data.origin=restore.origin;
@@ -3230,7 +3198,7 @@
     if (data.type==='query') {
       clearTimeout(timer);
       openFirst=false;
-      if (input.value!==data.query || kind!==data.kind || page!==data.page || within!==data.within || group!==data.group || subset!==data.subset || topic!==data.topic) {
+      if (input.value!==data.query || kind!==data.kind || page!==data.page || within!==data.within || group!==data.group || subset!==data.subset || topic!==data.topic || subtopic!==data.subtopic) {
         remember();
         current=undefined;
         clearPage();
@@ -3238,7 +3206,7 @@
       input.value=data.query;
       input.focus();
       input.select();
-      kind=data.kind;page=data.page;within=data.within;group=data.group;subset=data.subset;topic=data.topic;
+      kind=data.kind;page=data.page;within=data.within;group=data.group;subset=data.subset;topic=data.topic;subtopic=data.subtopic;
       selectTab();
     } else if (data.type==='index') {
       signatures.clear();
@@ -3247,7 +3215,8 @@
       if (session!==undefined) openFirst=false;
       session=data.session;
       page=0;
-      within=group=fileIndex=subset=topic=undefined;
+      within=group=fileIndex=subset=topic=subtopic=undefined;
+      topics.reset();
       selectTab();
       current=undefined;
       progress.hidden=false;
@@ -3258,6 +3227,7 @@
       const version=data.version ? 'Zephyr '+data.version+' · ' : '';
       location.textContent=data.root ? version+data.root : t('未关联本地 Zephyr 源码树，当前只查插件手册。','No local Zephyr checkout. Searching the bundled guide only.');
       location.title=location.textContent;
+      location.classList.toggle('has-root',!!data.root);
       status.textContent=t('正在读取手册…','Reading manuals…');
     } else if (data.type==='updating' && data.session===session) {
       signatures.clear();

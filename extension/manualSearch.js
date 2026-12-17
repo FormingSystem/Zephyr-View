@@ -129,7 +129,8 @@ function markup(api,media,webview,chinese) {
   return '<!doctype html><html lang="'+(chinese?'zh-CN':'en')+'"><head><meta charset="utf-8">'+
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src '+webview.cspSource+
     '; img-src '+webview.cspSource+' data:; script-src \'nonce-'+nonce+'\'"><link rel="stylesheet" href="'+asset('manualSearch.css')+'"></head>'+
-    '<body><main></main><script nonce="'+nonce+'" src="'+asset('manualSearch.js')+'"></script></body></html>';
+    '<body><main></main><script nonce="'+nonce+'" src="'+asset('manualTopics.js')+'"></script>'+
+    '<script nonce="'+nonce+'" src="'+asset('manualSearch.js')+'"></script></body></html>';
 }
 
 function createManual(api,context,target) {

@@ -1,0 +1,228 @@
+'use strict';
+
+// Catalog controls only describe the current page. The host retains the index.
+function createManualTopics({el, button, t, choose, openBook, searchAll, clearFilter}) {
+  const sources = {guide:t('插件指南','Guides'), doc:t('Zephyr 文档','Zephyr docs'), api:t('API 参考','API reference')};
+  const subjects = {
+    intro:t('快速入门','Getting started'), kernel:t('内核与线程','Kernel and threads'),
+    build:t('构建与配置','Build and configuration'), hardware:t('硬件与移植','Hardware and porting'),
+    drivers:t('设备与驱动','Devices and drivers'), wireless:t('蓝牙','Bluetooth'),
+    network:t('网络与连接','Networking and connectivity'), storage:t('文件与存储','Files and storage'),
+    security:t('安全与加密','Security and cryptography'), debug:t('调试与测试','Debugging and testing'),
+    examples:t('示例与演示','Samples and demos'), services:t('系统服务与库','Services and libraries'),
+    project:t('开发与发布','Development and releases'), other:t('其他参考','Other references')
+  };
+  const facets = {
+    testing:t('测试与静态检查','Testing and static analysis'), logging:t('日志','Logging'),
+    tracing:t('跟踪与性能分析','Tracing and profiling'), debugging:t('调试','Debugging'),
+    manifest:t('工作区清单','Workspace manifests'), develop:t('开发指南','Developer guides'),
+    contribute:t('参与贡献','Contributing'), boards:t('开发板','Boards'),
+    arch:t('体系结构','Architectures'), porting:t('硬件移植','Porting'),
+    general:t('综合','General'), cmake:'CMake', kconfig:'Kconfig', devicetree:t('设备树','Devicetree'),
+    bindings:t('设备树绑定','Bindings'), west:'west', toolchain:t('工具链','Toolchains'), sysbuild:'Sysbuild',
+    flashing:t('烧录与签名','Flashing and signing'), gpio:t('GPIO 与引脚','GPIO and pins'),
+    serial:t('串口','Serial'), bus:t('总线','Buses'), sensor:t('传感器','Sensors'),
+    timer:t('时钟与定时器','Clocks and timers'), display:t('显示与视频','Display and video'),
+    power:t('电源管理','Power management'), storage:t('存储','Storage'), ip:t('IP 网络','IP networking'),
+    sockets:t('套接字','Sockets'), protocols:t('网络协议','Protocols'), wifi:'Wi-Fi', ethernet:t('以太网','Ethernet'),
+    usb:'USB', fieldbus:t('现场总线','Fieldbus'), threads:t('线程与调度','Threads and scheduling'),
+    sync:t('同步','Synchronization'), memory:t('内存','Memory'), ipc:t('消息与通信','Messaging and IPC'),
+    mesh:t('蓝牙 Mesh','Bluetooth Mesh'), audio:t('音频','Audio'), gatt:'GATT'
+  };
+  const guideSections = [
+    [t('从这里开始','Start here'), ['GETTING_STARTED','manual-lookup']],
+    [t('工程与构建','Project setup and builds'), ['west-workspace','cmake-integration','hardware-port']],
+    [t('程序设计与调试','Design and debugging'), ['threads','visual-program','gdb-debugger']]
+  ];
+  const guides = {
+    GETTING_STARTED:[t('快速入门','Get started'), t('选择应用和开发板，完成第一次构建。','Select an application and board and run your first build.'),
+      'M3 4h6l3 2 3-2h6v15h-6l-3 2-3-2H3z M12 6v15'],
+    'manual-lookup':[t('从代码查手册','Look up code in the manual'), t('从函数名查返回值，核对当前构建的配置。','Check return values and compare settings with your build.'),
+      'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6'],
+    'west-workspace':[t('west 工作区','west workspace'), t('识别工作区根目录、清单和模块。','Locate the workspace root, manifest and modules.'),
+      'M2 5h7l2 3h11v12H2z M2 11h20'],
+    'cmake-integration':[t('CMake 集成','CMake integration'), t('接入编译器和本地模块，核对构建结果。','Connect a compiler and local module and verify the build.'),
+      'M12 2 2 20h20z M12 2v12l10 6 M12 14 2 20'],
+    'hardware-port':[t('移植开发板与 SoC','Board and SoC porting'), t('组织板级文件，检查设备树和配置。','Organize board files and check devicetree and configuration.'),
+      'M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3'],
+    threads:[t('线程与消息队列','Threads and message queues'), t('跟踪一条消息如何在两个线程间传递。','Trace one message from a producer to a consumer.'),
+      'M3 7h18l-4-4m4 4-4 4 M21 17H3l4 4m-4-4 4-4'],
+    'visual-program':[t('可视化程序设计','Visual programming'), t('沿连线追踪消息的来源和去向。','Follow connections from a message source to its destination.'),
+      'M3 3h7v6H3z M14 15h7v6h-7z M6 9v9h8 M10 6h8v9'],
+    'gdb-debugger':[t('GDB 调试','GDB debugging'), t('启动调试会话，用断点检查程序状态。','Start a session and inspect program state at a breakpoint.'),
+      'M7 7h10v9a5 5 0 0 1-10 0z M9 7V4l-2-2 M15 7V4l2-2 M3 8l4 3m10 0 4-3 M2 14h5m10 0h5 M3 21l4-4m10 0 4 4 M12 13v8']
+  };
+  const bar = el('div','catalog-sources');
+  bar.setAttribute('role','group');
+  bar.setAttribute('aria-label',t('分类浏览','Browse by topic'));
+  const lastTopic = new Map();
+
+  function facetLabel(id) {
+    return Object.hasOwn(facets,id) ? facets[id] : t('其他','Other');
+  }
+
+  function name(id, filter) {
+    if (!id) return t('分类浏览','Browse by topic');
+    const [source, subject] = id.split('.');
+    return [sources[source], subjects[subject], filter && facetLabel(filter)].filter(Boolean).join(' · ');
+  }
+
+  function guideCard(entry, key) {
+    const card = button('',()=>openBook(entry));
+    card.className='catalog-book guide-card';
+    const [title, summary, path] = Object.hasOwn(guides,key) ? guides[key] : [entry.title,entry.hit];
+    card.title=entry.title;
+    card.dataset.book=entry.file;
+    if (path) {
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      const icon=document.createElementNS(svg.namespaceURI,'path');
+      svg.setAttribute('viewBox','0 0 24 24');
+      svg.setAttribute('aria-hidden','true');
+      icon.setAttribute('d',path);
+      svg.append(icon);
+      card.append(svg);
+    }
+    card.append(el('strong','',title),el('span','',summary));
+    return card;
+  }
+
+  function guideHome(entries) {
+    const home = el('div','guide-home');
+    const pending = new Map(entries.map(entry=>[entry.file.split('/').at(-1).replace(/(?:\.en)?\.md$/i,''),entry]));
+    for (const [label,keys] of guideSections) {
+      const section=el('section','guide-section');
+      section.append(el('h2','',label));
+      for (const key of keys) {
+        if (!pending.has(key)) continue;
+        section.append(guideCard(pending.get(key),key));
+        pending.delete(key);
+      }
+      if (section.childElementCount>1) home.append(section);
+    }
+    for (const [key,entry] of pending) home.append(guideCard(entry,key));
+    return home;
+  }
+
+  function sourceBar(groups, source, subject) {
+    bar.replaceChildren();
+    for (const [key,label] of Object.entries(sources)) {
+      const options=groups.filter(group=>group.id.split('.')[0]===key);
+      if (!options.length) continue;
+      const count=options.reduce((total,group)=>total+group.count,0);
+      const control=button(label,()=>{
+        if (key===source && key!=='guide') return;
+        const previous=lastTopic.get(key);
+        const target=options.find(group=>group.id===previous?.id)
+          || options.find(group=>group.id===key+'.'+subject) || options[0];
+        choose(target.id,target.id===previous?.id ? previous.filter : undefined,'source');
+      });
+      control.dataset.source=key;
+      control.setAttribute('aria-pressed',String(key===source));
+      control.append(el('small','',String(count)));
+      bar.append(control);
+    }
+    const all=button(t('全文搜索','Search all'),searchAll);
+    all.className='catalog-all';
+    bar.append(all);
+  }
+
+  function selector(options, selected, label, run) {
+    const select=el('select','catalog-select');
+    select.setAttribute('aria-label',label);
+    for (const {id,title,count} of options) {
+      const row=el('option','',label+' · '+title+' ('+count+')');
+      row.value=id;
+      select.append(row);
+    }
+    select.value=selected;
+    select.addEventListener('change',()=>run(select.value));
+    return select;
+  }
+
+  function filters(options, selected, label, run, cls) {
+    const panel=el('div',cls);
+    panel.setAttribute('role','group');
+    panel.setAttribute('aria-label',label);
+    panel.append(selector(options,selected,label,run));
+    for (const {id,title,count} of options) {
+      const control=button('',()=>run(id));
+      control.dataset.topic=id;
+      control.setAttribute('aria-pressed',String(id===selected));
+      control.append(el('span','',title),el('small','',String(count)));
+      panel.append(control);
+    }
+    return panel;
+  }
+
+  function subtopics(catalog) {
+    const {active,subtopic}=catalog;
+    const options=catalog.facets.map(({id,count})=>({id,count,title:facetLabel(id)}));
+    const count=options.reduce((sum,item)=>sum+item.count,0);
+    if (subtopic && !options.some(item=>item.id===subtopic)) {
+      options.push({id:subtopic,count:0,title:facetLabel(subtopic)});
+    }
+    options.unshift({id:'',title:t('全部','All'),count});
+    return filters(options,subtopic || '',t('细分主题','Subtopic'),
+      id=>choose(active,id || undefined,'facet'),'catalog-facets');
+  }
+
+  function bookRow(entry) {
+    const book=button('',()=>openBook(entry));
+    book.className='catalog-book';
+    book.dataset.book=entry.file;
+    const n=entry.count;
+    const count=entry.kind==='api' ? t(n+' 个接口',n===1?'1 API':n+' APIs') :
+      t(n+' 个条目',n===1?'1 entry':n+' entries');
+    book.append(el('strong','',entry.title),el('small','catalog-count',count));
+    if (entry.hit) book.append(el('span','catalog-hit',entry.hit));
+    const path=el('small','catalog-path',entry.file);
+    path.title=entry.file;
+    book.append(path);
+    return book;
+  }
+
+  function render(data, results, restore) {
+    const {active,groups,entries,subtopic}=data.catalog;
+    const [source,subject]=(active || '').split('.');
+    const offset=restore?.rail ?? results.querySelector('.catalog-rail')?.scrollTop ?? 0;
+    if (active) lastTopic.set(source,{id:active,filter:subtopic || undefined});
+    sourceBar(groups,source,subject);
+    if (source==='guide' && !data.query && entries.length) {
+      results.replaceChildren(guideHome(entries));
+    } else {
+      const options=groups.filter(group=>group.id.startsWith(source+'.'))
+        .map(group=>({...group,title:subjects[group.id.split('.')[1]]}));
+      const list=el('div','catalog-books');
+      const total=data.counts.catalog;
+      const heading=el('h2','',subjects[subject] || sources[source] || t('分类浏览','Browse by topic'));
+      heading.append(el('small','',t(total+' 个文件',total===1?'1 file':total+' files')));
+      heading.classList.toggle('filtered',!!data.query);
+      list.append(heading);
+      if (data.catalog.facets?.length>1 || subtopic) list.append(subtopics(data.catalog));
+      for (const entry of entries) list.append(bookRow(entry));
+      if (!entries.length && !data.loading) {
+        list.append(el('p','empty',t('当前分类没有匹配项。','No matches in this topic.')));
+        if (data.query || subtopic) list.append(button(t('清除筛选','Clear filters'),clearFilter));
+      }
+      if (options.length) {
+        const rail=filters(options,active,t('主题','Topic'),id=>choose(id,undefined,'rail'),'catalog-rail');
+        results.replaceChildren(rail,list);
+        rail.scrollTop=offset;
+      } else results.replaceChildren(list);
+    }
+    const focus=restore?.topicFocus;
+    if (restore?.focus) results.querySelector('.catalog-book')?.focus({preventScroll:true});
+    if (focus==='source') bar.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+    if (focus==='rail' || focus==='facet') {
+      const panel=results.querySelector(focus==='rail'?'.catalog-rail':'.catalog-facets');
+      const control=panel?.querySelector('[aria-pressed=true]');
+      const visible=control?.offsetWidth ? control : panel?.querySelector('select');
+      visible?.focus({preventScroll:true});
+    }
+    if (restore?.book) {
+      results.querySelector('[data-book="'+CSS.escape(restore.book)+'"]')?.focus({preventScroll:true});
+    }
+  }
+
+  return {bar, name, render, reset() {lastTopic.clear();bar.replaceChildren();}};
+}
