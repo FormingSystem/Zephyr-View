@@ -3,6 +3,7 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const {Worker} = require('node:worker_threads');
+const {ManualBookmarks,bookmarkKey}=require('./manualBookmarks');
 const {randomBytes} = require('node:crypto');
 const {isZephyrSource,sameCheckout} = require('./checkout');
 const {ManualConfiguration,configurationSource,settingName} = require('./manualConfiguration');
@@ -128,9 +129,11 @@ function markup(api,media,webview,chinese) {
   const nonce = randomBytes(16).toString('hex');
   return '<!doctype html><html lang="'+(chinese?'zh-CN':'en')+'"><head><meta charset="utf-8">'+
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src '+webview.cspSource+
-    '; img-src '+webview.cspSource+' data:; script-src \'nonce-'+nonce+'\'"><link rel="stylesheet" href="'+asset('manualSearch.css')+'"></head>'+
+    '; img-src '+webview.cspSource+' data:; script-src \'nonce-'+nonce+'\'"><link rel="stylesheet" href="'+asset('manualSearch.css')+'">'+
+    '<link rel="stylesheet" href="'+asset('manualBookmarks.css')+'"></head>'+
     '<body><main></main><script nonce="'+nonce+'" src="'+asset('manualTopics.js')+'"></script>'+
     '<script nonce="'+nonce+'" src="'+asset('manualPassage.js')+'"></script>'+
+    '<script nonce="'+nonce+'" src="'+asset('manualBookmarks.js')+'"></script>'+
     '<script nonce="'+nonce+'" src="'+asset('manualSearch.js')+'"></script></body></html>';
 }
 
@@ -139,6 +142,7 @@ function createManual(api,context,target) {
   const t = (zh,en) => chinese ? zh : en;
   let panel, worker, ready, session = 0, root, items = new Map(), revision = 0;
   let prepareImage, pendingRefresh, fromDiagram, setting, latestPage, section, readPicture;
+  const saved=new ManualBookmarks(context.workspaceState,chinese);
   const configuration = new ManualConfiguration(api,refreshSetting);
   let request = {query:'',kind:'catalog',page:0,sequence:0};
   const post = message => panel?.webview.postMessage(message);
@@ -214,6 +218,7 @@ function createManual(api,context,target) {
       return;
     }
     const version = await sourceVersion(base);
+    await saved.pending;
     if (!ready || current !== revision) return;
     stop();
     root = base;
@@ -225,7 +230,8 @@ function createManual(api,context,target) {
     delete request.subset;
     delete request.topic;
     delete request.subtopic;
-    post({type:'index',root,version,session});
+    saved.select(root);
+    post({type:'index',root,version,session,saved:saved.list});
     const active = worker = new Worker(path.join(__dirname,'manualIndex.js'),{
       workerData:{task:'zephyr-view:manual',root,extension:context.extensionUri.fsPath,chinese,request},execArgv:[]
     });
@@ -233,6 +239,10 @@ function createManual(api,context,target) {
       if (worker !== active) return;
       if (data.rebuild) return refresh(true).catch(fail);
       if (data.error) return fail(new Error(data.error));
+      if (data.type==='bookmarkTarget') {
+        if (data.sequence===request.sequence && saved.get(data.key)) post({...data,session});
+        return;
+      }
       if (data.type==='resultPage') {
         if (data.sequence===request.sequence && (items.size || (data.edit && request.subset))) post({...data,session});
         return;
@@ -343,6 +353,21 @@ function createManual(api,context,target) {
     post({type:'sectionSettings',session,sequence:hit.sequence,id:item.id,rows,app:result?.app,board:result?.board});
   }
 
+  async function handleBookmark(message) {
+    const {type,sequence,id}=message;
+    if (message.session!==session || sequence!==request.sequence) return;
+    const item=type==='saveBookmark' ? items.get(id) : undefined;
+    if (type==='saveBookmark' && !item) return;
+    const key=item ? bookmarkKey(item) : message.key;
+    if (!item && !saved.get(key)) return;
+    if (type==='openBookmark') {
+      worker?.postMessage({type:'resolveBookmark',entry:saved.get(key),sequence});
+      return;
+    }
+    const error=await saved.change(key,item);
+    if (session===message.session) post({type:'bookmarks',session,saved:saved.list,error});
+  }
+
   async function receive(message) {
     if (message?.type === 'ready') {
       ready = true;
@@ -350,6 +375,7 @@ function createManual(api,context,target) {
       return refresh(true);
     }
     if (!ready || !message) return;
+    if (['saveBookmark','removeBookmark','openBookmark'].includes(message.type)) return handleBookmark(message);
     if (['manualLink','manualImage','manualPicture'].includes(message.type)) return openResource(message);
     if (message.type === 'reload') return refresh(true);
     if (message.type === 'search' && typeof message.query === 'string' &&

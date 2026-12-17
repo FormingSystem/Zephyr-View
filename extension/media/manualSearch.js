@@ -168,6 +168,13 @@
     event.preventDefault();
   });
   statusLine.append(status,outline,directory,subsetBar,walk);
+  const saved=createManualBookmarks({
+    el,button,t,
+    send(message) {
+      if (current) host.postMessage({...message,session,sequence:current.sequence});
+    },
+    notify(message) {status.textContent=message;}
+  });
   const topics=createManualTopics({
     el,button,t,choose:chooseTopic,openBook,clearFilter:clearTopicFilter,
     searchAll() {
@@ -177,7 +184,7 @@
   });
   header.append(barContainer,tabs,topics.bar,examples,statusLine,progress);
   selectTab();
-  matches.append(results,pages);
+  matches.append(saved.panel,results,pages);
   workspace.append(matches,reader);
   main.append(header,location,setting,workspace);
   function measureHeader() {
@@ -221,6 +228,7 @@
   }
 
   function clearPage() {
+    saved.attach();
     closePicker();
     clearPictures();
     clearSubset.hidden=directory.hidden=true;
@@ -2829,6 +2837,7 @@
     const scrollingTitle=item.markdown && item.point?.total>1;
     if (!scrollingTitle) tools.append(title);
     tools.append(jump);
+    saved.addButton(tools,item);
     const example=kind==='example';
     if (!current.loading && (example || (item.expandable && (item.clipped || item.inSection)))) {
       const label=example
@@ -3161,6 +3170,7 @@
   function showCatalog(data) {
     const total=data.counts.catalog;
     topics.render(data,results,restore);
+    saved.attach(topics.bar,restore?.savedKey);
     if (restore?.wide===wide.matches) {
       if (wide.matches) matches.scrollTop=restore.scroll;
       else window.scrollTo(0,restore.offset);
@@ -3247,6 +3257,7 @@
       chapterPositions.clear();
       if (session!==undefined) openFirst=false;
       session=data.session;
+      saved.update(data);
       page=0;
       within=group=fileIndex=subset=topic=subtopic=undefined;
       topics.reset();
@@ -3262,6 +3273,17 @@
       location.title=location.textContent;
       location.classList.toggle('has-root',!!data.root);
       status.textContent=t('正在读取手册…','Reading manuals…');
+    } else if (data.type==='bookmarks' && data.session===session) {
+      saved.update(data);
+    } else if (data.type==='bookmarkTarget' && data.session===session) {
+      if (!current?.catalog || data.sequence!==current.sequence || input.value!==current.query) return;
+      if (!data.chapter) return saved.missing(data.loading);
+      remember();
+      history.at(-1).savedKey=data.key;
+      within=data.chapter.file;
+      kind=data.chapter.kind;
+      input.value='';
+      showIndex(data.chapter.index,true);
     } else if (data.type==='updating' && data.session===session) {
       signatures.clear();
       chapterRows=undefined;

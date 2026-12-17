@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {parentPort, workerData} = require('node:worker_threads');
 
+const {resolveBookmark}=require('./manualBookmarks');
 const {manualDirectory}=require('./manualMarkdownLinks');
 const {rstLabel,tablesFor,tablePage,pipeStart,pipeRow}=require('./manualTables');
 
@@ -2751,6 +2752,13 @@ if (parentPort && workerData?.task === 'zephyr-view:manual') {
   }
   const failed = error => parentPort.postMessage({error:error.message});
   parentPort.on('message', ({changed,...next}) => {
+    if (next.type==='resolveBookmark') {
+      if (next.sequence!==request.sequence) return;
+      const loading=scanning || updating || dirty.size>0;
+      const chapter=updating || dirty.size ? undefined : resolveBookmark(index,next.entry);
+      parentPort.postMessage({type:'bookmarkTarget',key:next.entry.key,sequence:next.sequence,chapter,loading});
+      return;
+    }
     if (next.type==='exampleApi') {
       if (scanning || updating || dirty.size || next.sequence!==request.sequence) return;
       const declaration=index.declaration(next.name,next.choice);
