@@ -2940,6 +2940,16 @@
     return box;
   }
 
+  function markChapter(row,item) {
+    const head=row.firstElementChild;
+    if (!head.classList.contains('chapter-row')) return;
+    head.setAttribute('aria-current','location');
+    for (const parent of item.parents || []) {
+      const parentRow=results.children[parent.index-current.start];
+      parentRow?.firstElementChild.classList.add('on-path');
+    }
+  }
+
   function selectResult(row,scroll=false) {
     clearPictures();
     const activeApi=apiPanel?.item===selectedItem() ? apiPanel?.position() : undefined;
@@ -2957,6 +2967,10 @@
     const last=results.querySelector('[open]');
     if (last) {
       last.open=false;
+      if (last.firstElementChild.hasAttribute('aria-current')) {
+        last.firstElementChild.removeAttribute('aria-current');
+        for (const parent of results.querySelectorAll('.chapter-row.on-path')) parent.classList.remove('on-path');
+      }
       last.querySelector('.preview')?.remove();
     }
     reader.replaceChildren();
@@ -2965,6 +2979,7 @@
     selected=row.dataset.key;
     row.open=true;
     const item=current.items[Number(row.dataset.index)];
+    markChapter(row,item);
     if (within) fileIndex=group ? item.group?.index : item.outline?.index;
     const box=previewOf(item,previous);
     if (wide.matches) {
@@ -2988,6 +3003,18 @@
     if (active?.matches('.hit')) selectResult(active,true);
   });
 
+  function chapterRow(head,item,index,tag) {
+    const parents=item.parents || [];
+    head.className='chapter-row';
+    head.dataset.level=Math.min(5,parents.length);
+    const path=parents.map(parent=>parent.title);
+    // A page can start inside a subsection. Keep its context once, without
+    // repeating the same breadcrumb under each sibling in source order.
+    if (!index && parents.length) head.append(sectionPath(path.join(' › ')));
+    head.title=[...path,item.title].join(' › ');
+    head.setAttribute('aria-label',tag+' · '+head.title+' · L'+item.line);
+  }
+
   function result(item,index) {
     const row = el('details','hit');
     row.dataset.key=identity(item);
@@ -2997,7 +3024,9 @@
     highlight(name,item.title,item.match);
     const tag=within ? String(current.start+index+1) : kinds[item.kind];
     head.append(el('small','kind '+item.kind,tag),name);
-    if (item.parents?.length) head.append(sectionPath(item.parents.map(parent=>parent.title).join(' › ')));
+    if (within && !input.value && !subset && (item.kind==='guide' || item.kind==='doc')) {
+      chapterRow(head,item,index,tag);
+    } else if (item.parents?.length) head.append(sectionPath(item.parents.map(parent=>parent.title).join(' › ')));
     if (!within || input.value) {
       // RST excerpts can start with the same heading shown above. Keep
       // both lines of the result for the passage that follows it.
@@ -3011,7 +3040,7 @@
         highlight(snippet,passage,item.match);
         head.append(snippet);
       }
-    } else if (item.outline?.depth) head.dataset.level=Math.min(3,item.outline.depth);
+    }
     head.append(el('small','where',(within ? '' : item.file+' · ')+'L'+item.line));
     head.addEventListener('click',event=>{
       event.preventDefault();

@@ -260,11 +260,39 @@ button.api-dependency {padding:.12em 0;text-align:left;text-decoration:underline
 .source button:first-of-type {margin-inline-start:auto;}
 .browse-group {font-weight:600;}
 .file-list .hit summary {padding:.5em .45em;}
-.file-list summary[data-level="1"] {padding-inline-start:1.5em;}
-.file-list summary[data-level="2"] {padding-inline-start:2.55em;}
-.file-list summary[data-level="3"] {padding-inline-start:3.6em;}
 .file-list .hit .where {display:inline;margin-left:.6em;}
 .file-list .kind {font-variant-numeric:tabular-nums;}
+.file-list .chapter-row {
+  display:grid;
+  grid-template-columns:3ch minmax(0,1fr) auto;
+  align-items:baseline;
+  column-gap:.7em;
+}
+.chapter-row .kind {margin:0;text-align:end;color:var(--vscode-descriptionForeground,GrayText);}
+.chapter-row strong {min-width:0;overflow-wrap:anywhere;font-weight:400;}
+.chapter-row[data-level="0"] strong,.chapter-row[aria-current] strong {font-weight:600;}
+.chapter-row[data-level="1"] {--indent:1em;}
+.chapter-row[data-level="2"] {--indent:2em;}
+.chapter-row[data-level="3"] {--indent:3em;}
+.chapter-row[data-level="4"] {--indent:4em;}
+.chapter-row[data-level="5"] {--indent:5em;}
+.chapter-row:not([data-level="0"]) strong {
+  padding-inline-start:var(--indent);
+  border-inline-start:1px solid var(--rule);
+}
+.chapter-row.on-path strong,.chapter-row[aria-current] .kind {color:var(--vscode-textLink-foreground,LinkText);}
+.chapter-row .section-path {grid-area:1/1/2/-1;margin:0 0 .25em calc(3ch + .7em);}
+.chapter-row .where {white-space:nowrap;}
+@media (max-width:819px), (max-height:449px) {
+  .file-list .hit .chapter-row {padding-inline-start:1.45em;}
+  .chapter-row .kind {position:relative;}
+  .chapter-row .kind::before {
+    content:"";position:absolute;inset-inline-start:-1em;top:.45em;
+    width:.4em;height:.4em;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+    transform:rotate(-45deg);
+  }
+  .chapter-row[aria-current] .kind::before {transform:rotate(45deg);}
+}
 progress {position:absolute;width:100%;inset:auto 0 -2px;height:3px;accent-color:var(--vscode-progressBar-background);}
 .hit {border-bottom:1px solid var(--rule);scroll-margin-top:15em;}
 summary {cursor:pointer;padding:.65em .4em;}
