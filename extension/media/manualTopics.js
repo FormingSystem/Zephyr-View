@@ -39,7 +39,13 @@ function createManualTopics({el, button, t, choose, openBook, searchAll, clearFi
     management:t('设备管理与升级','Device management and updates'), portability:t('兼容层与 POSIX','Portability and POSIX'),
     extensions:t('可加载扩展','Loadable extensions'), console:t('控制台与命令行','Console and shell'),
     rtio:t('实时 I/O','Real-time I/O'), serialization:t('序列化与校验','Serialization and checksums'),
-    algorithms:t('算法与信号处理','Algorithms and DSP')
+    algorithms:t('算法与信号处理','Algorithms and DSP'), input:t('输入设备','Input devices'),
+    analog:t('模拟外设','Analog peripherals'), motion:t('运动与执行器','Motion and actuators'),
+    dma:t('直接内存访问 (DMA)','Direct memory access (DMA)'), mfd:t('多功能设备','Multifunction devices'),
+    firmware:t('固件接口','Firmware interfaces'), diagnostics:t('系统诊断','System diagnostics'),
+    interfaces:t('网络接口与连接','Interfaces and connections'), packets:t('数据包与缓冲区','Packets and buffers'),
+    monitoring:t('网络诊断','Network diagnostics'), radio:t('低功耗无线','Low-power wireless'),
+    modem:t('调制解调器','Modems'), hosts:t('主机联网与仿真','Host networking and simulation')
   };
   const guideSections = [
     [t('从这里开始','Start here'), ['GETTING_STARTED','manual-lookup','build-troubleshooting']],

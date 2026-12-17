@@ -4,9 +4,9 @@
 // (not words from the article) decides where a book lives in the catalog.
 const subjects = [
   ['intro', /^(?:introduction|(?:develop\/)?getting[ _-]started|入门|简介|快速开始)/],
-  ['kernel', /^(?:kernel(?!\/drivers)|synchronization|threads|sys_clock|timing|app_memory|spinlock|irq|shared_irq|sw_isr|syscall|multi_heap|fatal|sleep|init[.]|内核|线程|同步)/],
+  ['kernel', /^(?:kernel|synchronization|threads|sys_clock|timing|app_memory|spinlock|irq|shared_irq|sw_isr|syscall|multi_heap|fatal|sleep|init[.]|内核|线程|同步)/],
   ['build', /^(?:build|kconfig|cmake|west|devicetree|dt-bindings|toolchain|linker|sysbuild|dts[./]|develop\/(?:west|toolchains|application|flash_debug)|构建|配置|设备树)/],
-  ['drivers', /^(?:(?:kernel|hardware)\/drivers|hardware\/(?:peripherals|pinctrl)|drivers?|device[./]|sensor|sensing|gpio|can[./]|pinctrl|input|display|video|audio|gnss|驱动|设备(?!树))/],
+  ['drivers', /^(?:hardware\/pinctrl|drivers?|device[./]|sensor|sensing|gpio|can[./]|pinctrl|input|display|video|audio|gnss|驱动|输入设备|设备(?!树))/],
   ['hardware', /^(?:hardware|boards?|soc|arch|platform|cpu[./]|acpi|xen|cache[.]|硬件|移植|开发板)/],
   ['wireless', /^(?:bluetooth|connectivity\/bluetooth|蓝牙)/],
   ['network', /^(?:net|connectivity|wifi|usb|modem|modbus|lorawan|canbus|网络|通信|连接)/],
@@ -23,14 +23,24 @@ const subjects = [
 // "clock.h" inside drivers/sensor still belongs to the sensor family.
 const peripherals = [
   ['gpio', /^(?:gpio|tgpio|timeaware_gpio|pinctrl|引脚)/],
+  ['input', /^(?:input|ps2|输入)/],
+  ['analog', /^(?:(?:analog|adc|dac|comparator|opamp)[./_-]|模拟外设|模数转换|数模转换|比较器|运放)/],
+  ['motion', /^(?:motion_actuation|stepper|haptics|buzzer|运动控制|步进电机)/],
+  ['interrupts', /^(?:interrupt[-_]controller|中断)/],
+  ['dma', /^(?:dma[./_-]|直接内存访问)/],
+  ['ipc', /^(?:ipm|mbox|hwspinlock|邮箱|核间通信)/],
+  ['mfd', /^(?:mfd[./]|多功能设备)/],
+  ['firmware', /^(?:firmware|sip_svc|固件)/],
+  ['diagnostics', /^(?:system_diagnostics|hwinfo|edac|coredump|debug|crc|entropy|peci|mux[./]|系统诊断)/],
+  ['modem', /^(?:modem|cellular|调制解调器)/],
   ['serial', /^(?:serial|uart|console|串口)/],
-  ['bus', /^(?:i[23]c|m?spi|espi|qspi|xspi|smbus|pcie|w1|总线)/],
-  ['sensor', /^(?:sensor|sensing|emul_sensor|gnss|biometrics|传感器)/],
-  ['timer', /^(?:clock|counter|rtc|pwm|timer|timing|ptp_clock|时钟|定时器)/],
+  ['bus', /^(?:communication[./]|i[23]c|m?spi|espi|qspi|xspi|smbus|pcie|w1|pulse_io|dali|总线)/],
+  ['sensor', /^(?:sensor|sensing|emul_sensor|gnss|biometrics|psi5|sent[./]|传感器)/],
+  ['timer', /^(?:clock|counter|rtc|pwm|timer|timing|ptp_clock|watchdog|看门狗|时钟|定时器)/],
   ['display', /^(?:auxdisplay|display|video|mipi|led|lvgl|显示|视频)/],
   ['audio', /^(?:audio|i2s|dai|音频)/],
-  ['power', /^(?:power|charger|regulator|battery|fuel_gauge|pm_cpu|电源)/],
-  ['storage', /^(?:storage|disk|loopback_disk|eeprom|flash|nvmem|sdhc|存储)/],
+  ['power', /^(?:power|charger|regulator|battery|fuel_gauge|pm_cpu|bc12|reset|tcpc|wuc|电源|复位)/],
+  ['storage', /^(?:storage|disk|loopback_disk|eeprom|flash|nvmem|sdhc|memory_storage|memc|otp|bbram|retained_mem|存储)/],
   ['fieldbus', /^(?:can[./_]|modbus)/],
   ['usb', /^usb/],
   ['wifi', /^wifi/],
@@ -78,8 +88,14 @@ const families = {
     ['wifi', /^wifi/],
     ['ethernet', /^(?:ethernet|eth_bridge|dsa|lldp|mdio|mii|phy|vlan|tsn|8021q)/],
     ['sockets', /^(?:socket|socks5|套接字)/],
-    ['ip', /^(?:ip[46v_./]|net_ip|icmp|igmp|mld|dhcp|m?dns|udp|tcp)/],
-    ['protocols', /^(?:protocols|coap|http|mqtt|lwm2m|quic|websocket|t?ftp|sntp|g?ptp|ppp|ocpp|ssh|rtp|协议)/]
+    ['ip', /^(?:ip[46v_./]|net_ip|icmp|igmp|mld|dhcp|m?dns|udp|tcp|dplpmtud)/],
+    ['protocols', /^(?:protocols|coap|http|mqtt|lwm2m|quic|websocket|t?ftp|sntp|g?ptp|ppp|ocpp|ssh|rtp|mcp[./]|wireguard|trickle|协议)/],
+    ['interfaces', /^(?:conn_mgr|net_(?:if|l2|linkaddr|config|context|event|mgmt|offload|hostname|core)|system_mgmt|hostname|offloaded_netdev|virtual[._]|loopback|网络接口|连接管理)/],
+    ['monitoring', /^(?:capture|latmon|net_(?:shell|stats|pkt_processing_stats)|network_(?:monitoring|tracing)|prometheus|promiscuous|zperf|抓包|网络诊断)/],
+    ['packets', /^(?:net_(?:buf|pkt)|buf_mgmt|traffic-class|数据包|缓冲区)/],
+    ['radio', /^(?:ieee802154|(?:open)?thread[./]|lora|低功耗无线)/],
+    ['modem', /^(?:modem|调制解调器)/],
+    ['hosts', /^(?:networking_with_|native_sim_setup|qemu_|armfvp_|主机联网)/]
   ],
   storage: [
     ['flash', /^(?:(?:fs\/)?fcb|flash|stream[./_]|nvmem|闪存)/],
@@ -127,16 +143,20 @@ function classify(file) {
   const key = file.toLowerCase().replace(/^(?:doc|include\/zephyr)\//, '')
     .replace(/(^|\/)(?:zh(?:[-_]cn)?|en(?:[-_]us)?)\//, '$1')
     .replace(/\.(?:zh(?:[-_]cn)?|en(?:[-_]us)?)(?=\.(?:md|rst)$)/, '');
-  const relative = key.replace(/^(?:reference|services|subsystems)\//, '');
-  const fallback = /^(?:services|subsystems)\//.test(key) ? 'services' : 'other';
+  // Driver manuals live under both kernel and hardware. Normalize only
+  // their catalog key. File paths used for navigation stay unchanged.
+  const relative = key.replace(/^(?:reference|services|subsystems|参考|服务|子系统)\//, '')
+    .replace(/^(?:(?:kernel|hardware)\/drivers|hardware\/peripherals|(?:内核|硬件)\/驱动|硬件\/外设)(?=[./])/, 'drivers');
+  const fallback = /^(?:services|subsystems|服务|子系统)\//.test(key) ? 'services' : 'other';
   const subject = /^index\./.test(key) ? 'intro' : subjects.find(([, pattern]) => pattern?.test(relative))?.[0] || fallback;
   const binding = relative.startsWith('dt-bindings/');
-  const stem = relative
-    .replace(/^(?:storage|security|存储|安全|系统服务|服务|库)\//, '')
-    .replace(/^(?:build|develop|dt-bindings|kernel(?:\/services)?|hardware(?:\/peripherals)?|drivers?|构建|内核|驱动)\//, '')
-    .replace(/^connectivity\//, '')
-    .replace(/^(?:networking|net|网络)\/(?:api\/)?/, '')
-    .replace(/^(?:bluetooth|蓝牙)\/(?:api\/|shell\/(?:host\/)?)?/, '');
+  const stem = binding || subject === 'drivers'
+    ? relative.replace(/^(?:dt-bindings|hardware|drivers?|驱动)\//, '')
+    : relative.replace(/^(?:storage|security|存储|安全|系统服务|服务|库)\//, '')
+      .replace(/^(?:build|develop|kernel(?:\/services)?|hardware|构建|内核)\//, '')
+      .replace(/^connectivity\//, '')
+      .replace(/^(?:networking|network|net|网络)\/(?:api\/)?/, '')
+      .replace(/^(?:bluetooth|蓝牙)\/(?:api\/|shell\/(?:host\/)?)?/, '');
   const rules = binding ? peripherals : families[subject];
   const facet = rules?.find(([, pattern]) => pattern.test(stem))?.[0] || (binding ? 'bindings' : 'general');
   // Put a section's own landing page ahead of nested indexes, then sort
