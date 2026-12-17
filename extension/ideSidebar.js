@@ -1,6 +1,8 @@
 'use strict';
 
 const { randomBytes } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
 const {isDebugMotion}=require('./threadDebug');
 const {target_read_error}=require('./ideContext');
 
@@ -12,7 +14,8 @@ const navigation_actions = new Set([
 const run_actions = new Set(['configure', 'build', 'debug']);
 
 function button(action, label, class_name = '') {
-  return `<button type="button" data-action="${action}" class="${class_name}">${label}</button>`;
+  const disabled = navigation_actions.has(action) || action === 'openFolder' || action === 'retry' ? '' : ' disabled';
+  return `<button type="button" data-action="${action}" class="${class_name}"${disabled}>${label}</button>`;
 }
 
 function target_fields(t) {
@@ -20,9 +23,9 @@ function target_fields(t) {
     <h2>${t('当前目标', 'Current target')}</h2>
   </div>
   <dl class="facts">
-    <dt>${t('应用', 'Application')}</dt><dd id="ide-app"></dd>
-    <dt>${t('开发板 / CPU', 'Board / CPU')}</dt><dd><button type="button" id="ide-board" data-action="chooseBoard" class="link" data-choose="${t('选择开发板…', 'Choose board…')}"></button></dd>
-    <dt>${t('构建方式', 'Build method')}</dt><dd id="ide-method"></dd>
+    <dt>${t('应用', 'Application')}</dt><dd id="ide-app">—</dd>
+    <dt>${t('开发板 / CPU', 'Board / CPU')}</dt><dd><button type="button" id="ide-board" data-action="chooseBoard" class="link" data-choose="${t('选择开发板…', 'Choose board…')}" disabled>—</button></dd>
+    <dt>${t('构建方式', 'Build method')}</dt><dd id="ide-method">—</dd>
   </dl>
   <div class="launch-field" id="ide-launch-field" hidden>
     <label for="ide-launch">${t('启动配置', 'Launch configuration')}</label><select id="ide-launch"></select>
@@ -31,7 +34,7 @@ function target_fields(t) {
     ${button('configure', t('配置', 'Configure'))}
     ${button('clearConfiguration', t('清除配置', 'Clear configuration'))}
     ${button('build', t('构建', 'Build'))}
-    <button type="button" data-action="debug" data-auto="${t('自动调试','Auto debug')}" data-launch="${t('调试','Debug')}"></button>
+    <button type="button" data-action="debug" data-auto="${t('自动调试','Auto debug')}" data-launch="${t('调试','Debug')}" disabled>${t('自动调试','Auto debug')}</button>
     <button type="button" data-action="stopDebug" hidden data-stop="${t('停止调试','Stop debugging')}" data-cancel="${t('取消启动','Cancel launch')}"></button>
   </div>
   <section id="ide-session" hidden aria-labelledby="ide-session-state">
@@ -77,37 +80,49 @@ function tools_section(t) {
   </nav>`;
 }
 
-function sidebar_html(webview, vscode, extension_uri, navigation = {folder:'', folders:[]}) {
+// One small document lets the webview paint without requesting more resources
+// from a busy extension host. Cache only bundled files, never workspace state.
+let assets;
+function sidebar_assets() {
+  if (assets) return assets;
+  const read = file => readFileSync(path.join(__dirname, 'media', file), 'utf8');
+  const icons = read('threadStudio/toolIcons.css').replace(
+    '@import url("codicons/icons.css");', () => read('threadStudio/codicons/icons.css')
+  );
+  assets = {css: icons + '\n' + read('ideSidebar.css'), script: read('ideSidebar.js')};
+  return assets;
+}
+
+function sidebar_html(vscode, navigation = {folder:'', folders:[]}) {
   const chinese = /^zh\b/i.test(vscode.env.language);
   const t = (zh, en) => chinese ? zh : en;
-  const asset = file => webview.asWebviewUri(vscode.Uri.joinPath(extension_uri, 'media', file));
+  const {css, script} = sidebar_assets();
   const nonce = randomBytes(20).toString('hex');
   return `<!doctype html><html lang="${t('zh-CN', 'en')}"><head><meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${t('工程面板', 'Project panel')}</title>
-    <link rel="stylesheet" href="${asset('threadStudio/toolIcons.css')}">
-    <link rel="stylesheet" href="${asset('ideSidebar.css')}"></head>
+    <style nonce="${nonce}">${css}</style></head>
     <body><main data-unset="${t('未设置', 'Not set')}" data-navigation="${encodeURIComponent(JSON.stringify(navigation))}">
-      <section id="ide-empty" hidden><h2>${t('尚未打开工作区', 'No workspace open')}</h2>
+      <section id="ide-empty"${navigation.folder ? ' hidden' : ''}><h2>${t('尚未打开工作区', 'No workspace open')}</h2>
         <p>${t('打开应用或 Zephyr 工作区目录即可选择构建目标。', 'Open an application or a Zephyr workspace folder to choose a target.')}</p>
         ${button('openFolder', t('打开文件夹…', 'Open folder…'), 'primary')}
         ${button('guide', t('使用手册', 'User guide'), 'link')}
         ${button('searchManual', t('查 Zephyr 手册', 'Search Zephyr manual'), 'link')}
       </section>
-      <div id="ide-project" hidden>
+      <div id="ide-project"${navigation.folder ? '' : ' hidden'}>
         ${button('goBuild', t('打开构建页', 'Open Build'), 'link')}
         <div class="section-heading"><label for="ide-folder">${t('工程', 'Project')}</label>
           ${button('goWorkspace', t('工作区', 'Workspace'), 'link')}</div>
         <select id="ide-folder"></select>
-        <section id="ide-target" class="target">${target_fields(t)}</section>
+        <section id="ide-target" class="target" aria-busy="true">${target_fields(t)}</section>
         ${tools_section(t)}${target_details(t)}
         ${button('guide', t('使用手册', 'User guide'), 'link guide')}
         ${button('searchManual', t('查 Zephyr 手册', 'Search Zephyr manual'), 'link guide')}
       </div>
       <div id="ide-error" role="alert" hidden><span id="ide-error-text"></span>
         ${button('retry', t('重新读取', 'Retry'), 'link')}</div>
-    </main><script nonce="${nonce}" src="${asset('ideSidebar.js')}"></script></body></html>`;
+    </main><script nonce="${nonce}">${script}</script></body></html>`;
 }
 
 function permitted(message, snapshot) {
@@ -229,19 +244,18 @@ class SidebarSession {
 }
 
 /** Register the single IDE sidebar. The caller owns the returned disposable. */
-function create_ide_sidebar(vscode, context, callbacks) {
+function create_ide_sidebar(vscode, callbacks) {
   let session, entered = false;
   const provider = vscode.window.registerWebviewViewProvider(view_id, {
     resolveWebviewView(view) {
       session?.dispose();
-      const media_root = vscode.Uri.joinPath(context.extensionUri, 'media');
-      view.webview.options = { enableScripts: true, localResourceRoots: [media_root] };
+      view.webview.options = { enableScripts: true, localResourceRoots: [] };
       session = new SidebarSession(view, {...callbacks, readError:error=>target_read_error(vscode,error), onVisible() {
         if (entered) return;
         entered = true;
         return callbacks.onVisible?.();
       }});
-      view.webview.html = sidebar_html(view.webview, vscode, context.extensionUri, session.snapshot);
+      view.webview.html = sidebar_html(vscode, session.snapshot);
       void session.visibility();
     }
   }, { webviewOptions: { retainContextWhenHidden: true } });

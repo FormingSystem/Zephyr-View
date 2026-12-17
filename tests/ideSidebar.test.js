@@ -2,7 +2,6 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
 const { create_ide_sidebar } = require('../extension/ideSidebar');
 
 function event() {
@@ -22,14 +21,14 @@ function create_host(read, dispatch, onVisible, navigation) {
   const view = {
     visible: true, onDidChangeVisibility: visibility.subscribe, onDidDispose: disposal.subscribe,
     webview: {
-      options: {}, cspSource: 'test:', asWebviewUri: file => file,
+      options: {},
       onDidReceiveMessage: receive.subscribe, postMessage: async data => { messages.push(data); return true; }
     }
   };
   let registered;
   const messagesZh = require('../extension/l10n/bundle.l10n.zh-cn.json');
   const vscode = {
-    env: { language: 'zh-cn' }, Uri: { joinPath: path.join },
+    env: { language: 'zh-cn' },
     l10n: { t: key => messagesZh[key] ?? key },
     window: { registerWebviewViewProvider(id, provider) {
       assert.equal(id, 'zephyrWorkbench.navigation');
@@ -37,7 +36,7 @@ function create_host(read, dispatch, onVisible, navigation) {
       return { dispose() { registered = undefined; } };
     } }
   };
-  const panel = create_ide_sidebar(vscode, { extensionUri: '/extension' }, { read, dispatch, onVisible, navigation });
+  const panel = create_ide_sidebar(vscode, { read, dispatch, onVisible, navigation });
   registered.resolveWebviewView(view);
   return { messages, panel, send: receive.fire, view, visibility, disposal };
 }
@@ -48,6 +47,26 @@ function project(folder = 'file:///first') {
     rows: [{ label: 'CMake', value: 'CMakeCache.txt', action: 'file', id: 'cache' }]
   };
 }
+
+test('sidebar startup needs no resource requests and keeps workspace labels out of executable markup', t => {
+  const label = 'Watch "</script><img src=x onerror=alert(1)> & 100%';
+  const folder = 'file:///watch';
+  const navigation = {folder, folders: [{id: folder, label}]};
+  const host = create_host(() => assert.fail('unexpected target read'), () => {}, undefined, () => navigation);
+  t.after(() => host.panel.dispose());
+  const {html, options} = host.view.webview;
+  assert.deepEqual(options.localResourceRoots, []);
+  assert.doesNotMatch(html, /<link\b|<script\b[^>]*\bsrc\s*=|@import\b|unsafe-inline/i);
+  const nonce = html.match(/<script nonce="([^"]+)"/)[1];
+  const policy = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/i)[1];
+  for (const type of ['style', 'script']) {
+    assert.ok(html.includes(`<${type} nonce="${nonce}"`));
+    assert.ok(policy.includes(`${type}-src 'nonce-${nonce}'`));
+  }
+  assert.ok(!html.includes('<img src=x'));
+  const encoded = html.match(/data-navigation="([^"]+)"/)[1];
+  assert.deepEqual(JSON.parse(decodeURIComponent(encoded)).folders, navigation.folders);
+});
 
 test('the first paint grants project navigation before inspection, but no target operations', async t => {
   const actions = [];

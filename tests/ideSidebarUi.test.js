@@ -10,7 +10,28 @@ const { pathToFileURL } = require('node:url');
 const { promisify } = require('node:util');
 const { sidebar_html } = require('../extension/ideSidebar');
 
-function exercise() {
+// Run in the parser before the sidebar script can change any attribute.
+function inspect_shell(hasProject) {
+  const project = document.querySelector('#ide-project');
+  const empty = document.querySelector('#ide-empty');
+  if (project.checkVisibility() !== hasProject || empty.checkVisibility() === hasProject)
+    return 'incorrect initial workspace panel';
+  const panel = hasProject ? project : empty;
+  const links = hasProject ? ['goBuild', 'goWorkspace', 'studio', 'uml', 'goModules', 'goConfiguration', 'kconfig', 'devicetree'] : ['openFolder'];
+  for (const action of [...links, 'guide', 'searchManual']) {
+    const button = panel.querySelector('[data-action="' + action + '"]');
+    if (!button?.checkVisibility() || button.disabled) return action + ' missing before script';
+  }
+  if (hasProject) {
+    if (!project.querySelector('#ide-target progress')?.checkVisibility()) return 'missing target progress before script';
+    for (const action of ['configure', 'clearConfiguration', 'build', 'debug', 'chooseBuild', 'chooseBoard']) {
+      if (!project.querySelector('[data-action="' + action + '"]')?.disabled) return action + ' enabled before script';
+    }
+  }
+  return 'pass';
+}
+
+function exercise(hasProject) {
   const element = name => document.getElementById('ide-' + name);
   const button = action => document.querySelector('[data-action="' + action + '"]');
   const messages = window.actions;
@@ -27,12 +48,24 @@ function exercise() {
       {label:'Debug session',value:'Firmware launch'}]
   };
   try {
+    check(window.shellResult === 'pass', window.shellResult || 'initial shell was not inspected');
     check(messages.length === 1 && messages[0].action === 'ready', 'ready handshake');
+    if (!hasProject) {
+      check(element('empty').checkVisibility() && !element('project').checkVisibility(), 'empty startup panel');
+      button('searchManual').click();
+      check(messages.at(-1).action === 'searchManual' && !messages.at(-1).folder, 'open manual before workspace discovery');
+      return parent.postMessage('pass', '*');
+    }
     const loading=element('loading').querySelector('progress');
     check(loading.checkVisibility() && loading.position===-1,'project discovery is visible while waiting for the host');
     check(element('target').contains(loading) && !element('tools').contains(loading),'progress is local to the target');
     check(element('folder').value===project.folder && !element('folder').disabled,'workspace is available immediately');
-    check(element('folder').selectedOptions[0].label.includes('<tag>') && !document.querySelector('tag'),'literal project label');
+    check(element('folder').selectedOptions[0].label.includes('<img src=x') && !document.querySelector('img'),'literal project label');
+    for (const tool of element('tools').querySelectorAll('button')) {
+      const icon = tool.querySelector('.studio-tool-icon');
+      check(icon?.checkVisibility() && icon.offsetWidth > 0 && getComputedStyle(icon).maskImage.includes('data:image/svg+xml'),
+        tool.dataset.action + ' has an embedded icon');
+    }
     const nav = name => element('project').querySelector('[data-action="' + name + '"]');
     for (const name of ['goBuild','goWorkspace','studio','uml','goModules','goConfiguration','kconfig','devicetree','guide','searchManual']) {
       const item = nav(name);
@@ -175,21 +208,20 @@ function exercise() {
   } catch (error) { parent.postMessage(error.message, '*'); }
 }
 
-function fixture(language, dark) {
-  const root = path.resolve(__dirname, '../extension');
-  const vscode = { env: { language }, Uri: { joinPath: path.join } };
-  const webview = { asWebviewUri: file => pathToFileURL(file).href, cspSource: 'file:' };
-  const html = sidebar_html(webview, vscode, root, {
-    folder:'file:///alpha', folders:[{id:'file:///alpha',label:'Watch "<tag>" & 100%'}], pending:true
-  });
+function fixture(language, dark, hasProject = true) {
+  const html = sidebar_html({env: {language}}, hasProject ? {
+    folder:'file:///alpha', folders:[{id:'file:///alpha',label:'Watch "</script><img src=x onerror=alert(1)> & 100%'}], pending:true
+  } : {folder:'', folders:[]});
   const nonce = html.match(/script nonce="([^"]+)"/)[1];
+  const theme = `<style nonce="${nonce}">.vscode-dark{--vscode-sideBar-background:#242424;--vscode-sideBar-foreground:#eee}</style>`;
   const before = `<script nonce="${nonce}">let state = {tools:false,launchByFolder:{'file:///legacy':'south','file:///unvisited':'south'}};
     window.actions = []; window.acquireVsCodeApi = () => ({
       postMessage: m => actions.push(m), getState: () => state, setState: s => state = s
-    });</script>`;
-  const after = `<script nonce="${nonce}">(${exercise.toString()})();</script>`;
+    });
+    window.shellResult = (${inspect_shell.toString()})(${hasProject});</script>`;
+  const after = `<script nonce="${nonce}">(${exercise.toString()})(${hasProject});</script>`;
   return html.replace('<body>', '<body class="vscode-' + (dark ? 'dark' : 'light') + '">')
-    .replace('</head>', '<link rel="stylesheet" href="theme.css"></head>')
+    .replace('</head>', theme + '</head>')
     .replace('<script nonce=', before + '<script nonce=').replace('</body>', after + '</body>');
 }
 
@@ -198,10 +230,10 @@ test('sidebar displays narrow and wide target panels, inline workspace selection
   { skip: !chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable' }, async t => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'zephyr-ide-sidebar-'));
     t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }));
-    const frames = [['zh-cn', 390], ['en', 164], ['en', 310]];
-    for (const [lang] of frames) await fs.writeFile(path.join(dir, lang + '.html'), fixture(lang, lang === 'en'));
-    await fs.writeFile(path.join(dir, 'theme.css'),
-      '.vscode-dark{--vscode-sideBar-background:#242424;--vscode-sideBar-foreground:#eee}');
+    const frames = [['zh-cn', 390], ['en', 164], ['en', 310], ['empty', 310]];
+    await fs.writeFile(path.join(dir, 'zh-cn.html'), fixture('zh-cn', false));
+    await fs.writeFile(path.join(dir, 'en.html'), fixture('en', true));
+    await fs.writeFile(path.join(dir, 'empty.html'), fixture('en', true, false));
     const runner = path.join(dir, 'index.html');
     await fs.writeFile(runner, '<!doctype html><script>const results=[];onmessage=e=>{results.push(e.data);'
       + 'document.body.dataset.results=results.join(";")};</script><body>'
@@ -210,5 +242,5 @@ test('sidebar displays narrow and wide target panels, inline workspace selection
       '--headless', '--disable-gpu', '--no-first-run', '--disable-extensions', '--user-data-dir=' + path.join(dir, 'profile'),
       '--virtual-time-budget=3000', '--dump-dom', pathToFileURL(runner).href
     ], { windowsHide: true, timeout: 30000, maxBuffer: 1024 * 1024 });
-    assert.equal(stdout.match(/data-results="([^"]+)"/)?.[1], 'pass;pass;pass');
+    assert.equal(stdout.match(/data-results="([^"]+)"/)?.[1], frames.map(() => 'pass').join(';'));
   });

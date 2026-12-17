@@ -875,7 +875,7 @@ function registerWorkbench(context, provider) {
     return {...ide.navigation(),motion,debugId,starting:Boolean(debugId && !record),
       destination:editors.sidebarDestination(tabs.activeTabGroup?.activeTab?.input)};
   }
-  const sidebar = create_ide_sidebar(vscode,context,{
+  const sidebar = create_ide_sidebar(vscode,{
     navigation:sidebarNavigation,
     async read() {
       // Switching roots does not recreate the retained sidebar.
