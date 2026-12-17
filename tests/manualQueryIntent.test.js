@@ -74,6 +74,24 @@ test('an exact symbol, return field and errno resolve regardless of the input or
   }
 });
 
+test('a late errno match preserves the whole API card in both query orders',()=>{
+  const index=new ManualIndex();
+  const detail='Another thread may have taken the lock. '.repeat(21);
+  index.add('api',header,lock.replace('Take the lock.',detail));
+  const card=query=>index.search({query,kind:'all'}).items[0];
+  const byName=card('k_mutex_lock -EBUSY');
+  const byCode=card('-EBUSY k_mutex_lock');
+  assert.ok(byName.declaration>0 && byCode.declaration===byName.declaration);
+  assert.equal(byCode.preview,byName.preview);
+  assert.equal(byCode.matchedReturnCode,'-EBUSY');
+  assert.ok(!byCode.clipped);
+
+  const large=new ManualIndex();
+  large.add('api',header,lock.replace('Take the lock.',detail.repeat(6)));
+  const [excerpt]=large.search({query:'-EBUSY k_mutex_lock',kind:'all'}).items;
+  assert.ok(excerpt.clipped && !excerpt.declaration && excerpt.preview.includes('-EBUSY'));
+});
+
 test('a missing translation retains exact annotation filters through indexed header updates',async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-fields-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));

@@ -2704,7 +2704,10 @@ class ManualIndex {
     let formatted = !block && row.markdown && require('./manualMarkdown').markdownWindow(row,found,limit);
     const anchor=focus ? focus.start : found;
     const tables=rst ? tablesFor(row) : [];
-    let page,begin=formatted?.begin ?? (block || expanded || ((rst || focus) && body.length<=limit) ? 0 : Math.max(0,anchor-600));
+    // A late match (e.g. an errno) still needs the declaration and all
+    // preceding fields to render a complete API card.
+    const fits=(rst || focus || kind==='api') && body.length<=limit;
+    let page,begin=formatted?.begin ?? (block || expanded || fits ? 0 : Math.max(0,anchor-600));
     if (tables.length && body.length>limit) {
       page=tablePage(tables,found);
       // Keep the prose surrounding a small table in view. Anchor at the
