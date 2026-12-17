@@ -228,6 +228,9 @@ function exercise(pages, zh) {
     api.click();
     check(messages.at(-1).topic==='api.kernel','open headers from directory');
     reply('api');
+    check(messages.at(-1).within==='include/zephyr/kernel.h' && !get('.catalog-book'),'skip the header list');
+    reply('apiBook');
+    check(get('.hit[open]') && get('[data-jump="api.kernel"][aria-current=page]'),'open first API with its topic selected');
     get('.bar button').click();
     reply('home');
     check(document.activeElement===get('[data-jump="api.kernel"]'),'restore directory position');
@@ -241,16 +244,68 @@ function exercise(pages, zh) {
     check(gpio.closest('tr')===get('[data-jump="doc.drivers.gpio"]').closest('tr'),'paired subtopic counts');
     check(get('[data-jump="api.drivers.dma"]') && !get('[data-jump="doc.drivers.dma"]'),'no link to an absent source');
     check(messages.length===before && document.documentElement.scrollWidth<=innerWidth,'local expansion without overflow');
+    const pins=get('[data-read="doc.drivers.gpio"]');
+    check(pins.offsetWidth && pins.textContent===(zh?'GPIO 与引脚':'GPIO and pins'),'topic name is an independent button');
+    pins.click();
+    check(messages.at(-1).topic==='doc.drivers' && messages.at(-1).subtopic==='gpio','prefer docs from topic name');
+    const late=messages.at(-1);
     gpio.click();
     check(messages.at(-1).topic==='api.drivers' && messages.at(-1).subtopic==='gpio','jump with source and filter');
+    reply('gpioDocs',late);
+    check(!messages.at(-1).within,'ignore an obsolete directory click');
     reply('gpioApis');
+    check(messages.at(-1).within==='include/zephyr/drivers/gpio.h','header count goes straight to the header');
+    reply('gpioBook');
+    check(get('.hit[open] summary').textContent.includes('gpio_configure'),'show API details directly');
+    check(!!get('.catalog-directory table').offsetWidth===(innerWidth>=900),'collapse the reader topic tree on small screens');
     get('.bar button').click();
     reply('home');
     check(document.activeElement===get('[data-jump="api.drivers.gpio"]') && document.activeElement.offsetWidth,
       'Back restores the expanded topic and exact count');
+    get('[data-read="doc.drivers.gpio"]').click();
+    reply('gpioDocs');
+    check(messages.at(-1).within==='doc/drivers/gpio.md','name routes directly to the first article');
+    reply('pinsBook');
+    if (innerWidth<900) get('.catalog-directory > button').click();
+    const dma=get('[data-read="api.drivers.dma"]');
+    dma.closest('tr').click();
+    check(messages.at(-1).topic==='api.drivers' && messages.at(-1).subtopic==='dma','row area opens a header-only subtopic');
+    reply('dmaApis');
+    check(messages.at(-1).within==='include/zephyr/drivers/dma.h','header-only subtopic has no document detour');
+    reply('dmaBook');
+    get('.bar button').click();
+    reply('pinsBook');
+    check(get('[data-jump="doc.drivers.gpio"][aria-current=page]'),'back restores the previous reading topic');
+    check(document.activeElement===get('[data-read="api.drivers.dma"]') && document.activeElement.offsetWidth,
+      'back reveals and focuses the clicked label in the previous reader');
+    get('.bar button').click();
+    reply('home');
+    check(document.activeElement===get('[data-read="doc.drivers.gpio"]'),'back restores focus on a topic name');
     get('[data-subject="drivers"]').click();
     check(!get('[data-jump="api.drivers.gpio"]')?.offsetWidth,'collapse subtopics');
-    get('[data-jump="api.drivers"]').click();
+    get('[data-read="doc.wireless"]').click();
+    reply('wireless');
+    check(messages.at(-1).within==='doc/connectivity/bluetooth/b0.md','top-level name opens first article');
+    reply('radio');
+    const books=get('.topic-books select');
+    check(books.options.length===21 && books.offsetWidth && document.documentElement.scrollWidth<=innerWidth,'bounded file picker');
+    books.value='20';
+    books.dispatchEvent(new Event('change'));
+    check(messages.at(-1).page===1 && messages.at(-1).topic==='doc.wireless','load the next page of articles');
+    reply('wirelessNext');
+    check(messages.at(-1).within==='doc/connectivity/bluetooth/b20.md','second page opens its first article');
+    reply('radio20');
+    get('.topic-books button').click();
+    reply('wireless');
+    check(messages.at(-1).within==='doc/connectivity/bluetooth/b19.md','previous crosses the page boundary');
+    reply('radio19');
+    get('.outline button:not(.topic-books button)').click();
+    reply('home');
+    check(document.activeElement===get('[data-read="doc.wireless"]'),'one back step for sibling articles');
+    get('[data-source=api]').click();
+    reply('api');
+    get('.catalog-rail select').value='api.drivers';
+    get('.catalog-rail select').dispatchEvent(new Event('change'));
     reply('drivers');
     const fold=get('.facet-toggle');
     check(!!fold.offsetWidth===(innerWidth>=820),'large topic has a compact layout');
@@ -277,6 +332,15 @@ function exercise(pages, zh) {
     reply('home');
     get('[data-jump="doc.kernel"]').click();
     check(messages.at(-1).topic==='doc.kernel','open docs from directory');
+    reply('kernel');
+    check(messages.at(-1).within===pages.kernel.catalog.entries[0].file,'number opens the first document');
+    reply('document');
+    get('.bar button').click();
+    reply('home');
+    get('[data-source=doc]').click();
+    reply('gpioDocs');
+    get('.catalog-rail select').value='doc.kernel';
+    get('.catalog-rail select').dispatchEvent(new Event('change'));
     reply('kernel');
     browseSections();
     const choice=get('[data-topic="doc.kernel"]');
@@ -450,12 +514,23 @@ test('wide and narrow manual views browse, filter, read and return in the select
       }
       index.add('doc','doc/drivers/gpio.md','# Pins');
       index.add('doc','doc/drivers/uart.md','# Console');
+      for (let i=0;i<23;i++) index.add('doc','doc/connectivity/bluetooth/b'+i+'.md','# Radio '+i);
       const kernel={...catalog,topic:'doc.kernel'};
       const sync={...kernel,subtopic:'sync'};
       const pages={home:index.search(catalog),kernel:index.search(kernel),api:index.search({...catalog,topic:'api.kernel'}),
         drivers:index.search({...catalog,topic:'api.drivers'}),driverDocs:index.search({...catalog,topic:'doc.drivers'}),
         gpioDocs:index.search({...catalog,topic:'doc.drivers',subtopic:'gpio'}),
         gpioApis:index.search({...catalog,topic:'api.drivers',subtopic:'gpio'}),
+        dmaApis:index.search({...catalog,topic:'api.drivers',subtopic:'dma'}),
+        dmaBook:index.search({kind:'api',within:'include/zephyr/drivers/dma.h'}),
+        gpioBook:index.search({kind:'api',within:'include/zephyr/drivers/gpio.h'}),
+        pinsBook:index.search({kind:'doc',within:'doc/drivers/gpio.md'}),
+        apiBook:index.search({kind:'api',within:header}),
+        wireless:index.search({...catalog,topic:'doc.wireless'}),
+        wirelessNext:index.search({...catalog,topic:'doc.wireless',page:1}),
+        radio:index.search({kind:'doc',within:'doc/connectivity/bluetooth/b0.md'}),
+        radio19:index.search({kind:'doc',within:'doc/connectivity/bluetooth/b19.md'}),
+        radio20:index.search({kind:'doc',within:'doc/connectivity/bluetooth/b20.md'}),
         sections:index.catalogOutline(tree),moreSections:index.catalogOutline(tree,'',8),
         options:index.catalogOutline(tree,option),moreOptions:index.catalogOutline(tree,option,8),
         initial:index.catalogOutline(header),second:index.catalogOutline(header,'',8),named:index.catalogOutline(header,'k_mutex'),
@@ -471,7 +546,7 @@ test('wide and narrow manual views browse, filter, read and return in the select
       const after=script+'('+exercise.toString()+')('+JSON.stringify(pages).replaceAll('<','\\u003c')+','+zh+');</script>';
       const page=path.join(root,'index.html');
       await fs.writeFile(page,html.replace('<script nonce=',before+'<script nonce=').replace('</body>',after+'</body>'));
-      for (const width of [360,960]) {
+      for (const width of [360,850,960]) {
         const {stdout}=await promisify(execFile)(chrome,['--headless','--disable-gpu','--no-first-run',
           '--user-data-dir='+path.join(root,'profile'),'--window-size='+width+',700','--dump-dom',pathToFileURL(page).href],
         {windowsHide:true,timeout:15000});

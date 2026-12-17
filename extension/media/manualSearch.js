@@ -37,6 +37,7 @@
   outline.append(fileName,fileCount,exitOutline);
   const pageSize=20;
   let within, group, fileIndex, subset, topic, subtopic;
+  let topicReader, pendingTopic;
   const location = el('div','context');
   const setting = el('div','manual-setting');
   setting.hidden=true;
@@ -236,6 +237,10 @@
   }
 
   function clearPage() {
+    pendingTopic=undefined;
+    matches.querySelector(':scope > .catalog-directory')?.remove();
+    outline.querySelector('.topic-books')?.remove();
+    fileName.hidden=false;
     contents.collapse();
     saved.attach();
     closePicker();
@@ -295,6 +300,7 @@
     clearTimeout(timer);
     openFirst = false;
     if (kind!=='catalog') topic=subtopic=undefined;
+    if (!within || (topicReader && topicReader.entries[topicReader.at-topicReader.start].file!==within)) topicReader=undefined;
     page = next;
     current = undefined;
     selectTab();
@@ -306,6 +312,7 @@
   }
   input.addEventListener('blur',()=>{openFirst=false;editing=false;});
   input.addEventListener('input',event=>{
+    pendingTopic=undefined;
     // A typing session, including IME composition, is one navigation.
     if (!editing) rememberSearch();
     if (kind==='catalog' && !topic && input.value) kind='all';
@@ -397,7 +404,7 @@
     const line=item ? 'L'+item.line+(point ? ':'+(point.column+1) : '') : undefined;
     const rank=item ? (current.start || 0)+current.items.indexOf(item)+1 : undefined;
     const parents=item?.parents?.map(parent=>parent.title).join(' › ');
-    return {origin:current?.origin,query:current?.query ?? input.value,kind,page,within,group,subset,topic,subtopic,fileIndex,selected,section:comparisonView(),
+    return {origin:current?.origin,query:current?.query ?? input.value,kind,page,within,group,subset,topic,subtopic,topicReader,fileIndex,selected,section:comparisonView(),
       title:current?.catalog ? topics.name(topic,subtopic) : item?.title,file:item?.file ?? within,line,rank,parents,at:item?.point?.at,narrow:item?.narrow,inSection:item?.inSection,api:apiPanel?.position(),
       contents:contents.snapshot(),rail:results.querySelector('.catalog-rail')?.scrollTop,scroll:matches.scrollTop,offset:wide.matches?reader.scrollTop:window.scrollY,wide:wide.matches};
   }
@@ -486,10 +493,10 @@
   for (const type of ['focusin','pointerdown']) document.addEventListener(type,event=>{
     if (pickerToggle && !historyPanel.contains(event.target) && !pickerToggle.contains(event.target)) closePicker();
   });
-  function remember(origin) {
+  function remember(origin,visit) {
     editing=false;
-    if (current && (!current.loading || current.catalog)) {
-      history.push({...bookmark(),origin});
+    if (visit || (current && (!current.loading || current.catalog))) {
+      history.push({...(visit || bookmark()),origin});
       if (history.length>24) history.shift();
     }
     future.length=0;
@@ -595,6 +602,7 @@
     fileIndex=previous.fileIndex;
     topic=previous.topic;
     subtopic=previous.subtopic;
+    topicReader=previous.topicReader;
     search(previous.page,previous.subset);
     restore=previous;
   }
@@ -3090,6 +3098,7 @@
     if (target) row=target;
     if (!row && wide.matches) row=rows[0];
     results.replaceChildren(...rows);
+    if (topicReader) showTopicReader();
     selectResult(row,!!target);
     if (target && previous.focus) {
       const focus=matches.offsetWidth ? target.querySelector('summary') : reader;
@@ -3123,6 +3132,14 @@
       if (wide.matches) matches.scrollTop=previous.scroll;
       else window.scrollTo(0,previous.offset);
     }
+    if (topicReader && !data.loading) {
+      if (previous?.jump) topics.focusRow(matches,previous);
+      if (previous?.bookControl) {
+        const picker=outline.querySelector('.topic-books');
+        const control=picker.querySelector(previous.bookControl);
+        (control.disabled ? picker.querySelector('select') : control).focus({preventScroll:true});
+      }
+    }
     if (!data.loading) {restore=undefined;automatic=false;}
     if (focus && !reading) rows.find(row=>row.dataset.key===focus)?.querySelector('summary')?.focus({preventScroll:true});
   }
@@ -3152,10 +3169,76 @@
     }
     pages.append(label,next);
   }
+  // Directory clicks keep the last document visible while the worker resolves
+  // a page of titles. Only reading a document is a visit, never this lookup.
+  function requestTopic(scope,at,control) {
+    clearTimeout(timer);
+    const page=Math.floor(at/pageSize);
+    const visit=control ? undefined : {...bookmark(),jump:scope.jump,readLabel:scope.readLabel};
+    pendingTopic={scope,at,control,page,visit};
+    progress.hidden=false;
+    host.postMessage({type:'search',kind:'catalog',query:'',topic:scope.id,subtopic:scope.filter,page});
+  }
+
+  function receiveTopic(data) {
+    const {scope,at,control,page,visit}=pendingTopic;
+    if (!data.catalog || data.loading || data.query || data.page!==page ||
+        data.topic!==scope.id || data.subtopic!==scope.filter) return;
+    pendingTopic=undefined;
+    const total=data.counts.catalog;
+    if (!total) {
+      // The last file may have disappeared during an incremental update.
+      remember();
+      within=group=undefined;
+      input.value='';
+      kind='catalog';
+      topic=scope.id;
+      subtopic=scope.filter;
+      search();
+      return;
+    }
+    if (!control) remember(undefined,visit);
+    const entries=data.catalog.entries.map(({file,kind,index,title})=>({file,kind,index,title}));
+    readTopicBook({...scope,total,start:data.start,entries},Math.min(at,total-1),control);
+  }
+
+  function readTopicBook(scope,at,control) {
+    if (control) rememberSearch();
+    topicReader={...scope,at};
+    const entry=scope.entries[at-scope.start];
+    within=entry.file;
+    kind=entry.kind;
+    group=undefined;
+    input.value='';
+    showIndex(entry.index,true);
+    restore.bookControl=control;
+  }
+
+  function showTopicReader() {
+    if (outline.querySelector('.topic-books')) return;
+    const scope=topicReader;
+    const panel=topics.directory(scope.groups,scope.directory,scope.jump,true);
+    matches.insertBefore(panel,results);
+    const active=panel.querySelector('[aria-current]');
+    if (active) panel.scrollTop=active.getBoundingClientRect().top-panel.getBoundingClientRect().top-panel.clientHeight/2;
+    fileName.hidden=true;
+    outline.prepend(topics.bookSelector(scope,pageSize,(at,control)=>{
+      if (!current || current.loading || scope!==topicReader || at<0 || at>=scope.total) return;
+      if (scope.entries[at-scope.start]) readTopicBook(scope,at,control);
+      else requestTopic(scope,at,control);
+    }));
+  }
+
   function chooseTopic(id, filter, focus) {
+    if (focus==='directory' || focus==='label') {
+      const home=current?.catalog || topicReader;
+      if (!current || !home || (current.loading && !current.catalog)) return;
+      const jump=filter ? id+'.'+filter : id;
+      requestTopic({groups:home.groups,directory:home.directory,id,filter,jump,readLabel:focus==='label'},0);
+      return;
+    }
     if (!current?.catalog || (topic===id && subtopic===filter)) return;
     remember();
-    if (focus==='directory') history.at(-1).jump=filter ? id+'.'+filter : id;
     topic=id;
     subtopic=filter;
     const rail=focus==='source' ? 0 : results.querySelector('.catalog-rail')?.scrollTop;
@@ -3197,7 +3280,9 @@
   }
 
   function display(data) {
-    if (data.session!==session || data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within || data.group!==group || data.subset!==subset || data.topic!==topic || data.subtopic!==subtopic) return;
+    if (data.session!==session) return;
+    if (pendingTopic) return receiveTopic(data);
+    if (data.query!==input.value || data.kind!==kind || data.page!==page || data.within!==within || data.group!==group || data.subset!==subset || data.topic!==topic || data.subtopic!==subtopic) return;
     if (current?.sequence!==data.sequence) clearPickerPages();
     current = data;
     if (restore?.origin) data.origin=restore.origin;
@@ -3256,11 +3341,12 @@
   }
   window.addEventListener('message',({data})=>{
     if (data.type==='query') {
+      pendingTopic=undefined;
       clearTimeout(timer);
       openFirst=false;
       if (input.value!==data.query || kind!==data.kind || page!==data.page || within!==data.within || group!==data.group || subset!==data.subset || topic!==data.topic || subtopic!==data.subtopic) {
         remember();
-        current=undefined;
+        current=topicReader=undefined;
         clearPage();
       }
       input.value=data.query;
@@ -3276,7 +3362,7 @@
       session=data.session;
       saved.update(data);
       page=0;
-      within=group=fileIndex=subset=topic=subtopic=undefined;
+      within=group=fileIndex=subset=topic=subtopic=topicReader=undefined;
       topics.reset();
       selectTab();
       current=undefined;

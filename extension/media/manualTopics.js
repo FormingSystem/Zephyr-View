@@ -117,9 +117,17 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
   // Keep document and API counts on the same row, even when a source is missing.
   function directoryRow(body,subject,counts,filter) {
     const row=body.insertRow();
-    const heading=el('th','',filter ? facetLabel(filter) : subjects[subject]);
+    const heading=el('th','');
     heading.scope='row';
+    const id=(counts.doc ? 'doc.' : 'api.')+subject;
+    const label=button(filter ? facetLabel(filter) : subjects[subject],()=>choose(id,filter,'label'));
+    label.dataset.read=filter ? id+'.'+filter : id;
+    label.title=name(id,filter);
+    heading.append(label);
     row.append(heading);
+    row.addEventListener('click',event=>{
+      if (!event.target.closest('button')) label.click();
+    });
     for (const source of ['doc','api']) {
       const cell=row.insertCell();
       if (!counts[source]) {
@@ -143,10 +151,13 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     const children=table.createTBody();
     children.className='directory-children';
     children.id='subtopics-'+subject;
-    const toggle=button(subjects[subject],()=>show(children.hidden));
+    const toggle=button('',()=>show(children.hidden));
     toggle.dataset.subject=subject;
+    toggle.setAttribute('aria-label',subjects[subject]);
     toggle.setAttribute('aria-controls',children.id);
-    heading.replaceChildren(toggle);
+    const controls=el('div','directory-heading');
+    controls.append(toggle,heading.firstElementChild);
+    heading.append(controls);
     function show(open) {
       if (open && !children.rows.length) {
         const options=ids.map(id=>({id,title:facetLabel(id)})).sort(compareFacets);
@@ -160,7 +171,7 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     show(expandedSubjects.has(subject));
   }
 
-  function directory(groups,facets,jump) {
+  function directory(groups,facets,jump,reading=false) {
     const rows=new Map();
     for (const {id,count} of groups) {
       const [source,subject]=id.split('.');
@@ -172,7 +183,7 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     if (jump) {
       const [,subject,filter]=jump.split('.');
       if (filter) expandedSubjects.add(subject);
-      if (window.innerWidth<900) directoryExpanded=true;
+      if (!reading && window.innerWidth<900) directoryExpanded=true;
     }
     const title=t('按主题查阅','Browse by topic');
     const panel=el('section','catalog-directory');
@@ -180,12 +191,12 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     table.id='catalog-directory-table';
     table.setAttribute('aria-label',title);
     const toggle=button('',()=>{
-      directoryExpanded=!directoryExpanded;
-      panel.classList.toggle('is-expanded',directoryExpanded);
-      toggle.setAttribute('aria-expanded',String(directoryExpanded));
+      const expanded=panel.classList.toggle('is-expanded');
+      if (!reading) directoryExpanded=expanded;
+      toggle.setAttribute('aria-expanded',String(expanded));
     });
-    panel.classList.toggle('is-expanded',directoryExpanded);
-    toggle.setAttribute('aria-expanded',String(directoryExpanded));
+    panel.classList.toggle('is-expanded',!reading && directoryExpanded);
+    toggle.setAttribute('aria-expanded',String(!reading && directoryExpanded));
     toggle.setAttribute('aria-controls',table.id);
     toggle.append(el('strong','',title),el('small','',t('文档与 API','Docs and APIs')));
     panel.append(toggle,table);
@@ -200,6 +211,61 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
       header.append(heading);
     }
     for (const [subject,counts] of rows) directoryGroup(table,subject,counts,facets?.[subject] || {});
+    if (reading) {
+      const active=table.querySelector('[data-jump="'+CSS.escape(jump)+'"]');
+      active?.setAttribute('aria-current','page');
+      active?.closest('tr').classList.add('is-current');
+    }
+    return panel;
+  }
+
+  function focusRow(panel,visit) {
+    if (!visit?.jump) return;
+    const [,subject,filter]=visit.jump.split('.');
+    const toggle=panel.querySelector('.catalog-directory > button');
+    if (toggle?.offsetWidth && toggle.getAttribute('aria-expanded')==='false') toggle.click();
+    if (filter) panel.querySelector('[data-subject="'+CSS.escape(subject)+'"][aria-expanded=false]')?.click();
+    const attribute=visit.readLabel ? 'data-read' : 'data-jump';
+    const row=panel.querySelector('['+attribute+'="'+CSS.escape(visit.jump)+'"]');
+    row?.focus({preventScroll:true});
+    if (row && panel.classList.contains('matches')) row.scrollIntoView({block:'nearest'});
+  }
+
+  // Keep the same 20-file budget as the catalog. Page choices fetch just
+  // the requested page and open its first article in the reader.
+  function bookSelector({id,filter,entries,start,total,at},pageSize,read) {
+    const title=name(id,filter);
+    const panel=el('div','topic-books');
+    panel.setAttribute('role','group');
+    panel.setAttribute('aria-label',title);
+    const label=el('strong','',title);
+    label.title=title;
+    const select=el('select','');
+    select.setAttribute('aria-label',t('同主题的文章','Articles in this topic'));
+    for (let offset=0;offset<total;offset+=pageSize) {
+      if (offset===start) {
+        for (const [i,entry] of entries.entries()) {
+          const item=new Option((start+i+1)+' / '+total+' · '+entry.title,String(start+i));
+          item.title=entry.file;
+          select.append(item);
+        }
+      } else {
+        const range=(offset+1)+'–'+Math.min(total,offset+pageSize);
+        select.append(new Option(t('转到第 '+range+' 篇','Go to articles '+range),String(offset)));
+      }
+    }
+    select.value=String(at);
+    select.title=entries[at-start].title;
+    select.disabled=total===1;
+    select.addEventListener('change',()=>read(Number(select.value),'select'));
+    const previous=button('‹',()=>read(at-1,'button:first-of-type'));
+    const next=button('›',()=>read(at+1,'button:last-of-type'));
+    previous.disabled=at===0;
+    next.disabled=at+1>=total;
+    previous.title=t('同主题上一篇','Previous article in this topic');
+    next.title=t('同主题下一篇','Next article in this topic');
+    for (const control of [previous,next]) control.setAttribute('aria-label',control.title);
+    panel.append(label,previous,select,next);
     return panel;
   }
 
@@ -417,8 +483,8 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     }
     const focus=restore?.topicFocus;
     if (restore?.focus) results.querySelector('.catalog-book')?.focus({preventScroll:true});
-    if (restore?.jump) results.querySelector('[data-jump="'+CSS.escape(restore.jump)+'"]')?.focus({preventScroll:true});
-    if (focus==='source' || focus==='directory') bar.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+    focusRow(results,restore);
+    if (focus==='source') bar.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
     if (focus==='rail' || focus==='facet') {
       const panel=results.querySelector(focus==='rail'?'.catalog-rail':'.catalog-facets');
       const control=panel?.querySelector('[aria-pressed=true]');
@@ -432,7 +498,7 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     }
   }
 
-  return {bar, name, render, reset() {
+  return {bar, name, render, directory, focusRow, bookSelector, reset() {
     directoryExpanded=compactFacets=false;
     expandedSubjects.clear();
     lastTopic.clear();
