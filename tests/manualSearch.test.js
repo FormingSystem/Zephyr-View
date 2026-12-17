@@ -4615,3 +4615,82 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
       assert.equal(stdout.match(/data-result="([^"]+)"/)?.[1],'pass');
     }
   });
+
+test('Chinese terms prefer literal source text over embedded English symbols and retain exact jump columns',()=>{
+  const index=new ManualIndex();
+  const file='doc/notes.md';
+  index.add('doc','doc/mutexes.rst','Mutexes\n=======\n\nLock a mutex.');
+  index.add('doc',file,['# Notes','','先用 k_mutex_init，然后检查 **互斥锁**。','','互斥锁 k_mutex_lock','',
+    '## 调用','k_mutex_unlock();'].join('\r\n'));
+  index.add('api','include/zephyr/notes.h','/** 获取互斥锁 */\nint acquire(void);');
+  const query='互斥锁';
+  const result=index.search({query,kind:'doc'});
+  assert.deepEqual(result.items.map(row=>row.title),['Notes','Mutexes','调用']);
+  const [hit,english,symbol]=result.items;
+  assert.equal(english.match,'mutex');
+  assert.equal(symbol.match,'mutex');
+  assert.equal(hit.match,query);
+  assert.equal(hit.point.total,2);
+  assert.equal(hit.line,3);
+  assert.equal(hit.point.column,'先用 k_mutex_init，然后检查 **'.length);
+  assert.equal(hit.preview.slice(hit.point.offset,hit.point.offset+hit.match.length),query);
+  const second=index.occurrence(hit,1);
+  assert.equal(second.line,5);
+  assert.equal(second.point.column,0);
+  assert.equal(second.match,query);
+  assert.deepEqual(index.search({query,within:file}).items.map(row=>row.match),[query,'mutex']);
+  const api=index.search({query,kind:'api'}).items[0];
+  assert.equal(api.title,'acquire');
+  assert.equal(api.line,2,'Doxygen matches still open the declaration');
+  assert.equal(api.match,query);
+});
+
+test('Chinese example searches choose the spelling inside each block and agree with the result picker',()=>{
+  const index=new ManualIndex();
+  const file='guide.en.md';
+  index.add('guide',file,['# 消息队列','Message queue examples','~~~c','  k_msgq_put();','~~~',
+    '~~~c','// message queue','k_msgq_get();','~~~','~~~c','k_msgq_get();','// 消息队列','~~~'].join('\n'));
+  const query={query:'消息队列',kind:'example'};
+  const examples=index.search(query).items;
+  assert.deepEqual(examples.map(row=>[row.match,row.line,row.point.column]),[
+    ['k_msgq',4,2],['message queue',7,3],['消息队列',12,3]
+  ]);
+  assert.deepEqual(index.resultPage(query,0).rows.map(row=>row.line),[4,7,12]);
+  for (const example of examples) {
+    const parent=index.occurrence(example,0,true);
+    assert.equal(parent.line,example.line);
+    assert.equal(parent.preview.slice(parent.point.offset,parent.point.offset+parent.match.length),example.match);
+  }
+  for (const [term,api] of [['消息队列','k_msgq_put'],['信号量','k_sem_take'],['工作队列','k_work_submit']]) {
+    const within='include/zephyr/'+api+'.h';
+    index.add('api',within,'/** Perform the operation. */\nvoid '+api+'(void);');
+    assert.equal(index.search({query:term,kind:'api'}).items[0].title,api);
+    assert.equal(index.search({query:term,within}).items[0].title,api);
+  }
+  assert.equal(index.search({query:'k_msgq_put',kind:'example'}).counts.example,1);
+});
+
+test('Chinese prefix completion, mixed aliases and incremental saves agree before and after indexing',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'zv-chinese-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const index=new ManualIndex();
+  index.add('doc','bulk.md',Array.from({length:1024},(_,i)=>'# Chapter '+i+'\n').join(''));
+  index.add('doc','notes.md','# 线程\n使用信号量\n# Mixed\n线程 k_sem_give();\n# English\nThread semaphore');
+  index.add('guide','guide.en.md','# Work queue\nThread priorities');
+  const terms=['线','线程','线程 信号','线程 信号量','线程优先','线程优先级','工作队列'];
+  const results=()=>terms.map(query=>index.search({query}).items.map(row=>[row.title,row.match]));
+  const before=results();
+  assert.deepEqual(before[3],[['线程','线程'],['Mixed','线程 k_sem'],['English','thread semaphore']]);
+  assert.deepEqual(before[5],[['Work queue','thread priorities']]);
+  assert.deepEqual(before[6],[['Work queue','work queue']]);
+  index.clearResults();
+  await index.prepare();
+  const bits=index.filter;
+  assert.equal(bits.byteLength,Math.ceil(index.rows.length/32)*2048*4);
+  assert.deepEqual(results(),before);
+  await fs.writeFile(path.join(root,'notes.md'),'# 蓝牙\n使用信号量\n# Mixed\n线程 k_sem_give();\n# English\nThread semaphore');
+  assert.equal(await index.updateFile(root,'notes.md'),true);
+  assert.equal(index.filter,bits);
+  assert.equal(index.search({query:'线程 信号量'}).counts.doc,2);
+  assert.equal(index.search({query:'蓝牙 信号量'}).items[0].match,'蓝牙');
+});

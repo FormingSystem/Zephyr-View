@@ -8,10 +8,31 @@ const {manualDirectory}=require('./manualMarkdownLinks');
 const {rstLabel,tablesFor,tablePage,pipeStart,pipeRow}=require('./manualTables');
 
 const aliases = new Map(Object.entries({
-  互斥锁:'mutex', 信号量:'semaphore', 消息队列:'message queue', 工作队列:'workqueue',
-  定时器:'timer', 中断:'interrupt', 线程:'thread', 调度:'scheduling', 设备树:'devicetree',
-  串口:'uart', 蓝牙:'bluetooth', 调试:'debug', 构建:'build', 内存:'memory'
+  互斥锁:['mutex'], 信号量:['semaphore','k_sem'], 消息队列:['message queue','k_msgq'],
+  工作队列:['workqueue','work queue','k_work'], 定时器:['timer'], 中断:['interrupt','irq','isr'],
+  线程:['thread'], 优先级:['priority','priorities'], 线程优先级:['thread priority','thread priorities','k_thread_priority'],
+  调度:['scheduling','scheduler'], 设备树:['devicetree','device tree'], 串口:['uart'],
+  蓝牙:['bluetooth','bt_'], 调试:['debug'], 构建:['build'], 内存:['memory']
 }));
+
+// Match each term independently. An example may contain just the C symbol
+// even when its surrounding chapter also contains the original Chinese text.
+function matchingWord(term,text,name='',start=0) {
+  if (text.includes(term,start) || name.includes(term)) return term;
+  return aliases.get(term)?.find(word=>text.includes(word,start) || name.includes(word));
+}
+
+function matchingWords(terms,text,name,start) {
+  let words=terms;
+  for (let i=0;i<terms.length;i++) {
+    const word=matchingWord(terms[i],text,name,start);
+    if (!word) return;
+    if (word===terms[i]) continue;
+    if (words===terms) words=terms.slice();
+    words[i]=word;
+  }
+  return words;
+}
 
 function parseGuide(file, text, emit) {
   const fallback=path.basename(file,path.extname(file));
@@ -271,12 +292,13 @@ function rstExamples(text) {
   return examples;
 }
 
-function exampleOffset(code,words,pattern) {
+function exampleOffset(code,terms,pattern) {
   if (pattern) return code.search(pattern);
-  if (!words.length) return 0;
+  if (!terms.length) return 0;
   const lower=code.toLowerCase();
+  const words=matchingWords(terms,lower);
+  if (!words) return -1;
   if (words.length===1) return lower.indexOf(words[0]);
-  if (!words.every(word=>lower.includes(word))) return -1;
   // Use the phrase if present, otherwise the first query word, as in preview().
   const phrase=lower.indexOf(words.join(' '));
   return phrase<0 ? lower.indexOf(words[0]) : phrase;
@@ -862,11 +884,13 @@ function slot(a,b,c) {
 function indexRow(bits,row,id) {
   const block=id>>>5, bit=1<<(id&31), stride=bits.length/slots;
   for (const text of [row.name,row.search]) {
-    // Adjacent triples share two UTF-16 code units.
-    let a=text.charCodeAt(0), b=text.charCodeAt(1);
-    for (let i=2;i<text.length;i++) {
+    // Short Chinese subjects (线程, 蓝牙) share the same bit table. Use a
+    // leading zero for their pairs, still verifying collisions against text.
+    let a=0, b=text.charCodeAt(0);
+    for (let i=1;i<text.length;i++) {
       const c=text.charCodeAt(i);
-      bits[slot(a,b,c)*stride+block]|=bit;
+      if (i>1) bits[slot(a,b,c)*stride+block]|=bit;
+      if (b>=0x3400 && c>=0x3400) bits[slot(0,b,c)*stride+block]|=bit;
       a=b;
       b=c;
     }
@@ -894,21 +918,35 @@ function relocateColumn(bits,{previous,start,oldEnd,newEnd},column) {
   }
 }
 
-function candidateMask(bits,words,guides) {
+function wordMask(bits,term) {
   const size=bits.length/slots;
-  let mask;
-  for (const term of words) {
-    for (let i=2;i<term.length;i++) {
-      // Keep the row bits for a single trigram consecutive. Each step now
-      // reads a short slice instead of jumping across the entire index.
-      const start=slot(term.charCodeAt(i-2),term.charCodeAt(i-1),term.charCodeAt(i))*size;
-      if (!mask) mask=bits.slice(start,start+size);
-      else for (let j=0;j<size;j++) mask[j]&=bits[start+j];
-    }
+  if (term.length===2 && term.charCodeAt(0)>=0x3400 && term.charCodeAt(1)>=0x3400) {
+    const start=slot(0,term.charCodeAt(0),term.charCodeAt(1))*size;
+    return bits.slice(start,start+size);
   }
-  // Translated keywords search the checkout, but the extension guide uses
-  // the original translation. Keep those rows even for short Chinese terms.
-  if (mask && guides) for (const id of guides) mask[id>>>5]|=1<<(id&31);
+  let mask;
+  for (let i=2;i<term.length;i++) {
+    const start=slot(term.charCodeAt(i-2),term.charCodeAt(i-1),term.charCodeAt(i))*size;
+    if (!mask) mask=bits.slice(start,start+size);
+    else for (let j=0;j<size;j++) mask[j]&=bits[start+j];
+  }
+  return mask;
+}
+
+function candidateMask(bits,terms) {
+  let mask;
+  // An alias broadens one term. Other terms still narrow the result.
+  nextTerm: for (const term of terms) {
+    const choices=wordMask(bits,term);
+    if (!choices) continue;
+    for (const word of aliases.get(term) || []) {
+      const alternative=wordMask(bits,word);
+      if (!alternative) continue nextTerm;
+      for (let i=0;i<choices.length;i++) choices[i]|=alternative[i];
+    }
+    if (!mask) mask=choices;
+    else for (let i=0;i<mask.length;i++) mask[i]&=choices[i];
+  }
   return mask;
 }
 
@@ -1656,13 +1694,12 @@ class ManualIndex {
       return cached.hits;
     }
     const terms = query.split(' ').filter(Boolean).slice(0, 12);
-    const translated = terms.map(term=>aliases.get(term) || term);
     const hits = {all:[], api:[], doc:[], guide:[]};
-    const buckets = Array.from({length:8}, () => []);
+    const buckets = Array.from({length:16}, () => []);
     const tagged=/^(struct|union|enum)$/.test(terms[0]);
     const typeName=tagged ? terms[1] : terms[0];
     const typed=[];
-    const original = terms.join(' '), english = translated.join(' ');
+    const original = terms.join(' '), english = terms.map(term=>aliases.get(term)?.[0] || term).join(' ');
     // Prefer an explanatory cross-reference in a Zephyr chapter to a
     // mention in a code sample. Sphinx roles are part of the RST source.
     const roles = ['func','macro','type','struct','enum'].map(role=>':c:'+role+':\x60'+english+'\x60');
@@ -1673,16 +1710,17 @@ class ManualIndex {
     let candidates = this.contents.all;
     for (const [prefix,entry] of this.cache) {
       if (entry.ids.length < candidates.length && query.startsWith(prefix) &&
-          entry.translated.every((word,i)=>translated[i]?.startsWith(word))) candidates = entry.ids;
+          entry.terms.every((word,i)=>word===terms[i] || (!aliases.has(terms[i]) && terms[i]?.startsWith(word)))) {
+        candidates = entry.ids;
+      }
     }
-    const mask=this.filter && candidates===this.contents.all
-      ? candidateMask(this.filter,translated,original!==english && this.contents.guide) : undefined;
+    const mask=this.filter && candidates===this.contents.all ? candidateMask(this.filter,terms) : undefined;
     const ids = [];
     for (const id of mask ? matchingRows(mask) : candidates) {
       const row = this.rows[id];
-      const words = row.kind === 'guide' ? terms : translated;
-      if (!words.every(word => row.search.includes(word) || row.name.includes(word))) continue;
-      const phrase = row.kind === 'guide' ? original : english;
+      const words = matchingWords(terms,row.search,row.name);
+      if (!words) continue;
+      const phrase = words===terms ? original : words.join(' ');
       // Prefer the relevant chapter over short headings in unrelated guides.
       const chapter = row.chapter && (row.name === phrase || row.name === phrase+'s' || row.name === phrase+'es');
       const score = chapter || (row.kind === 'api' && row.name === phrase) ? 0 :
@@ -1693,7 +1731,8 @@ class ManualIndex {
       const type=row.types?.find(ref=>ref.key===typeName && (!tagged || ref.tag===terms[0]));
       if (type) typed.push({id,type});
       ids.push(id);
-      buckets[score].push(id);
+      // Preserve the existing relevance order within literal and alias hits.
+      buckets[words===terms ? score : score+8].push(id);
     }
     for (const bucket of buckets) for (const id of bucket) {
       hits.all.push(id);
@@ -1702,13 +1741,13 @@ class ManualIndex {
     // All pages and tabs for this query share the same source-ordered hits.
     if (typed.length) this.signatureHits.set(hits,typed);
     if (this.cache.size >= 24) this.cache.delete(this.cache.keys().next().value);
-    this.cache.set(query, {hits,translated,ids:Uint32Array.from(ids)});
+    this.cache.set(query, {hits,terms,ids:Uint32Array.from(ids)});
     return hits;
   }
 
   // A file key only selects an existing range in the parsed index. Keep the
   // outline and declarations in source order. Ignore path-only hits.
-  inFile(file,words,group) {
+  inFile(file,terms,group) {
     const source=this.sources.get(file);
     const hits={all:[], api:[], doc:[], guide:[]};
     if (!source) return hits;
@@ -1717,8 +1756,7 @@ class ManualIndex {
       : (source.groups?.get(group)?.indices || []).map(offset=>start+offset);
     // A multiword label can also occur as scattered words in an earlier
     // chapter. Keep those matches, after chapters containing the phrase.
-    const phrase=kind!=='api' && words.length>1 ? words.join(' ') : undefined;
-    if (!words.length) {
+    if (!terms.length) {
       hits.all=hits[kind]=ids;
       return hits;
     }
@@ -1726,7 +1764,9 @@ class ManualIndex {
     for (const id of ids) {
       const {name,search}=this.rows[id];
       const body=search.indexOf('\n')+1;
-      if (!words.every(word=>name.includes(word) || search.includes(word,body))) continue;
+      const words=matchingWords(terms,search,name,body);
+      if (!words) continue;
+      const phrase=kind!=='api' && words.length>1 ? words.join(' ') : undefined;
       if (phrase && !name.includes(phrase) && !search.includes(phrase,body)) related.push(id);
       else matches.push(id);
     }
@@ -1745,7 +1785,7 @@ class ManualIndex {
     return blocks;
   }
 
-  exampleHits(hits,terms,translated,exact) {
+  exampleHits(hits,terms,exact) {
     const cached=this.exampleRankings.get(hits);
     if (cached) return cached;
     const ids=[],lines=[];
@@ -1753,12 +1793,11 @@ class ManualIndex {
     for (const id of hits.all) {
       const row=this.rows[id];
       if (row.kind==='api') continue;
-      const words=row.kind==='guide' ? terms : translated;
       const blocks=this.examplesFor(row);
       for (let i=0;i<blocks.length;i++) {
         const {from,to}=blocks[i];
         const code=row.body.slice(from,to);
-        const offset=exampleOffset(code,words,pattern);
+        const offset=exampleOffset(code,terms,pattern);
         if (offset<0) continue;
         ids.push(id+':'+i);
         lines.push(lineAt(code,offset,row.line+blocks[i].first));
@@ -1782,7 +1821,6 @@ class ManualIndex {
   search({query = '', kind = 'all', page = 0, within, group, subset} = {}) {
     const term = normalize(query.slice(0, 120));
     const terms = term.split(' ').filter(Boolean).slice(0,12);
-    const translated = terms.map(word => aliases.get(word) || word);
     const examples=kind==='example' && within===undefined;
     const errors=kind==='error' && within===undefined;
     const byType=kind==='type' && within===undefined;
@@ -1804,7 +1842,7 @@ class ManualIndex {
     }
     const hits = within === undefined ? this.rank(term)
       : reuseReading(this.fileHits,JSON.stringify([within,group,term]),()=>
-          this.inFile(within,this.sources.get(within)?.kind==='guide' ? terms : translated,group));
+          this.inFile(within,terms,group));
     const setting=settingPattern(term);
     const code=within===undefined && /^-?e[a-z][a-z0-9_]+$/.test(terms[0] || '')
       ? '-'+terms[0].replace(/^-/,'').toUpperCase() : undefined;
@@ -1829,7 +1867,7 @@ class ManualIndex {
     // searches still wait until the user explicitly asks for code blocks.
     const exactExample=within===undefined && /^\w+$/.test(term) &&
       (!!setting || tags.exactApi);
-    const samples=(examples || exactExample) ? this.exampleHits(hits,terms,translated,exactExample) : undefined;
+    const samples=(examples || exactExample) ? this.exampleHits(hits,terms,exactExample) : undefined;
     // A stable list identity also keeps the filtered row indices reusable.
     const returned=tags?.returned || [];
     // The main ranking ignores case, but two distinct C symbols can share
@@ -1878,10 +1916,12 @@ class ManualIndex {
         preview.snippet=code+' '+error.reason.replace(/[@\\](a|p|c)\s+(?=\w)/g,'');
         return preview;
       }
-      const words = kind === 'guide' ? terms : translated;
       // Example rows carry their parent search string. A Unicode fold can
       // also change length. Only slice when the indexed boundary is exact.
       const lower=!block && search.length===file.length+1+body.length ? search.slice(file.length+1) : body.toLowerCase();
+      // File names can satisfy one of the query terms. Locate only the actual
+      // spelling in this passage so highlights and editor selections agree.
+      const words=terms.map(term=>matchingWord(term,lower) ?? term);
       let match = words.join(' ');
       let found = setting ? lower.search(setting) : lower.indexOf(match);
       const exact = exactExample || (!!setting && found>=0);
