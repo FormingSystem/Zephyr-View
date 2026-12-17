@@ -41,6 +41,12 @@ Open the manual without a selection. In **Browse by topic**, select a number to 
 
 Type to filter the selected topic. Counts beside sources and topics show matching files. Each file counts once. If the topic has no matches, select a suggested topic to keep searching with the same query. **Back to topics** restores your list. **Search all** keeps the query and searches across sources. Press `Esc` to clear the query, then the subtopic, then the topic.
 
+To find file system documentation, select the document count beside **Files and storage**, then choose **File systems**. Switch to **API reference** to browse headers for that topic. Where available, use the filters to narrow the list to flash, disks or persistent settings.
+
+Select **☆** next to **Open file** to save the current section or API. In **Browse by topic**, select **★ Saved** to show or hide the list. Filter by source, title or path. Select an entry to reopen it or **×** to remove it. Each workspace keeps up to 80 entries per checkout and display language. If a heading has changed or its path matches multiple sections, search again.
+
+A progress ring appears in the toolbar for long sections shown in full. Select **↑** inside the ring to return to the start of the section and keep your search and topic.
+
 Topic names and bundled guides follow the VS Code display language. When a local checkout has matching editions, the manual prefers your language. It recognizes paired files under `doc/zh/build` and `doc/en/build` and names such as `locks.zh-CN.md` and `locks.en.md` in one directory. Single editions remain available in their original language. Chinese keywords for message queues also find `k_msgq` APIs.
 
 When space allows, the manual shows results on the left and a preview on the right. In narrow or short panes the preview opens below the selected result. Press `↓` in the search box to enter the list, then use `↑` and `↓` to preview results. Choose **Open file** or press `Enter` on an expanded result to open the matching line beside the manual. Pressing `Enter` in the search box opens the first result on the page.
