@@ -50,7 +50,7 @@ Choose **Search Zephyr manual** in the sidebar or **Search Zephyr Manual** in th
 
 ### Browse by topic
 
-Open the manual without a selection. In **Browse by topic**, select a number to open the articles or API headers for a topic. In narrow windows, expand **Browse by topic** first.
+Open the manual without a selection. Under **Browse by topic**, select a topic with an arrow to reveal its subtopics. The left count opens articles and the right count opens API headers. A dash means there are no files for that source. In narrow windows, expand **Browse by topic** first.
 
 - **Guides** groups tasks by getting started, project setup and builds, and design and debugging. Try [Look up code in the manual](guides/manual-lookup.en.md) to check a mutex return value and a serial setting in your build. If a build fails, use the symptom table in [Troubleshoot a build](guides/build-troubleshooting.en.md) to choose a check.
 - **Zephyr docs** lists local articles by topic. For example, select **Kernel and threads → Synchronization** and open a file. In narrow windows, use the dropdowns. A topic with only one subtopic goes straight to its files. Previews use the original text. Pages that contain only links may have no preview.
@@ -58,7 +58,7 @@ Open the manual without a selection. In **Browse by topic**, select a number to 
 
 Select the count with an arrow beside a document or header to expand its contents. Filter by section title or API name, or enter `#12` to find the twelfth entry in the file. Select a match to open the section or declaration. Going back restores the expanded list and its filter.
 
-To find file system documentation, select the document count beside **Files and storage**, then choose **File systems**. Switch to **API reference** to browse headers for that topic. Where available, use the filters to narrow the list to flash, disks or persistent settings.
+To find file system documentation, expand **Files and storage** and select the document count beside **File systems**. Switch to **API reference** to browse headers for that topic. Use the back arrow at the top left to retrace your steps to the expanded topic.
 
 Type to filter the selected topic. Counts beside sources and topics show matching files. Each file counts once. If the topic has no matches, select a suggested topic to keep searching with the same query. **Back to topics** restores your list. **Search all** keeps the query and searches across sources. Press `Esc` to clear the query, then the subtopic, then the topic.
 

@@ -207,6 +207,7 @@ function section(books, matches) {
 function buildCatalog(index) {
   const buckets = new Map([['guide', []]]);
   const topics = new Map();
+  const directory = {};
   for (const kind of ['doc', 'api']) {
     for (const [id] of subjects) buckets.set(kind + '.' + id, []);
   }
@@ -216,6 +217,12 @@ function buildCatalog(index) {
     const id = book.subject ? source.kind + '.' + book.subject : 'guide';
     buckets.get(id).push(book);
     topics.set(file, id);
+    // A chapter or declaration never adds a second file to the home directory.
+    if (book.subject) {
+      const section = directory[book.subject] ??= {};
+      const counts = section[book.facet] ??= {};
+      counts[source.kind] = (counts[source.kind] || 0) + 1;
+    }
   }
   const groups = [];
   for (const [id, books] of buckets) {
@@ -225,7 +232,7 @@ function buildCatalog(index) {
       books.sort((a, b) => a.priority - b.priority || byName.compare(a.key, b.key));
     }
   }
-  return {buckets, groups, topics, sections: new Map(), previews: new Map(), hits: new WeakMap()};
+  return {buckets, groups, topics, directory, sections: new Map(), previews: new Map(), hits: new WeakMap()};
 }
 
 // Extract a single line of prose from an indexed heading. Only inspect the
@@ -375,6 +382,7 @@ function catalogPage(index, topic, term, page, subtopic = '') {
   });
   return {
     catalog: {groups: catalog.groups, active, entries, facets: current.facets, subtopic,
+      ...(active === 'guide' && !term && {directory: catalog.directory}),
       ...(pairedFilter && {pairedFilter: subtopic}), ...(totals && {matches: totals})},
     items: [], start,
     counts: {catalog: files.length}, files: index.files, partial: index.partial

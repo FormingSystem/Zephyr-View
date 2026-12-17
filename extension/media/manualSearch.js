@@ -3155,7 +3155,7 @@
   function chooseTopic(id, filter, focus) {
     if (!current?.catalog || (topic===id && subtopic===filter)) return;
     remember();
-    if (focus==='directory') history.at(-1).jump=id;
+    if (focus==='directory') history.at(-1).jump=filter ? id+'.'+filter : id;
     topic=id;
     subtopic=filter;
     const rail=focus==='source' ? 0 : results.querySelector('.catalog-rail')?.scrollTop;

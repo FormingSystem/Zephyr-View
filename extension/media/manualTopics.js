@@ -109,11 +109,58 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
   }
 
   let directoryExpanded=false;
+  const expandedSubjects=new Set();
   let compactFacets=false;
   const byLabel=new Intl.Collator(t('zh-CN','en'),{sensitivity:'base',numeric:true});
+  const compareFacets=(a,b)=>Number(a.id==='general')-Number(b.id==='general') || byLabel.compare(a.title,b.title);
 
   // Keep document and API counts on the same row, even when a source is missing.
-  function directory(groups) {
+  function directoryRow(body,subject,counts,filter) {
+    const row=body.insertRow();
+    const heading=el('th','',filter ? facetLabel(filter) : subjects[subject]);
+    heading.scope='row';
+    row.append(heading);
+    for (const source of ['doc','api']) {
+      const cell=row.insertCell();
+      if (!counts[source]) {
+        cell.textContent='–';
+        continue;
+      }
+      const id=source+'.'+subject;
+      const jump=button(String(counts[source]),()=>choose(id,filter,'directory'));
+      jump.dataset.jump=filter ? id+'.'+filter : id;
+      jump.title=name(id,filter)+' · '+fileCount(counts[source]);
+      jump.setAttribute('aria-label',jump.title);
+      cell.append(jump);
+    }
+    return heading;
+  }
+
+  function directoryGroup(table,subject,counts,facets) {
+    const heading=directoryRow(table.createTBody(),subject,counts);
+    const ids=Object.keys(facets);
+    if (!ids.some(id=>id!=='general')) return;
+    const children=table.createTBody();
+    children.className='directory-children';
+    children.id='subtopics-'+subject;
+    const toggle=button(subjects[subject],()=>show(children.hidden));
+    toggle.dataset.subject=subject;
+    toggle.setAttribute('aria-controls',children.id);
+    heading.replaceChildren(toggle);
+    function show(open) {
+      if (open && !children.rows.length) {
+        const options=ids.map(id=>({id,title:facetLabel(id)})).sort(compareFacets);
+        for (const {id} of options) directoryRow(children,subject,facets[id],id);
+      }
+      children.hidden=!open;
+      toggle.setAttribute('aria-expanded',String(open));
+      if (open) expandedSubjects.add(subject);
+      else expandedSubjects.delete(subject);
+    }
+    show(expandedSubjects.has(subject));
+  }
+
+  function directory(groups,facets,jump) {
     const rows=new Map();
     for (const {id,count} of groups) {
       const [source,subject]=id.split('.');
@@ -122,6 +169,11 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
       rows.get(subject)[source]=count;
     }
     if (!rows.size) return;
+    if (jump) {
+      const [,subject,filter]=jump.split('.');
+      if (filter) expandedSubjects.add(subject);
+      if (window.innerWidth<900) directoryExpanded=true;
+    }
     const title=t('按主题查阅','Browse by topic');
     const panel=el('section','catalog-directory');
     const table=el('table','');
@@ -140,35 +192,20 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     const header=table.createTHead().insertRow();
     for (const label of [title,t('文档','Docs'),t('头文件','Headers')]) {
       const heading=el('th','',label);
+      if (label===title) {
+        heading.dataset.label=t('主题','Topic');
+        heading.replaceChildren(el('span','',title));
+      }
       heading.scope='col';
       header.append(heading);
     }
-    const body=table.createTBody();
-    for (const [subject,counts] of rows) {
-      const row=body.insertRow();
-      const heading=el('th','',subjects[subject]);
-      heading.scope='row';
-      row.append(heading);
-      for (const source of ['doc','api']) {
-        const cell=row.insertCell();
-        if (!counts[source]) {
-          cell.textContent='–';
-          continue;
-        }
-        const id=source+'.'+subject;
-        const jump=button(String(counts[source]),()=>choose(id,undefined,'directory'));
-        jump.dataset.jump=id;
-        jump.title=name(id)+' · '+fileCount(counts[source]);
-        jump.setAttribute('aria-label',jump.title);
-        cell.append(jump);
-      }
-    }
+    for (const [subject,counts] of rows) directoryGroup(table,subject,counts,facets?.[subject] || {});
     return panel;
   }
 
-  function guideHome(entries,groups) {
+  function guideHome({entries,directory:facets},groups,jump) {
     const home = el('div','guide-home');
-    const index=directory(groups);
+    const index=directory(groups,facets,jump);
     if (index) home.append(index);
     const cards=el('div','guide-cards');
     home.append(cards);
@@ -264,7 +301,7 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     if (subtopic && !options.some(item=>item.id===subtopic)) {
       options.push({id:subtopic,count:0,title:facetLabel(subtopic)});
     }
-    options.sort((a,b)=>Number(a.id==='general')-Number(b.id==='general') || byLabel.compare(a.title,b.title));
+    options.sort(compareFacets);
     options.unshift({id:'',title:t('全部','All'),count});
     const panel=filters(options,subtopic || '',t('细分主题','Subtopic'),
       id=>choose(active,id || undefined,'facet'),'catalog-facets');
@@ -359,7 +396,7 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     if (active && !searching) lastTopic.set(source,{id:active,filter:subtopic || undefined});
     sourceBar(groups,source,subject,searching,data.catalog.pairedFilter);
     if (source==='guide' && !data.query && entries.length) {
-      results.replaceChildren(guideHome(entries,groups));
+      results.replaceChildren(guideHome(data.catalog,groups,restore?.jump));
     } else {
       const options=groups.filter(group=>group.id.startsWith(source+'.'))
         .map(group=>({...group,title:subjects[group.id.split('.')[1]]}));
@@ -395,5 +432,10 @@ function createManualTopics({el, button, t, choose, openBook, contents, searchAl
     }
   }
 
-  return {bar, name, render, reset() {directoryExpanded=compactFacets=false;lastTopic.clear();bar.replaceChildren();}};
+  return {bar, name, render, reset() {
+    directoryExpanded=compactFacets=false;
+    expandedSubjects.clear();
+    lastTopic.clear();
+    bar.replaceChildren();
+  }};
 }

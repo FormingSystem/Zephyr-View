@@ -68,6 +68,22 @@ test('catalog outlines page large headers without computing previews or sending 
   assert.equal(index.catalogOutline('missing'),undefined);
 });
 
+test('the guide homepage pairs subtopic counts without sending child files or ranking again',()=>{
+  const index=new ManualIndex();
+  index.add('guide','GETTING_STARTED.md','# Start');
+  index.add('doc','doc/hardware/peripherals/gpio.rst','Pins\n====\n\nBasics\n------');
+  index.add('doc','doc/drivers/gpio.md','# Other pins');
+  index.add('api','include/zephyr/drivers/gpio.h','/** Set. */ int gpio_set(void);\n/** Read. */ int gpio_get(void);');
+  index.add('api','include/zephyr/drivers/uart.h','/** Write. */ int uart_write(void);');
+  const {directory}=index.search(catalog).catalog;
+  assert.deepEqual(directory.drivers,{gpio:{doc:2,api:1},serial:{api:1}});
+  assert.equal(index.search(catalog).catalog.directory,directory);
+  assert.equal(index.search({...catalog,topic:'doc.drivers'}).catalog.directory,undefined);
+  assert.equal(index.search({...catalog,topic:'guide',query:'Start'}).catalog.directory,undefined);
+  index.add('doc','doc/drivers/uart.md','# Console');
+  assert.deepEqual(index.search(catalog).catalog.directory.drivers.serial,{doc:1,api:1});
+});
+
 test('nested Zephyr services and hardware manuals appear under their own topics',()=>{
   const index=new ManualIndex();
   for (const [file,topic] of [
@@ -215,6 +231,25 @@ function exercise(pages, zh) {
     get('.bar button').click();
     reply('home');
     check(document.activeElement===get('[data-jump="api.kernel"]'),'restore directory position');
+    const category=get('[data-subject="drivers"]');
+    const before=messages.length;
+    check(category.getAttribute('aria-expanded')==='false' && !get('[data-jump="api.drivers.gpio"]'),'defer subtopic rows');
+    category.click();
+    const gpio=get('[data-jump="api.drivers.gpio"]');
+    check(gpio.offsetWidth && gpio.textContent==='1' && gpio.title.includes(zh?'GPIO 与引脚':'GPIO and pins'),
+      'direct jump to filtered API list');
+    check(gpio.closest('tr')===get('[data-jump="doc.drivers.gpio"]').closest('tr'),'paired subtopic counts');
+    check(get('[data-jump="api.drivers.dma"]') && !get('[data-jump="doc.drivers.dma"]'),'no link to an absent source');
+    check(messages.length===before && document.documentElement.scrollWidth<=innerWidth,'local expansion without overflow');
+    gpio.click();
+    check(messages.at(-1).topic==='api.drivers' && messages.at(-1).subtopic==='gpio','jump with source and filter');
+    reply('gpioApis');
+    get('.bar button').click();
+    reply('home');
+    check(document.activeElement===get('[data-jump="api.drivers.gpio"]') && document.activeElement.offsetWidth,
+      'Back restores the expanded topic and exact count');
+    get('[data-subject="drivers"]').click();
+    check(!get('[data-jump="api.drivers.gpio"]')?.offsetWidth,'collapse subtopics');
     get('[data-jump="api.drivers"]').click();
     reply('drivers');
     const fold=get('.facet-toggle');
