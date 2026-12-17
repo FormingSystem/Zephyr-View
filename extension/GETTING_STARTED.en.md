@@ -31,7 +31,11 @@ Press `F1` in VS Code and run **Zephyr View: Copy Tutorial Examples…**. Choose
 
 ## Search the Zephyr manual
 
-Choose **Search Zephyr manual** in the sidebar or search for **Search Zephyr Manual** in the Command Palette. In a C/C++ editor, you can also select `k_mutex_lock`, right-click and choose **Search Zephyr Manual**. Try searching for `mutex`, `互斥锁` or `UML`. Filter by **Zephyr docs**, **API** or **User guide**.
+Choose **Search Zephyr manual** in the sidebar or search for **Search Zephyr Manual** in the Command Palette. In a C/C++ editor, you can also select `k_mutex_lock`, right-click and choose **Search Zephyr Manual**. Try searching for `mutex` or `UML`. Filter by **Zephyr docs**, **API** or **User guide**.
+
+When you first open the manual without a selection, **Browse by topic** shows the catalog. Choose **Zephyr docs → Kernel and threads**, then select a file to read it. Each file appears once with an entry count. Search within the selected topic to narrow the list. **Back to topics** restores that list. Choose **All** to search across topics, or select a topic under **API reference** to browse headers.
+
+Topic names and bundled guides follow the VS Code display language. When a local checkout has matching editions, the manual prefers your language. It recognizes paired files under `doc/zh/build` and `doc/en/build` and names such as `locks.zh-CN.md` and `locks.en.md` in one directory. Single editions remain available in their original language. Chinese keywords for message queues also find `k_msgq` APIs.
 
 When space allows, the manual shows results on the left and a preview on the right. In narrow or short panes the preview opens below the selected result. Press `↓` in the search box to enter the list, then use `↑` and `↓` to preview results. Choose **Open file** or press `Enter` on an expanded result to open the matching line beside the manual. Pressing `Enter` in the search box opens the first result on the page.
 
