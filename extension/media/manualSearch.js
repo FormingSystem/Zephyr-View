@@ -2323,7 +2323,8 @@
   const chapterDirectories=new WeakMap(),chapterIndices=new WeakMap();
   function chapterOrigin(control) {
     if (!chapterIndices.has(control)) {
-      const links=control.closest('.manual-markdown').querySelectorAll('.md-link');
+      // A rendered heading can sit in the toolbar, outside the Markdown body.
+      const links=control.closest('.preview').querySelectorAll('.md-link');
       links.forEach((link,i)=>chapterIndices.set(link,i));
     }
     const index=chapterIndices.get(control);
@@ -2458,7 +2459,7 @@
 
   function restoreChapter(box,origin) {
     if (!origin || !box) return;
-    const link=box.querySelectorAll('.manual-markdown .md-link')[origin.index];
+    const link=box.querySelectorAll('.md-link')[origin.index];
     if (!link || link.title!==origin.title) return;
     const bar=contentsFilter(link);
     if (bar && (origin.query || origin.scope)) {

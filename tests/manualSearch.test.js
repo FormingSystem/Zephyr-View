@@ -4236,7 +4236,7 @@ function exercise(markdown) {
     send({...walkPage,session:15,sequence:1,query:'jump',kind:'guide',items:[markdown.internal]});
     if (!wide) document.querySelector('summary').click();
     const guideLink=document.querySelector('.preview .md-link');
-    check(guideLink.title.includes('Section 22'),'identify Markdown destination');
+    check(guideLink.closest('.preview-title') && guideLink.title.includes('Section 22'),'identify Markdown heading destination');
     for (const modifier of ['ctrlKey','metaKey']) {
       guideLink.dispatchEvent(new MouseEvent('click',{[modifier]:true,bubbles:true}));
       const action=messages.at(-1);
@@ -4250,6 +4250,13 @@ function exercise(markdown) {
     key(window,'ArrowLeft',{altKey:true});
     send({...walkPage,session:15,sequence:3,query:'jump',kind:'guide',items:[markdown.internal]});
     check(document.activeElement===document.querySelector('.preview .md-link'),'return focus to the original Markdown link');
+    document.querySelector('.manual-markdown .md-link').click();
+    const secondLink=messages.at(-1);
+    send({...data,...secondLink,...markdown.guideTarget,type:'results',session:15,sequence:4});
+    check(document.querySelector('.hit[open] summary').textContent.includes('Section 21'),'read linked body chapter');
+    key(window,'ArrowLeft',{altKey:true});
+    send({...walkPage,session:15,sequence:5,query:'jump',kind:'guide',items:[markdown.internal]});
+    check(document.activeElement===document.querySelector('.manual-markdown .md-link'),'heading and body have distinct return targets');
     send({type:'index',session:16,root:'/mixed'});
     send({type:'query',query:'bus',kind:'doc',page:0});
     send({...walkPage,session:16,sequence:1,kind:'doc',items:[markdown.mixed[0]]});
@@ -4564,7 +4571,7 @@ test('handbook uses a native panel with a compact search, safe previews and keyb
     const bus=docs.search({query:'bus',kind:'doc',within:'doc/bus.rst'}).items[0];
     const linked=[{...bus,windowId:31,markdown:{...bus.markdown,ranks:docs.markdownMatches(bus)}},docs.occurrence(bus,1)];
     const guides=new ManualIndex();
-    guides.add('guide','guides/a.md','# Start\n\n[jump](b.md#section-22)');
+    guides.add('guide','guides/a.md','# [Start](b.md#section-22)\n\n[jump](b.md#section-21)');
     guides.add('guide','guides/b.md',Array.from({length:23},(_,i)=>'# Section '+i).join('\n'));
     const internal=display(guides.search({query:'jump'}).items[0]);
     const catalog=new ManualIndex();
