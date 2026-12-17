@@ -876,6 +876,16 @@
         continue;
       }
       const [,raw,tail]=tag;
+      // A complete example on its own line is common in macro descriptions.
+      // Never scan its contents for real fields. Multiline blocks and
+      // searches for the delimiters keep the original source fallback.
+      if (raw==='code' && sections.at(-1).tag==='description') {
+        const code=tail.match(/^\s+(.+?)\s+[@\\]endcode\s*$/);
+        if (!code || /[@\\](?:end)?code\b/.test(code[1]) ||
+            (item.match && /^(?:[@\\])?(?:end)?code$/i.test(item.match))) return;
+        sections.push({tag:'code',lines:[code[1]]},{tag:'description',lines:[]});
+        continue;
+      }
       const name=/^returns?$/.test(raw) && /^\s+(-E[A-Z][A-Z0-9_]+|-?\d+|NULL|true|false)(?=\s|$)/.test(tail)
         ? 'retval' : raw;
       if (name==='kconfig_dep' && /^\{\s*CONFIG_\w+(?:\s*,\s*CONFIG_\w+)*\s*\}\s*$/.test(tail) &&
@@ -908,6 +918,12 @@
     };
     let last,list;
     for (const {tag,label,direction,lines} of sections) {
+      if (tag==='code') {
+        const sample=el('pre','api-example');
+        highlight(sample,lines[0],item.match);
+        body.append(sample);
+        continue;
+      }
       if (tag!==last && labels[tag]) {
         const heading=el('h3','section-'+tag,labels[tag]);
         if (item.focusReturns && (tag==='return' || tag==='retval')) heading.dataset.returnTarget='';

@@ -12,7 +12,10 @@ const {markup}=require('../extension/manualSearch');
 
 const tracingHeader=[
   '/** @defgroup tracing_io I/O tracing @{ */',
-  '/** Start tracing. */ int trace_begin(void);',
+  '/** Start tracing.',
+  ' * @code extern struct gate <name>; // @param fake @endcode',
+  ' * @param name Trace name.',
+  ' */ int trace_begin(const char *name);',
   '/** End tracing. */ int trace_end(void);',
   '/** @} */'
 ].join('\n');
@@ -26,6 +29,7 @@ test('RST API groups require a unique balanced header and retain literal source 
   const link=item=>item.markdown.tokens.find(token=>token.apiGroup)?.apiGroup;
   const first=read();
   assert.deepEqual(link(first),{id:'tracing_io',file:'trace.h',total:2});
+  assert.equal(index.search({query:'gate',kind:'api'}).items[0].snippet,'extern struct gate <name>; // @param fake');
   assert.doesNotMatch(first.snippet,/doxygengroup/);
   const code=first.markdown.tokens.find(token=>token.tag==='code');
   assert.equal(code.offset,first.point.offset);
@@ -141,6 +145,8 @@ function exercise(pages,zh) {
     reply(request,pages.members);
     check(get('.preview')?.textContent.includes('trace_begin') && get('.results').textContent.includes('trace_end'),
       'read group in declaration order');
+    check(get('.api-body .api-example')?.textContent==='extern struct gate <name>; // @param fake' &&
+      get('.api-fields dt')?.textContent==='name','separate an example from real fields');
     get('.bar button').click();
     reply(messages.at(-1),pages.tracing);
     check(document.activeElement===get('.manual-markdown .md-link'),'back to group link');

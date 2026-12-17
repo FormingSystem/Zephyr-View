@@ -975,14 +975,18 @@ function apiExcerpt(body,declaration,found) {
   const fields=/^[ \t]*[@\\](?:param(?:\[[^\]\n]*\])?|retval|returns?|isr_ok|kconfig_dep|see|sa|note|warning|since|deprecated|brief|details|pre|post|ingroup|code|endcode)(?=\s|$)[ \t]*/gm;
   let start=0;
   let end=comment.length;
+  let example=false;
   for (const field of comment.matchAll(fields)) {
     if (field.index>offset && comment.slice(start,field.index).trim()) {
       end=field.index;
       break;
     }
     start=field.index+field[0].length;
+    example=/[@\\]code\b/.test(field[0]);
   }
-  return excerpt(comment.slice(start,end),offset-start)
+  const field=comment.slice(start,end);
+  if (example) return excerpt(field.replace(/[ \t]+[@\\]endcode[ \t]*$/m,''),offset-start);
+  return excerpt(field,offset-start)
     .replace(/(^|\s)[@\\](?:a|p|c|ref|b|e)\s+(?=\S)/g,'$1');
 }
 
