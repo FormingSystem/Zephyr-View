@@ -7,7 +7,7 @@ const {compiler_choices,select_compiler,choose_external_compiler,pick_cross_comp
 const {toolchain_variants}=require('./compiler_catalog');
 const {board_roots, distinct_roots, selected_root} = require('./boardRoots');
 const variables=['ZEPHYR_BASE','ZEPHYR_TOOLCHAIN_VARIANT','ZEPHYR_SDK_INSTALL_DIR','CROSS_COMPILE','BOARD_ROOT',...toolchainDirectories];
-const programs=['cmake','ninja','git','west','python','dtc','gperf','wget',...(process.platform==='win32'?['7z']:[])];
+const programs=['cmake','ninja','git','west','python','dtc','gperf','wget','openocd',...(process.platform==='win32'?['7z']:[])];
 const key=folder=>'environment.v1:'+folder.uri.toString();
 const overrides=(context,folder)=>folder?context.workspaceState.get(key(folder),{}):{};
 function resolve(context,s){

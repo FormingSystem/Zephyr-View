@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const os = require('node:os');
+const {qemu_directories} = require('./sdkHostTools');
 const fs = require('node:fs/promises');
 const {findProgram, usableProgram} = require('./hostExecutables');
 const {hasCurrentBuild} = require('./target');
@@ -61,16 +61,7 @@ async function image_sdk(cache,{variant,llvm}) {
   return sdk;
 }
 
-function qemu_directories(sdk,platform=process.platform,machine=os.machine()) {
-  if (!sdk) return [];
-  if (platform==='win32') return [path.join(sdk,'hosttools','qemu')];
-  if (platform==='darwin') return [path.join(sdk,'hosttools','usr','bin')];
-  // Linux SDK 1.x nests the host Poky sysroot under hosttools.
-  const bin=path.join('sysroots',machine+'-pokysdk-linux','usr','bin');
-  return [path.join(sdk,'hosttools',bin),path.join(sdk,bin)];
-}
-
-async function arm_emulator(target,env,tr,sdk) {
+async function arm_emulator(target,env,tr,sdk,snapshot) {
   const recorded=await recorded_program(target.cache.get('QEMU'));
   if (recorded) return recorded;
   if (target.commandDefinitions?.includes('QEMU')) throw Error(tr(
@@ -78,6 +69,10 @@ async function arm_emulator(target,env,tr,sdk) {
     '指定的 QEMU 不可用。请将 -DQEMU 设为 qemu-system-arm 可执行文件的路径，然后重新配置。'));
   // Match Zephyr's exclusive QEMU_BIN_PATH search on a cache miss.
   const alternate=env.QEMU_BIN_PATH;
+  if (!alternate && snapshot.sdkRoot && (!sdk || !path.relative(sdk,snapshot.sdkRoot))) {
+    const found=await recorded_program(snapshot.sdkTools?.['qemu-system-arm']);
+    if (found) return found;
+  }
   const directories=alternate ? alternate.split(';') : qemu_directories(sdk);
   const emulator=await findProgram('qemu-system-arm',{directories,env,includeHostPath:!alternate});
   if (emulator) return emulator;
@@ -200,7 +195,7 @@ async function automatic_configuration(vscode, context, snapshot) {
     const connection = await hc32_debug_connection(vscode,context,snapshot,executable,tr);
     return connection && {...config,...connection};
   }
-  const serverpath=await arm_emulator(target,snapshot.environment || process.env,tr,sdk);
+  const serverpath=await arm_emulator(target,snapshot.environment || process.env,tr,sdk,snapshot);
   return {type:'zephyr-gdb',request:'launch',name:config.name,cwd:config.cwd,executable,gdbPath,
     serverpath,...qemu,runToEntryPoint:'main'};
 }

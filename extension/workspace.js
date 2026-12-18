@@ -3,6 +3,7 @@
 const vscode = require('vscode');
 const path = require('node:path');
 const {locateProgram} = require('./hostExecutables');
+const {sdkInventory} = require('./sdkHostTools');
 const {overrides, programs} = require('./environment');
 const {searchDirectories} = require('./toolDirectories');
 const yaml = require('js-yaml');
@@ -141,6 +142,23 @@ async function inspectWorkspace(provider,context,discovery,hostPaths = {}) {
   return {folder,build,target,manifest,tools,toolOrigins,invalidTools,toolDirectories,systemPath,checkout:source};
 }
 
+// Run after workspaceLocations.apply, which resolves the active SDK and
+// discards caches belonging to other applications, boards or checkouts.
+async function applySdkHostTools(s) {
+  const root = vscode.workspace.isTrusted && s.folder && s.environment?.ZEPHYR_SDK_INSTALL_DIR;
+  const names = [...programs, 'qemu-system-arm'];
+  Object.assign(s, await sdkInventory(root, names));
+  for (const name of programs) {
+    if (s.toolOrigins[name] === 'sdk') {
+      delete s.toolOrigins[name];
+      s.tools[name] = undefined;
+    }
+    if (!s.sdkTools[name] || s.tools[name] || s.saved?.[name] || s.toolOrigins[name] === 'override') continue;
+    s.tools[name] = s.sdkTools[name];
+    s.toolOrigins[name] = 'sdk';
+  }
+}
+
 function plannedInputs(app, configure) {
   const names = new Map([['CONF_FILE', 'prj.conf'], ['EXTRA_CONF_FILE', ''],
     ['DTC_OVERLAY_FILE', ''], ['EXTRA_DTC_OVERLAY_FILE', '']]);
@@ -165,4 +183,4 @@ async function buildFiles({target, setup, build}) {
   return unique.filter((uri, index) => present[index]);
 }
 
-module.exports = {inspectWorkspace, buildFiles, explicitSource, workspaceManifest};
+module.exports = {inspectWorkspace, applySdkHostTools, buildFiles, explicitSource, workspaceManifest};

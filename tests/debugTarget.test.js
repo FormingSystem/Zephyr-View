@@ -98,8 +98,8 @@ async function automaticTarget(t) {
     ['CMAKE_GDB',host],['QEMU',qemu],['Zephyr-sdk_DIR',path.join(root,'current','cmake')],
     ['ZEPHYR_SDK_INSTALL_DIR',path.join(root,'other')]]);
   const target={buildDir,cache,generated:true,board:'mps2/an386',runnerData:{config:{gdb:host}}};
-  const configure=environment=>automatic_configuration(vscode,{},{
-    target,environment,setup:{app:root,cacheStatus:'current'}
+  const configure=(environment,inventory)=>automatic_configuration(vscode,{},{
+    target,environment,setup:{app:root,cacheStatus:'current'},...inventory
   });
   return {root,target,cache,configure,binary,host,qemu,sdk,cross};
 }
@@ -268,6 +268,19 @@ test('ARM emulator discovery matches current and legacy host tool directories',(
     const folder='sysroots/'+machine+'-pokysdk-linux/usr/bin';
     assert.deepEqual(qemu_directories(sdk,'linux',machine),[path.join(sdk,'hosttools',folder),path.join(sdk,folder)]);
   }
+});
+
+test('automatic debug reuses SDK inventory only for the selected image and respects QEMU overrides',async t=>{
+  const {root,cache,configure,binary,qemu}=await automaticTarget(t);
+  const installed=await binary('current/hosttools/bin/qemu-system-arm');
+  const inventory={sdkRoot:path.join(root,'current'),sdkTools:{'qemu-system-arm':installed}};
+  const server=async (env={PATH:''})=>(await configure(env,inventory)).serverpath;
+  assert.equal(await server(),qemu);
+  cache.delete('QEMU');
+  assert.equal(await server(),installed);
+  await assert.rejects(server({QEMU_BIN_PATH:path.join(root,'missing')}),/QEMU_BIN_PATH/);
+  inventory.sdkRoot=path.join(root,'other');
+  await assert.rejects(server(),/qemu-system-arm/);
 });
 
 test('automatic debug respects QEMU overrides and recovers from a stale probe in the configured SDK',async t=>{

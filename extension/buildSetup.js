@@ -308,13 +308,14 @@ function buildEnv(s) {
   const explicit = Object.entries(s.saved || {}).filter(([name, file]) =>
     file && file === s.tools?.[name] && path.isAbsolute(file)).map(([,file]) => path.dirname(file));
   const detected = [...(s.systemPath || [])];
-  const defaults = [];
+  const defaults = [], sdk = [];
   for (const [name, file] of Object.entries(s.tools || {})) {
     if (!file || !path.isAbsolute(file)) continue;
-    const directories = s.toolOrigins?.[name] === 'platform' ? defaults : detected;
+    const origin = s.toolOrigins?.[name];
+    const directories = origin === 'sdk' ? sdk : origin === 'platform' ? defaults : detected;
     directories.push(path.dirname(file));
   }
-  detected.push(...defaults);
+  detected.push(...defaults, ...sdk);
   // Make discovered helpers available to CMake and west even when the editor started outside a shell.
   const localPython = [s.tools?.python, s.tools?.west].filter(file =>
     file && path.isAbsolute(file) && path.basename(path.dirname(path.dirname(file))) === '.venv').map(file => path.dirname(file));
