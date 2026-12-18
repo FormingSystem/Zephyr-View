@@ -2133,12 +2133,16 @@ test('UML canvas links declarations and directional edges to source at narrow an
         '<body><nav></nav><main></main>'+scripts+'<script>'+check_header_navigation.toString()+';'+check_class_finder.toString()+';'+check_adjacent_picker.toString()+';'+check_parallel_fields.toString()+';'+check_group_ports.toString()+';'+check_type_path.toString()+';('+exercise.toString()+')()</script></body></html>';
       await fs.writeFile(path.join(dir,theme+'.html'),page);
     }
-    const frames=themes.flatMap(theme=>widths.map(width=>'<iframe width="'+width+'" height="680" src="'+theme+'.html"></iframe>'));
-    const file=path.join(dir,'test.html');
-    await fs.writeFile(file,'<!doctype html><pre id="out"></pre><script>const results=[];onmessage=e=>{results.push(e.data);out.textContent=JSON.stringify(results)}</script>'+frames.join(''));
-    const {stdout}=await promisify(execFile)(chrome,['--headless','--disable-gpu','--disable-extensions','--no-first-run',
-      '--window-size=1920,1080','--user-data-dir='+path.join(dir,'profile'),'--virtual-time-budget=5000','--dump-dom',pathToFileURL(file).href],
-      {windowsHide:true,maxBuffer:1024*1024,timeout:30000});
-    const results=JSON.parse(stdout.match(/<pre id="out">([^<]*)<\/pre>/)?.[1]||'[]');
-    for(const width of widths) for(const theme of themes) assert.deepEqual(results.find(r=>r.width===width && r.theme===theme),{width,theme,ok:true});
+    // Each frame exercises a full studio. Run one theme at a time so slow
+    // hosts do not need to render eight canvases inside one Chrome timeout.
+    for (const theme of themes) {
+      const frames=widths.map(width=>'<iframe width="'+width+'" height="680" src="'+theme+'.html"></iframe>');
+      const file=path.join(dir,'test-'+theme+'.html');
+      await fs.writeFile(file,'<!doctype html><pre id="out"></pre><script>const results=[];onmessage=e=>{results.push(e.data);out.textContent=JSON.stringify(results)}</script>'+frames.join(''));
+      const {stdout}=await promisify(execFile)(chrome,['--headless','--disable-gpu','--disable-extensions','--no-first-run',
+        '--window-size=1920,1080','--user-data-dir='+path.join(dir,'profile-'+theme),'--virtual-time-budget=5000','--dump-dom',pathToFileURL(file).href],
+        {windowsHide:true,maxBuffer:1024*1024,timeout:30000});
+      const results=JSON.parse(stdout.match(/<pre id="out">([^<]*)<\/pre>/)?.[1]||'[]');
+      for (const width of widths) assert.deepEqual(results.find(r=>r.width===width && r.theme===theme),{width,theme,ok:true});
+    }
   });
