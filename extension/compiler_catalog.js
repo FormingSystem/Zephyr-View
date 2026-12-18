@@ -19,11 +19,11 @@ function fileVersion(file,info) {
   return JSON.stringify([file,...[info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].map(String)]);
 }
 
-// Windows can give two writes (including directory changes) the same
-// timestamp within a ~16 ms tick. Decide at stat time, before a slow read
-// can span that tick. Until two ticks have elapsed, share pending I/O only.
+// Both Linux and Windows can give consecutive writes the same timestamp.
+// Decide at stat time, before a slow read can span the filesystem tick.
+// Share only pending I/O within the 32 ms window (two 16 ms ticks).
 function settledVersion(info) {
-  return process.platform!=='win32' || Date.now()-Math.max(Number(info.mtimeMs),Number(info.ctimeMs))>32;
+  return Date.now()-Math.max(Number(info.mtimeMs),Number(info.ctimeMs))>32;
 }
 
 // Several SDKs use one checkout and several views read one generated config.

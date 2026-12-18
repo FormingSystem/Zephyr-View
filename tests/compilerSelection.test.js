@@ -1436,7 +1436,7 @@ test('parallel SDKs share checkout version probes but a new version wins during 
   assert.equal(largeReads,2,'a completed oversized read is not retained');
 });
 
-test('Windows SDK refreshes see edits made within a single filesystem tick', {skip:process.platform!=='win32'},async t=>{
+test('SDK refreshes see edits made within a single filesystem tick',async t=>{
   const {root,base,sdk,s,gcc}=await fixture(t);
   s.setup.cacheStatus='current';
   s.target.generated=true;
