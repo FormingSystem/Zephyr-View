@@ -12,6 +12,8 @@
 
 在 [GitHub 预发布页](https://github.com/FormingSystem/Zephyr-View/releases) 展开 **Assets**，按运行插件的系统下载文件名带有 **Windows**、**Linux** 或 **macOS** 的 `.vsix`。打开 VS Code 的「扩展 → … → 从 VSIX 安装…」并选择它。安装后，扩展列表中的名称会标明平台，例如 `Zephyr View (Windows)`。
 
+**升级**　按 `F1` 运行 **Zephyr View: 检查 GitHub 更新**。旧版缺少该命令时，按上面的步骤手动安装一次新版 VSIX，保留已有设置。[查看更新流程和检查范围](GETTING_STARTED.md#更新-zephyr-view)
+
 工作台和调试侧栏中的本地路径统一使用 `/`，例如 `samples/hello_world`。Windows 的「输入路径」也接受从资源管理器复制的 `\` 写法。
 
 点 VS Code 活动栏的 **Zephyr View**，侧栏只读取当前工程和目标，保留正在编辑的文件。点侧栏的**打开构建页**，工作台会探测构建环境，供你选择应用、开发板、构建方式和工具链。顶栏的**工作区**管理工具与 west 环境，**工程配置**打开 Kconfig 和设备树，**模块**管理工程依赖。切换页面会复用工作台。打开源码后，左栏仍可配置、构建和调试。点击状态栏中的目标可返回构建表单。

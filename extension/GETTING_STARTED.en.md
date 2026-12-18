@@ -10,6 +10,16 @@ When a page takes time to load, look below the toolbar for the current step, suc
 
 ![Build form opened from the sidebar](guides/media/workbench-native-build-zh.png)
 
+## Update Zephyr View
+
+1. Press `F1` and run **Zephyr View: Check for Updates on GitHub**. For a first installation or an older version without the command, expand **Assets** on [GitHub Releases](https://github.com/FormingSystem/Zephyr-View/releases). Download the Windows, Linux or macOS `.vsix` for the system running the extension. Choose **Extensions → … → Install from VSIX…** and select it. You can install over an existing version.
+2. Check the current version, new version, platform and **Stable** or **Preview** label in the notification. Choose **Release Notes** to review changes. When ready, choose **Download and Install**. Run the command again if you dismissed the notification.
+3. VS Code installs the package after SHA-256 verification. Save your work and choose **Reload Window**. Running the check again later brings back the reload prompt.
+
+The `zephyrWorkbench.checkGitHubUpdates` setting is off by default. Enable it to check GitHub Releases once a day, including previews. Installation and window reload each require confirmation. Background network errors stay silent. Run a manual check to see feedback.
+
+If the notification says no verified package is available yet, one of the three platform packages may be missing or the release checks may still need to pass. Try again later. If a download fails, check the connection and target platform, then download the matching VSIX manually from the release page. Updating the extension leaves the project SDK and Python installation unchanged.
+
 ## Make a writable copy
 
 Press `F1` in VS Code and run **Zephyr View: Copy Tutorial Examples…**. Choose a writable directory, then select **Open examples in a new window**. The new `zephyr-view-examples` folder contains the following exercises.

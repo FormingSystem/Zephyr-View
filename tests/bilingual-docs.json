@@ -1,6 +1,6 @@
 {
   "AGENTS.md": "c6cddadcaebd6faf8bd711105793c89e760271b626a4b94665ddc43310f3966c",
-  "README.md": "4ce532917f0785b28ec4e0a0e535e1dffe41d2ba4bb11e9270360937e4797ede",
+  "README.md": "3c0c09b04277e093d47d9ef95e0b29c4ba0448a2f20eb479bdc3958839102106",
   "design/README.md": "467dd7fdcb95cc267bd21467f2ff2b031fcbb3041c6baf5a0a2e058084df3604",
   "design/acceptance-0.2.0.md": "751a07079270856c708ce1709ef38a32d458697ea7dfbb437e0fac33e906b1cb",
   "design/interaction.md": "bdaeea259db8075d2db086ae973a1acc936ad1505d8f43d9c3de392d783ad8e9",
@@ -31,8 +31,8 @@
   "design/review/uml-modeling.md": "18a59d06da3ea88fca16b2a3befdbb9a3526355c0c9243afab2baf71fdcc2136",
   "design/review/visual-development-audit.md": "fc7d6c29f2c50a716933f75625305627e2d8b5e1326773c121fa30a586001df7",
   "design/review/workbench-debug.md": "44320e34b20b46b2f000418e17908567257dff94805a95643f95ba5ef1ca100e",
-  "extension/GETTING_STARTED.md": "68f82cc5ae23a881d955e76761a6e52f0fca2b230950927a27be36cf3bab564f",
-  "extension/README.md": "f34da2fd1561be90239691f3b357538e97f8fa164e5b0d990dffc2d4fb97f881",
+  "extension/GETTING_STARTED.md": "f71ca60233805a2d04253b60a265c219f4fdc363a21ff589efe0de880b368e2b",
+  "extension/README.md": "21f6ec76685929a71bb71569fabe2b084ed3007640c4587f25a5d568bc584d90",
   "extension/guides/build-troubleshooting.md": "df2b343e22615978b6817a8f77c4b6cbb128c372c3a3cf5ddbf5536c7ab3054f",
   "extension/guides/cmake-integration.md": "55f6d10122b01ea725d19c99a66a6c24c7cfc0c1d8c7367ff57af11ee302a4ae",
   "extension/guides/gdb-debugger.md": "073e04f76717c12d7916c6236d868e74f9e59b907c4fb8b921ce8db8834883dc",

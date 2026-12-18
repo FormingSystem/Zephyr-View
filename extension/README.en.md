@@ -12,6 +12,8 @@ Build Zephyr firmware with west or CMake, inspect board targets, manage modules,
 
 Expand **Assets** on the [GitHub preview page](https://github.com/FormingSystem/Zephyr-View/releases). Download the `.vsix` labelled **Windows**, **Linux** or **macOS** for the system running the extension. In the VS Code Extensions view, choose **… → Install from VSIX…** and select the file. The installed name includes the platform, for example `Zephyr View (Windows)`.
 
+**To update**, press `F1` and run **Zephyr View: Check for Updates on GitHub**. If an older version lacks the command, install a newer VSIX manually once as described above. Your settings carry over. [How updates work and what the check covers](GETTING_STARTED.en.md#update-zephyr-view)
+
 Local paths in the workbench and debug sidebar use `/`, as in `samples/hello_world`. On Windows, the path entry fields also accept `\` when pasting from File Explorer.
 
 Select **Zephyr View** in the Activity Bar. The sidebar reads the current project and target while keeping your editor in place. Select **Open Build** to detect the build environment and choose the application, board, build method and toolchain. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. These pages share one editor tab. While editing source, use the sidebar to configure, build or debug. Select the target in the status bar to return to Build.

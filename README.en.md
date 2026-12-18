@@ -12,6 +12,8 @@ Configure, build and debug Zephyr applications in VS Code. Use a west workspace 
 
 Expand **Assets** on the release page and download `Zephyr-View-<platform>-<version>.vsix` for the system running the extension (**Windows**, **Linux** or **macOS**). In the VS Code Extensions view, choose **… → Install from VSIX…** and select the file. All three packages share one extension ID, so you can upgrade in place.
 
+**Update an existing installation** by pressing `F1` and running **Zephyr View: Check for Updates on GitHub**. If your version lacks this command, install a newer VSIX manually once as described above. For subsequent updates, check the version and platform in the notification, choose **Download and Install**, then confirm **Reload Window**. [Update frequency and troubleshooting](extension/GETTING_STARTED.en.md#update-zephyr-view)
+
 Start with [Getting started](extension/GETTING_STARTED.en.md) for step-by-step animations, a buildable application and local module, and an out-of-tree board and SoC example.
 
 Open **Zephyr View** in the Activity Bar. The sidebar shows the current project and target and keeps the active editor in place. Select **Open Build** to detect the build environment. While editing code, the sidebar keeps Configure, Build and Debug within reach. Workspace shows the environment available to the build process. Build shows the inputs for the next configure alongside the last values recorded by CMake. Select a board to see the detected board DTS. In Project configuration, expand the application's graph and double-click a Kconfig symbol or hardware node to edit it in place. Drag the canvas to pan, use Ctrl + wheel to zoom, then save a copy or write the reviewed changes to the application configuration.

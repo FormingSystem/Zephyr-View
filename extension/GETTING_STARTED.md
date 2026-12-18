@@ -10,6 +10,16 @@
 
 ![从侧栏打开当前应用的构建表单](guides/media/workbench-native-build-zh.png)
 
+## 更新 Zephyr View
+
+1. 按 `F1` 运行 **Zephyr View: 检查 GitHub 更新**。初次安装或旧版没有该命令时，先从 [GitHub 发行页](https://github.com/FormingSystem/Zephyr-View/releases) 的 **Assets** 下载与扩展运行系统匹配的 Windows、Linux 或 macOS 版 `.vsix`，在「扩展 → … → 从 VSIX 安装…」中选中它。旧版可以直接覆盖安装。
+2. 核对通知中的当前版本、新版本、平台及**正式版**或**预发布版**标记。点**发行说明**查看变更。决定更新后，点**下载并安装**。如果已关闭通知，再运行一次检查命令。
+3. 下载通过 SHA-256 校验后由 VS Code 安装。保存工作，再点**重新加载窗口**。稍后再运行检查命令也可以重新显示重载提示。
+
+设置 `zephyrWorkbench.checkGitHubUpdates` 默认关闭。开启后，扩展每天检查一次 GitHub 发行版，包含预发布版。安装和重载分别需要确认。后台检查无法联网时不会弹出错误，手动检查可以查看反馈。
+
+如果提示暂时没有通过验证的安装包，可能是三个平台的附件尚未齐全，或该次发行的验证尚未通过。稍后重试。若下载失败，核对网络和目标平台，再从发行页手动获取对应的 VSIX。更新扩展不会替你升级工程的 SDK 或 Python。
+
 ## 先准备一个可以修改的副本
 
 在 VS Code 按 `F1`，运行 **Zephyr View: 复制入门示例…**，选择一个可写目录，然后点 **在新窗口打开示例**。生成的 `zephyr-view-examples` 中包含以下练习。
