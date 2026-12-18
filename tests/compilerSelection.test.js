@@ -44,6 +44,12 @@ async function put(dir,name,contents='') {
   return file;
 }
 
+// Exercise warm-cache limits on settled fixtures without sleeping on CI.
+function settledClock(t) {
+  const now=Date.now;
+  t.mock.method(Date,'now',()=>now()+1000);
+}
+
 async function fixture(t) {
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'zephyr-compiler-'));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
@@ -496,6 +502,7 @@ test('manual prefixed GCC selection checks the host executable, file prefix and 
 });
 
 test('SDK views share target flags until the generated configuration changes',async t=>{
+  settledClock(t);
   const {s,root}=await fixture(t);
   s.setup.cacheStatus='current';
   s.target.generated=true;
@@ -1355,6 +1362,7 @@ test('SDK version constraints and recorded SDK family remain visible to discover
 });
 
 test('concurrent SDK catalogs share scripts and image checks while preserving target configurations and paths',async t=>{
+  settledClock(t);
   const {sdk,base,gcc}=await fixture(t);
   const alias=process.platform==='win32'?sdk.replace(/^[A-Z]:/,drive=>drive.toLowerCase()):sdk+'/.';
   await put(sdk,'cmake/Zephyr-sdkConfigVersion.cmake','# package version');
@@ -1428,7 +1436,48 @@ test('parallel SDKs share checkout version probes but a new version wins during 
   assert.equal(largeReads,2,'a completed oversized read is not retained');
 });
 
+test('Windows SDK refreshes see edits made within a single filesystem tick', {skip:process.platform!=='win32'},async t=>{
+  const {root,base,sdk,s,gcc}=await fixture(t);
+  s.setup.cacheStatus='current';
+  s.target.generated=true;
+  const config=await put(s.build.fsPath,'zephyr/.config','CONFIG_ARCH="arm"');
+  const rule=arch=>'if(ARCH STREQUAL arm)\nset(triple '+arch+'-none-eabi)\nendif()';
+  const script=await put(sdk,'cmake/zephyr/llvm/target.cmake',rule('armv7'));
+  await put(sdk,'llvm/bin/clang'+exe,host_image);
+  const stat=fs.stat;
+  const tick=Date.now();
+  let now=tick;
+  t.mock.method(Date,'now',()=>now);
+  t.mock.method(fs,'stat',async(file,options)=>{
+    const info=await stat(file,options);
+    if (options?.bigint && [root,config,script,gcc].includes(file)) {
+      info.mtimeMs=info.ctimeMs=BigInt(tick);
+      info.mtimeNs=info.ctimeNs=BigInt(tick)*1000000n;
+    }
+    return info;
+  });
+  const families=async()=>(await catalog.sdk_catalog(sdk,base,{arch:'arm'})).options.map(row=>row.label);
+  const facts=()=>catalog.board_facts(s,s.environment);
+  assert.equal((await facts()).arch,'arm');
+  assert.deepEqual(await families(),['GNU · arm-zephyr-eabi','LLVM · Clang · armv7-none-eabi']);
+  assert.deepEqual(await catalog.sdk_directories(root),[sdk]);
+
+  await fs.writeFile(config,'CONFIG_ARCH="arc"');
+  await fs.writeFile(script,rule('armv8'));
+  await fs.writeFile(gcc,Buffer.alloc(host_image.length));
+  const other=path.join(root,'zephyr-sdk-extra');
+  await put(other,'sdk_version','1.0');
+  await put(other,'cmake/Zephyr-sdkConfig.cmake','# package');
+  now+=1000;
+  const current=await facts();
+  assert.equal(current.arch,'arc');
+  assert.deepEqual(await families(),['LLVM · Clang · armv8-none-eabi']);
+  assert.deepEqual(new Set(await catalog.sdk_directories(root)),new Set([sdk,other]));
+  assert.equal(await facts(),current,'the settled version is reusable');
+});
+
 test('checkout, package and compiler views share only current declarations across SDK refreshes',async t=>{
+  settledClock(t);
   const {base,root,sdk}=await fixture(t);
   const host=await put(base,'cmake/modules/FindHostTools.cmake',
     'find_package(Zephyr-sdk 1.0)\nset(TOOLCHAIN_VARIANT_COMPILER gnu)');
@@ -1462,6 +1511,7 @@ test('checkout, package and compiler views share only current declarations acros
   const other=path.join(root,'zephyr-sdk-second');
   await put(other,'sdk_version','1.0');
   const config=await put(other,'cmake/Zephyr-sdkConfig.cmake','# ready');
+  await fs.utimes(root,later,later);
   assert.deepEqual(new Set(await catalog.sdk_directories(root)),new Set([sdk,other]));
   await fs.unlink(config);
   assert.deepEqual(await catalog.sdk_directories(root),[sdk]);
@@ -1476,6 +1526,7 @@ test('checkout, package and compiler views share only current declarations acros
 });
 
 test('warm SDK and variant pickers share names but recheck children and retry unreadable directories',async t=>{
+  settledClock(t);
   const {base,root,sdk}=await fixture(t);
   const parent=path.join(base,'cmake','toolchain');
   const vendor=path.join(parent,'vendor');
@@ -1568,6 +1619,7 @@ test('an interrupted SDK metadata read fails all waiters and the next scan retri
 });
 
 test('warm SDK pickers reuse valid image headers but recheck versions, access and explicit selections', async t=>{
+  settledClock(t);
   const {sdk,base,gcc}=await fixture(t);
   const clang=await put(sdk,'llvm/bin/clang'+exe,host_image);
   const scan=async()=>(await catalog.sdk_catalog(sdk,base,{arch:'arm',config:new Map()})).options.map(row=>row.path);
@@ -1860,6 +1912,7 @@ test('SDK EXACT honors a package version file comparing the original strings',as
 });
 
 test('SDK compatibility follows CMake precedence for -version.cmake before Version.cmake',async t=>{
+  settledClock(t);
   const {base,sdk}=await fixture(t);
   await put(base,'cmake/modules/FindHostTools.cmake',
     'find_package(Zephyr-sdk 1.0)\nset(TOOLCHAIN_VARIANT_COMPILER ${_compiler})');
@@ -1880,6 +1933,8 @@ test('SDK compatibility follows CMake precedence for -version.cmake before Versi
   await fs.unlink(dash);
   assert.equal((await pick()).reason,'unsupported','fall back to Version.cmake after removal');
   await fs.writeFile(classic,floor('1.0'));
+  const later=new Date(Date.now()+5000);
+  await fs.utimes(classic,later,later);
   assert.deepEqual(await variants(),['gnu','llvm']);
   await fs.writeFile(dash,floor('1.1'));
   assert.equal((await pick()).reason,'unsupported','a new -version.cmake supersedes a cached Version.cmake');

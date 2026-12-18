@@ -19,6 +19,13 @@ function fileVersion(file,info) {
   return JSON.stringify([file,...[info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].map(String)]);
 }
 
+// Windows can give two writes (including directory changes) the same
+// timestamp within a ~16 ms tick. Decide at stat time, before a slow read
+// can span that tick. Until two ticks have elapsed, share pending I/O only.
+function settledVersion(info) {
+  return process.platform!=='win32' || Date.now()-Math.max(Number(info.mtimeMs),Number(info.ctimeMs))>32;
+}
+
 // Several SDKs use one checkout and several views read one generated config.
 // Share only the pending stat: a later probe must see file replacement even
 // while a slow read of the preceding version is still in flight.
@@ -28,7 +35,7 @@ function metadataVersion(file) {
     let info;
     try {info=await fs.stat(source,{bigint:true});}
     catch (error) {if (unavailable(error)) return; throw error;}
-    if (info.isFile()) return {source,key:fileVersion(source,info),size:info.size};
+    if (info.isFile()) return {source,key:fileVersion(source,info),size:info.size,settled:settledVersion(info)};
   });
 }
 
@@ -40,7 +47,7 @@ async function readDeclaration(version) {
   if (!version) return '';
   const {source,key,size}=version;
   if (size>64n*1024n) return probeCompilerPath('large-declaration',key,()=>text(source));
-  return toolchainDeclarations.read(key,()=>text(source),Boolean);
+  return toolchainDeclarations.read(key,()=>text(source),value=>version.settled && Boolean(value));
 }
 
 // Reading four bytes distinguishes the host format without running a compiler.
@@ -68,7 +75,7 @@ async function executable(file, cache) {
     const version=await metadataVersion(file);
     if (!version) return false;
     if (!cache) return await hostFormat(file);
-    return await cache.read(version.key,()=>hostFormat(file),Boolean);
+    return await cache.read(version.key,()=>hostFormat(file),value=>version.settled && Boolean(value));
   } catch {return false;}
 }
 
@@ -143,7 +150,7 @@ async function buildFacts(file) {
     if (!arch) return;
     const config=Object.freeze({get:name=>selected.get(name),has:name=>selected.has(name)});
     return Object.freeze({arch,source:'.config',config,target:selected.get('CONFIG_BOARD_TARGET')});
-  },value=>Boolean(value) && size<=4n*1024n*1024n);
+  },value=>version.settled && Boolean(value) && size<=4n*1024n*1024n);
 }
 
 async function board_facts(s, env) {
@@ -972,12 +979,13 @@ async function readCandidateNames(dir, kind) {
     const info=await fs.stat(dir,{bigint:true});
     if (!info.isDirectory()) return [];
     const key=kind+':'+fileVersion(dir,info);
+    const settled=settledVersion(info);
     return await compilerDirectories.read(key,async()=>{
       const files=await fs.readdir(dir,{withFileTypes:true});
       const entries=files.filter(candidates[kind]);
       if (kind==='packages') return entries.map(item=>({name:item.name,link:item.isSymbolicLink()}));
       return entries.map(item=>item.name);
-    });
+    },()=>settled);
   } catch (error) {
     if (unavailable(error)) return [];
     throw error;
