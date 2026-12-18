@@ -59,6 +59,8 @@ function documentHtml(view, base, title) {
     .replace('aria-label="关闭"','aria-label="Close"')
     .replace('本地工作区','Local workspace');
   const policy=`default-src 'none'; img-src ${view.cspSource}; style-src ${view.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src https://api.github.com https://gitee.com`;
+  const startup = chinese ? '正在打开工作台… 若长时间没有响应，请再次点击侧栏中的入口。' :
+    'Opening the workbench… If it does not respond, select the page again in the sidebar.';
   const bundled = typeof ZEPHYR_BUNDLED !== 'undefined' && ZEPHYR_BUNDLED;
   return template.replace('lang="zh-CN"', `lang="${chinese?'zh-CN':'en'}" data-path-platform="${process.platform}"`).replace('<title>',`<meta http-equiv="Content-Security-Policy" content="${policy}"><title>`)
     .replace('href="marketplace-icon.png"',`href="${asset('marketplace-icon.png')}"`)
@@ -72,6 +74,7 @@ function documentHtml(view, base, title) {
     .replace('<body>',`<link rel="stylesheet" href="${asset('workbench.css')}"><link rel="stylesheet" href="${asset('threadStudio/studio.css')}"><body>`)
     .replace(/<title>[^<]*<\/title>/,'<title>'+title+'</title>')
     .replace('交互设计稿 · 示例数据',title)
+    .replace('<main id="main">', `<main id="main"><p class="workbench-loading" role="status">${startup}</p>`)
     .replace(/<script src=[\s\S]+?<\/body>/,workbenchScriptTags(asset, nonce, bundled)+'</body>');
 }
 
@@ -290,7 +293,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     const readinessRequest = page === 'build' ? requestedReadiness : undefined;
     const pickBoard = page === 'build' && Boolean(boardPickerFolder) && boardPickerFolder === s.folder?.uri.toString();
     const owner = panel, destination = page;
-    const delivered = await panel.webview.postMessage({page,readinessRequest,pickBoard,threadScope,threadState,studioDetached:configurationWindow.detached,studioPresentation:configurationWindow.presentation,studioRestore:transfer?.state,inspector:requestedInspector,version,language:vscode.env.language,method:method(s),
+    const contents = {page,readinessRequest,pickBoard,threadScope,threadState,studioDetached:configurationWindow.detached,studioPresentation:configurationWindow.presentation,studioRestore:transfer?.state,inspector:requestedInspector,version,language:vscode.env.language,method:method(s),
       folder:s.folder?.uri.fsPath, app:s.setup.app, board:s.setup.board, projectBoard:s.setup.projectBoard, build:s.build?.fsPath,
       system:s.setup.system,defaultImage:currentSystem?.main?.name,images:currentSystem?.domains?.map(image=>image.name),
       plan:previewPlan(s.setup.plan), parallelism:s.setup.parallelism, argsText:s.setup.argsText,error:s.setup.error, conflict:s.setup.conflict, canConfigure:s.setup.canConfigure, canBuild:s.setup.canBuild,
@@ -312,7 +315,15 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       environmentRegistration:registrationScopes().length > 0 && registrationCandidates(variables).length > 0,
       environmentCacheStatus:s.setup.cacheStatus,overrides:Object.keys(s.saved),inputs:s.inputs||[],symbols,selectedModules,includedInputs:s.setup.includedFragments||[],
       root:s.manifest.root?.fsPath, manifest:s.manifest.uri?.fsPath, invalid:s.manifest.invalid, manifestScope:s.manifest.scope,
-      variants,moduleScope:s.folder?modules.scope(s,method(s)):null,moduleRows,moduleBuild,projects:graphProjects||s.manifest.projects, files:s.files.map(f=>f.fsPath), trusted:vscode.workspace.isTrusted});
+      variants,moduleScope:s.folder?modules.scope(s,method(s)):null,moduleRows,moduleBuild,projects:graphProjects||s.manifest.projects, files:s.files.map(f=>f.fsPath), trusted:vscode.workspace.isTrusted};
+    let delivered = await owner.webview.postMessage(contents);
+    // A reveal can race the renderer coming back. Retry once without re-reading
+    // the SDK or delivering an obsolete page to a replacement editor.
+    if (delivered === false && current()) {
+      await new Promise(resolve => setImmediate(resolve));
+      if (!current() || owner !== panel) return;
+      delivered = await owner.webview.postMessage(contents);
+    }
     // A later refresh can start before the webview acknowledges this page.
     // Keep the identities and file indices of the last delivered page together.
     if (delivered && owner === panel && (!displayed || version > displayed.version)) {
@@ -776,6 +787,12 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if (panel) {
       const alreadyVisible = panel.visible;
       panel.reveal(panel.viewColumn);
+      // Only an explicit open may restart an interrupted first load. Retained
+      // editors that already signalled ready own their unsaved form state.
+      if (!ready) {
+        panel.webview.html = documentHtml(panel.webview, base, title);
+        return;
+      }
       if (alreadyVisible) return safeRefresh();
       return;
     }
@@ -938,6 +955,7 @@ function registerWorkbench(context, provider) {
     threadHost.runtime.onDidChange(()=>sidebar.refresh()));
   context.subscriptions.push(ide,sidebar,ide.onDidChange(() => sidebar.refresh()),
     vscode.commands.registerCommand('zephyrWorkbench.show',open),
+    vscode.commands.registerCommand('zephyrWorkbench.showWorkspace', () => open('workspace')),
     vscode.commands.registerCommand('zephyrWorkbench.build',() => Promise.resolve(commands('build','',provider.folder()?.uri.toString() || '')).catch(report)),
     vscode.commands.registerCommand('zephyrWorkbench.threads', () => open('threads')),
     vscode.commands.registerCommand('zephyrWorkbench.probeSupport', runner => open('workspace',{probes:{id:runnerProfile(runner)}})),

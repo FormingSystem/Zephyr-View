@@ -115,6 +115,12 @@
         "category": "Zephyr View"
       },
       {
+        "command": "zephyrWorkbench.showWorkspace",
+        "title": "%showWorkspace%",
+        "category": "Zephyr View",
+        "icon": "$(folder-opened)"
+      },
+      {
         "command": "zephyrWorkbench.show",
         "title": "%show%",
         "category": "Zephyr View"
@@ -162,6 +168,11 @@
         {"command": "zephyrWorkbench.openProgrammingStudio", "when": "editorLangId == c || editorLangId == cpp", "group": "navigation"}
       ],
       "view/title": [
+        {
+          "command": "zephyrWorkbench.showWorkspace",
+          "when": "view == zephyrWorkbench.navigation",
+          "group": "navigation@1"
+        },
         {
           "command": "zephyrWorkbench.chooseBuild",
           "when": "view == zephyrWorkbench.target",

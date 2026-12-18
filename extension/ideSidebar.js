@@ -174,7 +174,15 @@ class SidebarSession {
     if (this.disposed || !message || typeof message.action !== 'string') return;
     try {
       if (message.action === 'ready') {
-        if (this.ready) return;
+        // VS Code can recreate the document without replacing its WebviewView.
+        // A successful delivery to the previous document does not cover this one.
+        this.delivery = undefined;
+        if (this.ready && this.view.visible && this.snapshot) {
+          const nav = this.navigation();
+          if (!nav || (nav.folder === this.snapshot.folder && nav.revision === this.snapshot.revision)) {
+            return await this.publish(this.snapshot);
+          }
+        }
         this.ready = true;
         return await this.refresh();
       }

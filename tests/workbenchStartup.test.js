@@ -76,7 +76,13 @@ function setup(t, targetRead, language='en') {
       registerWebviewViewProvider(_,bridge) { state.resolve = () => bridge.resolveWebviewView(sidebar); return idle(); },
       createWebviewPanel() { const panel = view(); panels.push(panel); return panel; }
     },
-    commands:{registerCommand:idle,executeCommand:(...args)=>state.commands.push(args)},
+    commands:{
+      registerCommand(name, run) {
+        if (name === 'zephyrWorkbench.showWorkspace') state.openWorkspace = run;
+        return idle();
+      },
+      executeCommand:(...args)=>state.commands.push(args)
+    },
     debug:{registerDebugAdapterTrackerFactory:idle,onDidStartDebugSession:idle,onDidTerminateDebugSession:idle,onDidChangeActiveDebugSession:idle},
     Task:class { constructor(definition) { this.definition = definition; } }, ProcessExecution:class {},
     TaskRevealKind:{}, TaskPanelKind:{}, tasks:{onDidEndTask:idle,onDidEndTaskProcess:idle,executeTask:task=>tasks.push(task)}
@@ -130,6 +136,7 @@ for (const language of ['en','zh-cn']) {
     await host.send('goBuild');
     const [panel]=host.panels;
     const html=panel.webview.html;
+    assert.ok(html.includes(zh?'请再次点击侧栏中的入口':'select the page again in the sidebar'));
     assert.ok(html.includes(zh?'aria-label="关闭"':'aria-label="Close"'));
     assert.ok(html.includes(zh?'aria-label="工作台外观"':'aria-label="Workbench appearance"'));
     if (!zh) assert.doesNotMatch(html.replace(/(?:href|src)="[^"]*"/g,''),/[\u4e00-\u9fff]/u);
@@ -362,6 +369,45 @@ test('a failed delivery or late acknowledgement cannot remap displayed file indi
   await panel.send({...link, version:delayed});
   await panel.send({...link, version:newest});
   assert.deepEqual(host.commands.map(([, file]) => file.fsPath), ['/watch.c', '/new.c']);
+});
+
+test('the native Workspace command opens before sidebar ready and reuses a working editor after diagnostics', async t => {
+  const host = setup(t);
+  await host.openWorkspace();
+  const [panel] = host.panels;
+  await panel.send({action:'ready'});
+  assert.equal(panel.messages.at(-1).page, 'workspace');
+  const document = panel.webview.html;
+  await panel.show(false);
+  await panel.show(true);
+  await host.send('ready');
+  await host.send('goBuild');
+  assert.equal(panel.messages.at(-1).page, 'build');
+  await host.openWorkspace();
+  assert.equal(panel.messages.at(-1).page, 'workspace');
+  assert.equal(panel.webview.html, document);
+  assert.equal(host.panels.length, 1);
+});
+
+test('reopening an interrupted workbench retries startup and only sends the latest page', async t => {
+  const host = setup(t);
+  await host.send('ready');
+  await host.send('goBuild');
+  const [panel] = host.panels;
+  const interrupted = panel.webview.html;
+  await panel.show(false);
+  await panel.show(true);
+  assert.equal(panel.webview.html, interrupted, 'passive visibility must not restart the document');
+  await host.send('goWorkspace');
+  assert.notEqual(panel.webview.html, interrupted);
+  const post = panel.webview.postMessage;
+  let attempts = 0;
+  panel.webview.postMessage = async data => data.page && ++attempts === 1 ? false : post(data);
+  await panel.send({action:'ready'});
+  assert.equal(panel.messages.at(-1).page, 'workspace');
+  assert.equal(attempts, 2);
+  assert.equal(host.panels.length, 1);
+  assert.equal(host.probes.length, 1);
 });
 
 test('guides, Build and Workspace open while the first sidebar target is unresolved', async t => {

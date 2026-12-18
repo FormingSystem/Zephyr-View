@@ -67,7 +67,7 @@ function project(folder = 'file:///first') {
 }
 
 test('a native welcome covers the first click until the host can display the console', async () => {
-  const {views, viewsWelcome} = require('../extension/package.json').contributes;
+  const {views, viewsWelcome, commands, menus} = require('../extension/package.json').contributes;
   const panels = views['zephyr-workbench'];
   const ready = 'zephyrWorkbench.sidebarReady';
   const welcome = viewsWelcome.find(entry => entry.view === 'zephyrWorkbench.starting');
@@ -76,8 +76,14 @@ test('a native welcome covers the first click until the host can display the con
     assert.deepEqual(visible.map(panel => panel.id), [state ? 'zephyrWorkbench.navigation' : welcome.view]);
   }
   const key = welcome.contents.slice(1,-1);
+  const open = 'zephyrWorkbench.showWorkspace';
+  assert.ok(commands.some(item => item.command === open));
+  assert.ok(menus['view/title'].some(item => item.command === open && item.when === 'view == zephyrWorkbench.navigation'));
   for (const file of ['package.nls.json', 'package.nls.zh-cn.json']) {
-    const message = require('../extension/' + file)[key];
+    const labels = require('../extension/' + file);
+    const message = labels[key];
+    assert.deepEqual(message.split('\n').filter(line => line.startsWith('[')),
+      ['[' + labels.showWorkspace + '](command:' + open + ')'], 'Only Workspace is a primary button');
     assert.match(message, /\(command:workbench\.action\.showRuntimeExtensions\)/);
     assert.equal(/[\u4e00-\u9fff]/.test(message), file.includes('zh-cn'));
   }
@@ -187,6 +193,30 @@ test('a new project or target revision revokes stale actions while navigation su
   await retry;
   await host.send({action:'build',folder:nav.folder});
   assert.deepEqual(calls,['guide','searchManual','build']);
+});
+
+test('a recreated sidebar document receives the current workspace even when the last delivery succeeded', async t => {
+  let reads = 0;
+  const calls = [];
+  const nav = {...project(), revision: 1};
+  const host = create_host(async () => ({...nav, app: 'watch', read: ++reads}),
+    (...args) => calls.push(args), undefined, () => nav);
+  t.after(() => host.panel.dispose());
+  await host.send({action:'ready'});
+  const first = host.messages.at(-1);
+  host.messages.length = 0;
+  await host.send({action:'ready'});
+  assert.deepEqual(host.messages, [first]);
+  assert.equal(reads, 1);
+  nav.folder = 'file:///second';
+  nav.revision++;
+  host.messages.length = 0;
+  await host.send({action:'ready'});
+  assert.equal(host.messages[0].snapshot.folder, nav.folder);
+  assert.equal(host.messages.at(-1).snapshot.read, 2);
+  await host.send({action:'goWorkspace', folder:'file:///first'});
+  await host.send({action:'goWorkspace', folder:nav.folder});
+  assert.deepEqual(calls, [['goWorkspace', '', nav.folder]]);
 });
 
 test('returning to the sidebar refreshes the target without replacing the active editor', async () => {

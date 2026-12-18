@@ -212,6 +212,16 @@ exports.run = async function run() {
   await verify_adapter(extension,target.folder());
   const cmake = await verify_cmake(tools, target.folder().uri.fsPath);
   await vscode.commands.executeCommand('zephyrWorkbench.open');
+  await vscode.commands.executeCommand('workbench.action.showRuntimeExtensions');
+  await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+  await vscode.commands.executeCommand('zephyrWorkbench.showWorkspace');
+  // A tab alone can be an empty shell. The workbench publishes its target
+  // only after the installed scripts have started and requested their page.
+  for (let attempt = 0; attempt < 200 && !target.workbenchSnapshot; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(target.workbenchSnapshot?.folder?.uri.fsPath, target.folder().uri.fsPath,
+    'Workspace must load its project after closing Running Extensions');
   await vscode.commands.executeCommand('zephyrWorkbench.openBuildStatus');
   await vscode.commands.executeCommand('zephyrWorkbench.show', 'workspace');
   await vscode.commands.executeCommand('zephyrWorkbench.probeSupport', 'jlink');

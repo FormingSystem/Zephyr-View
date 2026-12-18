@@ -82,7 +82,7 @@
   };
   retry.hidden=true;
   feedback.append(loading,retry);
-  document.getElementById('main').append(feedback);
+  document.getElementById('main').replaceChildren(feedback);
   function showProgress(data) {
     if (data.version<=state?.version) return;
     const page=Object.hasOwn(sections,data.destination) ? tr(...sections[data.destination])+' · ' : '';
