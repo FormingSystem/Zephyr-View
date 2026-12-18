@@ -222,6 +222,12 @@ async function describe(context,s,method) {
   const conflict=status==='conflict';
   let extra=[],error='';
   try {extra=definitions(argsText,projectBoard ? undefined : board);} catch(e) {error=e.message;}
+  // A versioned interpreter (python3.x) may have no unversioned shim. Pin
+  // the verified choice on initial configure and on explicit changes only.
+  if (s.tools.python && s.pythonVersion && (!s.target.cacheFile || s.toolOrigins?.python === 'override') &&
+      commandValue(extra,'Python3_EXECUTABLE') === undefined && commandValue(extra,'WEST_PYTHON') === undefined) {
+    extra.push('-DPython3_EXECUTABLE:FILEPATH=' + s.tools.python.split(path.sep).join('/'));
+  }
   const compiler=compiler_request(context,s,target,extra);
   extra=compiler.args;
   const env = taskEnvironment(context,s);

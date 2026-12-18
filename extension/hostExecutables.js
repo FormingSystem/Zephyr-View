@@ -57,15 +57,11 @@ function platformBinDirectories(name, env = process.env, platform = process.plat
     add(local, 'Microsoft', 'WinGet', 'Links');
   }
   if (name === 'git') add(local, 'Programs', 'Git', 'cmd');
-  if (name === 'python' || name === 'west') {
-    add(local, 'Python', 'bin');
-    add(local, 'Programs', 'Python', 'Python312', name === 'west' ? 'Scripts' : '');
-  }
+  if (name === 'python') add(local, 'Python', 'bin');
   for (const root of [env.ProgramW6432, env.ProgramFiles, env['ProgramFiles(x86)']]) {
     if (name === 'git') add(root, 'Git', 'cmd');
     if (name === 'cmake') add(root, 'CMake', 'bin');
     if (name === '7z') add(root, '7-Zip');
-    if (name === 'python' || name === 'west') add(root, 'Python312', name === 'west' ? 'Scripts' : '');
   }
   return [...directories];
 }
@@ -149,4 +145,4 @@ async function findProgram(name, options) {
   return (await locateProgram(name, options))?.file;
 }
 
-module.exports = {findProgram, locateProgram, hostBinDirectories, platformBinDirectories, pathKey, taskSearchPath, usableProgram};
+module.exports = {findProgram, locateProgram, hostBinDirectories, platformBinDirectories, pathEntries, pathKey, taskSearchPath, usableProgram};

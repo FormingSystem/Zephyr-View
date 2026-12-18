@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const path = require('node:path');
 const {locateProgram} = require('./hostExecutables');
 const {sdkInventory} = require('./sdkHostTools');
+const {discoverPython, pythonMinimum, selectPython} = require('./pythonDiscovery');
 const {overrides, programs} = require('./environment');
 const {searchDirectories} = require('./toolDirectories');
 const yaml = require('js-yaml');
@@ -126,27 +127,64 @@ async function inspectWorkspace(provider,context,discovery,hostPaths = {}) {
     .map(dir => path.join(dir, '.venv', windows ? 'Scripts' : 'bin'));
   const saved = context && folder ? overrides(context, folder) : {};
   const systemPath = (hostPaths.path || []).filter(dir => path.isAbsolute(dir));
-  const resolved = await Promise.all(programs.map(name =>
-    locateProgram(name === 'python' && !windows ? 'python3' : name, {
+  const resolved = await Promise.all(programs.map(name => {
+    if (name === 'python') {
+      if (!vscode.workspace.isTrusted || folder?.uri.scheme !== 'file') return;
+      return discoverPython({override:saved.python, venvDirectories, directories:toolDirectories,
+        systemPath, registered:hostPaths.programs?.python});
+    }
+    return locateProgram(name, {
       override:saved[name],
-      venvDirectories:['west', 'python'].includes(name) ? venvDirectories : [],
+      venvDirectories:name === 'west' ? venvDirectories : [],
       directories:toolDirectories, systemPath, registered:hostPaths.programs?.[name]
-    })));
+    });
+  }));
   const tools = {}, toolOrigins = {}, invalidTools = [];
+  const s = {folder,build,target,manifest,tools,toolOrigins,invalidTools,toolDirectories,systemPath,checkout:source};
   programs.forEach((name, index) => {
     const result = resolved[index];
+    if (name === 'python') {
+      s.pythonInventory = result;
+      return;
+    }
     tools[name] = result?.file;
     if (result) toolOrigins[name] = result.origin;
     if (result?.origin === 'override' && !result.file) invalidTools.push(name);
   });
-  return {folder,build,target,manifest,tools,toolOrigins,invalidTools,toolDirectories,systemPath,checkout:source};
+  await applyPython(s, toolSource, saved);
+  return s;
+}
+
+async function applyPython(s, source, saved = {}) {
+  if (!s.pythonInventory || !vscode.workspace.isTrusted) return;
+  s.pythonSource = source;
+  s.pythonMinimum = await pythonMinimum(source);
+  const result = selectPython(s.pythonInventory, s.pythonMinimum, saved.python);
+  s.tools.python = result.file;
+  s.pythonVersion = result.version;
+  s.pythonChoices = result.choices;
+  s.toolOrigins.python = result.origin;
+  s.invalidTools = s.invalidTools.filter(name => name !== 'python');
+  if (saved.python && !result.file) s.invalidTools.push('python');
+  if (process.platform === 'win32' && result.file && !s.tools.west && !saved.west) {
+    const scripts = path.join(path.dirname(result.file), 'Scripts');
+    const west = await locateProgram('west', {directories:[scripts], includeHostPath:false});
+    if (west) {
+      s.tools.west = west.file;
+      s.toolOrigins.west = 'platform';
+    }
+  }
 }
 
 // Run after workspaceLocations.apply, which resolves the active SDK and
 // discards caches belonging to other applications, boards or checkouts.
 async function applySdkHostTools(s) {
+  const source = s.environment?.ZEPHYR_BASE;
+  if (source && source !== s.pythonSource) await applyPython(s, source, s.saved);
   const root = vscode.workspace.isTrusted && s.folder && s.environment?.ZEPHYR_SDK_INSTALL_DIR;
-  const names = [...programs, 'qemu-system-arm'];
+  // SDK files are inspected without launching them. Python must pass a
+  // separate version check before it can become the build interpreter.
+  const names = [...programs.filter(name => name !== 'python'), 'qemu-system-arm'];
   Object.assign(s, await sdkInventory(root, names));
   for (const name of programs) {
     if (s.toolOrigins[name] === 'sdk') {

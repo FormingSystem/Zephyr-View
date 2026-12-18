@@ -43,7 +43,7 @@ test('standard directory discovery uses host roots and preserves the source of H
   const env = {ProgramFiles:'D:/programs', LOCALAPPDATA:'E:/profile'};
   assert.ok(platformBinDirectories('cmake', env, 'win32').includes('D:\\programs\\CMake\\bin'));
   assert.ok(platformBinDirectories('git', env, 'win32').includes('E:\\profile\\Programs\\Git\\cmd'));
-  assert.ok(platformBinDirectories('python', env, 'win32').includes('E:\\profile\\Programs\\Python\\Python312'));
+  assert.ok(platformBinDirectories('python', env, 'win32').includes('E:\\profile\\Python\\bin'));
   assert.deepEqual(platformBinDirectories('git', {ProgramFiles:'relative'}, 'win32'), []);
   t.mock.method(fs, 'access', async () => {});
   t.mock.method(fs, 'stat', async () => ({isFile:() => true}));
@@ -53,6 +53,7 @@ test('standard directory discovery uses host roots and preserves the source of H
 });
 
 test('workspace discovery and the build agree on tool sources, including broken explicit selections', async t => {
+  t.mock.method(require('node:child_process'), 'execFile', (_file,_args,_options,done) => done(null,'Python 3.11.5'));
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'host tools '));
   t.after(() => fs.rm(root, {force:true, recursive:true}));
   const windows = process.platform === 'win32';

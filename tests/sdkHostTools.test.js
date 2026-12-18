@@ -54,6 +54,7 @@ test('SDK discovery supports both generations of native Linux sysroots and macOS
 });
 
 test('SDK fallback follows the active build, preserves host tools and never replaces a broken selection', async t => {
+  t.mock.method(require('node:child_process'), 'execFile', (_file,_args,_options,done) => done(null,'Python 3.11.5'));
   const {root, write} = await fixture(t);
   const other = await fixture(t);
   const binary = name => name + (process.platform === 'win32' ? '.exe' : '');

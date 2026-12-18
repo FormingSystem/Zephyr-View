@@ -36,6 +36,7 @@ async function tree(root,name) {
 }
 
 async function fixture(t) {
+  t.mock.method(require('node:child_process'), 'execFile', (_file,_args,_options,done) => done(null,'Python 3.11.5'));
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'Zephyr 并排 '));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
   const [a,b] = await Promise.all([tree(root,'alpha'),tree(root,'beta')]);
