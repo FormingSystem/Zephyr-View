@@ -42,6 +42,20 @@ test('each translation unit gets ordered -D/-U options and forced image header o
   assert.deepEqual([...config.macros],[['CONFIG_CHIP','1']]);
 });
 
+test('POSIX compiler and source paths beginning with /U or /D preserve sysbuild image macros',async()=>{
+  const config=await image({'zephyr/.config':'CONFIG_IMAGE=1\n'});
+  for (const root of ['/Users/runner','/Data/work']) {
+    const dir=uri(root+'/build/image');
+    const args=[root+'/sdk/bin/cc','/UOLD','/DROOT=/Users/project','-imacros',header,
+      '-I',root+'/include','-c',root+'/src/main.c','-o',root+'/main.o'];
+    for (const row of [{file:root+'/src/main.c',arguments:args},{file:'../../src/main.c',command:args.join(' ')}]) {
+      const ctx=source_macros([{directory:dir.path,...row}],dir,config);
+      assert.equal(ctx.completeConfig,true);
+      assert.deepEqual([...ctx.macros],[['OLD',null],['ROOT','/Users/project'],['CONFIG_IMAGE','1']]);
+    }
+  }
+});
+
 test('conflicting commands and opaque compiler arguments cannot prove a branch disabled',async()=>{
   const config=await image({'zephyr/.config':'CONFIG_KEEP=y\n'});
   const merged=source_macros([entry(['-DX=0','-DVALUE=2','-DCONFIG_EXTRA','-imacros',header]),entry(['-UX','-DVALUE=3','-imacros',header])],build,config);

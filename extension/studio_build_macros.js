@@ -95,6 +95,9 @@ function translation_macros(entry,build,config) {
       forced=true;
       continue;
     }
+    // POSIX paths such as /Users/... can name the compiler, a source or
+    // another option's operand. A slash after '=' is valid in /DNAME=/path.
+    if (!windows && /^\/[DU][^=/]*\//.test(arg)) continue;
     const option=/^[-/]([DU])(.*)$/.exec(arg);
     if (!option) continue;
     const raw=option[2] || args[++i],match=typeof raw==='string' && /^([A-Za-z_]\w*)(\([^)]*\))?(?:=(.*))?$/.exec(raw);
