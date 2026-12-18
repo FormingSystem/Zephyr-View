@@ -8,6 +8,19 @@ This review identifies working host features, example actions in the browser pro
 
 For automatic discovery, saving detected settings, native selection dialogs and path resolution, see [Local selection and discovery](local-selection.en.md).
 
+## Choosing and acquiring host tools
+
+Each tool row shows the executable, origin and availability. Opening the page checks the local system only. Download and installation are separate actions. Host tools run on the machine hosting the extension. Cross-compilers follow the selected board and toolchain.
+
+| Scenario | Action and acceptance criteria |
+|---|---|
+| Several copies are available | Prefer an explicit selection. Python and west next check project virtual environments. Then check tool directories, process PATH, updated system and user PATH, registered installations, standard platform locations and SDK host tools. Verify the build uses the same program. |
+| A selected file moved | Show the invalid path and offer reconfiguration or inheritance. Never silently substitute a program with the same name. |
+| Tools were installed while VS Code was running | Return to Workspace or select Detect again. Verify the WinGet alias can report its version. Find the actual 7-Zip command in its registered directory. Shell integration alone is insufficient. |
+| An SDK or offline bundle is available | List host tools actually present. Verify the selected executables and their versions. Preserve companion files and keep target binaries off the host PATH. |
+| Only a download is needed | Select a destination, display cancellable progress and verify SHA-256 before keeping the file. Protect existing files on failure. Offer only available actions when no verified download exists. |
+| Ready to install | Confirm before launching the installer. Verify its executable and version. Stop writing settings after a workspace switch. Only explicit external links open a browser. |
+
 ## 0.5.10 Target compiler
 
 Find **Target compiler** below Board and CPU on the Build page. Source and toolchain on the Workspace page manages the shared SDK and toolchain variant. Selecting the external GNU toolchain there lets you set the default executable prefix for the workspace. Automatic mode follows the project and Zephyr. Before configuration, the board metadata supplies architecture evidence. After configuration, check `.config` and the compiler recorded by CMake. Applying a candidate manually binds it to the current workspace folder, application and board. Original project arguments remain available when automatic selection is restored. When changing the compiler for an existing target, use a new build directory to retain the old build for comparison.
