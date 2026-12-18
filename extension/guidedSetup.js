@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const execute = require('node:util').promisify(require('node:child_process').execFile);
 const {t,select,checkout} = require('./installationDialogs');
 const {install_one,with_install_lock} = require('./componentInstall');
-const {useInstalled} = require('./environment');
+const {useInstalled,compiler_choices} = require('./environment');
 const {usableProgram} = require('./hostExecutables');
 const {isZephyrSource} = require('./discoverLocations');
 
@@ -180,7 +180,12 @@ async function customize(items,method,current){
 async function guide(context,s,method,refresh,current,quick) {
   async function state(snapshot) {
     if(!current() || !snapshot)return;
-    const facts=await inspect(snapshot);
+    // The workspace tab intentionally skips the Build page compiler scan.
+    // Resolve it here only when the user asks for a setup plan.
+    const [facts,compilerChoices]=await Promise.all([
+      inspect(snapshot),snapshot.compilerChoices || compiler_choices(context,snapshot)
+    ]);
+    snapshot={...snapshot,compilerChoices};
     return {snapshot,facts,rows:missingComponents(snapshot,method,facts)};
   }
   const initial=await state(s);

@@ -32,7 +32,7 @@ function fixture({lang='en',accept=true,source=true,invalid=false,method='CMake'
     'node:fs/promises':{stat:async()=>({isFile:()=>true})},
     './hostExecutables':{usableProgram:async()=>true},
     './discoverLocations':{isZephyrSource:async root=>root==='/checkout'},
-    './environment':{useInstalled:async(_context,_folder,patch)=>{
+    './environment':{compiler_choices:async()=>current.detectedCompiler,useInstalled:async(_context,_folder,patch)=>{
       Object.assign(current.environment,patch);
       // The new checkout requires Python 3.11; the bootstrap 3.9 is no longer usable.
       current.pythonMinimum='3.11';
@@ -48,6 +48,7 @@ function fixture({lang='en',accept=true,source=true,invalid=false,method='CMake'
           current.invalidTools=[];
         }
         if(id==='dependencies')inspect.missing=[];
+        if(id==='ZEPHYR_SDK_INSTALL_DIR')current.detectedCompiler.options=[{source:'sdk'}];
         if(id===cancelAfter)token.isCancellationRequested=true;
         return true;
       }
@@ -148,6 +149,15 @@ test('quick setup preserves manual choice on a broken override and skips optiona
   await f.run();
   assert.equal(f.prompts.length,1);
   assert.equal(f.steps.length,2);
+});
+
+test('quick setup checks the workspace board even if the Build page has never been opened',async()=>{
+  const f=fixture();
+  f.current.setup.board='qemu_cortex_m3';
+  f.current.detectedCompiler={mode:'sdk',triplet:'arm-zephyr-eabi',options:[]};
+  await f.run();
+  assert.deepEqual(f.steps.map(item=>item.id),['python','dependencies','ZEPHYR_SDK_INSTALL_DIR']);
+  assert.match(f.prompts[0].detail,/Zephyr SDK/);
 });
 
 test('custom setup keeps the checklist and does not silently install Python packages',async()=>{
