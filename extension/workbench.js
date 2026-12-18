@@ -22,6 +22,7 @@ const {pickDirectory,inputDirectory}=require('./fileDialogs');
 const {path: displayPath} = require('./media/pathDisplay');
 const {ConfigurationWindow} = require('./configurationWindow');
 const {WorkbenchEditors} = require('./workbenchEditors');
+const {workbenchScriptTags} = require('./workbenchScripts');
 const {describeFiles, acknowledgeFileReset, prepareFileConfigure} = require('./configurationFiles');
 const {choose_configuration_files, apply_file_readiness} = require('./configurationFilePicker');
 const {inspectWorkspace, buildFiles} = require('./workspace');
@@ -56,8 +57,7 @@ function documentHtml(view, base, title) {
     .replace('aria-label="关闭"','aria-label="Close"')
     .replace('本地工作区','Local workspace');
   const policy=`default-src 'none'; img-src ${view.cspSource}; style-src ${view.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src https://api.github.com https://gitee.com`;
-  const scripts=['fuzzy.js','pathDisplay.js','vendor/js-yaml/js-yaml.min.js','appearance.js','build-context.js','configuration-inputs.js','build-panel.js','toolchain-controls.js','configuration-tree.js','configuration-workspace.js','module-identification.js','module-pagination.js','module-lists.js','module-sources.js','probe-list.js']
-    .map(name=>shared+name).concat(['nativeModules.js','kconfigFields.js','fragmentFields.js','deviceTreeDraft.js','studioMap.js','configuration_draft.js','studioView.js','discoveryDiagnostics.js','probeControls.js','setupViews.js','targetPicker.js','buildControls.js','flashPlan.js','flashPanel.js','buildLaunch.js','build_page.js','threadStudio/model.js','threadStudio/ui.js','threadStudio/draftView.js','threadStudio/evidenceView.js','threadStudio/studio.js','workbench.js']);
+  const bundled = typeof ZEPHYR_BUNDLED !== 'undefined' && ZEPHYR_BUNDLED;
   return template.replace('lang="zh-CN"', `lang="${chinese?'zh-CN':'en'}" data-path-platform="${process.platform}"`).replace('<title>',`<meta http-equiv="Content-Security-Policy" content="${policy}"><title>`)
     .replace('href="marketplace-icon.png"',`href="${asset('marketplace-icon.png')}"`)
     .replace('href="appearance.css"',`href="${asset(shared+'appearance.css')}"`)
@@ -70,7 +70,7 @@ function documentHtml(view, base, title) {
     .replace('<body>',`<link rel="stylesheet" href="${asset('workbench.css')}"><link rel="stylesheet" href="${asset('threadStudio/studio.css')}"><body>`)
     .replace(/<title>[^<]*<\/title>/,'<title>'+title+'</title>')
     .replace('交互设计稿 · 示例数据',title)
-    .replace(/<script src=[\s\S]+?<\/body>/,scripts.map(name=>`<script nonce="${nonce}" src="${asset(name)}"></script>`).join('')+'</body>');
+    .replace(/<script src=[\s\S]+?<\/body>/,workbenchScriptTags(asset, nonce, bundled)+'</body>');
 }
 
 async function devicetreeReferences(context, s) {
