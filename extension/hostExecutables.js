@@ -43,6 +43,16 @@ function taskSearchPath(env, preferred, detected, platform = process.platform, a
 async function usableProgram(file, name, env = process.env, platform = process.platform) {
   try {
     await fs.access(file, fs.constants.X_OK);
+    // App Installer exposes winget.exe as an execution alias. stat can fail
+    // with EACCES even when the alias works. Only launch the host's own alias,
+    // never a candidate supplied by a workspace directory or an alternate env.
+    if (platform === 'win32' && /^winget(?:\.exe)?$/i.test(name) && process.env.LOCALAPPDATA) {
+      const alias = path.win32.join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'winget.exe');
+      if (path.win32.isAbsolute(alias) && path.win32.isAbsolute(file) && !path.win32.relative(alias, file)) {
+        const {stdout} = await run(alias, ['--version'], {windowsHide:true, timeout:3000, maxBuffer:8192});
+        return /^v\d+\.\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?$/.test(stdout.trim());
+      }
+    }
     const stat = await fs.stat(file);
     if (!stat.isFile()) return false;
     // Windows also ships a Store redirect called python.exe. Real Store interpreters answer --version.
