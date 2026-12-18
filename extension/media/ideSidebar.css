@@ -129,6 +129,8 @@ details[open] { padding-bottom: .5em; }
 #ide-error { margin-top: .5em; overflow-wrap: anywhere; color: var(--vscode-errorForeground, currentColor); }
 
 @media (max-width: 190px) {
+  main { padding-inline: .25rem; }
+  .target > .actions button { padding-inline: .15em; }
   .facts { grid-template-columns: 1fr; gap: 0; }
   .facts dd { margin-bottom: .35em; }
 }

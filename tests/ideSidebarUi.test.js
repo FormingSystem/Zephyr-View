@@ -208,12 +208,13 @@ function exercise(hasProject) {
   } catch (error) { parent.postMessage(error.message, '*'); }
 }
 
-function fixture(language, dark, hasProject = true) {
+function fixture(language, dark, hasProject = true, fontFamily = '') {
   const html = sidebar_html({env: {language}}, hasProject ? {
     folder:'file:///alpha', folders:[{id:'file:///alpha',label:'Watch "</script><img src=x onerror=alert(1)> & 100%'}], pending:true
   } : {folder:'', folders:[]});
   const nonce = html.match(/script nonce="([^"]+)"/)[1];
-  const theme = `<style nonce="${nonce}">.vscode-dark{--vscode-sideBar-background:#242424;--vscode-sideBar-foreground:#eee}</style>`;
+  const font = fontFamily ? `--vscode-font-family:${fontFamily},sans-serif` : '';
+  const theme = `<style nonce="${nonce}">.vscode-dark{--vscode-sideBar-background:#242424;--vscode-sideBar-foreground:#eee;${font}}</style>`;
   const before = `<script nonce="${nonce}">let state = {tools:false,launchByFolder:{'file:///legacy':'south','file:///unvisited':'south'}};
     window.actions = []; window.acquireVsCodeApi = () => ({
       postMessage: m => actions.push(m), getState: () => state, setState: s => state = s
@@ -230,9 +231,10 @@ test('sidebar displays narrow and wide target panels, inline workspace selection
   { skip: !chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable' }, async t => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'zephyr-ide-sidebar-'));
     t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }));
-    const frames = [['zh-cn', 390], ['en', 164], ['en', 310], ['empty', 310]];
+    const frames = [['zh-cn', 390], ['en', 164], ['en', 310], ['empty', 310], ['wide-font', 164]];
     await fs.writeFile(path.join(dir, 'zh-cn.html'), fixture('zh-cn', false));
     await fs.writeFile(path.join(dir, 'en.html'), fixture('en', true));
+    await fs.writeFile(path.join(dir, 'wide-font.html'), fixture('en', true, true, '"DejaVu Sans", Verdana, system-ui'));
     await fs.writeFile(path.join(dir, 'empty.html'), fixture('en', true, false));
     const runner = path.join(dir, 'index.html');
     await fs.writeFile(runner, '<!doctype html><script>const results=[];onmessage=e=>{results.push(e.data);'
