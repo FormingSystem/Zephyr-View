@@ -4,7 +4,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {execFile}=require('node:child_process');
 const fs=require('node:fs/promises');
-const os=require('node:os');
+const {manualBrowserDirectory}=require('./manualBrowser');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {promisify}=require('node:util');
@@ -62,8 +62,7 @@ function exercise(pages,within) {
 const chrome=process.env.ZEPHYR_TEST_CHROME;
 test('file outlines track selected ancestors, page boundaries and wrapped headings in both layouts',
   {skip:!chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable'},async t=>{
-    const dir=await fs.mkdtemp(path.join(os.tmpdir(),'zv-outline-'));
-    t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+    const dir=await manualBrowserDirectory(t);
     const file='guides/outline.md';
     const index=new ManualIndex();
     index.add('guide',file,[

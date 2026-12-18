@@ -3,7 +3,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
-const os=require('node:os');
+const {manualBrowserDirectory}=require('./manualBrowser');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {execFile}=require('node:child_process');
@@ -87,11 +87,7 @@ function exercise(zh,home,chapter) {
 const chrome=process.env.ZEPHYR_TEST_CHROME;
 test('saved filters recover after writes and bookmark errors stay visible in the active view',
   {skip:!chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable'},async t=>{
-    const cache=path.resolve(__dirname,'../.cache');
-    const base=os.tmpdir().startsWith(cache+path.sep) ? os.tmpdir() : cache;
-    await fs.mkdir(base,{recursive:true});
-    const dir=await fs.mkdtemp(path.join(base,'saved-feedback-'));
-    t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+    const dir=await manualBrowserDirectory(t);
     for (const [zh,width] of [[true,360],[false,1024]]) {
       const index=new ManualIndex();
       const file='GETTING_STARTED.md';

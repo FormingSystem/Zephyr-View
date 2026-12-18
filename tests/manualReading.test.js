@@ -4,6 +4,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {execFile}=require('node:child_process');
 const fs=require('node:fs/promises');
+const {manualBrowserDirectory}=require('./manualBrowser');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {promisify}=require('node:util');
@@ -91,10 +92,7 @@ function read(page,file) {
 const chrome=process.env.ZEPHYR_TEST_CHROME;
 test('manual reading adapts prose, continued steps and inline settings without shrinking tables',
   {skip:!chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable'},async t=>{
-    const cache=path.resolve(__dirname,'../.cache');
-    await fs.mkdir(cache,{recursive:true});
-    const dir=await fs.mkdtemp(path.join(cache,'manual-reading-'));
-    t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+    const dir=await manualBrowserDirectory(t);
     const index=new ManualIndex();
     const file='guides/steps.md';
     index.add('guide',file,['# 构建设置','','核对应用和目标。','',

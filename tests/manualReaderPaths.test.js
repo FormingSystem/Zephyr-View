@@ -3,6 +3,7 @@
 const assert=require('node:assert/strict');
 const {execFile}=require('node:child_process');
 const fs=require('node:fs/promises');
+const {manualBrowserDirectory}=require('./manualBrowser');
 const path=require('node:path');
 const test=require('node:test');
 const {pathToFileURL}=require('node:url');
@@ -160,10 +161,7 @@ const chrome=process.env.ZEPHYR_TEST_CHROME;
 test('suggestions and same-article links preserve scope and the original visit in both languages',{
   skip:!chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable'
 },async t=>{
-  const cache=path.resolve(__dirname,'../.cache');
-  await fs.mkdir(cache,{recursive:true});
-  const dir=await fs.mkdtemp(path.join(cache,'manual-lookup-'));
-  t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}));
+  const dir=await manualBrowserDirectory(t);
   const index=new ManualIndex();
   index.add('api','include/zephyr/kernel.h','/** Lock the mutex. */ int k_mutex_lock(void);');
   index.add('api','trace.h',tracingHeader);

@@ -4,7 +4,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {execFile}=require('node:child_process');
 const fs=require('node:fs/promises');
-const os=require('node:os');
+const {manualBrowserDirectory}=require('./manualBrowser');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {promisify}=require('node:util');
@@ -73,11 +73,7 @@ function read(request,page,search,second) {
 const chrome=process.env.ZEPHYR_TEST_CHROME;
 test('section progress follows long Markdown and RST previews in split and inline readers',
   {skip:!chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable'},async t=>{
-    const cache=path.resolve(__dirname,'../.cache');
-    const base=os.tmpdir().startsWith(cache+path.sep) ? os.tmpdir() : cache;
-    await fs.mkdir(base,{recursive:true});
-    const dir=await fs.mkdtemp(path.join(base,'manual-passage-'));
-    t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+    const dir=await manualBrowserDirectory(t);
     for (const [kind,file,title,note] of [
       ['guide','guides/build.md','# CONFIG_'+'BUILD_OPTION_'.repeat(14),'# Note'],
       ['doc','doc/build.rst','Build\n=====','Note\n====']

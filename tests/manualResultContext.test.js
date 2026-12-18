@@ -4,7 +4,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {execFile}=require('node:child_process');
 const fs=require('node:fs/promises');
-const os=require('node:os');
+const {manualBrowserDirectory}=require('./manualBrowser');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {promisify}=require('node:util');
@@ -84,11 +84,7 @@ function exercise(query,pages,zh) {
 const chrome=process.env.ZEPHYR_TEST_CHROME;
 test('a return lookup keeps the API and reason visible while walking across pages',
   {skip:!chrome && 'Set ZEPHYR_TEST_CHROME to a Chromium executable'},async t=>{
-    const cache=path.resolve(__dirname,'../.cache');
-    const base=os.tmpdir().startsWith(cache+path.sep) ? os.tmpdir() : cache;
-    await fs.mkdir(base,{recursive:true});
-    const dir=await fs.mkdtemp(path.join(base,'manual-context-'));
-    t.after(()=>fs.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+    const dir=await manualBrowserDirectory(t);
     const index=new ManualIndex();
     index.add('api','include/zephyr/probe.h',Array.from({length:23},(_,i)=>[
       '/** '+ 'Long description before the return values. '.repeat(40),
