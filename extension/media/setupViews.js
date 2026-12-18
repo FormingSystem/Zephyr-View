@@ -39,7 +39,33 @@ const setupViews=(()=>{
     return '<select id="variant-select" aria-label="ZEPHYR_TOOLCHAIN_VARIANT"' + (disabled ? ' disabled' : '') +
       '><option value="">' + tr('自动选择','Automatic selection') + '</option>' + options.join('') + '</select>';
   }
+  function pythonSelect(){
+    const choices=(data.pythonChoices||[]).filter(choice=>choice.file!==data.tools.python);
+    if(!choices.length)return '';
+    const label=tr('选择兼容的解释器','Choose interpreter');
+    const options=choices.map(({file,version})=>'<option value="'+esc(file)+'">'+
+      esc('Python '+version+' · '+ZephyrPathDisplay.path(file))+'</option>');
+    return '<select id="python-select" aria-label="'+label+'"'+(disabledActions()?' disabled':'')+'>'+
+      '<option value="">'+label+' ('+choices.length+')</option>'+options.join('')+'</select>';
+  }
+  function pythonField(){
+    const ready=usable('python');
+    const version=data.pythonVersion;
+    const status=ready?tr('已识别','Detected'):version?tr('版本不兼容','Incompatible version'):
+      invalid('python')?tr('解释器不可用','Interpreter unavailable'):tr('未找到','Not found');
+    const file=data.invalidToolPaths?.python||data.tools.python;
+    const minimum=data.pythonMinimum;
+    const requirement=minimum?tr('需要 Python '+minimum+' 或更高版本。','Requires Python '+minimum+' or later.'):'';
+    const hint=ready?'':tr('请选择兼容的解释器或安装 Python。','Select a compatible interpreter or install Python.');
+    const disabled=disabledActions();
+    const actions=pythonSelect()+b(tr('选择本地文件…','Browse…'),'setup:edit:python','plain','folder',disabled)+
+      installActions('python',disabled)+(data.overrides.includes('python')?
+        b(tr('恢复继承','Inherit'),'setup:inherit:python','plain','',disabled):'');
+    return environmentField('Python',ZephyrPathDisplay.path(file),origin('python'),actions,
+      badge([status,version].filter(Boolean).join(' · '),ready?'':'warn'),[requirement,hint].filter(Boolean).join(' '));
+  }
   function entry(name){
+    if(name==='python')return pythonField();
     const v=value(name),override=data.overrides.includes(name);
     const field=variable(name),cacheOnly=field?.value===undefined&&field?.cached!==undefined;
     const label=name;
@@ -235,6 +261,7 @@ const setupViews=(()=>{
     if(e.target.matches?.('[data-toolchain-details="prefix"]')&&e.target.isConnected)expanded_prefixes.set(data.folder,e.target.open);
   },true);
   document.addEventListener('change',e=>{
+    if(e.target.id==='python-select'&&e.target.value&&!e.target.disabled)return send('usePython',e.target.value);
     if(e.target.dataset.location&&e.target.value)return send('locations',{key:e.target.dataset.location,value:e.target.value});
     if(e.target.id==='variant-select'){
       if(e.target.value)send('environment',{name:'ZEPHYR_TOOLCHAIN_VARIANT',value:e.target.value});

@@ -9,6 +9,47 @@ const test = require('node:test');
 const {pathToFileURL} = require('node:url');
 const {promisify} = require('node:util');
 
+function exercisePython(mount,check,click,action,field,host) {
+  const file='C:\\Tools & SDK\\python.exe';
+  const choices=[{file,version:'3.12.6'},{file:'/bin/python3',version:'3.11.0'}];
+  const python={...host,pythonMinimum:'3.11',pythonChoices:choices,tools:{},overrides:['python'],
+    invalidTools:['python'],invalidToolPaths:{python:'C:\\old\\python.exe'},pythonVersion:'3.9.8'};
+  const picker=()=>document.querySelector('#python-select');
+  const choose=()=>{
+    picker().value=file;
+    picker().dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  mount(python);
+  const row=field('python');
+  check(row.querySelector('.warn').textContent==='Incompatible version · 3.9.8' &&
+    row.textContent.includes('Requires Python 3.11 or later.') && row.textContent.includes('C:/old/python.exe') &&
+    action('inherit:python') && action('installComponent:python'),'incompatible Python was hidden');
+  check(picker().options.length===3 && picker().options[1].textContent==='Python 3.12.6 · C:/Tools & SDK/python.exe',
+    'compatible Python choices must include versions and locations');
+  row.closest('.panel').style.maxWidth='320px';
+  check(picker().getBoundingClientRect().right<=row.getBoundingClientRect().right,'Python picker exceeds narrow row');
+  choose();
+  check(window.selectionRequests.at(-1).action==='usePython' && window.selectionRequests.at(-1).id===file,
+    'Python selection lost the original Windows path');
+  for(const restriction of [{busy:true},{trusted:false},{folder:undefined}]){
+    mount({...python,...restriction});
+    const before=window.selectionRequests.length;
+    choose();
+    check(picker().disabled && window.selectionRequests.length===before,'restricted Python selection');
+  }
+  mount({...host,pythonChoices:choices,tools:{python:file},pythonVersion:'3.12.6'});
+  check(!field('python').querySelector('.warn') && picker().options.length===2 && picker().options[1].value==='/bin/python3',
+    'selected Python should not be offered twice');
+  document.documentElement.lang='zh-CN';
+  mount({...host,pythonMinimum:'3.11',tools:{}});
+  check(!picker() && field('python').textContent.includes('未找到') && field('python').textContent.includes('需要 Python 3.11') &&
+    action('installComponent:python').textContent==='安装…','missing interpreter or localized remedy');
+  click(action('edit:python'));
+  check(window.selectionRequests.at(-1).action==='environment' && window.selectionRequests.at(-1).id==='python',
+    'browse Python must open a local file picker');
+  document.documentElement.lang='en';
+}
+
 function exerciseHostTools(mount,check,click) {
   const action=id=>document.querySelector('#environment [data-act="setup:'+id+'"]');
   const field=name=>action('edit:'+name).closest('.environment-field');
@@ -49,6 +90,7 @@ function exerciseHostTools(mount,check,click) {
   click(action('group:1'));
   check(action('downloadComponent:python') && !action('downloadComponent:winget') && !action('sdkHostTools') &&
     field('python').textContent.includes('Project virtual environment'),'wrong Python environment actions');
+  exercisePython(mount,check,click,action,field,host);
   click(action('group:0'));
   for (const restriction of [{busy:true},{trusted:false},{folder:undefined}]) {
     mount({...host,...restriction});
@@ -248,7 +290,7 @@ test('module selection keeps the available list above the selection and preserve
     const view = template.replace(/href="([^"]+)\.css"/g, (_, name) => 'href="' + asset('design/' + name + '.css') + '"')
       .replace(/<script src=[\s\S]*<\/body>/, '<link rel="stylesheet" href="' + asset('workbench.css') + '"><script>' + host + '</script>' +
         scripts.map(name => '<script src="' + asset(name + '.js') + '"></script>').join('') +
-        '<script>'+exerciseHostTools.toString()+';(' + exerciseModules.toString() + ')()</script></body>');
+        '<script>'+exercisePython.toString()+exerciseHostTools.toString()+';(' + exerciseModules.toString() + ')()</script></body>');
     await fs.writeFile(path.join(temp, 'view.html'), view);
     const runner = path.join(temp, 'index.html');
     const heights = [560, 800];
