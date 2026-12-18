@@ -10,7 +10,7 @@ async function responseFor(source, signal, request) {
   for (let hops = 0; hops <= 6; hops++) {
     if (url.protocol !== 'https:' || url.username || url.password) throw Error('HTTPS required');
     const response = await request(url.href, {signal, redirect:'manual', credentials:'omit',
-      headers:{'Accept-Encoding':'identity','User-Agent':'Zephyr-View'}});
+      headers:{'Accept-Encoding':'identity','User-Agent':'Zephyr-View',Accept:'application/octet-stream'}});
     if (response.status === 200 && response.body) return response;
     await response.body?.cancel();
     const next = response.headers.get('location');

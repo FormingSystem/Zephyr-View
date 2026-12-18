@@ -123,7 +123,7 @@ async function install(context, release, asset, controller) {
     await progress(t('下载并校验', 'Download and verify') + ' ' + asset.name, controller, async reporter => {
       let last = 0;
       await require('./downloadFile').downloadFile({
-        url: asset.browser_download_url, sha256: asset.digest.slice('sha256:'.length)
+        url: asset.url, sha256: asset.digest.slice('sha256:'.length)
       }, file, {signal, onProgress(received) {
         const percent = Math.min(100, Math.floor(received / asset.size * 100));
         if (percent > last) reporter.report({increment: percent - last, message: percent + '%'});

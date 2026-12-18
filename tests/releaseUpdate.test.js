@@ -131,7 +131,7 @@ test('manual check includes previews, compares versions numerically and installs
   assert.match(host.info[0][0], /0\.5\.9 → v0\.5\.10 · Preview/);
   const name = 'Zephyr-View-' + platform + '-0.5.10.vsix';
   const [{entry, file}] = host.downloads;
-  assert.deepEqual(entry, {url: base + '/download/v0.5.10/' + name, sha256: digest});
+  assert.deepEqual(entry, {url: release().assets.find(item=>item.name===name).url, sha256: digest});
   assert.equal(path.basename(file), name);
   assert.equal(path.dirname(path.dirname(file)), host.root);
   assert.deepEqual(host.progress.map(item => item.increment), [50, 50]);
