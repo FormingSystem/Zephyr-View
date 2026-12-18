@@ -9,6 +9,10 @@ const vscode = require('vscode');
 const execute = promisify(execFile);
 const {verify_window,verify_adapter} = require('./programStudio.cjs');
 
+function installedHost(extension) {
+  return require(path.join(extension.extensionPath, extension.packageJSON.main));
+}
+
 async function verify_cmake(tools, directory) {
   assert.ok(tools.cmake && path.isAbsolute(tools.cmake), 'CMake must resolve on the extension host');
   assert.ok(tools.ninja && path.isAbsolute(tools.ninja), 'Ninja must resolve on the extension host');
@@ -43,7 +47,7 @@ async function verify_tutorial(extension, folder) {
     assert.deepEqual([snapshot.readUInt32BE(16),snapshot.readUInt32BE(20)],[1920,1080]);
   }
   await vscode.commands.executeCommand('zephyrWorkbench.gettingStarted');
-  const {copyExamplesTo} = require(path.join(extension.extensionPath, 'gettingStarted.js'));
+  const {copyExamplesTo} = installedHost(extension).gettingStarted;
   const copy = await copyExamplesTo(extension.extensionUri, folder.uri);
   await fs.access(path.join(copy.fsPath, 'hardware-port', 'boards', 'vnd', 'view_lab', 'board.yml'));
   const config = path.join(copy.fsPath, 'onboarding', 'app', 'prj.conf');
@@ -53,8 +57,8 @@ async function verify_tutorial(extension, folder) {
 }
 
 async function verify_uml_modeling(extension,folder) {
-  const {create_diagram}=require(path.join(extension.extensionPath,'umlModelFiles'));
-  const {uml_templates}=require(path.join(extension.extensionPath,'umlTemplates'));
+  const {create_diagram}=installedHost(extension).umlModelFiles;
+  const {uml_templates}=installedHost(extension).umlTemplates;
   const panels=()=>vscode.window.tabGroups.all.flatMap(group=>group.tabs).filter(tab=>
     tab.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith('zephyrWorkbench.umlModeling'));
   await vscode.commands.executeCommand('zephyrWorkbench.umlModeling',folder.uri);
@@ -71,9 +75,9 @@ async function verify_uml_modeling(extension,folder) {
 }
 
 async function verify_thread_studio(extension, folder) {
-  const {exportDraft} = require(path.join(extension.extensionPath, 'threadStudioHost'));
+  const {exportDraft} = installedHost(extension).threadStudioHost;
   const {defaults} = require(path.join(extension.extensionPath, 'media', 'threadStudio', 'model'));
-  const {analyzeApplication} = require(path.join(extension.extensionPath, 'threadAnalysis'));
+  const {analyzeApplication} = installedHost(extension).threadAnalysis;
   const draft = {...defaults('msgq'), creation:'dynamic'};
   const sample = await exportDraft(folder.uri.fsPath, draft);
   const result = await analyzeApplication(sample);
@@ -89,8 +93,8 @@ async function verify_thread_studio(extension, folder) {
 }
 
 async function verify_source_review(extension, design, graph) {
-  const {preview_program} = require(path.join(extension.extensionPath,'visualProgramFiles'));
-  const {program_source_preview} = require(path.join(extension.extensionPath,'program_source_preview'));
+  const {preview_program} = installedHost(extension).visualProgramFiles;
+  const {program_source_preview} = installedHost(extension).program_source_preview;
   const plan = await preview_program(design,graph);
   const subscriptions = [];
   try {
@@ -128,7 +132,7 @@ async function verify_live_source(extension, project) {
 }
 
 async function verify_visual_program(extension, folder) {
-  const {exportProgram,inspectProgram,designFile} = require(path.join(extension.extensionPath,'visualProgramFiles'));
+  const {exportProgram,inspectProgram,designFile} = installedHost(extension).visualProgramFiles;
   const {example} = require(path.join(extension.extensionPath,'media','threadStudio','programModel'));
   const project = await exportProgram(folder.uri.fsPath,example());
   const uri = vscode.Uri.file(path.join(project,designFile));
@@ -159,7 +163,7 @@ exports.run = async function run() {
   const installed = await fs.realpath(extension.extensionPath);
   assert.equal(installed, await fs.realpath(process.env.ZEPHYR_TEST_INSTALLED));
   assert.equal(extension.packageJSON.version, process.env.ZEPHYR_TEST_VERSION);
-  for (const name of Object.keys(extension.packageJSON.dependencies || {})) {
+  for (const name of ['vscode-oniguruma', 'vscode-oniguruma/release/onig.wasm']) {
     const resolved = await fs.realpath(require.resolve(name, {paths: [extension.extensionPath]}));
     assert.ok(path.relative(installed, resolved).startsWith('node_modules' + path.sep),
       name + ' must resolve inside the installed VSIX');
@@ -176,7 +180,7 @@ exports.run = async function run() {
     'Run and Debug keeps the native target tree');
   await vscode.commands.executeCommand('zephyrWorkbench.refresh');
   assert.equal(target.folder().name, 'Zephyr project 工程');
-  const {inspectWorkspace} = require(path.join(extension.extensionPath, 'workspace.js'));
+  const {inspectWorkspace} = installedHost(extension).workspace;
   const {tools} = await inspectWorkspace(target);
   await verify_tutorial(extension, target.folder());
   await verify_thread_studio(extension, target.folder());

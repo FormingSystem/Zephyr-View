@@ -13,7 +13,7 @@ async function until(read,detail,timeout=18000){
 
 async function verify_window(uri) {
   const extension=vscode.extensions.getExtension('zephyr-workbench-preview.zephyr-workbench-preview');
-  const {ProgramStudioWindow}=require(path.join(extension.extensionPath,'programStudioWindow'));
+  const {ProgramStudioWindow}=require(path.join(extension.extensionPath,extension.packageJSON.main)).programStudioWindow;
   const window_action=new ProgramStudioWindow('zephyrWorkbench.visualProgram');
   const groups=()=>vscode.window.tabGroups.all;
   const studio=()=>groups().find(group=>group.tabs.some(tab=>tab.input instanceof vscode.TabInputCustom && tab.input.uri.toString()===uri.toString()));
@@ -57,8 +57,9 @@ async function verify_project_studio(extension,design) {
 
 async function verify_adapter(extension,folder) {
   const fs=require('node:fs/promises');
-  const {ThreadDebug}=require(path.join(extension.extensionPath,'threadDebug'));
-  const {ProgramDebugControls}=require(path.join(extension.extensionPath,'programDebugControls'));
+  const host=require(path.join(extension.extensionPath,extension.packageJSON.main));
+  const {ThreadDebug}=host.threadDebug;
+  const {ProgramDebugControls}=host.programDebugControls;
   const file=path.join(folder.uri.fsPath,'studio-debug-fixture.js');
   await fs.writeFile(file,"const input = 1;\nlet value = input + 2;\ndebugger;\nvalue += 1;\nsetInterval(() => value++, 250);\n");
   const runtime=new ThreadDebug(vscode.debug);

@@ -18,7 +18,7 @@
   "engines": {
     "vscode": "^1.85.0"
   },
-  "main": "./extension.js",
+  "main": "./out/extension.js",
   "l10n": "./l10n",
   "activationEvents": [
     "workspaceContains:Kconfig.zephyr",
@@ -34,7 +34,7 @@
     "debuggers": [{
       "type": "zephyr-gdb",
       "label": "Zephyr GDB",
-      "program": "./debug/entry.js",
+      "program": "./out/debug/entry.js",
       "runtime": "node",
       "languages": ["c", "cpp", "asm"],
       "configurationAttributes": {
@@ -257,6 +257,14 @@
     "vscode-textmate": "9.3.2"
   },
   "scripts": {
-    "vscode:prepublish": "node packageDesign.js"
+    "compile": "node packageExtension.js",
+    "prepare": "node packageExtension.js",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "allowScripts": {
+    "esbuild": false
   }
 }

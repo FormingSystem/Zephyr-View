@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const {verifyInstalledRuntime} = require('./installedRuntime.cjs');
 const {downloadAndUnzipVSCode, resolveCliPathFromVSCodeExecutablePath, runTests} = require('@vscode/test-electron');
 
 async function verify(vsix, directory, signal) {
@@ -28,6 +29,7 @@ async function verify(vsix, directory, signal) {
   const installed = path.join(directory, 'extensions');
   const [record] = JSON.parse(await fs.readFile(path.join(installed, 'extensions.json'), 'utf8'));
   assert.equal(record.identifier.id, 'zephyr-workbench-preview.zephyr-workbench-preview');
+  await verifyInstalledRuntime(path.join(installed, record.relativeLocation), project);
   const harness = path.join(directory, 'test-harness');
   await fs.mkdir(harness);
   await fs.writeFile(path.join(harness, 'package.json'), JSON.stringify({

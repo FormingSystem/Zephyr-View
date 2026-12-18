@@ -235,7 +235,7 @@ function createManual(api,context,target) {
     delete request.subtopic;
     saved.select(root);
     post({type:'index',root,version,session,saved:saved.list});
-    const active = worker = new Worker(path.join(__dirname,'manualIndex.js'),{
+    const active = worker = new Worker(require.resolve('./manualIndex'),{
       workerData:{task:'zephyr-view:manual',root,extension:context.extensionUri.fsPath,chinese,request},execArgv:[]
     });
     active.on('message', data => {
