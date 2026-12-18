@@ -2,6 +2,7 @@
 
 const vscode = require('vscode');
 const {registerWorkbench} = require('./workbench');
+const {registerReleaseUpdates} = require('./releaseUpdate');
 const {registerVisualProgram} = require('./visualProgramEditor');
 const {register_uml_modeling} = require('./umlModeling');
 const {register_live_source} = require('./liveSourcePreview');
@@ -475,6 +476,7 @@ class DebugTarget {
 }
 
 function activate(context) {
+  registerReleaseUpdates(context);
   const target = new DebugTarget(context);
   register_editor_build_context(vscode, context, target, readTarget);
   const debug_runtime = registerWorkbench(context, target);

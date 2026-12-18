@@ -1,4 +1,6 @@
 {
+  "checkForUpdates": "Check for Updates on GitHub",
+  "checkGitHubUpdates": "Check GitHub Releases daily for new Zephyr View versions, including previews. Installation and window reload require confirmation.",
   "stopDebugging": "Stop Debugging",
   "visualProgram": "Edit visual program",
   "umlModeling": "UML modeling…",

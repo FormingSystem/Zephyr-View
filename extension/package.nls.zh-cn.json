@@ -1,4 +1,6 @@
 {
+  "checkForUpdates": "检查 GitHub 更新",
+  "checkGitHubUpdates": "每天从 GitHub 检查 Zephyr View 新版本（含预发布版）。安装和重新加载窗口前都会征求确认。"
   "stopDebugging": "停止调试",
   "visualProgram": "编辑可视化程序",
   "umlModeling": "UML 建模…",

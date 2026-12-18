@@ -71,6 +71,7 @@
       "priority": "default"
     }],
     "commands": [
+      {"command": "zephyrWorkbench.checkForUpdates", "title": "%checkForUpdates%", "category": "Zephyr View"},
       {"command": "zephyrWorkbench.stopDebugging", "title": "%stopDebugging%", "category": "Zephyr View", "icon": "$(debug-stop)"},
       {"command": "zephyrWorkbench.build", "title": "%buildCurrent%", "category": "Zephyr View", "icon": "$(tools)"},
       {"command": "zephyrWorkbench.openProgrammingStudio", "title": "%programmingStudio%", "category": "Zephyr View", "icon": "$(type-hierarchy)"},
@@ -190,6 +191,12 @@
     "configuration": {
       "title": "Zephyr View",
       "properties": {
+        "zephyrWorkbench.checkGitHubUpdates": {
+          "type": "boolean",
+          "scope": "application",
+          "default": false,
+          "description": "%checkGitHubUpdates%"
+        },
         "zephyrWorkbench.appearance.theme": {
           "type": "string",
           "scope": "application",
