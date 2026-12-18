@@ -213,6 +213,9 @@ exports.run = async function run() {
   const cmake = await verify_cmake(tools, target.folder().uri.fsPath);
   await vscode.commands.executeCommand('zephyrWorkbench.open');
   await vscode.commands.executeCommand('workbench.action.showRuntimeExtensions');
+  // The command resolves before VS Code paints the extension list. Closing in
+  // that same turn can dispose the built-in renderer during its first update.
+  await new Promise(resolve => setTimeout(resolve, 500));
   await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
   await vscode.commands.executeCommand('zephyrWorkbench.showWorkspace');
   // A tab alone can be an empty shell. The workbench publishes its target
