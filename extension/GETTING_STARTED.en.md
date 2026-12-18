@@ -4,6 +4,8 @@
 
 Start with a supported board and build one working image. Then add a module, change a configuration option or bring in your own hardware. Examples and animations ship with the extension. In an open project, choose **User guide** in the sidebar to return here.
 
+[Update the extension](#update-zephyr-view) · [Set up the environment](#set-up-the-build-environment) · [Download tools](#choose-a-download-or-installation-method) · [Select Python](#select-a-python-interpreter) · [Build your first image](#build-your-first-image)
+
 Select **Zephyr View** in the Activity Bar. Your editor stays open. While the sidebar shows “Reading build target…”, you can switch projects, open the workbench or use **User guide** and **Search Zephyr manual**. Once the target is known, the sidebar enables the available configuration, build and debug actions. Select **Open Build** to detect the build environment and choose the application, board, build method and toolchain. Use **Workspace** for host tools and west, **Project configuration** for Kconfig and devicetree, and **Modules** for dependencies. These pages share one editor tab. In an empty window, select **Open folder…** in the sidebar.
 
 When a page takes time to load, look below the toolbar for the current step, such as “Finding target compilers”. If loading fails, choose **Retry**. A hidden workbench waits until it is visible to refresh the environment. You can still start a build directly from the sidebar. The workbench remembers where you were reading in **Build** and **Workspace**. After changing the application, board, build directory or build method, return to the previous target to resume reading its expanded sections.
@@ -306,9 +308,53 @@ When you save an indexed document or header in VS Code, the manual normally rere
 
 Switching checkouts, saving a new eligible file or exceeding an indexing limit triggers a rebuild. As you type or return to a recent page, the manual reuses prefix matches and cached pages when possible. Closing the manual tab releases the cached index.
 
+## Set up the build environment
+
+In a trusted project, select the application and build method on **Build**, then open **Workspace → Environment setup**. Recommendations depend on whether you use west or direct CMake and on your selected target.
+
+| What you want to do | Where to start | What happens |
+| --- | --- | --- |
+| Prepare a new computer | **Quick setup…** | Review the list and choose **Start setup**. The extension checks again after each step and rechecks Python and dependencies after acquiring the checkout. |
+| Add specific components or use offline packages | **Choose components…** | Select the items you need. Use the package manager’s default locations or choose existing programs, destinations or local installers individually. |
+| Use installed tools | **Host tools → Tool search directories…** | Add a directory containing executables. Choose **Detect again** and check the path and source on each row. To select one file directly, choose **Configure**. |
+| Use tools from another SDK | **Host tools → From SDK…** | Choose the current SDK, an existing directory or a local full release bundle, then select tools. The extension saves your selection once all selected tools pass verification. The project’s target toolchain stays unchanged. |
+
+Quick setup shows the current step. Respond to prompts for destinations, versions or system permissions. Cancelling stops subsequent steps. A running installer may finish, and installed components stay in place. If you see “Still to set up”, check the first item and the task terminal, then choose **Detect again**.
+
+### Choose a download or installation method
+
+- **Download…** asks where to save a local file. Keep the file extension and choose a new filename. After SHA-256 verification, choose **Show in folder**. If Windows has no detected WinGet installation, choose **Download WinGet…** and then **Open installer** after verification. Return to Workspace after installing and choose **Detect again**.
+- **Install…** lists the methods available on this host. Choose **Download, verify and install…** when available for the package. Package managers may use the network, change `PATH` or request administrator access. On macOS, follow the instructions inside a mounted DMG.
+- **Official source** opens the publisher’s website in your browser. If the row has no matching download button, you can obtain another version there and use **Configure** to select the installed program.
+
+The table lists direct downloads in this extension release. Hover over **Download…** to check the version and filename. Package manager versions depend on your configured repositories.
+
+| Host | Direct downloads | Package manager or local installer |
+| --- | --- | --- |
+| Windows x64 and Arm64 | WinGet 1.30.320, CMake 4.5.1, Ninja 1.13.2, Git 2.56.1.2, 7-Zip 26.06, Python 3.12.10 / 3.13.17 / 3.14.11 | WinGet, MSI, EXE |
+| Windows x64 only | Also dtc 1.6.1, gperf 3.1 and wget 1.25.0 | WinGet, MSI, EXE |
+| Linux x64 and Arm64 | CMake 3.31.10, Ninja 1.13.2 | APT / DEB or DNF / RPM on supported distributions |
+| macOS Intel and Apple Silicon | CMake 3.31.10, Ninja 1.13.2, Python 3.12.10 / 3.13.17 / 3.14.11 | Homebrew, PKG, DMG |
+
+**Reuse a download** by saving, for example, the Ninja ZIP on a connected computer. Transfer it to an offline computer with the same OS and architecture. On the Ninja row, choose **Install… → Open a local installer** and select the ZIP. Supported ZIP and `.tar.gz` archives and the portable Windows `wget.exe` must match the SHA-256 recorded in this extension for that platform, tool and version. If you already have a different version installed, use **Configure** to select its executable.
+
+### Select a Python interpreter
+
+Open **Python environment**. Check the minimum version required by the active Zephyr checkout and the interpreter path. When several compatible versions are available, use the paths in **Choose interpreter** to distinguish them. You can also use **Browse…** to select a file. On Windows and macOS, the Python download list filters out versions below the minimum. On Linux, use your distribution’s package manager or select a local interpreter. Check again after switching checkouts.
+
+Choose **Install…** on the west or **Zephyr build dependencies** row. Use the configured pip index online or a local wheel directory matching your interpreter and host platform offline. Check which virtual environment will be created or reused. After installation, confirm that Python and west point to the intended environment.
+
+### Check tool sources
+
+An explicit file selection takes priority. If the path breaks, select the file again or choose **Inherit**. Automatic discovery checks the project `.venv` first for Python and west, then tool search directories, the host environment and platform installation locations. Windows also checks the updated system and user `PATH` and registered installation locations. For example, if 7-Zip is installed on another drive, check that the detected path points to `7z.exe`.
+
+Under **Source and toolchain**, `ZEPHYR_SDK_INSTALL_DIR` points to the project SDK. For missing host tools, the extension checks the native programs included in that SDK. Some Windows bundles include wget and OpenOCD but lack 7-Zip. When both the host and the SDK provide a tool, choose **Use SDK version…** to switch. Automatic debugging checks the QEMU path recorded by the current build first.
+
+Finally, under **Build environment**, compare current values with the previous configuration in `CMakeCache.txt`. After checking the program paths, configure and build to confirm the application and board match. For errors, start with the first message using [Troubleshoot build and configuration issues](guides/build-troubleshooting.en.md).
+
 ## Build your first image
 
-1. Open **Zephyr View → Workspace setup**. Check the detected Zephyr sources, SDK and Python. You can point to existing local tools or install missing components under **Environment setup**. Check that the tools and build settings belong to your project.
+1. Open **Zephyr View → Workspace → Environment setup** and check the project’s Zephyr checkout, SDK and Python. If anything is missing, [set up the build environment](#set-up-the-build-environment) first.
 2. Select **west** or **CMake** on the **Build** form. In the **Application** row, choose **Browse…** to select `onboarding/app`, or **Search…** to pick a discovered application. Use the directory to distinguish applications with the same name.
 3. Under **Board and CPU → Select target**, type `mps2/an386` and select the matching result. **Current** marks the active target. To find a target on a multicore board, enter separate terms such as `nrf5340dk cpunet`, then check the revision and qualifiers in the result. You can also navigate with the arrow keys and press Enter to select. If your project uses an unlisted board alias, enter the full name and choose **Use this BOARD**.
 4. Choose a fresh **Build directory**, such as `build/first`. Check the executable under **Target compiler**. **Automatic** leaves the choice to the project or Zephyr. To use a specific GNU or LLVM toolchain, select its compiler and choose **Apply**. For the local modules needed with standalone CMake, see the [offline example](guides/cmake-integration.en.md).

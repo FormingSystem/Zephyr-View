@@ -24,7 +24,7 @@
 
 **在新电脑搭建环境**
 
-1. 打开「工作区 → 环境搭建 → 补齐缺失组件」。核对与当前 west 或 CMake 工程有关的缺项，勾选后可采用默认安装方式，也可逐项选择工具、安装位置或离线包。完成一项会重新检测。Windows 10/11 有 WinGet 时可调用它，也可使用 MSI/EXE。Ubuntu 使用 APT 或本地 DEB。macOS 使用 Homebrew、PKG 或 DMG，打开 DMG 后按发行方说明完成安装。单项操作与官方下载页在各工具行中。
+1. 打开「工作区 → 环境搭建」。点**一键搭建…**核对推荐组件并确认安装，或点**自定义补齐…**逐项选择。已有工具可在**主机工具**核对路径、添加搜索目录或点**从 SDK 获取…**。工具行的**下载…**保存文件，**安装…**选择安装方式，**官方来源**打开网站。[核对可下载版本、平台和检测结果](GETTING_STARTED.md#搭建构建环境)
 2. 在「Python 环境」给 west 或 Zephyr 构建依赖选择虚拟环境。离线安装时选本地 wheel 目录，目录中要包含适配此 Python 和宿主机的依赖包。
 3. 在「源码与工具链」设置 `ZEPHYR_SDK_INSTALL_DIR`。已有 SDK 可从目录复用。在线安装时，按宿主机和版本选择可用的 GNU 或 LLVM 完整包。离线安装需完整包与同一版本的 `sha256.sum`。在 west 工作区可点「用 west 下载指定目标的工具链」。按当前宿主机、SDK 发布包与 `west sdk` 支持的选项，单选 LLVM、勾选一个或多个 GNU 目标，或同时安装两者。只选 LLVM 时会跳过 GNU。若无法按组件安装，改选匹配的完整包。核对目录、版本和 CMake 包注册范围再安装。[SDK 官方发布包](https://github.com/zephyrproject-rtos/sdk-ng/releases)
 4. 在「构建进程环境 → 注册环境变量」核对旧值和作用范围。Windows 可选当前用户或系统。Ubuntu 的 `environment.d` 适用于新的 systemd 用户会话。macOS 可将变量应用于当前登录会话，由 launchd 启动的新程序继承，注销后失效。只给工程使用时保留工作区设置即可。[Windows 变量范围](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_environment_variables) · [Linux 用户会话环境](https://www.freedesktop.org/software/systemd/man/latest/environment.d.html) · [Apple launchctl](https://github.com/apple-oss-distributions/launchd/blob/main/man/launchctl.1)

@@ -16,6 +16,8 @@ Expand **Assets** on the release page and download `Zephyr-View-<platform>-<vers
 
 Start with [Getting started](extension/GETTING_STARTED.en.md) for step-by-step animations, a buildable application and local module, and an out-of-tree board and SoC example.
 
+**Set up your tools** under **Workspace → Environment setup**. Select **Quick setup…** to review the recommended components on a new computer or **Choose components…** to fill specific gaps. For offline use, select **Download…** on a tool row to save a verified file. [Platforms, download versions and SDK tools](extension/GETTING_STARTED.en.md#set-up-the-build-environment)
+
 Open **Zephyr View** in the Activity Bar. The sidebar shows the current project and target and keeps the active editor in place. Select **Open Build** to detect the build environment. While editing code, the sidebar keeps Configure, Build and Debug within reach. Workspace shows the environment available to the build process. Build shows the inputs for the next configure alongside the last values recorded by CMake. Select a board to see the detected board DTS. In Project configuration, expand the application's graph and double-click a Kconfig symbol or hardware node to edit it in place. Drag the canvas to pan, use Ctrl + wheel to zoom, then save a copy or write the reviewed changes to the application configuration.
 
 Open **Workspace → Environment setup → Probes and drivers** to see local tool paths and connected devices. Select an existing tool folder or deploy the tool and its supported drivers from the same row.
