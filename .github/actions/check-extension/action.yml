@@ -47,9 +47,12 @@ runs:
       shell: bash
       run: |
         version=$(node -p "require('./package.json').version")
-        archive="zephyr-extension-$version.vsix"
+        archive="Zephyr-View-$version.vsix"
         npx --yes --package=@vscode/vsce@4.1.1 -- vsce package --out "../$archive"
-        echo "NATIVE_TEST_VSIX=$archive" >> "$GITHUB_ENV"
+        cd ..
+        folder=".cache/preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        python tools/platform_vsix.py "$archive" "$folder"
+        echo "NATIVE_TEST_VSIX=$folder/Zephyr-View-$RUNNER_OS-$version.vsix" >> "$GITHUB_ENV"
     - name: Verify and download the published VSIX
       if: github.event_name == 'release'
       env:

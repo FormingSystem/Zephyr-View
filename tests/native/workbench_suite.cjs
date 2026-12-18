@@ -174,7 +174,7 @@ async function verify_visual_program(extension, folder) {
 exports.run = async function run() {
   const extension = vscode.extensions.getExtension('zephyr-workbench-preview.zephyr-workbench-preview');
   assert.ok(extension, 'The VSIX must be discovered in the isolated profile');
-  assert.equal(extension.packageJSON.displayName, 'Zephyr View');
+  assert.equal(extension.packageJSON.displayName, process.env.ZEPHYR_TEST_DISPLAY_NAME);
   const installed = await fs.realpath(extension.extensionPath);
   assert.equal(installed, await fs.realpath(process.env.ZEPHYR_TEST_INSTALLED));
   assert.equal(extension.packageJSON.version, process.env.ZEPHYR_TEST_VERSION);
@@ -212,7 +212,7 @@ exports.run = async function run() {
     const workbenchTabs = tabs().filter(tab => tab.input instanceof vscode.TabInputWebview && tab.label === extension.packageJSON.displayName);
     assert.ok(workbenchTabs.length <= 1, 'Probe support should open inside the same workbench');
     if (workbenchTabs.length === 1) {
-      const result = {extension: extension.packageJSON.version, vscode: vscode.version,
+      const result = {extension: extension.packageJSON.version, displayName: extension.packageJSON.displayName, vscode: vscode.version,
         platform: process.platform, arch: process.arch, cmake, hostBuild: 'passed', threadStudioExportAndAnalysis: 'passed', visualProgramCustomEditor: 'passed', liveSourcePreview:'passed',detachedStudio:'passed',studioDebugControls:'passed'};
       await fs.writeFile(process.env.ZEPHYR_TEST_EVIDENCE, JSON.stringify(result));
       return;

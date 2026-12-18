@@ -8,6 +8,11 @@ const {verifyInstalledRuntime} = require('./installedRuntime.cjs');
 const {downloadAndUnzipVSCode, resolveCliPathFromVSCodeExecutablePath, runTests} = require('@vscode/test-electron');
 
 async function verify(vsix, directory, signal) {
+  const platform = /^Zephyr-View-(Windows|Linux|macOS)-/.exec(path.basename(vsix))?.[1];
+  if (platform) {
+    const host = {win32: 'Windows', linux: 'Linux', darwin: 'macOS'}[process.platform];
+    assert.equal(platform, host, 'Install the VSIX labelled for this test host');
+  }
   const executable = process.env.VSCODE_EXECUTABLE_PATH || await downloadAndUnzipVSCode({
     version: 'stable', cachePath: path.join(directory, 'downloads')
   });
@@ -45,6 +50,7 @@ async function verify(vsix, directory, signal) {
     extensionDevelopmentPath: harness,
     extensionTestsPath: suite,
     extensionTestsEnv: {NODE_PATH: '', ZEPHYR_TEST_INSTALLED: path.join(installed, record.relativeLocation),
+      ZEPHYR_TEST_DISPLAY_NAME: platform ? `Zephyr View (${platform})` : 'Zephyr View',
       ZEPHYR_TEST_VERSION: record.version, ZEPHYR_TEST_EVIDENCE: evidence},
     launchArgs: [project, '--disable-updates', '--disable-gpu', '--extensions-dir=' + installed,
       '--user-data-dir=' + path.join(directory, 'profile')]

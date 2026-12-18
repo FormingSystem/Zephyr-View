@@ -30,9 +30,12 @@ jobs:
         with:
           windows-desktop: ${{ matrix.host == 'windows-11-arm' && '11' || '' }}
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'release' && matrix.host == 'ubuntu-24.04'
+        if: >-
+          github.event_name == 'release' &&
+          (matrix.host == 'ubuntu-24.04' ||
+           (github.event.release.prerelease && (matrix.host == 'windows-2022' || matrix.host == 'macos-15')))
         with:
-          name: verified-release-vsix
+          name: verified-release-vsix${{ github.event.release.prerelease && format('-{0}', runner.os) || '' }}
           path: verified-release-vsix.json
           if-no-files-found: error
           overwrite: true
