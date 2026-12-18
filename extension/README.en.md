@@ -10,7 +10,7 @@ For your first build, open [Getting started](GETTING_STARTED.en.md). The same gu
 
 Build Zephyr firmware with west or CMake, inspect board targets, manage modules, and edit Kconfig and devicetree in VS Code. You can use local tools, offline SDKs and existing west workspaces.
 
-Download the `.vsix` file under **Assets** on the GitHub release page. In the VS Code Extensions view, choose **… → Install from VSIX…** and select the file. [Download the current preview](https://github.com/FormingSystem/Zephyr-View/releases)
+Expand **Assets** on the [GitHub preview page](https://github.com/FormingSystem/Zephyr-View/releases). Download the `.vsix` labelled **Windows**, **Linux** or **macOS** for the system running the extension. In the VS Code Extensions view, choose **… → Install from VSIX…** and select the file. The installed name includes the platform, for example `Zephyr View (Windows)`.
 
 Local paths in the workbench and debug sidebar use `/`, as in `samples/hello_world`. On Windows, the path entry fields also accept `\` when pasting from File Explorer.
 

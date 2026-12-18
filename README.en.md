@@ -10,7 +10,7 @@ Configure, build and debug Zephyr applications in VS Code. Use a west workspace 
 
 [Download the current preview VSIX](https://github.com/FormingSystem/Zephyr-View/releases) · [User guide](extension/README.en.md) · [Apache-2.0](LICENSE) · [Third-party notices](extension/ThirdPartyNotices.txt)
 
-Expand **Assets** on the release page and download the `.vsix` file. In the VS Code Extensions view, choose **… → Install from VSIX…** and select the file.
+Expand **Assets** on the release page and download `Zephyr-View-<platform>-<version>.vsix` for the system running the extension (**Windows**, **Linux** or **macOS**). In the VS Code Extensions view, choose **… → Install from VSIX…** and select the file. All three packages share one extension ID, so you can upgrade in place.
 
 Start with [Getting started](extension/GETTING_STARTED.en.md) for step-by-step animations, a buildable application and local module, and an out-of-tree board and SoC example.
 

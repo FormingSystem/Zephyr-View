@@ -10,7 +10,7 @@
 
 [下载当前预发布版 VSIX](https://github.com/FormingSystem/Zephyr-View/releases) · [使用手册](extension/README.md) · [Apache-2.0](LICENSE) · [第三方声明](extension/ThirdPartyNotices.txt)
 
-在发布页展开 **Assets**，下载 `.vsix` 文件，然后在 VS Code 的「扩展 → … → 从 VSIX 安装…」中选择它。
+在发布页展开 **Assets**，按运行插件的系统选择 **Windows**、**Linux** 或 **macOS**，下载对应的 `Zephyr-View-平台-版本号.vsix`。在 VS Code 的「扩展 → … → 从 VSIX 安装…」中选择它。三个安装包共用同一个扩展 ID，升级时无需卸载旧版。
 
 首次使用可从[入门指南](extension/GETTING_STARTED.md)开始。随包提供操作动图、可编译的应用和本地模块，以及一套树外板与 SoC 示例。
 

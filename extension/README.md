@@ -10,7 +10,7 @@
 
 在 VS Code 中使用 west 或 CMake 构建固件，查看开发板、管理模块，编辑 Kconfig 与设备树。支持本地工具、离线 SDK 和已有的 west 工作区。
 
-在 GitHub 发布页的 **Assets** 下下载 `.vsix` 文件，打开 VS Code 的「扩展 → … → 从 VSIX 安装…」并选择它。[下载当前预发布版](https://github.com/FormingSystem/Zephyr-View/releases)
+在 [GitHub 预发布页](https://github.com/FormingSystem/Zephyr-View/releases) 展开 **Assets**，按运行插件的系统下载文件名带有 **Windows**、**Linux** 或 **macOS** 的 `.vsix`。打开 VS Code 的「扩展 → … → 从 VSIX 安装…」并选择它。安装后，扩展列表中的名称会标明平台，例如 `Zephyr View (Windows)`。
 
 工作台和调试侧栏中的本地路径统一使用 `/`，例如 `samples/hello_world`。Windows 的「输入路径」也接受从资源管理器复制的 `\` 写法。
 
