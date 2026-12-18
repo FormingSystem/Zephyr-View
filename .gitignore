@@ -1,5 +1,5 @@
-# Release packages are added explicitly after installation checks.
-/*.vsix
+# Publish VSIX files as GitHub Release assets only.
+*.vsix
 /.cache/
 __pycache__/
 *.pyc

@@ -1,10 +1,20 @@
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from tools.platform_vsix import METADATA, PACKAGE, build_set, check_manifest
+
+
+class ReleaseRepository(unittest.TestCase):
+    def test_vsix_files_stay_out_of_the_source_tree(self):
+        root = Path(__file__).resolve().parents[1]
+        tracked = subprocess.check_output(["git", "ls-files", "-z", "--", ":(icase)*.vsix"], cwd=root)
+        self.assertFalse(tracked, "Attach VSIX files to a GitHub Release instead of committing them")
+        for path in ("Zephyr-View-Windows-1.2.3.vsix", "dist/Zephyr-View-Linux-1.2.3.vsix"):
+            subprocess.run(["git", "check-ignore", "--quiet", "--no-index", "--", path], cwd=root, check=True)
 
 
 class PlatformPackages(unittest.TestCase):
