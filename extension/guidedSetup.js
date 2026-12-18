@@ -95,34 +95,57 @@ function suggestSdk(s,facts){
   return !facts.sdkFound || compiler.reason==='unsupported' || !!compiler.triplet;
 }
 
-/** Recheck the current workspace after each action; keep the original dependency order. */
-async function applySelected(items,read,apply,current) {
+/** A new checkout can raise the Python minimum and change the required packages. */
+function recheckRuntime(steps,index,rows){
+  const runtime=new Set(['python','west','dependencies']);
+  const required=rows.filter(row=>runtime.has(row.id));
+  const later=steps.slice(index+1).filter(row=>!runtime.has(row.id));
+  steps.splice(index+1,steps.length,...required,...later);
+}
+
+/** Recheck after each action. A custom selection must never grow after confirmation. */
+async function applySelected(items,read,apply,current,{quick=false,progress}={}) {
+  const steps=items.slice();
   let state=await read();
-  for(const [i,item] of items.entries()){
-    if(!current() || !state)return items.slice(i);
-    if(!state.rows.some(row=>row.id===item.id))continue;
-    if(!await apply(item.id,state))return items.slice(i);
-    state=await read();
-    if(!current() || !state || state.rows.some(row=>row.id===item.id))return items.slice(i);
+  for(const [i,item] of steps.entries()){
+    if(!current() || !state)return steps.slice(i);
+    progress?.report({message:t('步骤 ','Step ')+(i+1)+'/'+steps.length+' · '+item.label});
+    if(state.rows.some(row=>row.id===item.id)){
+      if(!await apply(item.id,state))return steps.slice(i);
+      state=await read();
+      if(!current() || !state || state.rows.some(row=>row.id===item.id))return steps.slice(i);
+    }
+    if(quick && item.id===source)recheckRuntime(steps,i,state.rows);
   }
   return [];
 }
 
-function recommended(rows){
+function recommended(rows,method){
   const needsSource=rows.some(row=>row.id===source);
-  return rows.filter(({id,picked})=>picked || id==='python' || id==='dependencies' || (needsSource && id==='git'));
+  const steps=rows.filter(({id,picked})=>picked || id==='python' || id==='dependencies' || (needsSource && id==='git'));
+  // Direct CMake can inspect the checkout first. west init needs Python to run.
+  if(needsSource && method!=='west'){
+    const python=steps.findIndex(row=>row.id==='python');
+    if(python>=0){
+      const checkout=steps.splice(steps.findIndex(row=>row.id===source),1);
+      steps.splice(python,0,...checkout);
+    }
+  }
+  return steps;
 }
 
 function setupDetail(s,method,rows){
   const names=new Set(rows.map(row=>row.id));
   const lines=[rows.map(row=>row.label).join(t('、',', '))];
-  if(hostTools.some(name=>names.has(name))){
+  if(names.has(source) || hostTools.some(name=>names.has(name))){
     lines.push(t('使用系统包管理器和默认位置，可能联网、修改 PATH 或请求管理员权限。',
       'The package manager uses default locations and may access the network, update PATH or request administrator privileges.'));
     if(process.platform==='win32')lines.push(t('包管理器不可用时，优先下载并校验安装包的哈希值。部分安装程序需要按提示完成。',
       'If no package manager is available, direct downloads with verified hashes are preferred. Some installers require your input.'));
   }
-  if(names.has('west') || names.has('dependencies')){
+  if(names.has(source))lines.push(t('获取源码后重新核对 Python 版本，按需补齐解释器和依赖。',
+    'After acquiring the checkout, recheck its Python requirement and install a compatible interpreter and packages if needed.'));
+  if(names.has(source) || names.has('west') || names.has('dependencies')){
     lines.push(t('使用或创建工作区专用的 .venv，通过 pip 联网安装依赖。',
       'Use or create the workspace .venv and install packages online with pip.'));
     if(method!=='west' && names.has('dependencies'))lines.push(t('源码的依赖清单可能包含 west。','The checkout requirements may include west.'));
@@ -162,7 +185,7 @@ async function guide(context,s,method,refresh,current,quick) {
   }
   const initial=await state(s);
   if(!current() || !initial)return;
-  const defaults=quick?recommended(initial.rows):initial.rows;
+  const defaults=quick?recommended(initial.rows,method):initial.rows;
   if(!defaults.length){
     const message=initial.rows.length?t('基础组件已就绪。其他可选组件可通过“自定义补齐…”选择。',
       'Base components are ready. Use Choose components… for optional tools.'):
@@ -179,7 +202,7 @@ async function guide(context,s,method,refresh,current,quick) {
     plan={rows:defaults,automatic:true};
   }else plan=await customize(initial.rows,method,current);
   if(!plan || !current())return;
-  const remaining=await applySelected(plan.rows,async()=>state(await refresh()),async(id,{snapshot,facts})=>{
+  async function apply(id,{snapshot,facts}){
     const automatic=plan.automatic && (quick || hostTools.includes(id)) && !snapshot.invalidTools?.includes(id);
     if(id!==source)return install_one(context,snapshot,id,current,{guided:true,automatic,activeVenv:facts.python.activeVenv});
     try{
@@ -191,8 +214,18 @@ async function guide(context,s,method,refresh,current,quick) {
       if(current())void vscode.window.showErrorMessage(error.message);
       return false;
     }
-  },current);
-  if(current()){
+  }
+  async function run(progress,token){
+    // Finish recording any in-flight installation before honoring cancellation.
+    const active=()=>current() && !token?.isCancellationRequested;
+    const read=async()=>active()?state(await refresh()):undefined;
+    const remaining=await applySelected(plan.rows,read,apply,active,{quick,progress});
+    if(!token?.isCancellationRequested)return remaining;
+  }
+  const remaining=quick?await vscode.window.withProgress({
+    title:t('一键搭建','Quick setup'),location:vscode.ProgressLocation.Notification,cancellable:true
+  },run):await run();
+  if(remaining && current()){
     const message=remaining.length?t('待处理：','Still to set up: ')+remaining.map(row=>row.label).join(', '):
       t('已重新检测选中的组件。','The selected components were verified.');
     void vscode.window.showInformationMessage(message);
