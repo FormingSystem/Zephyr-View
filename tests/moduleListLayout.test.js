@@ -9,6 +9,86 @@ const test = require('node:test');
 const {pathToFileURL} = require('node:url');
 const {promisify} = require('node:util');
 
+function exerciseHostTools(mount,check,click) {
+  const action=id=>document.querySelector('#environment [data-act="setup:'+id+'"]');
+  const field=name=>action('edit:'+name).closest('.environment-field');
+  const host={
+    folder:'/project',trusted:true,overrides:['git'],
+    hostPrograms:['cmake','ninja','git','dtc','python','west'],
+    tools:{cmake:'C:\\tools\\bin\\cmake.exe',ninja:'/opt/bin/ninja',dtc:'/usr/bin/dtc',python:'.venv/bin/python',west:'.venv/bin/west'},
+    invalidToolPaths:{git:'C:\\deleted dir\\git.exe'},invalidTools:['git'],
+    toolOrigins:{git:'override',cmake:'directory',ninja:'path',dtc:'platform',python:'venv'},
+    sdkTools:{dtc:'C:\\Zephyr SDK\\bin\\dtc.exe',ninja:'/opt/bin/ninja'},
+    hostDownloads:{git:{version:'2.0',filename:'Git & Tools.exe'},cmake:{filename:'cmake.msi'},
+      python:{filename:'python.exe'},winget:{filename:'AppInstaller.msixbundle'}}
+  };
+  mount(host);
+  check(action('group:0').querySelector('small').textContent==='3 / 4','missing override was counted');
+  check(field('git').querySelector('.warn')?.textContent==='Path unavailable' &&
+    field('git').querySelector('code').textContent==='C:/deleted dir/git.exe' && action('inherit:git'),
+    'invalid executable must retain its path and inherit control');
+  for(const [tool,source] of Object.entries({git:'Workspace override',cmake:'Tool search directory',
+    ninja:'Inherited PATH',dtc:'System location'})){
+    check(field(tool).querySelector('.environment-key small').textContent===source,'wrong tool source for '+tool);
+  }
+  check(!action('downloadComponent:dtc') && action('installComponent:dtc'),'unsupported download offered');
+  check(action('sdkHostTools').closest('.ph') && action('useSdkTool:dtc').title==='C:/Zephyr SDK/bin/dtc.exe' &&
+    !action('useSdkTool:cmake') && !action('useSdkTool:ninja'),'wrong SDK selection or target path');
+  check(action('componentSource:git').querySelector('svg'),'source must be labelled as external');
+  const download=action('downloadComponent:git');
+  check(download.textContent==='Download…' && download.title.includes('2.0 · Git & Tools.exe'),'download metadata missing');
+  check(document.querySelectorAll('[data-act="setup:downloadComponent:winget"]').length===1 &&
+    action('downloadComponent:winget').closest('.ph'),'WinGet must be a single optional header action');
+  for (const [verb,name] of [['downloadComponent','git'],['downloadComponent','winget'],
+    ['installComponent','git'],['componentSource','git'],['sdkHostTools'],['useSdkTool','dtc']]){
+    const before=window.selectionRequests.length;
+    click(action(name?verb+':'+name:verb));
+    const sent=window.selectionRequests.at(-1);
+    check(window.selectionRequests.length===before+1 && sent.action===verb && sent.id===name,'incorrect action for '+verb);
+  }
+  click(action('group:1'));
+  check(action('downloadComponent:python') && !action('downloadComponent:winget') && !action('sdkHostTools') &&
+    field('python').textContent.includes('Project virtual environment'),'wrong Python environment actions');
+  click(action('group:0'));
+  for (const restriction of [{busy:true},{trusted:false},{folder:undefined}]) {
+    mount({...host,...restriction});
+    const before=window.selectionRequests.length;
+    for (const id of ['downloadComponent:git','downloadComponent:winget','sdkHostTools','useSdkTool:dtc']){
+      click(action(id));
+      check(action(id).disabled && window.selectionRequests.length===before,'restricted action '+id);
+    }
+  }
+  mount({...host,hostDownloads:{}});
+  check(!action('downloadComponent:winget') && !action('downloadComponent:git'),'stale host downloads');
+  mount({...host,hostManager:{name:'WinGet',file:'C:\\bin\\winget.exe'},
+    toolOrigins:{cmake:'registered',ninja:'systemPath',dtc:'sdk'}});
+  const detected=document.querySelector('#environment .host-shortcuts small');
+  check(detected.textContent==='WinGet detected' && detected.title==='C:/bin/winget.exe' &&
+    !action('downloadComponent:winget'),'installed package manager should show its location');
+  check(field('cmake').textContent.includes('Registered installation') && field('ninja').textContent.includes('Updated PATH'),
+    'missing system tool origins');
+  check(field('dtc').querySelector('.environment-key small').textContent==='Zephyr SDK' && !action('useSdkTool:dtc'),
+    'active SDK tool must not offer to switch to itself');
+  for (const lang of ['zh-CN','en']){
+    document.documentElement.lang=lang;
+    mount(host);
+    const chinese=lang==='zh-CN';
+    check(action('downloadComponent:winget').textContent===(chinese?'下载 WinGet…':'Download WinGet…') &&
+      action('downloadComponent:git').textContent===(chinese?'下载…':'Download…'),'wrong download language');
+    check(action('sdkHostTools').textContent===(chinese?'从 SDK 获取…':'From SDK…') &&
+      action('useSdkTool:dtc').textContent===(chinese?'使用 SDK 版本…':'Use SDK version…'),'wrong SDK language');
+    const row=field('git');
+    const panel=row.closest('.panel');
+    const buttons=[...panel.querySelectorAll('button')];
+    panel.style.maxWidth='320px';
+    const bounds=panel.getBoundingClientRect();
+    check(bounds.width<=320 && buttons.every(button=>{
+      const rect=button.getBoundingClientRect();
+      return rect.left>=bounds.left && rect.right<=bounds.right && rect.width>0 && button.scrollWidth<=button.clientWidth;
+    }),'narrow host controls clipped in '+lang);
+  }
+}
+
 function exerciseModules() {
   const check = (condition, message) => { if (!condition) throw Error(message); };
   const list = kind => document.querySelector('[data-module-list="' + kind + '"]');
@@ -114,6 +194,7 @@ function exerciseModules() {
     check(window.selectionRequests.at(-1).action==='environment' && window.selectionRequests.at(-1).id==='git','initialization Git remedy');
     mount({folder:'/src',trusted:true,tools:{git:'git',west:'west'}});
     check(!document.querySelector('[data-act="setup:westInit"]').disabled,'west init did not recover after installing tools');
+    exerciseHostTools(mount,check,click);
     let enumerations=0;
     const variants={*[Symbol.iterator](){enumerations++;yield 'armclang';yield 'host/llvm';}};
     mount({folder:'/src',trusted:true,variants});
@@ -167,7 +248,7 @@ test('module selection keeps the available list above the selection and preserve
     const view = template.replace(/href="([^"]+)\.css"/g, (_, name) => 'href="' + asset('design/' + name + '.css') + '"')
       .replace(/<script src=[\s\S]*<\/body>/, '<link rel="stylesheet" href="' + asset('workbench.css') + '"><script>' + host + '</script>' +
         scripts.map(name => '<script src="' + asset(name + '.js') + '"></script>').join('') +
-        '<script>(' + exerciseModules.toString() + ')()</script></body>');
+        '<script>'+exerciseHostTools.toString()+';(' + exerciseModules.toString() + ')()</script></body>');
     await fs.writeFile(path.join(temp, 'view.html'), view);
     const runner = path.join(temp, 'index.html');
     const heights = [560, 800];

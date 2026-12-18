@@ -9,6 +9,9 @@ const setupViews=(()=>{
     [tr('探针与驱动','Probes and drivers'),[]]
   ];
   const variable=name=>data.environmentRows.find(field=>field.name===name);
+  const invalid=name=>data.invalidTools?.includes(name);
+  const usable=name=>!invalid(name)&&Boolean(data.tools[name]);
+  const disabledActions=()=>!data.folder||!data.trusted||data.busy;
   function value(name){
     const field=variable(name);
     return data.tools[name]??field?.value??field?.cached;
@@ -17,7 +20,16 @@ const setupViews=(()=>{
     const field=variable(name);
     if(field?.value!==undefined)return environment_value_origin(field.source);
     if(field?.cached!==undefined)return tr('进程未设置','Unset in process')+' · CMakeCache.txt';
-    if(data.overrides.includes(name))return environment_value_origin('override');
+    if(data.overrides.includes(name)||data.toolOrigins?.[name]==='override')return environment_value_origin('override');
+    switch(data.toolOrigins?.[name]){
+      case 'venv':return tr('项目虚拟环境','Project virtual environment');
+      case 'sdk':return 'Zephyr SDK';
+      case 'directory':return tr('工具搜索目录','Tool search directory');
+      case 'path':return tr('继承的 PATH','Inherited PATH');
+      case 'systemPath':return tr('最新的系统或用户 PATH','Updated PATH');
+      case 'registered':return tr('系统登记的安装位置','Registered installation');
+      case 'platform':return tr('系统默认位置','System location');
+    }
     return data.tools[name]?tr('本机发现','Discovered'):'';
   }
   function variantSelect(field, disabled) {
@@ -33,22 +45,58 @@ const setupViews=(()=>{
     const label=name;
     const source=origin(name);
     const variant=name==='ZEPHYR_TOOLCHAIN_VARIANT';
-    const disabled=!data.folder||!data.trusted||data.busy;
+    const disabled=disabledActions();
     const directory=field?.toolchainDirectory || ['ZEPHYR_BASE','ZEPHYR_SDK_INSTALL_DIR','TOOLCHAIN_ROOT'].includes(name);
     const manual=directory?b(tr('输入路径…','Enter path…'),'setup:path:'+name,'plain','',disabled):'';
     const installable=data.hostPrograms.includes(name)||name==='ZEPHYR_SDK_INSTALL_DIR';
     const sourceAction=name==='ZEPHYR_BASE'?b(tr('获取源码…','Get source…'),'setup:acquireSource','plain','',disabled):'';
-    const actions=(variant?variantSelect(field,disabled):b(tr('配置','Configure'),'setup:edit:'+name,'plain','',disabled))+manual+sourceAction+
+    const actions=(variant?variantSelect(field,disabled):b(tr('配置','Configure'),'setup:edit:'+name,'plain','',disabled))+manual+sourceAction+sdkAction(name)+
       (installable?installActions(name,disabled):'')+(override?b(tr('恢复继承','Inherit'),'setup:inherit:'+name,'plain','',disabled):'');
-    const status=cacheOnly?tr('构建缓存','Build cache'):v?tr('已识别','Detected'):variant?tr('自动','Automatic'):tr('未指定','Unset');
+    if(invalid(name)){
+      const path=ZephyrPathDisplay.path(data.invalidToolPaths?.[name]||v);
+      const hint=tr('请重新选择可执行文件，或恢复继承后重新检测。',
+        'Choose an executable or restore inheritance to detect the tool again.');
+      return environmentField(label,path,source,actions,badge(tr('路径不可用','Path unavailable'),'warn'),hint);
+    }
+    const status=cacheOnly?tr('构建缓存','Build cache'):v?tr('已识别','Detected'):variant?tr('自动','Automatic'):
+      data.hostPrograms.includes(name)?tr('未找到','Not found'):tr('未指定','Unset');
     const display = variant && !cacheOnly ? undefined : data.tools[name] ? ZephyrPathDisplay.path(v) : v;
     const note=variant?tr('在构建页核对当前目标可用的编译器。',
       'Check available compilers for this target on the Build page.'):toolchain_directory_hint(field);
     return environmentField(label,display||undefined,source,actions,badge(status,v?'':'neutral'),note);
   }
+  function hostAction(action,label,description,title,icon=''){
+    return '<button class="plain host-action" data-act="setup:'+esc(action)+'"'+
+      ' aria-label="'+esc(description)+'" title="'+esc(title)+'"'+(disabledActions()?' disabled':'')+'>'+
+      icon+esc(label)+'</button>';
+  }
+  function sdkAction(name){
+    const file=data.sdkTools?.[name];
+    if(!file||data.toolOrigins?.[name]==='sdk'||data.tools[name]===file)return '';
+    return hostAction('useSdkTool:'+name,tr('使用 SDK 版本…','Use SDK version…'),
+      tr('使用 SDK 中的 '+name,'Use '+name+' from the SDK'),ZephyrPathDisplay.path(file));
+  }
+  function downloadAction(name){
+    const download=data.hostDownloads?.[name];
+    if(!download)return '';
+    const tool=name==='winget'?'WinGet':name;
+    const label=name==='winget'?tr('下载 WinGet…','Download WinGet…'):tr('下载…','Download…');
+    const description=tr('下载 ','Download ')+tool;
+    const title=[description,download.version,download.filename].filter(Boolean).join(' · ');
+    return hostAction('downloadComponent:'+name,label,description,title,
+      '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>');
+  }
   function installActions(name,disabled){
-    return b(tr('安装…','Install…'),'setup:installComponent:'+name,'plain','',disabled)+
-      b(tr('官方来源','Official source'),'setup:componentSource:'+name,'plain');
+    return downloadAction(name)+b(tr('安装…','Install…'),'setup:installComponent:'+name,'plain','',disabled)+
+      b(tr('官方来源','Official source'),'setup:componentSource:'+name,'plain','external');
+  }
+  function hostShortcuts(){
+    const manager=data.hostManager;
+    const status=manager?'<small title="'+esc(ZephyrPathDisplay.path(manager.file))+'">'+
+      esc(tr('已识别 '+manager.name,manager.name+' detected'))+'</small>':downloadAction('winget');
+    return '<div class="actions host-shortcuts">'+status+
+      b(tr('从 SDK 获取…','From SDK…'),'setup:sdkHostTools','plain','modules',disabledActions())+
+      b(tr('工具搜索目录…','Tool search directories…'),'setup:toolDirectories','plain','folder',disabledActions())+'</div>';
   }
   function runtimeVariable(field){
     const {name,value,source,cached,cacheKey,matches}=field;
@@ -79,9 +127,9 @@ const setupViews=(()=>{
   function environment(s){
     data=s;
     const groups=sections(),[title,names]=groups[group];
-    const nav=groups.map(([label,entries],i)=>'<button data-act="setup:group:'+i+'" aria-pressed="'+(group===i)+'"><strong>'+esc(label)+'</strong>'+(i<2?'<small>'+entries.filter(value).length+' / '+entries.length+'</small>':'')+'</button>').join('');
+    const nav=groups.map(([label,entries],i)=>'<button data-act="setup:group:'+i+'" aria-pressed="'+(group===i)+'"><strong>'+esc(label)+'</strong>'+(i<2?'<small>'+entries.filter(usable).length+' / '+entries.length+'</small>':'')+'</button>').join('');
     let content=names.map(entry).join('');
-    if(group===0)content+=wrap(b(tr('工具搜索目录…','Tool search directories…'),'setup:toolDirectories','plain','',!s.folder||!s.trusted));
+    const shortcuts=group===0?hostShortcuts():'';
     if(group===1)content+=environmentField(tr('Zephyr 构建依赖','Zephyr build dependencies'),'scripts/requirements-base.txt','',
       installActions('dependencies',!s.folder||!s.trusted||s.busy));
     if(group===2){
@@ -99,11 +147,11 @@ const setupViews=(()=>{
     const setup=b(tr('补齐缺失组件…','Set up missing components…'),'setup:installMissing','primary','',!s.folder||!s.trusted||s.busy);
     const actions=group===3?'':setup+b(tr('重新检测','Detect again'),'setup:refresh','','refresh');
     return workspaceSection('environment',tr('环境搭建','Environment setup'),actions,
-      environmentSections('<div class="envgroups">'+nav+'</div>',group===3?probeControls.render(s):panel(title,content),
+      environmentSections('<div class="envgroups">'+nav+'</div>',group===3?probeControls.render(s):panel(title,content,shortcuts),
         group===3?'':processVariables(s.environmentRows,s.environmentCacheStatus)));
   }
   function west(s){
-    const missing=['west','git'].filter(name=>!s.tools[name]);
+    const missing=['west','git'].filter(name=>!usable(name));
     const open=b(tr('打开已有工作区','Open existing workspace'),'setup:westOpen','','folder')+
       (s.folder?b(tr('输入路径…','Enter path…'),'setup:westOpen:typed','plain'):'')+
       b(tr('初始化…','Initialize…'),'setup:westInit','','',!s.trusted||Boolean(missing.length))+
@@ -168,7 +216,7 @@ const setupViews=(()=>{
   document.addEventListener('click',e=>{
     const remove=e.target.closest('[data-remove-board-root]');
     if(remove&&!remove.disabled)return send('boardRootRemove',remove.dataset.removeBoardRoot);
-    const item=e.target.closest('[data-act^="setup:"]');if(!item)return;
+    const item=e.target.closest('[data-act^="setup:"]');if(!item||item.disabled)return;
     const [,action,key]=item.dataset.act.split(':');
     if(action==='path')return send('environment',{name:key,typed:true});
     if(action==='group'){

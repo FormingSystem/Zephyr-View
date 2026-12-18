@@ -38,6 +38,21 @@ body.vscode-high-contrast-light :is(.panel, button, dialog, select, input, texta
 /* VS Code provides the debug sidebar outside the editor. */
 body {padding:0;color:var(--text);background:var(--ground);font-family:var(--vscode-font-family, "Segoe UI", sans-serif);font-size:var(--vscode-font-size, 1rem);line-height:1.5}
 html {min-height:100%}
+#environment .host-shortcuts {gap:.25rem .5rem;max-inline-size:100%}
+#environment .host-shortcuts button {max-inline-size:100%;overflow-wrap:anywhere}
+#environment .host-action {gap:.3rem;border-color:var(--line)}
+#environment .host-action:hover:not(:disabled) {background:var(--accent2);border-color:var(--accent)}
+#environment .host-action .ico {inline-size:1.1em;block-size:1.1em}
+#environment .environment-field:has(.host-action) {container-type:inline-size}
+@container (max-width:28rem) {
+  #environment .environment-actions:has(.host-action) {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    flex-basis:100%;
+    gap:.25rem;
+  }
+  #environment .environment-actions:has(.host-action) button {justify-content:flex-start;text-align:start}
+}
 .native-grid{align-items:start}
 .native-grid .body>.row{min-height:36px}.native-grid .body>button{margin:4px 0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .native-grid .actions{margin-block:7px}.native-grid pre{white-space:pre-wrap;overflow-wrap:anywhere}
