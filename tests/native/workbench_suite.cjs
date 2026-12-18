@@ -131,7 +131,22 @@ async function verify_live_source(extension, project) {
   await vscode.window.tabGroups.close(panels(),true);
 }
 
+async function verifySyntax(extension) {
+  // VS Code can create a tab even when its custom editor failed to resolve.
+  // Exercise the installed lazy module, JSONC theme reader, WASM and C grammar.
+  const {studio_syntax} = installedHost(extension).studioSyntax;
+  let colors;
+  const syntax = new studio_syntax(vscode, message => { colors = message; });
+  try {
+    await syntax.highlight({channel: 'preview', request: 1, file: 'main.c', text: 'int main(void) { return 0; }'});
+    assert.ok(colors?.lines?.[0]?.length && colors.palette?.length, 'Expected syntax colors from the installed extension');
+  } finally {
+    syntax.dispose();
+  }
+}
+
 async function verify_visual_program(extension, folder) {
+  await verifySyntax(extension);
   const {exportProgram,inspectProgram,designFile} = installedHost(extension).visualProgramFiles;
   const {example} = require(path.join(extension.extensionPath,'media','threadStudio','programModel'));
   const project = await exportProgram(folder.uri.fsPath,example());

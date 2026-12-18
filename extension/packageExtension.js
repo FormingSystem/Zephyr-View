@@ -27,6 +27,9 @@ async function compile() {
   await esbuild.build({
     ...options,
     entryPoints: {extension: 'hostEntry.js', manualIndex: 'manualIndex.js', studio_index_worker: 'studio_index_worker.js'},
+    // The UMD factory aliases require and leaves ./impl/* unresolved in a
+    // single-file build. Use the package's statically linked ESM entry.
+    alias: {'jsonc-parser': 'jsonc-parser/lib/esm/main.js'},
     external: ['vscode', 'vscode-oniguruma', './manualIndex', './studio_index_worker'],
     // Source modules read guides, Python helpers and media from the extension root.
     define: {__dirname: 'extensionRoot', ZEPHYR_BUNDLED: 'true'},
