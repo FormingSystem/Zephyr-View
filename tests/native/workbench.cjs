@@ -55,7 +55,9 @@ async function main() {
   assert.ok(vsix, 'Pass the path to the VSIX to test.');
   const cache = path.resolve(__dirname, '../../.cache');
   await fs.mkdir(cache, {recursive: true});
-  const directory = await fs.mkdtemp(path.join(cache, 'Zephyr 移动安装 '));
+  // Keep a space and a multibyte character in the installation path, but
+  // leave room for VS Code's node-cdp socket under macOS's 104-byte limit.
+  const directory = await fs.mkdtemp(path.join(cache, '测 '));
   const controller = new AbortController();
   // test-electron closes its own VS Code process on Ctrl+C. Keep control until cleanup completes.
   const interrupt = () => { process.exitCode = 130; controller.abort(); };
