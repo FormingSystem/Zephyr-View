@@ -184,6 +184,10 @@ exports.run = async function run() {
       name + ' must resolve inside the installed VSIX');
   }
   const {target} = await extension.activate();
+  assert.ok((await vscode.commands.getCommands(true)).includes('zephyrWorkbench.checkForUpdates'),
+    'Installed extension should expose the GitHub update command');
+  assert.equal(vscode.workspace.getConfiguration('zephyrWorkbench').get('checkGitHubUpdates'),false,
+    'Background release checks should be opt-in in a clean profile');
   const projectViews = extension.packageJSON.contributes.views['zephyr-workbench'];
   const consoleView = projectViews.find(view => view.id === 'zephyrWorkbench.navigation');
   const startupView = projectViews.find(view => view.id === 'zephyrWorkbench.starting');
@@ -196,7 +200,11 @@ exports.run = async function run() {
   await vscode.commands.executeCommand('zephyrWorkbench.refresh');
   assert.equal(target.folder().name, 'Zephyr project 工程');
   const {inspectWorkspace} = installedHost(extension).workspace;
-  const {tools} = await inspectWorkspace(target);
+  const {tools,pythonVersion,pythonChoices} = await inspectWorkspace(target);
+  if (tools.python) {
+    assert.match(pythonVersion,/^3\.\d+\.\d+$/);
+    assert.ok(pythonChoices.some(item=>item.file===tools.python && item.version===pythonVersion));
+  }
   await verify_tutorial(extension, target.folder());
   await verify_thread_studio(extension, target.folder());
   await verify_uml_modeling(extension,target.folder());
