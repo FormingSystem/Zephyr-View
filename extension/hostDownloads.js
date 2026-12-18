@@ -1,5 +1,6 @@
 'use strict';
 const {windowsDownload,pythonVersions} = require('./windowsDownloads');
+const {macPythonDownload,macPythonVersions} = require('./macPythonDownloads');
 
 const assets = {
   ninja: {
@@ -16,15 +17,18 @@ const assets = {
   }
 };
 
-function pythonSeries(minimum = '3',arch = process.arch) {
-  return pythonVersions(arch).filter(series => {
-    const {version} = windowsDownload('python',arch,series);
+function pythonSeries(minimum = '3',arch = process.arch,platform = process.platform) {
+  if(!['x64','arm64'].includes(arch))return [];
+  const choices = platform==='darwin' ? macPythonVersions() : platform==='win32' ? pythonVersions(arch) : [];
+  return choices.filter(series => {
+    const {version} = hostDownload('python',series,platform,arch);
     return version.localeCompare(minimum,'en',{numeric:true}) >= 0;
   });
 }
 
 function hostDownload(name,series,platform = process.platform,arch = process.arch) {
   if (platform === 'win32') return windowsDownload(name,arch,series);
+  if (platform === 'darwin' && name === 'python' && ['x64','arm64'].includes(arch))return macPythonDownload(series);
   if (!['x64','arm64'].includes(arch) || !['darwin','linux'].includes(platform) || !Object.hasOwn(assets,name)) return;
   const entry = assets[name];
   const [filename,sha256] = entry[platform === 'darwin' ? platform : platform+'_'+arch];
