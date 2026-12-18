@@ -146,12 +146,13 @@ async function offlineBundle(s) {
     version:/^zephyr-sdk-([^_]+)_/.exec(filename)?.[1]};
 }
 
-async function existingSdk(s) {
+async function existingSdk(s,hostOnly) {
   const root=await directory(s,t('选择包含 sdk_version 的 SDK 目录','Choose the SDK directory containing sdk_version'));
   if(!root)return;
   const metadata=await fs.readFile(path.join(root,'sdk_version'),'utf8').catch(()=>undefined);
   if(!sdkVersion(metadata?.trim()) || !await exists(path.join(root,'cmake','Zephyr-sdkConfig.cmake')))
     throw Error(t('未发现 SDK 版本或 CMake 包文件','A valid SDK version or CMake package file was not found'));
+  if(hostOnly)return {steps:[],sdkRoot:root,sdkVersion:metadata.trim()};
   const facts=await board_facts(s,s.environment);
   const catalog=await sdk_catalog(root,checkout(s),facts);
   const target=facts.arch && (s.setup.board||facts.arch)+' · '+(catalog.options.map(option=>option.label).join(', ')||
@@ -159,27 +160,31 @@ async function existingSdk(s) {
   return {steps:[],patch:{ZEPHYR_SDK_INSTALL_DIR:root},detail:[root,'Zephyr SDK '+metadata.trim(),target].filter(Boolean).join('\n')};
 }
 
-async function sdkPlan(context,s) {
-  const mode=await select('Zephyr SDK',[
+async function sdkPlan(context,s,{mode,hostOnly=false}={}) {
+  if(hostOnly && mode!=='existing' && mode!=='local')return;
+  mode=mode||await select('Zephyr SDK',[
     ['existing',t('使用已安装的 SDK','Use an existing SDK')],
     ['local',t('从本地发布包安装（离线）','Install a local release bundle (offline)')],
     ['online',t('从官方发布页获取完整包并安装','Download and install a complete official bundle')],
     ...(s.tools.west&&s.manifest.root?[['west',t('用 west 下载指定目标的工具链','Use west to install selected target toolchains')]]:[]) ]);
   if(!mode)return;
   if(mode==='west')return westSdkPlan(context,s);
-  if(mode==='existing')return existingSdk(s);
+  if(mode==='existing')return existingSdk(s,hostOnly);
   if(!s.tools.python || !s.tools.cmake)throw Error(t('安装 SDK 需要工作区的 Python 和 CMake','SDK installation requires Python and CMake in this workspace'));
   const bundle=await (mode==='local'?offlineBundle(s):onlineBundle(s));
   if(!bundle)return;
+  if(hostOnly && !sdkVersion(bundle.version))
+    throw Error(t('请选择保留原始文件名的完整 SDK 发布包','Choose a complete SDK release bundle with its original filename'));
   const location=await destination(s,'zephyr-sdk-'+(bundle.version||'local'));
   if(!location)return;
-  const registration=await select(t('SDK 注册范围','SDK registration'),[
+  const registration=hostOnly?'workspace':await select(t('SDK 注册范围','SDK registration'),[
     ['workspace',t('仅此工作区','This workspace only')],
     ['cmake',t('同时注册到当前用户的 CMake 包注册表','Also register in the current user’s CMake package registry')] ]);
   if(!registration)return;
   const args=[path.join(__dirname,'install_sdk.py'),...bundle.args,'--destination',location,'--cmake',s.tools.cmake];
   if(registration==='cmake')args.push('--register');
-  return {steps:[{program:s.tools.python,args}],sdkVersion:bundle.version,patch:{ZEPHYR_SDK_INSTALL_DIR:location},
+  const target=hostOnly?{sdkRoot:location,newLocation:location}:{patch:{ZEPHYR_SDK_INSTALL_DIR:location}};
+  return {steps:[{program:s.tools.python,args}],sdkVersion:bundle.version,...target,
     detail:bundle.label+'\n→ '+location+'\n'+t('校验 SHA-256，解包并运行官方 SDK 安装脚本。','Verify SHA-256, extract the bundle and run its official setup script.')+
       (registration==='cmake'?'\n'+t('写入当前用户 CMake 包注册表。','Writes the current user’s CMake package registry.'):'')};
 }
