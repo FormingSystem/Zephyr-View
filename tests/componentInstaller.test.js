@@ -31,7 +31,7 @@ test('the host picker keeps local installers and official sources without its pa
   for(available of [false,true]){
     await install({}, {folder:{uri:new URL('file:///example/')}},'cmake',()=>true);
     assert.equal(choices.includes('package'),available && !!host.manager);
-    assert.equal(choices.includes('local'),!!host.formats.length);
+    assert.equal(choices.includes('local'),!!host.formats.length || (process.platform==='linux' && ['x64','arm64'].includes(process.arch)));
     assert.equal(choices.includes('manager'),!available && !!host.help);
     assert.equal(opened.href,'https://cmake.org/download/');
   }
