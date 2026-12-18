@@ -8,7 +8,9 @@ const {host,uri,vscode,workspace_state}=require('./integration/adaptive-build-ho
 const {canClearConfiguration,clearConfiguration,configurationResetScope}=require('../extension/buildConfigurationReset');
 
 async function fixture(t) {
-  const dir=await fs.mkdtemp(path.resolve(__dirname,'../.cache/reset-'));
+  const cache=path.resolve(__dirname,'../.cache');
+  await fs.mkdir(cache,{recursive:true});
+  const dir=await fs.mkdtemp(path.join(cache,'reset-'));
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const app=path.join(dir,'app'),build=path.join(app,'build'),board='alpha/cpu0';
   async function write(file,text) {
