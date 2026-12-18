@@ -88,6 +88,11 @@ async function configure(context,s,name,reset,variant,typed,still_current = () =
       await inputDirectory({title:name,baseUri:s.folder.uri,defaultUri}):await pickDirectory({title:name,defaultUri});
     if(!uri)return;
     if(program)await fs.access(uri.fsPath,fs.constants.X_OK);
+    if(name==='python' && !await require('./pythonDiscovery').verifyPython(uri.fsPath,s.pythonMinimum)){
+      const minimum=s.pythonMinimum||'3';
+      throw Error(vscode.env.language.startsWith('zh')?'请选择可运行的 Python '+minimum+' 或更高版本。':
+        'Choose a working Python '+minimum+' or later.');
+    }
     saved[name]=path.normalize(uri.fsPath);
   }
   if(!still_current())return;

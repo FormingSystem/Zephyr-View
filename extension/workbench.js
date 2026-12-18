@@ -27,6 +27,7 @@ const {describeFiles, acknowledgeFileReset, prepareFileConfigure} = require('./c
 const {choose_configuration_files, apply_file_readiness} = require('./configurationFilePicker');
 const {inspectWorkspace, buildFiles, applySdkHostTools} = require('./workspace');
 const {readHostPaths,invalidateHostPaths} = require('./windowsHostPaths');
+const {hostState} = require('./hostProvision');
 const {targetChoiceReply} = require('./targetChoiceReply');
 const {debugRunner, hasCurrentBuild, lastBuildFailure, taskScope} = require('./target');
 const {configurationResetScope, clearConfiguration} = require('./buildConfigurationReset');
@@ -272,6 +273,9 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if (moduleBuild?.file) s.files=[Uri.file(moduleBuild.file)];
     const variants=page==='workspace'?await environmentConfig.variants(s):[];
     if (!current()) return;
+    const host=page==='workspace' && vscode.workspace.isTrusted && s.folder ?
+      await hostState(s):{};
+    if (!current()) return;
     const show_toolchain = page === 'workspace' || page === 'build';
     const variables = show_toolchain ? environmentRows(s,s.folder ? setup.taskEnvironment(context,s) : s.environment) : [];
     snapshot = s;
@@ -296,7 +300,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       readiness:s.setup.readiness,missingModules:s.setup.missingModules||[],lastFailure:s.lastFailure,
       busy:running.has(s.build?.toString()),flash:s.flash,flashLoaded:s.flashLoaded,
       clearScope:page === 'build' && vscode.workspace.isTrusted ? configurationResetScope(s) : undefined,
-      hostPrograms:environmentConfig.programs,
+      hostPrograms:environmentConfig.programs,...host,
       toolOrigins:s.toolOrigins, invalidTools:s.invalidTools,
       invalidToolPaths:Object.fromEntries((s.invalidTools||[]).map(name=>[name,s.saved?.[name]])),
       sdkTools:s.sdkTools, pythonMinimum:s.pythonMinimum, pythonVersion:s.pythonVersion, pythonChoices:s.pythonChoices,
@@ -659,7 +663,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       return refresh();
     }
     if (m.action === 'componentSource') return require('./componentInstall').source(m.id);
-    if (m.action === 'installMissing') {
+    if (m.action === 'installMissing' || m.action === 'quickSetup') {
       const selectedMethod=method(s),owner=panel;
       const current=()=>owner===panel && page==='workspace' && same_folder() && method(s)===selectedMethod &&
         vscode.workspace.isTrusted && !running.has(s.build?.toString());
@@ -670,8 +674,29 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
         await refresh();
         if(current() && snapshot?.folder?.uri.toString()===s.folder.uri.toString())return snapshot;
       };
-      await require('./guidedSetup').installMissing(context,s,selectedMethod,recheck,current);
+      await require('./guidedSetup').installMissing(context,s,selectedMethod,recheck,current,{quick:m.action==='quickSetup'});
       return refresh();
+    }
+    if (['downloadComponent','sdkHostTools','useSdkTool','usePython'].includes(m.action)) {
+      const owner=panel;
+      const current=()=>owner===panel && page==='workspace' && same_folder() && vscode.workspace.isTrusted &&
+        !running.has(s.build?.toString());
+      if(!s.folder || !current())return;
+      await require('./componentInstall').with_install_lock(s.folder,async()=>{
+        if(m.action==='downloadComponent'){
+          if(m.id==='winget' || environmentConfig.programs.includes(m.id))
+            await require('./hostProvision').saveDownload(s,m.id,current);
+        }else if(m.action==='usePython'){
+          if(!s.pythonChoices?.some(item=>item.file===m.id))return;
+          const version=await require('./pythonDiscovery').verifyPython(m.id,s.pythonMinimum);
+          if(version && current())await environmentConfig.useInstalled(context,s.folder,{python:m.id});
+        }else{
+          if(m.action==='useSdkTool' && !environmentConfig.programs.includes(m.id))return;
+          await require('./sdkToolImport').importSdkTools(context,s,current,m.action==='useSdkTool'?m.id:undefined);
+        }
+      });
+      if(current()){resetDiscovery(s.folder);return refresh();}
+      return;
     }
     if (m.action === 'installComponent') {
       await require('./componentInstall').install(context,s,m.id,() => same_folder() && vscode.workspace.isTrusted && !running.has(s.build?.toString()));

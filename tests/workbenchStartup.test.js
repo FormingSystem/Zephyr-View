@@ -82,7 +82,9 @@ function setup(t, targetRead, language='en') {
     TaskRevealKind:{}, TaskPanelKind:{}, tasks:{onDidEndTask:idle,onDidEndTaskProcess:idle,executeTask:task=>tasks.push(task)}
   };
   const mocks = {
-    './workspace':{inspectWorkspace:async () => {
+    './windowsHostPaths':{readHostPaths:async()=>({}),invalidateHostPaths(){}},
+    './hostProvision':{hostState:async()=>({hostDownloads:{ninja:{filename:'ninja.zip'}}})},
+    './workspace':{applySdkHostTools:async()=>{},inspectWorkspace:async () => {
       const app = state.app;
       probes.push(app);
       if (state.captureError) throw Error(language==='en'?'无法读取构建目录':'Unavailable build folder');
@@ -201,6 +203,7 @@ for (const [action,page] of [['goWorkspace','workspace'],['goModules','modules']
     const [panel]=host.panels;
     await panel.send({action:'ready'});
     assert.equal(panel.messages.at(-1).page,page);
+    assert.equal(panel.messages.at(-1).hostDownloads?.ninja?.filename,page==='workspace'?'ninja.zip':undefined);
     assert.equal(panel.messages.at(-1).devicetree.detectionStatus,'selectBoard','sidebar needs board information');
     host.app='visible';
     await Promise.all(Array.from({length:10},()=>host.refresh()));
