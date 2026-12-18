@@ -25,7 +25,8 @@ const {WorkbenchEditors} = require('./workbenchEditors');
 const {workbenchScriptTags} = require('./workbenchScripts');
 const {describeFiles, acknowledgeFileReset, prepareFileConfigure} = require('./configurationFiles');
 const {choose_configuration_files, apply_file_readiness} = require('./configurationFilePicker');
-const {inspectWorkspace, buildFiles} = require('./workspace');
+const {inspectWorkspace, buildFiles, applySdkHostTools} = require('./workspace');
+const {readHostPaths,invalidateHostPaths} = require('./windowsHostPaths');
 const {targetChoiceReply} = require('./targetChoiceReply');
 const {debugRunner, hasCurrentBuild, lastBuildFailure, taskScope} = require('./target');
 const {configurationResetScope, clearConfiguration} = require('./buildConfigurationReset');
@@ -137,6 +138,7 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     }
   });
   function resetDiscovery(folder) {
+    invalidateHostPaths();
     probes.reset();
     manifests.clear();
     discovery.reset(folder);
@@ -158,7 +160,9 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
   const activateConfigurationWindow = () => panel && configurationWindow.activate(panel,vscode.window.tabGroups,execute);
   const method = s => build_method(s.folder, Boolean(s.manifest.root));
   async function prepare_target(with_files, current, progress) {
-    const s = await inspectWorkspace(provider,context,discovery);
+    const paths = vscode.workspace.isTrusted && provider.folder() ? await readHostPaths() : {};
+    if (!current()) return;
+    const s = await inspectWorkspace(provider,context,discovery,paths);
     if (!current()) return;
     Object.assign(s,environmentConfig.resolve(context,s));
     if (s.folder) {
@@ -169,6 +173,8 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     if (!current()) return;
     progress?.('tools');
     await discovery.apply(context,s);
+    if (!current()) return;
+    await applySdkHostTools(s);
     if (!current()) return;
     progress?.('plan');
     s.setup = await setup.describe(context,s,method(s));
@@ -291,6 +297,9 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
       busy:running.has(s.build?.toString()),flash:s.flash,flashLoaded:s.flashLoaded,
       clearScope:page === 'build' && vscode.workspace.isTrusted ? configurationResetScope(s) : undefined,
       hostPrograms:environmentConfig.programs,
+      toolOrigins:s.toolOrigins, invalidTools:s.invalidTools,
+      invalidToolPaths:Object.fromEntries((s.invalidTools||[]).map(name=>[name,s.saved?.[name]])),
+      sdkTools:s.sdkTools, pythonMinimum:s.pythonMinimum, pythonVersion:s.pythonVersion, pythonChoices:s.pythonChoices,
       probeProfiles:page === 'workspace' ? probeProfiles() : undefined, openProbes:probeRequest,
       detected:s.locations && {groups:s.locations.groups,origins:s.locations.origins,conflicts:s.locations.conflicts,hidden:s.locations.hidden},
       discoveryIssues:s.discoveryIssues,
@@ -750,6 +759,16 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
     setConfigurationTitle(configurationTitle);
     panel.iconPath=Uri.joinPath(base,'marketplace-icon.png');
     let wasVisible = panel.visible;
+    let focusTimer;
+    const focus = vscode.window.onDidChangeWindowState?.(({focused})=>{
+      clearTimeout(focusTimer);
+      if (!focused || !panel?.visible || page !== 'workspace') return;
+      focusTimer = setTimeout(()=>{
+        if (!panel?.visible || page !== 'workspace') return;
+        invalidateHostPaths();
+        void safeRefresh();
+      }, 250);
+    });
     panel.onDidChangeViewState(async ({webviewPanel}) => {
       if (webviewPanel !== panel) return;
       const revealed = webviewPanel.visible && !wasVisible;
@@ -763,11 +782,16 @@ function create_workbench_editor(context, provider, services, viewType = 'zephyr
           if (webviewPanel !== panel) return;
           services.rejoined();
           await safeRefresh();
-        } else if (revealed) await safeRefresh();
+        } else if (revealed) {
+          if (page === 'workspace') invalidateHostPaths();
+          await safeRefresh();
+        }
       }
       catch (error) { report(error); }
     });
     panel.onDidDispose(()=>{
+      clearTimeout(focusTimer);
+      focus?.dispose();
       services.threadState(editor);
       if (!configurationWindow.close()) studioFiles.clear();
       probes.reset();requestedProbes=undefined;
