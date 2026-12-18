@@ -292,7 +292,10 @@ test('filtered stacks walk loaded matches, open sources in place and reveal neig
       key(search,'ArrowUp');check(hit()===30 && document.activeElement===search,'wrap from first to last loaded match');
       key(search,'Enter');check(!panel.hidden && actions.at(-1).id===17,'open source in place');
       const row=q('.studio-stack-match'),top=panel.scrollTop;
+      const counter=q('.studio-stack-context'),width=counter.offsetWidth;
+      check(counter.textContent==='Context 16 / 32+','unfinished stack reports more frames');
       show(48);check(q('.studio-stack-match')===row && panel.scrollTop===top,'append does not reset the match');
+      check(counter.textContent==='Context 24 / 48' && counter.offsetWidth===width,'last page keeps counter width without announcing more');
       down.click();check(hit()===32,'pick up newly appended matches');
       up.click();check(hit()===30,'go back');
       const source=q('[data-frame="47"]');

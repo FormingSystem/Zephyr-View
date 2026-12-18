@@ -193,6 +193,7 @@ globalThis.ZephyrStudioToolbar = (() => {
         }
       }
       if (context.textContent!==text) context.textContent=text;
+      context.toggleAttribute('data-has-more',Boolean(this.hasMore));
       context.disabled=!count;
       context.title=title;
       context.setAttribute('aria-label',title+' · '+text);

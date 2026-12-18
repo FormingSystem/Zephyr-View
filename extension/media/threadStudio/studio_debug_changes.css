@@ -32,6 +32,9 @@
 .studio-stack-tools .studio-inspector-input {min-width:0;flex:1 1 20rem;}
 .studio-stack-tools [role=status] {color:var(--vscode-descriptionForeground);font-variant-numeric:tabular-nums;}
 #commands :is(.studio-stack-context,.studio-stack-restore) {white-space:nowrap;padding-inline:.3em;font-variant-numeric:tabular-nums;}
+/* Keep the sticky filters from unwrapping when the final page drops the + marker. */
+#commands button.studio-stack-context {font-family:monospace;}
+.studio-stack-context:not([data-has-more])::after {content:"+";visibility:hidden;}
 #commands .studio-stack-context[aria-expanded=true]:enabled {
   color:var(--vscode-button-secondaryForeground,HighlightText);
   background:var(--vscode-button-secondaryBackground,Highlight);
