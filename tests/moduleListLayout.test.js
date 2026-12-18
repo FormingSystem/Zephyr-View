@@ -81,7 +81,8 @@ function exerciseHostTools(mount,check,click) {
   check(document.querySelectorAll('[data-act="setup:downloadComponent:winget"]').length===1 &&
     action('downloadComponent:winget').closest('.ph'),'WinGet must be a single optional header action');
   for (const [verb,name] of [['downloadComponent','git'],['downloadComponent','winget'],
-    ['installComponent','git'],['componentSource','git'],['sdkHostTools'],['useSdkTool','dtc']]){
+    ['installComponent','git'],['componentSource','git'],['sdkHostTools'],['useSdkTool','dtc'],
+    ['quickSetup'],['installMissing']]){
     const before=window.selectionRequests.length;
     click(action(name?verb+':'+name:verb));
     const sent=window.selectionRequests.at(-1);
@@ -95,7 +96,7 @@ function exerciseHostTools(mount,check,click) {
   for (const restriction of [{busy:true},{trusted:false},{folder:undefined}]) {
     mount({...host,...restriction});
     const before=window.selectionRequests.length;
-    for (const id of ['downloadComponent:git','downloadComponent:winget','sdkHostTools','useSdkTool:dtc']){
+    for (const id of ['downloadComponent:git','downloadComponent:winget','sdkHostTools','useSdkTool:dtc','quickSetup','installMissing']){
       click(action(id));
       check(action(id).disabled && window.selectionRequests.length===before,'restricted action '+id);
     }
@@ -115,6 +116,8 @@ function exerciseHostTools(mount,check,click) {
     document.documentElement.lang=lang;
     mount(host);
     const chinese=lang==='zh-CN';
+    check(action('quickSetup').textContent===(chinese?'一键搭建…':'Quick setup…') &&
+      action('installMissing').textContent===(chinese?'自定义补齐…':'Choose components…'),'wrong setup language');
     check(action('downloadComponent:winget').textContent===(chinese?'下载 WinGet…':'Download WinGet…') &&
       action('downloadComponent:git').textContent===(chinese?'下载…':'Download…'),'wrong download language');
     check(action('sdkHostTools').textContent===(chinese?'从 SDK 获取…':'From SDK…') &&

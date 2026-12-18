@@ -13,14 +13,25 @@ const {isZephyrSource} = require('./discoverLocations');
 const sdk='ZEPHYR_SDK_INSTALL_DIR', source='ZEPHYR_BASE';
 const targetTools=['dtc','gperf'];
 const hostTools=['git','cmake','ninja','python',...targetTools];
-const label=id=>id==='dependencies'?t('Zephyr 的 Python 依赖','Zephyr Python dependencies'):id===sdk?'Zephyr SDK':id;
+function label(id){
+  switch(id){
+    case 'dependencies':return t('Zephyr 的 Python 依赖','Zephyr Python dependencies');
+    case source:return t('Zephyr 源码','Zephyr source');
+    case sdk:return 'Zephyr SDK';
+    case 'git':return 'Git';
+    case 'python':return 'Python';
+    case 'cmake':return 'CMake';
+    case 'ninja':return 'Ninja';
+    default:return id;
+  }
+}
 const fileExists=async file=>!!file && (await fs.stat(file).catch(()=>undefined))?.isFile();
 
 async function inspect(s) {
   const tools={};
   await Promise.all([...hostTools,'west'].map(async name=>{
     const file=s.tools[name];
-    tools[name]=!!file && await usableProgram(file,name,process.env,process.platform);
+    tools[name]=!s.invalidTools?.includes(name) && !!file && await usableProgram(file,name,process.env,process.platform);
   }));
   const base=checkout(s);
   const requirements=base && path.join(base,'scripts','requirements-base.txt');
@@ -97,24 +108,37 @@ async function applySelected(items,read,apply,current) {
   return [];
 }
 
-async function guide(context,s,method,refresh,current) {
-  async function state(snapshot) {
-    if(!current() || !snapshot)return;
-    const facts=await inspect(snapshot);
-    return {snapshot,facts,rows:missingComponents(snapshot,method,facts)};
+function recommended(rows){
+  const needsSource=rows.some(row=>row.id===source);
+  return rows.filter(({id,picked})=>picked || id==='python' || id==='dependencies' || (needsSource && id==='git'));
+}
+
+function setupDetail(s,method,rows){
+  const names=new Set(rows.map(row=>row.id));
+  const lines=[rows.map(row=>row.label).join(t('、',', '))];
+  if(hostTools.some(name=>names.has(name))){
+    lines.push(t('使用系统包管理器和默认位置，可能联网、修改 PATH 或请求管理员权限。',
+      'The package manager uses default locations and may access the network, update PATH or request administrator privileges.'));
+    if(process.platform==='win32')lines.push(t('包管理器不可用时，优先下载并校验安装包的哈希值。部分安装程序需要按提示完成。',
+      'If no package manager is available, direct downloads with verified hashes are preferred. Some installers require your input.'));
   }
-  const initial=await state(s);
-  if(!current() || !initial)return;
-  if(!initial.rows.length){
-    void vscode.window.showInformationMessage(t('已检测到当前构建方式所需的基础组件。','The base components for this build method were detected.'));
-    return;
+  if(names.has('west') || names.has('dependencies')){
+    lines.push(t('使用或创建工作区专用的 .venv，通过 pip 联网安装依赖。',
+      'Use or create the workspace .venv and install packages online with pip.'));
+    if(method!=='west' && names.has('dependencies'))lines.push(t('源码的依赖清单可能包含 west。','The checkout requirements may include west.'));
   }
-  const selected=await vscode.window.showQuickPick(initial.rows,{canPickMany:true,
+  if(names.has(source) || names.has(sdk))lines.push(t('获取源码或 SDK 时可能需要选择版本和目录。','You may need to select a version and directory for the checkout or SDK.'));
+  if(s.invalidTools?.some(name=>names.has(name)))lines.push(t('手动指定的工具不可用时，请重新选择。','You will be asked to replace unavailable tool overrides.'));
+  return lines.join('\n\n');
+}
+
+async function customize(items,method,current){
+  const selected=await vscode.window.showQuickPick(items,{canPickMany:true,
     title:t('补齐缺失组件','Set up missing components')+' · '+method,
     placeHolder:t('勾选要安装或配置的组件，已有组件会自动跳过','Select components to install or configure. Existing components are skipped.')});
   if(!selected?.length || !current())return;
   const ids=new Set(selected.map(row=>row.id));
-  const rows=initial.rows.filter(row=>ids.has(row.id));
+  const rows=items.filter(row=>ids.has(row.id));
   const route=rows.some(row=>hostTools.includes(row.id))?await select(t('主机工具安装方式','Host tool installation'),[
     ['auto',t('使用可用的软件包管理器和默认位置','Use the available package manager and default locations')],
     ['custom',t('逐项选择已有程序、本地安装包或安装位置','Choose existing programs, local installers or locations individually')]
@@ -127,8 +151,37 @@ async function guide(context,s,method,refresh,current) {
       'Use the host package manager and its default directories. It may use the network or request administrator access. A local installer can be selected when a manager is unavailable.');
     if(await vscode.window.showInformationMessage(accept,{modal:true,detail},accept)!==accept || !current())return;
   }
-  const remaining=await applySelected(rows,async()=>state(await refresh()),async(id,{snapshot,facts})=>{
-    if(id!==source)return install_one(context,snapshot,id,current,{guided:true,automatic:route==='auto',activeVenv:facts.python.activeVenv});
+  return {rows,automatic:route==='auto'};
+}
+
+async function guide(context,s,method,refresh,current,quick) {
+  async function state(snapshot) {
+    if(!current() || !snapshot)return;
+    const facts=await inspect(snapshot);
+    return {snapshot,facts,rows:missingComponents(snapshot,method,facts)};
+  }
+  const initial=await state(s);
+  if(!current() || !initial)return;
+  const defaults=quick?recommended(initial.rows):initial.rows;
+  if(!defaults.length){
+    const message=initial.rows.length?t('基础组件已就绪。其他可选组件可通过“自定义补齐…”选择。',
+      'Base components are ready. Use Choose components… for optional tools.'):
+      t('已检测到当前构建方式所需的基础组件。','The base components for this build method were detected.');
+    void vscode.window.showInformationMessage(message);
+    return;
+  }
+  let plan;
+  if(quick){
+    const start=t('开始搭建','Start setup');
+    const detail=setupDetail(s,method,defaults);
+    const answer=await vscode.window.showInformationMessage(t('一键搭建','Quick setup')+' · '+method,{modal:true,detail},start);
+    if(answer!==start || !current())return;
+    plan={rows:defaults,automatic:true};
+  }else plan=await customize(initial.rows,method,current);
+  if(!plan || !current())return;
+  const remaining=await applySelected(plan.rows,async()=>state(await refresh()),async(id,{snapshot,facts})=>{
+    const automatic=plan.automatic && (quick || hostTools.includes(id)) && !snapshot.invalidTools?.includes(id);
+    if(id!==source)return install_one(context,snapshot,id,current,{guided:true,automatic,activeVenv:facts.python.activeVenv});
     try{
       const root=await require('./sourceSetup').acquireSource(snapshot,method,current);
       if(!root || !current())return false;
@@ -146,7 +199,7 @@ async function guide(context,s,method,refresh,current) {
   }
 }
 
-function installMissing(context,s,method,refresh,current) {
-  return with_install_lock(s.folder,()=>guide(context,s,method,refresh,current));
+function installMissing(context,s,method,refresh,current,{quick=false}={}) {
+  return with_install_lock(s.folder,()=>guide(context,s,method,refresh,current,quick));
 }
 module.exports={installMissing,missingComponents,applySelected};

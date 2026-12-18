@@ -170,7 +170,8 @@ const setupViews=(()=>{
       if(expanded_prefixes.get(s.folder))prefix=prefix.replace('<details ','<details open ');
       content+=prefix;
     }
-    const setup=b(tr('补齐缺失组件…','Set up missing components…'),'setup:installMissing','primary','',!s.folder||!s.trusted||s.busy);
+    const setup=b(tr('一键搭建…','Quick setup…'),'setup:quickSetup','primary','',disabledActions())+
+      b(tr('自定义补齐…','Choose components…'),'setup:installMissing','plain','',disabledActions());
     const actions=group===3?'':setup+b(tr('重新检测','Detect again'),'setup:refresh','','refresh');
     return workspaceSection('environment',tr('环境搭建','Environment setup'),actions,
       environmentSections('<div class="envgroups">'+nav+'</div>',group===3?probeControls.render(s):panel(title,content,shortcuts),
