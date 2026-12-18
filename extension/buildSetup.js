@@ -120,7 +120,7 @@ async function isExecutable(file) {
 
 async function usableTool(s,name) {
   if(!s.tools[name])return false;
-  return !s.saved?.[name] || isExecutable(s.tools[name]);
+  return !s.saved?.[name] || s.toolOrigins?.[name] === 'override' || isExecutable(s.tools[name]);
 }
 
 async function readWestOption(context,s,name) {
@@ -306,8 +306,15 @@ function buildEnv(s) {
   const env={...(s.environment||process.env)};
   const key = pathKey(env);
   const explicit = Object.entries(s.saved || {}).filter(([name, file]) =>
-    Object.hasOwn(s.tools || {}, name) && path.isAbsolute(file)).map(([,file]) => path.dirname(file));
-  const detected = Object.values(s.tools || {}).filter(file => file && path.isAbsolute(file)).map(file => path.dirname(file));
+    file && file === s.tools?.[name] && path.isAbsolute(file)).map(([,file]) => path.dirname(file));
+  const detected = [...(s.systemPath || [])];
+  const defaults = [];
+  for (const [name, file] of Object.entries(s.tools || {})) {
+    if (!file || !path.isAbsolute(file)) continue;
+    const directories = s.toolOrigins?.[name] === 'platform' ? defaults : detected;
+    directories.push(path.dirname(file));
+  }
+  detected.push(...defaults);
   // Make discovered helpers available to CMake and west even when the editor started outside a shell.
   const localPython = [s.tools?.python, s.tools?.west].filter(file =>
     file && path.isAbsolute(file) && path.basename(path.dirname(path.dirname(file))) === '.venv').map(file => path.dirname(file));

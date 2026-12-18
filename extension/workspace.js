@@ -2,7 +2,7 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
-const {findProgram} = require('./hostExecutables');
+const {locateProgram} = require('./hostExecutables');
 const {overrides, programs} = require('./environment');
 const {searchDirectories} = require('./toolDirectories');
 const yaml = require('js-yaml');
@@ -103,7 +103,7 @@ async function workspaceManifest(folder, checkout, explicit, method) {
   return manifest;
 }
 
-async function inspectWorkspace(provider,context,discovery) {
+async function inspectWorkspace(provider,context,discovery,hostPaths = {}) {
   const folder = provider.folder();
   const build = folder && await provider.buildDir(folder);
   const checkout = folder?.uri.scheme === 'file' && await containingCheckout(folder.uri.fsPath);
@@ -123,11 +123,22 @@ async function inspectWorkspace(provider,context,discovery) {
   const toolSource = explicit || source;
   const venvDirectories = [folder?.uri.fsPath !== checkout && folder?.uri.fsPath,toolSource,manifest.root?.fsPath].filter(Boolean)
     .map(dir => path.join(dir, '.venv', windows ? 'Scripts' : 'bin'));
-  const tools = Object.fromEntries(await Promise.all(programs.map(async name => {
-    const directories = ['west','python'].includes(name) ? [...venvDirectories, ...toolDirectories] : toolDirectories;
-    return [name, await findProgram(name === 'python' && !windows ? 'python3' : name, {directories})];
-  })));
-  return {folder,build,target,manifest,tools,toolDirectories,checkout:source};
+  const saved = context && folder ? overrides(context, folder) : {};
+  const systemPath = (hostPaths.path || []).filter(dir => path.isAbsolute(dir));
+  const resolved = await Promise.all(programs.map(name =>
+    locateProgram(name === 'python' && !windows ? 'python3' : name, {
+      override:saved[name],
+      venvDirectories:['west', 'python'].includes(name) ? venvDirectories : [],
+      directories:toolDirectories, systemPath, registered:hostPaths.programs?.[name]
+    })));
+  const tools = {}, toolOrigins = {}, invalidTools = [];
+  programs.forEach((name, index) => {
+    const result = resolved[index];
+    tools[name] = result?.file;
+    if (result) toolOrigins[name] = result.origin;
+    if (result?.origin === 'override' && !result.file) invalidTools.push(name);
+  });
+  return {folder,build,target,manifest,tools,toolOrigins,invalidTools,toolDirectories,systemPath,checkout:source};
 }
 
 function plannedInputs(app, configure) {

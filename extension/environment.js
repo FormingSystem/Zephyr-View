@@ -29,7 +29,11 @@ function resolve(context,s){
       environmentOrigins.ZEPHYR_BASE='override';
     }
   }
-  for(const name of programs)if(saved[name])s.tools[name]=saved[name];
+  // inspectWorkspace already checked explicit programs and recorded unavailable
+  // selections. Keep those paths in saved for editing, never in runnable tools.
+  if (!s.toolOrigins) {
+    for (const name of programs) if (saved[name]) s.tools[name] = saved[name];
+  }
   return {environment,saved,environmentOrigins};
 }
 async function variants(s){
