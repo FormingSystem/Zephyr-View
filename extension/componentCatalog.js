@@ -9,7 +9,8 @@ const hostTools = {
   wget: {url:'https://www.gnu.org/software/wget/', winget:'JernejSimoncic.Wget', apt:'wget', dnf:'wget', brew:'wget'},
   '7z': {url:'https://www.7-zip.org/download.html', winget:'7zip.7zip'},
   dtc: {url:'https://git.kernel.org/pub/scm/utils/dtc/dtc.git/', winget:'oss-winget.dtc', apt:'device-tree-compiler', dnf:'dtc', brew:'dtc'},
-  python: {url:'https://www.python.org/downloads/', winget:'Python.Python.3.12',
+  openocd: {url:'https://openocd.org/pages/getting-openocd.html',apt:'openocd',dnf:'openocd',brew:'open-ocd'},
+  python: {url:'https://www.python.org/downloads/', winget:'Python.Python.',
     apt:['python3','python3-venv','python3-dev','python3-tk'], dnf:'python3', brew:['python3','python-tk']}
 };
 const sources = Object.freeze({
@@ -25,11 +26,16 @@ function linuxManager(osRelease) {
   if (values.some(value=>['debian','ubuntu'].includes(value))) return 'apt';
   if (values.some(value=>['fedora','rhel'].includes(value))) return 'dnf';
 }
-function hostPlan(name, manager, location) {
+function hostPlan(name, manager, location, pythonSeries) {
   const tool = Object.hasOwn(hostTools,name) && hostTools[name];
   if (!tool || !Object.hasOwn(tool,manager) || !['apt','dnf','winget','brew'].includes(manager)) return;
   if (manager==='winget') {
-    const args=['install','--exact','--id',tool.winget,'--source','winget'];
+    let id=tool.winget;
+    if(name==='python'){
+      if(!require('./windowsDownloads').pythonVersions().includes(pythonSeries))return;
+      id+=pythonSeries;
+    }
+    const args=['install','--exact','--id',id,'--source','winget'];
     if (location && ['cmake','git','python'].includes(name)) args.push('--location',location);
     return {program:'winget.exe',args};
   }

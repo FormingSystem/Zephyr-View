@@ -14,6 +14,9 @@ test('host package manager uses exact platform package IDs and native installer 
     ['install','--exact','--id','Git.Git','--source','winget','--location','custom path']);
   assert.equal(hostPlan('dtc','winget','custom path').args.includes('--location'),false);
   assert.equal(hostPlan('constructor','apt'),undefined);
+  assert.equal(hostPlan('python','winget',undefined,'bad'),undefined);
+  for(const series of require('../extension/windowsDownloads').pythonVersions())
+    assert.ok(hostPlan('python','winget',undefined,series).args.includes('Python.Python.'+series));
   assert.equal(sdkVersion('1.0.1'),true);
   assert.equal(sdkVersion('../release'),false);
   assert.equal(listedSdk('1.0.0:\n  path: elsewhere\n1.0.1:\n  path: a custom sdk\r\n','1.0.1'),'a custom sdk');
